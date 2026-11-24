@@ -25,7 +25,7 @@ const httpError = (status: number, message = "failed") =>
     data: { errors: [message] },
   } as AxiosResponse);
 
-const renderAdapter = (
+const renderAdapterHook = (
   overrides: Partial<Parameters<typeof useViewHostAdapter>[0]> = {},
 ) => {
   const queryClient = new QueryClient({
@@ -49,13 +49,44 @@ const renderAdapter = (
         ...overrides,
       }),
     { wrapper },
-  ).result.current.adapter;
+  );
 };
+
+const renderAdapter = (
+  overrides: Partial<Parameters<typeof useViewHostAdapter>[0]> = {},
+) => renderAdapterHook(overrides).result.current.adapter;
 
 describe("useViewHostAdapter", () => {
   beforeEach(() => {
     post.mockReset();
     themeMode.current = "light";
+  });
+
+  it("keeps the rows it loaded, by input name", async () => {
+    post.mockResolvedValue({ data: { results: [{ n: 1 }] } });
+    const { result } = renderAdapterHook();
+
+    expect(result.current.getLoadedData()).toEqual({});
+    await result.current.adapter.fetchInput("rows", {
+      kind: "query",
+      query_id: "q1",
+    } as never);
+
+    expect(result.current.getLoadedData()).toEqual({ rows: [{ n: 1 }] });
+  });
+
+  it("forgets an input's rows when loading it again fails", async () => {
+    post.mockResolvedValueOnce({ data: { results: [{ n: 1 }] } });
+    post.mockRejectedValueOnce(httpError(403));
+    const { result } = renderAdapterHook();
+    const input = { kind: "query", query_id: "q1" } as never;
+
+    await result.current.adapter.fetchInput("rows", input);
+    await expect(
+      result.current.adapter.fetchInput("rows", input),
+    ).rejects.toThrow();
+
+    expect(result.current.getLoadedData()).toEqual({});
   });
 
   it("runs the widget query for the input with the dashboard window", async () => {

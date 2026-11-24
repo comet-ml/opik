@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useMemo, useState } from "react";
+import { v4 as uuidv4 } from "uuid";
 import { useShallow } from "zustand/react/shallow";
 import type { View } from "opik-genui/view";
 
@@ -13,6 +14,7 @@ import {
   DASHBOARD_SCOPE,
   DASHBOARD_TYPE,
   DashboardWidgetComponentProps,
+  WIDGET_TYPE,
   ViewWidgetType,
 } from "@/types/dashboard";
 import { calculateIntervalConfig } from "@/v2/pages-shared/traces/MetricDateRangeSelect/utils";
@@ -20,11 +22,15 @@ import { DEFAULT_DATE_PRESET } from "@/v2/pages-shared/traces/MetricDateRangeSel
 import useViewVersion from "@/api/views/useViewVersion";
 import { statusOf } from "@/api/dashboards/useDashboardWidgetQuery";
 import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
+import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
+import { FeatureToggleKeys } from "@/types/feature-toggles";
+import useCanProposeArtifacts from "@/hooks/useCanProposeArtifacts";
 import ViewWidgetActionsMenu from "./ViewWidgetActionsMenu";
 import ViewWidgetContent from "./ViewWidgetContent";
 import { ComputedAgo, OllieBadge } from "./ViewWidgetMeta";
 import useViewHostAdapter from "./useViewHostAdapter";
 import useViewStateAdapter from "./useViewStateAdapter";
+import { VIEW_ARTIFACT } from "./useViewWidgetArtifact";
 
 const EXPECTED_ERROR_STATUSES = [403, 501];
 
@@ -34,6 +40,8 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
   preview = false,
 }) => {
   const readOnly = useDashboardStore(selectReadOnly);
+  const ollieEnabled = useIsFeatureEnabled(FeatureToggleKeys.OLLIE_ENABLED);
+  const canProposeArtifacts = useCanProposeArtifacts();
   const dateRange = useDashboardStore(
     (state) => selectRuntimeConfig(state)?.dateRange ?? DEFAULT_DATE_PRESET,
   );
@@ -140,25 +148,85 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
     canSave: !preview && !readOnly,
   });
 
-  const { adapter, computedAt, isFetching, isLoadingLibraries, inputError } =
-    useViewHostAdapter({
-      dashboardId,
-      scope: dashboardScope ?? DASHBOARD_SCOPE.WORKSPACE,
-      widgetId: queryWidgetId,
-      viewId,
-      version,
-      intervalStart,
-      intervalEnd,
-      retryNotFound,
-      refreshKey,
-      onError,
-      loadState: viewState.loadState,
-      saveState: viewState.saveState,
-    });
+  const {
+    adapter,
+    getLoadedData,
+    computedAt,
+    isFetching,
+    isLoadingLibraries,
+    inputError,
+  } = useViewHostAdapter({
+    dashboardId,
+    scope: dashboardScope ?? DASHBOARD_SCOPE.WORKSPACE,
+    widgetId: queryWidgetId,
+    viewId,
+    version,
+    intervalStart,
+    intervalEnd,
+    retryNotFound,
+    refreshKey,
+    onError,
+    loadState: viewState.loadState,
+    saveState: viewState.saveState,
+  });
 
   if (!widget) return null;
 
   const title = widget.title || widget.generatedTitle || "";
+
+  const askOllie =
+    ollieEnabled &&
+    canProposeArtifacts &&
+    !readOnly &&
+    viewId &&
+    version &&
+    dashboardId
+      ? (duplicate: boolean) => {
+          const entryId = uuidv4();
+          trackEvent(OpikEvent.DASHBOARD_EDIT_IN_OLLIE_CLICKED, {
+            entry_id: entryId,
+            dashboard_id: dashboardId,
+            dashboard_scope: dashboardScope,
+            widget_id: widget.id,
+            widget_type: WIDGET_TYPE.VIEW,
+            view_id: viewId,
+            version,
+            duplicate,
+          });
+          const data = getLoadedData();
+          const preview =
+            view && Object.keys(view.inputs).every((name) => name in data)
+              ? { view, data }
+              : undefined;
+          window.opikBridge?.startConversation(
+            duplicate
+              ? `Make a copy of the "${title}" widget`
+              : `Change the "${title}" widget`,
+            {
+              entryId,
+              artifact: {
+                kind: VIEW_ARTIFACT,
+                context: {
+                  view: { id: viewId, version },
+                  owner: {
+                    kind: "dashboard_widget",
+                    dashboardId,
+                    dashboardKind:
+                      dashboardScope === DASHBOARD_SCOPE.INSIGHTS
+                        ? "insights_view"
+                        : "dashboard",
+                    widgetId: widget.id,
+                  },
+                  title,
+                  description: widget.subtitle || undefined,
+                  duplicate,
+                },
+                preview,
+              },
+            },
+          );
+        }
+      : undefined;
 
   return (
     <DashboardWidget>
@@ -187,6 +255,8 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
               viewId={viewId}
               version={version}
               onRefresh={view ? refresh : undefined}
+              onEditInOllie={askOllie && (() => askOllie(false))}
+              onDuplicateInOllie={askOllie && (() => askOllie(true))}
             />
           }
           dragHandle={<DashboardWidget.DragHandle />}

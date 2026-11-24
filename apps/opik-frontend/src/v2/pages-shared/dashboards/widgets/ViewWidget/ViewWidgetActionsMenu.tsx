@@ -3,6 +3,7 @@ import {
   ArrowUpDown,
   Copy,
   MoreHorizontal,
+  Pencil,
   RefreshCw,
   Trash,
 } from "lucide-react";
@@ -39,11 +40,22 @@ type ViewWidgetActionsMenuProps = {
   viewId?: string;
   version?: number;
   onRefresh?: () => void;
+  onEditInOllie?: () => void;
+  onDuplicateInOllie?: () => void;
 };
 
 const ViewWidgetActionsMenu: React.FunctionComponent<
   ViewWidgetActionsMenuProps
-> = ({ sectionId, widgetId, widgetTitle, viewId, version, onRefresh }) => {
+> = ({
+  sectionId,
+  widgetId,
+  widgetTitle,
+  viewId,
+  version,
+  onRefresh,
+  onEditInOllie,
+  onDuplicateInOllie,
+}) => {
   const [open, setOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const duplicateWidget = useDashboardStore(selectDuplicateWidget);
@@ -88,6 +100,12 @@ const ViewWidgetActionsMenu: React.FunctionComponent<
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
+          {onEditInOllie && (
+            <DropdownMenuItem onClick={run(onEditInOllie)}>
+              <Pencil className="mr-2 size-4" />
+              Edit in Ollie
+            </DropdownMenuItem>
+          )}
           {viewId && version && (
             <ViewVersionHistory
               viewId={viewId}
@@ -104,13 +122,21 @@ const ViewWidgetActionsMenu: React.FunctionComponent<
               Refresh
             </DropdownMenuItem>
           )}
-          {(onRefresh || (viewId && version)) && <DropdownMenuSeparator />}
+          {(onEditInOllie || onRefresh || (viewId && version)) && (
+            <DropdownMenuSeparator />
+          )}
           <DropdownMenuItem
             onClick={run(() => duplicateWidget(sectionId, widgetId))}
           >
             <Copy className="mr-2 size-4" />
             Duplicate
           </DropdownMenuItem>
+          {onDuplicateInOllie && (
+            <DropdownMenuItem onClick={run(onDuplicateInOllie)}>
+              <Copy className="mr-2 size-4" />
+              Duplicate in Ollie
+            </DropdownMenuItem>
+          )}
           {otherSections.length > 0 && (
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>

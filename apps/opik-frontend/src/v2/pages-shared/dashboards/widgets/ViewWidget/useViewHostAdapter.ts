@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import omit from "lodash/omit";
 import type { HostAdapter } from "opik-genui/ViewHost";
-import type { Library } from "opik-genui/view";
+import type { Library, ViewData } from "opik-genui/view";
 import vegaUrl from "opik-genui/libraries/vega.js?url";
 import tableUrl from "opik-genui/libraries/table.js?url";
 
@@ -104,6 +105,8 @@ export default function useViewHostAdapter({
   const [pending, setPending] = useState(0);
   const [pendingLibraries, setPendingLibraries] = useState(0);
   const [inputError, setInputError] = useState<ViewInputError | null>(null);
+  const loadedData = useRef<ViewData>({});
+  const getLoadedData = useCallback(() => loadedData.current, []);
 
   const fetchInput = useCallback(
     async (name: string) => {
@@ -118,6 +121,7 @@ export default function useViewHostAdapter({
         input: name,
       };
       setPending((count) => count + 1);
+      loadedData.current = omit(loadedData.current, name);
       try {
         const rows = await queryClient.fetchQuery({
           queryKey: [
@@ -129,6 +133,7 @@ export default function useViewHostAdapter({
           retryDelay: dashboardWidgetQueryRetryDelay,
         });
         setComputedAt(Date.now());
+        loadedData.current = { ...loadedData.current, [name]: rows };
         return rows;
       } catch (error) {
         const inputError = toInputError(error);
@@ -162,7 +167,10 @@ export default function useViewHostAdapter({
   }, []);
 
   useEffect(() => setInputError(null), [fetchInput]);
-  useEffect(() => setComputedAt(null), [viewId, version]);
+  useEffect(() => {
+    setComputedAt(null);
+    loadedData.current = {};
+  }, [viewId, version]);
 
   const theme = themeMode === THEME_MODE.DARK ? "dark" : "light";
 
@@ -181,6 +189,7 @@ export default function useViewHostAdapter({
 
   return {
     adapter,
+    getLoadedData,
     computedAt,
     isFetching: pending > 0,
     isLoadingLibraries: pendingLibraries > 0,
