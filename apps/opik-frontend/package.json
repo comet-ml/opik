@@ -93,6 +93,7 @@
     "md5": "^2.3.0",
     "mermaid": "^11.4.1",
     "mustache": "^4.2.0",
+    "opik-genui": "2.3.9",
     "posthog-js": "^1.341.0",
     "re-resizable": "^6.10.3",
     "react": "^19.3.1",
