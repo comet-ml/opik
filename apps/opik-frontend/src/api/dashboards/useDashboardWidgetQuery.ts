@@ -7,13 +7,14 @@ import api, {
 } from "@/api/api";
 import { DASHBOARD_SCOPE } from "@/types/dashboard";
 
-type UseDashboardWidgetQueryParams = {
+export type DashboardWidgetQueryParams = {
   dashboardId: string;
   scope: DASHBOARD_SCOPE;
   widgetId: string;
   intervalStart?: string;
   intervalEnd?: string;
-  queryId: string;
+  queryId?: string;
+  input?: string;
 };
 
 type AnalyticsQueryResponse = {
@@ -28,25 +29,29 @@ type ErrorBody = { message?: string; errors?: string[] };
 const RETRIES_BY_STATUS: Record<number, number> = { 404: 3, 429: 12 };
 const MAX_429_RETRY_DELAY_MS = 5000;
 
-const statusOf = (error: unknown) =>
-  (error as { status?: number }).status ??
-  (error as AxiosError).response?.status;
+export const statusOf = (error: unknown) =>
+  (error as { status?: number } | null)?.status ??
+  (error as AxiosError | null)?.response?.status;
 
-const retryDelay = (attempt: number, error: unknown) =>
+export const dashboardWidgetQueryRetryDelay = (
+  attempt: number,
+  error: unknown,
+) =>
   statusOf(error) === 429
     ? Math.min(1000 * 2 ** attempt, MAX_429_RETRY_DELAY_MS) +
       Math.random() * 1000
     : Math.min(1000 * 2 ** attempt, 30000);
 
-const getDashboardWidgetQuery = async (
-  { signal }: QueryFunctionContext,
+export const getDashboardWidgetQuery = async (
+  { signal }: Pick<QueryFunctionContext, "signal">,
   {
     dashboardId,
     scope,
     widgetId,
     intervalStart,
     intervalEnd,
-  }: UseDashboardWidgetQueryParams,
+    input,
+  }: DashboardWidgetQueryParams,
 ) => {
   const base =
     scope === DASHBOARD_SCOPE.INSIGHTS
@@ -59,6 +64,7 @@ const getDashboardWidgetQuery = async (
       {
         interval_start: intervalStart ?? null,
         interval_end: intervalEnd ?? null,
+        ...(input ? { input } : {}),
       },
       { signal },
     );
@@ -75,8 +81,15 @@ const getDashboardWidgetQuery = async (
   }
 };
 
+export const dashboardWidgetQueryRetry =
+  (retryNotFound: boolean) => (failureCount: number, error: unknown) => {
+    const status = statusOf(error);
+    if (status === 404 && !retryNotFound) return false;
+    return failureCount < (RETRIES_BY_STATUS[status ?? 0] ?? 0);
+  };
+
 export default function useDashboardWidgetQuery(
-  params: UseDashboardWidgetQueryParams,
+  params: DashboardWidgetQueryParams,
   {
     retryNotFound = true,
     ...options
@@ -85,12 +98,8 @@ export default function useDashboardWidgetQuery(
   return useQuery({
     queryKey: ["dashboard-widget-query", params],
     queryFn: (context) => getDashboardWidgetQuery(context, params),
-    retry: (failureCount, error) => {
-      const status = statusOf(error);
-      if (status === 404 && !retryNotFound) return false;
-      return failureCount < (RETRIES_BY_STATUS[status ?? 0] ?? 0);
-    },
-    retryDelay,
+    retry: dashboardWidgetQueryRetry(retryNotFound),
+    retryDelay: dashboardWidgetQueryRetryDelay,
     ...options,
   });
 }
