@@ -29,8 +29,8 @@ import java.util.concurrent.CompletionException;
 
 /**
  * Runs the dashboard saved query an Ollie chart widget references, so the browser asks for a widget's rows
- * by reference and never supplies SQL: dashboard saved queries are created only through
- * {@code /v1/internal}, by Ollie.
+ * by reference and never supplies SQL with the request. The query may have been saved by Ollie or by a member,
+ * so each run re-applies the viewer's gates and every check, whoever authored it.
  */
 @ImplementedBy(DashboardWidgetQueryServiceImpl.class)
 public interface DashboardWidgetQueryService {

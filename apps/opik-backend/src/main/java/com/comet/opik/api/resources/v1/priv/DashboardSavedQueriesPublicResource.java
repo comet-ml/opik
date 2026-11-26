@@ -48,7 +48,8 @@ import java.util.UUID;
  * too. Ollie's internal save is not counted against the slots, like the rest of its chart authoring.
  * <p>
  * Save is gated like a run: the checks evaluate subqueries over the workspace's data, so whether a save is accepted
- * depends on that data.
+ * depends on that data. It also needs dashboard edit, since a saved query only matters once pinned to a widget. A
+ * member's saved query runs as each viewer of the dashboard it is pinned to, under that viewer's gates and checks.
  */
 @Path("/v1/private/dashboard-saved-queries")
 @Produces(MediaType.APPLICATION_JSON)
@@ -86,7 +87,8 @@ public class DashboardSavedQueriesPublicResource {
             @ApiResponse(responseCode = "422", description = "Unprocessable Content", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "429", description = "Too many analytics queries, or too many running in the workspace; retry after the Retry-After delay", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "501", description = "Custom Charts or its public endpoints are not enabled")})
-    @RequiredPermissions({WorkspaceUserPermission.DASHBOARD_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
+    @RequiredPermissions({WorkspaceUserPermission.DASHBOARD_CREATE, WorkspaceUserPermission.DASHBOARD_EDIT,
+            WorkspaceUserPermission.PROJECT_DATA_VIEW})
     @RateLimited(value = "analyticsQueries:{workspaceId}", shouldAffectWorkspaceLimit = false, shouldAffectUserGeneralLimit = false)
     public Response save(
             @RequestBody(content = @Content(schema = @Schema(implementation = DashboardSavedQuery.class))) @NotNull @Valid DashboardSavedQuery query,

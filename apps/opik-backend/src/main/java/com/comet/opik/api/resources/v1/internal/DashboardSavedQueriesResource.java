@@ -36,9 +36,10 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import java.util.UUID;
 
 /**
- * Queries Ollie pinned to a chart, which {@code ollie_chart} dashboard widgets reference by id. Internal so that only
- * Ollie can create one: the browser can place, move and remove a widget, but not set the SQL it runs. Gated like
- * Custom Charts free-form SQL, on {@code ollieEnabled} and {@code customCharts.enabled}.
+ * Ollie's save of a query pinned to a chart, which {@code ollie_chart} dashboard widgets reference by id. Members save
+ * the same queries through {@link com.comet.opik.api.resources.v1.priv.DashboardSavedQueriesPublicResource}, so who
+ * authored a query is not a safety boundary: every widget run re-checks it under the viewer's own permissions. Gated
+ * like Custom Charts free-form SQL, on {@code ollieEnabled} and {@code customCharts.enabled}.
  */
 @Path("/v1/internal/dashboard-saved-queries")
 @Produces(MediaType.APPLICATION_JSON)

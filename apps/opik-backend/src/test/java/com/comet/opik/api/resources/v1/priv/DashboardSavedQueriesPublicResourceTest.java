@@ -272,6 +272,19 @@ class DashboardSavedQueriesPublicResourceTest {
     }
 
     @Test
+    @DisplayName("a caller without dashboard edit is refused saving with 403")
+    void saveDashboardQuery__whenDashboardEditDenied__thenForbidden() {
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                WorkspaceUserPermission.DASHBOARD_EDIT.getValue());
+
+        try (var response = callSave(WINDOWED_QUERY, null, apiKey, workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(Response.Status.FORBIDDEN.getStatusCode());
+        }
+    }
+
+    @Test
     @DisplayName("a caller without project data view is refused saving with 403, as a run would refuse it")
     void saveDashboardQuery__whenProjectDataViewDenied__thenForbidden() {
         String apiKey = UUID.randomUUID().toString();
