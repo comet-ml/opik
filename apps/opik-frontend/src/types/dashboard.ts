@@ -179,6 +179,7 @@ export interface ViewWidgetType {
   config: {
     view_id?: string;
     version?: number;
+    view_state?: { version: number; state: Record<string, unknown> };
   } & Record<string, unknown>;
 }
 

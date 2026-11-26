@@ -39,7 +39,11 @@ export default function useViewVersionSwitch({
       to_version: pendingVersion,
     });
     updateWidget(sectionId, widgetId, {
-      config: { ...widget.config, version: pendingVersion },
+      config: {
+        ...widget.config,
+        version: pendingVersion,
+        view_state: undefined,
+      },
     });
     setPendingVersion(null);
   }, [

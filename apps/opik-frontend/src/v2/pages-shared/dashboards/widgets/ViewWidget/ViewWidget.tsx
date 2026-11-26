@@ -24,6 +24,7 @@ import ViewWidgetActionsMenu from "./ViewWidgetActionsMenu";
 import ViewWidgetContent from "./ViewWidgetContent";
 import { ComputedAgo, OllieBadge } from "./ViewWidgetMeta";
 import useViewHostAdapter from "./useViewHostAdapter";
+import useViewStateAdapter from "./useViewStateAdapter";
 
 const EXPECTED_ERROR_STATUSES = [403, 501];
 
@@ -131,6 +132,14 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
     ],
   );
 
+  const viewState = useViewStateAdapter({
+    sectionId,
+    widgetId,
+    version,
+    saved: config.view_state,
+    canSave: !preview && !readOnly,
+  });
+
   const { adapter, computedAt, isFetching, isLoadingLibraries, inputError } =
     useViewHostAdapter({
       dashboardId,
@@ -143,6 +152,8 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
       retryNotFound,
       refreshKey,
       onError,
+      loadState: viewState.loadState,
+      saveState: viewState.saveState,
     });
 
   if (!widget) return null;

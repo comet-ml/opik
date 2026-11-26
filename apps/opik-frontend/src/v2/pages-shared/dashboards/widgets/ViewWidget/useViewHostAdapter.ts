@@ -80,6 +80,8 @@ type UseViewHostAdapterParams = {
   retryNotFound: boolean;
   refreshKey: number;
   onError?: (error: Error) => void;
+  loadState?: HostAdapter["loadState"];
+  saveState?: HostAdapter["saveState"];
 };
 
 export default function useViewHostAdapter({
@@ -93,6 +95,8 @@ export default function useViewHostAdapter({
   retryNotFound,
   refreshKey,
   onError,
+  loadState,
+  saveState,
 }: UseViewHostAdapterParams) {
   const queryClient = useQueryClient();
   const { themeMode } = useTheme();
@@ -168,9 +172,11 @@ export default function useViewHostAdapter({
       fetchLibrary: loadLibrary,
       theme,
       onError,
+      loadState,
+      saveState,
       fill: true,
     }),
-    [fetchInput, loadLibrary, theme, onError],
+    [fetchInput, loadLibrary, theme, onError, loadState, saveState],
   );
 
   return {

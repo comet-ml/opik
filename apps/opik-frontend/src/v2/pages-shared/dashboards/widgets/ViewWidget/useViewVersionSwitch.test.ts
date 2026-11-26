@@ -14,7 +14,7 @@ const pinnedVersion = () =>
   useDashboardStore.getState().sections[0].widgets[0].config;
 
 describe("useViewVersionSwitch", () => {
-  it("pins the chosen version in the widget config once confirmed", () => {
+  it("pins the chosen version and drops the old version's view state once confirmed", () => {
     useDashboardStore.setState({
       sections: [
         {
@@ -25,7 +25,12 @@ describe("useViewVersionSwitch", () => {
               id: "w-1",
               type: "view",
               title: "View",
-              config: { view_id: "v-1", version: 3, extra: true },
+              config: {
+                view_id: "v-1",
+                version: 3,
+                extra: true,
+                view_state: { version: 3, state: { a: 1 } },
+              },
             } as unknown as DashboardWidget,
           ],
           layout: [],
@@ -51,6 +56,7 @@ describe("useViewVersionSwitch", () => {
       view_id: "v-1",
       version: 1,
       extra: true,
+      view_state: undefined,
     });
     expect(result.current.pendingVersion).toBeNull();
     expect(trackEvent).toHaveBeenCalledWith(
