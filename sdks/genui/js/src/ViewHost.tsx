@@ -9,6 +9,7 @@ import {
   type View,
   type ViewData,
   type ViewInput,
+  type ViewState,
 } from "./view.js";
 
 export interface HostAdapter {
@@ -16,6 +17,8 @@ export interface HostAdapter {
   fetchLibrary?: (name: Library) => Promise<string>;
   theme: Theme;
   onError?: (error: Error) => void;
+  loadState?: () => ViewState | null;
+  saveState?: (state: ViewState) => void;
 }
 
 export interface ViewHostProps {
@@ -25,7 +28,13 @@ export interface ViewHostProps {
 
 type Load =
   | { status: "loading" }
-  | { status: "ready"; view: View; data: ViewData; libraries: string[] }
+  | {
+      status: "ready";
+      view: View;
+      data: ViewData;
+      libraries: string[];
+      state: ViewState | null;
+    }
   | { status: "failed"; error: Error };
 
 const asError = (e: unknown) => (e instanceof Error ? e : new Error(String(e)));
@@ -49,7 +58,28 @@ export function ViewHost({ view, adapter }: ViewHostProps) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const onError = useRef(adapter.onError);
   onError.current = adapter.onError;
+  const stateAdapter = useRef(adapter);
+  stateAdapter.current = adapter;
+  const stateFailed = useRef(false);
+  const loadedState = useRef<{ view: View; state: ViewState | null } | null>(
+    null,
+  );
   const { fetchInput, fetchLibrary, theme } = adapter;
+  const stateful = Boolean(adapter.loadState && adapter.saveState);
+
+  const reportStateError = (e: unknown) => {
+    if (stateFailed.current) return;
+    stateFailed.current = true;
+    onError.current?.(asError(e));
+  };
+
+  const saveState = (state: ViewState) => {
+    try {
+      stateAdapter.current.saveState?.(state);
+    } catch (e) {
+      reportStateError(e);
+    }
+  };
   const libraryCache = useRef(new Map<Library, Promise<string>>());
 
   useEffect(() => {
@@ -57,11 +87,28 @@ export function ViewHost({ view, adapter }: ViewHostProps) {
   }, [fetchLibrary]);
 
   useEffect(() => {
+    if (load.status !== "ready" || load.view !== view)
+      loadedState.current = null;
+  }, [load, view]);
+
+  useEffect(() => {
     let cancelled = false;
     const fail = (error: Error) => {
       if (cancelled) return;
       onError.current?.(error);
       setLoad({ status: "failed", error });
+    };
+    const readState = (): ViewState | null => {
+      if (loadedState.current?.view === view) return loadedState.current.state;
+      const { loadState, saveState: save } = stateAdapter.current;
+      let state: ViewState | null = null;
+      try {
+        if (loadState && save) state = loadState();
+      } catch (e) {
+        reportStateError(e);
+      }
+      loadedState.current = { view, state };
+      return state;
     };
     const reason = unsupportedReason(view);
     if (reason) {
@@ -100,6 +147,7 @@ export function ViewHost({ view, adapter }: ViewHostProps) {
             view,
             data: Object.fromEntries(pairs),
             libraries,
+            state: readState(),
           });
       },
       (e) => fail(asError(e)),
@@ -123,6 +171,8 @@ export function ViewHost({ view, adapter }: ViewHostProps) {
           data={load.data}
           theme={theme}
           onError={(error) => onError.current?.(error)}
+          state={stateful ? load.state : undefined}
+          onStateChange={stateful ? saveState : undefined}
         />
       ) : load.status === "failed" ? (
         <div className="ov-error">{load.error.message}</div>

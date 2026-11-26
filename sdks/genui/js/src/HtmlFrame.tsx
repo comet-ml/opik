@@ -18,7 +18,13 @@ import {
   unknownVersionMessage,
 } from "./contract.js";
 import { TOKENS, type Theme } from "./tokens.js";
-import { MAX_FRAME_HEIGHT, type ViewData } from "./view.js";
+import {
+  MAX_FRAME_HEIGHT,
+  VIEW_STATE_MIN_INTERVAL_MS,
+  sanitizeViewState,
+  type ViewData,
+  type ViewState,
+} from "./view.js";
 
 export interface HtmlFrameProps {
   html: string;
@@ -29,6 +35,8 @@ export interface HtmlFrameProps {
   initialHeight?: number;
   maxHeight?: number;
   onError?: (error: Error) => void;
+  state?: ViewState | null;
+  onStateChange?: (state: ViewState) => void;
 }
 
 const STOPPED = "The view tried to leave its sandbox and was stopped.";
@@ -43,10 +51,19 @@ type LogNotification = {
   method: "notifications/message";
   params: { level: string; data: unknown };
 };
+type ViewStateChangedNotification = {
+  method: "opik/notifications/view-state-changed";
+  params: { state: unknown };
+};
+type ViewStateNotification = {
+  method: "opik/notifications/view-state";
+  params: { state: ViewState | null };
+};
 type Notification =
   | McpUiInitializedNotification
   | McpUiSizeChangedNotification
-  | LogNotification;
+  | LogNotification
+  | ViewStateChangedNotification;
 type JsonRpcId = number | string;
 type ViewMessage =
   | ({ jsonrpc: "2.0"; id: JsonRpcId } & McpUiInitializeRequest)
@@ -60,6 +77,7 @@ type HostMessage =
       | McpUiToolInputNotification
       | McpUiToolResultNotification
       | McpUiHostContextChangedNotification
+      | ViewStateNotification
     ));
 
 const hostContext = (theme: Theme): McpUiHostContext => ({
@@ -76,6 +94,8 @@ export function HtmlFrame({
   initialHeight = 120,
   maxHeight = MAX_FRAME_HEIGHT,
   onError,
+  state,
+  onStateChange,
 }: HtmlFrameProps) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [frameHeight, setFrameHeight] = useState(initialHeight);
@@ -84,6 +104,15 @@ export function HtmlFrame({
   const contextTheme = useRef<Theme | null>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const onStateChangeRef = useRef(onStateChange);
+  onStateChangeRef.current = onStateChange;
+  const stateWrite = useRef<{
+    last: number;
+    timer: number;
+    pending: ViewState | null;
+  }>({ last: 0, timer: 0, pending: null });
   const srcDoc = useMemo(
     () => buildViewDocument(engineVersion, html, libraries),
     [engineVersion, html, libraries],
@@ -159,6 +188,13 @@ export function HtmlFrame({
           method: "ui/notifications/tool-input",
           params: { arguments: {} },
         });
+        if (onStateChangeRef.current)
+          post({
+            jsonrpc: "2.0",
+            method: "opik/notifications/view-state",
+            params: { state: stateRef.current ?? null },
+          });
+
         setInitialized((n) => n + 1);
       } else if (msg.method === "ui/notifications/size-changed") {
         const h = (msg as McpUiSizeChangedNotification).params?.height;
@@ -171,6 +207,28 @@ export function HtmlFrame({
           pending.timer = 0;
           setFrameHeight(pending.height);
         }, RESIZE_INTERVAL_MS);
+      } else if (
+        msg.method === "opik/notifications/view-state-changed" &&
+        msg.id == null
+      ) {
+        if (!onStateChangeRef.current) return;
+        const next = sanitizeViewState(
+          (msg as ViewStateChangedNotification).params?.state,
+        );
+        if (!next) return;
+        const write = stateWrite.current;
+        write.pending = next;
+        if (write.timer) return;
+        const wait = write.last + VIEW_STATE_MIN_INTERVAL_MS - Date.now();
+        const flush = () => {
+          write.timer = 0;
+          write.last = Date.now();
+          const pending = write.pending;
+          write.pending = null;
+          if (pending) onStateChangeRef.current?.(pending);
+        };
+        if (wait <= 0) flush();
+        else write.timer = window.setTimeout(flush, wait);
       } else if (msg.method === "notifications/message") {
         const text = String((msg as LogNotification).params?.data);
         if (
@@ -194,7 +252,14 @@ export function HtmlFrame({
 
   useEffect(() => {
     const pending = resize.current;
-    return () => window.clearTimeout(pending.timer);
+    const write = stateWrite.current;
+    return () => {
+      window.clearTimeout(pending.timer);
+      window.clearTimeout(write.timer);
+      write.timer = 0;
+      if (write.pending) onStateChangeRef.current?.(write.pending);
+      write.pending = null;
+    };
   }, []);
 
   useClientLayoutEffect(() => {

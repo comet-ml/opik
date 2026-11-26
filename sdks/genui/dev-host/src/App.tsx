@@ -1,7 +1,13 @@
 import { useCallback, useMemo, useState } from "react";
 import { ViewHost, type HostAdapter } from "opik-genui/ViewHost";
 import type { Theme } from "opik-genui/tokens";
-import type { Library, View, ViewData, ViewInput } from "opik-genui/view";
+import type {
+  Library,
+  View,
+  ViewData,
+  ViewInput,
+  ViewState,
+} from "opik-genui/view";
 import vegaUrl from "opik-genui/libraries/vega.js?url";
 import cost from "../fixtures/cost.json";
 
@@ -13,7 +19,23 @@ interface Example {
 
 const EXAMPLE = cost as Example;
 
+declare global {
+  interface Window {
+    stateWrites?: number;
+    savedViewState?: ViewState;
+  }
+}
+
 const LIBRARY_URLS: Record<Library, string> = { vega: vegaUrl };
+
+const saving = /[#&]state(&|$)/.test(window.location.hash);
+let saved: ViewState | null = null;
+const loadState = () => saved;
+const saveState = (state: ViewState) => {
+  window.stateWrites = (window.stateWrites ?? 0) + 1;
+  window.savedViewState = state;
+  saved = state;
+};
 
 const fetchLibrary = (name: Library) =>
   fetch(LIBRARY_URLS[name]).then((r) => r.text());
@@ -40,7 +62,13 @@ function ExampleView({
     [example],
   );
   const adapter = useMemo<HostAdapter>(
-    () => ({ fetchInput, fetchLibrary, theme, onError }),
+    () => ({
+      fetchInput,
+      fetchLibrary,
+      theme,
+      onError,
+      ...(saving ? { loadState, saveState } : {}),
+    }),
     [fetchInput, theme, onError],
   );
   return <ViewHost view={example.view} adapter={adapter} />;

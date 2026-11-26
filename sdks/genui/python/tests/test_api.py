@@ -17,6 +17,13 @@ def test_constants__match_engine_json():
     assert opik_genui.AREAS == ("widget",)
     assert opik_genui.LIBRARIES == ("vega",)
     assert opik_genui.MAX_HTML_LENGTH == engine["max_html_length"]
+    assert opik_genui.MAX_VIEW_STATE_LENGTH == engine["max_view_state_length"] == 8192
+    assert opik_genui.MAX_VIEW_STATE_KEYS == engine["max_view_state_keys"] == 32
+    assert (
+        opik_genui.VIEW_STATE_MIN_INTERVAL_MS
+        == engine["view_state_min_interval_ms"]
+        == 500
+    )
     assert opik_genui.TOKENS == engine["tokens"]
 
 
@@ -45,3 +52,4 @@ def test_prompt__lists_every_token_and_the_size_cap():
 def test_prompt__unknown_area__raises():
     with pytest.raises(ValueError, match='unknown area "dashboard"'):
         opik_genui.prompt("dashboard")
+

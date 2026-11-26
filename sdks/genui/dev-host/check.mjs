@@ -330,6 +330,7 @@ try {
       () => false,
     );
   expect("a declared library renders a chart", drawn, await errors());
+
   const vegaRequests = () =>
     requests.filter((r) => r.startsWith("finished") && r.includes("vega"))
       .length;
@@ -378,6 +379,129 @@ try {
     "a library is fetched once across re-renders",
     vegaRequests() === vegaAfterChart,
     vegaRequests() - vegaAfterChart,
+  );
+
+  const open = async (example, saveState) => {
+    await page.goto(
+      `http://localhost:${port}/#load=${encodeURIComponent(JSON.stringify(example))}${saveState ? "&state" : ""}`,
+      { waitUntil: "networkidle0" },
+    );
+    await page.reload({ waitUntil: "networkidle0" });
+    await waitInitialized();
+  };
+  const storedState = () =>
+    page.evaluate(() => (window.savedViewState ? [window.savedViewState] : []));
+  const renderAgain = async () => {
+    const html = await page.$eval(
+      '[data-testid="html-input"]',
+      (el) => el.value,
+    );
+    await render(`${html} `);
+    await waitInitialized();
+  };
+
+  const hostile = {
+    view: {
+      type: "html",
+      engine_version: 1,
+      inputs: {},
+      html:
+        '<p id="done">pending</p><script>' +
+        'function send(state) { parent.postMessage({ jsonrpc: "2.0", method: "opik/notifications/view-state-changed", params: { state: state } }, "*"); }' +
+        'send({ big: "x".repeat(9000) }); send([1, 2]); send("text"); send(null);' +
+        'var keys = {}; for (var k = 0; k < 40; k++) keys["k" + k] = k; send(keys);' +
+        'setTimeout(function () { for (var i = 0; i < 100; i++) send({ n: i }); document.getElementById("done").textContent = "sent"; }, 2500);' +
+        "</script>",
+    },
+    data: {},
+  };
+  await open(hostile, true);
+  await new Promise((r) => setTimeout(r, 1000));
+  const afterInvalid = await storedState();
+  await viewFrame().waitForFunction(
+    () => document.getElementById("done")?.textContent === "sent",
+    { timeout: 8000 },
+  );
+  await new Promise((r) => setTimeout(r, 1200));
+  const flooded = {
+    afterInvalid,
+    stored: await storedState(),
+    writes: await page.evaluate(() => window.stateWrites ?? 0),
+  };
+  expect(
+    "a view cannot store invalid state or write faster than the rate limit",
+    flooded.afterInvalid.length === 0 &&
+      flooded.stored.length === 1 &&
+      flooded.stored[0].n === 99 &&
+      flooded.writes <= 2,
+    flooded,
+  );
+
+  const nested = {
+    view: {
+      type: "html",
+      engine_version: 1,
+      inputs: {},
+      html:
+        '<p id="done">pending</p><iframe id="inner"></iframe><script>' +
+        'document.getElementById("inner").srcdoc = "<script>top.postMessage({ jsonrpc: \\"2.0\\", method: \\"opik/notifications/view-state-changed\\", params: { state: { nested: true } } }, \\"*\\"); parent.parent.postMessage({ jsonrpc: \\"2.0\\", method: \\"opik/notifications/view-state-changed\\", params: { state: { nested: true } } }, \\"*\\"); parent.postMessage(\\"nested-ran\\", \\"*\\");<\\/script>";' +
+        'addEventListener("message", function (e) { if (e.data === "nested-ran") setTimeout(function () { document.getElementById("done").textContent = "sent"; }, 200); });' +
+        "</script>",
+    },
+    data: {},
+  };
+  await open(nested, true);
+  const nestedSent = await viewFrame()
+    .waitForFunction(
+      () => document.getElementById("done")?.textContent === "sent",
+      { timeout: 5000 },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  await new Promise((r) => setTimeout(r, 800));
+  const nestedState = {
+    sent: nestedSent,
+    stored: await storedState(),
+    writes: await page.evaluate(() => window.stateWrites ?? 0),
+  };
+  expect(
+    "a state message from a nested frame is ignored",
+    nestedState.sent &&
+      nestedState.stored.length === 0 &&
+      nestedState.writes === 0,
+    nestedState,
+  );
+
+  const stateView = {
+    view: {
+      type: "html",
+      engine_version: 1,
+      inputs: {},
+      html:
+        '<p id="tab">pending</p><script>' +
+        'var probe = []; try { localStorage.length; probe.push("open"); } catch (e) { probe.push("closed"); }' +
+        'function show() { document.getElementById("tab").textContent = (opikViewState.get("tab") || "none") + " " + probe.join(); }' +
+        'opikViewState.subscribe(show); onViewData(function () { show(); if (!opikViewState.get("tab")) opikViewState.set("tab", "cost"); });' +
+        "</script>",
+    },
+    data: {},
+  };
+  await open(stateView, true);
+  await new Promise((r) => setTimeout(r, 1000));
+  const firstVisit = await inView(
+    () => document.getElementById("tab").textContent,
+  );
+  await renderAgain();
+  await new Promise((r) => setTimeout(r, 500));
+  const secondVisit = await inView(
+    () => document.getElementById("tab").textContent,
+  );
+  expect(
+    "a view remembers a value through opikViewState and local storage stays closed",
+    firstVisit === "none closed" && secondVisit === "cost closed",
+    { firstVisit, secondVisit },
   );
 
   await page.goto(`http://localhost:${port}/#frame`, {

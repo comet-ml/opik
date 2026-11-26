@@ -1,7 +1,10 @@
+import { MAX_VIEW_STATE_KEY_LENGTH, MAX_VIEW_STATE_LENGTH } from "./view.js";
+
 export const PROTOCOL_VERSION = "2026-01-26";
 export const VIEW_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:";
 const INIT_RETRY_MS = 1000;
+const STATE_DEBOUNCE_MS = 300;
 
 const BASE_STYLES =
   ":root{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}html,body{margin:0}*,*::before,*::after{box-sizing:border-box}body{display:flow-root;font:var(--ov-type-body-small,12px/16px system-ui,sans-serif);color:var(--ov-text-primary);background:transparent}";
@@ -27,6 +30,37 @@ function __applyContext(ctx) {
 }
 window.onViewData = function (fn) { __listeners.push(fn); if (__received) __notify([fn], __data); };
 window.onViewTheme = function (fn) { __themeListeners.push(fn); if (__theme) __notify([fn], __theme); };
+var __state = {}, __stateReceived = false, __stateTimer = 0, __stateLogged = false, __stateListeners = [];
+function __own(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
+function __flushState() {
+  clearTimeout(__stateTimer);
+  __stateTimer = 0;
+  var text;
+  try { text = JSON.stringify(__state); } catch (e) { text = undefined; }
+  if (text === undefined || text.length > ${MAX_VIEW_STATE_LENGTH}) {
+    if (!__stateLogged) __log("The view state is too large to save.");
+    __stateLogged = true;
+    return;
+  }
+  __send({ method: "opik/notifications/view-state-changed", params: { state: JSON.parse(text) } });
+}
+window.opikViewState = {
+  get: function (key) { return __own(__state, key) ? __state[key] : undefined; },
+  set: function (key, value) {
+    if (typeof key !== "string" || key.length > ${MAX_VIEW_STATE_KEY_LENGTH}) return;
+    var next = {};
+    for (var k in __state) if (__own(__state, k)) next[k] = __state[k];
+    if (value === undefined) delete next[key]; else next[key] = value;
+    __state = next;
+    clearTimeout(__stateTimer);
+    __stateTimer = setTimeout(__flushState, ${STATE_DEBOUNCE_MS});
+  },
+  subscribe: function (fn) {
+    __stateListeners.push(fn);
+    return function () { var i = __stateListeners.indexOf(fn); if (i >= 0) __stateListeners.splice(i, 1); };
+  }
+};
+addEventListener("pagehide", function () { if (__stateTimer) __flushState(); });
 addEventListener("message", function (e) {
   var msg = e.data;
   if (e.source !== __parent || !msg || msg.jsonrpc !== "2.0") return;
@@ -34,6 +68,19 @@ addEventListener("message", function (e) {
   if (msg.id != null && msg.method === "ui/resource-teardown") { __send({ id: msg.id, result: {} }); return; }
   if (msg.id != null) { __send({ id: msg.id, error: { code: -32601, message: "Method not found" } }); return; }
   if (msg.method === "ui/notifications/host-context-changed") { __applyContext(msg.params); return; }
+  if (msg.method === "opik/notifications/view-state") {
+    if (__stateReceived) return;
+    __stateReceived = true;
+    var saved = msg.params && msg.params.state;
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+      var merged = {};
+      for (var s in saved) if (__own(saved, s)) merged[s] = saved[s];
+      for (var o in __state) if (__own(__state, o)) merged[o] = __state[o];
+      __state = merged;
+    }
+    __notify(__stateListeners.slice(), undefined);
+    return;
+  }
   if (msg.method === "ui/notifications/tool-result") {
     var sc = msg.params && msg.params.structuredContent;
     __data = sc && "data" in sc ? sc.data : null;

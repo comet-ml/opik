@@ -2,7 +2,14 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { ENGINE_VERSION } from "../src/contract";
 import { prompt } from "../src/guidance";
 import { TOKENS } from "../src/tokens";
-import { AREAS, LIBRARIES, MAX_HTML_LENGTH } from "../src/view";
+import {
+  AREAS,
+  LIBRARIES,
+  MAX_HTML_LENGTH,
+  MAX_VIEW_STATE_KEYS,
+  MAX_VIEW_STATE_LENGTH,
+  VIEW_STATE_MIN_INTERVAL_MS,
+} from "../src/view";
 
 const { version } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -19,6 +26,9 @@ const files: Record<string, string> = {
         areas: AREAS,
         libraries: LIBRARIES,
         max_html_length: MAX_HTML_LENGTH,
+        max_view_state_length: MAX_VIEW_STATE_LENGTH,
+        max_view_state_keys: MAX_VIEW_STATE_KEYS,
+        view_state_min_interval_ms: VIEW_STATE_MIN_INTERVAL_MS,
         tokens: TOKENS,
       },
       null,

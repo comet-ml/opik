@@ -32,6 +32,7 @@ assert len(html) <= opik_genui.MAX_HTML_LENGTH
 | `LIBRARIES` | The libraries a view may declare. |
 | `ENGINE_VERSION` | The HTML contract version a view written with this prompt targets. |
 | `MAX_HTML_LENGTH` | The size cap the Opik backend enforces on save. |
+| `MAX_VIEW_STATE_LENGTH`, `MAX_VIEW_STATE_KEYS`, `VIEW_STATE_MIN_INTERVAL_MS` | The limits a host enforces on the UI state a view saves through `opikViewState`: characters of JSON, top-level keys and the shortest interval between two writes. |
 | `TOKENS` | The `--ov-` token values for light and dark. |
 | `__version__` | The package version. |
 

@@ -35,17 +35,33 @@ function SavedView({ view }: { view: View }) {
 
 Keep `fetchInput` and `fetchLibrary` stable: a new function identity means fetch again.
 
+### View state
+
+A view can remember small UI settings, such as a selected tab, between visits through `opikViewState`. The view cannot use browser storage itself, so it hands the state to the host. Give the adapter `loadState` and `saveState`, both or neither; without them the view keeps its state in memory only.
+
+```tsx
+const adapter: HostAdapter = {
+  fetchInput,
+  fetchLibrary,
+  theme,
+  loadState: () => savedState,
+  saveState: (state) => save(state),
+};
+```
+
+Where the state lives is the host's choice; the view never sees it. Opik saves it in the dashboard widget's config, the Ollie console keeps it in memory for the life of the chat view. `ViewHost` calls `loadState` once per frame mount. `HtmlFrame` validates every state the view sends with `sanitizeViewState`, keeps it to `MAX_VIEW_STATE_LENGTH` characters and `MAX_VIEW_STATE_KEYS` keys and writes at most once per `VIEW_STATE_MIN_INTERVAL_MS`.
+
 ## Entry points
 
-| Import | What it is |
-|---|---|
-| `opik-genui/ViewHost` | The host component. It refuses a view it cannot render, resolves the inputs, loads the declared libraries and mounts the frame. |
-| `opik-genui/HtmlFrame` | The iframe host on its own, for a caller that already has the data. |
-| `opik-genui/contract` | The HTML contract per `engine_version` and `ENGINE_VERSION`, the latest one. |
-| `opik-genui/tokens` | The `--ov-` token values for light and dark. |
-| `opik-genui/view` | The view and input types, the areas, the libraries and the size caps. |
-| `opik-genui/styles.css` | The host-side stylesheet. |
-| `opik-genui/libraries/vega.js` | Vega, Vega-Lite and Vega-Embed as one script, for a view that declares the `vega` library. Serve the file from your own origin and return its text from `fetchLibrary`. |
+| Import                          | What it is                                                                                                                                                                                                                |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `opik-genui/ViewHost`           | The host component. It refuses a view it cannot render, resolves the inputs, loads the declared libraries and mounts the frame.                                                                                           |
+| `opik-genui/HtmlFrame`          | The iframe host on its own, for a caller that already has the data.                                                                                                                                                       |
+| `opik-genui/contract`           | The HTML contract per `engine_version` and `ENGINE_VERSION`, the latest one.                                                                                                                                              |
+| `opik-genui/tokens`             | The `--ov-` token values for light and dark.                                                                                                                                                                              |
+| `opik-genui/view`               | The view and input types, the areas, the libraries, the size caps, the view-state limits and `sanitizeViewState`.                                                                                                         |
+| `opik-genui/styles.css`         | The host-side stylesheet.                                                                                                                                                                                                 |
+| `opik-genui/libraries/vega.js`  | Vega, Vega-Lite and Vega-Embed as one script, for a view that declares the `vega` library. Serve the file from your own origin and return its text from `fetchLibrary`.                                                   |
 
 ## Requirements for the host page
 

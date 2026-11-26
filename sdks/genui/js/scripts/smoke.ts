@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import {
@@ -18,6 +19,9 @@ import {
   LIBRARIES,
   MAX_FRAME_HEIGHT,
   MAX_HTML_LENGTH,
+  MAX_VIEW_STATE_KEYS,
+  MAX_VIEW_STATE_LENGTH,
+  sanitizeViewState,
   type Library,
   type View,
 } from "../src/view";
@@ -83,9 +87,98 @@ const decoded = (s: string) =>
     .replace(/&amp;/g, "&");
 const prompts = AREAS.map(prompt);
 
+const bootstrapV1 =
+  /<script>([\s\S]*?)<\/script>/.exec(buildViewDocument(1, "") ?? "")?.[1] ??
+  "";
+
+interface ViewStateApi {
+  get: (key: string) => unknown;
+  set: (key: string, value: unknown) => void;
+  subscribe: (fn: () => void) => () => void;
+}
+
+const runBootstrap = () => {
+  const posted: { method?: string; id?: unknown; params?: unknown }[] = [];
+  const listeners: ((e: { source: unknown; data: unknown }) => void)[] = [];
+  const timers: (() => void)[] = [];
+  const parent = {
+    postMessage: (msg: { method?: string }) => posted.push(msg),
+  };
+  const context: Record<string, unknown> = {
+    parent,
+    addEventListener: (type: string, fn: (typeof listeners)[number]) => {
+      if (type === "message") listeners.push(fn);
+    },
+    setTimeout: (fn: () => void) => timers.push(fn),
+    clearTimeout: () => {},
+    ResizeObserver: class {
+      observe() {}
+    },
+    document: {
+      documentElement: { style: { setProperty() {} }, setAttribute() {} },
+      body: { getBoundingClientRect: () => ({ width: 0, height: 0 }) },
+    },
+  };
+  context.window = context;
+  runInNewContext(bootstrapV1, context);
+  const deliver = (data: unknown) =>
+    listeners.forEach((fn) => fn({ source: parent, data }));
+  const state = context.opikViewState as ViewStateApi;
+  let dataCalls = 0;
+  let stateCalls = 0;
+  (context.onViewData as (fn: () => void) => void)(() => dataCalls++);
+  state.subscribe(() => stateCalls++);
+  deliver({ jsonrpc: "2.0", id: posted[0]?.id, result: {} });
+  const initialized = posted.length === 2;
+  const emptyBefore = state.get("a") === undefined;
+  state.set("b", 2);
+  const savedState = (value: unknown) => ({
+    jsonrpc: "2.0",
+    method: "opik/notifications/view-state",
+    params: { state: value },
+  });
+  deliver(savedState({ a: 1, b: 1 }));
+  deliver(savedState({ a: 9 }));
+  const before = posted.length;
+  deliver({ jsonrpc: "2.0", method: "opik/unknown", params: {} });
+  const ignored = posted.length === before && dataCalls === 0;
+  timers[timers.length - 1]?.();
+  const sent = posted[posted.length - 1];
+  return {
+    initialized,
+    ignored,
+    restored:
+      emptyBefore &&
+      state.get("a") === 1 &&
+      state.get("b") === 2 &&
+      stateCalls === 1,
+    saved:
+      posted.length === before + 1 &&
+      sent?.method === "opik/notifications/view-state-changed" &&
+      JSON.stringify(sent.params) === '{"state":{"a":1,"b":2}}',
+  };
+};
+const bootstrapRun = runBootstrap();
+
+const cycle: Record<string, unknown> = {};
+cycle.self = cycle;
+
 const checks: [string, boolean][] = [
   ["no imports from outside the package", outsideImports.length === 0],
   ["engine version is the latest contract", ENGINE_VERSION === 1],
+  [
+    "the bootstrap ignores unknown notifications",
+    bootstrapRun.initialized && bootstrapRun.ignored,
+  ],
+  [
+    "the bootstrap restores the saved state once, keeping what the view already set",
+    bootstrapRun.restored,
+  ],
+  ["the bootstrap sends a state change to the host", bootstrapRun.saved],
+  [
+    "prompt describes view state",
+    prompts.every((p) => p.includes("opikViewState.set(key, value)")),
+  ],
   [
     "contracts are numbered from 1 without gaps",
     [...CONTRACTS.keys()].every((v, i) => v === i + 1),
@@ -163,6 +256,32 @@ const checks: [string, boolean][] = [
       "written for HTML contract version 9, which this host does not know",
     ),
   ],
+  [
+    "sanitizeViewState accepts a plain object",
+    JSON.stringify(sanitizeViewState({ a: 1, b: { c: [true] } })) ===
+      '{"a":1,"b":{"c":[true]}}',
+  ],
+  [
+    "sanitizeViewState rejects arrays, null and strings",
+    [[1], null, "x", 1, undefined].every((v) => sanitizeViewState(v) === null),
+  ],
+  [
+    "sanitizeViewState rejects too many keys",
+    sanitizeViewState(
+      Object.fromEntries(
+        Array.from({ length: MAX_VIEW_STATE_KEYS + 1 }, (_, i) => [`k${i}`, i]),
+      ),
+    ) === null,
+  ],
+  [
+    "sanitizeViewState rejects a long key",
+    sanitizeViewState({ ["k".repeat(65)]: 1 }) === null,
+  ],
+  [
+    "sanitizeViewState rejects a too-long state",
+    sanitizeViewState({ v: "x".repeat(MAX_VIEW_STATE_LENGTH) }) === null,
+  ],
+  ["sanitizeViewState rejects a cycle", sanitizeViewState(cycle) === null],
   [
     "light and dark define the same tokens",
     JSON.stringify(Object.keys(TOKENS.dark).sort()) ===

@@ -43,6 +43,7 @@ export const prompt = (area: Area): string =>
     "- No network: no fetch, XMLHttpRequest, WebSocket, external scripts, stylesheets, fonts or images. Images only as data: or blob: URLs.",
     "- No forms, popups, navigation or nested frames. The view cannot call back into Opik.",
     "- The view can still be interactive in script: tabs, toggles, sorting, filtering, expanding details. It keeps that state itself; it is lost when Opik renders the view again.",
+    "- To keep small UI settings between visits, such as a selected tab or a toggle, use opikViewState.get(key) and opikViewState.set(key, value); opikViewState.subscribe(fn) runs fn when the saved settings arrive later than your script. Keys are short strings, values are JSON. Store only UI settings, never data from the inputs or text a user typed, and always work without saved state: get returns undefined when nothing is saved or the host does not save state.",
     "",
     "## Style",
     `- The document root carries data-theme="light" or "dark" and the tokens ${tokens}. Use them instead of literal colours and fonts; CSS that uses them follows the theme.`,
