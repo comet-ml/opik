@@ -29,6 +29,7 @@ declare global {
 const LIBRARY_URLS: Record<Library, string> = { vega: vegaUrl };
 
 const saving = /[#&]state(&|$)/.test(window.location.hash);
+const filling = /[#&]fill(&|$)/.test(window.location.hash);
 let saved: ViewState | null = null;
 const loadState = () => saved;
 const saveState = (state: ViewState) => {
@@ -67,6 +68,7 @@ function ExampleView({
       fetchLibrary,
       theme,
       onError,
+      fill: filling,
       ...(saving ? { loadState, saveState } : {}),
     }),
     [fetchInput, theme, onError],
@@ -87,7 +89,11 @@ export function App() {
 
   return (
     <div className="host" data-theme={theme}>
-      <main className="host-main" data-testid="host-main">
+      <main
+        className="host-main"
+        data-testid="host-main"
+        data-fill={filling ? "" : undefined}
+      >
         <ExampleView example={example} theme={theme} onError={onError} />
       </main>
       <aside className="host-side">

@@ -113,8 +113,16 @@ function __onInitialized(result) {
 const libraryScript = (code: string) =>
   `<script>${code.replace(/<\/script/gi, "<\\/script")}</script>`;
 
-const documentV1 = (html: string, libraries: readonly string[]): string =>
-  '<!doctype html><html><head><meta charset="utf-8">' +
+export interface DocumentOptions {
+  fill?: boolean;
+}
+
+const documentV1 = (
+  html: string,
+  libraries: readonly string[],
+  { fill = false }: DocumentOptions = {},
+): string =>
+  `<!doctype html><html${fill ? " data-ov-fill" : ""}><head><meta charset="utf-8">` +
   `<meta http-equiv="Content-Security-Policy" content="${VIEW_CSP}">` +
   `<style>${BASE_STYLES}</style>` +
   `<script>${bootstrapV1}</script>` +
@@ -125,7 +133,11 @@ const documentV1 = (html: string, libraries: readonly string[]): string =>
 
 export const CONTRACTS: ReadonlyMap<
   number,
-  (html: string, libraries: readonly string[]) => string
+  (
+    html: string,
+    libraries: readonly string[],
+    options?: DocumentOptions,
+  ) => string
 > = new Map([[1, documentV1]]);
 
 export const ENGINE_VERSION = Math.max(...CONTRACTS.keys());
@@ -134,7 +146,9 @@ export const buildViewDocument = (
   engineVersion: number,
   html: string,
   libraries: readonly string[] = [],
-): string | null => CONTRACTS.get(engineVersion)?.(html, libraries) ?? null;
+  options: DocumentOptions = {},
+): string | null =>
+  CONTRACTS.get(engineVersion)?.(html, libraries, options) ?? null;
 
 export const unknownVersionMessage = (engineVersion: number) =>
   `The view was written for HTML contract version ${engineVersion}, which this host does not know; it knows versions 1 to ${ENGINE_VERSION}.`;

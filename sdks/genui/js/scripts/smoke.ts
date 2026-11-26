@@ -87,9 +87,9 @@ const decoded = (s: string) =>
     .replace(/&amp;/g, "&");
 const prompts = AREAS.map(prompt);
 
+const emptyDocument = buildViewDocument(1, "") ?? "";
 const bootstrapV1 =
-  /<script>([\s\S]*?)<\/script>/.exec(buildViewDocument(1, "") ?? "")?.[1] ??
-  "";
+  /<script>([\s\S]*?)<\/script>/.exec(emptyDocument)?.[1] ?? "";
 
 interface ViewStateApi {
   get: (key: string) => unknown;
@@ -166,6 +166,13 @@ cycle.self = cycle;
 const checks: [string, boolean][] = [
   ["no imports from outside the package", outsideImports.length === 0],
   ["engine version is the latest contract", ENGINE_VERSION === 1],
+  [
+    "a fill document differs from the default only by the data-ov-fill root attribute",
+    buildViewDocument(1, "", [], { fill: true }) ===
+      emptyDocument.replace("<html>", "<html data-ov-fill>") &&
+      buildViewDocument(1, "", [], { fill: false }) ===
+        buildViewDocument(1, ""),
+  ],
   [
     "the bootstrap ignores unknown notifications",
     bootstrapRun.initialized && bootstrapRun.ignored,
@@ -355,6 +362,10 @@ const checks: [string, boolean][] = [
         p.includes("## Layout") &&
         p.includes(`${MAX_FRAME_HEIGHT.toLocaleString("en-US")} px`),
     ),
+  ],
+  [
+    "prompt names the attribute of a frame with a fixed height",
+    prompts.every((p) => p.includes("the attribute data-ov-fill")),
   ],
   [
     "prompt states the size cap",

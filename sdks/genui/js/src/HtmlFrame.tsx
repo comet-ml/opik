@@ -37,6 +37,7 @@ export interface HtmlFrameProps {
   onError?: (error: Error) => void;
   state?: ViewState | null;
   onStateChange?: (state: ViewState) => void;
+  fill?: boolean;
 }
 
 const STOPPED = "The view tried to leave its sandbox and was stopped.";
@@ -96,6 +97,7 @@ export function HtmlFrame({
   onError,
   state,
   onStateChange,
+  fill = false,
 }: HtmlFrameProps) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [frameHeight, setFrameHeight] = useState(initialHeight);
@@ -114,8 +116,8 @@ export function HtmlFrame({
     pending: ViewState | null;
   }>({ last: 0, timer: 0, pending: null });
   const srcDoc = useMemo(
-    () => buildViewDocument(engineVersion, html, libraries),
-    [engineVersion, html, libraries],
+    () => buildViewDocument(engineVersion, html, libraries, { fill }),
+    [engineVersion, html, libraries, fill],
   );
   const [navigatedFrom, setNavigatedFrom] = useState<string | null>(null);
   const mounted = srcDoc !== null;
@@ -322,7 +324,8 @@ export function HtmlFrame({
       sandbox="allow-scripts"
       srcDoc={srcDoc}
       onLoad={onLoad}
-      style={{ height: frameHeight }}
+      style={{ height: fill ? "100%" : frameHeight }}
+      data-view-fill={fill ? "" : undefined}
       data-view-loads={loads}
       data-view-initialized={initialized}
     />

@@ -51,6 +51,10 @@ const adapter: HostAdapter = {
 
 Where the state lives is the host's choice; the view never sees it. Opik saves it in the dashboard widget's config, the Ollie console keeps it in memory for the life of the chat view. `ViewHost` calls `loadState` once per frame mount. `HtmlFrame` validates every state the view sends with `sanitizeViewState`, keeps it to `MAX_VIEW_STATE_LENGTH` characters and `MAX_VIEW_STATE_KEYS` keys and writes at most once per `VIEW_STATE_MIN_INTERVAL_MS`.
 
+### Filling a fixed-height box
+
+A host that gives the view a box of fixed height, such as a dashboard cell, sets `fill: true` on the adapter. The frame then takes the box's height and the document root carries `data-ov-fill`; nothing else in the document changes and no message is sent. The view scrolls inside the frame; the guidance tells the author what the attribute means. The box must have a definite height.
+
 ## Entry points
 
 | Import                          | What it is                                                                                                                                                                                                                |

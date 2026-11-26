@@ -19,6 +19,7 @@ export interface HostAdapter {
   onError?: (error: Error) => void;
   loadState?: () => ViewState | null;
   saveState?: (state: ViewState) => void;
+  fill?: boolean;
 }
 
 export interface ViewHostProps {
@@ -161,6 +162,7 @@ export function ViewHost({ view, adapter }: ViewHostProps) {
     <div
       className="ov-view"
       data-theme={theme}
+      data-fill={adapter.fill ? "" : undefined}
       style={TOKENS[theme] as CSSProperties}
     >
       {load.status === "ready" && load.view === view ? (
@@ -173,6 +175,7 @@ export function ViewHost({ view, adapter }: ViewHostProps) {
           onError={(error) => onError.current?.(error)}
           state={stateful ? load.state : undefined}
           onStateChange={stateful ? saveState : undefined}
+          fill={adapter.fill}
         />
       ) : load.status === "failed" ? (
         <div className="ov-error">{load.error.message}</div>
