@@ -1,20 +1,27 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PROVIDER_MODEL_TYPE, PROVIDER_TYPE } from "@/types/providers";
+import {
+  OpenRouterRegion,
+  PROVIDER_MODEL_TYPE,
+  PROVIDER_TYPE,
+} from "@/types/providers";
 import { LlmModelsByProvider } from "@/api/llm/useLlmModels";
 import {
   RULE_DEFAULT_MODEL_BY_PROVIDER,
   RULE_LAST_PICKED_MODEL,
 } from "./constants";
-import useRuleDefaultModel from "./useRuleDefaultModel";
+import useRuleDefaultModel, {
+  useCalculateRuleDefaultModel,
+} from "./useRuleDefaultModel";
 
 const registry = vi.hoisted(() => {
-  const model = (id: string, label?: string) => ({
+  const model = (id: string, label?: string, regions?: string[]) => ({
     id,
     label,
     structured_output: false,
     reasoning: false,
+    regions,
   });
   return {
     data: {
@@ -23,9 +30,23 @@ const registry = vi.hoisted(() => {
         model("gpt-4o-mini", "GPT 4o Mini"),
         model("gpt-live-1"),
       ],
+      openrouter: [
+        model("openai/gpt-4o", "openai/gpt-4o", ["global"]),
+        model("openai/gpt-5.5", "openai/gpt-5.5", ["global", "eu"]),
+        model("mistralai/mistral-large", "mistralai/mistral-large", [
+          "global",
+          "eu",
+          "us",
+        ]),
+      ],
     } as LlmModelsByProvider,
   };
 });
+
+const openRouterRegion = vi.hoisted(() => ({
+  data: undefined as OpenRouterRegion | undefined,
+  isFetched: true,
+}));
 
 vi.mock("@/api/llm/useLlmModels", () => ({
   default: () => ({
@@ -34,6 +55,23 @@ vi.mock("@/api/llm/useLlmModels", () => ({
     isFetched: true,
     isError: false,
     error: null,
+  }),
+}));
+
+// Answers like a server whose two OpenRouter URLs are both in the region: Jev is listed as unavailable on eu and us.
+vi.mock("@/api/provider-keys/useOpenRouterRegion", () => ({
+  default: () => ({
+    isFetched: openRouterRegion.isFetched,
+    data: openRouterRegion.data && {
+      region: openRouterRegion.data,
+      unavailable_decision_models:
+        openRouterRegion.data === "eu" || openRouterRegion.data === "us"
+          ? ["~typesafe/jev-latest", "typesafe/jev-1.13"].map((model) => ({
+              model,
+              region: openRouterRegion.data,
+            }))
+          : [],
+    },
   }),
 }));
 
@@ -60,6 +98,7 @@ vi.mock("@/api/provider-keys/useProviderKeys", () => {
 describe("useRuleDefaultModel", () => {
   beforeEach(() => {
     localStorage.clear();
+    openRouterRegion.data = undefined;
   });
 
   it.each<[string, PROVIDER_MODEL_TYPE, PROVIDER_MODEL_TYPE | undefined]>([
@@ -83,4 +122,42 @@ describe("useRuleDefaultModel", () => {
       provider: PROVIDER_TYPE.OPEN_AI,
     });
   });
+});
+
+describe("useCalculateRuleDefaultModel in a regional OpenRouter setup", () => {
+  const openRouter = [PROVIDER_TYPE.OPEN_ROUTER];
+
+  beforeEach(() => {
+    openRouterRegion.data = undefined;
+  });
+
+  it.each<[OpenRouterRegion | undefined, string]>([
+    [undefined, "openai/gpt-5.5"],
+    ["global", "openai/gpt-5.5"],
+    ["eu", "openai/gpt-5.5"],
+    ["us", "mistralai/mistral-large"],
+  ])(
+    "starts a new OpenRouter rule in the %s region on %s",
+    (region, expected) => {
+      openRouterRegion.data = region;
+      const { result } = renderHook(() => useCalculateRuleDefaultModel());
+
+      expect(result.current("", openRouter)).toBe(expected);
+    },
+  );
+
+  it.each<[OpenRouterRegion, string, string]>([
+    ["eu", "mistralai/mistral-large", "mistralai/mistral-large"],
+    ["eu", "openai/gpt-4o", "openai/gpt-5.5"],
+  ])(
+    "in the %s region, a remembered %s starts the rule on %s",
+    (region, lastPicked, expected) => {
+      openRouterRegion.data = region;
+      const { result } = renderHook(() => useCalculateRuleDefaultModel());
+
+      expect(
+        result.current(lastPicked as PROVIDER_MODEL_TYPE, openRouter),
+      ).toBe(expected);
+    },
+  );
 });

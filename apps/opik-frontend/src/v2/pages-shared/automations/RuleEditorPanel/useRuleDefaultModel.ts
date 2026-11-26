@@ -18,8 +18,12 @@ export type RuleDefaultModel = {
 };
 
 export const useCalculateRuleDefaultModel = () => {
-  const { calculateModelProvider, calculateDefaultModel, isDropdownModel } =
-    useLLMProviderModelsData();
+  const {
+    calculateModelProvider,
+    calculateDefaultModel,
+    isDropdownModel,
+    getModelUnavailableReason,
+  } = useLLMProviderModelsData();
 
   return useCallback(
     (
@@ -40,13 +44,21 @@ export const useCalculateRuleDefaultModel = () => {
 
       const composedProvider = preferredProvider ?? first(setupProviders);
       if (!composedProvider) return "";
-      return (
+      const ruleDefaultModel =
         RULE_DEFAULT_MODEL_BY_PROVIDER[
           parseComposedProviderType(composedProvider)
-        ] ?? calculateDefaultModel("", setupProviders, composedProvider)
-      );
+        ];
+      return ruleDefaultModel &&
+        !getModelUnavailableReason(ruleDefaultModel, composedProvider)
+        ? ruleDefaultModel
+        : calculateDefaultModel("", setupProviders, composedProvider);
     },
-    [calculateModelProvider, calculateDefaultModel, isDropdownModel],
+    [
+      calculateModelProvider,
+      calculateDefaultModel,
+      isDropdownModel,
+      getModelUnavailableReason,
+    ],
   );
 };
 

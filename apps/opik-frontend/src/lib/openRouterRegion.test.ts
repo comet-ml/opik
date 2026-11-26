@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   getDecisionModelUnavailableReason,
   getOpenRouterRegionName,
+  getOpenRouterUnavailableReason,
+  isRegionalOpenRouterRegion,
 } from "@/lib/openRouterRegion";
 import { PROVIDER_MODEL_TYPE } from "@/types/providers";
 
@@ -52,4 +54,44 @@ describe("getDecisionModelUnavailableReason", () => {
       ),
     ).toBeUndefined();
   });
+});
+
+describe("isRegionalOpenRouterRegion", () => {
+  it.each([
+    ["eu", true],
+    ["us", true],
+    ["global", false],
+    ["unknown", false],
+    [undefined, false],
+  ] as const)("is %s regional: %s", (region, regional) => {
+    expect(isRegionalOpenRouterRegion(region)).toBe(regional);
+  });
+});
+
+describe("getOpenRouterUnavailableReason", () => {
+  it("names the region a model's hosts leave out", () => {
+    expect(getOpenRouterUnavailableReason(["global", "us"], "eu")).toBe(
+      "Not available in OpenRouter's EU region",
+    );
+    expect(getOpenRouterUnavailableReason([], "us")).toBe(
+      "Not available in OpenRouter's US region",
+    );
+  });
+
+  it("keeps a model its region serves", () => {
+    expect(
+      getOpenRouterUnavailableReason(["global", "eu"], "eu"),
+    ).toBeUndefined();
+  });
+
+  it("keeps a model nobody checked the regions of", () => {
+    expect(getOpenRouterUnavailableReason(undefined, "eu")).toBeUndefined();
+  });
+
+  it.each(["global", "unknown", undefined] as const)(
+    "keeps every model for %s",
+    (region) => {
+      expect(getOpenRouterUnavailableReason([], region)).toBeUndefined();
+    },
+  );
 });
