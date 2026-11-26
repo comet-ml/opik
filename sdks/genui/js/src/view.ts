@@ -62,3 +62,5 @@ export const sanitizeViewState = (value: unknown): ViewState | null => {
     return null;
   return parsed as ViewState;
 };
+
+export const SUMMARY_MAX_LENGTH = 120;

@@ -16,10 +16,12 @@ sdks/genui/js/src/ViewHost.tsx    the host wrapper: refuses unsupported views, r
 sdks/genui/js/src/tokens.ts       --ov- token values for light and dark
 sdks/genui/js/src/guidance.ts     the authoring prompt per area
 sdks/genui/js/src/view.ts         view and input types, areas, libraries, size and height caps, view-state limits
+sdks/genui/js/src/authoring.ts    output shape (text and JSON Schema), repair prompt
+sdks/genui/js/src/queries.ts      query contract for a widget input, ClickHouse schema reference
 sdks/genui/js/libraries/          one entry per library a view may declare
 sdks/genui/js/scripts/smoke.ts    the test suite
 sdks/genui/dev-host/check.mjs     the browser check of the sandbox
-sdks/genui/python/                opik-genui: the same constants, prompt()
+sdks/genui/python/                opik-genui: the same constants and texts, prompt(), repair_prompt()
 ```
 
 ## Critical Gotchas
@@ -42,7 +44,7 @@ Nobody parses or lints the HTML. Safety comes from `sandbox="allow-scripts"`, th
 
 ### One entry point per file
 
-The npm package exports `opik-genui/ViewHost`, `opik-genui/HtmlFrame`, `opik-genui/contract`, `opik-genui/tokens`, `opik-genui/view`, `opik-genui/libraries/vega.js`, `opik-genui/libraries/table.js` and `opik-genui/styles.css`; add a new public file to `js/package.json` `exports` and `js/tsup.config.ts`. There is no index file.
+The npm package exports `opik-genui/ViewHost`, `opik-genui/HtmlFrame`, `opik-genui/contract`, `opik-genui/tokens`, `opik-genui/view`, `opik-genui/libraries/vega.js`, `opik-genui/libraries/table.js` and `opik-genui/styles.css`; add a new public file to `js/package.json` `exports` and `js/tsup.config.ts`. There is no index file. `guidance.ts`, `authoring.ts` and `queries.ts` are not entry points: they are texts for authors, emitted into the Python package.
 
 ### View state is part of the v1 bootstrap
 

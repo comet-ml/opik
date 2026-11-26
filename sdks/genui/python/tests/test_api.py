@@ -25,6 +25,8 @@ def test_constants__match_engine_json():
         == 500
     )
     assert opik_genui.TOKENS == engine["tokens"]
+    assert opik_genui.OUTPUT_SCHEMA == engine["output_schema"]
+    assert opik_genui.SUMMARY_MAX_LENGTH == engine["summary_max_length"]
 
 
 def test_tokens__light_and_dark_define_the_same_names():
@@ -53,3 +55,18 @@ def test_prompt__unknown_area__raises():
     with pytest.raises(ValueError, match='unknown area "dashboard"'):
         opik_genui.prompt("dashboard")
 
+
+def test_repair_prompt__substitutes_once():
+    text = opik_genui.repair_prompt(html="<p>{{error}}</p>", error="boom {{html}}")
+    assert "Error:\nboom {{html}}\n\nPrevious html:\n<p>{{error}}</p>" in text
+    assert text.startswith("## Repair")
+
+
+def test_the_schema_reference_is_its_core_part_followed_by_the_extended_one():
+    core = opik_genui.CLICKHOUSE_SCHEMA_CORE
+    extended = opik_genui.CLICKHOUSE_SCHEMA_EXTENDED
+
+    assert opik_genui.CLICKHOUSE_SCHEMA == f"{core}\n\n{extended}"
+    assert "## traces" in core and "## Join keys" in core
+    assert "## experiments" not in core
+    assert extended.startswith("## feedback_scores")

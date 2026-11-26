@@ -12,8 +12,19 @@ const AREA_TARGETS: Record<Area, string> = {
     "a dashboard widget, a grid cell from about 300 px wide up to the full width of the page",
 };
 
+export const WIDGET_GRID = {
+  columns: 6,
+  max_rows: 12,
+  row_height: 75,
+} as const;
+
 const AREA_RULES: Record<Area, readonly string[]> = {
   widget: [
+    "## Widget size",
+    `- The dashboard grid is ${WIDGET_GRID.columns} columns wide and a row is ${WIDGET_GRID.row_height} px high. Return the size of the widget as columns, 1 to ${WIDGET_GRID.columns}, and rows, 1 to ${WIDGET_GRID.max_rows}.`,
+    "- Pick the smallest size that shows the content well. Usual sizes, as columns by rows: a KPI, 1 by 2; one chart, or a short list or table of a few columns, 2 by 4; a time series over many points, a chart with many categories, or a table of several columns, 4 by 4; a table of many rows and columns, or several related charts, 6 by 6.",
+    "- The view still has to work at any size, because it is also shown in narrow places and can be resized.",
+    "",
     "## Widget height",
     "- A dashboard widget is a box of fixed height, and Opik marks the document root with data-ov-fill when the frame has that height. Fill it: give html[data-ov-fill] and html[data-ov-fill] body height:100% and let the main block, such as a chart, take the height that is left; content that is taller scrolls inside the view. Write these rules under html[data-ov-fill], so the same view still takes the height of its content elsewhere.",
     "",

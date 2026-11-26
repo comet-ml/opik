@@ -10,7 +10,9 @@ import {
   VIEW_CSP,
   buildViewDocument,
 } from "../src/contract";
-import { prompt } from "../src/guidance";
+import { OUTPUT_SCHEMA, OUTPUT_SHAPE } from "../src/authoring";
+import { WIDGET_GRID, prompt } from "../src/guidance";
+import { QUERY_CONTRACT } from "../src/queries";
 import { HtmlFrame } from "../src/HtmlFrame";
 import { TOKENS, TOKEN_NAMES } from "../src/tokens";
 import { ViewHost, unsupportedReason } from "../src/ViewHost";
@@ -426,6 +428,32 @@ const checks: [string, boolean][] = [
     prompts.every((p) =>
       p.includes(`${MAX_HTML_LENGTH.toLocaleString("en-US")} characters`),
     ),
+  ],
+  [
+    "the output shape names every library",
+    LIBRARIES.every((name) => OUTPUT_SHAPE.includes(`"${name}"`)),
+  ],
+  [
+    "output schema limits the widget size to the grid and allows every library",
+    OUTPUT_SCHEMA.properties.columns.maximum === WIDGET_GRID.columns &&
+      OUTPUT_SCHEMA.properties.rows.maximum === WIDGET_GRID.max_rows &&
+      OUTPUT_SCHEMA.properties.libraries.items.enum.join() === LIBRARIES.join(),
+  ],
+  [
+    "the widget prompt states the grid",
+    prompt("widget").includes(`${WIDGET_GRID.columns} columns wide`) &&
+      prompt("widget").includes(`rows, 1 to ${WIDGET_GRID.max_rows}`),
+  ],
+  [
+    "the widget prompt carries no query or schema rules",
+    prompts.every(
+      (p) => !p.includes("{{window_start}}") && !p.includes("ClickHouse"),
+    ),
+  ],
+  [
+    "query contract names both window placeholders",
+    QUERY_CONTRACT.includes("{{window_start}}") &&
+      QUERY_CONTRACT.includes("{{window_end}}"),
   ],
 ];
 
