@@ -24,9 +24,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -276,6 +278,76 @@ class LlmModelRegistryServiceTest {
                         .supportedParameters(List.of())
                         .reasoningEfforts(List.of())
                         .build());
+    }
+
+    @Test
+    void loadKeepsEachOpenRouterModelsRegionsAndLeavesUncheckedModelsWithout() {
+        var config = new LlmModelRegistryConfig();
+        config.setDefaultResource("llm-models-test-openrouter-regions.yaml");
+
+        var service = new LlmModelRegistryService(config);
+
+        assertThat(service.getRegistry().get("openrouter"))
+                .extracting(LlmModelDefinition::id, LlmModelDefinition::regions)
+                .containsExactly(
+                        tuple("openai/gpt-5.5", List.of("global", "eu", "us")),
+                        tuple("openai/gpt-4o", List.of("global")),
+                        tuple("openai/retired", List.of()),
+                        tuple("acme/unchecked", null));
+    }
+
+    @Test
+    void mergeKeepsTheRegionsAnOverrideLeavesOutAndTakesThemEvenEmpty() {
+        var defaults = Map.of(
+                "openrouter", List.of(
+                        ModelEntry.builder().id("openai/gpt-5.5").regions(List.of("global", "eu")).build(),
+                        ModelEntry.builder().id("openai/gpt-4o").regions(List.of("global")).build()));
+        var overrides = Map.of(
+                "openrouter", List.of(
+                        ModelEntry.builder().id("openai/gpt-5.5").label("openai/gpt-5.5").build(),
+                        ModelEntry.builder().id("openai/gpt-4o").regions(List.of()).build()));
+
+        var merged = LlmModelRegistryService.merge(defaults, overrides);
+
+        assertThat(merged.get("openrouter")).containsExactly(
+                ModelEntry.builder().id("openai/gpt-5.5").label("openai/gpt-5.5")
+                        .regions(List.of("global", "eu")).build(),
+                ModelEntry.builder().id("openai/gpt-4o").regions(List.of()).build());
+    }
+
+    @Test
+    void remoteRegistryWithoutRegionsKeepsTheBundledOnes() {
+        var remoteYaml = """
+                openrouter:
+                  - id: "openai/gpt-5.5"
+                    label: "openai/gpt-5.5"
+                    structuredOutput: true
+                  - id: "acme/new-on-the-cdn"
+                    label: "acme/new-on-the-cdn"
+                """;
+        var config = new LlmModelRegistryConfig();
+        config.setDefaultResource("llm-models-test-openrouter-regions.yaml");
+        config.setRemoteEnabled(true);
+        config.setRemoteUrl("https://cdn.example.com/models.yaml");
+
+        var service = new LlmModelRegistryService(config, mockHttpClient(200, remoteYaml));
+
+        assertThat(service.getRegistry().get("openrouter"))
+                .filteredOn(model -> Set.of("openai/gpt-5.5", "acme/new-on-the-cdn").contains(model.id()))
+                .extracting(LlmModelDefinition::id, LlmModelDefinition::structuredOutput, LlmModelDefinition::regions)
+                .containsExactly(
+                        tuple("openai/gpt-5.5", true, List.of("global", "eu", "us")),
+                        tuple("acme/new-on-the-cdn", false, null));
+    }
+
+    @Test
+    void defaultResourceCarriesOpenRouterRegions() {
+        var service = new LlmModelRegistryService(new LlmModelRegistryConfig());
+
+        assertThat(service.getRegistry().get("openrouter"))
+                .anySatisfy(model -> assertThat(model.regions()).contains("eu"))
+                .anySatisfy(model -> assertThat(model.regions()).contains("us"))
+                .anySatisfy(model -> assertThat(model.regions()).containsExactly("global"));
     }
 
     @Test
