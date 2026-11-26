@@ -58,7 +58,8 @@ const OptimizationModelSelect: React.FC<OptimizationModelSelectProps> = ({
   const [openConfigDialog, setOpenConfigDialog] = useState(false);
 
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
-  const { providerModels } = useLLMProviderModelsData();
+  const { providerModels, getModelUnavailableReason } =
+    useLLMProviderModelsData();
 
   const {
     permissions: { canUpdateAIProviders },
@@ -102,6 +103,7 @@ const OptimizationModelSelect: React.FC<OptimizationModelSelectProps> = ({
   );
 
   const selectedInfo = useMemo(() => resolveInfo(value), [resolveInfo, value]);
+  const unavailableReason = getModelUnavailableReason(value);
 
   const handleOpenChange = useCallback((open: boolean) => {
     setIsSelectOpen(open);
@@ -353,6 +355,14 @@ const OptimizationModelSelect: React.FC<OptimizationModelSelectProps> = ({
           </div>
         </SelectContent>
       </Select>
+      {unavailableReason && (
+        <span
+          className="comet-body-xs mt-1 block text-destructive"
+          data-testid="model-unavailable-reason"
+        >
+          {unavailableReason}
+        </span>
+      )}
       {canUpdateAIProviders && (
         <ManageAIProviderDialog
           key={resetDialogKeyRef.current}
