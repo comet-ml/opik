@@ -12,8 +12,10 @@ import {
   RULE_LAST_PICKED_MODEL,
 } from "./constants";
 import useRuleDefaultModel, {
+  calculateDecisionRuleDefaultModel,
   useCalculateRuleDefaultModel,
 } from "./useRuleDefaultModel";
+import { DECISION_MODELS } from "@/constants/decisionModels";
 
 const registry = vi.hoisted(() => {
   const model = (id: string, label?: string, regions?: string[]) => ({
@@ -120,6 +122,7 @@ describe("useRuleDefaultModel", () => {
     expect(result.current.defaultModel).toEqual({
       model: expected,
       provider: PROVIDER_TYPE.OPEN_AI,
+      decisionModel: DECISION_MODELS[0].value,
     });
   });
 });
@@ -160,4 +163,34 @@ describe("useCalculateRuleDefaultModel in a regional OpenRouter setup", () => {
       ).toBe(expected);
     },
   );
+});
+
+describe("the Decision model rule default", () => {
+  beforeEach(() => {
+    openRouterRegion.data = undefined;
+  });
+
+  it.each<[OpenRouterRegion | undefined, PROVIDER_MODEL_TYPE]>([
+    [undefined, DECISION_MODELS[0].value],
+    ["global", DECISION_MODELS[0].value],
+    ["eu", PROVIDER_MODEL_TYPE.GPT_6_LUNA],
+    ["us", PROVIDER_MODEL_TYPE.GPT_6_LUNA],
+  ])(
+    "with an OpenAI key, starts in the %s region on %s",
+    (region, expected) => {
+      openRouterRegion.data = region;
+      const { result } = renderHook(() => useRuleDefaultModel());
+
+      expect(result.current.defaultModel.decisionModel).toBe(expected);
+    },
+  );
+
+  it("starts on no model when Jev can't run and no Decisions API provider is set up", () => {
+    expect(
+      calculateDecisionRuleDefaultModel(
+        [PROVIDER_TYPE.OPEN_ROUTER, PROVIDER_TYPE.ANTHROPIC],
+        () => "Not available in OpenRouter's EU region",
+      ),
+    ).toBe("");
+  });
 });

@@ -22,7 +22,12 @@ import {
   DECISIONS_API_MODELS,
 } from "@/constants/decisionModels";
 import SelectBox from "@/shared/SelectBox/SelectBox";
-import { getDecisionModelUnavailableReason } from "@/lib/openRouterRegion";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
+import {
+  getDecisionModelUnavailableReason,
+  getJevUnavailableReason,
+} from "@/lib/openRouterRegion";
+import { cn } from "@/lib/utils";
 import ManageAIProviderDialog from "@/v2/pages-shared/llm/ManageAIProviderDialog/ManageAIProviderDialog";
 import { EvaluationRuleFormType } from "@/v2/pages-shared/automations/RuleEditorPanel/schema";
 import { getRecordErrorKeys } from "@/v2/pages-shared/automations/RuleEditorPanel/helpers";
@@ -63,10 +68,20 @@ export const DecisionModelSelect: React.FC<{
   const [connectOpen, setConnectOpen] = useState(false);
 
   const model = form.watch("llmJudgeDetails.model");
-  // DECISION_MODELS (Jev) are all OpenRouter's.
+  const noModelReason = model
+    ? undefined
+    : getJevUnavailableReason(unavailableDecisionModels);
+  // DECISION_MODELS (Jev) are all OpenRouter's. With no model picked because Jev can't run here, connecting a
+  // Decisions API model's provider is what helps.
   const provider =
     DECISIONS_API_MODELS.find((decisionModel) => decisionModel.value === model)
-      ?.provider ?? PROVIDER_TYPE.OPEN_ROUTER;
+      ?.provider ??
+    (noModelReason
+      ? DECISIONS_API_MODELS[0].provider
+      : PROVIDER_TYPE.OPEN_ROUTER);
+  const hasModelError = Boolean(
+    get(form.formState.errors, ["llmJudgeDetails", "model", "message"]),
+  );
   const providerLabel = PROVIDERS[provider].label;
   const isConnected = (data?.content ?? []).some(
     (providerKey) => providerKey.provider === provider,
@@ -99,13 +114,20 @@ export const DecisionModelSelect: React.FC<{
           })
         }
         options={options}
+        placeholder="Select a model"
         testId="decision-model-select"
-        className="comet-body-xs h-6 w-auto gap-1 px-1 text-muted-slate"
+        className={cn(
+          "comet-body-xs h-6 w-auto shrink-0 gap-1 px-1 text-muted-slate",
+          hasModelError &&
+            "text-destructive data-[placeholder]:text-destructive",
+        )}
       />
-      {unavailableReason && (
-        <span className="comet-body-xs text-destructive">
-          {unavailableReason}
-        </span>
+      {(unavailableReason ?? noModelReason) && (
+        <TooltipWrapper content={unavailableReason ?? noModelReason}>
+          <span className="comet-body-xs min-w-0 truncate text-destructive">
+            {unavailableReason ?? noModelReason}
+          </span>
+        </TooltipWrapper>
       )}
       {!unavailableReason &&
         !isPending &&

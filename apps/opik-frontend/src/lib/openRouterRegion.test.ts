@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   getDecisionModelUnavailableReason,
+  getJevUnavailableReason,
   getOpenRouterRegionName,
   getOpenRouterUnavailableReason,
   isRegionalOpenRouterRegion,
@@ -92,6 +93,27 @@ describe("getOpenRouterUnavailableReason", () => {
     "keeps every model for %s",
     (region) => {
       expect(getOpenRouterUnavailableReason([], region)).toBeUndefined();
+    },
+  );
+});
+
+describe("getJevUnavailableReason", () => {
+  it.each([
+    ["eu", "TypeSafe Jev is not available in OpenRouter's EU region"],
+    ["us", "TypeSafe Jev is not available in OpenRouter's US region"],
+  ] as const)(
+    "says Jev can't run when the server lists it in %s",
+    (region, reason) => {
+      expect(
+        getJevUnavailableReason(JEV_MODELS.map((model) => ({ model, region }))),
+      ).toBe(reason);
+    },
+  );
+
+  it.each([[], undefined])(
+    "says nothing when the server lists none (%j)",
+    (unavailable) => {
+      expect(getJevUnavailableReason(unavailable)).toBeUndefined();
     },
   );
 });
