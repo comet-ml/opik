@@ -4,6 +4,7 @@ import com.comet.opik.api.DashboardSavedQuery;
 import com.comet.opik.domain.DashboardSavedQueryService;
 import com.comet.opik.infrastructure.CustomChartsConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.auth.RequestContext;
 import jakarta.ws.rs.ServerErrorException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
@@ -29,7 +30,7 @@ class DashboardSavedQueriesPublicResourceOffTest {
         var customCharts = new CustomChartsConfig();
         customCharts.setEnabled(true);
         var resource = new DashboardSavedQueriesPublicResource(dashboardSavedQueryService, serviceToggles,
-                customCharts);
+                customCharts, () -> RequestContext.builder().build());
 
         var query = DashboardSavedQuery.builder().sql("SELECT toJSONString(map('ok', 1)) AS result").build();
         assertThatThrownBy(() -> resource.save(query, mock(UriInfo.class)))

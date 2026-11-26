@@ -129,7 +129,12 @@ class DashboardSavedQueriesPublicResourceTest {
                                 new CustomConfig("customCharts.enabled", "true"),
                                 new CustomConfig("customCharts.publicEndpointsEnabled", "true"),
                                 new CustomConfig("customCharts.maxConcurrentQueriesPerWorkspace",
-                                        String.valueOf(MAX_CONCURRENT_QUERIES))))
+                                        String.valueOf(MAX_CONCURRENT_QUERIES)),
+                                // On so the redaction refusal can be reached; callers holding original_data_view
+                                // are unaffected.
+                                new CustomConfig("redaction.enabled", "true"),
+                                new CustomConfig("redaction.rules", """
+                                        [{"regex":"\\\\d{3}-\\\\d{3}-\\\\d{4}","replace":"[PHONE]"}]""")))
                         .build());
     }
 
@@ -151,9 +156,9 @@ class DashboardSavedQueriesPublicResourceTest {
         ClientSupportUtils.config(client);
         analyticsQueriesClient = new AnalyticsQueriesClient(client, baseURI);
 
-        AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY_A, WORKSPACE_NAME_A, WORKSPACE_ID_A, USER);
-        AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY_B, WORKSPACE_NAME_B, WORKSPACE_ID_B, USER);
-        AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY_C, WORKSPACE_NAME_C, WORKSPACE_ID_C, USER);
+        mockOriginalDataViewer(API_KEY_A, WORKSPACE_NAME_A, WORKSPACE_ID_A);
+        mockOriginalDataViewer(API_KEY_B, WORKSPACE_NAME_B, WORKSPACE_ID_B);
+        mockOriginalDataViewer(API_KEY_C, WORKSPACE_NAME_C, WORKSPACE_ID_C);
 
         projectIdA = new ProjectResourceClient(client, baseURI, factory)
                 .createProject(UUID.randomUUID().toString(), API_KEY_A, WORKSPACE_NAME_A);
@@ -267,6 +272,34 @@ class DashboardSavedQueriesPublicResourceTest {
     }
 
     @Test
+    @DisplayName("a caller without project data view is refused saving with 403, as a run would refuse it")
+    void saveDashboardQuery__whenProjectDataViewDenied__thenForbidden() {
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
+
+        try (var response = callSave(WINDOWED_QUERY, null, apiKey, workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(Response.Status.FORBIDDEN.getStatusCode());
+        }
+    }
+
+    @Test
+    @DisplayName("a redacted caller is refused saving with 403, since a save outcome reads unmasked data")
+    void saveDashboardQuery__whenCallerRedacted__thenForbidden() {
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspaceWithPermissions(wireMock.server(), apiKey, workspaceName,
+                UUID.randomUUID().toString(), USER, List.of());
+
+        try (var response = callSave(WINDOWED_QUERY, null, apiKey, workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(Response.Status.FORBIDDEN.getStatusCode());
+            assertThat(response.readEntity(String.class))
+                    .contains(WorkspaceUserPermission.ORIGINAL_DATA_VIEW.getValue());
+        }
+    }
+
+    @Test
     @DisplayName("a caller without dashboard view is refused reading with 403")
     void getDashboardQuery__whenDashboardViewDenied__thenForbidden() {
         String apiKey = UUID.randomUUID().toString();
@@ -284,8 +317,7 @@ class DashboardSavedQueriesPublicResourceTest {
     void saveDashboardQuery__whenAnalyticsQueriesBudgetSpent__thenSaveAndRunTooManyRequests() {
         String apiKey = UUID.randomUUID().toString();
         String workspaceName = UUID.randomUUID().toString();
-        AuthTestUtils.mockTargetWorkspaceWithPermissions(wireMock.server(), apiKey, workspaceName,
-                UUID.randomUUID().toString(), USER, List.of(WorkspaceUserPermission.ORIGINAL_DATA_VIEW.getValue()));
+        mockOriginalDataViewer(apiKey, workspaceName, UUID.randomUUID().toString());
 
         for (int i = 0; i < RATE_LIMIT; i++) {
             try (var response = callSave(WINDOWED_QUERY, null, apiKey, workspaceName)) {
@@ -344,5 +376,10 @@ class DashboardSavedQueriesPublicResourceTest {
 
     private WebTarget savedQueries() {
         return client.target("%s/v1/private/dashboard-saved-queries".formatted(baseURI));
+    }
+
+    private void mockOriginalDataViewer(String apiKey, String workspaceName, String workspaceId) {
+        AuthTestUtils.mockTargetWorkspaceWithPermissions(wireMock.server(), apiKey, workspaceName, workspaceId, USER,
+                List.of(WorkspaceUserPermission.ORIGINAL_DATA_VIEW.getValue()));
     }
 }

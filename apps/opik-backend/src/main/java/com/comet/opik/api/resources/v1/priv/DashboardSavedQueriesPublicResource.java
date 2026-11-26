@@ -6,9 +6,11 @@ import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.domain.DashboardSavedQueryService;
 import com.comet.opik.infrastructure.CustomChartsConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.infrastructure.redaction.RedactionGuard;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -17,6 +19,7 @@ import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.inject.Inject;
+import jakarta.inject.Provider;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.Consumes;
@@ -43,6 +46,9 @@ import java.util.UUID;
  * through a widget, by reference, never through this resource. Save spends the same per-workspace rate limit and
  * concurrent-query slots as {@link AnalyticsQueriesPublicResource}: its checks query ClickHouse as the EXTENDED user
  * too. Ollie's internal save is not counted against the slots, like the rest of its chart authoring.
+ * <p>
+ * Save is gated like a run: the checks evaluate subqueries over the workspace's data, so whether a save is accepted
+ * depends on that data.
  */
 @Path("/v1/private/dashboard-saved-queries")
 @Produces(MediaType.APPLICATION_JSON)
@@ -55,6 +61,7 @@ public class DashboardSavedQueriesPublicResource {
     private final DashboardSavedQueryService dashboardSavedQueryService;
     private final ServiceTogglesConfig serviceToggles;
     private final CustomChartsConfig customCharts;
+    private final Provider<RequestContext> requestContext;
 
     // Hand-written rather than Lombok's: image builds do not read lombok.config, so a generated constructor loses the
     // @Config qualifiers and customCharts is injected as an empty default instance (OPIK-8548).
@@ -62,10 +69,12 @@ public class DashboardSavedQueriesPublicResource {
     public DashboardSavedQueriesPublicResource(
             @NonNull DashboardSavedQueryService dashboardSavedQueryService,
             @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceToggles,
-            @NonNull @Config("customCharts") CustomChartsConfig customCharts) {
+            @NonNull @Config("customCharts") CustomChartsConfig customCharts,
+            @NonNull Provider<RequestContext> requestContext) {
         this.dashboardSavedQueryService = dashboardSavedQueryService;
         this.serviceToggles = serviceToggles;
         this.customCharts = customCharts;
+        this.requestContext = requestContext;
     }
 
     @POST
@@ -73,15 +82,17 @@ public class DashboardSavedQueriesPublicResource {
             @ApiResponse(responseCode = "201", description = "Created", headers = {
                     @Header(name = "Location", required = true, example = "${basePath}/v1/private/dashboard-saved-queries/{id}", schema = @Schema(implementation = String.class))}, content = @Content(schema = @Schema(implementation = DashboardSavedQuery.class))),
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "422", description = "Unprocessable Content", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "429", description = "Too many analytics queries, or too many running in the workspace; retry after the Retry-After delay", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "501", description = "Custom Charts or its public endpoints are not enabled")})
-    @RequiredPermissions(WorkspaceUserPermission.DASHBOARD_CREATE)
+    @RequiredPermissions({WorkspaceUserPermission.DASHBOARD_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
     @RateLimited(value = "analyticsQueries:{workspaceId}", shouldAffectWorkspaceLimit = false, shouldAffectUserGeneralLimit = false)
     public Response save(
             @RequestBody(content = @Content(schema = @Schema(implementation = DashboardSavedQuery.class))) @NotNull @Valid DashboardSavedQuery query,
             @Context UriInfo uriInfo) {
         requireEnabled();
+        RedactionGuard.rejectUnmaskable(requestContext.get().isRedactResponse(), "Custom Charts free-form SQL");
         var saved = dashboardSavedQueryService.createInWorkspaceSlot(query);
         var uri = uriInfo.getAbsolutePathBuilder().path(saved.id().toString()).build();
         return Response.created(uri).entity(saved).build();
