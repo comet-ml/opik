@@ -42,11 +42,11 @@ Nobody parses or lints the HTML. Safety comes from `sandbox="allow-scripts"`, th
 
 ### One entry point per file
 
-The npm package exports `opik-genui/ViewHost`, `opik-genui/HtmlFrame`, `opik-genui/contract`, `opik-genui/tokens`, `opik-genui/view`, `opik-genui/libraries/vega.js` and `opik-genui/styles.css`; add a new public file to `js/package.json` `exports` and `js/tsup.config.ts`. There is no index file.
+The npm package exports `opik-genui/ViewHost`, `opik-genui/HtmlFrame`, `opik-genui/contract`, `opik-genui/tokens`, `opik-genui/view`, `opik-genui/libraries/vega.js`, `opik-genui/libraries/table.js` and `opik-genui/styles.css`; add a new public file to `js/package.json` `exports` and `js/tsup.config.ts`. There is no index file.
 
 ### View state is part of the v1 bootstrap
 
-A view remembers UI settings through `opikViewState` (`get`, `set`, `subscribe`), a global the v1 bootstrap defines next to `onViewData` and `onViewTheme`. It was added to v1 without a new contract, because a stored view cannot notice it; `sdks/genui/AGENTS.md` ("The HTML contract") says when an addition is allowed. The view sends `opik/notifications/view-state-changed`, the host sends `opik/notifications/view-state` once per load; the host stores it through its adapter's `loadState`/`saveState` (the dashboard widget config in Opik, memory in the Ollie console). Treat the state as untrusted: sanitised on write and read, capped in size, keys and write rate, never rendered or evaluated by the host.
+A view remembers UI settings through `opikViewState` (`get`, `set`, `subscribe`), a global the v1 bootstrap defines next to `onViewData` and `onViewTheme`; the `table` library keeps its sort and column widths there. It was added to v1 without a new contract, because a stored view cannot notice it; `sdks/genui/AGENTS.md` ("The HTML contract") says when an addition is allowed. The view sends `opik/notifications/view-state-changed`, the host sends `opik/notifications/view-state` once per load; the host stores it through its adapter's `loadState`/`saveState` (the dashboard widget config in Opik, memory in the Ollie console). Treat the state as untrusted: sanitised on write and read, capped in size, keys and write rate, never rendered or evaluated by the host.
 
 ## Reference Files
 

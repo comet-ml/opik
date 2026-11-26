@@ -18,10 +18,10 @@
   - `view.ts`: the view and input types, the areas, the libraries, the size cap, the frame height cap, the view-state limits and `sanitizeViewState`.
   - `guidance.ts`: the authoring prompt per area.
   - `styles.css`: the host-side stylesheet for the frame, the loading and the error state, every rule under `.ov-view`.
-- `js/libraries/`: one entry per library a view may declare, built into `dist/libraries/<name>.js` as one script that sets its globals. The host fetches the file and the contract inlines it after the bootstrap, only for a view that declares it.
+- `js/libraries/`: one entry per library a view may declare, built into `dist/libraries/<name>.js` as one script that sets its globals. The host fetches the file and the contract inlines it after the bootstrap, only for a view that declares it. `vega` bundles Vega, Vega-Lite and vega-embed; `table` is `opikTable`, our own renderer on TanStack table-core, styled with the tokens to match Opik's tables, which remembers its sort and column widths through `opikViewState` and takes the height of its element: with a height the rows scroll under a fixed header, without one the table is as tall as its rows. It never looks at the rest of the view; the author's CSS gives the element its height.
 - `js/scripts/`: `emit.ts` writes `python/src/opik_genui/data/` (`engine.json`, `prompt-<area>.txt`); `licenses.ts` writes `dist/libraries/<name>.licenses.txt`, the licences of every package a library bundle contains; `smoke.ts` is the test suite.
 - `python/`: the `opik-genui` Python package: `__version__`, `ENGINE_VERSION`, `AREAS`, `LIBRARIES`, `MAX_HTML_LENGTH`, `MAX_VIEW_STATE_LENGTH`, `MAX_VIEW_STATE_KEYS`, `VIEW_STATE_MIN_INTERVAL_MS`, `TOKENS` and `prompt(area)`, read from `python/src/opik_genui/data/` (git-ignored, written by `npm run build`).
-- `dev-host/`: a page that renders a fixture view through `ViewHost`, and `dev-host/check.mjs`, the browser check.
+- `dev-host/`: a page that renders a fixture view through `ViewHost`, and the browser check: `dev-host/check.mjs` runs the groups in `dev-host/checks/`.
 
 ## Build, Test, and Development Commands
 
@@ -44,7 +44,7 @@ Run from `sdks/genui`.
 ## Testing Guidelines
 
 - `js/scripts/smoke.ts`: one `[name, boolean]` check per behaviour, run without a browser.
-- `dev-host/check.mjs`: data delivery, theme switch, frame height, the forbidden paths (parent access, cookies, WebRTC in the view's window, eval, fetch, images from the network), self-navigation to another origin, script errors and their limit, a large view, an unknown `engine_version`, a chart from the `vega` library, and view state: invalid state and floods are refused, a nested frame cannot write, and a view round-trips a value through `opikViewState`.
+- `dev-host/check.mjs`: data delivery, theme switch, frame height, the forbidden paths (parent access, cookies, WebRTC in the view's window, eval, fetch, images from the network), self-navigation to another origin, script errors and their limit, a large view, an unknown `engine_version`, a chart from the `vega` library, a table from the `table` library, a table's paging, number and cost formatting, URLs as plain text, column resize and fill, and view state: a table's sort, page size and column widths come back on a new render, nothing is stored without an adapter, invalid state and floods are refused, a nested frame cannot write, and a view round-trips a value through `opikViewState`.
 - `python/tests/`: the Python package reads what `npm run build` emitted.
 
 ## The HTML contract
@@ -69,10 +69,10 @@ Run from `sdks/genui`.
 ## Areas
 
 - An area is where a view is shown, such as `widget`, a dashboard grid cell. It is fixed when the view is created, and each area gets its own authoring prompt from `prompt(area)`.
-- The sandbox, data, style and size rules in `guidance.ts` are the same for every area, because the sandbox is the same. An area only sets the target sentence (where the view sits and how wide it is) and any rules that apply to that area alone.
+- The sandbox, data, style and size rules in `guidance.ts` are the same for every area, because the sandbox is the same. An area only sets the target sentence (where the view sits and how wide it is) in `AREA_TARGETS` and the rules that apply to that area alone in `AREA_RULES`, such as the widget's KPI recipe.
 - To add an area:
   - add it to `AREAS` in `js/src/view.ts`;
-  - add its target in `AREA_TARGETS` in `js/src/guidance.ts`, plus its own rules if it has any;
+  - add its target in `AREA_TARGETS` and its own rules, if any, in `AREA_RULES` in `js/src/guidance.ts`;
   - add the value to the backend `ViewArea` enum and run `mvn -q test-compile -DskipTests` in `apps/opik-backend`;
   - update the `AREAS` assertion in `python/tests/test_api.py`.
 - `npm run build` then writes `prompt-<area>.txt`, Python `prompt(area)` picks it up, and the smoke checks run on every area's prompt.

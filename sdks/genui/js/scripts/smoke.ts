@@ -24,6 +24,7 @@ import {
   sanitizeViewState,
   type Library,
   type View,
+  type ViewStateApi,
 } from "../src/view";
 
 const srcDir = fileURLToPath(new URL("../src", import.meta.url));
@@ -90,12 +91,6 @@ const prompts = AREAS.map(prompt);
 const emptyDocument = buildViewDocument(1, "") ?? "";
 const bootstrapV1 =
   /<script>([\s\S]*?)<\/script>/.exec(emptyDocument)?.[1] ?? "";
-
-interface ViewStateApi {
-  get: (key: string) => unknown;
-  set: (key: string, value: unknown) => void;
-  subscribe: (fn: () => void) => () => void;
-}
 
 const runBootstrap = () => {
   const posted: { method?: string; id?: unknown; params?: unknown }[] = [];
@@ -340,6 +335,61 @@ const checks: [string, boolean][] = [
       'The library "d3" is not supported.',
   ],
   [
+    "prompt keeps search, the page-size menu and a page size opt-in",
+    prompts.every(
+      (p) =>
+        p.includes("only when the user asks to search or filter") &&
+        p.includes("set pageSize only when the user asks") &&
+        !p.includes("rows-per-page menu.") &&
+        !p.includes("pageSize defaults to 25"),
+    ),
+  ],
+  [
+    "the widget prompt gives a KPI recipe pinned to the old widget",
+    [prompt("widget")].every(
+      (p) =>
+        p.includes("## KPI") &&
+        p.includes("font:600 30px/36px var(--ov-font-sans)") &&
+        p.includes('" vs previous period"') &&
+        p.includes("never show 0 or a −100% change") &&
+        p.includes("No data for the selected period") &&
+        p.includes("y = 28 − (value − min) / (max − min) × 24") &&
+        [
+          "12k and 45M",
+          "$140 and $4.21k",
+          "$0.078",
+          "4.7%",
+          "2.31 s",
+          "0.736",
+        ].every((example) => p.includes(example)) &&
+        !p.includes("--ov-type-mono-small-strong for stat values,"),
+    ),
+  ],
+  [
+    "prompt forbids links and anchors and asks for the URL as plain text",
+    prompts.every((p) =>
+      p.includes(
+        "The view cannot open pages, so never write a link or an anchor. When the user asks for links, show the URL as plain text in a column.",
+      ),
+    ),
+  ],
+  [
+    "prompt says the table scrolls under a fixed header when its element has a height",
+    prompts.every(
+      (p) =>
+        !p.includes("a sticky header") &&
+        p.includes("when the element has a height, the rows scroll inside it"),
+    ),
+  ],
+  [
+    "prompt tells a chart to fit its container, axes and legend included",
+    prompts.every(
+      (p) =>
+        p.includes('autosize: { type: "fit", contains: "padding" }') &&
+        p.includes('width: "container", height: "container"'),
+    ),
+  ],
+  [
     "prompt names every library",
     prompts.every((p) => LIBRARIES.every((name) => p.includes(`"${name}"`))),
   ],
@@ -362,6 +412,10 @@ const checks: [string, boolean][] = [
         p.includes("## Layout") &&
         p.includes(`${MAX_FRAME_HEIGHT.toLocaleString("en-US")} px`),
     ),
+  ],
+  [
+    "the widget prompt tells a view how to fill the widget",
+    prompt("widget").includes("html[data-ov-fill] body height:100%"),
   ],
   [
     "prompt names the attribute of a frame with a fixed height",

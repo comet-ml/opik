@@ -15,7 +15,7 @@ def test_constants__match_engine_json():
     assert opik_genui.ENGINE_VERSION == engine["engine_version"]
     assert isinstance(opik_genui.ENGINE_VERSION, int)
     assert opik_genui.AREAS == ("widget",)
-    assert opik_genui.LIBRARIES == ("vega",)
+    assert opik_genui.LIBRARIES == ("vega", "table")
     assert opik_genui.MAX_HTML_LENGTH == engine["max_html_length"]
     assert opik_genui.MAX_VIEW_STATE_LENGTH == engine["max_view_state_length"] == 8192
     assert opik_genui.MAX_VIEW_STATE_KEYS == engine["max_view_state_keys"] == 32

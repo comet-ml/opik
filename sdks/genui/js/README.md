@@ -37,7 +37,7 @@ Keep `fetchInput` and `fetchLibrary` stable: a new function identity means fetch
 
 ### View state
 
-A view can remember small UI settings, such as a selected tab, between visits through `opikViewState`. The view cannot use browser storage itself, so it hands the state to the host. Give the adapter `loadState` and `saveState`, both or neither; without them the view keeps its state in memory only.
+A view can remember small UI settings, such as a selected tab, between visits through `opikViewState`; a table drawn with `opikTable` keeps its sort and column widths the same way. The view cannot use browser storage itself, so it hands the state to the host. Give the adapter `loadState` and `saveState`, both or neither; without them the view keeps its state in memory only.
 
 ```tsx
 const adapter: HostAdapter = {
@@ -53,7 +53,7 @@ Where the state lives is the host's choice; the view never sees it. Opik saves i
 
 ### Filling a fixed-height box
 
-A host that gives the view a box of fixed height, such as a dashboard cell, sets `fill: true` on the adapter. The frame then takes the box's height and the document root carries `data-ov-fill`; nothing else in the document changes and no message is sent. The view scrolls inside the frame; the guidance tells the author what the attribute means. The box must have a definite height.
+A host that gives the view a box of fixed height, such as a dashboard cell, sets `fill: true` on the adapter. The frame then takes the box's height and the document root carries `data-ov-fill`; nothing else in the document changes and no message is sent. The view scrolls inside the frame; the guidance for the widget area tells the author to fill the box when the attribute is there. An `opikTable` takes the height of its element, so a view that gives the element the box's height gets a table that scrolls inside it with its header in view. The box must have a definite height.
 
 ## Entry points
 
@@ -66,6 +66,7 @@ A host that gives the view a box of fixed height, such as a dashboard cell, sets
 | `opik-genui/view`               | The view and input types, the areas, the libraries, the size caps, the view-state limits and `sanitizeViewState`.                                                                                                         |
 | `opik-genui/styles.css`         | The host-side stylesheet.                                                                                                                                                                                                 |
 | `opik-genui/libraries/vega.js`  | Vega, Vega-Lite and Vega-Embed as one script, for a view that declares the `vega` library. Serve the file from your own origin and return its text from `fetchLibrary`.                                                   |
+| `opik-genui/libraries/table.js` | `opikTable`, an Opik-styled table on TanStack table-core, for a view that declares the `table` library. It remembers its sort and column widths through the view state. Served the same way.                              |
 
 ## Requirements for the host page
 

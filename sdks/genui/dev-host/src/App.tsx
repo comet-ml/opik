@@ -9,6 +9,7 @@ import type {
   ViewState,
 } from "opik-genui/view";
 import vegaUrl from "opik-genui/libraries/vega.js?url";
+import tableUrl from "opik-genui/libraries/table.js?url";
 import cost from "../fixtures/cost.json";
 
 interface Example {
@@ -26,7 +27,10 @@ declare global {
   }
 }
 
-const LIBRARY_URLS: Record<Library, string> = { vega: vegaUrl };
+const LIBRARY_URLS: Record<Library, string> = {
+  vega: vegaUrl,
+  table: tableUrl,
+};
 
 const saving = /[#&]state(&|$)/.test(window.location.hash);
 const filling = /[#&]fill(&|$)/.test(window.location.hash);

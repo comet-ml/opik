@@ -11,8 +11,8 @@ export type ViewInput = QueryInput;
 export type ViewInputs = Record<string, ViewInput>;
 export const INPUT_KINDS: readonly string[] = ["query"];
 
-export type Library = "vega";
-export const LIBRARIES: readonly Library[] = ["vega"];
+export type Library = "vega" | "table";
+export const LIBRARIES: readonly Library[] = ["vega", "table"];
 
 export interface View {
   type: "html";
@@ -34,6 +34,12 @@ export const MAX_VIEW_STATE_KEY_LENGTH = 64;
 export const VIEW_STATE_MIN_INTERVAL_MS = 500;
 
 export type ViewState = Record<string, unknown>;
+
+export interface ViewStateApi {
+  get: (key: string) => unknown;
+  set: (key: string, value: unknown) => void;
+  subscribe: (fn: () => void) => () => void;
+}
 
 export const sanitizeViewState = (value: unknown): ViewState | null => {
   let text: string | undefined;
