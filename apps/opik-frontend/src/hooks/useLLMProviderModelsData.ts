@@ -461,14 +461,20 @@ const useLLMProviderModelsData = () => {
       const providerType = parseComposedProviderType(composedProviderType);
 
       if (composedProviderType && providerType) {
-        const providerDefaultModel = PROVIDERS[providerType]?.defaultModel;
-        if (
-          providerDefaultModel &&
-          !getModelUnavailableReason(providerDefaultModel, composedProviderType)
-        ) {
-          return providerDefaultModel;
-        }
-        return first(providerModels[composedProviderType])?.value ?? "";
+        const { defaultModel, regionalFallbackModel } =
+          PROVIDERS[providerType] ?? {};
+        const availableDefaultModel = [
+          defaultModel,
+          regionalFallbackModel,
+        ].find(
+          (candidate) =>
+            candidate &&
+            !getModelUnavailableReason(candidate, composedProviderType),
+        );
+        return (
+          availableDefaultModel ||
+          (first(providerModels[composedProviderType])?.value ?? "")
+        );
       }
 
       return "";

@@ -468,6 +468,37 @@ describe("useLLMProviderModelsData OpenRouter regions", () => {
     },
   );
 
+  it.each<[PROVIDER_MODEL_TYPE, string[]]>([
+    [PROVIDER_MODEL_TYPE.OPENAI_GPT_5_5, ["global", "eu", "us"]],
+    [PROVIDER_MODEL_TYPE.AMAZON_NOVA_2_LITE_V1, ["global"]],
+  ])(
+    "starts a new EU prompt on %s when openai/gpt-5.5 is served in %j and another EU model is listed first",
+    (expected, fallbackRegions) => {
+      registry.data = {
+        [PROVIDER_TYPE.OPEN_ROUTER]: [
+          model(PROVIDER_MODEL_TYPE.AMAZON_NOVA_2_LITE_V1, {
+            label: PROVIDER_MODEL_TYPE.AMAZON_NOVA_2_LITE_V1,
+            regions: ["global", "eu", "us"],
+          }),
+          model(PROVIDER_MODEL_TYPE.OPENAI_GPT_4O, {
+            label: PROVIDER_MODEL_TYPE.OPENAI_GPT_4O,
+            regions: ["global"],
+          }),
+          model(PROVIDER_MODEL_TYPE.OPENAI_GPT_5_5, {
+            label: PROVIDER_MODEL_TYPE.OPENAI_GPT_5_5,
+            regions: fallbackRegions,
+          }),
+        ],
+      };
+      openRouterRegion.data = "eu";
+      const { result } = renderHook(() => useLLMProviderModelsData());
+
+      expect(
+        result.current.calculateDefaultModel("", [PROVIDER_TYPE.OPEN_ROUTER]),
+      ).toBe(expected);
+    },
+  );
+
   it("is not ready until the region has answered", () => {
     openRouterRegion.isFetched = false;
     const { result } = renderHook(() => useLLMProviderModelsData());
