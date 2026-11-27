@@ -3,20 +3,14 @@ package com.comet.opik.domain.cost;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.infrastructure.cache.CacheEvict;
 import com.comet.opik.infrastructure.cache.Cacheable;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.google.inject.ImplementedBy;
 import com.google.inject.Singleton;
 import jakarta.inject.Inject;
-import lombok.Builder;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
-
-import javax.annotation.Nullable;
-
-import java.util.List;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
@@ -26,20 +20,13 @@ public interface ModelPriceService {
 
     String CACHE_NAME = "model_prices";
 
-    @Builder(toBuilder = true)
-    record ReplaceRequest(@NonNull List<JsonNode> rows, @Nullable Long expectedVersion) {
-    }
-
     /** The organization's saved rows; an organization with none gets an empty list at version 0. */
     Mono<ModelPriceList> findOrganizationList(String organizationId);
 
-    Mono<ModelPriceReplaceResult> replaceAll(String organizationId, ReplaceRequest request, String userName);
+    Mono<ModelPriceReplaceResult> replaceAll(String organizationId, ModelPriceReplaceRequest request, String userName);
 
-    /**
-     * What {@link #replaceAll} would change, without writing anything. Created rows have no audit fields, and their
-     * ids are made up for the preview: the save that follows gives them new ones.
-     */
-    Mono<ModelPriceReplaceResult> previewReplaceAll(String organizationId, ReplaceRequest request);
+    /** What {@link #replaceAll} would change, without writing anything. */
+    Mono<ModelPriceReplaceResult> previewReplaceAll(String organizationId, ModelPriceReplaceRequest request);
 
     /**
      * The price layers a workspace's spans are priced with: its organization's rows, or the built-in list only. Never
@@ -79,7 +66,8 @@ class ModelPriceServiceImpl implements ModelPriceService {
     // still cache it after the eviction, and it stays until the model_prices TTL ends it.
     @Override
     @CacheEvict(name = CACHE_NAME, key = "'organization-' + $organizationId")
-    public Mono<ModelPriceReplaceResult> replaceAll(@NonNull String organizationId, @NonNull ReplaceRequest request,
+    public Mono<ModelPriceReplaceResult> replaceAll(@NonNull String organizationId,
+            @NonNull ModelPriceReplaceRequest request,
             @NonNull String userName) {
         return Mono.fromCallable(() -> {
             var validation = validate(request);
@@ -96,7 +84,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
 
     @Override
     public Mono<ModelPriceReplaceResult> previewReplaceAll(@NonNull String organizationId,
-            @NonNull ReplaceRequest request) {
+            @NonNull ModelPriceReplaceRequest request) {
         return Mono.fromCallable(() -> {
             var validation = validate(request);
             return transactionTemplate.inTransaction(READ_ONLY, handle -> store.previewReplaceAll(handle,
@@ -119,7 +107,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
                 });
     }
 
-    private CustomModelPriceValidator.Result validate(ReplaceRequest request) {
+    private CustomModelPriceValidator.Result validate(ModelPriceReplaceRequest request) {
         var validation = CustomModelPriceValidator.validate(request.rows());
         if (!validation.isValid()) {
             throw new ModelPriceValidationException(validation);

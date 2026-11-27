@@ -29,23 +29,23 @@ class ModelPriceStore {
 
     @Builder(toBuilder = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    private record HistorySnapshot(@NonNull String model, @NonNull String provider,
+    record HistorySnapshot(@NonNull String model, @NonNull String provider,
             @NonNull CustomModelPrice.Kind kind, @Nullable BigDecimal inputPrice, @Nullable BigDecimal outputPrice,
             @Nullable BigDecimal cacheReadPrice, @Nullable BigDecimal cacheWritePrice, @Nullable String aliasModel,
             @Nullable String aliasProvider, @Nullable String note) {
 
-        static String jsonOf(ModelPriceRow row) {
+        static String jsonOf(CustomModelPrice price, @Nullable String note) {
             var snapshot = HistorySnapshot.builder()
-                    .model(row.modelName())
-                    .provider(row.provider())
-                    .kind(row.kind())
-                    .inputPrice(row.inputPerMillion())
-                    .outputPrice(row.outputPerMillion())
-                    .cacheReadPrice(row.cacheReadPerMillion())
-                    .cacheWritePrice(row.cacheWritePerMillion())
-                    .aliasModel(row.aliasModelName())
-                    .aliasProvider(row.aliasProvider())
-                    .note(row.note())
+                    .model(price.modelName())
+                    .provider(price.provider())
+                    .kind(price.kind())
+                    .inputPrice(price.inputPerMillion())
+                    .outputPrice(price.outputPerMillion())
+                    .cacheReadPrice(price.cacheReadPerMillion())
+                    .cacheWritePrice(price.cacheWritePerMillion())
+                    .aliasModel(price.aliasModelName())
+                    .aliasProvider(price.aliasProvider())
+                    .note(note)
                     .build();
             return JsonUtils.valueToTree(snapshot).toString();
         }
@@ -53,49 +53,44 @@ class ModelPriceStore {
 
     ModelPriceList load(@NonNull Handle handle, @NonNull String organizationId) {
         var dao = handle.attach(ModelPriceDAO.class);
-        long version = dao.findList(organizationId).map(ModelPriceDAO.ListHeader::version).orElse(0L);
-        List<CustomModelPrice> rows = dao.findRows(organizationId).stream().map(ModelPriceRow::toPrice).toList();
+        long version = dao.findVersion(organizationId).orElse(0L);
+        List<CustomModelPrice> rows = dao.findRows(organizationId).stream().map(ModelPriceRow::price).toList();
         return ModelPriceList.builder().organizationId(organizationId).version(version).rows(rows).build();
     }
 
     ModelPriceReplaceResult replaceAll(@NonNull Handle handle, @NonNull String organizationId,
-            @NonNull List<CustomModelPriceValidator.ValidRow> rows, @Nullable Long expectedVersion,
-            @NonNull String userName) {
+            @NonNull List<ModelPriceDraft> drafts, @Nullable Long expectedVersion, @NonNull String userName) {
         var dao = handle.attach(ModelPriceDAO.class);
         dao.lockOrCreateList(organizationId, userName);
-        long current = dao.lockList(organizationId).version();
+        long current = dao.lockList(organizationId);
         checkExpectedVersion(expectedVersion, current);
-        var diff = ModelPriceDiff.of(dao.findRows(organizationId), rows, newId);
+        var diff = ModelPriceDiff.of(dao.findRows(organizationId), drafts);
         if (diff.isEmpty()) {
             return unsaved(current, diff);
         }
         long version = current + 1;
+        List<UUID> createdIds = diff.created().stream().map(draft -> newId.get()).toList();
         if (!diff.created().isEmpty()) {
-            dao.insertRows(organizationId, diff.created(), userName);
+            dao.insertRows(organizationId, createdIds, diff.created(), userName);
         }
         if (!diff.updated().isEmpty()) {
-            dao.updateRows(organizationId, diff.updated().stream().map(ModelPriceDiff.Change::after).toList(),
-                    userName);
+            dao.updateRows(organizationId, diff.updated().stream().map(change -> change.before().id()).toList(),
+                    diff.updated().stream().map(ModelPriceChange::after).toList(), userName);
         }
         if (!diff.deleted().isEmpty()) {
             dao.deleteRows(organizationId, diff.deleted().stream().map(ModelPriceRow::id).toList());
         }
-        dao.insertHistory(organizationId, version, historyOf(diff), userName);
-        dao.updateList(organizationId, version, diff.rowsAfter().size(), userName);
-        return ModelPriceReplaceResult.builder()
-                .version(version)
-                .saved(true)
-                .diff(diff.withRowsAsStored(dao.findRows(organizationId)))
-                .warnings(List.of())
-                .build();
+        dao.insertHistory(organizationId, version, historyOf(diff, createdIds), userName);
+        dao.updateList(organizationId, version, userName);
+        return ModelPriceReplaceResult.builder().version(version).saved(true).diff(diff).warnings(List.of()).build();
     }
 
     ModelPriceReplaceResult previewReplaceAll(@NonNull Handle handle, @NonNull String organizationId,
-            @NonNull List<CustomModelPriceValidator.ValidRow> rows, @Nullable Long expectedVersion) {
+            @NonNull List<ModelPriceDraft> drafts, @Nullable Long expectedVersion) {
         var dao = handle.attach(ModelPriceDAO.class);
-        long current = dao.findList(organizationId).map(ModelPriceDAO.ListHeader::version).orElse(0L);
+        long current = dao.findVersion(organizationId).orElse(0L);
         checkExpectedVersion(expectedVersion, current);
-        return unsaved(current, ModelPriceDiff.of(dao.findRows(organizationId), rows, newId));
+        return unsaved(current, ModelPriceDiff.of(dao.findRows(organizationId), drafts));
     }
 
     private static ModelPriceReplaceResult unsaved(long version, ModelPriceDiff diff) {
@@ -111,23 +106,27 @@ class ModelPriceStore {
         }
     }
 
-    private List<ModelPriceDAO.HistoryEntry> historyOf(ModelPriceDiff diff) {
-        var entries = new ArrayList<ModelPriceDAO.HistoryEntry>();
-        diff.created().forEach(row -> entries.add(historyEntry(row.id(), ModelPriceHistoryAction.CREATED)
-                .afterRow(HistorySnapshot.jsonOf(row))
-                .build()));
+    private List<ModelPriceHistoryEntry> historyOf(ModelPriceDiff diff, List<UUID> createdIds) {
+        var entries = new ArrayList<ModelPriceHistoryEntry>();
+        for (int i = 0; i < createdIds.size(); i++) {
+            var created = diff.created().get(i);
+            entries.add(historyEntry(createdIds.get(i), ModelPriceHistoryAction.CREATED)
+                    .afterRow(HistorySnapshot.jsonOf(created.price(), created.note()))
+                    .build());
+        }
         diff.updated().forEach(change -> entries.add(
                 historyEntry(change.before().id(), ModelPriceHistoryAction.UPDATED)
-                        .beforeRow(HistorySnapshot.jsonOf(change.before()))
-                        .afterRow(HistorySnapshot.jsonOf(change.after()))
+                        .beforeRow(HistorySnapshot.jsonOf(change.before().price(), change.before().note()))
+                        .afterRow(HistorySnapshot.jsonOf(change.after().price(), change.after().note()))
                         .build()));
         diff.deleted().forEach(row -> entries.add(historyEntry(row.id(), ModelPriceHistoryAction.DELETED)
-                .beforeRow(HistorySnapshot.jsonOf(row))
+                .beforeRow(HistorySnapshot.jsonOf(row.price(), row.note()))
                 .build()));
         return entries;
     }
 
-    private ModelPriceDAO.HistoryEntry.HistoryEntryBuilder historyEntry(UUID rowId, ModelPriceHistoryAction action) {
-        return ModelPriceDAO.HistoryEntry.builder().id(newId.get()).rowId(rowId).action(action);
+    private ModelPriceHistoryEntry.ModelPriceHistoryEntryBuilder historyEntry(UUID rowId,
+            ModelPriceHistoryAction action) {
+        return ModelPriceHistoryEntry.builder().id(newId.get()).rowId(rowId).action(action);
     }
 }
