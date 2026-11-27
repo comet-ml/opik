@@ -1,6 +1,7 @@
 package com.comet.opik.api.modelprice;
 
 import com.comet.opik.domain.cost.CustomModelPrice;
+import com.comet.opik.domain.cost.ModelPriceDraft;
 import com.comet.opik.domain.cost.ModelPriceRow;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
@@ -39,7 +40,7 @@ public record CustomModelPriceRow(
     }
 
     public static CustomModelPriceRow from(@NonNull ModelPriceRow row) {
-        return from(row.toPrice()).toBuilder()
+        return from(row.price()).toBuilder()
                 .id(row.id())
                 .note(row.note())
                 .createdAt(row.createdAt())
@@ -47,6 +48,10 @@ public record CustomModelPriceRow(
                 .lastUpdatedAt(row.lastUpdatedAt())
                 .lastUpdatedBy(row.lastUpdatedBy())
                 .build();
+    }
+
+    public static CustomModelPriceRow from(@NonNull ModelPriceDraft draft) {
+        return from(draft.price()).toBuilder().note(draft.note()).build();
     }
 
     public static CustomModelPriceRow from(@NonNull CustomModelPrice price) {

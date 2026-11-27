@@ -3,13 +3,11 @@
 --comment: Create model_price_lists, model_prices and model_prices_history — an organization's custom model prices (OPIK-8626)
 
 -- One header per organization: the list version that each saved change raises, which spans record with their
--- cost, and the number of rows in the list. Writers lock this row first, so two saves of one organization's list
--- run one after the other.
+-- cost. Writers lock this row first, so two saves of one organization's list run one after the other.
 CREATE TABLE IF NOT EXISTS model_price_lists
 (
     organization_id VARCHAR(150) NOT NULL,
     version         BIGINT       NOT NULL DEFAULT 0,
-    row_count       INT          NOT NULL DEFAULT 0,
     created_at      TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     created_by      VARCHAR(100) NOT NULL DEFAULT 'admin',
     last_updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
@@ -57,14 +55,14 @@ CREATE TABLE IF NOT EXISTS model_prices
   COLLATE = utf8mb4_unicode_ci;
 
 -- Append-only: one row per changed price, with the list version the change produced and the row before and after.
--- row_kind already lists 'discount' so the separate discount-rules project needs no MODIFY COLUMN here; only
--- 'price' is written until then.
+-- Kept for good as the organization's audit log, with no cleanup. A save adds at most 2,000 rows (all 1,000 prices
+-- swapped for 1,000 new ones) and usually a handful; saves are admin edits, expected a few times a month per
+-- organization, so the table grows by thousands of rows a year, not millions.
 CREATE TABLE IF NOT EXISTS model_prices_history
 (
     id              CHAR(36)                             NOT NULL,
     organization_id VARCHAR(150)                         NOT NULL,
     list_version    BIGINT                               NOT NULL,
-    row_kind        ENUM ('price', 'discount')           NOT NULL DEFAULT 'price',
     row_id          CHAR(36)                             NOT NULL,
     action          ENUM ('created', 'updated', 'deleted') NOT NULL,
     before_row      JSON                                 NULL,

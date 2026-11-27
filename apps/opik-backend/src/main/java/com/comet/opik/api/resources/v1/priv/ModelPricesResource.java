@@ -8,6 +8,7 @@ import com.comet.opik.api.modelprice.CustomModelPriceReplace;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
+import com.comet.opik.domain.cost.ModelPriceReplaceRequest;
 import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.cost.ModelPriceValidationException;
 import com.comet.opik.infrastructure.OpikConfiguration;
@@ -94,7 +95,7 @@ public class ModelPricesResource {
         return whenEnabled(() -> {
             String workspaceId = requestContext.get().getWorkspaceId();
             String userName = requestContext.get().getUserName();
-            var request = ModelPriceService.ReplaceRequest.builder()
+            var request = ModelPriceReplaceRequest.builder()
                     .rows(replace.rows())
                     .expectedVersion(replace.expectedVersion())
                     .build();
