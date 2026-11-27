@@ -53,7 +53,10 @@ public interface ModelPriceService {
 
     Mono<ModelPriceReplaceResult> replaceAll(String organizationId, ReplaceRequest request, String userName);
 
-    /** What {@link #replaceAll} would change, without writing anything. */
+    /**
+     * What {@link #replaceAll} would change, without writing anything. Created rows have no audit fields, and their
+     * ids are made up for the preview: the save that follows gives them new ones.
+     */
     Mono<ModelPriceReplaceResult> previewReplaceAll(String organizationId, ReplaceRequest request);
 
     Mono<CustomModelPriceList> findRows(String organizationId);
@@ -108,8 +111,9 @@ class ModelPriceServiceImpl implements ModelPriceService {
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
-    // A Mono, not a plain value, so the cache interceptor evicts inside the chain, before the response goes out. A
-    // plain method evicts later in the background, and the next span batch could still read the old prices.
+    // A Mono, not a plain value, so the cache interceptor evicts inside the chain, before the response goes out; a
+    // plain method evicts later in the background. A read that loaded the old list before this save committed can
+    // still cache it after the eviction, and it stays until the model_prices TTL ends it.
     @Override
     @CacheEvict(name = CACHE_NAME, key = "'organization-' + $organizationId")
     public Mono<ModelPriceReplaceResult> replaceAll(@NonNull String organizationId, @NonNull ReplaceRequest request,
