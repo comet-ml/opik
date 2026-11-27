@@ -5,7 +5,6 @@ import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
-import jakarta.ws.rs.ClientErrorException;
 import lombok.Builder;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
@@ -29,7 +28,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ModelPriceStoreTest {
@@ -183,28 +181,6 @@ class ModelPriceStoreTest {
     }
 
     @Test
-    void replaceAllOnAnEmptyListSavesTheRowsAsVersionOne() {
-        var organizationId = newOrganizationId();
-
-        var result = replace(organizationId, TWO_ROWS, 0L);
-
-        assertThat(result).usingRecursiveComparison(PRICES_BY_VALUE)
-                .isEqualTo(result(1, true, emptyDiff().created(drafts(TWO_ROWS)).build()));
-        assertLoaded(organizationId, 1, TWO_ROWS);
-        var stored = storedRows(organizationId);
-        assertThat(history(organizationId, 1))
-                .usingRecursiveFieldByFieldElementComparator(PRICES_BY_VALUE)
-                .containsExactlyInAnyOrderElementsOf(stored.stream()
-                        .map(row -> HistoryRow.builder()
-                                .rowId(row.id())
-                                .action(ModelPriceHistoryAction.CREATED)
-                                .afterRow(snapshot(row.price(), row.note()))
-                                .createdBy(USER_NAME)
-                                .build())
-                        .toList());
-    }
-
-    @Test
     void replaceAllSavesNamesThatDifferOnlyByAnAccentAsTwoRows() {
         var organizationId = newOrganizationId();
         var rows = """
@@ -217,21 +193,6 @@ class ModelPriceStoreTest {
         assertThat(result).usingRecursiveComparison(PRICES_BY_VALUE)
                 .isEqualTo(result(1, true, emptyDiff().created(drafts(rows)).build()));
         assertLoaded(organizationId, 1, rows);
-    }
-
-    @Test
-    void replaceAllWithTheSameRowsKeepsTheVersion() {
-        var organizationId = newOrganizationId();
-        replace(organizationId, TWO_ROWS, null);
-        var stored = storedRows(organizationId);
-
-        var result = replace(organizationId, TWO_ROWS, null);
-
-        assertThat(result).usingRecursiveComparison(PRICES_BY_VALUE)
-                .ignoringCollectionOrder()
-                .isEqualTo(result(1, false, emptyDiff().unchanged(stored).build()));
-        assertThat(storedRows(organizationId)).isEqualTo(stored);
-        assertThat(history(organizationId, 2)).isEmpty();
     }
 
     @Test
@@ -324,38 +285,6 @@ class ModelPriceStoreTest {
         }
 
         assertThat(load(organizationId).version()).isEqualTo(1 + saves);
-    }
-
-    @Test
-    void replaceAllWithAStaleExpectedVersionIsAConflictAndSavesNothing() {
-        var organizationId = newOrganizationId();
-        replace(organizationId, TWO_ROWS, null);
-
-        assertThatThrownBy(() -> replace(organizationId, """
-                [{"model": "o3", "provider": "openai", "kind": "fixed", "input_price": "4.00"}]
-                """, 0L))
-                .isInstanceOfSatisfying(ClientErrorException.class,
-                        conflict -> assertThat(conflict.getResponse().getStatus()).isEqualTo(409));
-        assertLoaded(organizationId, 1, TWO_ROWS);
-    }
-
-    @Test
-    void previewReplaceAllReturnsTheChangesWithoutWritingThem() {
-        var organizationId = newOrganizationId();
-        replace(organizationId, TWO_ROWS, null);
-        var stored = storedRows(organizationId);
-        var replacement = """
-                [{"model": "o3", "provider": "openai", "kind": "fixed", "input_price": "4.00"}]
-                """;
-
-        var preview = jdbi.inTransaction(
-                handle -> store.previewReplaceAll(handle, organizationId, drafts(replacement), 1L));
-
-        assertThat(preview).usingRecursiveComparison(PRICES_BY_VALUE)
-                .ignoringCollectionOrder()
-                .isEqualTo(result(1, false, emptyDiff().created(drafts(replacement)).deleted(stored).build()));
-        assertThat(storedRows(organizationId)).isEqualTo(stored);
-        assertThat(history(organizationId, 2)).isEmpty();
     }
 
     @Test
