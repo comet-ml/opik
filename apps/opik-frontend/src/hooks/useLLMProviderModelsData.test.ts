@@ -36,22 +36,27 @@ vi.mock("@/hooks/useOpenAICompatibleModels", () => ({
 
 const openRouterRegion = vi.hoisted(() => ({
   data: undefined as OpenRouterRegion | undefined,
+  unavailableDecisionModels: undefined as
+    | { model: string; region: OpenRouterRegion }[]
+    | undefined,
   isFetched: true,
 }));
 
-// Answers like a server whose two OpenRouter URLs are both in the region: Jev is listed as unavailable on eu and us.
+// Answers like a server whose two OpenRouter URLs are both in the region (Jev unavailable on eu and us), unless a test
+// sets its own unavailableDecisionModels.
 vi.mock("@/api/provider-keys/useOpenRouterRegion", () => ({
   default: () => ({
     isFetched: openRouterRegion.isFetched,
     data: openRouterRegion.data && {
       region: openRouterRegion.data,
       unavailable_decision_models:
-        openRouterRegion.data === "eu" || openRouterRegion.data === "us"
+        openRouterRegion.unavailableDecisionModels ??
+        (openRouterRegion.data === "eu" || openRouterRegion.data === "us"
           ? ["~typesafe/jev-latest", "typesafe/jev-1.13"].map((model) => ({
               model,
               region: openRouterRegion.data,
             }))
-          : [],
+          : []),
     },
   }),
 }));
@@ -73,6 +78,7 @@ const GEMINI_AND_VERTEX_REGISTRY: LlmModelsByProvider = {
 beforeEach(() => {
   registry.data = GEMINI_AND_VERTEX_REGISTRY;
   openRouterRegion.data = undefined;
+  openRouterRegion.unavailableDecisionModels = undefined;
   openRouterRegion.isFetched = true;
 });
 
@@ -498,6 +504,27 @@ describe("useLLMProviderModelsData OpenRouter regions", () => {
       ).toBe(expected);
     },
   );
+
+  it("names Jev's reason when only the server's decisions URL is regional", () => {
+    openRouterRegion.data = "global";
+    openRouterRegion.unavailableDecisionModels = [
+      { model: "~typesafe/jev-latest", region: "eu" },
+    ];
+    const { result } = renderHook(() => useLLMProviderModelsData());
+
+    expect(
+      result.current.getModelUnavailableReason(
+        "~typesafe/jev-latest" as PROVIDER_MODEL_TYPE,
+        PROVIDER_TYPE.OPEN_ROUTER,
+      ),
+    ).toBe("Not available in OpenRouter's EU region");
+    expect(
+      result.current.getModelUnavailableReason(
+        PROVIDER_MODEL_TYPE.OPENAI_GPT_4O,
+        PROVIDER_TYPE.OPEN_ROUTER,
+      ),
+    ).toBeUndefined();
+  });
 
   it("is not ready until the region has answered", () => {
     openRouterRegion.isFetched = false;
