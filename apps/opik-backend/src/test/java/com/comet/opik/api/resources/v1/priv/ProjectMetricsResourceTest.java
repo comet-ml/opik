@@ -3156,7 +3156,7 @@ class ProjectMetricsResourceTest {
                                 .operator(IS_EMPTY)
                                 .value("")
                                 .build(),
-                        Arrays.asList(2, 3, 4)));
+                        List.of(2, 3, 4)));
     }
 
     @Nested
