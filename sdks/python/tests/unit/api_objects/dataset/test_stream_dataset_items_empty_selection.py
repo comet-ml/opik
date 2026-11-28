@@ -1,14 +1,13 @@
-"""An explicit empty ``dataset_item_ids`` selects nothing, it is not "no filter".
+"""An explicit empty ``dataset_item_ids`` selects nothing without reading the dataset.
 
 Regression for https://github.com/comet-ml/opik/issues/9540: a fresh resume
-checkpoint that resolved to zero items used to be treated as ``None`` by
-``stream_dataset_items`` and replay every item in the dataset. The fake transport
-below mirrors the backend's cursor pagination so these tests observe what a real
-stream hands back, rather than a pre-baked page list.
+checkpoint that resolved to zero items used to yield nothing but still page
+through every row. The fake transport below mirrors the backend's cursor
+pagination so these tests observe the requests as well as the returned items.
 """
 
 import json
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Optional, Tuple
 from unittest.mock import Mock
 
 from opik.api_objects.dataset import rest_operations
@@ -47,7 +46,7 @@ class _CursorTransport:
         return rows[:steam_limit]
 
 
-def _stream_ids(selection: Optional[List[str]]) -> List[str]:
+def _stream(selection: Optional[List[str]]) -> Tuple[List[str], int]:
     transport = _CursorTransport([_row(f"r{i}") for i in (5, 4, 3, 2, 1)])
     client = Mock()
     client.datasets.stream_dataset_items.side_effect = transport.stream
@@ -61,22 +60,20 @@ def _stream_ids(selection: Optional[List[str]]) -> List[str]:
             dataset_item_ids=selection,
         )
     )
-    return [item.id for item in items]
+    return [item.id for item in items], client.datasets.stream_dataset_items.call_count
 
 
-def test_explicit_empty_selection_yields_no_items():
-    # On the unfixed source, ``set([]) if [] else None`` collapses to ``None``
-    # ("no filter") and the whole dataset is evaluated. An explicit empty list
-    # must instead filter out every item.
-    assert _stream_ids([]) == []
+def test_stream_dataset_items__empty_selection__yields_nothing():
+    # An explicit empty selection must not even ask the backend for a page.
+    assert _stream([]) == ([], 0)
 
 
-def test_none_selection_still_yields_all_items():
+def test_stream_dataset_items__none_selection__yields_all_items():
     # ``None`` remains the "no ID filter" signal; the fix must not touch it.
-    assert _stream_ids(None) == ["r5", "r4", "r3", "r2", "r1"]
+    assert _stream(None)[0] == ["r5", "r4", "r3", "r2", "r1"]
 
 
-def test_nonempty_selection_yields_requested_subset():
+def test_stream_dataset_items__nonempty_selection__yields_requested_subset():
     # A real selection keeps working: only the pinned ids are yielded, across
     # more than one page.
-    assert _stream_ids(["r4", "r1"]) == ["r4", "r1"]
+    assert _stream(["r4", "r1"])[0] == ["r4", "r1"]

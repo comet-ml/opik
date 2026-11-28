@@ -61,6 +61,9 @@ def stream_dataset_items(
     if batch_size is None:
         batch_size = constants.DATASET_STREAM_BATCH_SIZE
 
+    if dataset_item_ids is not None and not dataset_item_ids:
+        return
+
     last_retrieved_id: Optional[str] = None
     should_retrieve_more_items = True
     items_yielded = 0
