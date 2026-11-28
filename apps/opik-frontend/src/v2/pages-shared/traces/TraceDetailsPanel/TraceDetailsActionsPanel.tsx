@@ -60,6 +60,7 @@ type TraceDetailsActionsPanelProps = {
   traceId: string;
   spanId: string;
   traceName?: string;
+  isTraceMissing?: boolean;
   traceType?: BASE_TRACE_DATA_TYPE;
   threadId?: string;
   setThreadId?: OnChangeFn<string | null | undefined>;
@@ -77,6 +78,7 @@ const TraceDetailsActionsPanel: React.FunctionComponent<
   traceId,
   spanId,
   traceName,
+  isTraceMissing = false,
   traceType,
   threadId,
   setThreadId,
@@ -220,7 +222,7 @@ const TraceDetailsActionsPanel: React.FunctionComponent<
       variant="info"
       title={
         <TooltipWrapper content={`Trace ID: ${traceId}`}>
-          <span>{traceName || "Trace"}</span>
+          <span>{isTraceMissing ? "Trace missing" : traceName || "Trace"}</span>
         </TooltipWrapper>
       }
       titleSuffix={
@@ -233,7 +235,7 @@ const TraceDetailsActionsPanel: React.FunctionComponent<
       leftIcon={traceType && <BaseTraceDataTypeIcon type={traceType} />}
       onClose={onClose}
     >
-      {isAIInspectorEnabled && (
+      {isAIInspectorEnabled && !isTraceMissing && (
         <TooltipWrapper content="Debug your trace with AI assistance (OpikAssist)">
           <Button
             variant="outline"
@@ -246,52 +248,54 @@ const TraceDetailsActionsPanel: React.FunctionComponent<
         </TooltipWrapper>
       )}
 
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="icon-2xs">
-            <span className="sr-only">Actions menu</span>
-            <MoreHorizontal />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-52">
-          {(["csv", "json"] as const).map((format) => {
-            const item = (
-              <DropdownMenuItem
-                key={format}
-                onClick={() => handleExport(format)}
-                disabled={!isExportEnabled}
-              >
-                <Download className="mr-2 size-4" />
-                Export as {format.toUpperCase()}
-              </DropdownMenuItem>
-            );
+      {!isTraceMissing && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="icon-2xs">
+              <span className="sr-only">Actions menu</span>
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            {(["csv", "json"] as const).map((format) => {
+              const item = (
+                <DropdownMenuItem
+                  key={format}
+                  onClick={() => handleExport(format)}
+                  disabled={!isExportEnabled}
+                >
+                  <Download className="mr-2 size-4" />
+                  Export as {format.toUpperCase()}
+                </DropdownMenuItem>
+              );
 
-            return isExportEnabled ? (
-              item
-            ) : (
-              <TooltipWrapper
-                key={format}
-                content="Export functionality is disabled for this installation"
-                side="left"
-              >
-                <div>{item}</div>
-              </TooltipWrapper>
-            );
-          })}
-          {canDeleteTraces && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={() => setPopupOpen(true)}
-                variant="destructive"
-              >
-                <Trash className="mr-2 size-4" />
-                Delete trace
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+              return isExportEnabled ? (
+                item
+              ) : (
+                <TooltipWrapper
+                  key={format}
+                  content="Export functionality is disabled for this installation"
+                  side="left"
+                >
+                  <div>{item}</div>
+                </TooltipWrapper>
+              );
+            })}
+            {canDeleteTraces && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => setPopupOpen(true)}
+                  variant="destructive"
+                >
+                  <Trash className="mr-2 size-4" />
+                  Delete trace
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
 
       {canDeleteTraces && (
         <ConfirmDialog
