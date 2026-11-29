@@ -5,6 +5,8 @@ import com.comet.opik.api.retention.RetentionRule;
 import com.comet.opik.api.retention.RetentionRule.RetentionRulePage;
 import com.comet.opik.domain.retention.RetentionRuleService;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.swagger.v3.oas.annotations.Operation;
@@ -58,6 +60,7 @@ public class RetentionRulesResource {
     })
     @JsonView(RetentionRule.View.Public.class)
     @RateLimited
+    @RequiredPermissions(WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE)
     public Response createRule(
             @RequestBody(content = @Content(schema = @Schema(implementation = RetentionRule.class))) @JsonView(RetentionRule.View.Write.class) @NotNull @Valid RetentionRule rule,
             @Context UriInfo uriInfo) {
@@ -118,6 +121,7 @@ public class RetentionRulesResource {
             @ApiResponse(responseCode = "204", description = "No content"),
             @ApiResponse(responseCode = "404", description = "Retention rule not found")
     })
+    @RequiredPermissions(WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE)
     public Response deactivateRule(@PathParam("ruleId") UUID id) {
 
         String workspaceId = requestContext.get().getWorkspaceId();

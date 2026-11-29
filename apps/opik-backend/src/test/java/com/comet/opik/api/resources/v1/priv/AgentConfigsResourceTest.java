@@ -26,6 +26,7 @@ import com.comet.opik.domain.DemoData;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.redis.testcontainers.RedisContainer;
@@ -155,6 +156,51 @@ class AgentConfigsResourceTest {
     @AfterAll
     void tearDownAll() {
         wireMock.server().stop();
+    }
+
+    @Nested
+    @DisplayName("Required permissions")
+    class RequiredPermissionsTest {
+
+        @Test
+        @DisplayName("Create or update agent config environments returns 403 when PROMPT_EDIT permission is denied")
+        void createOrUpdateEnvsReturnsForbiddenWhenPermissionDenied() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.PROMPT_EDIT.getValue());
+
+            agentConfigsResourceClient.createOrUpdateEnvs(factory.manufacturePojo(AgentConfigEnvUpdate.class),
+                    apiKey, workspaceName, HttpStatus.SC_FORBIDDEN);
+        }
+
+        @Test
+        @DisplayName("Set agent config environment by blueprint name returns 403 when PROMPT_EDIT permission is denied")
+        void setEnvByBlueprintNameReturnsForbiddenWhenPermissionDenied() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.PROMPT_EDIT.getValue());
+
+            agentConfigsResourceClient.setEnvByBlueprintName("prod", UUID.randomUUID(),
+                    factory.manufacturePojo(AgentConfigEnvSetByName.class), apiKey, workspaceName,
+                    HttpStatus.SC_FORBIDDEN);
+        }
+
+        @Test
+        @DisplayName("Delete agent config environment returns 403 when PROMPT_EDIT permission is denied")
+        void deleteEnvReturnsForbiddenWhenPermissionDenied() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.PROMPT_EDIT.getValue());
+
+            agentConfigsResourceClient.deleteEnv("prod", UUID.randomUUID(), apiKey, workspaceName,
+                    HttpStatus.SC_FORBIDDEN);
+        }
     }
 
     @Nested

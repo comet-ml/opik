@@ -15,6 +15,7 @@ import com.comet.opik.api.resources.utils.resources.EnvironmentsResourceClient;
 import com.comet.opik.domain.EnvironmentService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.redis.testcontainers.RedisContainer;
@@ -141,6 +142,54 @@ class EnvironmentsResourceTest {
         assertThat(actual.lastUpdatedBy()).isEqualTo(USER);
         assertThat(actual.createdAt()).isNotNull().isInstanceOf(Instant.class);
         assertThat(actual.lastUpdatedAt()).isNotNull().isInstanceOf(Instant.class);
+    }
+
+    @Nested
+    @DisplayName("Required permissions")
+    class RequiredPermissionsTest {
+
+        @Test
+        @DisplayName("Create environment returns 403 when WORKSPACE_SETTINGS_CONFIGURE permission is denied")
+        void createEnvironmentReturnsForbiddenWhenPermissionDenied() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE.getValue());
+
+            try (var response = environmentsClient.callCreate(buildEnvironment(), apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+            }
+        }
+
+        @Test
+        @DisplayName("Update environment returns 403 when WORKSPACE_SETTINGS_CONFIGURE permission is denied")
+        void updateEnvironmentReturnsForbiddenWhenPermissionDenied() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE.getValue());
+
+            try (var response = environmentsClient.callUpdate(UUID.randomUUID(),
+                    EnvironmentUpdate.builder().description("updated desc").build(), apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+            }
+        }
+
+        @Test
+        @DisplayName("Delete environments batch returns 403 when WORKSPACE_SETTINGS_CONFIGURE permission is denied")
+        void deleteEnvironmentsBatchReturnsForbiddenWhenPermissionDenied() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE.getValue());
+
+            try (var response = environmentsClient.callBatchDelete(Set.of(UUID.randomUUID()), apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+            }
+        }
     }
 
     @Nested
