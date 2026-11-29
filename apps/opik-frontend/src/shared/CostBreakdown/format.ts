@@ -18,7 +18,7 @@ export const formatPrice = (perMillion?: string) => {
       maximumFractionDigits: 4,
     })}`;
   }
-  return `$${Number(value.toPrecision(2))}`;
+  return `$${value.toLocaleString("en-US", { maximumSignificantDigits: 2 })}`;
 };
 
 export const TYPE_TAG_VARIANT: Record<CatalogType, TagProps["variant"]> = {
