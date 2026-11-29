@@ -78,7 +78,7 @@ describe("SpanCostBreakdown", () => {
     fireEvent.click(screen.getByText("Calculation details"));
 
     expect(screen.getByText("prompt_tokens")).toBeTruthy();
-    expect(screen.getByText("90 × $0.120 ÷ 1M = $0.0000108")).toBeTruthy();
+    expect(screen.getByText("90 × $0.12 ÷ 1M = $0.0000108")).toBeTruthy();
     expect(resolve).toHaveBeenCalledWith({
       model: "gpt-4.1-mini",
       provider: "openai",
@@ -160,8 +160,40 @@ describe("SpanCostBreakdown", () => {
     );
 
     fireEvent.click(screen.getByText("Calculation details"));
-    expect(screen.getByText("400 × $0.000 ÷ 1M = $0.00")).toBeTruthy();
+    expect(screen.getByText("400 × $0 ÷ 1M = $0.00")).toBeTruthy();
     expect(screen.queryByText(/No cache price/)).toBeNull();
+  });
+
+  it("multiplies out a rate with more than 4 decimals in the calculation", () => {
+    resolve.mockReturnValue({
+      data: {
+        ...OVERRIDE,
+        cost: "0.000640586",
+        match: { provider: "openrouter", name_form: "exact" },
+        lines: [
+          { name: "input", rate_per_million: "0.640586", source: "built_in" },
+          { name: "output", rate_per_million: "1.5039", source: "built_in" },
+          { name: "cache_read", rate_per_million: "0.21", source: "built_in" },
+          { name: "cache_write", rate_per_million: "0", source: "none" },
+        ],
+      },
+      isPending: false,
+    });
+    render(
+      <SpanCostBreakdown
+        span={{
+          ...span,
+          usage: { prompt_tokens: 1000, completion_tokens: 0 },
+          total_estimated_cost: 0.000640586,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("$0.6406")).toBeTruthy();
+    fireEvent.click(screen.getByText("Calculation details"));
+    expect(
+      screen.getByText("1,000 × $0.640586 ÷ 1M = $0.000640586"),
+    ).toBeTruthy();
   });
 
   it("says when prices changed since the span ran", () => {

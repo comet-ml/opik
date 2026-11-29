@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { COST_LINE_LABELS, CostLine } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
-import { formatPrice, formatTokens } from "./format";
+import { formatExactPrice, formatPrice, formatTokens } from "./format";
 
 const rateOf = (line: CostLine) => formatPrice(line.ratePerMillion) ?? "$0";
 
@@ -60,8 +60,8 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({ lines }) => {
                   {line.source || "—"}
                 </span>
                 <span className="text-right">
-                  {`${formatTokens(line.tokens)} × ${rateOf(
-                    line,
+                  {`${formatTokens(line.tokens)} × ${formatExactPrice(
+                    line.ratePerMillion,
                   )} ÷ 1M = ${formatExactCost(line.cost)}`}
                 </span>
               </React.Fragment>
