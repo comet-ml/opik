@@ -70,6 +70,7 @@ type Preview = {
   uploaded: number;
   warnings: string[];
   notes: string[];
+  nameNotes: string[];
 };
 
 const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
@@ -133,10 +134,8 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
         warnings: warnings
           .filter((warning) => !isInformational(warning))
           .map(describeProblem),
-        notes: [
-          ...(upload.notes ?? []),
-          ...warnings.filter(isInformational).map(describeProblem),
-        ],
+        notes: upload.notes ?? [],
+        nameNotes: warnings.filter(isInformational).map(describeProblem),
       });
     } else if (outcome.kind === "invalid") {
       setServerErrors(
@@ -173,6 +172,12 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const unchangedCount = preview
     ? Math.max(0, preview.uploaded - changeCount)
     : 0;
+  // A name note says which spans a saved row will price. An upload that
+  // changes nothing saves no row, so its notes would only repeat for every
+  // prefixed model.
+  const notes = preview
+    ? [...preview.notes, ...(changeCount ? preview.nameNotes : [])]
+    : [];
   const summary = described
     ? summarizeBatch({
         added: described.created.length,
@@ -299,7 +304,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                       {described.updated.map((line, i) => (
                         <li key={`u${i}`}>Changed {line}</li>
                       ))}
-                      {preview.notes.map((note, i) => (
+                      {notes.map((note, i) => (
                         <li key={`n${i}`}>{note}</li>
                       ))}
                     </ul>

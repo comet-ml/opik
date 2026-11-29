@@ -56,37 +56,81 @@ const priceOf = (entry: JsonObject, field: PriceField) => {
     : undefined;
 };
 
-export const parseBuiltInPrices = (file: unknown): BuiltInPrice[] => {
-  if (!isObject(file)) {
-    return [];
+const SAMPLE_SPEC = "sample_spec";
+
+const providerOf = (entry: JsonObject) =>
+  typeof entry.litellm_provider === "string" ? entry.litellm_provider : "";
+
+const isTokenPriced = (entry: JsonObject) =>
+  priceOf(entry, "input_price") !== undefined ||
+  priceOf(entry, "output_price") !== undefined;
+
+const hasTokenPrices = (entry: JsonObject) =>
+  PRICE_FIELDS.some((field) => {
+    const value = entry[LITELLM_KEYS[field]];
+    return typeof value === "number" && value > 0;
+  });
+
+// The backend files a price under the name after its first "/" and the
+// provider, and never loads a row without a provider or a Bedrock name with a
+// "/" (old region-scoped rows), so those price no span.
+const backendKeyOf = (model: string, entry: JsonObject) => {
+  const provider = providerOf(entry);
+  if (!provider.trim() || (provider === "bedrock" && model.includes("/"))) {
+    return undefined;
   }
-  const prices: BuiltInPrice[] = [];
-  Object.entries(file).forEach(([model, entry]) => {
-    if (!isObject(entry) || model === "sample_spec") {
+  return `${model.slice(model.indexOf("/") + 1)}/${provider}`;
+};
+
+const toBuiltInPrice = (model: string, entry: JsonObject): BuiltInPrice => {
+  const price: BuiltInPrice = { model, provider: providerOf(entry) };
+  if (typeof entry.mode === "string") {
+    price.mode = entry.mode;
+  }
+  PRICE_FIELDS.forEach((field) => {
+    const value = priceOf(entry, field);
+    if (value !== undefined) {
+      price[field] = value;
+    }
+  });
+  return price;
+};
+
+// Merged the way the backend's ModelPriceTable merges its files, so a row
+// shows what its spans are charged: a later file replaces a model of the same
+// name, and every name under one key gets the price that key settled on.
+export const parseBuiltInPrices = (...files: unknown[]): BuiltInPrice[] => {
+  const entries = new Map<string, JsonObject>();
+  files.forEach((file) => {
+    if (!isObject(file)) {
       return;
     }
-    const input = priceOf(entry, "input_price");
-    const output = priceOf(entry, "output_price");
-    if (input === undefined && output === undefined) {
-      return;
-    }
-    const price: BuiltInPrice = {
-      model,
-      provider:
-        typeof entry.litellm_provider === "string"
-          ? entry.litellm_provider
-          : "",
-    };
-    if (typeof entry.mode === "string") {
-      price.mode = entry.mode;
-    }
-    PRICE_FIELDS.forEach((field) => {
-      const value = priceOf(entry, field);
-      if (value !== undefined) {
-        price[field] = value;
+    Object.entries(file).forEach(([model, entry]) => {
+      if (isObject(entry) && model !== SAMPLE_SPEC) {
+        entries.set(model, entry);
       }
     });
-    prices.push(price);
+  });
+  const settled = new Map<string, JsonObject>();
+  entries.forEach((entry, model) => {
+    const key = backendKeyOf(model, entry);
+    if (!key) {
+      return;
+    }
+    const kept = settled.get(key);
+    // Per-image rows such as 1024-x-1024/gpt-image-1.5 share their model's
+    // key, and the backend never lets one replace a row with token prices.
+    if (!kept || !hasTokenPrices(kept) || hasTokenPrices(entry)) {
+      settled.set(key, entry);
+    }
+  });
+  const prices: BuiltInPrice[] = [];
+  entries.forEach((entry, model) => {
+    const key = backendKeyOf(model, entry);
+    const charged = key ? settled.get(key) : undefined;
+    if (charged && isTokenPriced(entry) && isTokenPriced(charged)) {
+      prices.push(toBuiltInPrice(model, charged));
+    }
   });
   return prices;
 };
@@ -96,6 +140,44 @@ export interface LiteLlmUpload {
   errors: string[];
   notes?: string[];
 }
+
+// JSON.parse keeps only the last of two models with the same name, so the
+// entries are read from the text: a model listed twice is then refused like a
+// repeated CSV row instead of silently losing its first price.
+const entriesOf = (json: string): [string, unknown][] => {
+  const entries: [string, unknown][] = [];
+  let depth = 0;
+  let key: string | undefined;
+  let valueStart = 0;
+  for (let i = 0; i < json.length; i += 1) {
+    const char = json[i];
+    if (char === '"') {
+      const start = i;
+      i += 1;
+      while (json[i] !== '"') {
+        i += json[i] === "\\" ? 2 : 1;
+      }
+      if (depth === 1 && key === undefined) {
+        key = JSON.parse(json.slice(start, i + 1));
+      }
+    } else if (char === ":" && depth === 1) {
+      valueStart = i + 1;
+    } else if (char === "{" || char === "[") {
+      depth += 1;
+    } else if (
+      (char === "," || char === "}") &&
+      depth === 1 &&
+      key !== undefined
+    ) {
+      entries.push([key, JSON.parse(json.slice(valueStart, i))]);
+      key = undefined;
+    }
+    if (char === "}" || char === "]") {
+      depth -= 1;
+    }
+  }
+  return entries;
+};
 
 export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
   let parsed: unknown;
@@ -117,7 +199,7 @@ export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
   }
   const rows: ModelPriceRow[] = [];
   const errors: string[] = [];
-  Object.entries(parsed).forEach(([model, entry]) => {
+  entriesOf(text).forEach(([model, entry]) => {
     if (!isObject(entry)) {
       errors.push(`${model}: expected an object of prices.`);
       return;

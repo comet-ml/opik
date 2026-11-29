@@ -528,6 +528,14 @@ describe("CostCenterTab", () => {
       expect(await screen.findByText("No matching results")).toBeVisible();
     });
 
+    it("lets the search box shrink to a phone-width screen", () => {
+      renderTab(ADMIN);
+
+      expect(
+        screen.getByPlaceholderText("Search models or providers").parentElement,
+      ).toHaveClass("w-[320px]", "max-w-full");
+    });
+
     it("filters by type from the filter chips", () => {
       withFilters([
         {
@@ -1881,6 +1889,24 @@ describe("CostCenterTab", () => {
       expect(mutateAsync).not.toHaveBeenCalled();
     });
 
+    it("refuses a JSON file that lists one model twice instead of keeping the last one", () => {
+      renderTab(ADMIN);
+
+      pasteAndPreview(
+        `{
+          "json-dup": { "litellm_provider": "acme", "input_cost_per_token": 0.000001 },
+          "json-dup": { "litellm_provider": "acme", "input_cost_per_token": 0.000003 }
+        }`,
+      );
+
+      expect(
+        screen.getByText(
+          "json-dup on acme appears more than once. Keep one row per model and provider.",
+        ),
+      ).toBeVisible();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
     it("counts the saved and the new rows when the list would grow past its limit", () => {
       renderTab(ADMIN);
 
@@ -1947,6 +1973,37 @@ describe("CostCenterTab", () => {
         "local/llama3.2 on ollama: Matches spans whose model, without the part before its first '/', is 'llama3.2'",
       );
       expect(screen.queryByTestId("batch-preview-warnings")).toBeNull();
+    });
+
+    it("leaves out the name notes when the upload changes nothing", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun, [
+          {
+            row: 3,
+            field: "model",
+            code: "name_normalized",
+            message:
+              "Matches spans whose model, without the part before its first '/', is 'llama3.2'",
+          },
+        ]),
+      );
+      renderTab(ADMIN);
+
+      pasteAndPreview(
+        [
+          "model,provider,type,input_price_per_1m",
+          "local/llama3.2,ollama,Custom,0.1",
+          "gpt-4o,openai,Default,2.5",
+        ].join("\n"),
+      );
+
+      const preview = await screen.findByTestId("batch-preview");
+      expect(preview).toHaveTextContent("1 unchanged");
+      expect(preview).toHaveTextContent("Skipped 1 row of type Default");
+      expect(preview).not.toHaveTextContent("Matches spans whose model");
+      expect(
+        screen.getByRole("button", { name: "Nothing to save" }),
+      ).toBeDisabled();
     });
 
     it("explains what is wrong with the file instead of sending it", () => {
