@@ -18,6 +18,11 @@ describe("formatPrice", () => {
     expect(formatPrice("0.00012")).toBe("$0.00012");
   });
 
+  it("writes a price below $0.001 as plain decimals, not in exponent form", () => {
+    expect(formatPrice("0.0000005")).toBe("$0.0000005");
+    expect(formatPrice("0.00012")).toBe("$0.00012");
+  });
+
   it("returns nothing for a missing price", () => {
     expect(formatPrice(undefined)).toBeUndefined();
     expect(formatPrice("")).toBeUndefined();

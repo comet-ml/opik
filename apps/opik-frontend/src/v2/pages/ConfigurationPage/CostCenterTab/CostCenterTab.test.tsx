@@ -103,6 +103,13 @@ const {
   };
 });
 
+const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
+
+vi.mock("@/ui/use-toast", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useToast: () => ({ toasts: [], toast, dismiss: vi.fn() }),
+}));
+
 // The real CodeMirror editor does not mount under this environment (a duplicate
 // @codemirror/state breaks its instanceof checks), so a textarea stands in for it.
 vi.mock("@uiw/react-codemirror", () => ({
@@ -245,6 +252,7 @@ describe("CostCenterTab", () => {
   beforeEach(() => {
     mutateAsync.mockReset();
     refetch.mockReset();
+    toast.mockReset();
     window.history.replaceState({}, "", "/");
     window.localStorage.clear();
     window.localStorage.setItem("cost-center:type-default-applied", "true");
@@ -1464,6 +1472,22 @@ describe("CostCenterTab", () => {
       expect(screen.queryByText("someone else's row")).toBeNull();
     });
 
+    it("says in the drawer, not in a toast over its buttons, why a save failed", async () => {
+      mutateAsync.mockRejectedValue({ response: { status: 503 } });
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        await within(screen.getByRole("dialog")).findByText(
+          "Custom model prices are turned off on this installation",
+        ),
+      ).toBeVisible();
+      expect(toast).not.toHaveBeenCalled();
+    });
+
     it("reloads the list and keeps the edit when someone else saved first", async () => {
       mutateAsync.mockRejectedValue({ response: { status: 409 } });
       refetch.mockResolvedValue({ isSuccess: true, data: LIST });
@@ -1959,6 +1983,21 @@ describe("CostCenterTab", () => {
         ),
       ).toBeVisible();
       expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("says in the drawer, not in a toast over its buttons, why a preview failed", async () => {
+      mutateAsync.mockRejectedValue({ response: { status: 409 } });
+      refetch.mockResolvedValue({ isSuccess: true, data: LIST });
+      renderTab(ADMIN);
+
+      pasteAndPreview("model,provider,input_price_per_1m\nfresh,acme,1");
+
+      expect(
+        await within(screen.getByRole("dialog")).findByText(
+          /Someone else saved the prices while you were editing/,
+        ),
+      ).toBeVisible();
+      expect(toast).not.toHaveBeenCalled();
     });
 
     it("refuses a JSON file that lists one model twice instead of keeping the last one", () => {
