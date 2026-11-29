@@ -6,7 +6,7 @@ import type {
 } from "./types";
 import { PRICE_FIELDS } from "./types";
 import type { BuiltInPrice } from "./litellm";
-import { toEditableRow } from "./rows";
+import { inheritedPrice, toEditableRow } from "./rows";
 
 export const PRICE_LABELS: Record<PriceField, string> = {
   input_price: "Input",
@@ -56,8 +56,12 @@ export const describeChanges = (
 ): string[] => {
   const from = toEditableRow(before);
   const to = toEditableRow(after);
-  const unset = (row: ModelPriceRow, field: PriceField) =>
-    builtInOf(row)?.[field] ? "built-in" : "not set";
+  const unset = (row: ModelPriceRow, field: PriceField) => {
+    const builtIn = builtInOf(row);
+    const inherited = inheritedPrice(builtIn, row, field);
+    if (!inherited) return "not set";
+    return inherited === builtIn?.[field] ? "built-in" : "0 (input is free)";
+  };
   const lines: string[] = [];
   if (from.model !== to.model) {
     lines.push(`model ${from.model} → ${to.model}`);

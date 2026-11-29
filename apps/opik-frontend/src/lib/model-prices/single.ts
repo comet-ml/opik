@@ -9,7 +9,13 @@ import type {
 import { PRICE_FIELDS } from "./types";
 import type { BuiltInPrice } from "./litellm";
 import { perMillionToPerToken } from "./litellm";
-import { canonicalPrice, identityOf, isSameRow, toEditableRow } from "./rows";
+import {
+  canonicalPrice,
+  identityOf,
+  isFreeCache,
+  isSameRow,
+  toEditableRow,
+} from "./rows";
 import { effectivePrices } from "./catalog";
 import { PRICE_LABELS, rowLabel } from "./describe";
 import { MAX_PRICE_PER_MILLION, MAX_ROWS } from "./validation";
@@ -166,13 +172,14 @@ export const problemsForRows = (
 
 export const describePerToken = (
   value: string | undefined,
-  builtInValue: string | undefined,
+  inheritedValue: string | undefined,
+  inheritedFrom = "built-in",
 ): string => {
   const own = perMillionToPerToken(value);
   if (own) return `= ${own} / tok`;
   if (value?.trim()) return "";
-  const fallback = perMillionToPerToken(builtInValue);
-  return fallback ? `= ${fallback} / tok (built-in)` : "= no price";
+  const fallback = perMillionToPerToken(inheritedValue);
+  return fallback ? `= ${fallback} / tok (${inheritedFrom})` : "= no price";
 };
 
 export const overrideFields = (
@@ -184,6 +191,16 @@ export const overrideFields = (
     const value = canonicalPrice(values[field]);
     if (value && value !== canonicalPrice(builtIn?.[field])) {
       fields[field] = value;
+    }
+  });
+  // A free input already makes an unset cache rate 0, and an explicit 0 would
+  // be refused.
+  PRICE_FIELDS.forEach((field) => {
+    if (
+      fields[field] === "0" &&
+      isFreeCache({ ...fields, [field]: undefined }, field)
+    ) {
+      delete fields[field];
     }
   });
   return fields;

@@ -1,7 +1,7 @@
 import type { ModelPriceRow, PriceField } from "./types";
 import { PRICE_FIELDS } from "./types";
 import type { BuiltInPrice } from "./litellm";
-import { canonicalPrice, identityOf, priceKeyOf } from "./rows";
+import { canonicalPrice, identityOf, inheritedPrice, priceKeyOf } from "./rows";
 import type { BuiltInOf } from "./describe";
 
 export type CatalogType = "default" | "override" | "custom" | "alias";
@@ -67,7 +67,8 @@ export const effectivePrices = (
     return prices;
   }
   PRICE_FIELDS.forEach((field) => {
-    const value = canonicalPrice(row?.[field]) || builtIn?.[field];
+    const value =
+      canonicalPrice(row?.[field]) || inheritedPrice(builtIn, row ?? {}, field);
     if (value) {
       prices[field] = value;
     }
