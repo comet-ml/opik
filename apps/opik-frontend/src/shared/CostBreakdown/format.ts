@@ -10,14 +10,13 @@ export const formatPrice = (perMillion?: string) => {
     return undefined;
   }
   const value = Number(perMillion);
-  if (value >= 1) {
-    return `$${value.toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
-  }
+  // Up to 4 decimals, so a cache write at $3.375 isn't shown as $3.38 and a
+  // cost card's tokens × rate can be checked by hand.
   if (value === 0 || value >= 0.001) {
-    return `$${value.toFixed(3)}`;
+    return `$${value.toLocaleString("en-US", {
+      minimumFractionDigits: value >= 1 ? 2 : 3,
+      maximumFractionDigits: 4,
+    })}`;
   }
   return `$${Number(value.toPrecision(2))}`;
 };

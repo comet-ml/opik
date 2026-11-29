@@ -86,6 +86,47 @@ describe("SpanCostBreakdown", () => {
     });
   });
 
+  it("shows a rate with enough decimals to check the cost by hand", () => {
+    resolve.mockReturnValue({
+      data: {
+        ...OVERRIDE,
+        model: "claude-sonnet-4-5",
+        provider: "anthropic",
+        cost: "0.000675",
+        lines: [
+          { name: "input", rate_per_million: "3", source: "built_in" },
+          { name: "output", rate_per_million: "15", source: "built_in" },
+          { name: "cache_read", rate_per_million: "0.3", source: "built_in" },
+          {
+            name: "cache_write",
+            rate_per_million: "3.375",
+            source: "organization",
+          },
+        ],
+      },
+      isPending: false,
+    });
+    render(
+      <SpanCostBreakdown
+        span={{
+          ...span,
+          model: "claude-sonnet-4-5",
+          provider: "anthropic",
+          usage: {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_creation_input_tokens: 200,
+          },
+          total_estimated_cost: 0.000675,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("$3.375")).toBeTruthy();
+    fireEvent.click(screen.getByText("Calculation details"));
+    expect(screen.getByText("200 × $3.375 ÷ 1M = $0.000675")).toBeTruthy();
+  });
+
   it("says when prices changed since the span ran", () => {
     resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
     render(
