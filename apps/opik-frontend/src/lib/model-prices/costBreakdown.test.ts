@@ -229,6 +229,52 @@ describe("priceSpan", () => {
     });
   });
 
+  it("bills a free row's cached tokens at $0 when the row leaves the cache price out", () => {
+    const freeRow = {
+      ...OVERRIDE,
+      cost: "0.00001",
+      match: {
+        ...OVERRIDE.match!,
+        row: { ...OVERRIDE.match!.row!, cache_read_price: undefined },
+      },
+    };
+    const cachedSpan = span({
+      usage: {
+        prompt_tokens: 1000,
+        completion_tokens: 10,
+        "prompt_tokens_details.cached_tokens": 400,
+      },
+    });
+    const freeCacheLine = {
+      name: "cache_read",
+      tokens: 400,
+      ratePerMillion: "0",
+      usesInputRate: false,
+      cost: 0,
+    };
+
+    const today = priceSpan(cachedSpan, {
+      ...freeRow,
+      lines: OVERRIDE.lines.map((line) =>
+        line.name === "cache_read"
+          ? { ...line, rate_per_million: "0", source: "none" }
+          : line,
+      ),
+    });
+    expect(today.lines[1]).toMatchObject(freeCacheLine);
+    expect(today.addsUp).toBe(true);
+
+    const fromAnOlderBackend = priceSpan(cachedSpan, {
+      ...freeRow,
+      lines: OVERRIDE.lines.map((line) =>
+        line.name === "cache_read"
+          ? { ...line, rate_per_million: "0.075", source: "built_in" }
+          : line,
+      ),
+    });
+    expect(fromAnOlderBackend.lines[1]).toMatchObject(freeCacheLine);
+  });
+
   it("notices when its lines don't add up to the backend's cost", () => {
     const breakdown = priceSpan(span(), { ...OVERRIDE, cost: "0.0025" });
 

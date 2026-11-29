@@ -1,7 +1,8 @@
-import type { ModelPriceResolution, ModelPriceRow } from "./types";
+import type { ModelPriceResolution, ModelPriceRow, PriceField } from "./types";
 import type { CatalogType } from "./catalog";
 import { CATALOG_TYPE_LABELS, findBuiltIn } from "./catalog";
 import type { BuiltInPrice } from "./litellm";
+import { isFreeCache } from "./rows";
 import type { CostLineName, UsageHint } from "./spanUsage";
 import { COST_LINE_NAMES, readSpanUsage } from "./spanUsage";
 
@@ -177,17 +178,37 @@ const ratesOf = (resolution: Pick<ModelPriceResolution, "lines">) => {
 
 const isPositive = (rate?: string) => Number(rate) > 0;
 
+const PRICE_FIELD_OF: Record<CostLineName, PriceField> = {
+  input: "input_price",
+  cache_read: "cache_read_price",
+  cache_write: "cache_write_price",
+  output: "output_price",
+};
+
+// The row whose prices the backend charges: the matched row, or an alias's target row.
+const pricingRowOf = (resolution: Pick<ModelPriceResolution, "match">) => {
+  const row = resolution.match?.row;
+  return row?.kind === "fixed" ? row : resolution.match?.target_row;
+};
+
 const linesOf = (
   tokens: Record<CostLineName, number>,
   sources: Record<CostLineName, string>,
-  resolution: Pick<ModelPriceResolution, "lines">,
+  resolution: Pick<ModelPriceResolution, "lines" | "match">,
 ): CostLine[] => {
   const rates = ratesOf(resolution);
   const inputRate = rates.input ?? "0";
+  const row = pricingRowOf(resolution);
   return COST_LINE_NAMES.map((name) => {
+    const isFree = Boolean(row && isFreeCache(row, PRICE_FIELD_OF[name]));
     // A provider that publishes no cache rate bills its cached tokens as plain input.
-    const usesInputRate = name.startsWith("cache_") && !isPositive(rates[name]);
-    const ratePerMillion = usesInputRate ? inputRate : (rates[name] ?? "0");
+    const usesInputRate =
+      !isFree && name.startsWith("cache_") && !isPositive(rates[name]);
+    const ratePerMillion = isFree
+      ? "0"
+      : usesInputRate
+        ? inputRate
+        : (rates[name] ?? "0");
     return {
       name,
       tokens: tokens[name],

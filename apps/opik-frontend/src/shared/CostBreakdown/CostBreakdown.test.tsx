@@ -127,6 +127,43 @@ describe("SpanCostBreakdown", () => {
     expect(screen.getByText("200 × $3.375 ÷ 1M = $0.000675")).toBeTruthy();
   });
 
+  it("bills a free row's cached tokens at $0, not at the input rate", () => {
+    resolve.mockReturnValue({
+      data: {
+        ...OVERRIDE,
+        cost: "0.0000006",
+        match: {
+          ...OVERRIDE.match,
+          row: { ...OVERRIDE.match!.row!, input_price: "0" },
+        },
+        lines: [
+          { name: "input", rate_per_million: "0", source: "organization" },
+          { name: "output", rate_per_million: "0.6", source: "organization" },
+          { name: "cache_read", rate_per_million: "0", source: "none" },
+          { name: "cache_write", rate_per_million: "0", source: "none" },
+        ],
+      },
+      isPending: false,
+    });
+    render(
+      <SpanCostBreakdown
+        span={{
+          ...span,
+          usage: {
+            prompt_tokens: 1000,
+            completion_tokens: 1,
+            "prompt_tokens_details.cached_tokens": 400,
+          },
+          total_estimated_cost: 0.0000006,
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Calculation details"));
+    expect(screen.getByText("400 × $0.000 ÷ 1M = $0.00")).toBeTruthy();
+    expect(screen.queryByText(/No cache price/)).toBeNull();
+  });
+
   it("says when prices changed since the span ran", () => {
     resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
     render(
