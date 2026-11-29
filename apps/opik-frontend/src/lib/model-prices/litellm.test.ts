@@ -51,6 +51,104 @@ describe("parseBuiltInPrices", () => {
       },
     ]);
   });
+
+  it("lets a later file replace a model of the same name, like the backend", () => {
+    const prices = parseBuiltInPrices(
+      {
+        "openrouter/deepseek/deepseek-v4-pro": {
+          litellm_provider: "openrouter",
+          input_cost_per_token: 9e-7,
+          output_cost_per_token: 1.5e-6,
+        },
+        "gpt-5": { litellm_provider: "openai", input_cost_per_token: 1.25e-6 },
+      },
+      {
+        "openrouter/deepseek/deepseek-v4-pro": {
+          litellm_provider: "openrouter",
+          input_cost_per_token: 1.28e-6,
+          output_cost_per_token: 2.56e-6,
+        },
+        "openrouter/aion-labs/aion-2.0": {
+          litellm_provider: "openrouter",
+          input_cost_per_token: 8e-7,
+        },
+      },
+    );
+    expect(prices).toEqual([
+      {
+        model: "openrouter/deepseek/deepseek-v4-pro",
+        provider: "openrouter",
+        input_price: "1.28",
+        output_price: "2.56",
+      },
+      { model: "gpt-5", provider: "openai", input_price: "1.25" },
+      {
+        model: "openrouter/aion-labs/aion-2.0",
+        provider: "openrouter",
+        input_price: "0.8",
+      },
+    ]);
+  });
+
+  it("prices every name under one backend key with the row the backend keeps", () => {
+    const prices = parseBuiltInPrices({
+      "gemini-exp-1206": {
+        litellm_provider: "gemini",
+        input_cost_per_token: 3e-7,
+        output_cost_per_token: 2.5e-6,
+      },
+      "gemini/gemini-exp-1206": {
+        litellm_provider: "gemini",
+        input_cost_per_token: 0,
+        output_cost_per_token: 0,
+      },
+      "deepseek-chat": {
+        litellm_provider: "deepseek",
+        input_cost_per_token: 2.8e-7,
+      },
+      "deepseek/deepseek-chat": {
+        litellm_provider: "deepseek",
+        input_cost_per_token: 3e-7,
+      },
+    });
+    expect(prices).toEqual([
+      {
+        model: "gemini-exp-1206",
+        provider: "gemini",
+        input_price: "0.3",
+        output_price: "2.5",
+      },
+      {
+        model: "gemini/gemini-exp-1206",
+        provider: "gemini",
+        input_price: "0.3",
+        output_price: "2.5",
+      },
+      { model: "deepseek-chat", provider: "deepseek", input_price: "0.3" },
+      {
+        model: "deepseek/deepseek-chat",
+        provider: "deepseek",
+        input_price: "0.3",
+      },
+    ]);
+  });
+
+  it("leaves out the rows the backend never loads", () => {
+    const prices = parseBuiltInPrices({
+      "bedrock/us-east-1/anthropic.claude-v2:1": {
+        litellm_provider: "bedrock",
+        input_cost_per_token: 8e-6,
+      },
+      "no-provider-model": { input_cost_per_token: 1e-6 },
+      "anthropic.claude-v2:1": {
+        litellm_provider: "bedrock",
+        input_cost_per_token: 8e-6,
+      },
+    });
+    expect(prices.map((price) => price.model)).toEqual([
+      "anthropic.claude-v2:1",
+    ]);
+  });
 });
 
 describe("parseLiteLlmUpload", () => {
