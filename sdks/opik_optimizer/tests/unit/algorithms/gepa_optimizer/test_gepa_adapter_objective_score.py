@@ -146,33 +146,49 @@ def test_local_path_selects_and_scores_by_the_objective(
     assert collections == {"q1": 1, "q2": 1}
 
 
-def negative_or_missing(
-    dataset_item: dict[str, Any], llm_output: str
-) -> list[ScoreResult]:
-    """A negative objective for one output; no objective at all for the other."""
-    _ = dataset_item
-    if llm_output == "unscored":
-        return [ScoreResult(name="diagnostic", value=0.9)]
-    return [ScoreResult(name="negative_or_missing", value=-0.5)]
+def _missing_or(objective_value: float) -> Any:
+    """A metric giving "scored" an objective and "unscored" only a diagnostic."""
+
+    def missing_or(dataset_item: dict[str, Any], llm_output: str) -> list[ScoreResult]:
+        _ = dataset_item
+        if llm_output == "unscored":
+            return [ScoreResult(name="diagnostic", value=0.9)]
+        return [ScoreResult(name="missing_or", value=objective_value)]
+
+    return missing_or
 
 
-@pytest.mark.parametrize("candidates", [["scored", "unscored"], ["unscored", "scored"]])
+@pytest.mark.parametrize(
+    "objective_value,candidates,expected",
+    [
+        # A missing objective (0.0) beats a negative one, in either order.
+        (-0.5, ["scored", "unscored"], "unscored"),
+        (-0.5, ["unscored", "scored"], "unscored"),
+        # A missing objective ties an explicit 0.0: the first candidate is kept
+        # on both paths (the first of these two also passed before the fix).
+        (0.0, ["scored", "unscored"], "scored"),
+        (0.0, ["unscored", "scored"], "unscored"),
+    ],
+    ids=["negative-first", "missing-first", "tie-zero-first", "tie-missing-first"],
+)
 def test_sdk_and_local_paths_agree_when_an_objective_is_missing(
-    monkeypatch, candidates
+    monkeypatch, objective_value, candidates, expected
 ) -> None:
     # A missing objective ranks as 0.0 on both paths, so the two paths pick
     # the same output and report the same score.
-    adapter, collections = _make_adapter(
-        monkeypatch, candidates, metric=negative_or_missing
-    )
-    _fake_sdk_evaluation(monkeypatch, ROWS)
+    metric = _missing_or(objective_value)
+    adapter, collections = _make_adapter(monkeypatch, candidates, metric=metric)
+    recorded = _fake_sdk_evaluation(monkeypatch, ROWS)
     sdk = adapter.evaluate(_batch(ROWS), candidate={}, capture_traces=False)
     # The SDK path itself chose: no fallback rerun of the batch.
     assert collections == {"q1": 1, "q2": 1}
+    assert len(recorded) == 2
 
     rows = [{key: value for key, value in row.items() if key != "id"} for row in ROWS]
-    adapter, _ = _make_adapter(monkeypatch, candidates, metric=negative_or_missing)
+    adapter, _ = _make_adapter(monkeypatch, candidates, metric=metric)
     local = adapter.evaluate(_batch(rows), candidate={}, capture_traces=False)
+    # Rows without IDs never reach the SDK evaluator.
+    assert len(recorded) == 2
 
-    assert sdk.outputs == local.outputs == [{"output": "unscored"}] * 2
+    assert sdk.outputs == local.outputs == [{"output": expected}] * 2
     assert sdk.scores == local.scores == [0.0, 0.0]
