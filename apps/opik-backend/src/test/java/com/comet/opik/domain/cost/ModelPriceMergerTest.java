@@ -134,6 +134,36 @@ class ModelPriceMergerTest {
     }
 
     @Test
+    void mergeWithAFreeInputRateMakesCachedInputFree() {
+        var base = randomTextPrice().toBuilder()
+                .cacheCreationInputTokenPrice(randomRate())
+                .cacheCreationInputTokenPriceAbove1hr(randomRate())
+                .build();
+        var row = fixedRow().inputPerMillion(BigDecimal.ZERO).outputPerMillion(BigDecimal.ZERO).build();
+        int promptTokens = RandomUtils.secure().randomInt(2, 100_000);
+        var usage = SpanUsageFactory.create("openai", Map.of("prompt_tokens", promptTokens,
+                "completion_tokens", RandomUtils.secure().randomInt(1, 100_000),
+                "prompt_tokens_details.cached_tokens", promptTokens / 2));
+
+        ModelPrice merged = ModelPriceMerger.merge(base, row);
+
+        assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo("0");
+        assertThat(merged.cacheReadInputTokenPrice()).isEqualByComparingTo("0");
+        assertThat(merged.cacheCreationInputTokenPrice()).isEqualByComparingTo("0");
+        assertThat(merged.cacheCreationInputTokenPriceAbove1hr()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void mergeWithAFreeInputRateKeepsTheCacheRateTheRowSets() {
+        var cacheReadPerMillion = randomPerMillion();
+        var row = fixedRow().inputPerMillion(BigDecimal.ZERO).cacheReadPerMillion(cacheReadPerMillion).build();
+
+        ModelPrice merged = ModelPriceMerger.merge(randomTextPrice(), row);
+
+        assertThat(merged.cacheReadInputTokenPrice()).isEqualByComparingTo(perToken(cacheReadPerMillion));
+    }
+
+    @Test
     void mergeOverAnEmptyBasePricesTheTokens() {
         var inputPerMillion = randomPerMillion();
         var outputPerMillion = randomPerMillion();

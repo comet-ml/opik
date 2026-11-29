@@ -35,12 +35,18 @@ class ModelPriceMerger {
                             base.outputPrice(), output));
             tiers = withEachTier(tiers, tier -> tier.toBuilder().outputPrice(BigDecimal.ZERO).build());
         }
-        if (row.cacheReadPerMillion() != null) {
-            merged.cacheReadInputTokenPrice(perMillionToPerToken(row.cacheReadPerMillion()));
+        BigDecimal cacheReadPerMillion = row.cacheReadPerMillion() != null
+                ? row.cacheReadPerMillion()
+                : cacheRateOfAFreeInput(row);
+        if (cacheReadPerMillion != null) {
+            merged.cacheReadInputTokenPrice(perMillionToPerToken(cacheReadPerMillion));
             tiers = withEachTier(tiers, tier -> tier.toBuilder().cacheReadInputTokenPrice(BigDecimal.ZERO).build());
         }
-        if (row.cacheWritePerMillion() != null) {
-            BigDecimal write = perMillionToPerToken(row.cacheWritePerMillion());
+        BigDecimal cacheWritePerMillion = row.cacheWritePerMillion() != null
+                ? row.cacheWritePerMillion()
+                : cacheRateOfAFreeInput(row);
+        if (cacheWritePerMillion != null) {
+            BigDecimal write = perMillionToPerToken(cacheWritePerMillion);
             merged.cacheCreationInputTokenPrice(write)
                     .cacheCreationInputTokenPriceAbove1hr(
                             SpanCostCalculator.scaledToTier(base.cacheCreationInputTokenPriceAbove1hr(),
@@ -54,6 +60,12 @@ class ModelPriceMerger {
         return base.calculator() == SpanCostCalculator.DEFAULT_COST_CALCULATOR && price.hasTokenPrices()
                 ? price.toBuilder().calculator(SpanCostCalculator::textGenerationCost).build()
                 : price;
+    }
+
+    // The validator refuses a cache rate of 0, so a row that makes input free has to make cached input free too, or
+    // its cached tokens would still be billed at the built-in cache rate.
+    private BigDecimal cacheRateOfAFreeInput(CustomModelPrice row) {
+        return row.inputPerMillion() != null && row.inputPerMillion().signum() == 0 ? BigDecimal.ZERO : null;
     }
 
     private BigDecimal perMillionToPerToken(BigDecimal perMillion) {
