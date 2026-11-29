@@ -452,7 +452,7 @@ const CostCenterTab: React.FC = () => {
               <SearchInput
                 searchText={search}
                 setSearchText={resetPage(setSearch)}
-                className="w-[320px] shrink-0"
+                className="w-[320px] max-w-full shrink-0"
                 placeholder="Search models or providers"
                 dimension="sm"
               />

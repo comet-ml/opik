@@ -528,6 +528,14 @@ describe("CostCenterTab", () => {
       expect(await screen.findByText("No matching results")).toBeVisible();
     });
 
+    it("lets the search box shrink to a phone-width screen", () => {
+      renderTab(ADMIN);
+
+      expect(
+        screen.getByPlaceholderText("Search models or providers").parentElement,
+      ).toHaveClass("w-[320px]", "max-w-full");
+    });
+
     it("filters by type from the filter chips", () => {
       withFilters([
         {
