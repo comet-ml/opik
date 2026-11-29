@@ -48,6 +48,7 @@ import {
   drawerValuesOf,
   findBuiltIn,
   identityOf,
+  inheritedPrice,
   isInformational,
   isSameSavedRow,
   overrideFields,
@@ -274,6 +275,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     });
     return result;
   }, [lines]);
+  const savedPrices = keepsBuiltIn ? overrideFields(builtIn, values) : values;
 
   const identity = entry
     ? identityOf(
@@ -736,6 +738,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             </div>
             {lines.map((line) => {
               const builtInValue = builtIn?.[line.field];
+              const inherited = inheritedPrice(
+                builtIn,
+                savedPrices,
+                line.field,
+              );
               const canReset =
                 type === "override" &&
                 canEdit &&
@@ -780,7 +787,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                         aria-label={`${
                           PRICE_LABELS[line.field]
                         } price per 1M tokens`}
-                        placeholder={builtInValue ?? "No price"}
+                        placeholder={inherited ?? "No price"}
                         value={line.value}
                         readOnly={readOnly}
                         onChange={(event) =>
@@ -833,7 +840,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     <span className="truncate">
                       {describePerToken(
                         line.value,
-                        keepsBuiltIn ? builtInValue : undefined,
+                        keepsBuiltIn ? inherited : undefined,
+                        inherited === builtInValue
+                          ? undefined
+                          : "input is free",
                       )}
                     </span>
                   </div>

@@ -1,5 +1,6 @@
-import type { ModelPriceRow } from "./types";
+import type { ModelPriceRow, PriceField } from "./types";
 import { PRICE_FIELDS } from "./types";
+import type { BuiltInPrice } from "./litellm";
 
 const DECIMAL = /^-?(\d+\.?\d*|\.\d+)$/;
 
@@ -96,3 +97,24 @@ export const lookupKeyOf = (model?: string | null) => {
 
 export const priceKeyOf = (row: Pick<ModelPriceRow, "model" | "provider">) =>
   `${lookupKeyOf(row.model)}|${text(row.provider).toLowerCase()}`;
+
+type RowPrices = Partial<Record<PriceField, string | null>>;
+
+const CACHE_FIELDS: PriceField[] = ["cache_read_price", "cache_write_price"];
+
+// The backend bills a cache rate that a row with a free input leaves out at 0,
+// not at the built-in rate: a cache rate of 0 can't be saved, so this is how a
+// model is made fully free.
+export const isFreeCache = (row: RowPrices, field: PriceField) =>
+  CACHE_FIELDS.includes(field) &&
+  !canonicalPrice(row[field]) &&
+  canonicalPrice(row.input_price) === "0";
+
+export const inheritedPrice = (
+  builtIn: BuiltInPrice | undefined,
+  row: RowPrices,
+  field: PriceField,
+) => {
+  const price = builtIn?.[field];
+  return price && isFreeCache(row, field) ? "0" : price;
+};

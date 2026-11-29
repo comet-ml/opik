@@ -944,6 +944,44 @@ describe("CostCenterTab", () => {
       );
     });
 
+    it("shows a free row's unset cache price as $0 and doesn't save it", async () => {
+      listState.current = {
+        ...LIST,
+        rows: [
+          { ...LIST.rows[0], input_price: "0", output_price: "0" },
+          ...LIST.rows.slice(1),
+        ],
+      };
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      expect(priceInput("Cache read")).toHaveValue("0");
+      fireEvent.click(
+        screen.getByRole("button", { name: "How the cost is calculated" }),
+      );
+      expect(screen.getByTestId("price-formula")).toHaveTextContent(
+        /Tcr\s*cache read tokens · \$0 because input is free/,
+      );
+
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Free for the pilot" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(sentRows()[0]).toEqual({
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "0",
+        output_price: "0",
+        note: "Free for the pilot",
+      });
+    });
+
     it("prices a new model's empty fields at $0 or the input price", () => {
       renderTab(ADMIN);
 

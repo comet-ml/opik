@@ -4,7 +4,9 @@ import {
   BuiltInPrice,
   PriceField,
   canonicalPrice,
+  inheritedPrice,
   isDecimal,
+  overrideFields,
 } from "@/lib/model-prices";
 import { formatPrice } from "./format";
 import ExpandableHint from "./ExpandableHint";
@@ -18,19 +20,25 @@ const TERMS: { field: PriceField; sub: string; tokens: string }[] = [
 
 type Term = { price?: string; source?: string };
 
-// Follows the backend's cost calculation: an empty field keeps the built-in
-// price, and a cache price that is set nowhere falls back to the input price.
+// Follows the backend's cost calculation on the row as it will be saved: a
+// field left empty or at the built-in price keeps the built-in price (0 for a
+// cache price when input is free), and a cache price that is set nowhere falls
+// back to the input price.
 const termOf = (
   field: PriceField,
   prices: Partial<Record<PriceField, string>>,
   builtIn?: BuiltInPrice,
 ): Term => {
-  const own = canonicalPrice(prices[field]);
-  const fromBuiltIn = canonicalPrice(builtIn?.[field]);
-  if (own && isDecimal(own)) {
-    return { price: own, source: own === fromBuiltIn ? "built-in" : undefined };
+  const saved = builtIn ? overrideFields(builtIn, prices) : prices;
+  const own = canonicalPrice(saved[field]);
+  if (own && isDecimal(own)) return { price: own };
+  const inherited = inheritedPrice(builtIn, saved, field);
+  if (inherited) {
+    return {
+      price: inherited,
+      source: inherited === builtIn?.[field] ? "built-in" : "free input",
+    };
   }
-  if (fromBuiltIn) return { price: fromBuiltIn, source: "built-in" };
   if (field === "cache_read_price" || field === "cache_write_price") {
     return {
       price: termOf("input_price", prices, builtIn).price,
@@ -57,6 +65,7 @@ type PriceFormulaProps = {
 
 const SOURCES: Record<string, string> = {
   "built-in": "built-in price",
+  "free input": "$0 because input is free",
   "input price": "billed at the input price",
   "no price": "no price set",
 };

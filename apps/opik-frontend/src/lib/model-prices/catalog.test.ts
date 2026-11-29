@@ -58,6 +58,31 @@ const rows = [
 ];
 
 describe("buildCatalog", () => {
+  it("prices a free row's unset cache rates at 0, as the backend charges them", () => {
+    const [free, ownCache] = buildCatalog(builtIns, [
+      {
+        model: "gpt-5",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "0",
+        output_price: "0",
+      },
+      {
+        model: "gpt-5",
+        provider: "azure",
+        kind: "fixed",
+        input_price: "0",
+        cache_read_price: "0.1",
+      },
+    ]);
+    expect(free.prices).toEqual({
+      input_price: "0",
+      output_price: "0",
+      cache_read_price: "0",
+    });
+    expect(ownCache.prices.cache_read_price).toBe("0.1");
+  });
+
   const catalog = buildCatalog(builtIns, rows);
   const byModel = (model: string, provider: string) =>
     catalog.find(
@@ -404,6 +429,19 @@ describe("saving one model", () => {
     ]);
   });
 
+  it("leaves out a cache price of 0 that a free input implies", () => {
+    expect(
+      overrideFields(builtIns[0], {
+        input_price: "0",
+        output_price: "0",
+        cache_read_price: "0",
+      }),
+    ).toEqual({ input_price: "0", output_price: "0" });
+    expect(
+      overrideFields(builtIns[0], { input_price: "1", cache_read_price: "0" }),
+    ).toEqual({ input_price: "1", cache_read_price: "0" });
+  });
+
   it("keeps only the prices that differ from the built-in ones", () => {
     expect(
       overrideFields(builtIns[0], {
@@ -471,6 +509,9 @@ describe("saving one model", () => {
     expect(describePerToken("13.1", "20")).toBe("= 0.0000131 / tok");
     expect(describePerToken("", "2.5")).toBe("= 0.0000025 / tok (built-in)");
     expect(describePerToken("", undefined)).toBe("= no price");
+    expect(describePerToken("", "0", "input is free")).toBe(
+      "= 0 / tok (input is free)",
+    );
   });
 
   it("shows nothing while the typed price is not a number yet", () => {

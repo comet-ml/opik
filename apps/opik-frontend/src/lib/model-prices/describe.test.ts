@@ -111,6 +111,16 @@ describe("describe", () => {
     ).toEqual(["cache read 1 → built-in", "cache write not set → 20"]);
   });
 
+  it("says a free row's unset cache price is 0, not built-in", () => {
+    expect(
+      describeChanges(
+        { ...GPT_4O, input_price: "0", cache_read_price: "0.5" },
+        { ...GPT_4O, input_price: "0" },
+        hasBuiltIn,
+      ),
+    ).toEqual(["cache read 0.5 → 0 (input is free)"]);
+  });
+
   it("describes a switch between own prices and an alias", () => {
     expect(
       describeChanges(
