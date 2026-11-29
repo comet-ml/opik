@@ -187,6 +187,22 @@ describe("parseLiteLlmUpload", () => {
     ]);
   });
 
+  it("keeps every entry of a model listed twice, which JSON.parse would drop", () => {
+    const upload = parseLiteLlmUpload(`{
+      "json-dup": {"litellm_provider": "acme", "input_cost_per_token": 0.000001, "note": "a \\"quoted\\" {note}"},
+      "tags": {"litellm_provider": "x", "input_cost_per_token": 0.000002, "extra": [1, {"k": "v"}], "s": "x,y}"},
+      "json-dup": {"litellm_provider": "acme", "input_cost_per_token": 0.000003}
+    }`);
+    expect(upload.errors).toEqual([]);
+    expect(
+      upload.rows.map((row) => [row.model, row.input_price, row.note]),
+    ).toEqual([
+      ["json-dup", "1", 'a "quoted" {note}'],
+      ["tags", "2", undefined],
+      ["json-dup", "3", undefined],
+    ]);
+  });
+
   it("explains broken JSON, wrong shapes and bad prices", () => {
     expect(parseLiteLlmUpload("{").errors[0]).toMatch(/valid JSON/);
     expect(parseLiteLlmUpload("[]").errors[0]).toMatch(/object of models/);

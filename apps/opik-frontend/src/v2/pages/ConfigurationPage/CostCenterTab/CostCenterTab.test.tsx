@@ -1881,6 +1881,24 @@ describe("CostCenterTab", () => {
       expect(mutateAsync).not.toHaveBeenCalled();
     });
 
+    it("refuses a JSON file that lists one model twice instead of keeping the last one", () => {
+      renderTab(ADMIN);
+
+      pasteAndPreview(
+        `{
+          "json-dup": { "litellm_provider": "acme", "input_cost_per_token": 0.000001 },
+          "json-dup": { "litellm_provider": "acme", "input_cost_per_token": 0.000003 }
+        }`,
+      );
+
+      expect(
+        screen.getByText(
+          "json-dup on acme appears more than once. Keep one row per model and provider.",
+        ),
+      ).toBeVisible();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
     it("counts the saved and the new rows when the list would grow past its limit", () => {
       renderTab(ADMIN);
 

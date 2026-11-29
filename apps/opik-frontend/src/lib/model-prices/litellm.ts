@@ -141,6 +141,44 @@ export interface LiteLlmUpload {
   notes?: string[];
 }
 
+// JSON.parse keeps only the last of two models with the same name, so the
+// entries are read from the text: a model listed twice is then refused like a
+// repeated CSV row instead of silently losing its first price.
+const entriesOf = (json: string): [string, unknown][] => {
+  const entries: [string, unknown][] = [];
+  let depth = 0;
+  let key: string | undefined;
+  let valueStart = 0;
+  for (let i = 0; i < json.length; i += 1) {
+    const char = json[i];
+    if (char === '"') {
+      const start = i;
+      i += 1;
+      while (json[i] !== '"') {
+        i += json[i] === "\\" ? 2 : 1;
+      }
+      if (depth === 1 && key === undefined) {
+        key = JSON.parse(json.slice(start, i + 1));
+      }
+    } else if (char === ":" && depth === 1) {
+      valueStart = i + 1;
+    } else if (char === "{" || char === "[") {
+      depth += 1;
+    } else if (
+      (char === "," || char === "}") &&
+      depth === 1 &&
+      key !== undefined
+    ) {
+      entries.push([key, JSON.parse(json.slice(valueStart, i))]);
+      key = undefined;
+    }
+    if (char === "}" || char === "]") {
+      depth -= 1;
+    }
+  }
+  return entries;
+};
+
 export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
   let parsed: unknown;
   try {
@@ -161,7 +199,7 @@ export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
   }
   const rows: ModelPriceRow[] = [];
   const errors: string[] = [];
-  Object.entries(parsed).forEach(([model, entry]) => {
+  entriesOf(text).forEach(([model, entry]) => {
     if (!isObject(entry)) {
       errors.push(`${model}: expected an object of prices.`);
       return;
