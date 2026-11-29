@@ -83,9 +83,14 @@ def anonymize_encoded_obj(
                     if isinstance(
                         anonymizer_instance, recursive_anonymizer.RecursiveAnonymizer
                     ):
-                        anonymize_kwargs["max_depth"] = ENCODER_ANONYMIZER_MAX_DEPTH
-                    obj[field_name] = anonymizer_instance.anonymize(
-                        obj[field_name], **anonymize_kwargs
-                    )
+                        obj[field_name] = anonymizer_instance._anonymize_with_max_depth(
+                            obj[field_name],
+                            max_depth=ENCODER_ANONYMIZER_MAX_DEPTH,
+                            **anonymize_kwargs,
+                        )
+                    else:
+                        obj[field_name] = anonymizer_instance.anonymize(
+                            obj[field_name], **anonymize_kwargs
+                        )
 
     return obj

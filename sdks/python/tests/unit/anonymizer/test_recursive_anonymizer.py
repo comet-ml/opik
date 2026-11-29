@@ -304,7 +304,7 @@ class TestRecursiveAnonymizer:
         assert result["level1"]["level2_text"] == "[max depth reached]"
         assert result["level1"]["level2"] == "[max depth reached]"
 
-    def test_recursive_anonymizer__max_depth_override__reaches_deeper(self):
+    def test_recursive_anonymizer__internal_depth_override__reaches_deeper(self):
         class TrackingAnonymizer(RecursiveAnonymizer):
             def __init__(self):
                 super().__init__(max_depth=2)
@@ -315,12 +315,12 @@ class TestRecursiveAnonymizer:
         anonymizer = TrackingAnonymizer()
         deeply_nested = {"level1": {"level2": {"level3_text": "deep value"}}}
 
-        # The per-call override exists for the SDK encoding path.
-        result = anonymizer.anonymize(deeply_nested, max_depth=10)
+        # The internal entry point is only for the SDK encoding path.
+        result = anonymizer._anonymize_with_max_depth(deeply_nested, max_depth=10)
 
         assert result["level1"]["level2"]["level3_text"] == "[ANON:deep value]"
 
-    def test_recursive_anonymizer__max_depth_reached__warns(self, caplog):
+    def test_recursive_anonymizer__max_depth_reached__warns_once(self, caplog):
         import logging
 
         class TrackingAnonymizer(RecursiveAnonymizer):
@@ -334,10 +334,16 @@ class TestRecursiveAnonymizer:
         with caplog.at_level(
             logging.WARNING, logger="opik.anonymizer.recursive_anonymizer"
         ):
-            result = anonymizer.anonymize({"nested": {"secret": "value"}})
+            result = anonymizer.anonymize(
+                {"first": {"secret": "value"}, "second": {"secret": "value"}}
+            )
 
-        assert result["nested"] == "[max depth reached]"
-        assert any("max_depth" in record.message for record in caplog.records)
+        assert result["first"] == "[max depth reached]"
+        assert result["second"] == "[max depth reached]"
+        warnings = [
+            record for record in caplog.records if "max_depth" in record.message
+        ]
+        assert len(warnings) == 1
 
     def test_recursive_anonymizer__non_string_types__preserves_unchanged(self):
         """Test that non-string types are preserved without calling anonymize_text."""
