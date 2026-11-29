@@ -35,7 +35,7 @@ ROWS = [
 
 
 def _make_adapter(
-    monkeypatch, candidates: list[str]
+    monkeypatch, candidates: list[str], metric: Any = objective
 ) -> tuple[OpikGEPAAdapter, Counter]:
     context = MagicMock()
     context.extra_params = {}
@@ -45,7 +45,7 @@ def _make_adapter(
         agent=MagicMock(),
         optimizer=MagicMock(),
         context=context,
-        metric=objective,
+        metric=metric,
         dataset=make_mock_dataset(ROWS),
         experiment_config=None,
         validation_dataset=None,
@@ -144,3 +144,35 @@ def test_local_path_selects_and_scores_by_the_objective(
     assert result.outputs == [{"output": "left"}, {"output": "right"}]
     assert result.scores == [0.7, 0.7]
     assert collections == {"q1": 1, "q2": 1}
+
+
+def negative_or_missing(
+    dataset_item: dict[str, Any], llm_output: str
+) -> list[ScoreResult]:
+    """A negative objective for one output; no objective at all for the other."""
+    _ = dataset_item
+    if llm_output == "unscored":
+        return [ScoreResult(name="diagnostic", value=0.9)]
+    return [ScoreResult(name="negative_or_missing", value=-0.5)]
+
+
+@pytest.mark.parametrize("candidates", [["scored", "unscored"], ["unscored", "scored"]])
+def test_sdk_and_local_paths_agree_when_an_objective_is_missing(
+    monkeypatch, candidates
+) -> None:
+    # A missing objective ranks as 0.0 on both paths, so the two paths pick
+    # the same output and report the same score.
+    adapter, collections = _make_adapter(
+        monkeypatch, candidates, metric=negative_or_missing
+    )
+    _fake_sdk_evaluation(monkeypatch, ROWS)
+    sdk = adapter.evaluate(_batch(ROWS), candidate={}, capture_traces=False)
+    # The SDK path itself chose: no fallback rerun of the batch.
+    assert collections == {"q1": 1, "q2": 1}
+
+    rows = [{key: value for key, value in row.items() if key != "id"} for row in ROWS]
+    adapter, _ = _make_adapter(monkeypatch, candidates, metric=negative_or_missing)
+    local = adapter.evaluate(_batch(rows), candidate={}, capture_traces=False)
+
+    assert sdk.outputs == local.outputs == [{"output": "unscored"}] * 2
+    assert sdk.scores == local.scores == [0.0, 0.0]

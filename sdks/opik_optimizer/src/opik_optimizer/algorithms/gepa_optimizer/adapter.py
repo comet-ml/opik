@@ -405,7 +405,10 @@ class OpikGEPAAdapter(GEPAAdapter[OpikDataInst, dict[str, Any], dict[str, Any]])
                 score = objective_score(
                     self._metric(dataset_item, candidate), self._metric_name
                 )
-                if score is not None and improves_over(score, best_score):
+                # No objective ranks as 0.0, as in select_candidate and in the
+                # score this path records for such a row.
+                score = 0.0 if score is None else score
+                if improves_over(score, best_score):
                     best_score = score
                     best_output = candidate
 
