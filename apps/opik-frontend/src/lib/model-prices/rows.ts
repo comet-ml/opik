@@ -98,6 +98,32 @@ export const lookupKeyOf = (model?: string | null) => {
 export const priceKeyOf = (row: Pick<ModelPriceRow, "model" | "provider">) =>
   `${lookupKeyOf(row.model)}|${text(row.provider).toLowerCase()}`;
 
+// ProviderRegistry's names for providers that clients spell differently.
+const PROVIDER_ALIASES: Record<string, string> = {
+  google_ai: "gemini",
+  google_vertexai: "vertex_ai-language-models",
+  anthropic_vertexai: "vertex_ai-anthropic_models",
+  "vertex-ai": "vertex_ai-language-models",
+  moonshotai: "moonshot",
+  "z-ai": "zai",
+  together: "together_ai",
+};
+
+// When a row's own provider files no built-in price for it, the backend falls
+// back to the vendor its name starts with: openai/gpt-4o-mini on openrouter is
+// priced over OpenAI's gpt-4o-mini. A row for any provider has no such base.
+export const vendorPriceKeyOf = (
+  row: Pick<ModelPriceRow, "model" | "provider">,
+) => {
+  const name = text(row.model).toLowerCase();
+  const provider = text(row.provider).toLowerCase();
+  const slash = name.indexOf("/");
+  if (!provider || slash <= 0) return undefined;
+  const prefix = name.slice(0, slash).trim();
+  const vendor = PROVIDER_ALIASES[prefix] ?? prefix;
+  return vendor === provider ? undefined : `${lookupKeyOf(name)}|${vendor}`;
+};
+
 type RowPrices = Partial<Record<PriceField, string | null>>;
 
 const CACHE_FIELDS: PriceField[] = ["cache_read_price", "cache_write_price"];

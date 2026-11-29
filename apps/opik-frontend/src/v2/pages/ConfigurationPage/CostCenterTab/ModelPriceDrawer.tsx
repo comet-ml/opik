@@ -16,7 +16,7 @@ import { Input } from "@/ui/input";
 import { Label } from "@/ui/label";
 import { Textarea } from "@/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/ui/toggle-group";
-import { Alert, AlertDescription } from "@/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import SelectBox from "@/shared/SelectBox/SelectBox";
 import Autocomplete from "@/shared/Autocomplete/Autocomplete";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
@@ -64,7 +64,10 @@ import {
   TYPE_TAG_VARIANT,
   providerIconOf,
 } from "./format";
-import useSaveModelPrices, { failureMessageOf } from "./useSaveModelPrices";
+import useSaveModelPrices, {
+  SAVE_FAILURE_TITLE,
+  failureMessageOf,
+} from "./useSaveModelPrices";
 import PriceFormula from "./PriceFormula";
 import WarningCallout from "./WarningCallout";
 
@@ -279,7 +282,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     });
     return result;
   }, [lines]);
-  const savedPrices = keepsBuiltIn ? overrideFields(builtIn, values) : values;
+  const savedPrices = keepsBuiltIn
+    ? overrideFields(builtIn, values, loaded.row)
+    : values;
 
   const identity = entry
     ? identityOf(
@@ -330,7 +335,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       };
     }
     if (keepsBuiltIn) {
-      return { ...base, ...overrideFields(builtIn, values) };
+      return { ...base, ...overrideFields(builtIn, values, loaded.row) };
     }
     const prices: Partial<Record<PriceField, string>> = {};
     lines.forEach((line) => {
@@ -496,9 +501,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const cacheHint = CACHE_HINTS[unpricedCache.join(",")];
 
   const title = entry ? entry.model : "New custom model";
-  const lastUpdatedAt = entry?.lastUpdatedAt
-    ? formatDate(entry.lastUpdatedAt)
-    : undefined;
+  const lastUpdated =
+    loaded.row?.last_updated_at ??
+    loaded.row?.created_at ??
+    entry?.lastUpdatedAt;
+  const lastUpdatedAt = lastUpdated ? formatDate(lastUpdated) : undefined;
   const helpText = keepsBuiltIn
     ? "Per-token prices are shown per 1M tokens for readability. Empty = built-in price."
     : "Per-token prices are shown per 1M tokens for readability. Empty = no price (not $0).";
@@ -922,14 +929,20 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               lines.map((line) => [line.field, line.value]),
             )}
             builtIn={builtIn}
+            savedRow={loaded.row}
           />
         )}
 
-        {(generalProblems.length > 0 || saveFailure) && (
+        {saveFailure && (
+          <Alert variant="destructive" size="sm">
+            <AlertTitle size="sm">{SAVE_FAILURE_TITLE}</AlertTitle>
+            <AlertDescription size="sm">{saveFailure}</AlertDescription>
+          </Alert>
+        )}
+        {generalProblems.length > 0 && (
           <Alert variant="destructive" size="sm">
             <AlertDescription size="sm">
               <ul className="space-y-1">
-                {saveFailure && <li>{saveFailure}</li>}
                 {generalProblems.map((problem, i) => (
                   <li key={i}>{problem.message}</li>
                 ))}

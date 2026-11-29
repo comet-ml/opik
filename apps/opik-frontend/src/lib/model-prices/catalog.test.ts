@@ -58,6 +58,57 @@ const rows = [
 ];
 
 describe("buildCatalog", () => {
+  describe("a row named with a vendor prefix on an aggregator", () => {
+    const aggregatorBuiltIns = [
+      {
+        model: "gpt-4o-mini",
+        provider: "openai",
+        input_price: "0.15",
+        output_price: "0.6",
+      },
+      {
+        model: "openrouter/openai/gpt-4o-mini",
+        provider: "openrouter",
+        input_price: "0.15",
+        output_price: "0.6",
+      },
+    ];
+    const row = {
+      model: "openai/gpt-4o-mini",
+      provider: "openrouter",
+      kind: "fixed" as const,
+      output_price: "0.5",
+    };
+
+    it("overrides the vendor's built-in price, as the backend prices its spans", () => {
+      const entries = buildCatalog(aggregatorBuiltIns, [row]);
+
+      expect(entries[0]).toMatchObject({
+        type: "override",
+        builtIn: aggregatorBuiltIns[0],
+        prices: { input_price: "0.15", output_price: "0.5" },
+      });
+      expect(
+        entries.slice(1).map((entry) => [entry.model, entry.type]),
+      ).toEqual([
+        ["gpt-4o-mini", "default"],
+        ["openrouter/openai/gpt-4o-mini", "default"],
+      ]);
+      expect(findBuiltIn(aggregatorBuiltIns, row.model, row.provider)).toBe(
+        aggregatorBuiltIns[0],
+      );
+      expect(builtInLookup(aggregatorBuiltIns)(row)).toBe(
+        aggregatorBuiltIns[0],
+      );
+    });
+
+    it("looks under the vendor only for a row with a provider", () => {
+      expect(
+        findBuiltIn(aggregatorBuiltIns, "openai/gpt-4o-mini", ""),
+      ).toBeUndefined();
+    });
+  });
+
   it("prices a free row's unset cache rates at 0, as the backend charges them", () => {
     const [free, ownCache] = buildCatalog(builtIns, [
       {
@@ -440,6 +491,44 @@ describe("saving one model", () => {
     expect(
       overrideFields(builtIns[0], { input_price: "1", cache_read_price: "0" }),
     ).toEqual({ input_price: "1", cache_read_price: "0" });
+  });
+
+  it("keeps a cache price a free input would otherwise make 0, even at the built-in price", () => {
+    expect(
+      overrideFields(builtIns[0], {
+        input_price: "0",
+        output_price: "0",
+        cache_read_price: "0.125",
+      }),
+    ).toEqual({
+      input_price: "0",
+      output_price: "0",
+      cache_read_price: "0.125",
+    });
+  });
+
+  it("sends back a saved price the user left as it was, even at the built-in price", () => {
+    const saved = {
+      model: "gpt-5",
+      provider: "openai",
+      kind: "fixed" as const,
+      input_price: "1",
+      cache_read_price: "0.125",
+    };
+    expect(
+      overrideFields(
+        builtIns[0],
+        { input_price: "1", output_price: "10", cache_read_price: "0.125" },
+        saved,
+      ),
+    ).toEqual({ input_price: "1", cache_read_price: "0.125" });
+    expect(
+      overrideFields(
+        builtIns[0],
+        { input_price: "1", cache_read_price: "0.125" },
+        { ...saved, cache_read_price: "0.5" },
+      ),
+    ).toEqual({ input_price: "1" });
   });
 
   it("keeps only the prices that differ from the built-in ones", () => {

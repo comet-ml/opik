@@ -11,6 +11,7 @@ import {
 import { QueryParamProvider } from "use-query-params";
 import { WindowHistoryAdapter } from "use-query-params/adapters/window";
 import { TooltipProvider } from "@/ui/tooltip";
+import { formatDate } from "@/lib/date";
 import {
   ModelPricesAccess,
   ModelPricesAccessProvider,
@@ -395,6 +396,28 @@ describe("CostCenterTab", () => {
   });
 
   describe("catalog", () => {
+    it("shows a vendor-prefixed row on an aggregator over the vendor's built-in price", () => {
+      listState.current = {
+        ...LIST,
+        rows: [
+          ...LIST.rows,
+          {
+            id: "row-4",
+            model: "openai/gpt-4o-mini",
+            provider: "openrouter",
+            kind: "fixed",
+            output_price: "0.5",
+          },
+        ],
+      };
+      renderTab(ADMIN);
+
+      const row = rowOf("openai/gpt-4o-mini");
+      expect(within(row).getByText("Override")).toBeVisible();
+      expect(within(row).getByText("$0.150")).toBeVisible();
+      expect(within(row).getByText("$0.500")).toBeVisible();
+    });
+
     it("merges built-in prices with the organization's rows", () => {
       renderTab(ADMIN);
 
@@ -990,6 +1013,68 @@ describe("CostCenterTab", () => {
       });
     });
 
+    it("keeps a free row's saved cache price when only the note changes", async () => {
+      listState.current = {
+        ...LIST,
+        rows: [
+          {
+            ...LIST.rows[0],
+            input_price: "0",
+            output_price: "0",
+            cache_read_price: "1.25",
+          },
+          ...LIST.rows.slice(1),
+        ],
+      };
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      expect(priceInput("Cache read")).toHaveValue("1.25");
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Free for the pilot" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(sentRows()[0]).toMatchObject({
+        input_price: "0",
+        output_price: "0",
+        cache_read_price: "1.25",
+      });
+    });
+
+    it("can give a free row the built-in cache price back", () => {
+      listState.current = {
+        ...LIST,
+        rows: [
+          { ...LIST.rows[0], input_price: "0", output_price: "0" },
+          ...LIST.rows.slice(1),
+        ],
+      };
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Reset Cache read to the built-in price",
+        }),
+      );
+
+      expect(priceInput("Cache read")).toHaveValue("1.25");
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeEnabled();
+      fireEvent.click(
+        screen.getByRole("button", { name: "How the cost is calculated" }),
+      );
+      expect(screen.getByTestId("price-formula")).toHaveTextContent(
+        /Tcr·\$1\.25/,
+      );
+    });
+
     it("prices a new model's empty fields at $0 or the input price", () => {
       renderTab(ADMIN);
 
@@ -1480,11 +1565,13 @@ describe("CostCenterTab", () => {
       fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
+      const dialog = screen.getByRole("dialog");
       expect(
-        await within(screen.getByRole("dialog")).findByText(
+        await within(dialog).findByText(
           "Custom model prices are turned off on this installation",
         ),
       ).toBeVisible();
+      expect(within(dialog).getByText("Prices not saved")).toBeVisible();
       expect(toast).not.toHaveBeenCalled();
     });
 
@@ -1515,6 +1602,24 @@ describe("CostCenterTab", () => {
         sentRows().find(
           (row: { model: string }) => row.model === "acme-llama-70b",
         );
+
+      it("shows when their save happened in the header", () => {
+        const view = renderTab(ADMIN);
+
+        openRow("acme-llama-70b");
+        fireEvent.change(priceInput("Output"), { target: { value: "5" } });
+        listState.current = withAcme(4, {
+          input_price: "2",
+          last_updated_at: "2026-11-29T20:08:00Z",
+        });
+        view.rerender(tabTree(ADMIN));
+
+        expect(
+          within(screen.getByRole("dialog")).getByText(
+            formatDate("2026-11-29T20:08:00Z"),
+          ),
+        ).toBeVisible();
+      });
 
       it("loads their change and keeps only my edit on top when the list reloads", async () => {
         mutateAsync.mockImplementation(async ({ dryRun }) =>
@@ -1992,11 +2097,13 @@ describe("CostCenterTab", () => {
 
       pasteAndPreview("model,provider,input_price_per_1m\nfresh,acme,1");
 
+      const dialog = screen.getByRole("dialog");
       expect(
-        await within(screen.getByRole("dialog")).findByText(
+        await within(dialog).findByText(
           /Someone else saved the prices while you were editing/,
         ),
       ).toBeVisible();
+      expect(within(dialog).getByText("Prices not saved")).toBeVisible();
       expect(toast).not.toHaveBeenCalled();
     });
 
