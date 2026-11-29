@@ -1595,6 +1595,45 @@ areas:
       projects-page: { covered: true,  state: default, spec: "visual-comparison.spec.ts 01" }
       project-home:  { covered: false, state: default }
 
+  # New from opik#9486 (OPIK-9017), which added the workspace-level Guardrails
+  # page. Its OWN area rather than more `traces` keys: it is its own nav entry
+  # (getMenuItems.ts getWorkspaceSidebarMenuItems, label "Guardrails"), and the
+  # docs give Guardrails a top-level section with its own Policies page — while
+  # the two existing guardrail keys under `traces` (set-guardrail,
+  # guardrail-results) are about ONE trace's results, not about managing the
+  # policies. Those two stay where they are; see the PR note about them.
+  #
+  # NOT cloud_only, despite reading usePluginsStore. getGuardrailsEnabled only
+  # NARROWS an already-on toggle — with no plugin (OSS) useGuardrailsEnabled
+  # returns isEnabled: true on the toggle alone — so the gate is a
+  # FeatureToggleKey, `guardrails_validations_enabled`, and not the plugin.
+  # Note this is a DIFFERENT toggle from the `guardrails_enabled` one on the
+  # two `traces` keys above.
+  #
+  # No permission capability here on purpose: the page hides Create/select/row
+  # actions and makes the panel read-only without canConfigureWorkspaceSettings,
+  # but `workspace-roles` owns "does the role gate the right thing" by design.
+  guardrails:
+    label: Guardrails
+    nav_group: Workspace
+    routes: ["/$workspaceName/guardrails"]
+    capabilities:
+      list-policies:          { covered: false, note: "GuardrailsPage policies table — Name/ID/Description/Rules/Execution scope/Created/Created by/Last updated columns, sorting and pagination" }
+      search-policies:        { covered: false, note: "SearchInput over the list; the page separates 'no policies at all' from 'no match' (isEmpty ignores a searched-empty result), which is the part that breaks" }
+      create-policy:          { covered: false, note: "GuardrailPolicyPanel mode=create, from the header button or the empty state's 'Create your first policy'" }
+      edit-policy:            { covered: false, note: "GuardrailPolicyPanel mode=edit — a row click or the row menu's Edit; a policy has no detail route, the whole policy is in the panel" }
+      duplicate-policy:       { covered: false, note: "GuardrailPolicyPanel mode=duplicate; takenNames only holds the CURRENT page, so an off-page name clash surfaces as an inline field error instead of a '(copy)' rename" }
+      delete-policy:          { covered: false, note: "GuardrailPolicyRowActionsCell delete + ConfirmDialog" }
+      bulk-delete-policies:   { covered: false, note: "GuardrailPoliciesActionsPanel over the row selection, which is URL state (selection param)" }
+      policy-form-validation: { covered: false, note: "GuardrailPolicyFormSchema — name required and capped at 255, description at 1000, and NO_RULE_MESSAGE when every rule is switched off" }
+      pii-rule:               { covered: false, note: "PII check — 'Personal data to detect' over POLICY_PII_ENTITIES; entities are required once the rule is on" }
+      topic-rule:             { covered: false, note: "Topic check — the allowed/restricted topic lists, at least one of the two required" }
+      prompt-injection-rule:  { covered: false, note: "Prompt injection check — a bare toggle (config is Record<string, never>); its own key because the gap is per rule type, like the four TraceDataViewer tabs" }
+      execution-scope:        { covered: false, note: "on_request vs global radio, and the Execution scope column. The UI side is the round-trip only — what a global policy then DOES is opik-guardrails-backend, an untracked surface" }
+      policy-deep-link:       { covered: false, note: "?policyId= opens the panel, which is what makes a policy linkable without a route of its own; a deleted or unloadable id drops the param and toasts rather than leaving a panel that never opens" }
+      policy-snippet:         { covered: false, note: "GuardrailPolicyCodeSection — the panel's python snippet and its Copy button" }
+      guardrails-not-enabled: { covered: false, note: "GuardrailsPageGuard, the route's own component — NoAccessPageGuard when guardrails_validations_enabled is off, and a RETRYABLE error when the check itself fails rather than reporting guardrails as off" }
+
   configuration:
     label: Configuration
     nav_group: Workspace
