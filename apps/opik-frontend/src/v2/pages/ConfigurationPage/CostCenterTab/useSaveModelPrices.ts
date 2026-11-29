@@ -22,6 +22,8 @@ export type SaveOutcome =
   | { kind: "conflict"; message: string }
   | { kind: "failed"; message: string };
 
+export const SAVE_FAILURE_TITLE = "Prices not saved";
+
 export const failureMessageOf = (outcome: SaveOutcome) =>
   outcome.kind === "conflict" || outcome.kind === "failed"
     ? outcome.message
@@ -65,7 +67,7 @@ const useSaveModelPrices = ({ toastFailures = true } = {}) => {
             : SAVE_ERROR_MESSAGES[failure.kind];
         if (toastFailures) {
           toast({
-            title: "Prices not saved",
+            title: SAVE_FAILURE_TITLE,
             description: message,
             variant: "destructive",
           });

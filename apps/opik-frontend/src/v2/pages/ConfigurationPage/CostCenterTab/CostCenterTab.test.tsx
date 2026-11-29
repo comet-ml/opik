@@ -11,6 +11,7 @@ import {
 import { QueryParamProvider } from "use-query-params";
 import { WindowHistoryAdapter } from "use-query-params/adapters/window";
 import { TooltipProvider } from "@/ui/tooltip";
+import { formatDate } from "@/lib/date";
 import {
   ModelPricesAccess,
   ModelPricesAccessProvider,
@@ -1564,11 +1565,13 @@ describe("CostCenterTab", () => {
       fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
+      const dialog = screen.getByRole("dialog");
       expect(
-        await within(screen.getByRole("dialog")).findByText(
+        await within(dialog).findByText(
           "Custom model prices are turned off on this installation",
         ),
       ).toBeVisible();
+      expect(within(dialog).getByText("Prices not saved")).toBeVisible();
       expect(toast).not.toHaveBeenCalled();
     });
 
@@ -1599,6 +1602,24 @@ describe("CostCenterTab", () => {
         sentRows().find(
           (row: { model: string }) => row.model === "acme-llama-70b",
         );
+
+      it("shows when their save happened in the header", () => {
+        const view = renderTab(ADMIN);
+
+        openRow("acme-llama-70b");
+        fireEvent.change(priceInput("Output"), { target: { value: "5" } });
+        listState.current = withAcme(4, {
+          input_price: "2",
+          last_updated_at: "2026-11-29T20:08:00Z",
+        });
+        view.rerender(tabTree(ADMIN));
+
+        expect(
+          within(screen.getByRole("dialog")).getByText(
+            formatDate("2026-11-29T20:08:00Z"),
+          ),
+        ).toBeVisible();
+      });
 
       it("loads their change and keeps only my edit on top when the list reloads", async () => {
         mutateAsync.mockImplementation(async ({ dryRun }) =>
@@ -2076,11 +2097,13 @@ describe("CostCenterTab", () => {
 
       pasteAndPreview("model,provider,input_price_per_1m\nfresh,acme,1");
 
+      const dialog = screen.getByRole("dialog");
       expect(
-        await within(screen.getByRole("dialog")).findByText(
+        await within(dialog).findByText(
           /Someone else saved the prices while you were editing/,
         ),
       ).toBeVisible();
+      expect(within(dialog).getByText("Prices not saved")).toBeVisible();
       expect(toast).not.toHaveBeenCalled();
     });
 

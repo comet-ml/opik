@@ -28,7 +28,10 @@ import {
   summarizeBatch,
   upsertMany,
 } from "@/lib/model-prices";
-import useSaveModelPrices, { failureMessageOf } from "./useSaveModelPrices";
+import useSaveModelPrices, {
+  SAVE_FAILURE_TITLE,
+  failureMessageOf,
+} from "./useSaveModelPrices";
 import ExpandableHint from "./ExpandableHint";
 import WarningCallout from "./WarningCallout";
 
@@ -85,6 +88,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const [text, setText] = useState("");
   const [parseErrors, setParseErrors] = useState<string[]>([]);
   const [serverErrors, setServerErrors] = useState<string[]>([]);
+  const [saveFailure, setSaveFailure] = useState<string>();
   const [preview, setPreview] = useState<Preview>();
   const [isDiscardOpen, setIsDiscardOpen] = useState(false);
   const [tab, setTab] = useState("upload");
@@ -102,6 +106,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     setText(value);
     setParseErrors([]);
     setServerErrors([]);
+    setSaveFailure(undefined);
     setPreview(undefined);
   };
 
@@ -113,6 +118,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   };
 
   const previewChanges = async () => {
+    setSaveFailure(undefined);
     const upload = parsePriceUpload(text);
     if (upload.errors.length) {
       setParseErrors(upload.errors);
@@ -146,13 +152,13 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
         ),
       );
     } else {
-      const failure = failureMessageOf(outcome);
-      setServerErrors(failure ? [failure] : []);
+      setSaveFailure(failureMessageOf(outcome));
     }
   };
 
   const save = async () => {
     if (!preview) return;
+    setSaveFailure(undefined);
     const outcome = await send(preview.request, false);
     if (outcome.kind === "saved") {
       setOpen(false);
@@ -164,8 +170,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
       );
       setPreview(undefined);
     } else {
-      const failure = failureMessageOf(outcome);
-      setServerErrors(failure ? [failure] : []);
+      setSaveFailure(failureMessageOf(outcome));
       setPreview(undefined);
     }
   };
@@ -288,6 +293,12 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                       ))}
                     </ul>
                   </AlertDescription>
+                </Alert>
+              )}
+              {saveFailure && (
+                <Alert variant="destructive" size="sm">
+                  <AlertTitle size="sm">{SAVE_FAILURE_TITLE}</AlertTitle>
+                  <AlertDescription size="sm">{saveFailure}</AlertDescription>
                 </Alert>
               )}
               {serverErrors.length > 0 && (
