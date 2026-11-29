@@ -17,6 +17,7 @@ from opik.evaluation.metrics.score_result import ScoreResult
 from opik_optimizer.algorithms.gepa_optimizer import adapter as adapter_module
 from opik_optimizer.algorithms.gepa_optimizer.adapter import OpikGEPAAdapter
 from opik_optimizer.algorithms.gepa_optimizer.types import OpikDataInst
+from opik_optimizer.api_objects.types import MetricFunction
 from tests.unit.fixtures.builders import make_mock_dataset
 
 
@@ -35,7 +36,7 @@ ROWS = [
 
 
 def _make_adapter(
-    monkeypatch, candidates: list[str], metric: Any = objective
+    monkeypatch, candidates: list[str], metric: MetricFunction = objective
 ) -> tuple[OpikGEPAAdapter, Counter]:
     context = MagicMock()
     context.extra_params = {}
@@ -108,7 +109,9 @@ def _batch(rows: list[dict[str, Any]]) -> list[OpikDataInst]:
 
 
 @pytest.mark.parametrize("candidates", [["left", "right"], ["right", "left"]])
-def test_sdk_path_selects_and_scores_by_the_objective(monkeypatch, candidates) -> None:
+def test_adapter_evaluate__sdk_path_with_a_score_list__selects_and_scores_by_the_objective(
+    monkeypatch, candidates
+) -> None:
     adapter, collections = _make_adapter(monkeypatch, candidates)
     recorded = _fake_sdk_evaluation(monkeypatch, ROWS)
 
@@ -127,7 +130,7 @@ def test_sdk_path_selects_and_scores_by_the_objective(monkeypatch, candidates) -
 
 
 @pytest.mark.parametrize("candidates", [["left", "right"], ["right", "left"]])
-def test_local_path_selects_and_scores_by_the_objective(
+def test_adapter_evaluate__local_path_with_a_score_list__selects_and_scores_by_the_objective(
     monkeypatch, candidates
 ) -> None:
     # Rows without IDs take the adapter's local evaluation path.
@@ -146,7 +149,7 @@ def test_local_path_selects_and_scores_by_the_objective(
     assert collections == {"q1": 1, "q2": 1}
 
 
-def _missing_or(objective_value: float) -> Any:
+def _missing_or(objective_value: float) -> MetricFunction:
     """A metric giving "scored" an objective and "unscored" only a diagnostic."""
 
     def missing_or(dataset_item: dict[str, Any], llm_output: str) -> list[ScoreResult]:
@@ -171,7 +174,7 @@ def _missing_or(objective_value: float) -> Any:
     ],
     ids=["negative-first", "missing-first", "tie-zero-first", "tie-missing-first"],
 )
-def test_sdk_and_local_paths_agree_when_an_objective_is_missing(
+def test_adapter_evaluate__objective_missing_on_one_candidate__sdk_and_local_paths_agree(
     monkeypatch, objective_value, candidates, expected
 ) -> None:
     # A missing objective ranks as 0.0 on both paths, so the two paths pick
