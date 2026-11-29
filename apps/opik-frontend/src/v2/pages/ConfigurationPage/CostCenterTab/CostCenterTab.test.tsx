@@ -1967,6 +1967,37 @@ describe("CostCenterTab", () => {
       expect(screen.queryByTestId("batch-preview-warnings")).toBeNull();
     });
 
+    it("leaves out the name notes when the upload changes nothing", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun, [
+          {
+            row: 3,
+            field: "model",
+            code: "name_normalized",
+            message:
+              "Matches spans whose model, without the part before its first '/', is 'llama3.2'",
+          },
+        ]),
+      );
+      renderTab(ADMIN);
+
+      pasteAndPreview(
+        [
+          "model,provider,type,input_price_per_1m",
+          "local/llama3.2,ollama,Custom,0.1",
+          "gpt-4o,openai,Default,2.5",
+        ].join("\n"),
+      );
+
+      const preview = await screen.findByTestId("batch-preview");
+      expect(preview).toHaveTextContent("1 unchanged");
+      expect(preview).toHaveTextContent("Skipped 1 row of type Default");
+      expect(preview).not.toHaveTextContent("Matches spans whose model");
+      expect(
+        screen.getByRole("button", { name: "Nothing to save" }),
+      ).toBeDisabled();
+    });
+
     it("explains what is wrong with the file instead of sending it", () => {
       renderTab(ADMIN);
 
