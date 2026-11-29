@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.AgentConfigValueAssertionUtils.assertConfigValue;
@@ -160,46 +161,36 @@ class AgentConfigsResourceTest {
 
     @Nested
     @DisplayName("Required permissions")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class RequiredPermissionsTest {
 
-        @Test
-        @DisplayName("Create or update agent config environments returns 403 when PROMPT_EDIT permission is denied")
-        void createOrUpdateEnvsReturnsForbiddenWhenPermissionDenied() {
-            String apiKey = UUID.randomUUID().toString();
-            String workspaceName = "test-workspace-" + UUID.randomUUID();
-
-            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROMPT_EDIT.getValue());
-
-            agentConfigsResourceClient.createOrUpdateEnvs(factory.manufacturePojo(AgentConfigEnvUpdate.class),
-                    apiKey, workspaceName, HttpStatus.SC_FORBIDDEN);
+        Stream<Arguments> environmentWrites() {
+            return Stream.of(
+                    Arguments.of("create or update", (BiConsumer<String, String>) (apiKey,
+                            workspaceName) -> agentConfigsResourceClient.createOrUpdateEnvs(
+                                    factory.manufacturePojo(AgentConfigEnvUpdate.class), apiKey, workspaceName,
+                                    HttpStatus.SC_FORBIDDEN)),
+                    Arguments.of("set by blueprint name", (BiConsumer<String, String>) (apiKey,
+                            workspaceName) -> agentConfigsResourceClient.setEnvByBlueprintName("prod",
+                                    UUID.randomUUID(), factory.manufacturePojo(AgentConfigEnvSetByName.class), apiKey,
+                                    workspaceName, HttpStatus.SC_FORBIDDEN)),
+                    Arguments.of("delete", (BiConsumer<String, String>) (apiKey,
+                            workspaceName) -> agentConfigsResourceClient.deleteEnv("prod", UUID.randomUUID(), apiKey,
+                                    workspaceName, HttpStatus.SC_FORBIDDEN)));
         }
 
-        @Test
-        @DisplayName("Set agent config environment by blueprint name returns 403 when PROMPT_EDIT permission is denied")
-        void setEnvByBlueprintNameReturnsForbiddenWhenPermissionDenied() {
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("environmentWrites")
+        @DisplayName("Agent config environment writes return 403 when PROMPT_EDIT permission is denied")
+        void environmentWriteReturnsForbiddenWhenPermissionDenied(String endpoint,
+                BiConsumer<String, String> callExpectingForbidden) {
             String apiKey = UUID.randomUUID().toString();
             String workspaceName = "test-workspace-" + UUID.randomUUID();
 
             AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
                     WorkspaceUserPermission.PROMPT_EDIT.getValue());
 
-            agentConfigsResourceClient.setEnvByBlueprintName("prod", UUID.randomUUID(),
-                    factory.manufacturePojo(AgentConfigEnvSetByName.class), apiKey, workspaceName,
-                    HttpStatus.SC_FORBIDDEN);
-        }
-
-        @Test
-        @DisplayName("Delete agent config environment returns 403 when PROMPT_EDIT permission is denied")
-        void deleteEnvReturnsForbiddenWhenPermissionDenied() {
-            String apiKey = UUID.randomUUID().toString();
-            String workspaceName = "test-workspace-" + UUID.randomUUID();
-
-            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROMPT_EDIT.getValue());
-
-            agentConfigsResourceClient.deleteEnv("prod", UUID.randomUUID(), apiKey, workspaceName,
-                    HttpStatus.SC_FORBIDDEN);
+            callExpectingForbidden.accept(apiKey, workspaceName);
         }
     }
 
