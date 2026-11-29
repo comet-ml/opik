@@ -1303,14 +1303,28 @@ describe("CostCenterTab", () => {
       ]);
     });
 
-    it("closes without saving when a built-in model is left unchanged", () => {
+    it("can't save a built-in model left unchanged", () => {
       renderTab(ADMIN);
 
       openRow("gpt-4o-mini");
-      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-      expect(mutateAsync).not.toHaveBeenCalled();
-      expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+    });
+
+    it("can't save a model whose prices only look different", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      const saveButton = screen.getByRole("button", { name: "Save changes" });
+      expect(saveButton).toBeDisabled();
+
+      fireEvent.change(priceInput("Input"), { target: { value: "2.00" } });
+      expect(saveButton).toBeDisabled();
+
+      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+      expect(saveButton).toBeEnabled();
     });
 
     describe("a name_normalized warning", () => {
