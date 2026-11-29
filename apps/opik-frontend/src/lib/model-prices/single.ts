@@ -12,7 +12,7 @@ import { perMillionToPerToken } from "./litellm";
 import {
   canonicalPrice,
   identityOf,
-  isFreeCache,
+  inheritedPrice,
   isSameRow,
   priceKeyOf,
   toEditableRow,
@@ -189,25 +189,25 @@ export const describePerToken = (
   return fallback ? `= ${fallback} / tok (${inheritedFrom})` : "= no price";
 };
 
+// A price is left out when it equals what the row would inherit anyway (the
+// built-in price, or 0 for a cache price when input is free), unless the
+// saved row already sets it to that value.
 export const overrideFields = (
   builtIn: BuiltInPrice | undefined,
   values: Partial<Record<PriceField, string>>,
+  saved?: ModelPriceRow,
 ): Partial<Record<PriceField, string>> => {
   const fields: Partial<Record<PriceField, string>> = {};
+  // PRICE_FIELDS lists input before the cache prices, so a cache price is
+  // compared once it is known whether input is free.
   PRICE_FIELDS.forEach((field) => {
     const value = canonicalPrice(values[field]);
-    if (value && value !== canonicalPrice(builtIn?.[field])) {
-      fields[field] = value;
-    }
-  });
-  // A free input already makes an unset cache rate 0, and an explicit 0 would
-  // be refused.
-  PRICE_FIELDS.forEach((field) => {
     if (
-      fields[field] === "0" &&
-      isFreeCache({ ...fields, [field]: undefined }, field)
+      value &&
+      (value === canonicalPrice(saved?.[field]) ||
+        value !== canonicalPrice(inheritedPrice(builtIn, fields, field)))
     ) {
-      delete fields[field];
+      fields[field] = value;
     }
   });
   return fields;

@@ -2,6 +2,7 @@ import React from "react";
 import { Lightbulb } from "lucide-react";
 import {
   BuiltInPrice,
+  ModelPriceRow,
   PriceField,
   canonicalPrice,
   inheritedPrice,
@@ -28,8 +29,9 @@ const termOf = (
   field: PriceField,
   prices: Partial<Record<PriceField, string>>,
   builtIn?: BuiltInPrice,
+  savedRow?: ModelPriceRow,
 ): Term => {
-  const saved = builtIn ? overrideFields(builtIn, prices) : prices;
+  const saved = builtIn ? overrideFields(builtIn, prices, savedRow) : prices;
   const own = canonicalPrice(saved[field]);
   if (own && isDecimal(own)) return { price: own };
   const inherited = inheritedPrice(builtIn, saved, field);
@@ -41,7 +43,7 @@ const termOf = (
   }
   if (field === "cache_read_price" || field === "cache_write_price") {
     return {
-      price: termOf("input_price", prices, builtIn).price,
+      price: termOf("input_price", prices, builtIn, savedRow).price,
       source: "input price",
     };
   }
@@ -61,6 +63,7 @@ const Variable: React.FC<{ letter: string; sub: string }> = ({
 type PriceFormulaProps = {
   prices: Partial<Record<PriceField, string>>;
   builtIn?: BuiltInPrice;
+  savedRow?: ModelPriceRow;
 };
 
 const SOURCES: Record<string, string> = {
@@ -70,10 +73,14 @@ const SOURCES: Record<string, string> = {
   "no price": "no price set",
 };
 
-const PriceFormula: React.FC<PriceFormulaProps> = ({ prices, builtIn }) => {
+const PriceFormula: React.FC<PriceFormulaProps> = ({
+  prices,
+  builtIn,
+  savedRow,
+}) => {
   const terms = TERMS.map((term) => ({
     ...term,
-    ...termOf(term.field, prices, builtIn),
+    ...termOf(term.field, prices, builtIn, savedRow),
   }));
 
   return (

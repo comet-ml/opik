@@ -442,6 +442,44 @@ describe("saving one model", () => {
     ).toEqual({ input_price: "1", cache_read_price: "0" });
   });
 
+  it("keeps a cache price a free input would otherwise make 0, even at the built-in price", () => {
+    expect(
+      overrideFields(builtIns[0], {
+        input_price: "0",
+        output_price: "0",
+        cache_read_price: "0.125",
+      }),
+    ).toEqual({
+      input_price: "0",
+      output_price: "0",
+      cache_read_price: "0.125",
+    });
+  });
+
+  it("sends back a saved price the user left as it was, even at the built-in price", () => {
+    const saved = {
+      model: "gpt-5",
+      provider: "openai",
+      kind: "fixed" as const,
+      input_price: "1",
+      cache_read_price: "0.125",
+    };
+    expect(
+      overrideFields(
+        builtIns[0],
+        { input_price: "1", output_price: "10", cache_read_price: "0.125" },
+        saved,
+      ),
+    ).toEqual({ input_price: "1", cache_read_price: "0.125" });
+    expect(
+      overrideFields(
+        builtIns[0],
+        { input_price: "1", cache_read_price: "0.125" },
+        { ...saved, cache_read_price: "0.5" },
+      ),
+    ).toEqual({ input_price: "1" });
+  });
+
   it("keeps only the prices that differ from the built-in ones", () => {
     expect(
       overrideFields(builtIns[0], {

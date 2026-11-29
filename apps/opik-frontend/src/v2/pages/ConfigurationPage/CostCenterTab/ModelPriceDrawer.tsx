@@ -279,7 +279,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     });
     return result;
   }, [lines]);
-  const savedPrices = keepsBuiltIn ? overrideFields(builtIn, values) : values;
+  const savedPrices = keepsBuiltIn
+    ? overrideFields(builtIn, values, loaded.row)
+    : values;
 
   const identity = entry
     ? identityOf(
@@ -330,7 +332,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       };
     }
     if (keepsBuiltIn) {
-      return { ...base, ...overrideFields(builtIn, values) };
+      return { ...base, ...overrideFields(builtIn, values, loaded.row) };
     }
     const prices: Partial<Record<PriceField, string>> = {};
     lines.forEach((line) => {
@@ -922,6 +924,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               lines.map((line) => [line.field, line.value]),
             )}
             builtIn={builtIn}
+            savedRow={loaded.row}
           />
         )}
 

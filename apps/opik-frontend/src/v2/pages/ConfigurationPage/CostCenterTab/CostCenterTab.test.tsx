@@ -990,6 +990,68 @@ describe("CostCenterTab", () => {
       });
     });
 
+    it("keeps a free row's saved cache price when only the note changes", async () => {
+      listState.current = {
+        ...LIST,
+        rows: [
+          {
+            ...LIST.rows[0],
+            input_price: "0",
+            output_price: "0",
+            cache_read_price: "1.25",
+          },
+          ...LIST.rows.slice(1),
+        ],
+      };
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      expect(priceInput("Cache read")).toHaveValue("1.25");
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Free for the pilot" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(sentRows()[0]).toMatchObject({
+        input_price: "0",
+        output_price: "0",
+        cache_read_price: "1.25",
+      });
+    });
+
+    it("can give a free row the built-in cache price back", () => {
+      listState.current = {
+        ...LIST,
+        rows: [
+          { ...LIST.rows[0], input_price: "0", output_price: "0" },
+          ...LIST.rows.slice(1),
+        ],
+      };
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Reset Cache read to the built-in price",
+        }),
+      );
+
+      expect(priceInput("Cache read")).toHaveValue("1.25");
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeEnabled();
+      fireEvent.click(
+        screen.getByRole("button", { name: "How the cost is calculated" }),
+      );
+      expect(screen.getByTestId("price-formula")).toHaveTextContent(
+        /Tcr·\$1\.25/,
+      );
+    });
+
     it("prices a new model's empty fields at $0 or the input price", () => {
       renderTab(ADMIN);
 
