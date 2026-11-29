@@ -64,7 +64,7 @@ import {
   TYPE_TAG_VARIANT,
   providerIconOf,
 } from "./format";
-import useSaveModelPrices from "./useSaveModelPrices";
+import useSaveModelPrices, { failureMessageOf } from "./useSaveModelPrices";
 import PriceFormula from "./PriceFormula";
 import WarningCallout from "./WarningCallout";
 
@@ -221,7 +221,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
 }) => {
   const { entry } = target;
   const isNew = !entry;
-  const { send, isSaving } = useSaveModelPrices();
+  // A toast would sit over this drawer's Save and Cancel buttons until it
+  // closes, so a failed save is reported inside the drawer.
+  const { send, isSaving } = useSaveModelPrices({ toastFailures: false });
   const nextId = useRef(10);
 
   const [model, setModel] = useState(entry?.model ?? "");
@@ -240,6 +242,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const [problems, setProblems] = useState<ModelPriceProblem[]>([]);
   const [warnings, setWarnings] = useState<ModelPriceProblem[]>([]);
   const [notes, setNotes] = useState<ModelPriceProblem[]>([]);
+  const [saveFailure, setSaveFailure] = useState<string>();
   const [isDirty, setIsDirty] = useState(false);
   const [confirming, setConfirming] = useState<"discard" | "remove">();
   // Looked up by model and provider, not taken from the entry: an alias entry has no built-in, but the row can
@@ -343,6 +346,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     setProblems([]);
     setWarnings([]);
     setNotes([]);
+    setSaveFailure(undefined);
     setIsDirty(true);
   };
 
@@ -402,6 +406,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const isUnchanged = !isNew && isSameSavedRow(rowToSaveOf(false), loaded.row);
 
   const save = async (remove: boolean) => {
+    setSaveFailure(undefined);
     const rowToSave = rowToSaveOf(remove);
     if (rowToSave) {
       const found = validateRow(rowToSave).filter(
@@ -438,6 +443,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         return;
       }
       if (preview.kind !== "previewed") {
+        setSaveFailure(failureMessageOf(preview));
         return;
       }
       const rowWarnings =
@@ -461,6 +467,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       setProblems(problemsForRow(outcome.errors, index));
     } else {
       setWarnings([]);
+      setSaveFailure(failureMessageOf(outcome));
     }
   };
 
@@ -918,10 +925,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           />
         )}
 
-        {generalProblems.length > 0 && (
+        {(generalProblems.length > 0 || saveFailure) && (
           <Alert variant="destructive" size="sm">
             <AlertDescription size="sm">
               <ul className="space-y-1">
+                {saveFailure && <li>{saveFailure}</li>}
                 {generalProblems.map((problem, i) => (
                   <li key={i}>{problem.message}</li>
                 ))}

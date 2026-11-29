@@ -28,7 +28,7 @@ import {
   summarizeBatch,
   upsertMany,
 } from "@/lib/model-prices";
-import useSaveModelPrices from "./useSaveModelPrices";
+import useSaveModelPrices, { failureMessageOf } from "./useSaveModelPrices";
 import ExpandableHint from "./ExpandableHint";
 import WarningCallout from "./WarningCallout";
 
@@ -79,7 +79,9 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   list,
   builtIns,
 }) => {
-  const { send, isSaving } = useSaveModelPrices();
+  // A toast would sit over this drawer's Save and Cancel buttons until it
+  // closes, so a failed save is reported inside the drawer.
+  const { send, isSaving } = useSaveModelPrices({ toastFailures: false });
   const [text, setText] = useState("");
   const [parseErrors, setParseErrors] = useState<string[]>([]);
   const [serverErrors, setServerErrors] = useState<string[]>([]);
@@ -143,6 +145,9 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
           describeBatchProblem(problem, request.rows),
         ),
       );
+    } else {
+      const failure = failureMessageOf(outcome);
+      setServerErrors(failure ? [failure] : []);
     }
   };
 
@@ -159,6 +164,8 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
       );
       setPreview(undefined);
     } else {
+      const failure = failureMessageOf(outcome);
+      setServerErrors(failure ? [failure] : []);
       setPreview(undefined);
     }
   };

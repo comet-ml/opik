@@ -19,10 +19,15 @@ export type SaveOutcome =
       errors: ModelPriceProblem[];
       warnings: ModelPriceProblem[];
     }
-  | { kind: "conflict" }
-  | { kind: "failed" };
+  | { kind: "conflict"; message: string }
+  | { kind: "failed"; message: string };
 
-const useSaveModelPrices = () => {
+export const failureMessageOf = (outcome: SaveOutcome) =>
+  outcome.kind === "conflict" || outcome.kind === "failed"
+    ? outcome.message
+    : undefined;
+
+const useSaveModelPrices = ({ toastFailures = true } = {}) => {
   const { toast } = useToast();
   const { refetch } = useModelPrices();
   const { mutateAsync, isPending } = useModelPricesReplaceMutation();
@@ -54,20 +59,24 @@ const useSaveModelPrices = () => {
         if (failure.kind === "conflict") {
           await refetch();
         }
-        toast({
-          title: "Prices not saved",
-          description:
-            failure.kind === "unknown"
-              ? (failure.message ?? SAVE_ERROR_MESSAGES.unknown)
-              : SAVE_ERROR_MESSAGES[failure.kind],
-          variant: "destructive",
-        });
-        return failure.kind === "conflict"
-          ? { kind: "conflict" }
-          : { kind: "failed" };
+        const message =
+          failure.kind === "unknown"
+            ? (failure.message ?? SAVE_ERROR_MESSAGES.unknown)
+            : SAVE_ERROR_MESSAGES[failure.kind];
+        if (toastFailures) {
+          toast({
+            title: "Prices not saved",
+            description: message,
+            variant: "destructive",
+          });
+        }
+        return {
+          kind: failure.kind === "conflict" ? "conflict" : "failed",
+          message,
+        };
       }
     },
-    [mutateAsync, refetch, toast],
+    [mutateAsync, refetch, toast, toastFailures],
   );
 
   return { send, isSaving: isPending };
