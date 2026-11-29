@@ -1,5 +1,8 @@
 package com.comet.opik.infrastructure.auth;
 
+import com.comet.opik.api.Visibility;
+import com.google.inject.OutOfScopeException;
+import com.google.inject.ProvisionException;
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.container.ContainerResponseContext;
 import jakarta.ws.rs.core.HttpHeaders;
@@ -10,9 +13,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static com.comet.opik.infrastructure.auth.AuditIdentityResponseFilter.AUDIT_CRED_HEADER;
 import static com.comet.opik.infrastructure.auth.AuditIdentityResponseFilter.AUDIT_USER_HEADER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -73,12 +79,37 @@ class AuditIdentityResponseFilterTest {
     }
 
     @Test
+    @DisplayName("public endpoint after a rejected credential: anonymous, so no headers and no hash of the rejected key")
+    void publicEndpointHasNoHeaders() throws Exception {
+        when(request.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn("Bearer rejected");
+
+        run(RequestContext.builder().userName("Public").visibility(Visibility.PUBLIC).build());
+
+        assertThat(responseHeaders).isEmpty();
+    }
+
+    @Test
     @DisplayName("outside a request scope the filter does nothing instead of failing the response")
     void outOfScopeDoesNothing() throws Exception {
         new AuditIdentityResponseFilter(() -> {
-            throw new IllegalStateException("out of scope");
+            throw new OutOfScopeException("out of scope");
+        }).filter(request, response);
+
+        new AuditIdentityResponseFilter(() -> {
+            throw new ProvisionException(List.of(new com.google.inject.spi.Message("out of scope",
+                    new OutOfScopeException("out of scope"))));
         }).filter(request, response);
 
         assertThat(responseHeaders).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a provider fault other than a missing request scope is not hidden")
+    void otherProvisionFailuresPropagate() {
+        var filter = new AuditIdentityResponseFilter(() -> {
+            throw new ProvisionException(List.of(new com.google.inject.spi.Message("boom")));
+        });
+
+        assertThatThrownBy(() -> filter.filter(request, response)).isInstanceOf(ProvisionException.class);
     }
 }

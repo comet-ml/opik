@@ -1,5 +1,9 @@
 package com.comet.opik.infrastructure.auth;
 
+import com.comet.opik.api.Visibility;
+import com.google.common.base.Throwables;
+import com.google.inject.OutOfScopeException;
+import com.google.inject.ProvisionException;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.ws.rs.container.ContainerRequestContext;
@@ -8,7 +12,6 @@ import jakarta.ws.rs.container.ContainerResponseFilter;
 import jakarta.ws.rs.core.HttpHeaders;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -29,7 +32,6 @@ import java.io.IOException;
  * </ul>
  * A request that did not authenticate carries neither header.
  */
-@Slf4j
 @jakarta.ws.rs.ext.Provider
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 public class AuditIdentityResponseFilter implements ContainerResponseFilter {
@@ -46,9 +48,20 @@ public class AuditIdentityResponseFilter implements ContainerResponseFilter {
         RequestContext context;
         try {
             context = requestContext.get();
-        } catch (RuntimeException e) {
-            // No request scope (for example a response completed on another thread): nothing to report.
-            log.debug("Audit identity not available for this response", e);
+        } catch (OutOfScopeException e) {
+            return;
+        } catch (ProvisionException e) {
+            // Guice reports a missing request scope as a ProvisionException wrapping an OutOfScopeException; any
+            // other cause is a real provider fault and must not be hidden.
+            if (Throwables.getCausalChain(e).stream().noneMatch(OutOfScopeException.class::isInstance)) {
+                throw e;
+            }
+            return;
+        }
+
+        // A public endpoint answered after the credential was rejected: the caller is anonymous, not "Public",
+        // and the credential on the request is the rejected one, so neither is reported.
+        if (context.getVisibility() == Visibility.PUBLIC) {
             return;
         }
 
