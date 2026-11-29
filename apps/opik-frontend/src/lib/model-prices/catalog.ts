@@ -1,7 +1,13 @@
 import type { ModelPriceRow, PriceField } from "./types";
 import { PRICE_FIELDS } from "./types";
 import type { BuiltInPrice } from "./litellm";
-import { canonicalPrice, identityOf, inheritedPrice, priceKeyOf } from "./rows";
+import {
+  canonicalPrice,
+  identityOf,
+  inheritedPrice,
+  priceKeyOf,
+  vendorPriceKeyOf,
+} from "./rows";
 import type { BuiltInOf } from "./describe";
 
 export type CatalogType = "default" | "override" | "custom" | "alias";
@@ -55,7 +61,11 @@ const indexBuiltIns = (builtIns: BuiltInPrice[]) => {
   const find = (row: Pick<ModelPriceRow, "model" | "provider">) =>
     byIdentity.get(identityOf({ ...row, kind: "fixed" })) ??
     byPriceKey.get(priceKeyOf(row))?.[0];
-  return { byIdentity, byPriceKey, find };
+  const findUnderVendor = (row: Pick<ModelPriceRow, "model" | "provider">) => {
+    const key = vendorPriceKeyOf(row);
+    return key ? byPriceKey.get(key)?.[0] : undefined;
+  };
+  return { byIdentity, byPriceKey, find, findUnderVendor };
 };
 
 export const effectivePrices = (
@@ -94,6 +104,11 @@ export const buildCatalog = (
         .get(priceKeyOf(builtIn))
         ?.forEach((price) => overridden.add(identityOfPrice(price)));
     }
+    // A vendor's built-in price is only this row's base: its own spans keep it,
+    // so it stays a row of its own.
+    const base =
+      builtIn ??
+      (row.kind === "alias" ? undefined : index.findUnderVendor(row));
     return {
       // Keyed by model and provider, not by row, so a default that gets
       // overridden keeps its table row (and focus) instead of remounting.
@@ -105,11 +120,11 @@ export const buildCatalog = (
             : identity,
       model: row.model,
       provider: row.provider ?? "",
-      type: row.kind === "alias" ? "alias" : builtIn ? "override" : "custom",
-      mode: builtIn?.mode,
-      builtIn,
+      type: row.kind === "alias" ? "alias" : base ? "override" : "custom",
+      mode: base?.mode,
+      builtIn: base,
       row,
-      prices: effectivePrices(builtIn, row),
+      prices: effectivePrices(base, row),
       ...(row.kind === "alias" && index.find(row) && { shadowsBuiltIn: true }),
       lastUpdatedAt: row.last_updated_at ?? row.created_at ?? undefined,
     };
@@ -159,15 +174,19 @@ export const findBuiltIn = (
 ): BuiltInPrice | undefined => {
   const identity = identityOf({ model, provider, kind: "fixed" });
   const priceKey = priceKeyOf({ model, provider });
+  const vendorKey = vendorPriceKeyOf({ model, provider });
   return (
     builtIns.find((price) => identityOfPrice(price) === identity) ??
-    builtIns.find((price) => priceKeyOf(price) === priceKey)
+    builtIns.find((price) => priceKeyOf(price) === priceKey) ??
+    (vendorKey
+      ? builtIns.find((price) => priceKeyOf(price) === vendorKey)
+      : undefined)
   );
 };
 
 export const builtInLookup = (builtIns: BuiltInPrice[]): BuiltInOf => {
-  const { find } = indexBuiltIns(builtIns);
-  return (row) => find(row);
+  const { find, findUnderVendor } = indexBuiltIns(builtIns);
+  return (row) => find(row) ?? findUnderVendor(row);
 };
 
 export const extraFields = (entry: CatalogEntry): PriceField[] =>

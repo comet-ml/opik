@@ -58,6 +58,57 @@ const rows = [
 ];
 
 describe("buildCatalog", () => {
+  describe("a row named with a vendor prefix on an aggregator", () => {
+    const aggregatorBuiltIns = [
+      {
+        model: "gpt-4o-mini",
+        provider: "openai",
+        input_price: "0.15",
+        output_price: "0.6",
+      },
+      {
+        model: "openrouter/openai/gpt-4o-mini",
+        provider: "openrouter",
+        input_price: "0.15",
+        output_price: "0.6",
+      },
+    ];
+    const row = {
+      model: "openai/gpt-4o-mini",
+      provider: "openrouter",
+      kind: "fixed" as const,
+      output_price: "0.5",
+    };
+
+    it("overrides the vendor's built-in price, as the backend prices its spans", () => {
+      const entries = buildCatalog(aggregatorBuiltIns, [row]);
+
+      expect(entries[0]).toMatchObject({
+        type: "override",
+        builtIn: aggregatorBuiltIns[0],
+        prices: { input_price: "0.15", output_price: "0.5" },
+      });
+      expect(
+        entries.slice(1).map((entry) => [entry.model, entry.type]),
+      ).toEqual([
+        ["gpt-4o-mini", "default"],
+        ["openrouter/openai/gpt-4o-mini", "default"],
+      ]);
+      expect(findBuiltIn(aggregatorBuiltIns, row.model, row.provider)).toBe(
+        aggregatorBuiltIns[0],
+      );
+      expect(builtInLookup(aggregatorBuiltIns)(row)).toBe(
+        aggregatorBuiltIns[0],
+      );
+    });
+
+    it("looks under the vendor only for a row with a provider", () => {
+      expect(
+        findBuiltIn(aggregatorBuiltIns, "openai/gpt-4o-mini", ""),
+      ).toBeUndefined();
+    });
+  });
+
   it("prices a free row's unset cache rates at 0, as the backend charges them", () => {
     const [free, ownCache] = buildCatalog(builtIns, [
       {

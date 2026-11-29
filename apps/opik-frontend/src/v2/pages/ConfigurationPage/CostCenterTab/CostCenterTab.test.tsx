@@ -395,6 +395,28 @@ describe("CostCenterTab", () => {
   });
 
   describe("catalog", () => {
+    it("shows a vendor-prefixed row on an aggregator over the vendor's built-in price", () => {
+      listState.current = {
+        ...LIST,
+        rows: [
+          ...LIST.rows,
+          {
+            id: "row-4",
+            model: "openai/gpt-4o-mini",
+            provider: "openrouter",
+            kind: "fixed",
+            output_price: "0.5",
+          },
+        ],
+      };
+      renderTab(ADMIN);
+
+      const row = rowOf("openai/gpt-4o-mini");
+      expect(within(row).getByText("Override")).toBeVisible();
+      expect(within(row).getByText("$0.150")).toBeVisible();
+      expect(within(row).getByText("$0.500")).toBeVisible();
+    });
+
     it("merges built-in prices with the organization's rows", () => {
       renderTab(ADMIN);
 
