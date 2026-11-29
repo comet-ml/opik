@@ -1303,14 +1303,28 @@ describe("CostCenterTab", () => {
       ]);
     });
 
-    it("closes without saving when a built-in model is left unchanged", () => {
+    it("can't save a built-in model left unchanged", () => {
       renderTab(ADMIN);
 
       openRow("gpt-4o-mini");
-      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-      expect(mutateAsync).not.toHaveBeenCalled();
-      expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+    });
+
+    it("can't save a model whose prices only look different", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      const saveButton = screen.getByRole("button", { name: "Save changes" });
+      expect(saveButton).toBeDisabled();
+
+      fireEvent.change(priceInput("Input"), { target: { value: "2.00" } });
+      expect(saveButton).toBeDisabled();
+
+      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+      expect(saveButton).toBeEnabled();
     });
 
     describe("a name_normalized warning", () => {
@@ -1660,6 +1674,26 @@ describe("CostCenterTab", () => {
 
       expect(
         screen.getByText(/This model already has an organization price/),
+      ).toBeVisible();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("names the saved row when a new model is another spelling of it", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const provider = screen.getByLabelText("Provider");
+      fireEvent.focus(provider);
+      fireEvent.change(provider, { target: { value: "openai" } });
+      fireEvent.blur(provider);
+      typeModelName("openai/gpt-4o");
+      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+      expect(
+        screen.getByText(
+          "This model already has an organization price as gpt-4o. Open it from the table to change it.",
+        ),
       ).toBeVisible();
       expect(mutateAsync).not.toHaveBeenCalled();
     });

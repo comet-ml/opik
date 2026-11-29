@@ -52,6 +52,7 @@ import {
   isInformational,
   isSameSavedRow,
   overrideFields,
+  priceKeyOf,
   problemsForRow,
   rebaseValues,
   replaceOne,
@@ -384,20 +385,24 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     setLines((current) => current.filter((line) => line.id !== id));
   };
 
-  const duplicate =
-    isNew &&
-    list.rows.some(
-      (row) =>
-        identityOf(row) === identityOf({ model, provider, kind: "fixed" }),
-    );
+  const duplicate = isNew
+    ? list.rows.find(
+        (row) => priceKeyOf(row) === priceKeyOf({ model, provider }),
+      )
+    : undefined;
 
-  const save = async (remove: boolean) => {
+  const rowToSaveOf = (remove: boolean) => {
     const next = remove ? undefined : buildRow();
     const hasOverride =
       next && keepsBuiltIn && kind === "fixed"
         ? PRICE_FIELDS.some((field) => next[field])
         : true;
-    const rowToSave = next && !hasOverride && !next.note ? undefined : next;
+    return next && !hasOverride && !next.note ? undefined : next;
+  };
+  const isUnchanged = !isNew && isSameSavedRow(rowToSaveOf(false), loaded.row);
+
+  const save = async (remove: boolean) => {
+    const rowToSave = rowToSaveOf(remove);
     if (rowToSave) {
       const found = validateRow(rowToSave).filter(
         (problem) => !(keepsBuiltIn && problem.code === "no_price"),
@@ -407,8 +412,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           row: null,
           field: "model",
           code: "duplicate",
-          message:
-            "This model already has an organization price. Open it from the table to change it.",
+          message: `This model already has an organization price${
+            identityOf(duplicate) ===
+            identityOf({ model, provider, kind: "fixed" })
+              ? ""
+              : ` as ${duplicate.model}`
+          }. Open it from the table to change it.`,
         });
       }
       if (found.length) {
@@ -981,7 +990,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               <Button size="sm" variant="outline" onClick={requestClose}>
                 Cancel
               </Button>
-              <Button size="sm" onClick={() => save(false)} disabled={isSaving}>
+              <Button
+                size="sm"
+                onClick={() => save(false)}
+                disabled={isSaving || isUnchanged}
+              >
                 {warnings.length
                   ? "Save anyway"
                   : isNew

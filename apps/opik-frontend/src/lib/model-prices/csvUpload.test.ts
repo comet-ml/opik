@@ -138,4 +138,32 @@ describe("parsePriceUpload", () => {
       parsePriceUpload("model,input_price_per_1m\ngpt-5,1").rows[0],
     ).toMatchObject({ model: "gpt-5", input_price: "1" });
   });
+
+  it("reads the array Export as JSON writes like the CSV rows", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify([
+        { model: "gpt-5", provider: "openai", input_price_per_1m: 1.25 },
+        { model: "", provider: "x", input_price_per_1m: "1" },
+        { model: "team", priced_like: "gpt-5 on openai", note: null },
+      ]),
+    );
+    expect(upload.rows).toEqual([
+      {
+        model: "gpt-5",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "1.25",
+      },
+      {
+        model: "team",
+        provider: "",
+        kind: "alias",
+        alias_of: { model: "gpt-5", provider: "openai" },
+      },
+    ]);
+    expect(upload.errors).toEqual(["Row 2: model is empty."]);
+    expect(parsePriceUpload("[1, 2]").errors).toEqual([
+      'Expected the rows Export as JSON writes, like [{ "model": "gpt-5", "provider": "openai", "input_price_per_1m": "1.25" }].',
+    ]);
+  });
 });

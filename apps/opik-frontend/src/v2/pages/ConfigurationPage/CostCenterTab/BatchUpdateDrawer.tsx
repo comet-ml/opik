@@ -232,7 +232,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                   minHeight="200px"
                   extensions={[
                     EditorView.lineWrapping,
-                    ...(text.trimStart().startsWith("{") ? [jsonLanguage] : []),
+                    ...(/^\s*[[{]/.test(text) ? [jsonLanguage] : []),
                   ]}
                   placeholder={EXAMPLE}
                   basicSetup={{
@@ -268,7 +268,8 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                   <code>gpt-4o on openai</code>, and an optional{" "}
                   <code>note</code>. Rows whose <code>type</code> is Default are
                   skipped, because they use the built-in price. Other columns
-                  are ignored.
+                  are ignored. The file Export as JSON writes works the same
+                  way.
                 </p>
               </ExpandableHint>
               {parseErrors.length > 0 && (

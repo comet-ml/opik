@@ -463,6 +463,40 @@ describe("saving one model", () => {
     expect(positions).toEqual([0, 3]);
   });
 
+  it("lets an uploaded spelling of a saved model replace it instead of adding a second row", () => {
+    const { request, positions, duplicates } = upsertMany(list, [
+      {
+        model: "openai/gpt-5",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "0.9",
+      },
+    ]);
+    expect(duplicates).toEqual([]);
+    expect(request.rows).toHaveLength(3);
+    expect(request.rows[0]).toMatchObject({
+      model: "openai/gpt-5",
+      provider: "openai",
+      input_price: "0.9",
+    });
+    expect(positions).toEqual([0]);
+  });
+
+  it("reports two spellings of one model in the same upload", () => {
+    const { duplicates } = upsertMany(list, [
+      { model: "gpt-4o", provider: "openai", kind: "fixed", input_price: "1" },
+      {
+        model: "openai/gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "2",
+      },
+    ]);
+    expect(duplicates).toEqual([
+      "openai/gpt-4o on openai prices the same spans as gpt-4o on openai. Keep one of them.",
+    ]);
+  });
+
   it("reports a model uploaded twice instead of keeping the last row", () => {
     const { duplicates } = upsertMany(list, [
       { model: "dup", provider: "acme", kind: "fixed", input_price: "1" },

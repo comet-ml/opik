@@ -5,6 +5,7 @@ import {
   buildCatalog,
   isSameRow,
   parsePriceCsv,
+  parsePriceUpload,
   upsertMany,
 } from "@/lib/model-prices";
 import { toExportRows } from "./exportPrices";
@@ -99,6 +100,22 @@ describe("toExportRows", () => {
 
   it("changes nothing when the exported file is imported again", () => {
     const upload = parsePriceCsv(toCsv(toExportRows(catalog)));
+    const { request } = upsertMany(LIST, upload.rows);
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.notes).toEqual([
+      "Skipped 1 row of type Default: it uses the built-in price. To set your own price, change the type to Override.",
+    ]);
+    expect(request.rows).toHaveLength(LIST.rows.length);
+    request.rows.forEach((row, index) =>
+      expect(isSameRow(row, LIST.rows[index])).toBe(true),
+    );
+  });
+
+  it("changes nothing when the file Export as JSON writes is imported again", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify(toExportRows(catalog), null, 2),
+    );
     const { request } = upsertMany(LIST, upload.rows);
 
     expect(upload.errors).toEqual([]);

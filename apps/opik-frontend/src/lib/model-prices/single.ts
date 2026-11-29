@@ -14,6 +14,7 @@ import {
   identityOf,
   isFreeCache,
   isSameRow,
+  priceKeyOf,
   toEditableRow,
 } from "./rows";
 import { effectivePrices } from "./catalog";
@@ -113,33 +114,39 @@ export const upsertMany = (
   list: ModelPriceList,
   incoming: ModelPriceRow[],
 ): BatchSave => {
-  const byIdentity = new Map<string, ModelPriceRow>();
-  list.rows.forEach((row) => byIdentity.set(identityOf(row), row));
-  const uploaded = new Set<string>();
-  const duplicated = new Map<string, ModelPriceRow>();
+  // Matched by lookup key, as the backend matches them: "openai/gpt-4o" and
+  // "gpt-4o" on openai price the same spans, so an uploaded spelling replaces
+  // the saved one instead of becoming a second row the backend refuses.
+  const byKey = new Map<string, ModelPriceRow>();
+  list.rows.forEach((row) => byKey.set(priceKeyOf(row), row));
+  const uploaded = new Map<string, ModelPriceRow>();
+  const duplicated = new Map<string, string>();
   incoming.forEach((row) => {
-    const identity = identityOf(row);
-    if (uploaded.has(identity)) {
-      duplicated.set(identity, row);
+    const key = priceKeyOf(row);
+    const first = uploaded.get(key);
+    if (first) {
+      duplicated.set(
+        key,
+        identityOf(first) === identityOf(row)
+          ? `${rowLabel(row)} appears more than once. Keep one row per model and provider.`
+          : `${rowLabel(row)} prices the same spans as ${rowLabel(first)}. Keep one of them.`,
+      );
       return;
     }
-    const saved = byIdentity.get(identity);
-    byIdentity.set(identity, saved ? { ...saved, ...row } : row);
-    uploaded.add(identity);
+    const saved = byKey.get(key);
+    byKey.set(key, saved ? { ...saved, ...row } : row);
+    uploaded.set(key, row);
   });
-  const identities = Array.from(byIdentity.keys());
+  const keys = Array.from(byKey.keys());
   return {
     request: {
-      rows: Array.from(byIdentity.values()).map(toEditableRow),
+      rows: Array.from(byKey.values()).map(toEditableRow),
       expected_version: list.version,
     },
-    positions: identities
-      .map((identity, position) => (uploaded.has(identity) ? position : -1))
+    positions: keys
+      .map((key, position) => (uploaded.has(key) ? position : -1))
       .filter((position) => position >= 0),
-    duplicates: Array.from(duplicated.values()).map(
-      (row) =>
-        `${rowLabel(row)} appears more than once. Keep one row per model and provider.`,
-    ),
+    duplicates: Array.from(duplicated.values()),
   };
 };
 

@@ -98,14 +98,20 @@ export const parsePriceCsv = (text: string): LiteLlmUpload => {
   const records = lines.map((values) =>
     Object.fromEntries(columns.map((name, i) => [name, values[i] ?? ""])),
   );
+  return parseRecords(records, (index) => `Line ${index + 2}`);
+};
 
+const parseRecords = (
+  records: Record<string, string>[],
+  lineOf: (index: number) => string,
+): LiteLlmUpload => {
   const rows: ModelPriceRow[] = [];
   const errors: string[] = [];
   let skippedDefaults = 0;
   records.forEach((record, index) => {
     const model = cell(record, "model");
     if (!model) {
-      errors.push(`Line ${index + 2}: model is empty.`);
+      errors.push(`${lineOf(index)}: model is empty.`);
       return;
     }
     if (isDefaultType(cell(record, "type"))) {
@@ -156,7 +162,42 @@ export const parsePriceCsv = (text: string): LiteLlmUpload => {
   };
 };
 
-export const parsePriceUpload = (text: string): LiteLlmUpload =>
-  text.trimStart().startsWith("{")
-    ? parseLiteLlmUpload(text)
-    : parsePriceCsv(text);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+// Export as JSON writes the same rows as Export as CSV, as an array of objects.
+const parseExportedJson = (text: string): LiteLlmUpload => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    return {
+      rows: [],
+      errors: ["This isn't valid JSON. Check for a missing comma or quote."],
+    };
+  }
+  if (!Array.isArray(parsed) || !parsed.every(isRecord)) {
+    return {
+      rows: [],
+      errors: [
+        'Expected the rows Export as JSON writes, like [{ "model": "gpt-5", "provider": "openai", "input_price_per_1m": "1.25" }].',
+      ],
+    };
+  }
+  const records = parsed.map((record) =>
+    Object.fromEntries(
+      Object.entries(record).map(([name, value]) => [
+        name,
+        value === null || value === undefined ? "" : String(value),
+      ]),
+    ),
+  );
+  return parseRecords(records, (index) => `Row ${index + 1}`);
+};
+
+export const parsePriceUpload = (text: string): LiteLlmUpload => {
+  const start = text.trimStart();
+  if (start.startsWith("{")) return parseLiteLlmUpload(text);
+  if (start.startsWith("[")) return parseExportedJson(text);
+  return parsePriceCsv(text);
+};
