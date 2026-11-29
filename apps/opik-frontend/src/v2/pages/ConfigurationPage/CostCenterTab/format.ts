@@ -19,7 +19,7 @@ export const formatPrice = (perMillion?: string) => {
   if (value === 0 || value >= 0.001) {
     return `$${value.toFixed(3)}`;
   }
-  return `$${Number(value.toPrecision(2))}`;
+  return `$${value.toLocaleString("en-US", { maximumSignificantDigits: 2 })}`;
 };
 
 // LiteLLM splits some providers into several names (vertex_ai-language-models,
