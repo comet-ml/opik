@@ -1663,6 +1663,26 @@ describe("CostCenterTab", () => {
       ).toBeVisible();
       expect(mutateAsync).not.toHaveBeenCalled();
     });
+
+    it("names the saved row when a new model is another spelling of it", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const provider = screen.getByLabelText("Provider");
+      fireEvent.focus(provider);
+      fireEvent.change(provider, { target: { value: "openai" } });
+      fireEvent.blur(provider);
+      typeModelName("openai/gpt-4o");
+      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+      expect(
+        screen.getByText(
+          "This model already has an organization price as gpt-4o. Open it from the table to change it.",
+        ),
+      ).toBeVisible();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
   });
 
   describe("adding a custom model", () => {

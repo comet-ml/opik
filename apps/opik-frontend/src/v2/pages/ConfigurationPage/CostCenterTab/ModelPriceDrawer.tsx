@@ -52,6 +52,7 @@ import {
   isInformational,
   isSameSavedRow,
   overrideFields,
+  priceKeyOf,
   problemsForRow,
   rebaseValues,
   replaceOne,
@@ -384,12 +385,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     setLines((current) => current.filter((line) => line.id !== id));
   };
 
-  const duplicate =
-    isNew &&
-    list.rows.some(
-      (row) =>
-        identityOf(row) === identityOf({ model, provider, kind: "fixed" }),
-    );
+  const duplicate = isNew
+    ? list.rows.find(
+        (row) => priceKeyOf(row) === priceKeyOf({ model, provider }),
+      )
+    : undefined;
 
   const save = async (remove: boolean) => {
     const next = remove ? undefined : buildRow();
@@ -407,8 +407,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           row: null,
           field: "model",
           code: "duplicate",
-          message:
-            "This model already has an organization price. Open it from the table to change it.",
+          message: `This model already has an organization price${
+            identityOf(duplicate) ===
+            identityOf({ model, provider, kind: "fixed" })
+              ? ""
+              : ` as ${duplicate.model}`
+          }. Open it from the table to change it.`,
         });
       }
       if (found.length) {
