@@ -344,6 +344,68 @@ class TestOpikArgsWithGenerators:
         assert len(fake_backend.trace_trees) == 1
         assert_equal(self._expected_trace_tree(), fake_backend.trace_trees[0])
 
+    def test_track__root_generator_with_nested_function__implicit_opik_args_applied(
+        self, fake_backend
+    ):
+        @tracker.track
+        def f_inner(x):
+            return "inner-output"
+
+        @tracker.track
+        def stream_answer(x):
+            f_inner("inner-input")
+            yield "a"
+            yield "b"
+
+        list(stream_answer("question", opik_args=self.OPIK_ARGS))
+        tracker.flush_tracker()
+
+        expected_trace_tree = TraceModel(
+            id=ANY_BUT_NONE,
+            start_time=ANY_BUT_NONE,
+            name="stream_answer",
+            project_name="Default Project",
+            input={"x": "question"},
+            output={"output": "ab"},
+            tags=["span_tag", "trace_tag"],
+            metadata={"trace_key": "trace_value"},
+            end_time=ANY_BUT_NONE,
+            spans=[
+                SpanModel(
+                    id=ANY_BUT_NONE,
+                    start_time=ANY_BUT_NONE,
+                    name="stream_answer",
+                    input={"x": "question"},
+                    output={"output": "ab"},
+                    tags=["span_tag"],
+                    type="general",
+                    end_time=ANY_BUT_NONE,
+                    project_name="Default Project",
+                    spans=[
+                        SpanModel(
+                            id=ANY_BUT_NONE,
+                            start_time=ANY_BUT_NONE,
+                            name="f_inner",
+                            input={"x": "inner-input"},
+                            output={"output": "inner-output"},
+                            type="general",
+                            end_time=ANY_BUT_NONE,
+                            project_name="Default Project",
+                            last_updated_at=ANY_BUT_NONE,
+                            source="sdk",
+                        )
+                    ],
+                    last_updated_at=ANY_BUT_NONE,
+                    source="sdk",
+                )
+            ],
+            thread_id="conversation-2",
+            last_updated_at=ANY_BUT_NONE,
+            source="sdk",
+        )
+        assert len(fake_backend.trace_trees) == 1
+        assert_equal(expected_trace_tree, fake_backend.trace_trees[0])
+
     def test_track__root_generator_with_preset_trace_id__uses_provided_id(
         self, fake_backend
     ):
