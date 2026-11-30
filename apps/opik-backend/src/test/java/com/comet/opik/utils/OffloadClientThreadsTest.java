@@ -1,10 +1,10 @@
 package com.comet.opik.utils;
 
 import com.clickhouse.client.api.Client;
+import com.clickhouse.client.api.query.QueryResponse;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.infrastructure.RedisConfig;
-import com.comet.opik.infrastructure.auth.RequestContext;
 import com.redis.testcontainers.RedisContainer;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
@@ -14,6 +14,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.api.RedissonReactiveClient;
@@ -28,6 +31,7 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -51,6 +55,7 @@ class OffloadClientThreadsTest {
     private Client clickHouseClient;
     private RedissonClient redissonClient;
     private RedissonReactiveClient redisClient;
+    private final String redisKey = RandomStringUtils.secure().nextAlphanumeric(20);
 
     /** The pool the client replied on, the pool the next step ran on as written today, and with {@code Offload}. */
     @Builder(toBuilder = true)
@@ -69,6 +74,7 @@ class OffloadClientThreadsTest {
         redisConfig.setSingleNodeUrl(redis.getRedisURI());
         redissonClient = Redisson.create(redisConfig.build());
         redisClient = redissonClient.reactive();
+        redisClient.getBucket(redisKey).set(RandomStringUtils.secure().nextAlphanumeric(10)).block();
     }
 
     @AfterAll
@@ -77,25 +83,38 @@ class OffloadClientThreadsTest {
         redissonClient.shutdown();
     }
 
-    @Test
-    void blockingCallAfterClickHouseReadRunsOnBoundedElastic() {
-        // The attachment delete cascade: a DAO read, then an S3 delete
-        var actual = pools(() -> clickHouseRows(1).next(), Offload::blocking);
-
-        assertThat(actual).isEqualTo(Pools.builder().reply(CLICKHOUSE_WORKER).withoutOffload(CLICKHOUSE_WORKER)
-                .withOffload(BOUNDED_ELASTIC).build());
+    Stream<Arguments> stepAfterClientReply() {
+        Function<Callable<String>, Mono<String>> blocking = Offload::blocking;
+        Function<Callable<String>, Mono<String>> cpu = Offload::cpu;
+        return Stream.of(
+                // The attachment delete cascade: a DAO read, then an S3 delete
+                Arguments.of("blocking call after a ClickHouse read",
+                        (Supplier<Mono<?>>) () -> clickHouseRows(1).next(),
+                        blocking, expected(CLICKHOUSE_WORKER, BOUNDED_ELASTIC)),
+                // The alert job: a Redis read, then a MySQL lookup
+                Arguments.of("blocking call after a Redis reply",
+                        (Supplier<Mono<?>>) () -> redisClient.getBucket(redisKey).get(),
+                        blocking, expected(REDISSON_NETTY, BOUNDED_ELASTIC)),
+                // The topics window build: rows from ClickHouse, then work that grows with them
+                Arguments.of("CPU step after a ClickHouse read", (Supplier<Mono<?>>) () -> clickHouseRows(1).next(),
+                        cpu, expected(CLICKHOUSE_WORKER, PARALLEL)),
+                // The v2 client, which the JSONEachRow bulk insert uses, replies on its own pool
+                Arguments.of("blocking call after the v2 ClickHouse client",
+                        (Supplier<Mono<?>>) this::clickHouseV2Query,
+                        blocking, expected(CHC_OPERATION, BOUNDED_ELASTIC)));
     }
 
-    @Test
-    void blockingCallAfterRedisReplyRunsOnBoundedElastic() {
-        // The alert job: a Redis read, then a MySQL lookup
-        var key = RandomStringUtils.secure().nextAlphanumeric(20);
-        redisClient.getBucket(key).set(RandomStringUtils.secure().nextAlphanumeric(10)).block();
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    void stepAfterClientReply(String name, Supplier<Mono<?>> reply, Function<Callable<String>, Mono<String>> offload,
+            Pools expected) {
+        var actual = Pools.builder()
+                .reply(reply.get().map(__ -> pool()).block())
+                .withoutOffload(reply.get().flatMap(__ -> Mono.fromCallable(this::pool)).block())
+                .withOffload(reply.get().flatMap(__ -> offload.apply(this::pool)).block())
+                .build();
 
-        var actual = pools(() -> redisClient.getBucket(key).get(), Offload::blocking);
-
-        assertThat(actual).isEqualTo(Pools.builder().reply(REDISSON_NETTY).withoutOffload(REDISSON_NETTY)
-                .withOffload(BOUNDED_ELASTIC).build());
+        assertThat(actual).isEqualTo(expected);
     }
 
     @Test
@@ -115,24 +134,6 @@ class OffloadClientThreadsTest {
 
         assertThat(List.of(withoutOffload, withOffload))
                 .isEqualTo(List.of(List.of(CLICKHOUSE_WORKER), List.of(BOUNDED_ELASTIC)));
-    }
-
-    @Test
-    void cpuStepAfterClickHouseReadRunsOnParallel() {
-        // The topics window build: rows from ClickHouse, then work that grows with them
-        var actual = pools(() -> clickHouseRows(1).next(), Offload::cpu);
-
-        assertThat(actual).isEqualTo(Pools.builder().reply(CLICKHOUSE_WORKER).withoutOffload(CLICKHOUSE_WORKER)
-                .withOffload(PARALLEL).build());
-    }
-
-    @Test
-    void stepAfterClickHouseV2ClientRunsOnItsOperationPool() {
-        // The v2 client, which the JSONEachRow bulk insert uses, replies on its own pool, not on ClickHouseWorker
-        var actual = pools(this::clickHouseV2Query, Offload::blocking);
-
-        assertThat(actual).isEqualTo(Pools.builder().reply(CHC_OPERATION).withoutOffload(CHC_OPERATION)
-                .withOffload(BOUNDED_ELASTIC).build());
     }
 
     @Test
@@ -166,30 +167,20 @@ class OffloadClientThreadsTest {
     }
 
     @Test
-    void requestLogicResumesOnAVirtualThreadAfterClientCalls() {
-        // A resource: the request context set as the resources do, then a ClickHouse read
-        var requestContext = RequestContext.builder()
-                .userName(RandomStringUtils.secure().nextAlphanumeric(10))
-                .workspaceId(RandomStringUtils.secure().nextAlphanumeric(10))
-                .workspaceName(RandomStringUtils.secure().nextAlphanumeric(10))
-                .build();
-
+    void resourceLogicResumesOnAVirtualThreadAfterClientCalls() {
+        // A resource that records the virtual-thread scheduler, then a ClickHouse read
         var resumed = clickHouseRows(1).next()
                 .transform(Offload::resumeOriginal)
                 .map(__ -> Thread.currentThread())
-                .contextWrite(context -> AsyncUtils.setRequestContext(context, requestContext))
+                .contextWrite(context -> Offload.originalOn(context, Offload.virtualThreads()))
                 .block();
 
         assertThat(resumed.isVirtual()).isTrue();
         assertThat(resumed.getName()).startsWith("offload-request-");
     }
 
-    private Pools pools(Supplier<Mono<?>> reply, Function<Callable<String>, Mono<String>> offload) {
-        return Pools.builder()
-                .reply(reply.get().map(__ -> pool()).block())
-                .withoutOffload(reply.get().flatMap(__ -> Mono.fromCallable(this::pool)).block())
-                .withOffload(reply.get().flatMap(__ -> offload.apply(this::pool)).block())
-                .build();
+    private Pools expected(String reply, String withOffload) {
+        return Pools.builder().reply(reply).withoutOffload(reply).withOffload(withOffload).build();
     }
 
     private Flux<Long> clickHouseRows(int count) {
@@ -202,14 +193,7 @@ class OffloadClientThreadsTest {
     }
 
     private Mono<Long> clickHouseV2Query() {
-        return Mono.fromFuture(() -> clickHouseClient.query("SELECT 1"))
-                .map(response -> {
-                    try (response) {
-                        return response.getReadRows();
-                    } catch (Exception exception) {
-                        throw new IllegalStateException(exception);
-                    }
-                });
+        return AsyncUtils.usingClickHouseFuture(() -> clickHouseClient.query("SELECT 1"), QueryResponse::getReadRows);
     }
 
     private String pool() {

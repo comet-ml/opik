@@ -38,7 +38,7 @@ virtual thread, whatever thread posted the event.
 | Blocking call (JDBI, sync Redisson, S3, sync HTTP, DNS) | `Offload.blocking(() -> ...)` | `boundedElastic` |
 | CPU that grows with the input | `Offload.cpu(() -> ...)` | `parallel` |
 | Per-item blocking in a `Flux`, plus the light work around it | `Offload.blockingEach(flux)` | `boundedElastic`, every item |
-| Back to the entry point's pool after the last client call | `.transform(Offload::resumeOriginal)` | the pool set with `Offload.originalOn`: a subscriber's workers, a `request-vt` virtual thread wherever `AsyncUtils.setRequestContext(context, requestContext)` is written into the context, or no hop |
+| Back to the entry point's pool after the last client call | `.transform(Offload::resumeOriginal)` | the pool set with `Offload.originalOn`: a subscriber's workers, `Offload.virtualThreads()` for a resource, or no hop |
 | Light work (map one row, build a DTO, post an event) | nothing | wherever it lands |
 
 Use `resumeOriginal` once, after the last client call and before your own logic. Not between client calls, and not
@@ -64,9 +64,8 @@ return Mono.defer(() -> processEvent(message, messageId))
 Where the code stands today:
 
 - **Redis subscribers** run `processEvent` on their workers (`subscribeOn(workersScheduler)`) but don't record it yet.
-- **Resources** record `Offload.virtualThreads()` through `AsyncUtils.setRequestContext(context, requestContext)`,
-  but the chain still starts on the Jetty request thread in `block()`. It is a shared `offload-request` virtual-thread
-  scheduler that stands in for that parked thread, so the Jetty pool bounds it: resume once, never per item.
+- **Resources** record nothing yet; the chain starts on the Jetty request thread in `block()`. A resource that needs
+  `resumeOriginal` records `Offload.virtualThreads()`, a shared, capped `offload-request` virtual-thread scheduler.
 - **Jobs and event-bus listeners** set nothing.
 
 New entry points follow the practice; existing ones move to it with the flow changes that need it.
@@ -108,8 +107,8 @@ When unsure, open the callee. A name never proves a method is non-blocking.
 5. **Timers and retries land on `parallel`.** A retry re-subscribes the source on `parallel`, so a source that blocks
    at subscription blocks there on every retry. Make the retried source an `Offload.blocking(...)`, inside the retry.
 6. **Services don't create schedulers.** Pools sized for a purpose (subscriber consumer and workers, inference pools)
-   live in infrastructure, are bounded and named. Only the code that writes the context picks a pool, through `Offload.originalOn`: a subscriber, or
-   `AsyncUtils.setRequestContext` for request paths. Never `publishOn` mid-chain to move one step: it moves every step after it.
+   live in infrastructure, are bounded and named. Only the code that writes the context picks a pool, through `Offload.originalOn`: a subscriber's workers, or
+   `Offload.virtualThreads()` for a resource. Never `publishOn` mid-chain to move one step: it moves every step after it.
 
 ## How to Apply
 

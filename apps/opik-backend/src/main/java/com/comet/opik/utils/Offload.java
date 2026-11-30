@@ -9,7 +9,6 @@ import reactor.core.scheduler.Schedulers;
 import reactor.util.context.Context;
 
 import java.util.concurrent.Callable;
-import java.util.concurrent.Executors;
 
 /**
  * Puts a unit of work on the scheduler its kind needs, so a chain never depends on which thread emitted before it.
@@ -37,13 +36,24 @@ import java.util.concurrent.Executors;
 @UtilityClass
 public class Offload {
 
-    private static final String ORIGINAL_SCHEDULER = "originalScheduler";
+    /** Private key, so only this class can read or overwrite the entry point's pool in the context. */
+    private static final Object ORIGINAL_SCHEDULER = new Object();
 
     private static final String OFFLOAD_REQUEST = "offload-request";
 
-    private static final Scheduler VIRTUAL_THREADS = Schedulers.fromExecutorService(
-            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name(OFFLOAD_REQUEST + "-", 0).factory()),
-            OFFLOAD_REQUEST);
+    /** Same bounds as {@link Schedulers#boundedElastic()}: a thread cap and a task queue that rejects once full. */
+    private static final Scheduler VIRTUAL_THREADS = newVirtualThreads();
+
+    private static Scheduler newVirtualThreads() {
+        var scheduler = new Schedulers.Factory() {
+        }.newThreadPerTaskBoundedElastic(
+                Schedulers.DEFAULT_BOUNDED_ELASTIC_SIZE,
+                Schedulers.DEFAULT_BOUNDED_ELASTIC_QUEUESIZE,
+                Thread.ofVirtual().name(OFFLOAD_REQUEST + "-", 0).factory());
+        // The factory returns the scheduler unstarted; Schedulers.newXxx starts its own the same way
+        scheduler.init();
+        return scheduler;
+    }
 
     /**
      * Runs a blocking call on {@link Schedulers#boundedElastic()}. What follows runs there too until the next hop, so
@@ -69,11 +79,10 @@ public class Offload {
     }
 
     /**
-     * A scheduler that runs each task on a new virtual thread, shared across the service. A resource records it with
-     * {@link #originalOn(Context, Scheduler)} in place of its request thread, which stays parked in {@code block()}
-     * for the whole request and can't take work back. Each request then has at most one task here at a time, so the
-     * Jetty pool ({@code server.maxThreads}) already bounds it: resume once, after the last client call, never per
-     * item of a {@code Flux}.
+     * A scheduler that runs each task on a new virtual thread, shared across the service and capped like
+     * {@link Schedulers#boundedElastic()}: tasks over the thread cap queue, and a full queue rejects. A resource records
+     * it with {@link #originalOn(Context, Scheduler)} in place of its request thread, which stays parked in
+     * {@code block()} and can't take work back.
      */
     public static Scheduler virtualThreads() {
         return VIRTUAL_THREADS;

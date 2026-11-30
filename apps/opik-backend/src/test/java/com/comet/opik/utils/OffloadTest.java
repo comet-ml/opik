@@ -1,113 +1,116 @@
 package com.comet.opik.utils;
 
-import com.comet.opik.infrastructure.auth.RequestContext;
-import org.apache.commons.lang3.RandomStringUtils;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.context.Context;
 
-import java.util.concurrent.atomic.AtomicReference;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
+/**
+ * What {@link OffloadClientThreadsTest} can't cover with real clients: {@code resumeOriginal} on a {@code Flux} and
+ * with no pool set, and the bounds of {@link Offload#virtualThreads()}.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class OffloadTest {
 
-    @Test
-    void cpuRunsOnParallelAfterAClientCall() {
-        var client = Schedulers.newSingle("offload-test-client");
-        try {
-            var cpuThreadName = Mono.just(1).publishOn(client)
-                    .flatMap(__ -> Offload.cpu(() -> Thread.currentThread().getName()))
-                    .block();
+    private static final String CLIENT = "offload-test-client";
+    private static final String WORKERS = "offload-test-workers";
 
-            assertThat(cpuThreadName).startsWith("parallel-");
-        } finally {
-            client.dispose();
-        }
+    private Scheduler client;
+    private Scheduler workers;
+
+    @BeforeAll
+    void setUpAll() {
+        client = Schedulers.newSingle(CLIENT);
+        workers = Schedulers.newSingle(WORKERS);
+    }
+
+    @AfterAll
+    void tearDownAll() {
+        client.dispose();
+        workers.dispose();
+    }
+
+    Stream<Arguments> resumeOriginal() {
+        UnaryOperator<Context> withWorkers = context -> Offload.originalOn(context, workers);
+        UnaryOperator<Context> unset = UnaryOperator.identity();
+        return Stream.of(
+                Arguments.of("Flux with a pool set", true, withWorkers, WORKERS),
+                Arguments.of("Mono with no pool set", false, unset, CLIENT),
+                Arguments.of("Flux with no pool set", true, unset, CLIENT));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    void resumeOriginal(String name, boolean flux, UnaryOperator<Context> context, String expected) {
+        var replies = flux
+                ? Flux.just(1, 2, 3).publishOn(client).transform(Offload::resumeOriginal)
+                : Mono.just(1).publishOn(client).transform(Offload::resumeOriginal).flux();
+
+        var actual = replies.map(__ -> pool())
+                .distinct()
+                .collectList()
+                .contextWrite(context::apply)
+                .block();
+
+        assertThat(actual).isEqualTo(List.of(expected));
     }
 
     @Test
-    void resumeOriginalReturnsToTheEntryPointPoolAndAddsNoHopWithoutOne() {
-        var workers = Schedulers.newSingle("offload-test-workers");
-        var client = Schedulers.newSingle("offload-test-client");
-        try {
-            var reply = Mono.just(1).publishOn(client);
+    void virtualThreadsRunAtMostTheCapAtOnceAndQueueTheRest() {
+        var cap = Schedulers.DEFAULT_BOUNDED_ELASTIC_SIZE;
+        var tasks = cap + 10;
+        var running = new AtomicInteger();
+        var maxRunning = new AtomicInteger();
+        var release = new CountDownLatch(1);
 
-            var resumedThreadName = reply.transform(Offload::resumeOriginal)
-                    .map(__ -> Thread.currentThread().getName())
-                    .contextWrite(context -> Offload.originalOn(context, workers))
-                    .block();
-            var resumedItemPoolNames = Flux.just(1, 2).publishOn(client)
-                    .transform(Offload::resumeOriginal)
-                    .map(__ -> Thread.currentThread().getName().replaceAll("-\\d+$", ""))
-                    .distinct()
-                    .collectList()
-                    .contextWrite(context -> Offload.originalOn(context, workers))
-                    .block();
-            var cpuThreadName = Mono.just(1)
-                    .flatMap(__ -> Offload.cpu(() -> Thread.currentThread().getName()))
-                    .contextWrite(context -> Offload.originalOn(context, workers))
-                    .block();
-            var unsetThreadName = reply.transform(Offload::resumeOriginal)
-                    .map(__ -> Thread.currentThread().getName())
-                    .block();
+        var done = Flux.range(0, tasks)
+                .flatMap(__ -> Mono.fromCallable(() -> {
+                    maxRunning.accumulateAndGet(running.incrementAndGet(), Math::max);
+                    release.await();
+                    running.decrementAndGet();
+                    return Thread.currentThread();
+                }).subscribeOn(Offload.virtualThreads()), tasks)
+                .collectList()
+                .toFuture();
 
-            assertThat(resumedThreadName).startsWith("offload-test-workers-");
-            assertThat(resumedItemPoolNames).containsExactly("offload-test-workers");
-            assertThat(unsetThreadName).startsWith("offload-test-client-");
-            assertThat(cpuThreadName).startsWith("parallel-");
-        } finally {
-            workers.dispose();
-            client.dispose();
-        }
+        await().untilAsserted(() -> assertThat(running.get()).isEqualTo(cap));
+        release.countDown();
+        var threads = done.join();
+
+        assertThat(threads).hasSize(tasks).allMatch(Thread::isVirtual)
+                .allMatch(thread -> thread.getName().startsWith("offload-request-"));
+        assertThat(maxRunning.get()).isEqualTo(cap);
     }
 
     @Test
-    void resumeOriginalReturnsToARequestVirtualThreadOnAnApiPath() {
-        var client = Schedulers.newSingle("offload-test-client");
-        try {
-            var requestContext = RequestContext.builder()
-                    .userName(RandomStringUtils.secure().nextAlphanumeric(10))
-                    .workspaceId(RandomStringUtils.secure().nextAlphanumeric(10))
-                    .workspaceName(RandomStringUtils.secure().nextAlphanumeric(10))
-                    .build();
+    void virtualThreadsRunTimers() {
+        var actual = Mono.delay(Duration.ofMillis(10), Offload.virtualThreads())
+                .map(__ -> Thread.currentThread())
+                .block();
 
-            var resumedThread = Mono.just(1).publishOn(client)
-                    .transform(Offload::resumeOriginal)
-                    .map(__ -> Thread.currentThread())
-                    .contextWrite(context -> AsyncUtils.setRequestContext(context, requestContext))
-                    .block();
-
-            assertThat(resumedThread.isVirtual()).isTrue();
-            assertThat(resumedThread.getName()).startsWith("offload-request-");
-        } finally {
-            client.dispose();
-        }
+        assertThat(actual.isVirtual()).isTrue();
+        assertThat(actual.getName()).startsWith("offload-request-");
     }
 
-    @Test
-    void blockingRunsTheCallAndBlockingEachRunsEveryItemOnBoundedElastic() {
-        var client = Schedulers.newSingle("offload-test-client");
-        try {
-            var callThreadName = Mono.just(1).publishOn(client)
-                    .flatMap(__ -> Offload.blocking(() -> Thread.currentThread().getName()))
-                    .block();
-            var runnableThreadName = new AtomicReference<String>();
-            Mono.just(1).publishOn(client)
-                    .flatMap(__ -> Offload.blocking(() -> runnableThreadName.set(Thread.currentThread().getName())))
-                    .block();
-            var itemPoolNames = Offload.blockingEach(Flux.just(1, 2, 3).publishOn(client))
-                    .map(__ -> Thread.currentThread().getName().replaceAll("-\\d+$", ""))
-                    .distinct()
-                    .collectList()
-                    .block();
-
-            assertThat(callThreadName).startsWith("boundedElastic-");
-            assertThat(runnableThreadName.get()).startsWith("boundedElastic-");
-            assertThat(itemPoolNames).containsExactly("boundedElastic");
-        } finally {
-            client.dispose();
-        }
+    private String pool() {
+        return Thread.currentThread().getName().replaceAll("-\\d+$", "");
     }
 }
