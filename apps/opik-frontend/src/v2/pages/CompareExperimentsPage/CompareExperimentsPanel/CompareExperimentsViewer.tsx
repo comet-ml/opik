@@ -21,7 +21,10 @@ import { Button } from "@/ui/button";
 import { useToast } from "@/ui/use-toast";
 import { traceExist, traceVisible } from "@/lib/traces";
 import ExperimentCommentsViewer from "./DataTab/ExperimentCommentsViewer";
-import { outputRendersAsMessages } from "@/v2/pages-shared/experiments/ExperimentMessagesViewer/outputRendersAsMessages";
+import {
+  getHiddenOutputKeys,
+  outputRendersAsMessages,
+} from "@/v2/pages-shared/experiments/ExperimentMessagesViewer/outputRendersAsMessages";
 import { CommentItems } from "@/types/comment";
 
 type CompareExperimentsViewerProps = {
@@ -113,9 +116,13 @@ const CompareExperimentsViewer: React.FunctionComponent<
   // Gated on the output alone: mapAndCombineMessages silently drops a side it
   // does not recognise, and this panel is the only place the output is shown.
   // Keys the messages view does not render are left to the raw toggle and the
-  // trace view rather than listed under the conversation.
+  // trace view; only their names are listed, as a hint, under the conversation.
   const rendersAsMessages = useMemo(
     () => outputRendersAsMessages(messagesOutput),
+    [messagesOutput],
+  );
+  const hiddenOutputKeys = useMemo(
+    () => getHiddenOutputKeys(messagesOutput),
     [messagesOutput],
   );
 
@@ -153,13 +160,15 @@ const CompareExperimentsViewer: React.FunctionComponent<
       return null;
     }
 
+    const rawToggleLabel = showRawOutput
+      ? "Show as messages"
+      : "Show raw output";
     const rawToggle = (
-      <TooltipWrapper
-        content={showRawOutput ? "Show as messages" : "Show raw output"}
-      >
+      <TooltipWrapper content={rawToggleLabel}>
         <Button
           variant="outline"
           size="icon-2xs"
+          aria-label={rawToggleLabel}
           onClick={() =>
             setRawOutputItemId(showRawOutput ? null : experimentItem.id)
           }
@@ -221,6 +230,7 @@ const CompareExperimentsViewer: React.FunctionComponent<
             key={experimentItem.id}
             input={messagesInput}
             output={messagesOutput}
+            hiddenOutputKeys={hiddenOutputKeys}
             actions={
               <>
                 {rawToggle}

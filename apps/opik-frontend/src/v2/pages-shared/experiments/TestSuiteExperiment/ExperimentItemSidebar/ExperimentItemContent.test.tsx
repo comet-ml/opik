@@ -37,18 +37,27 @@ vi.mock(
       input,
       output,
       actions,
+      hiddenOutputKeys,
     }: {
       input: unknown;
       output: unknown;
       actions: React.ReactNode;
+      hiddenOutputKeys?: string[];
     }) => (
       <div>
         {actions}
         <pre data-testid="messages">{JSON.stringify({ input, output })}</pre>
+        <pre data-testid="hidden-keys">{JSON.stringify(hiddenOutputKeys)}</pre>
       </div>
     ),
   }),
 );
+
+vi.mock("@/shared/CopyButton/CopyButton", () => ({
+  default: ({ text }: { text: string }) => (
+    <pre data-testid="copy-text">{text}</pre>
+  ),
+}));
 
 vi.mock("@/shared/SyntaxHighlighter/SyntaxHighlighter", () => ({
   default: ({ data }: { data: unknown }) => (
@@ -104,15 +113,34 @@ describe("ExperimentItemContent run output", () => {
   it("switches to the full raw output and back", () => {
     renderContent({ input: INPUT, output: COMPLETION });
 
-    fireEvent.click(screen.getAllByRole("button")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Show raw output" }));
     expect(JSON.parse(screen.getByTestId("raw").textContent ?? "")).toEqual({
       input: INPUT,
       output: COMPLETION,
     });
     expect(screen.queryByTestId("messages")).toBeNull();
 
-    fireEvent.click(screen.getAllByRole("button")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Show as messages" }));
     expect(screen.getByTestId("messages")).toBeTruthy();
+  });
+
+  it("copies only the task's output, not the wrapper's task input", () => {
+    renderContent({ input: INPUT, output: COMPLETION });
+
+    expect(
+      JSON.parse(screen.getByTestId("copy-text").textContent ?? ""),
+    ).toEqual(COMPLETION);
+  });
+
+  it("passes the output keys the messages view does not render", () => {
+    renderContent({
+      input: INPUT,
+      output: { ...COMPLETION, context: ["doc-1"] },
+    });
+
+    expect(
+      JSON.parse(screen.getByTestId("hidden-keys").textContent ?? ""),
+    ).toEqual(["context"]);
   });
 
   it("keeps the JSON viewer when the wrapped output is not a conversation", () => {

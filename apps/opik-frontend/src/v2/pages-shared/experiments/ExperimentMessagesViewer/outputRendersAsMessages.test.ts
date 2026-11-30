@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { outputRendersAsMessages } from "./outputRendersAsMessages";
+import {
+  getHiddenOutputKeys,
+  outputRendersAsMessages,
+} from "./outputRendersAsMessages";
 
 describe("outputRendersAsMessages", () => {
   describe("unrecognised output", () => {
@@ -82,5 +85,72 @@ describe("outputRendersAsMessages", () => {
         }),
       ).toBe(true);
     });
+  });
+});
+
+describe("getHiddenOutputKeys", () => {
+  it("returns nothing when the output does not render as messages", () => {
+    expect(getHiddenOutputKeys({ answer: "Yes", score: 1 })).toEqual([]);
+    expect(getHiddenOutputKeys(undefined)).toEqual([]);
+  });
+
+  it("does not report the envelope metadata of an OpenAI chat completion", () => {
+    expect(
+      getHiddenOutputKeys({
+        id: "chatcmpl-1",
+        object: "chat.completion",
+        created: 1,
+        model: "gpt-4o",
+        system_fingerprint: "fp",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "Yes" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { total_tokens: 3 },
+      }),
+    ).toEqual([]);
+  });
+
+  it("reports extra keys beside a chat completion", () => {
+    expect(
+      getHiddenOutputKeys({
+        id: "chatcmpl-1",
+        choices: [{ index: 0, message: { role: "assistant", content: "Yes" } }],
+        context: ["policy.md"],
+      }),
+    ).toEqual(["context"]);
+  });
+
+  it("reports the keys beside a playground-style output", () => {
+    expect(
+      getHiddenOutputKeys({ output: "Yes", context: ["policy.md"] }),
+    ).toEqual(["context"]);
+  });
+
+  it("reports LangGraph's final output beside its messages", () => {
+    expect(
+      getHiddenOutputKeys({
+        output: "FINAL ANSWER",
+        messages: [{ type: "ai", content: "Looking it up" }],
+      }),
+    ).toEqual(["output"]);
+  });
+
+  it("reports LangChain llm_output only when it holds more than token usage", () => {
+    expect(
+      getHiddenOutputKeys({
+        generations: [[{ text: "Yes" }]],
+        llm_output: { token_usage: { total_tokens: 3 } },
+      }),
+    ).toEqual([]);
+    expect(
+      getHiddenOutputKeys({
+        generations: [[{ text: "Yes" }]],
+        llm_output: { token_usage: {}, model_name: "gpt-4o" },
+      }),
+    ).toEqual(["llm_output"]);
   });
 });

@@ -1,3 +1,5 @@
+import omit from "lodash/omit";
+import isEmpty from "lodash/isEmpty";
 import {
   detectLLMMessages,
   mapAndCombineMessages,
@@ -11,5 +13,60 @@ export const outputRendersAsMessages = (output: unknown): boolean => {
   return (
     detectLLMMessages(output, { fieldType: "output" }).supported &&
     mapAndCombineMessages(undefined, output).messages.length > 0
+  );
+};
+
+// Envelope metadata every chat completion carries. Listing these would put the
+// hint under every OpenAI response, so they are left to the raw view silently.
+const OPENAI_ENVELOPE_KEYS = [
+  "id",
+  "object",
+  "created",
+  "model",
+  "system_fingerprint",
+  "service_tier",
+];
+
+// Only the keys each mapper actually renders are treated as shown, so anything
+// else a task returns (e.g. a LangGraph state's final `output` beside its
+// `messages`) is reported as hidden.
+const getUnrenderedOutput = (
+  output: Record<string, unknown>,
+  format: string | undefined,
+): Record<string, unknown> => {
+  if (format === "playground") return omit(output, "output");
+
+  if (format === "openai") {
+    return Array.isArray(output.choices)
+      ? omit(output, ["choices", "usage", ...OPENAI_ENVELOPE_KEYS])
+      : omit(output, ["text", "usage", "finish_reason"]);
+  }
+
+  if (format === "langchain") {
+    if (Array.isArray(output.messages)) return omit(output, "messages");
+
+    const remaining = omit(output, ["generations", "llm_output"]);
+    const llmOutput = omit(
+      (output.llm_output as Record<string, unknown>) ?? {},
+      "token_usage",
+    );
+    return isEmpty(llmOutput)
+      ? remaining
+      : { ...remaining, llm_output: llmOutput };
+  }
+
+  return output;
+};
+
+/**
+ * Top-level output keys the messages view does not render, for a hint that
+ * points to the raw view. Empty when the output does not render as messages.
+ */
+export const getHiddenOutputKeys = (output: unknown): string[] => {
+  if (!outputRendersAsMessages(output)) return [];
+
+  const { format } = detectLLMMessages(output, { fieldType: "output" });
+  return Object.keys(
+    getUnrenderedOutput(output as Record<string, unknown>, format),
   );
 };
