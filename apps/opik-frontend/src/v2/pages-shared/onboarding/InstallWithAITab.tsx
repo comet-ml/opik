@@ -9,6 +9,8 @@ import { maskAPIKey } from "@/lib/utils";
 import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
 
 const OPIK_CLOUD_API_URL = "https://www.comet.com/opik/api";
+const OPIK_INSTRUMENT_SKILL_URL =
+  "https://raw.githubusercontent.com/comet-ml/opik-skills/main/skills/opik-instrument/SKILL.md";
 
 type InstrumentPromptSettings = {
   workspaceName: string;
@@ -26,12 +28,13 @@ const buildInstrumentPrompt = ({
   return [
     "Add Opik tracing to my agent and confirm that a trace reaches Opik.",
     "",
-    `1. If you do not have the opik-instrument skill, install the Opik skills with \`${INSTALL_OPIK_SKILLS_COMMAND}\`, then read the opik-instrument SKILL.md that it installed.`,
-    "2. Follow the opik-instrument skill with these Opik settings:",
+    "1. If this folder is not my agent's project, ask me for the project folder before you change anything.",
+    `2. Use your opik-instrument skill if you have it. If not, read it at ${OPIK_INSTRUMENT_SKILL_URL}. Follow it with these Opik settings:`,
     ...(apiKey ? [`OPIK_API_KEY=${apiKey}`] : []),
     `OPIK_WORKSPACE=${workspaceName}`,
     ...(projectName ? [`OPIK_PROJECT_NAME=${projectName}`] : []),
     ...(apiUrl !== OPIK_CLOUD_API_URL ? [`OPIK_URL_OVERRIDE=${apiUrl}`] : []),
+    `3. If you did not have the skill, install the Opik skills for my next sessions with \`${INSTALL_OPIK_SKILLS_COMMAND}\` when the trace is confirmed. Skip this step if npx is not available.`,
   ].join("\n");
 };
 

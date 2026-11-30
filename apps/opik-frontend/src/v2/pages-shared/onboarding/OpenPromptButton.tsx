@@ -12,24 +12,41 @@ import {
   ButtonWithDropdownTrigger,
 } from "@/ui/button-with-dropdown";
 import { useToast } from "@/ui/use-toast";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 
-const claudeDeeplink = (prompt: string) =>
-  `claude-cli://open?q=${encodeURIComponent(prompt)}`;
+type AgentDeeplink = {
+  action: string;
+  agent: string;
+  label: string;
+  logo: string;
+  href: (prompt: string) => string;
+};
 
-const OTHER_AGENT_DEEPLINKS = [
+const CLAUDE_CODE: AgentDeeplink = {
+  action: "open_claude_code",
+  agent: "Claude Code",
+  label: "Open in Claude",
+  logo: claudeCodeLogo,
+  href: (prompt) => `claude-cli://open?q=${encodeURIComponent(prompt)}`,
+};
+
+const OTHER_AGENTS: AgentDeeplink[] = [
   {
+    action: "open_cursor",
+    agent: "Cursor",
     label: "Open in Cursor",
     logo: cursorLogo,
-    href: (prompt: string) =>
+    href: (prompt) =>
       `cursor://anysphere.cursor-deeplink/prompt?text=${encodeURIComponent(
         prompt,
       )}`,
   },
   {
+    action: "open_codex",
+    agent: "Codex",
     label: "Open in Codex",
     logo: codexLogo,
-    href: (prompt: string) =>
-      `codex://new?prompt=${encodeURIComponent(prompt)}`,
+    href: (prompt) => `codex://new?prompt=${encodeURIComponent(prompt)}`,
   },
 ];
 
@@ -40,8 +57,21 @@ type OpenPromptButtonProps = {
 const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({ prompt }) => {
   const { toast } = useToast();
 
+  // An app link fails silently when the app is not installed or has not
+  // registered its handler yet, so the prompt always lands on the clipboard too.
+  const handleOpen = ({ action, agent }: AgentDeeplink) => {
+    copy(prompt);
+    trackEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action });
+    toast({
+      title: `Opening ${agent}…`,
+      description:
+        "The prompt is also in your clipboard. If nothing opens, paste it into your coding agent.",
+    });
+  };
+
   const handleCopy = () => {
     copy(prompt);
+    trackEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action: "copy" });
     toast({ description: "Prompt copied to clipboard" });
   };
 
@@ -52,18 +82,19 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({ prompt }) => {
         size="xs"
         triggerClassName="-ml-px w-7 px-0"
         onPrimaryClick={() => {
-          window.location.href = claudeDeeplink(prompt);
+          handleOpen(CLAUDE_CODE);
+          window.location.href = CLAUDE_CODE.href(prompt);
         }}
       >
-        <img src={claudeCodeLogo} alt="" className="mr-1.5 size-3.5" />
-        Open in Claude
+        <img src={CLAUDE_CODE.logo} alt="" className="mr-1.5 size-3.5" />
+        {CLAUDE_CODE.label}
       </ButtonWithDropdownTrigger>
       <ButtonWithDropdownContent align="end">
-        {OTHER_AGENT_DEEPLINKS.map(({ label, logo, href }) => (
-          <ButtonWithDropdownItem key={label} asChild>
-            <a href={href(prompt)}>
-              <img src={logo} alt="" className="mr-2 size-4" />
-              {label}
+        {OTHER_AGENTS.map((agent) => (
+          <ButtonWithDropdownItem key={agent.action} asChild>
+            <a href={agent.href(prompt)} onClick={() => handleOpen(agent)}>
+              <img src={agent.logo} alt="" className="mr-2 size-4" />
+              {agent.label}
             </a>
           </ButtonWithDropdownItem>
         ))}

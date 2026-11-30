@@ -6,6 +6,7 @@ export const OpikEvent = {
   ONBOARDING_AGENT_NAME_SUBMITTED: "opik_onboarding_agent_name_submitted",
   ONBOARDING_FIRST_TRACE_RECEIVED: "opik_onboarding_first_trace_received",
   ONBOARDING_SKIPPED: "opik_onboarding_skipped",
+  ONBOARDING_PROMPT_ACTION: "opik_onboarding_prompt_action",
   MOBILE_ONBOARDING_ABANDONED: "opik_mobile_onboarding_abandoned",
   MOBILE_ONBOARDING_EMAIL_SENT: "opik_mobile_onboarding_email_sent",
   EVAL_SUITE_UI_CONFIGURED: "opik_eval_suite_ui_configured",
