@@ -4,6 +4,7 @@ import { render, screen } from "@testing-library/react";
 import { useFormContext } from "react-hook-form";
 import {
   COMPOSED_PROVIDER_TYPE,
+  OpenRouterRegion,
   PROVIDER_MODEL_TYPE,
   PROVIDER_TYPE,
   ProviderModelsMap,
@@ -69,6 +70,7 @@ const mocks = vi.hoisted(() => ({
   providerKeysData: undefined as unknown,
   registryQuery: {} as Record<string, unknown>,
   openAICompatibleModels: {} as Record<string, unknown>,
+  openRouterRegion: undefined as OpenRouterRegion | undefined,
 }));
 
 vi.mock("@/store/AppStore", () => ({
@@ -103,7 +105,13 @@ vi.mock("@/api/llm/useLlmModels", () => ({
 }));
 
 vi.mock("@/api/provider-keys/useOpenRouterRegion", () => ({
-  default: () => ({ data: undefined, isFetched: true }),
+  default: () => ({
+    data: mocks.openRouterRegion && {
+      region: mocks.openRouterRegion,
+      unavailable_decision_models: [],
+    },
+    isFetched: true,
+  }),
 }));
 
 vi.mock("@/api/llm/useLlmModelProfiles", () => ({
@@ -203,6 +211,7 @@ beforeEach(() => {
   mocks.realRegistryHook = false;
   mocks.providerKeysData = CONFIGURED_PROVIDER_KEYS;
   mocks.openAICompatibleModels = NO_CUSTOM_MODELS;
+  mocks.openRouterRegion = undefined;
 });
 
 describe("NewRunSidebar — re-run model resolution", () => {
@@ -485,5 +494,58 @@ describe("NewRunSidebar — re-run with the real model registry hook", () => {
       PROVIDER_MODEL_TYPE.OPENAI_GPT_5_NANO_BATCH,
     );
     expect(content.availableModels).toEqual(["mock-model"]);
+  });
+});
+
+describe("NewRunSidebar — a new run on a regional OpenRouter host", () => {
+  const ALIAS = "~anthropic/claude-haiku-latest";
+  const regionalRegistry = (...models: [string, string[]][]) => ({
+    ...REGISTRY_FETCHED,
+    data: {
+      [PROVIDER_TYPE.OPEN_ROUTER]: models.map(([id, regions]) => ({
+        ...registryModel(id, id),
+        regions,
+      })),
+    },
+  });
+
+  beforeEach(() => {
+    mocks.realRegistryHook = true;
+    mocks.savedRun = null;
+    mocks.providerKeysData = providerKeys([PROVIDER_TYPE.OPEN_ROUTER]);
+    mocks.registryQuery = regionalRegistry(
+      [ALIAS, ["global", "eu", "us"]],
+      [PROVIDER_MODEL_TYPE.OPENAI_GPT_4O, ["global"]],
+      [PROVIDER_MODEL_TYPE.OPENAI_GPT_5_5, ["global", "eu", "us"]],
+    );
+  });
+
+  afterEach(() => {
+    resetModelRegistryStoreForTesting();
+  });
+
+  it.each<[OpenRouterRegion | undefined, string]>([
+    [undefined, ALIAS],
+    ["global", ALIAS],
+    ["eu", PROVIDER_MODEL_TYPE.OPENAI_GPT_5_5],
+    ["us", PROVIDER_MODEL_TYPE.OPENAI_GPT_5_5],
+  ])("in the %s region starts on %s", (region, expected) => {
+    mocks.openRouterRegion = region;
+
+    render(<NewRunSidebar open onClose={vi.fn()} />);
+
+    expect(readContent().modelName).toBe(expected);
+  });
+
+  it("keeps the first model when the region serves neither OpenRouter default", () => {
+    mocks.openRouterRegion = "eu";
+    mocks.registryQuery = regionalRegistry(
+      [ALIAS, ["global", "eu"]],
+      [PROVIDER_MODEL_TYPE.OPENAI_GPT_4O, ["global"]],
+    );
+
+    render(<NewRunSidebar open onClose={vi.fn()} />);
+
+    expect(readContent().modelName).toBe(ALIAS);
   });
 });
