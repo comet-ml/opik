@@ -38,5 +38,31 @@ describe.each(parsers)(
         0.4
       );
     });
+
+    it("still accepts an exponent string", () => {
+      expect(parse(output(`${0.4 * scale}e0`), "metric").value).toBeCloseTo(0.4);
+    });
+
+    it.each([
+      ["0x1"],
+      ["0X1"],
+      [" 0x1 "],
+      ["-0x1"],
+      ["+0x1"],
+      ["0b1"],
+      ["0B1"],
+      [" 0b1 "],
+      ["-0b1"],
+      ["+0b1"],
+      ["0o1"],
+      ["0O1"],
+      [" 0o1 "],
+      ["-0o1"],
+      ["+0o1"],
+    ])("rejects a radix-prefixed score %j", (score) => {
+      expect(() => parse(output(score), "metric")).toThrow(
+        MetricComputationError
+      );
+    });
   }
 );
