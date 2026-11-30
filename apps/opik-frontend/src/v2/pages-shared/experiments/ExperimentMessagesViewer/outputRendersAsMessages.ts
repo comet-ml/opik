@@ -63,7 +63,9 @@ const getUnrenderedOutput = (
  * points to the raw view. Empty when the output does not render as messages.
  */
 export const getHiddenOutputKeys = (output: unknown): string[] => {
-  if (!outputRendersAsMessages(output)) return [];
+  // A bare message array is rendered in full; it has no keys of its own, and
+  // `omit` would turn it into an object keyed by index.
+  if (!outputRendersAsMessages(output) || Array.isArray(output)) return [];
 
   const { format } = detectLLMMessages(output, { fieldType: "output" });
   return Object.keys(

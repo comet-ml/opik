@@ -124,6 +124,15 @@ describe("getHiddenOutputKeys", () => {
     ).toEqual(["context"]);
   });
 
+  it("reports nothing for a bare message array, not its indices", () => {
+    const output = [
+      { role: "assistant", content: "Yes" },
+      { role: "assistant", content: "More" },
+    ];
+    expect(outputRendersAsMessages(output)).toBe(true);
+    expect(getHiddenOutputKeys(output)).toEqual([]);
+  });
+
   it("reports the keys beside a playground-style output", () => {
     expect(
       getHiddenOutputKeys({ output: "Yes", context: ["policy.md"] }),

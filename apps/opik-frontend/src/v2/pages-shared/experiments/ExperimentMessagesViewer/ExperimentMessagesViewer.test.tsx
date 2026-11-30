@@ -20,7 +20,7 @@ describe("ExperimentMessagesViewer hidden-fields hint", () => {
     renderViewer(["context", "output"]);
 
     const hint = screen.getByText(/Also in the output, not shown here/);
-    expect(hint.textContent).toBe(
+    expect(hint.parentElement?.textContent).toBe(
       "Also in the output, not shown here: context, output. Use the raw view to see them.",
     );
   });

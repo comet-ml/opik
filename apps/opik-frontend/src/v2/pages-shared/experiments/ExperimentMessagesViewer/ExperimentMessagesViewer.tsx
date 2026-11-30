@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo } from "react";
+import isEmpty from "lodash/isEmpty";
 import { FoldVertical, UnfoldVertical } from "lucide-react";
 
 import PrettyLLMMessage from "@/shared/PrettyLLMMessage";
@@ -98,16 +99,18 @@ const MessagesList: React.FunctionComponent<MessagesListProps> = ({
         </div>
       )}
 
-      {hiddenOutputKeys && hiddenOutputKeys.length > 0 && (
+      {/* Every text part sits in its own element: a page translator wraps bare
+          text nodes, which breaks React's reconciliation of the dynamic list. */}
+      {!isEmpty(hiddenOutputKeys) && (
         <div className="comet-body-xs mt-3 text-light-slate">
-          Also in the output, not shown here:{" "}
-          {hiddenOutputKeys.map((key, idx) => (
-            <React.Fragment key={key}>
-              {idx > 0 && ", "}
+          <span>Also in the output, not shown here: </span>
+          {hiddenOutputKeys?.map((key, idx) => (
+            <span key={key}>
+              {idx > 0 && <span>, </span>}
               <code>{key}</code>
-            </React.Fragment>
+            </span>
           ))}
-          . Use the raw view to see them.
+          <span>. Use the raw view to see them.</span>
         </div>
       )}
     </div>
