@@ -26,6 +26,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
+  # Retry transient PyPI/network failures longer before failing the build.
+  PIP_RETRIES: 8
+  PIP_DEFAULT_TIMEOUT: 30
+  UV_HTTP_TIMEOUT: 30
+  UV_HTTP_RETRIES: 8
   OPIK_ENABLE_LITELLM_MODELS_MONITORING: False
   OPIK_SENTRY_ENABLE: False
   OPIK_ANALYTICS_ENABLE: False
@@ -46,7 +51,7 @@ jobs:
         outputs:
             python_versions: ${{ steps.pick.outputs.versions }}
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
                   sparse-checkout: .github/actions/select-e2e-matrix
                   sparse-checkout-cone-mode: false
@@ -69,8 +74,6 @@ jobs:
           contents: read
           packages: write
         uses: ./.github/workflows/build_e2e_docker.yaml
-        with:
-          include_guardrails: true
 
     run-compatibility-v1-e2e:
         # No explicit if: needed here -- the default success() check skips this
@@ -93,10 +96,10 @@ jobs:
 
         steps:
         - name: Checkout
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         - name: Login to GHCR
-          uses: docker/login-action@v4
+          uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
           with:
             registry: ghcr.io
             username: ${{ github.actor }}
@@ -108,18 +111,16 @@ jobs:
           run: |
             docker pull "ghcr.io/comet-ml/opik/opik-backend:$TAG"
             docker pull "ghcr.io/comet-ml/opik/opik-python-backend:$TAG"
-            docker pull "ghcr.io/comet-ml/opik/opik-guardrails-backend:$TAG"
             docker tag "ghcr.io/comet-ml/opik/opik-backend:$TAG" ghcr.io/comet-ml/opik/opik-backend:latest
             docker tag "ghcr.io/comet-ml/opik/opik-python-backend:$TAG" ghcr.io/comet-ml/opik/opik-python-backend:latest
-            docker tag "ghcr.io/comet-ml/opik/opik-guardrails-backend:$TAG" ghcr.io/comet-ml/opik/opik-guardrails-backend:latest
 
         - name: Setup Python ${{matrix.python_version}}
-          uses: actions/setup-python@v7
+          uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
           with:
             python-version: ${{matrix.python_version}}
 
         - name: Set up uv
-          uses: astral-sh/setup-uv@v10.2.0
+          uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
         - name: Run latest Opik server
           env:
@@ -130,10 +131,9 @@ jobs:
             TOGGLE_AGENT_CONFIGURATION_ENABLED: "true"
             OPIK_BACKEND_PULL_POLICY: never
             PYTHON_BACKEND_PULL_POLICY: never
-            OPIK_GUARDRAILS_BACKEND_PULL_POLICY: never
           run: |
             cd ${{ github.workspace }}
-            ./opik.sh --backend --port-mapping --guardrails
+            ./opik.sh --backend --port-mapping
 
         - name: Check Opik server availability
           shell: bash
@@ -162,7 +162,7 @@ jobs:
             pytest tests/e2e/compatibility_v1 -vv --durations=20 --junitxml=${{ github.workspace }}/test_results_compatibility_v1_${{matrix.python_version}}.xml
 
         - name: Publish Test Report
-          uses: EnricoMi/publish-unit-test-result-action/linux@v2
+          uses: EnricoMi/publish-unit-test-result-action/linux@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2
           if: always()
           with:
             action_fail: true
@@ -177,7 +177,7 @@ jobs:
 
         - name: Attach BE log
           if: failure()
-          uses: actions/upload-artifact@v7
+          uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
           with:
               name: opik-backend-log-compat-v1-p${{matrix.python_version}}
               path: ${{ github.workspace }}/opik-backend_compat_v1_p${{matrix.python_version}}.log
@@ -186,4 +186,4 @@ jobs:
           if: always()
           run: |
             cd ${{ github.workspace }}
-            ./opik.sh --stop --guardrails
+            ./opik.sh --stop

@@ -33,6 +33,12 @@ concurrency:
 
 permissions:
   contents: read
+env:
+  # Retry transient PyPI/network failures longer before failing the build.
+  PIP_RETRIES: 8
+  PIP_DEFAULT_TIMEOUT: 30
+  UV_HTTP_TIMEOUT: 30
+  UV_HTTP_RETRIES: 8
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -52,10 +58,11 @@ jobs:
       to: ${{ steps.range.outputs.to }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Diff refs (base/head, push before/after) must be reachable.
           fetch-depth: 0
+          filter: blob:none
 
       - name: Resolve diff range
         id: range
@@ -122,26 +129,31 @@ jobs:
     name: "lint (${{ matrix.leg.name }})"
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Shallow: the leg lints explicit files (paths come from detect's
           # matrix value, not a git diff here), so it needs the worktree content
           # at HEAD, not history. Avoids a full clone on every one of N legs.
           fetch-depth: 1
+          # Java legs run mvn with the PR's own pom.xml (and its plugins); don't
+          # leave the token in .git/config for that code. Legs never push.
+          persist-credentials: false
 
       - name: Set up JDK 25
         if: matrix.leg.toolchain == 'java'
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: "25"
           distribution: "corretto"
           cache: maven
 
       - name: Set up Node.js
-        if: matrix.leg.toolchain == 'node-fe' || matrix.leg.toolchain == 'node-ts'
-        uses: actions/setup-node@v7
+        if: matrix.leg.toolchain == 'node-fe' || matrix.leg.toolchain == 'node-ts' || matrix.leg.toolchain == 'node-genui'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: "20"
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: ${{ matrix.leg.toolchain == 'node-fe' && 'apps/opik-frontend/package-lock.json' || matrix.leg.toolchain == 'node-genui' && 'sdks/genui/package-lock.json' || 'sdks/typescript/package-lock.json' }}
 
       - name: Install frontend deps
         if: matrix.leg.toolchain == 'node-fe'
@@ -153,11 +165,16 @@ jobs:
         run: npm ci
         working-directory: sdks/typescript
 
+      - name: Install generative UI engine deps
+        if: matrix.leg.toolchain == 'node-genui'
+        run: npm ci
+        working-directory: sdks/genui
+
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
       - name: Cache pre-commit environments
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
@@ -167,6 +184,8 @@ jobs:
       # the one scope that matched; sibling hooks report "no files to check".
       # Capture the verbose log and exit code, then filter the log to this
       # hook's own result lines so the summary table shows one row per linter.
+      # --hook-stage manual also runs CI-only hooks (stages: [manual]); hooks
+      # without `stages:` run in every stage, so they are unaffected.
       - name: Run hook
         id: hook
         env:
@@ -176,7 +195,7 @@ jobs:
           set -o pipefail
           set +e
           # shellcheck disable=SC2086  # HOOK_FILES is an intentional word-split list
-          uvx pre-commit run "$HOOK_ID" --files $HOOK_FILES --show-diff-on-failure --verbose 2>&1 \
+          uvx pre-commit run "$HOOK_ID" --hook-stage manual --files $HOOK_FILES --show-diff-on-failure --verbose 2>&1 \
             | tee /tmp/leg-raw.log
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           set -e
@@ -200,7 +219,7 @@ jobs:
 
       - name: Upload timing fragment
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.artifact.outputs.name }}
           path: /tmp/${{ steps.artifact.outputs.name }}.log
@@ -233,14 +252,14 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Only needs the render scripts + shared description TSV, not history.
           fetch-depth: 1
 
       - name: Download timing fragments
         if: needs.detect.outputs.has_legs == 'true'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: /tmp/fragments
           pattern: timing-*
@@ -310,7 +329,7 @@ jobs:
       - name: Find prior timing comment
         id: find_comment
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
-        uses: peter-evans/find-comment@v4
+        uses: peter-evans/find-comment@b30e6a3c0ed37e7c023ccd3f1db5c6c0b0c23aad # v4
         with:
           issue-number: ${{ github.event.pull_request.number }}
           comment-author: github-actions[bot]
@@ -318,7 +337,7 @@ jobs:
 
       - name: Post or update timing comment
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
-        uses: peter-evans/create-or-update-comment@v5
+        uses: peter-evans/create-or-update-comment@e8674b075228eee787fea43ef493e45ece1004c9 # v5
         with:
           issue-number: ${{ github.event.pull_request.number }}
           comment-id: ${{ steps.find_comment.outputs.comment-id }}

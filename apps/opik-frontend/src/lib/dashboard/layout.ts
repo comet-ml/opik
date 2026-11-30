@@ -28,13 +28,15 @@ export const getWidgetSizeConfig = (type: string): WidgetSizeConfig => {
       return { w: 2, h: 4, minW: 2, minH: 4 };
     case WIDGET_TYPE.EXPERIMENT_LEADERBOARD:
       return { w: 6, h: 6, minW: 4, minH: 4 };
+    case WIDGET_TYPE.OLLIE_CHART:
+      return { w: 2, h: 4, minW: 2, minH: 3 };
     default:
       return { w: 2, h: 2, minW: MIN_WIDGET_WIDTH, minH: MIN_WIDGET_HEIGHT };
   }
 };
 
 export const getColumnHeights = (layout: DashboardLayout): number[] => {
-  const heights = new Array(GRID_COLUMNS).fill(0);
+  const heights = Array.from({ length: GRID_COLUMNS }, () => 0);
 
   layout.forEach((item) => {
     const startCol = item.x;

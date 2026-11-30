@@ -327,7 +327,7 @@ class RawDatasetsClient:
             Project ID. Takes precedence over project_name when both are provided.
 
         project_name : typing.Optional[str]
-            For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dataset is created at workspace level.
+            For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dataset is created in the Default Project.
 
         type : typing.Optional[DatasetWriteType]
 
@@ -1131,9 +1131,10 @@ class RawDatasetsClient:
         self,
         id: str,
         *,
-        experiment_ids: str,
         page: typing.Optional[int] = None,
         size: typing.Optional[int] = None,
+        experiment_ids: typing.Optional[str] = None,
+        dataset_versions: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         search: typing.Optional[str] = None,
@@ -1147,11 +1148,13 @@ class RawDatasetsClient:
         ----------
         id : str
 
-        experiment_ids : str
-
         page : typing.Optional[int]
 
         size : typing.Optional[int]
+
+        experiment_ids : typing.Optional[str]
+
+        dataset_versions : typing.Optional[str]
 
         filters : typing.Optional[str]
 
@@ -1176,6 +1179,7 @@ class RawDatasetsClient:
                 "page": page,
                 "size": size,
                 "experiment_ids": experiment_ids,
+                "dataset_versions": dataset_versions,
                 "filters": filters,
                 "sorting": sorting,
                 "search": search,
@@ -1708,6 +1712,116 @@ class RawDatasetsClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     @contextlib.contextmanager
+    def stream_dataset_experiment_items(
+        self,
+        *,
+        dataset_id: typing.Optional[str] = OMIT,
+        dataset_name: typing.Optional[str] = OMIT,
+        project_name: typing.Optional[str] = OMIT,
+        dataset_versions: typing.Optional[typing.Sequence[str]] = OMIT,
+        filters: typing.Optional[str] = OMIT,
+        limit: typing.Optional[int] = OMIT,
+        last_retrieved_experiment_id: typing.Optional[str] = OMIT,
+        last_retrieved_id: typing.Optional[str] = OMIT,
+        truncate: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.Iterator[HttpResponse[typing.Iterator[bytes]]]:
+        """
+        Stream the experiment items of every regular experiment on a dataset, one experiment item per line.
+        Optimizer trial, mini-batch and mutation experiments are excluded.
+
+        Rows are ordered by experiment, then dataset item. To read the next page, send the id of the last row
+        received as last_retrieved_id; a page with fewer rows than the limit is the last one. Optionally also
+        send its experiment_id as last_retrieved_experiment_id: it is only used if that row was deleted, to
+        resume from the start of its experiment instead of from the start of the stream.
+
+        Parameters
+        ----------
+        dataset_id : typing.Optional[str]
+            Dataset ID. Set this or dataset_name
+
+        dataset_name : typing.Optional[str]
+            Dataset name. Set this or dataset_id
+
+        project_name : typing.Optional[str]
+            Project of the dataset, used with dataset_name
+
+        dataset_versions : typing.Optional[typing.Sequence[str]]
+            Dataset version hashes or tags, such as 'latest'. Only experiments run against one of these versions are included; omit for every version. Returns 404 if any version does not exist
+
+        filters : typing.Optional[str]
+            JSON array of dataset item filters, evaluated against the newest version of each item that the experiments reference
+
+        limit : typing.Optional[int]
+            Maximum number of experiment items to return
+
+        last_retrieved_experiment_id : typing.Optional[str]
+            Optional hint: experiment_id of the last experiment item received. Used only if that item was deleted, to resume from the start of its experiment instead of from the start of the stream. Requires last_retrieved_id
+
+        last_retrieved_id : typing.Optional[str]
+            id of the last experiment item received
+
+        truncate : typing.Optional[bool]
+            Truncate image included in either input, output or metadata
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.Iterator[HttpResponse[typing.Iterator[bytes]]]
+            Experiment items stream or error during process
+        """
+        with self._client_wrapper.httpx_client.stream(
+            "v1/private/datasets/items/experiments/items/stream",
+            method="POST",
+            json={
+                "dataset_id": dataset_id,
+                "dataset_name": dataset_name,
+                "project_name": project_name,
+                "dataset_versions": dataset_versions,
+                "filters": filters,
+                "limit": limit,
+                "last_retrieved_experiment_id": last_retrieved_experiment_id,
+                "last_retrieved_id": last_retrieved_id,
+                "truncate": truncate,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        ) as _response:
+
+            def stream() -> HttpResponse[typing.Iterator[bytes]]:
+                try:
+                    if 200 <= _response.status_code < 300:
+                        _chunk_size = request_options.get("chunk_size", None) if request_options is not None else None
+                        return HttpResponse(
+                            response=_response, data=(_chunk for _chunk in _response.iter_bytes(chunk_size=_chunk_size))
+                        )
+                    _response.read()
+                    if _response.status_code == 404:
+                        raise NotFoundError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    _response_json = _response.json()
+                except JSONDecodeError:
+                    raise ApiError(
+                        status_code=_response.status_code, headers=dict(_response.headers), body=_response.text
+                    )
+                raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+            yield stream()
+
+    @contextlib.contextmanager
     def stream_dataset_items(
         self,
         *,
@@ -1936,6 +2050,150 @@ class RawDatasetsClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    def get_dataset_version_by_hash(
+        self, id: str, version_hash: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[DatasetVersionPublic]:
+        """
+        Get a specific version by its version hash
+
+        Parameters
+        ----------
+        id : str
+
+        version_hash : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[DatasetVersionPublic]
+            Dataset version
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"v1/private/datasets/{jsonable_encoder(id)}/versions/hash/{jsonable_encoder(version_hash)}",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    DatasetVersionPublic,
+                    parse_obj_as(
+                        type_=DatasetVersionPublic,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def update_dataset_version(
+        self,
+        id: str,
+        version_hash: str,
+        *,
+        change_description: typing.Optional[str] = OMIT,
+        tags_to_add: typing.Optional[typing.Sequence[str]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[DatasetVersionPublic]:
+        """
+        Update a dataset version's change_description and/or add new tags
+
+        Parameters
+        ----------
+        id : str
+
+        version_hash : str
+
+        change_description : typing.Optional[str]
+            Optional description of changes in this version
+
+        tags_to_add : typing.Optional[typing.Sequence[str]]
+            Optional list of tags to add to this version
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[DatasetVersionPublic]
+            Version updated successfully
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"v1/private/datasets/{jsonable_encoder(id)}/versions/hash/{jsonable_encoder(version_hash)}",
+            method="PATCH",
+            json={
+                "change_description": change_description,
+                "tags_to_add": tags_to_add,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    DatasetVersionPublic,
+                    parse_obj_as(
+                        type_=DatasetVersionPublic,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     def list_dataset_versions(
         self,
         id: str,
@@ -2124,99 +2382,6 @@ class RawDatasetsClient:
                 )
             if _response.status_code == 404:
                 raise NotFoundError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Optional[typing.Any],
-                        parse_obj_as(
-                            type_=typing.Optional[typing.Any],  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
-    def update_dataset_version(
-        self,
-        id: str,
-        version_hash: str,
-        *,
-        change_description: typing.Optional[str] = OMIT,
-        tags_to_add: typing.Optional[typing.Sequence[str]] = OMIT,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> HttpResponse[DatasetVersionPublic]:
-        """
-        Update a dataset version's change_description and/or add new tags
-
-        Parameters
-        ----------
-        id : str
-
-        version_hash : str
-
-        change_description : typing.Optional[str]
-            Optional description of changes in this version
-
-        tags_to_add : typing.Optional[typing.Sequence[str]]
-            Optional list of tags to add to this version
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        HttpResponse[DatasetVersionPublic]
-            Version updated successfully
-        """
-        _response = self._client_wrapper.httpx_client.request(
-            f"v1/private/datasets/{jsonable_encoder(id)}/versions/hash/{jsonable_encoder(version_hash)}",
-            method="PATCH",
-            json={
-                "change_description": change_description,
-                "tags_to_add": tags_to_add,
-            },
-            headers={
-                "content-type": "application/json",
-            },
-            request_options=request_options,
-            omit=OMIT,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    DatasetVersionPublic,
-                    parse_obj_as(
-                        type_=DatasetVersionPublic,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return HttpResponse(response=_response, data=_data)
-            if _response.status_code == 400:
-                raise BadRequestError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Optional[typing.Any],
-                        parse_obj_as(
-                            type_=typing.Optional[typing.Any],  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            if _response.status_code == 404:
-                raise NotFoundError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Optional[typing.Any],
-                        parse_obj_as(
-                            type_=typing.Optional[typing.Any],  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            if _response.status_code == 409:
-                raise ConflictError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],
@@ -2512,7 +2677,7 @@ class AsyncRawDatasetsClient:
             Project ID. Takes precedence over project_name when both are provided.
 
         project_name : typing.Optional[str]
-            For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dataset is created at workspace level.
+            For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dataset is created in the Default Project.
 
         type : typing.Optional[DatasetWriteType]
 
@@ -3319,9 +3484,10 @@ class AsyncRawDatasetsClient:
         self,
         id: str,
         *,
-        experiment_ids: str,
         page: typing.Optional[int] = None,
         size: typing.Optional[int] = None,
+        experiment_ids: typing.Optional[str] = None,
+        dataset_versions: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         search: typing.Optional[str] = None,
@@ -3335,11 +3501,13 @@ class AsyncRawDatasetsClient:
         ----------
         id : str
 
-        experiment_ids : str
-
         page : typing.Optional[int]
 
         size : typing.Optional[int]
+
+        experiment_ids : typing.Optional[str]
+
+        dataset_versions : typing.Optional[str]
 
         filters : typing.Optional[str]
 
@@ -3364,6 +3532,7 @@ class AsyncRawDatasetsClient:
                 "page": page,
                 "size": size,
                 "experiment_ids": experiment_ids,
+                "dataset_versions": dataset_versions,
                 "filters": filters,
                 "sorting": sorting,
                 "search": search,
@@ -3896,6 +4065,117 @@ class AsyncRawDatasetsClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     @contextlib.asynccontextmanager
+    async def stream_dataset_experiment_items(
+        self,
+        *,
+        dataset_id: typing.Optional[str] = OMIT,
+        dataset_name: typing.Optional[str] = OMIT,
+        project_name: typing.Optional[str] = OMIT,
+        dataset_versions: typing.Optional[typing.Sequence[str]] = OMIT,
+        filters: typing.Optional[str] = OMIT,
+        limit: typing.Optional[int] = OMIT,
+        last_retrieved_experiment_id: typing.Optional[str] = OMIT,
+        last_retrieved_id: typing.Optional[str] = OMIT,
+        truncate: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.AsyncIterator[AsyncHttpResponse[typing.AsyncIterator[bytes]]]:
+        """
+        Stream the experiment items of every regular experiment on a dataset, one experiment item per line.
+        Optimizer trial, mini-batch and mutation experiments are excluded.
+
+        Rows are ordered by experiment, then dataset item. To read the next page, send the id of the last row
+        received as last_retrieved_id; a page with fewer rows than the limit is the last one. Optionally also
+        send its experiment_id as last_retrieved_experiment_id: it is only used if that row was deleted, to
+        resume from the start of its experiment instead of from the start of the stream.
+
+        Parameters
+        ----------
+        dataset_id : typing.Optional[str]
+            Dataset ID. Set this or dataset_name
+
+        dataset_name : typing.Optional[str]
+            Dataset name. Set this or dataset_id
+
+        project_name : typing.Optional[str]
+            Project of the dataset, used with dataset_name
+
+        dataset_versions : typing.Optional[typing.Sequence[str]]
+            Dataset version hashes or tags, such as 'latest'. Only experiments run against one of these versions are included; omit for every version. Returns 404 if any version does not exist
+
+        filters : typing.Optional[str]
+            JSON array of dataset item filters, evaluated against the newest version of each item that the experiments reference
+
+        limit : typing.Optional[int]
+            Maximum number of experiment items to return
+
+        last_retrieved_experiment_id : typing.Optional[str]
+            Optional hint: experiment_id of the last experiment item received. Used only if that item was deleted, to resume from the start of its experiment instead of from the start of the stream. Requires last_retrieved_id
+
+        last_retrieved_id : typing.Optional[str]
+            id of the last experiment item received
+
+        truncate : typing.Optional[bool]
+            Truncate image included in either input, output or metadata
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.AsyncIterator[AsyncHttpResponse[typing.AsyncIterator[bytes]]]
+            Experiment items stream or error during process
+        """
+        async with self._client_wrapper.httpx_client.stream(
+            "v1/private/datasets/items/experiments/items/stream",
+            method="POST",
+            json={
+                "dataset_id": dataset_id,
+                "dataset_name": dataset_name,
+                "project_name": project_name,
+                "dataset_versions": dataset_versions,
+                "filters": filters,
+                "limit": limit,
+                "last_retrieved_experiment_id": last_retrieved_experiment_id,
+                "last_retrieved_id": last_retrieved_id,
+                "truncate": truncate,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        ) as _response:
+
+            async def stream() -> AsyncHttpResponse[typing.AsyncIterator[bytes]]:
+                try:
+                    if 200 <= _response.status_code < 300:
+                        _chunk_size = request_options.get("chunk_size", None) if request_options is not None else None
+                        return AsyncHttpResponse(
+                            response=_response,
+                            data=(_chunk async for _chunk in _response.aiter_bytes(chunk_size=_chunk_size)),
+                        )
+                    await _response.aread()
+                    if _response.status_code == 404:
+                        raise NotFoundError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    _response_json = _response.json()
+                except JSONDecodeError:
+                    raise ApiError(
+                        status_code=_response.status_code, headers=dict(_response.headers), body=_response.text
+                    )
+                raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+            yield await stream()
+
+    @contextlib.asynccontextmanager
     async def stream_dataset_items(
         self,
         *,
@@ -4125,6 +4405,150 @@ class AsyncRawDatasetsClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    async def get_dataset_version_by_hash(
+        self, id: str, version_hash: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[DatasetVersionPublic]:
+        """
+        Get a specific version by its version hash
+
+        Parameters
+        ----------
+        id : str
+
+        version_hash : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[DatasetVersionPublic]
+            Dataset version
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"v1/private/datasets/{jsonable_encoder(id)}/versions/hash/{jsonable_encoder(version_hash)}",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    DatasetVersionPublic,
+                    parse_obj_as(
+                        type_=DatasetVersionPublic,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def update_dataset_version(
+        self,
+        id: str,
+        version_hash: str,
+        *,
+        change_description: typing.Optional[str] = OMIT,
+        tags_to_add: typing.Optional[typing.Sequence[str]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[DatasetVersionPublic]:
+        """
+        Update a dataset version's change_description and/or add new tags
+
+        Parameters
+        ----------
+        id : str
+
+        version_hash : str
+
+        change_description : typing.Optional[str]
+            Optional description of changes in this version
+
+        tags_to_add : typing.Optional[typing.Sequence[str]]
+            Optional list of tags to add to this version
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[DatasetVersionPublic]
+            Version updated successfully
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"v1/private/datasets/{jsonable_encoder(id)}/versions/hash/{jsonable_encoder(version_hash)}",
+            method="PATCH",
+            json={
+                "change_description": change_description,
+                "tags_to_add": tags_to_add,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    DatasetVersionPublic,
+                    parse_obj_as(
+                        type_=DatasetVersionPublic,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     async def list_dataset_versions(
         self,
         id: str,
@@ -4313,99 +4737,6 @@ class AsyncRawDatasetsClient:
                 )
             if _response.status_code == 404:
                 raise NotFoundError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Optional[typing.Any],
-                        parse_obj_as(
-                            type_=typing.Optional[typing.Any],  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            _response_json = _response.json()
-        except JSONDecodeError:
-            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
-        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
-
-    async def update_dataset_version(
-        self,
-        id: str,
-        version_hash: str,
-        *,
-        change_description: typing.Optional[str] = OMIT,
-        tags_to_add: typing.Optional[typing.Sequence[str]] = OMIT,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> AsyncHttpResponse[DatasetVersionPublic]:
-        """
-        Update a dataset version's change_description and/or add new tags
-
-        Parameters
-        ----------
-        id : str
-
-        version_hash : str
-
-        change_description : typing.Optional[str]
-            Optional description of changes in this version
-
-        tags_to_add : typing.Optional[typing.Sequence[str]]
-            Optional list of tags to add to this version
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        AsyncHttpResponse[DatasetVersionPublic]
-            Version updated successfully
-        """
-        _response = await self._client_wrapper.httpx_client.request(
-            f"v1/private/datasets/{jsonable_encoder(id)}/versions/hash/{jsonable_encoder(version_hash)}",
-            method="PATCH",
-            json={
-                "change_description": change_description,
-                "tags_to_add": tags_to_add,
-            },
-            headers={
-                "content-type": "application/json",
-            },
-            request_options=request_options,
-            omit=OMIT,
-        )
-        try:
-            if 200 <= _response.status_code < 300:
-                _data = typing.cast(
-                    DatasetVersionPublic,
-                    parse_obj_as(
-                        type_=DatasetVersionPublic,  # type: ignore
-                        object_=_response.json(),
-                    ),
-                )
-                return AsyncHttpResponse(response=_response, data=_data)
-            if _response.status_code == 400:
-                raise BadRequestError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Optional[typing.Any],
-                        parse_obj_as(
-                            type_=typing.Optional[typing.Any],  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            if _response.status_code == 404:
-                raise NotFoundError(
-                    headers=dict(_response.headers),
-                    body=typing.cast(
-                        typing.Optional[typing.Any],
-                        parse_obj_as(
-                            type_=typing.Optional[typing.Any],  # type: ignore
-                            object_=_response.json(),
-                        ),
-                    ),
-                )
-            if _response.status_code == 409:
-                raise ConflictError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],

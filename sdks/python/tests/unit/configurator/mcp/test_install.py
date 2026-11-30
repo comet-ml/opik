@@ -758,6 +758,30 @@ class TestWorkspaceAmbiguity:
         warned = args["view"].said
         assert "pick a workspace first" in warned
 
+    def test_setup_mcp_server__ambiguous_workspace_but_hosted_server__installs_it(
+        self, monkeypatch
+    ):
+        """The hosted server is not told a workspace: it is picked at sign-in."""
+        monkeypatch.setattr(
+            install.mcp_detection,
+            "detect_hosted_mcp_server",
+            lambda **kwargs: "https://comet.acme.com/opik/api/v1/mcp",
+        )
+        monkeypatch.setattr(
+            install, "_workspace_ambiguity", lambda **k: "pick a workspace first"
+        )
+        install_spy = mock.Mock(
+            return_value=targets.InstallResult("Cursor", True, "Added")
+        )
+        monkeypatch.setattr(
+            targets, "HOST_TARGETS", [_target("cursor", True, install_spy)]
+        )
+
+        install.setup_mcp_server(**_make_args(), assume_confirmed=True)
+
+        install_spy.assert_called_once()
+        assert isinstance(install_spy.call_args.args[0], spec.RemoteServerSpec)
+
 
 class TestUvHint:
     def test_uv_install_hint__names_the_command_to_run(self, monkeypatch):
@@ -1261,3 +1285,28 @@ class TestTheSignInIsItsOwnStep:
 
         assert report.sign_in == "failed"
         assert view._sign_in_failed == ("Claude Code",)
+
+
+class TestTheNextStepsComeFromTheResults:
+    """What a run without a terminal ends on is decided where the results are."""
+
+    def test_a_sign_in_that_did_not_finish__is_named(self, monkeypatch):
+        monkeypatch.setattr(
+            install.mcp_detection,
+            "detect_hosted_mcp_server",
+            lambda **kwargs: "https://www.comet.com/opik/api/v1/mcp",
+        )
+        result = targets.InstallResult(
+            "Codex", True, "Added", sign_in_attempted=True, sign_in_failed=True
+        )
+        codex = _target("codex", True, mock.Mock(return_value=result))
+        codex.sign_in_command = "codex mcp login opik-mcp"
+        codex.status_command = "codex mcp list"
+        monkeypatch.setattr(targets, "HOST_TARGETS", [codex])
+
+        report = install.setup_mcp_server(**_make_args(host_keys=["codex"]))
+
+        assert report.next_steps == (
+            "codex: the sign-in did not finish. Sign in with "
+            "`codex mcp login opik-mcp`, then check with `codex mcp list`.",
+        )

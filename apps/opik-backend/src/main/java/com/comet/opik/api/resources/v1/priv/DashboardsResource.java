@@ -1,16 +1,20 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
+import com.comet.opik.api.AnalyticsQueryResponse;
 import com.comet.opik.api.BatchDelete;
 import com.comet.opik.api.Dashboard;
 import com.comet.opik.api.Dashboard.DashboardPage;
 import com.comet.opik.api.DashboardScope;
 import com.comet.opik.api.DashboardUpdate;
+import com.comet.opik.api.DashboardWidgetQueryRequest;
+import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.filter.DashboardFilter;
 import com.comet.opik.api.filter.FiltersFactory;
 import com.comet.opik.api.sorting.SortingFactoryDashboards;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.DashboardService;
+import com.comet.opik.domain.DashboardWidgetQueryService;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
@@ -61,6 +65,7 @@ import java.util.UUID;
 public class DashboardsResource {
 
     private final @NonNull DashboardService service;
+    private final @NonNull DashboardWidgetQueryService widgetQueryService;
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull IdGenerator idGenerator;
     private final @NonNull SortingFactoryDashboards sortingFactory;
@@ -83,8 +88,8 @@ public class DashboardsResource {
 
         Dashboard savedDashboard = service.create(dashboard, DashboardScope.WORKSPACE);
 
-        log.info("Created dashboard with id '{}', name '{}', slug '{}' in workspace '{}'",
-                savedDashboard.id(), savedDashboard.name(), savedDashboard.slug(), workspaceId);
+        log.info("Created dashboard with id '{}', name '{}' in workspace '{}'",
+                savedDashboard.id(), savedDashboard.name(), workspaceId);
 
         URI uri = uriInfo.getAbsolutePathBuilder().path("/%s".formatted(savedDashboard.id().toString())).build();
         return Response.created(uri).entity(savedDashboard).build();
@@ -142,8 +147,7 @@ public class DashboardsResource {
     @Path("/{dashboardId}")
     @Operation(operationId = "updateDashboard", summary = "Update dashboard", description = "Update dashboard by id. Partial updates are supported - only provided fields will be updated.", responses = {
             @ApiResponse(responseCode = "200", description = "Updated dashboard", content = @Content(schema = @Schema(implementation = Dashboard.class))),
-            @ApiResponse(responseCode = "404", description = "Dashboard not found"),
-            @ApiResponse(responseCode = "409", description = "Conflict - dashboard with this name already exists")
+            @ApiResponse(responseCode = "404", description = "Dashboard not found")
     })
     @RequiredPermissions(WorkspaceUserPermission.DASHBOARD_EDIT)
     @JsonView(Dashboard.View.Public.class)
@@ -161,6 +165,27 @@ public class DashboardsResource {
                 id, updatedDashboard.name(), workspaceId);
 
         return Response.ok().entity(updatedDashboard).build();
+    }
+
+    @POST
+    @Path("/{dashboardId}/widgets/{widgetId}/query")
+    @Operation(operationId = "runDashboardWidgetQuery", summary = "Run a saved widget query", description = "Runs the query saved on an Ollie chart widget of this dashboard over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.", responses = {
+            @ApiResponse(responseCode = "200", description = "Query results", content = @Content(schema = @Schema(implementation = AnalyticsQueryResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "404", description = "Dashboard not found, or the widget has no dashboard saved query"),
+            @ApiResponse(responseCode = "422", description = "Unprocessable Content", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "429", description = "Too many queries are running; retry after the Retry-After delay", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "501", description = "Ollie or Custom Charts is not enabled for this workspace")
+    })
+    // The rows are project data, so this is gated like the endpoints behind the built-in charts.
+    @RequiredPermissions({WorkspaceUserPermission.DASHBOARD_VIEW, WorkspaceUserPermission.PROJECT_DATA_VIEW})
+    @RateLimited(value = "dashboardWidgetQueries:{workspaceId}", shouldAffectWorkspaceLimit = false, shouldAffectUserGeneralLimit = false)
+    public Response runWidgetQuery(
+            @PathParam("dashboardId") UUID id,
+            @PathParam("widgetId") String widgetId,
+            @RequestBody(content = @Content(schema = @Schema(implementation = DashboardWidgetQueryRequest.class))) @NotNull @Valid DashboardWidgetQueryRequest request) {
+
+        return Response.ok(widgetQueryService.runSavedQuery(id, DashboardScope.WORKSPACE, widgetId, request)).build();
     }
 
     @DELETE

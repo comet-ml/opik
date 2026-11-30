@@ -5,6 +5,7 @@ export type { CreateDatasetItemsFromJsonRequest } from "./CreateDatasetItemsFrom
 export type { CreateDatasetItemsFromSpansRequest } from "./CreateDatasetItemsFromSpansRequest.js";
 export type { CreateDatasetItemsFromTracesRequest } from "./CreateDatasetItemsFromTracesRequest.js";
 export type { DatasetExpansionWrite } from "./DatasetExpansionWrite.js";
+export type { DatasetExperimentItemStreamRequest } from "./DatasetExperimentItemStreamRequest.js";
 export type { DatasetIdentifier } from "./DatasetIdentifier.js";
 export type { DatasetIdentifierPublic } from "./DatasetIdentifierPublic.js";
 export type { DatasetItemBatchUpdate } from "./DatasetItemBatchUpdate.js";
@@ -28,6 +29,7 @@ export type { GetDatasetExportJobRequest } from "./GetDatasetExportJobRequest.js
 export type { GetDatasetItemByIdRequest } from "./GetDatasetItemByIdRequest.js";
 export type { GetDatasetItemsOutputColumnsRequest } from "./GetDatasetItemsOutputColumnsRequest.js";
 export type { GetDatasetItemsRequest } from "./GetDatasetItemsRequest.js";
+export type { GetDatasetVersionByHashRequest } from "./GetDatasetVersionByHashRequest.js";
 export type { ListDatasetVersionsRequest } from "./ListDatasetVersionsRequest.js";
 export type { MarkDatasetExportJobViewedRequest } from "./MarkDatasetExportJobViewedRequest.js";
 export type { PatchDatasetItemRequest } from "./PatchDatasetItemRequest.js";

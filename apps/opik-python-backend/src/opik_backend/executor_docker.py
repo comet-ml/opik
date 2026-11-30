@@ -3,6 +3,7 @@ import concurrent.futures
 import json
 import logging
 import os
+import re
 import time
 from queue import Queue, Empty
 from threading import Lock, Event
@@ -25,8 +26,36 @@ from opik_backend.executor import (
     SATURATED_ERROR,
     SHUTDOWN_ERROR,
 )
+from opik_backend.docker_daemon_config import hardening_enabled
+from opik_backend.score_validation import rejection_reason
 
 logger = logging.getLogger(__name__)
+
+PIDS_LIMIT_ENV_VAR = "PYTHON_CODE_EXECUTOR_DOCKER_PIDS_LIMIT"
+TMPFS_SIZE_ENV_VAR = "PYTHON_CODE_EXECUTOR_DOCKER_TMPFS_SIZE"
+
+
+def sandbox_hardening_options() -> dict:
+    """Extra run options for executor containers: no capabilities, read-only root with a small /tmp, capped processes.
+
+    On by default; metrics that write outside /tmp or start many processes need it set to false.
+    The same setting hardens the in-container Docker daemon (docker_daemon_config). A bad value fails startup.
+    """
+    if not hardening_enabled():
+        return {}
+    pids_limit = os.getenv(PIDS_LIMIT_ENV_VAR) or "64"
+    if not re.fullmatch(r"[1-9][0-9]*", pids_limit):
+        raise ValueError(f"{PIDS_LIMIT_ENV_VAR} must be a positive integer, not {pids_limit[:32]!r}")
+    tmpfs_size = os.getenv(TMPFS_SIZE_ENV_VAR) or "16m"
+    if not re.fullmatch(r"[1-9][0-9]*[kmg]?", tmpfs_size):
+        raise ValueError(f"{TMPFS_SIZE_ENV_VAR} must be a size such as 16m, not {tmpfs_size[:32]!r}")
+    return {
+        "cap_drop": ["ALL"],
+        "read_only": True,
+        "tmpfs": {"/tmp": f"rw,noexec,nosuid,size={tmpfs_size}"},
+        "pids_limit": int(pids_limit),
+    }
+
 
 # Create a meter for Docker executor metrics
 meter = metrics.get_meter("docker_executor")
@@ -111,6 +140,7 @@ class DockerExecutor(CodeExecutorBase):
         self.cpu_shares = int(os.getenv("PYTHON_CODE_EXECUTOR_CPU_SHARES", str(DEFAULT_CPU_SHARES)))
         self.mem_limit = os.getenv("PYTHON_CODE_EXECUTOR_MEM_LIMIT", DEFAULT_MEM_LIMIT)
         self.nano_cpus = self._parse_cpu_limit()
+        self.hardening_options = sandbox_hardening_options()
         self.metrics_interval = self._parse_metrics_interval()
 
         self.client = docker.from_env()
@@ -131,7 +161,8 @@ class DockerExecutor(CodeExecutorBase):
         # Log container configuration for debugging
         logger.debug(f"Docker executor configuration: cpu_shares={self.cpu_shares}, mem_limit={self.mem_limit}, "
                     f"nano_cpus={self.nano_cpus}, exec_timeout={self.exec_timeout}s, "
-                    f"max_parallel={self.max_parallel}, network_disabled={self.network_disabled}")
+                    f"max_parallel={self.max_parallel}, network_disabled={self.network_disabled}, "
+                    f"sandbox_hardening={self.hardening_options or 'off'}")
 
         # Pre-warm the container pool
         self._pre_warm_container_pool()
@@ -315,6 +346,7 @@ class DockerExecutor(CodeExecutorBase):
                 network_disabled=self.network_disabled,
                 security_opt=["no-new-privileges"],
                 labels=self.container_labels,
+                **self.hardening_options,
             )
             if self.nano_cpus is not None:
                 run_kwargs["nano_cpus"] = self.nano_cpus
@@ -414,7 +446,24 @@ class DockerExecutor(CodeExecutorBase):
             "payload_type": payload_type or "unknown"
         })
 
-    def run_scoring(self, code: str, data: dict, payload_type: Optional[str] = None) -> dict:
+    @staticmethod
+    def _summarize_result_code(result_code: object) -> object:
+        """Bound a response-controlled result code for span status and attributes."""
+        if result_code is None:
+            return None
+        if isinstance(result_code, (int, float)) and not isinstance(result_code, bool):
+            return result_code
+        if isinstance(result_code, str):
+            return result_code[:64]
+        return type(result_code).__name__
+
+    def run_scoring(
+        self,
+        code: str,
+        data: dict,
+        payload_type: Optional[str] = None,
+        apply_rejection_policy: bool = True,
+    ) -> dict:
         if self.stop_event.is_set():
             return {"code": 503, "error": SHUTDOWN_ERROR}
 
@@ -474,21 +523,44 @@ class DockerExecutor(CodeExecutorBase):
                 # Parse result and track outcome
                 parsed_result = self.parse_execution_result(exec_result)
 
-                # Determine outcome status from the parsed result, not from the exit code alone: a
-                # metric can exit 0 and still fail to produce a usable result line, which
-                # parse_execution_result reports as a 4xx. Keying telemetry on the exit code
-                # counted those as successes while the caller was handed an error.
+                # Key telemetry on the response the caller receives, not on the exit code:
+                # a metric can exit 0 and still fail to produce a usable result line, which
+                # parse_execution_result reports as a 4xx. A non-zero exit comes first so a
+                # crashing metric is not reported as if it had printed its own error payload.
+                # The optimization studio accepts an empty or unusable score list as a
+                # normal result, so it opts out of the rejection policy only. The policy
+                # still runs, and only the reasons studio tolerates are dropped: malformed
+                # payloads, error payloads and non-zero exits stay `invalid_code`. Keeping
+                # the predicate means studio's counter cannot silently mark a broken metric
+                # as a real zero while a crash stays visible.
+                if exec_result.exit_code != 0:
+                    reason = "nonzero_exit"
+                else:
+                    reason = rejection_reason(parsed_result)
+                    if not apply_rejection_policy and reason in ("no_scores", "no_usable_score"):
+                        scores = parsed_result.get("scores")
+                        # Studio treats a missing, null, empty or all-unusable list as
+                        # "no score" and returns 0.0; a non-list value is not tolerated.
+                        if scores is None or isinstance(scores, list):
+                            reason = None
                 result_code = parsed_result.get("code") if isinstance(parsed_result, dict) else None
-                if exec_result.exit_code == 0 and result_code is None:
+                # `code` is response-controlled: keep the value bounded. Numbers pass
+                # through, strings are truncated, anything else is shown by type.
+                result_code_summary = self._summarize_result_code(result_code)
+                if reason is None:
                     outcome_status = "success"
                 else:
                     outcome_status = "invalid_code"
-                    span.set_status(Status(StatusCode.ERROR,
-                            f"Execution failed with exit_code={exec_result.exit_code}, result_code={result_code}"))
+                    status_message = (
+                        f"Execution failed with exit_code={exec_result.exit_code}, "
+                        f"result_code={result_code_summary}, reason={reason}"
+                    )
+                    span.set_status(Status(StatusCode.ERROR, status_message))
                     span.set_attribute("error.type", "invalid_code")
+                    span.set_attribute("error.reason", reason)
                     span.set_attribute("error.exit_code", exec_result.exit_code)
-                    if result_code is not None:
-                        span.set_attribute("error.result_code", result_code)
+                    if result_code_summary is not None:
+                        span.set_attribute("error.result_code", result_code_summary)
 
                 self._record_execution_outcome(outcome_status, payload_type)
                 return parsed_result

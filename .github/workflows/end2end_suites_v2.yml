@@ -1,6 +1,11 @@
 name: Application E2E Tests (v2)
 
 env:
+  # Retry transient PyPI/network failures longer before failing the build.
+  PIP_RETRIES: 8
+  PIP_DEFAULT_TIMEOUT: 30
+  UV_HTTP_TIMEOUT: 30
+  UV_HTTP_RETRIES: 8
   ALLURE_TOKEN: ${{ secrets.ALLURE_TOKEN }}
   ALLURE_JOB_RUN_ID: ${{ github.event.inputs.ALLURE_JOB_RUN_ID }}
   ALLURE_ENDPOINT: https://comet.testops.cloud/
@@ -31,6 +36,12 @@ on:
     paths:
       - 'sdks/code_generation/fern/openapi/openapi.yaml'
       - 'tests_end_to_end/e2e/**'
+      # Dependency and base-image bumps change what's under test without touching a spec.
+      - 'apps/opik-frontend/package.json'
+      - 'apps/opik-frontend/package-lock.json'
+      - 'apps/opik-frontend/Dockerfile'
+      - 'apps/opik-frontend/nginx/**'
+      - 'apps/opik-frontend/patch-nginx.conf.sh'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -57,17 +68,17 @@ jobs:
 
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: '20'
+          node-version: '26'
           cache: 'npm'
           cache-dependency-path: tests_end_to_end/e2e/package-lock.json
 
       - name: Setup uv & Python
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           python-version: '3.12'
 
@@ -82,7 +93,8 @@ jobs:
         run: uv sync
 
       - name: Install allurectl
-        uses: allure-framework/setup-allurectl@v1
+        if: ${{ env.ALLURE_TOKEN != '' }}
+        uses: allure-framework/setup-allurectl@2d89ee0b7ba2f59dbe9849b6df5763cab78e14db # v1
 
       - name: Install Opik (Local)
         env:
@@ -113,14 +125,18 @@ jobs:
           # The dockerized backend reaches the host-run mock token service via the docker0 host IP
           MOCK_AUTH_URL_FOR_BACKEND: http://172.17.0.1:9878
         run: |
-          # Point both the allure-playwright reporter and allurectl at the same
-          # absolute results dir, then stream results to TestOps via allurectl watch.
+          # Keep the Playwright reporter results path consistent whether or not
+          # TestOps credentials are available (fork PRs have no secret token).
           export ALLURE_RESULTS="${{ github.workspace }}/tests_end_to_end/e2e/allure-results"
-          allurectl watch -- npm run "test:${TIER}"
+          if [[ -n "${ALLURE_TOKEN:-}" ]]; then
+            allurectl watch -- npm run "test:${TIER}"
+          else
+            npm run "test:${TIER}"
+          fi
 
       - name: Upload Allure Results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: allure-results-v2
           path: tests_end_to_end/e2e/allure-results
@@ -128,7 +144,7 @@ jobs:
 
       - name: Upload Playwright Report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-report-v2
           path: tests_end_to_end/e2e/playwright-report
@@ -136,7 +152,7 @@ jobs:
 
       - name: Upload Test Results (traces, videos)
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-results-v2
           path: tests_end_to_end/e2e/test-results

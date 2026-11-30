@@ -34,6 +34,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
@@ -55,6 +56,7 @@ import com.comet.opik.domain.experiments.aggregations.ExperimentAggregatesServic
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -62,6 +64,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import io.r2dbc.spi.Statement;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.hc.core5.http.HttpStatus;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -84,6 +87,7 @@ import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -109,6 +113,8 @@ import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsContain;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsInAnyOrder;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsInOrder;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DATASET_EDIT;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DATASET_VIEW;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -159,6 +165,7 @@ class DatasetVersionResourceTest {
     private final PodamFactory factory = PodamFactoryUtils.newPodamFactory();
 
     private String baseURI;
+    private ClientSupport client;
     private DatasetResourceClient datasetResourceClient;
     private ExperimentResourceClient experimentResourceClient;
     private TraceResourceClient traceResourceClient;
@@ -169,6 +176,7 @@ class DatasetVersionResourceTest {
 
     @BeforeAll
     void setUpAll(ClientSupport client, TransactionTemplate mySqlTemplate, Injector injector) {
+        this.client = client;
         this.baseURI = TestUtils.getBaseUrl(client);
         this.mySqlTemplate = mySqlTemplate;
 
@@ -415,6 +423,110 @@ class DatasetVersionResourceTest {
                 // Then
                 assertThat(response.getStatusInfo().getStatusCode()).isEqualTo(expectedStatus);
             }
+        }
+    }
+
+    @Nested
+    @DisplayName("Get Version by Hash:")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class GetVersionByHash {
+
+        @Test
+        @DisplayName("Success: Get an older version by its hash")
+        void getVersionByHash__whenOlderVersionHash__thenReturnThatVersion() {
+            var datasetId = createDataset(UUID.randomUUID().toString());
+            for (int i = 1; i <= 3; i++) {
+                createDatasetItems(datasetId, 1);
+            }
+            var expected = datasetResourceClient.retrieveVersion(datasetId, "v2", API_KEY, TEST_WORKSPACE);
+
+            var version = datasetResourceClient.getVersionByHash(datasetId, expected.versionHash(), API_KEY,
+                    TEST_WORKSPACE);
+
+            assertThat(version).usingRecursiveComparison().isEqualTo(expected);
+            assertThat(version.isLatest()).isFalse();
+        }
+
+        @Test
+        @DisplayName("Error: Unknown hash returns not found")
+        void getVersionByHash__whenUnknownHash__thenReturnNotFound() {
+            var datasetId = createDataset(UUID.randomUUID().toString());
+            createDatasetItems(datasetId, 1);
+
+            try (var response = datasetResourceClient.callGetVersionByHash(datasetId, "deadbeef", API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(response.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+            }
+        }
+
+        @Test
+        @DisplayName("Error: Returns forbidden when DATASET_VIEW permission is denied")
+        void getVersionByHash__whenDatasetViewDenied__thenReturnForbidden() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.DATASET_VIEW.getValue());
+
+            try (var response = datasetResourceClient.callGetVersionByHash(UUID.randomUUID(), "deadbeef", apiKey,
+                    workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+            }
+        }
+
+        @Test
+        @DisplayName("Error: Hash from another dataset returns not found")
+        void getVersionByHash__whenHashBelongsToAnotherDataset__thenReturnNotFound() {
+            var datasetId = createDataset(UUID.randomUUID().toString());
+            createDatasetItems(datasetId, 1);
+            var otherDatasetId = createDataset(UUID.randomUUID().toString());
+            createDatasetItems(otherDatasetId, 1);
+            var otherHash = getLatestVersion(otherDatasetId).versionHash();
+
+            try (var response = datasetResourceClient.callGetVersionByHash(datasetId, otherHash, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(response.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+            }
+        }
+    }
+
+    @Nested
+    @DisplayName("Required permissions")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class RequiredPermissions {
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var base = "/v1/private/datasets/" + UUID.randomUUID() + "/versions";
+            var versionHash = RandomStringUtils.secure().nextAlphanumeric(8);
+            var tag = RandomStringUtils.secure().nextAlphanumeric(10);
+            return Stream.of(
+                    ProtectedEndpoint.patch(base + "/hash/" + versionHash, DATASET_EDIT),
+                    ProtectedEndpoint.post(base + "/hash/" + versionHash + "/tags", DATASET_EDIT),
+                    ProtectedEndpoint.delete(base + "/" + versionHash + "/tags/" + tag, DATASET_EDIT),
+                    ProtectedEndpoint.post(base + "/restore", DATASET_EDIT),
+                    ProtectedEndpoint.get(base, DATASET_VIEW),
+                    ProtectedEndpoint.get(base + "/hash/" + versionHash, DATASET_VIEW),
+                    ProtectedEndpoint.post(base + "/retrieve", DATASET_VIEW),
+                    ProtectedEndpoint.get(base + "/diff", DATASET_VIEW));
+        }
+
+        @ParameterizedTest
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Dataset version endpoints pass exactly their required permissions to auth endpoint")
+        void annotatedEndpointPassesExactlyItsRequiredPermissionsToAuthEndpoint(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest
+        @MethodSource("permissionDenials")
+        @DisplayName("Dataset version endpoints return 403 when a required permission is denied")
+        void annotatedEndpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
         }
     }
 
@@ -1357,6 +1469,44 @@ class DatasetVersionResourceTest {
             // Every v1 item must appear in v2 with the same fields. id changes per version, so
             // the helper ignores it and compares the rest of the entity.
             assertDatasetItemsContain(v2Items, v1Items);
+        }
+
+        @Test
+        @DisplayName("Success: concurrent first versions of adjacent datasets all succeed")
+        void applyChanges__whenConcurrentFirstVersions__thenAllCreated() throws Exception {
+            // Datasets created back to back get adjacent UUIDv7 ids, so their first 'latest' tags
+            // contend on the same dataset_version_tags index gap.
+            int datasetCount = 20;
+            List<UUID> datasetIds = IntStream.range(0, datasetCount)
+                    .mapToObj(i -> createDataset(UUID.randomUUID().toString()))
+                    .toList();
+            var changes = DatasetItemChanges.builder().build();
+
+            ExecutorService executor = Executors.newFixedThreadPool(datasetCount);
+            CyclicBarrier barrier = new CyclicBarrier(datasetCount);
+            List<Integer> actualStatuses;
+            try {
+                var futures = datasetIds.stream()
+                        .map(datasetId -> CompletableFuture.supplyAsync(() -> {
+                            try {
+                                barrier.await(30, TimeUnit.SECONDS);
+                            } catch (InterruptedException | BrokenBarrierException | TimeoutException e) {
+                                throw new IllegalStateException(e);
+                            }
+                            try (var response = datasetResourceClient.callApplyDatasetItemChanges(
+                                    datasetId, changes, true, API_KEY, TEST_WORKSPACE)) {
+                                return response.getStatus();
+                            }
+                        }, executor))
+                        .toList();
+                actualStatuses = futures.stream().map(CompletableFuture::join).toList();
+            } finally {
+                executor.shutdown();
+                executor.awaitTermination(30, TimeUnit.SECONDS);
+            }
+
+            var expectedStatuses = Collections.nCopies(datasetCount, HttpStatus.SC_CREATED);
+            assertThat(actualStatuses).isEqualTo(expectedStatuses);
         }
     }
 

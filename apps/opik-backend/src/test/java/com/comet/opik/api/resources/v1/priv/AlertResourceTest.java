@@ -123,6 +123,7 @@ import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABA
 import static com.comet.opik.api.resources.v1.events.webhooks.WebhookHttpClient.BEARER_PREFIX;
 import static com.comet.opik.api.resources.v1.events.webhooks.pagerduty.PagerDutyWebhookPayloadMapper.ROUTING_KEY_METADATA_KEY;
 import static com.comet.opik.api.resources.v1.events.webhooks.slack.SlackWebhookPayloadMapper.BASE_URL_METADATA_KEY;
+import static com.comet.opik.domain.ProjectService.DEFAULT_PROJECT;
 import static com.comet.opik.utils.NumberUtils.formatDecimal;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -401,6 +402,37 @@ class AlertResourceTest {
                             422,
                             new ErrorMessage(List.of("webhook must not be null")),
                             ErrorMessage.class),
+
+                    // Custom fields validation
+                    arguments(
+                            generateAlert().toBuilder().customFields(IntStream.rangeClosed(0, Alert.MAX_CUSTOM_FIELDS)
+                                    .boxed()
+                                    .collect(Collectors.toMap(i -> "key-" + i, i -> "value"))).build(),
+                            422,
+                            new ErrorMessage(List.of("customFields size must be between 0 and 20")),
+                            ErrorMessage.class),
+                    arguments(
+                            generateAlert().toBuilder().customFields(Map.of("impact", " ")).build(),
+                            422,
+                            new ErrorMessage(List.of("customFields[impact].<map value> must not be blank")),
+                            ErrorMessage.class),
+                    arguments(
+                            generateAlert().toBuilder()
+                                    .customFields(Map.of("k".repeat(Alert.MAX_CUSTOM_FIELD_KEY_LENGTH + 1), "1"))
+                                    .build(),
+                            422,
+                            new ErrorMessage(List.of("customFields<K>[%s].<map key> size must be between 0 and 64"
+                                    .formatted("k".repeat(Alert.MAX_CUSTOM_FIELD_KEY_LENGTH + 1)))),
+                            ErrorMessage.class),
+                    arguments(
+                            generateAlert().toBuilder()
+                                    .customFields(
+                                            Map.of("impact", "1", "alertId", "x", "payload", "y", "max_retries", "z"))
+                                    .build(),
+                            HttpStatus.SC_BAD_REQUEST,
+                            new io.dropwizard.jersey.errors.ErrorMessage(HttpStatus.SC_BAD_REQUEST,
+                                    "'custom_fields' keys [alertId, max_retries, payload] are reserved by the alert event payload, use different keys"),
+                            io.dropwizard.jersey.errors.ErrorMessage.class),
 
                     // Invalid UUID version
                     arguments(
@@ -878,6 +910,34 @@ class AlertResourceTest {
                     HttpStatus.SC_OK);
 
             compareAlerts(updatedAlert, actualUpdatedAlert, true);
+        }
+
+        @Test
+        @DisplayName("when custom fields are changed or cleared, then the stored alert reflects it")
+        void updateAlert__whenCustomFieldsChangedOrCleared__thenStored() {
+            var mock = prepareMockWorkspace();
+
+            var alertId = alertResourceClient.createAlert(
+                    generateAlert().toBuilder().customFields(Map.of("urgency", "3")).build(),
+                    mock.getLeft(), mock.getRight(), HttpStatus.SC_CREATED);
+            var created = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(),
+                    HttpStatus.SC_OK);
+            assertThat(created.customFields()).isEqualTo(Map.of("urgency", "3"));
+
+            alertResourceClient.updateAlert(alertId,
+                    generateAlertUpdate(created).toBuilder().customFields(Map.of("urgency", "1", "level", "Error"))
+                            .build(),
+                    mock.getLeft(), mock.getRight(), HttpStatus.SC_NO_CONTENT);
+            var updated = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(),
+                    HttpStatus.SC_OK);
+            assertThat(updated.customFields()).isEqualTo(Map.of("urgency", "1", "level", "Error"));
+
+            alertResourceClient.updateAlert(alertId,
+                    generateAlertUpdate(updated).toBuilder().customFields(null).build(),
+                    mock.getLeft(), mock.getRight(), HttpStatus.SC_NO_CONTENT);
+            var cleared = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(),
+                    HttpStatus.SC_OK);
+            assertThat(cleared.customFields()).isNull();
         }
 
         @Test
@@ -1679,6 +1739,8 @@ class AlertResourceTest {
                     .lastUpdatedBy(USER)
                     .build();
             promptResourceClient.createPrompt(expectedPrompt, mock.getLeft(), mock.getRight());
+            var defaultProjectId = projectResourceClient.getByName(DEFAULT_PROJECT, mock.getLeft(), mock.getRight())
+                    .id();
 
             var payload = verifyWebhookCalledAndGetPayload(alert);
             Prompt prompt = JsonUtils.readValue(payload, Prompt.class);
@@ -1691,7 +1753,7 @@ class AlertResourceTest {
                                             PromptResourceTest::comparatorForCreateAtAndUpdatedAt,
                                             Instant.class)
                                     .build())
-                    .isEqualTo(expectedPrompt);
+                    .isEqualTo(expectedPrompt.toBuilder().projectId(defaultProjectId).build());
         }
 
         @ParameterizedTest
@@ -1747,6 +1809,56 @@ class AlertResourceTest {
                     Arguments.of(
                             (TriConsumer<UUID, String, String>) (promptId, workspace, apiKey) -> promptResourceClient
                                     .deletePromptBatch(Set.of(promptId), apiKey, workspace)));
+        }
+
+        @Test
+        @DisplayName("Success: should send each deleted prompt with its own latest version to webhook")
+        void deletePromptsEvent__whenPromptsHaveSeveralVersions__thenPayloadHasEachLatestVersion() {
+            // Given
+            var mock = prepareMockWorkspace();
+
+            var alert = createAlertForEvent(AlertTrigger.builder()
+                    .eventType(PROMPT_DELETED)
+                    .build());
+
+            alertResourceClient.createAlert(alert, mock.getLeft(), mock.getRight(), HttpStatus.SC_CREATED);
+
+            var expectedPrompts = IntStream.range(0, 3)
+                    .mapToObj(i -> {
+                        var prompt = buildPrompt();
+                        var promptId = promptResourceClient.createPrompt(prompt, mock.getLeft(), mock.getRight());
+                        var lastVersion = IntStream.range(0, 3)
+                                .mapToObj(j -> promptResourceClient.createPromptVersion(prompt, mock.getLeft(),
+                                        mock.getRight()))
+                                .toList()
+                                .getLast();
+                        var actualPrompt = promptResourceClient.getPrompt(promptId, mock.getLeft(), mock.getRight());
+                        // The latest version is the last one created, not the one a read returns
+                        return actualPrompt.toBuilder()
+                                .latestVersion(lastVersion)
+                                .build();
+                    })
+                    .toList();
+
+            // When
+            promptResourceClient.deletePromptBatch(expectedPrompts.stream().map(Prompt::id).collect(Collectors.toSet()),
+                    mock.getLeft(), mock.getRight());
+
+            // Then
+            var payload = verifyWebhookCalledAndGetPayload(alert);
+            List<Prompt> prompts = JsonUtils.readCollectionValue(payload, List.class, Prompt.class);
+
+            assertThat(prompts)
+                    .usingRecursiveFieldByFieldElementComparator(
+                            RecursiveComparisonConfiguration.builder()
+                                    // The read API's view hides the prompt type, and the payload's version JSON
+                                    // leaves out the template structure the create response carries
+                                    .withIgnoredFields("type", "latestVersion.templateStructure")
+                                    .withComparatorForType(
+                                            PromptResourceTest::comparatorForCreateAtAndUpdatedAt,
+                                            Instant.class)
+                                    .build())
+                    .containsExactlyInAnyOrderElementsOf(expectedPrompts);
         }
 
         @Test

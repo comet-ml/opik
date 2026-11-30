@@ -82,6 +82,7 @@ public class SpanService {
     private final @NonNull AttachmentReinjectorService attachmentReinjectorService;
     private final @NonNull EventBus eventBus;
     private final @NonNull DeletionEventDAO deletionEventDAO;
+    private final @NonNull SpanWeeksDAO spanWeeksDAO;
     private final @NonNull @Config OpikConfiguration config;
 
     @WithSpan
@@ -295,6 +296,13 @@ public class SpanService {
                     spanUpdate, id, workspaceId, userName, projectName)
                     .flatMap(processedUpdate -> spanDAO.partialInsert(id, project.id(), processedUpdate));
         });
+    }
+
+    public Mono<List<SpanWeek>> getWeeksByTraceIds(Set<UUID> traceIds) {
+        if (CollectionUtils.isEmpty(traceIds)) {
+            return Mono.just(List.of());
+        }
+        return spanWeeksDAO.findByTraceIds(traceIds).collectList();
     }
 
     private Mono<Project> getProjectById(SpanUpdate spanUpdate) {
@@ -674,7 +682,17 @@ public class SpanService {
                 .collectList()
                 .flatMap(rows -> demoProjectIdsOf(rows, WorkspaceProjectUserCount::workspaceId)
                         .map(demoProjectIds -> DemoDataExclusionUtils.excludeDemoProjects(rows, demoProjectIds)))
+                .flatMap(this::withProjectNames)
                 .map(rows -> UsageByWorkspaceProjectUserResponse.builder().breakdown(rows).build());
+    }
+
+    private Mono<List<WorkspaceProjectUserCount>> withProjectNames(List<WorkspaceProjectUserCount> rows) {
+        return projectService.findNamesByIdsAcrossWorkspaces(rows.stream()
+                .map(WorkspaceProjectUserCount::projectId)
+                .collect(Collectors.toSet()))
+                .map(names -> rows.stream()
+                        .map(row -> row.toBuilder().projectName(names.get(row.projectId())).build())
+                        .toList());
     }
 
     /** The demo projects of the workspaces that actually had spans, which is what bounds the lookup. */

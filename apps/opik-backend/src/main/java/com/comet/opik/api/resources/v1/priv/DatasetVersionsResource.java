@@ -10,6 +10,8 @@ import com.comet.opik.api.DatasetVersionUpdate;
 import com.comet.opik.domain.DatasetVersionService;
 import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.swagger.v3.oas.annotations.Operation;
@@ -59,6 +61,7 @@ public class DatasetVersionsResource {
             @ApiResponse(responseCode = "200", description = "Dataset versions", content = @Content(schema = @Schema(implementation = DatasetVersionPage.class))),
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
     })
+    @RequiredPermissions(WorkspaceUserPermission.DATASET_VIEW)
     @JsonView(DatasetVersion.View.Public.class)
     public Response listVersions(
             @QueryParam("page") @Min(1) @DefaultValue("1") int page,
@@ -83,6 +86,7 @@ public class DatasetVersionsResource {
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Version not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
     })
+    @RequiredPermissions(WorkspaceUserPermission.DATASET_VIEW)
     @RateLimited
     @JsonView(DatasetVersion.View.Public.class)
     public Response retrieveVersion(
@@ -100,6 +104,26 @@ public class DatasetVersionsResource {
         return Response.ok(version).build();
     }
 
+    @GET
+    @Path("/hash/{versionHash}")
+    @Operation(operationId = "getDatasetVersionByHash", summary = "Get dataset version by hash", description = "Get a specific version by its version hash", responses = {
+            @ApiResponse(responseCode = "200", description = "Dataset version", content = @Content(schema = @Schema(implementation = DatasetVersion.class))),
+            @ApiResponse(responseCode = "404", description = "Version not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
+    })
+    @JsonView(DatasetVersion.View.Public.class)
+    @RequiredPermissions(WorkspaceUserPermission.DATASET_VIEW)
+    public Response getVersionByHash(@PathParam("versionHash") String versionHash) {
+        featureFlags.checkDatasetVersioningEnabled();
+
+        String workspaceId = requestContext.get().getWorkspaceId();
+
+        log.info("Getting version '{}' for dataset '{}' on workspace '{}'", versionHash, datasetId, workspaceId);
+        DatasetVersion version = versionService.getVersionByHash(datasetId, versionHash);
+        log.info("Found version '{}' for dataset '{}' on workspace '{}'", versionHash, datasetId, workspaceId);
+
+        return Response.ok(version).build();
+    }
+
     @PATCH
     @Path("/hash/{versionHash}")
     @Operation(operationId = "updateDatasetVersion", summary = "Update dataset version", description = "Update a dataset version's change_description and/or add new tags", responses = {
@@ -108,6 +132,7 @@ public class DatasetVersionsResource {
             @ApiResponse(responseCode = "404", description = "Not Found - Version not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "Conflict - Tag already exists", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.DATASET_EDIT)
     @RateLimited
     @JsonView(DatasetVersion.View.Public.class)
     public Response updateVersion(
@@ -131,6 +156,7 @@ public class DatasetVersionsResource {
             @ApiResponse(responseCode = "404", description = "Not Found - Version not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "Conflict - Tag already exists", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.DATASET_EDIT)
     @RateLimited
     public Response createTag(
             @PathParam("versionHash") String versionHash,
@@ -153,6 +179,7 @@ public class DatasetVersionsResource {
     @Operation(operationId = "deleteVersionTag", summary = "Delete version tag", description = "Remove a tag from a dataset version. The version itself is not deleted, only the tag reference.", responses = {
             @ApiResponse(responseCode = "204", description = "Tag deleted successfully"),
     })
+    @RequiredPermissions(WorkspaceUserPermission.DATASET_EDIT)
     @RateLimited
     public Response deleteTag(
             @PathParam("versionHash") String versionHash,
@@ -175,6 +202,7 @@ public class DatasetVersionsResource {
     @Operation(operationId = "compareDatasetVersions", summary = "Compare latest version with draft", description = "Compare the latest committed dataset version with the current draft state. This endpoint provides insights into changes made since the last version was committed. The comparison calculates additions, modifications, deletions, and unchanged items between the latest version snapshot and current draft.", responses = {
             @ApiResponse(responseCode = "200", description = "Diff computed successfully", content = @Content(schema = @Schema(implementation = DatasetVersionDiff.class))),
             @ApiResponse(responseCode = "404", description = "Version not found")})
+    @RequiredPermissions(WorkspaceUserPermission.DATASET_VIEW)
     @RateLimited
     public Response compareVersions() {
         featureFlags.checkDatasetVersioningEnabled();
@@ -198,6 +226,7 @@ public class DatasetVersionsResource {
             @ApiResponse(responseCode = "200", description = "Version restored successfully", content = @Content(schema = @Schema(implementation = DatasetVersion.class))),
             @ApiResponse(responseCode = "404", description = "Version not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "Concurrent modification - the latest version changed during the restore; retry", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.DATASET_EDIT)
     @RateLimited
     @JsonView(DatasetVersion.View.Public.class)
     public Response restoreVersion(

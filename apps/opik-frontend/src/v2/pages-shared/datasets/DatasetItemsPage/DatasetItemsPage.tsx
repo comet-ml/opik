@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { StringParam, useQueryParam } from "use-query-params";
 
 import useDatasetById from "@/api/datasets/useDatasetById";
@@ -8,21 +8,21 @@ import useDatasetItemsList from "@/api/datasets/useDatasetItemsList";
 import DatasetItemsTab, {
   EditPanelRenderProps,
   AddPanelRenderProps,
-  AddDialogRenderProps,
   ExpansionDialogRenderProps,
 } from "@/v2/pages-shared/datasets/DatasetItemsTab/DatasetItemsTab";
 import EditTestSuiteSettingsDialog from "@/v2/pages-shared/datasets/TestSuiteComponents/EditTestSuiteSettingsDialog";
 import TestSuiteItemPanel from "@/v2/pages-shared/datasets/TestSuiteComponents/TestSuiteItemPanel/TestSuiteItemPanel";
 import AddDatasetItemPanel from "@/v2/pages-shared/datasets/DatasetItemPanel/AddDatasetItemPanel";
-import AddDatasetItemDialog from "@/v2/pages-shared/datasets/DatasetItemPanel/AddDatasetItemDialog";
 import AddTestSuiteItemPanel from "@/v2/pages-shared/datasets/TestSuiteComponents/TestSuiteItemPanel/AddTestSuiteItemPanel";
 import DatasetItemEditor from "@/v2/pages-shared/datasets/DatasetItemEditor/DatasetItemEditor";
+import { useColumnsWithDraftKeys } from "@/v2/pages-shared/datasets/DatasetItemsTab/hooks/useColumnsWithDraftKeys";
 import AddVersionDialog from "@/v2/pages-shared/datasets/VersionHistoryTab/AddVersionDialog";
 import VersionHistoryTab from "@/v2/pages-shared/datasets/VersionHistoryTab/VersionHistoryTab";
 import OverrideVersionDialog from "@/v2/pages-shared/datasets/OverrideVersionDialog";
 import DatasetExpansionDialog from "@/v2/pages-shared/datasets/DatasetExpansionDialog";
 import GeneratedSamplesDialog from "@/v2/pages-shared/datasets/GeneratedSamplesDialog";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
+import Loader from "@/shared/Loader/Loader";
 import { usePermissions } from "@/contexts/PermissionsContext";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/ui/tabs";
 import useNavigationBlocker from "@/hooks/useNavigationBlocker";
@@ -58,6 +58,7 @@ import DatasetItemsPageHeader from "./DatasetItemsPageHeader";
 import { useState } from "react";
 
 const POLLING_INTERVAL_MS = 3000;
+const EMPTY_COLUMNS: DatasetItemColumn[] = [];
 
 function DatasetItemsPage(): React.ReactElement {
   const datasetId = useDatasetEntityIdFromURL();
@@ -75,7 +76,7 @@ function DatasetItemsPage(): React.ReactElement {
 
   const { mutate: updateDataset } = useDatasetUpdateMutation();
 
-  const { data: dataset } = useDatasetById(
+  const { data: dataset, isPending: isDatasetPending } = useDatasetById(
     { datasetId },
     {
       refetchInterval: (query) => {
@@ -198,21 +199,6 @@ function DatasetItemsPage(): React.ReactElement {
     [isTestSuite],
   );
 
-  const renderAddDialog = useMemo(
-    () =>
-      isTestSuite
-        ? undefined
-        : ({ key, datasetId: id, open, setOpen }: AddDialogRenderProps) => (
-            <AddDatasetItemDialog
-              key={key}
-              datasetId={id}
-              open={open}
-              setOpen={setOpen}
-            />
-          ),
-    [isTestSuite],
-  );
-
   const bulkAddItems = useBulkAddItems();
   const { toast } = useToast();
   const [generatedSamples, setGeneratedSamples] = useState<DatasetItem[]>([]);
@@ -259,26 +245,22 @@ function DatasetItemsPage(): React.ReactElement {
     ],
   );
 
-  const { data: addItemsMeta } = useDatasetItemsList(
-    { datasetId, page: 1, size: 1 },
-    { enabled: canEditDatasets && !!datasetId },
+  const { data: addItemsMeta, isLoading: isAddItemColumnsLoading } =
+    useDatasetItemsList(
+      { datasetId, page: 1, size: 1 },
+      { enabled: canEditDatasets && !!datasetId },
+    );
+  const addItemColumns = useColumnsWithDraftKeys(
+    addItemsMeta?.columns ?? EMPTY_COLUMNS,
   );
-  const addItemColumns = addItemsMeta?.columns ?? [];
 
   const [openCreatePanel, setOpenCreatePanel] = useState(false);
-  const [openDialog, setOpenDialog] = useState(false);
   const [openExpansion, setOpenExpansion] = useState(false);
-  const resetDialogKeyRef = useRef(0);
 
   const handleAddItem = useCallback(() => {
     if (!dataset) return;
-    if (renderAddDialog && dataset.dataset_items_count === 0) {
-      setOpenDialog(true);
-      resetDialogKeyRef.current += 1;
-    } else {
-      setOpenCreatePanel(true);
-    }
-  }, [renderAddDialog, dataset]);
+    setOpenCreatePanel(true);
+  }, [dataset]);
 
   const handleExpand = useCallback(() => setOpenExpansion(true), []);
 
@@ -338,12 +320,7 @@ function DatasetItemsPage(): React.ReactElement {
         open: openCreatePanel,
         onClose: () => setOpenCreatePanel(false),
         columns: addItemColumns,
-      })}
-      {renderAddDialog?.({
-        key: resetDialogKeyRef.current,
-        datasetId,
-        open: openDialog,
-        setOpen: setOpenDialog,
+        isColumnsLoading: isAddItemColumnsLoading,
       })}
       {renderExpansionDialog({
         open: openExpansion,
@@ -359,27 +336,35 @@ function DatasetItemsPage(): React.ReactElement {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="items">
-          <DatasetItemsTab
-            datasetId={datasetId}
-            datasetName={dataset?.name}
-            datasetStatus={dataset?.status}
-            storageKeys={
-              isTestSuite ? SUITE_STORAGE_KEYS : DATASET_STORAGE_KEYS
-            }
-            defaultSelectedColumns={
-              isTestSuite
-                ? SUITE_DEFAULT_SELECTED_COLUMNS
-                : DATASET_DEFAULT_SELECTED_COLUMNS
-            }
-            entityName={entityName}
-            buildColumns={buildColumns}
-            renderEditPanel={renderEditPanel}
-            onAddItem={handleAddItem}
-            itemName={itemName}
-          />
+          {isDatasetPending ? (
+            <Loader />
+          ) : (
+            <DatasetItemsTab
+              datasetId={datasetId}
+              datasetName={dataset?.name}
+              datasetStatus={dataset?.status}
+              storageKeys={
+                isTestSuite ? SUITE_STORAGE_KEYS : DATASET_STORAGE_KEYS
+              }
+              defaultSelectedColumns={
+                isTestSuite
+                  ? SUITE_DEFAULT_SELECTED_COLUMNS
+                  : DATASET_DEFAULT_SELECTED_COLUMNS
+              }
+              entityName={entityName}
+              buildColumns={buildColumns}
+              renderEditPanel={renderEditPanel}
+              onAddItem={handleAddItem}
+              itemName={itemName}
+            />
+          )}
         </TabsContent>
         <TabsContent value="version-history">
-          <VersionHistoryTab datasetId={datasetId} />
+          <VersionHistoryTab
+            datasetId={datasetId}
+            datasetName={dataset?.name}
+            datasetType={datasetType}
+          />
         </TabsContent>
       </Tabs>
     </div>

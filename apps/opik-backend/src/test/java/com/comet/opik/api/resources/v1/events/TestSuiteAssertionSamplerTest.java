@@ -22,9 +22,14 @@ import com.comet.opik.domain.LlmProviderApiKeyService;
 import com.comet.opik.domain.TestSuiteAssertionCounterService;
 import com.comet.opik.domain.evaluators.OnlineScorePublisher;
 import com.comet.opik.infrastructure.TestSuiteConfig;
+import com.comet.opik.infrastructure.auth.FixedOrganizationResolver;
+import com.comet.opik.infrastructure.llm.antropic.AnthropicModelName;
+import com.comet.opik.infrastructure.llm.gemini.GeminiModelName;
+import com.comet.opik.infrastructure.llm.openai.OpenaiModelName;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.uuid.Generators;
 import dev.langchain4j.data.message.ChatMessageType;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -43,8 +48,10 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -90,7 +97,7 @@ class TestSuiteAssertionSamplerTest {
                     testSuiteConfig, evaluatorMapper, llmProviderApiKeyService, testSuiteAssertionCounterService);
 
             // enqueueMessage is reactive now; the sampler composes it into the scoring chain.
-            lenient().when(onlineScorePublisher.enqueueMessage(any(), any())).thenReturn(Mono.empty());
+            lenient().when(onlineScorePublisher.enqueueMessage(any(), any(), any())).thenReturn(Mono.empty());
         }
 
         @Test
@@ -138,15 +145,11 @@ class TestSuiteAssertionSamplerTest {
             verify(datasetVersionService).resolveVersionId(workspaceId, datasetId, versionHash);
         }
 
-        @Test
-        @DisplayName("includes item-level evaluators in scoring messages")
-        void includesItemLevelEvaluators() {
+        private Trace traceWithOneItemEvaluator(String workspaceId) {
             UUID datasetId = Generators.timeBasedEpochGenerator().generate();
             UUID versionId = Generators.timeBasedEpochGenerator().generate();
             UUID datasetItemId = Generators.timeBasedEpochGenerator().generate();
             UUID ruleId = Generators.timeBasedEpochGenerator().generate();
-            String workspaceId = "test-workspace";
-            String userName = "test-user";
             String versionHash = "abc123";
 
             var evaluatorConfig = new LlmAsJudgeCode(
@@ -200,13 +203,23 @@ class TestSuiteAssertionSamplerTest {
                     .output(JsonUtils.getJsonNodeFromString("{\"output\": \"world\"}"))
                     .metadata(metadata)
                     .build();
+            return trace;
+        }
+
+        @Test
+        @DisplayName("includes item-level evaluators in scoring messages")
+        void includesItemLevelEvaluators() {
+            String workspaceId = "test-workspace";
+            String userName = "test-user";
+            var trace = traceWithOneItemEvaluator(workspaceId);
 
             var event = new TracesCreated(List.of(trace), workspaceId, userName);
             sampler.onTracesCreated(event);
 
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<TraceToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
-            verify(onlineScorePublisher).enqueueMessage(captor.capture(), eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE));
+            verify(onlineScorePublisher).enqueueMessage(captor.capture(), eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE),
+                    isNull());
 
             List<TraceToScoreLlmAsJudge> messages = captor.getValue();
             assertThat(messages).hasSize(1);
@@ -230,6 +243,53 @@ class TestSuiteAssertionSamplerTest {
 
             // Verify score name mapping: assertion_1 → original name ("check")
             assertThat(message.scoreNameMapping()).containsEntry("assertion_1", "check");
+        }
+
+        @Test
+        @DisplayName("judge messages are enqueued with the organization of the traces' event")
+        void judgeMessagesCarryTheEventsOrganization() {
+            var workspaceId = UUID.randomUUID().toString();
+            var userName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var organizationId = UUID.randomUUID().toString();
+            var resolver = FixedOrganizationResolver.of(organizationId);
+            var trace = traceWithOneItemEvaluator(workspaceId);
+            var event = TracesCreated.builder().traces(List.of(trace)).workspaceId(workspaceId).userName(userName);
+
+            sampler.onTracesCreated(event.build());
+            sampler.onTracesCreated(event.organizationId(resolver.organizationId()).build());
+
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<List<TraceToScoreLlmAsJudge>> messages = ArgumentCaptor.forClass(List.class);
+            ArgumentCaptor<String> organizationIds = ArgumentCaptor.forClass(String.class);
+            verify(onlineScorePublisher, times(2)).enqueueMessage(messages.capture(),
+                    eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE), organizationIds.capture());
+            assertThat(messages.getAllValues().getLast()).isEqualTo(messages.getAllValues().getFirst());
+            assertThat(organizationIds.getAllValues()).containsExactly(null, organizationId);
+            assertThat(resolver.lookups()).isOne();
+        }
+
+        @Test
+        @DisplayName("looks the organization up only when there is a judge message to enqueue")
+        void noLookupWithoutAJudgeMessage() {
+            var workspaceId = UUID.randomUUID().toString();
+            var resolver = FixedOrganizationResolver.of(UUID.randomUUID().toString());
+            var trace = Trace.builder()
+                    .id(Generators.timeBasedEpochGenerator().generate())
+                    .projectId(Generators.timeBasedEpochGenerator().generate())
+                    .name(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .startTime(Instant.now())
+                    .endTime(Instant.now())
+                    .build();
+
+            sampler.onTracesCreated(TracesCreated.builder()
+                    .traces(List.of(trace))
+                    .workspaceId(workspaceId)
+                    .userName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .organizationId(resolver.organizationId())
+                    .build());
+
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
+            assertThat(resolver.lookups()).isZero();
         }
 
         @Test
@@ -306,7 +366,8 @@ class TestSuiteAssertionSamplerTest {
 
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<TraceToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
-            verify(onlineScorePublisher).enqueueMessage(captor.capture(), eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE));
+            verify(onlineScorePublisher).enqueueMessage(captor.capture(), eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE),
+                    isNull());
 
             List<TraceToScoreLlmAsJudge> messages = captor.getValue();
             assertThat(messages).hasSize(2);
@@ -340,7 +401,7 @@ class TestSuiteAssertionSamplerTest {
             sampler.onTracesCreated(event);
 
             verify(testSuiteAssertionCounterService).decrementAndFinishIfComplete(workspaceId, experimentId);
-            verify(onlineScorePublisher, never()).enqueueMessage(any(), any());
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
         }
 
         @Test
@@ -398,7 +459,7 @@ class TestSuiteAssertionSamplerTest {
             var event = new TracesCreated(List.of(trace), workspaceId, userName);
             sampler.onTracesCreated(event);
 
-            verify(onlineScorePublisher, never()).enqueueMessage(any(), any());
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
             verify(datasetItemService, never()).get(any(UUID.class), any());
         }
 
@@ -502,7 +563,7 @@ class TestSuiteAssertionSamplerTest {
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<TraceToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
             verify(onlineScorePublisher).enqueueMessage(captor.capture(),
-                    eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE));
+                    eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE), isNull());
 
             List<TraceToScoreLlmAsJudge> messages = captor.getValue();
             assertThat(messages).hasSize(2);
@@ -615,7 +676,7 @@ class TestSuiteAssertionSamplerTest {
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<TraceToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
             verify(onlineScorePublisher).enqueueMessage(captor.capture(),
-                    eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE));
+                    eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE), isNull());
 
             List<TraceToScoreLlmAsJudge> messages = captor.getValue();
             assertThat(messages).hasSize(2);
@@ -712,7 +773,7 @@ class TestSuiteAssertionSamplerTest {
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<TraceToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
             verify(onlineScorePublisher).enqueueMessage(captor.capture(),
-                    eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE));
+                    eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE), isNull());
 
             List<TraceToScoreLlmAsJudge> messages = captor.getValue();
             assertThat(messages).hasSize(1);
@@ -818,7 +879,7 @@ class TestSuiteAssertionSamplerTest {
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<TraceToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
             verify(onlineScorePublisher).enqueueMessage(captor.capture(),
-                    eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE));
+                    eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE), isNull());
 
             List<TraceToScoreLlmAsJudge> messages = captor.getValue();
             assertThat(messages).hasSize(1);
@@ -894,7 +955,7 @@ class TestSuiteAssertionSamplerTest {
             sampler.onTracesCreated(new TracesCreated(List.of(incompleteTrace), workspaceId, userName));
 
             verify(testSuiteAssertionCounterService).decrementAndFinishIfComplete(workspaceId, experimentId);
-            verify(onlineScorePublisher, never()).enqueueMessage(any(), any());
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
 
             // Same trace arriving complete in a separate event — verifies scoring path
             var completeTrace = incompleteTrace.toBuilder()
@@ -905,7 +966,7 @@ class TestSuiteAssertionSamplerTest {
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<TraceToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
             verify(onlineScorePublisher).enqueueMessage(captor.capture(),
-                    eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE));
+                    eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE), isNull());
             assertThat(captor.getValue()).hasSize(1);
             assertThat(captor.getValue().getFirst().trace().id()).isEqualTo(traceId);
         }
@@ -974,7 +1035,8 @@ class TestSuiteAssertionSamplerTest {
 
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<TraceToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
-            verify(onlineScorePublisher).enqueueMessage(captor.capture(), eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE));
+            verify(onlineScorePublisher).enqueueMessage(captor.capture(), eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE),
+                    isNull());
 
             List<TraceToScoreLlmAsJudge> messages = captor.getValue();
             assertThat(messages).hasSize(1);
@@ -1049,11 +1111,91 @@ class TestSuiteAssertionSamplerTest {
 
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<TraceToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
-            verify(onlineScorePublisher).enqueueMessage(captor.capture(), eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE));
+            verify(onlineScorePublisher).enqueueMessage(captor.capture(), eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE),
+                    isNull());
 
             List<TraceToScoreLlmAsJudge> messages = captor.getValue();
             assertThat(messages).hasSize(1);
             assertThat(messages.getFirst().llmAsJudgeCode().model().name()).isEqualTo(traceModel);
+            assertThat(messages.getFirst().judgeFallbackModels()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("judges with the highest-priority provider and keeps the other connected ones as fallbacks")
+        void carriesOtherConnectedProvidersAsFallbacks() {
+            UUID datasetId = Generators.timeBasedEpochGenerator().generate();
+            UUID versionId = Generators.timeBasedEpochGenerator().generate();
+            UUID datasetItemId = Generators.timeBasedEpochGenerator().generate();
+            String workspaceId = "test-workspace";
+            String versionHash = "abc123";
+
+            when(llmProviderApiKeyService.find(workspaceId))
+                    .thenReturn(new ProviderApiKey.ProviderApiKeyPage(1, 3, 3, List.of(
+                            ProviderApiKey.builder().provider(LlmProvider.GEMINI).build(),
+                            ProviderApiKey.builder().provider(LlmProvider.OPEN_AI).build(),
+                            ProviderApiKey.builder().provider(LlmProvider.ANTHROPIC).build()),
+                            List.of()));
+
+            var evaluatorConfig = new LlmAsJudgeCode(
+                    LlmAsJudgeModelParameters.builder().build(),
+                    List.of(LlmAsJudgeMessage.builder()
+                            .role(ChatMessageType.USER)
+                            .content("Evaluate {input}")
+                            .build()),
+                    Map.of("input", "input"),
+                    List.of(LlmAsJudgeOutputSchema.builder()
+                            .name("check")
+                            .type(LlmAsJudgeOutputSchemaType.BOOLEAN)
+                            .description("Is it correct?")
+                            .build()));
+
+            var datasetVersion = DatasetVersion.builder()
+                    .id(versionId)
+                    .datasetId(datasetId)
+                    .versionHash(versionHash)
+                    .evaluators(List.of(EvaluatorItem.builder()
+                            .name("test-evaluator")
+                            .type(EvaluatorType.LLM_JUDGE)
+                            .config(JsonUtils.getJsonNodeFromString(JsonUtils.writeValueAsString(evaluatorConfig)))
+                            .build()))
+                    .build();
+
+            when(datasetVersionService.resolveVersionId(workspaceId, datasetId, versionHash))
+                    .thenReturn(versionId);
+            when(datasetVersionService.getVersionById(workspaceId, datasetId, versionId))
+                    .thenReturn(datasetVersion);
+            when(datasetItemService.get(datasetItemId, versionId))
+                    .thenReturn(Mono.just(DatasetItem.builder().id(datasetItemId).build()));
+            when(idGenerator.generateId()).thenReturn(Generators.timeBasedEpochGenerator().generate());
+
+            var metadata = JsonUtils.getJsonNodeFromString(
+                    "{\"test_suite_dataset_id\": \"%s\", \"test_suite_dataset_version_hash\": \"%s\", \"test_suite_dataset_item_id\": \"%s\"}"
+                            .formatted(datasetId, versionHash, datasetItemId));
+
+            var trace = Trace.builder()
+                    .id(Generators.timeBasedEpochGenerator().generate())
+                    .projectId(Generators.timeBasedEpochGenerator().generate())
+                    .name("test-trace")
+                    .startTime(Instant.now())
+                    .endTime(Instant.now())
+                    .input(JsonUtils.getJsonNodeFromString("{\"messages\": [\"hello\"]}"))
+                    .output(JsonUtils.getJsonNodeFromString("{\"output\": \"world\"}"))
+                    .metadata(metadata)
+                    .build();
+
+            sampler.onTracesCreated(new TracesCreated(List.of(trace), workspaceId, "test-user"));
+
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<List<TraceToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
+            verify(onlineScorePublisher).enqueueMessage(captor.capture(), eq(AutomationRuleEvaluatorType.LLM_AS_JUDGE),
+                    isNull());
+
+            var message = captor.getValue().getFirst();
+            assertThat(message.llmAsJudgeCode().model().name())
+                    .isEqualTo(AnthropicModelName.CLAUDE_HAIKU_4_5.toString());
+            assertThat(message.judgeFallbackModels()).containsExactly(
+                    OpenaiModelName.GPT_4O_MINI.toString(),
+                    GeminiModelName.GEMINI_2_0_FLASH.toString());
         }
 
         @Test
@@ -1086,7 +1228,7 @@ class TestSuiteAssertionSamplerTest {
             var event = new TracesCreated(List.of(trace), workspaceId, userName);
             sampler.onTracesCreated(event);
 
-            verify(onlineScorePublisher, never()).enqueueMessage(any(), any());
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
             verify(datasetVersionService, never()).resolveVersionId(any(), any(), any());
         }
     }

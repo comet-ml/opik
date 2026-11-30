@@ -1,4 +1,6 @@
 import React from "react";
+import { useRouter } from "@tanstack/react-router";
+import { StringParam, useQueryParam } from "use-query-params";
 import {
   Check,
   CheckCheck,
@@ -28,6 +30,11 @@ import {
   TooltipTrigger,
 } from "@/ui/tooltip";
 import { Dataset } from "@/types/datasets";
+import { cn } from "@/lib/utils";
+import {
+  COMPARE_EXPERIMENTS_ROUTE,
+  parseExperimentReturnHref,
+} from "./parseExperimentReturnHref";
 
 interface DatasetItemsPageHeaderProps {
   dataset: Dataset | undefined;
@@ -66,6 +73,10 @@ const DatasetItemsPageHeader: React.FunctionComponent<
   onAddItem,
   onExpand,
 }) => {
+  const router = useRouter();
+  const [from] = useQueryParam("from", StringParam);
+  const experimentReturn = parseExperimentReturnHref(from, router.basepath);
+
   const datasetTags = dataset?.tags ?? [];
   const showTags = canEditDatasets || datasetTags.length > 0;
 
@@ -75,14 +86,23 @@ const DatasetItemsPageHeader: React.FunctionComponent<
     <div className="mb-4">
       <div className="mb-4 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <BackButton
-            to={
-              isTestSuite
-                ? "/$workspaceName/projects/$projectId/test-suites"
-                : "/$workspaceName/projects/$projectId/datasets"
-            }
-            tooltip={isTestSuite ? "Back to test suites" : "Back to datasets"}
-          />
+          {experimentReturn ? (
+            <BackButton
+              to={COMPARE_EXPERIMENTS_ROUTE}
+              params={experimentReturn.params}
+              search={router.options.parseSearch(experimentReturn.searchStr)}
+              tooltip="Back to experiment"
+            />
+          ) : (
+            <BackButton
+              to={
+                isTestSuite
+                  ? "/$workspaceName/projects/$projectId/test-suites"
+                  : "/$workspaceName/projects/$projectId/datasets"
+              }
+              tooltip={isTestSuite ? "Back to test suites" : "Back to datasets"}
+            />
+          )}
           {hasDraft && (
             <Tag variant="orange" size="md">
               Draft
@@ -104,15 +124,18 @@ const DatasetItemsPageHeader: React.FunctionComponent<
                 <X className="mr-1 size-4" />
                 Discard changes
               </Button>
-              <Button
-                variant="default"
-                size="sm"
-                onClick={onSaveClick}
-                data-testid="dataset-items-commit-button"
-              >
-                <Check className="mr-1 size-4" />
-                Save changes
-              </Button>
+              {/* Discard stays available so a user who lost edit access can clear the draft. */}
+              {canEditDatasets && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  onClick={onSaveClick}
+                  data-testid="dataset-items-commit-button"
+                >
+                  <Check className="mr-1 size-4" />
+                  Save changes
+                </Button>
+              )}
             </>
           )}
           {canEditDatasets && (
@@ -137,7 +160,7 @@ const DatasetItemsPageHeader: React.FunctionComponent<
             isEmpty={dataset?.dataset_items_count === 0}
             isTestSuite={isTestSuite}
           />
-          {isTestSuite && (
+          {isTestSuite && canEditDatasets && (
             <TooltipWrapper content="Test settings">
               <Button
                 variant="outline"
@@ -202,8 +225,11 @@ const DatasetItemsPageHeader: React.FunctionComponent<
               <div
                 data-testid="dataset-detail-global-assertions-pill"
                 data-count={effectiveAssertions.length}
-                className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border bg-primary-foreground pl-1 pr-1.5"
-                onClick={onSettingsClick}
+                className={cn(
+                  "flex h-6 shrink-0 items-center gap-1 rounded-md border border-border bg-primary-foreground pl-1 pr-1.5",
+                  canEditDatasets && "cursor-pointer",
+                )}
+                onClick={canEditDatasets ? onSettingsClick : undefined}
               >
                 <CheckCheck className="size-3 shrink-0 text-muted-slate" />
                 <span className="comet-body-xs-accented text-foreground">

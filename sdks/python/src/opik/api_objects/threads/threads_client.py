@@ -68,6 +68,7 @@ class ThreadsClient:
                 - `start_time`, `end_time`, `created_at`, `last_updated_at`: DateTime (=, !=, >, >=, <, <=)
                 - `feedback_scores`: Numeric with dot notation (=, !=, >, >=, <, <=, is_empty, is_not_empty)
                 - `tags`, `annotation_queue_ids`: List (=, !=, contains, not_contains, is_empty, is_not_empty)
+                - `comments`: Whether the thread has comments (is_empty, is_not_empty)
                 - `duration`, `number_of_messages`: Numeric (=, !=, >, >=, <, <=)
 
                 Examples:
@@ -99,6 +100,13 @@ class ThreadsClient:
             >>>     project_name="Demo Project",
             >>>     filter_string=f'id = "{thread_id}"',
             >>>     max_results=10)
+
+        Note:
+            AI coding assistants connected to the Opik MCP server can run this search
+            without writing code: ``list("thread", project_name=..., filters=...)``
+            takes the same OQL as ``filter_string``, and
+            ``read("thread", id, project_name=...)`` returns one thread's messages.
+            See https://www.comet.com/docs/opik/mcp-server
         """
         filters = helpers.parse_filter_expressions(
             filter_string,

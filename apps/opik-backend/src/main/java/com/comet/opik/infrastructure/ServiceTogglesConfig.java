@@ -1,14 +1,23 @@
 package com.comet.opik.infrastructure;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.With;
 
 @Data
+@NoArgsConstructor
+// Only for @With; kept from Jackson so config.yml keeps binding through the no-args constructor and its defaults.
+@AllArgsConstructor(access = AccessLevel.PRIVATE, onConstructor_ = @JsonCreator(mode = JsonCreator.Mode.DISABLED))
 public class ServiceTogglesConfig {
 
     @Valid @JsonProperty
@@ -22,6 +31,10 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean guardrailsEnabled;
     @JsonProperty
+    @NotNull boolean guardrailsValidationsEnabled;
+    @JsonProperty
+    @NotNull boolean guardrailsTrainingEnabled;
+    @JsonProperty
     @NotNull boolean opikAIEnabled;
     @JsonProperty
     @NotNull boolean alertsEnabled;
@@ -31,6 +44,8 @@ public class ServiceTogglesConfig {
     @NotNull boolean exportEnabled;
     @JsonProperty
     @NotNull boolean costIntelligenceEnabled;
+    @JsonProperty
+    @NotNull boolean modelPricesEnabled;
     @JsonProperty
     @NotNull boolean datasetVersioningEnabled;
     @JsonProperty
@@ -60,17 +75,38 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean agentInsightsEnabled = true;
     @JsonProperty
+    @NotNull boolean agentInsightsGuidanceEnabled;
+    @JsonProperty
     @NotNull boolean projectHomepageEnabled;
     @JsonProperty
-    @NotNull boolean onlineScoringTracingEnabled;
-    @JsonProperty
     @NotNull boolean annotationQueueAutomationEnabled;
+    @JsonProperty
+    @NotNull boolean eventBridgeAlertsEnabled;
 
     @JsonProperty
     @Min(5) @Max(100) int defaultPageSize;
 
+    // Set per request by the toggles endpoint, never from config. No getter: the shared instance always holds false,
+    // so the code checks CustomChartsConfig.isEnabled instead.
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @With
+    @Getter(AccessLevel.NONE)
+    boolean customChartsEnabledForWorkspace;
+
+    // Set per request by the toggles endpoint, never from config, like customChartsEnabledForWorkspace: topics.enabled
+    // and the caller's workspace eligible for topics. False means the topics read API answers 501 or status disabled.
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @With
+    @Getter(AccessLevel.NONE)
+    boolean topicsEnabled;
+
     @JsonIgnore
     public boolean isAgentInsightsActive() {
         return ollieEnabled && agentInsightsEnabled;
+    }
+
+    @JsonIgnore
+    public boolean isAgentInsightsGuidanceActive() {
+        return isAgentInsightsActive() && agentInsightsGuidanceEnabled;
     }
 }

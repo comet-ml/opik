@@ -24,9 +24,16 @@ import pytest
 import opik
 
 from llm_constants import ANTHROPIC_CLAUDE_HAIKU, OPENAI_GPT_MINI
+from opik_backend.executor_process import PROCESS_NETWORK_ISOLATION_ENV_VAR
 from opik_backend.jobs.optimizer import process_optimizer_job
 
 _PROVIDER = "anthropic"
+
+
+@pytest.fixture(autouse=True)
+def process_workers_unisolated(monkeypatch):
+    """Optimizations run on the CI runner, which is not root on Python 3.14 as isolation needs."""
+    monkeypatch.setenv(PROCESS_NETWORK_ISOLATION_ENV_VAR, "false")
 
 
 _PROVIDER_SECRET_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
@@ -250,12 +257,13 @@ def project_name(opik_client: opik.Opik) -> Iterator[str]:
 
 @pytest.fixture()
 def seeded_sentiment_classification_dataset(
-    opik_client: opik.Opik,
+    opik_client: opik.Opik, project_name: str
 ) -> Iterator[opik.Dataset]:
     """A small sentiment-classification dataset the optimizer can iterate on.
 
     Items expose `text` (referenced by the prompt as `{{text}}`) and `label`
-    (the `equals` metric reference key).
+    (the `equals` metric reference key). Created in the optimization's project,
+    as the backend does for a Studio optimization's dataset.
     """
     name = f"optstudio-e2e-ds-{uuid.uuid4().hex[:8]}"
     items = [
@@ -264,11 +272,11 @@ def seeded_sentiment_classification_dataset(
         {"text": "Gorgeously shot and genuinely thrilling throughout.", "label": "positive"},
         {"text": "Wooden dialogue and a plot full of holes.", "label": "negative"},
     ]
-    dataset = opik_client.get_or_create_dataset(name=name)
+    dataset = opik_client.get_or_create_dataset(name=name, project_name=project_name)
     dataset.insert(items)
     yield dataset
     try:
-        opik_client.delete_dataset(name=name)
+        opik_client.delete_dataset(name=name, project_name=project_name)
     except Exception:
         pass
 

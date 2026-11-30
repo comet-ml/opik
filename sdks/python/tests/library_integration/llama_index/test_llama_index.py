@@ -84,6 +84,14 @@ def test_llama_index__happyflow(
     Settings.transformations = None
 
     from llama_index.core import VectorStoreIndex, SimpleDirectoryReader
+    from llama_index.llms.openai import OpenAI
+    from llama_index.embeddings.openai import OpenAIEmbedding
+
+    Settings.llm = OpenAI(
+        model=llm_constants.OPENAI_GPT_NANO,
+        reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
+    )
+    Settings.embed_model = OpenAIEmbedding(model="text-embedding-3-small")
 
     documents = SimpleDirectoryReader(index_documents_directory).load_data()
     index = VectorStoreIndex.from_documents(documents)
@@ -133,7 +141,6 @@ def test_llama_index__happyflow(
 @pytest.mark.parametrize(
     "project_name, expected_project_name",
     [
-        (None, OPIK_PROJECT_DEFAULT_NAME),
         ("llama-index-integration-test", "llama-index-integration-test"),
     ],
 )
@@ -160,6 +167,14 @@ def test_llama_index__no_index_construction_logging_happyflow(
     Settings.transformations = None
 
     from llama_index.core import VectorStoreIndex, SimpleDirectoryReader
+    from llama_index.llms.openai import OpenAI
+    from llama_index.embeddings.openai import OpenAIEmbedding
+
+    Settings.llm = OpenAI(
+        model=llm_constants.OPENAI_GPT_NANO,
+        reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
+    )
+    Settings.embed_model = OpenAIEmbedding(model="text-embedding-3-small")
 
     documents = SimpleDirectoryReader(index_documents_directory).load_data()
     index = VectorStoreIndex.from_documents(documents)
@@ -196,7 +211,6 @@ def test_llama_index__no_index_construction_logging_happyflow(
 @pytest.mark.parametrize(
     "project_name, expected_project_name",
     [
-        (None, OPIK_PROJECT_DEFAULT_NAME),
         ("llama-index-integration-test", "llama-index-integration-test"),
     ],
 )
@@ -286,7 +300,6 @@ def test_llama_index_chat__happyflow(
 @pytest.mark.parametrize(
     "project_name, expected_project_name",
     [
-        (None, OPIK_PROJECT_DEFAULT_NAME),
         ("llama-index-integration-test", "llama-index-integration-test"),
     ],
 )
@@ -382,7 +395,6 @@ def test_llama_index_stream_chat__happyflow(
 @pytest.mark.parametrize(
     "project_name, expected_project_name",
     [
-        (None, OPIK_PROJECT_DEFAULT_NAME),
         ("llama-index-integration-test", "llama-index-integration-test"),
     ],
 )
@@ -462,7 +474,6 @@ async def test_llama_index_async_chat__happyflow(
 @pytest.mark.parametrize(
     "project_name, expected_project_name",
     [
-        (None, OPIK_PROJECT_DEFAULT_NAME),
         ("llama-index-integration-test", "llama-index-integration-test"),
     ],
 )
@@ -549,7 +560,6 @@ async def test_llama_index_async_stream_chat__happyflow(
 @pytest.mark.parametrize(
     "project_name, expected_project_name",
     [
-        (None, OPIK_PROJECT_DEFAULT_NAME),
         ("llama-index-integration-test", "llama-index-integration-test"),
     ],
 )
@@ -686,7 +696,6 @@ def test_llama_index__used_inside_tracked_function__attached_to_existing_trace(
 @pytest.mark.parametrize(
     "project_name, expected_project_name",
     [
-        (None, OPIK_PROJECT_DEFAULT_NAME),
         ("llama-index-integration-test", "llama-index-integration-test"),
     ],
 )
@@ -935,7 +944,6 @@ def test_llama_index__callback_reused_multiple_times__creates_separate_traces(
 @pytest.mark.parametrize(
     "project_name, expected_project_name",
     [
-        (None, OPIK_PROJECT_DEFAULT_NAME),
         ("llama-index-integration-test", "llama-index-integration-test"),
     ],
 )
@@ -1035,7 +1043,6 @@ def test_llama_index__used_with_start_as_current_trace__attached_to_external_tra
 @pytest.mark.parametrize(
     "project_name, expected_project_name",
     [
-        (None, OPIK_PROJECT_DEFAULT_NAME),
         ("llama-index-integration-test", "llama-index-integration-test"),
     ],
 )
@@ -1136,7 +1143,6 @@ async def test_llama_index_async__used_with_start_as_current_trace__attached_to_
 @pytest.mark.parametrize(
     "project_name, expected_project_name",
     [
-        (None, OPIK_PROJECT_DEFAULT_NAME),
         ("llama-index-integration-test", "llama-index-integration-test"),
     ],
 )
@@ -1315,7 +1321,6 @@ def test_llama_index__query_engine_with_complex_spans__creates_embedding_retriev
 @pytest.mark.parametrize(
     "project_name, expected_project_name",
     [
-        (None, OPIK_PROJECT_DEFAULT_NAME),
         ("llama-index-integration-test", "llama-index-integration-test"),
     ],
 )
@@ -1369,3 +1374,61 @@ def test_llama_index__concurrent_pipelines__thread_safe(
     # Verify all traces have different IDs (no collision)
     trace_ids = {tree.id for tree in fake_backend.trace_trees}
     assert len(trace_ids) == 3
+
+
+def test_llama_index__settings_llm_cannot_be_resolved__user_call_succeeds(
+    fake_backend, monkeypatch
+):
+    from llama_index.core.llms import ChatMessage, MockLLM
+
+    def _raise_resolve_error(*args, **kwargs):
+        raise ImportError("llama-index-llms-openai package not found")
+
+    monkeypatch.setattr(Settings, "_llm", None)
+    monkeypatch.setattr("llama_index.core.settings.resolve_llm", _raise_resolve_error)
+
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    llm = MockLLM(callback_manager=CallbackManager([opik_callback_handler]))
+
+    response = llm.chat([ChatMessage(role="user", content="hi")])
+
+    opik_callback_handler.flush()
+
+    assert "hi" in response.message.content
+    assert len(fake_backend.trace_trees) == 1
+    llm_span = fake_backend.trace_trees[0].spans[0]
+    assert llm_span.type == "llm"
+    assert llm_span.usage is None
+
+
+def test_llama_index__chunking_event__payload_left_intact_and_chunk_count_logged(
+    fake_backend,
+):
+    from llama_index.core import Document
+    from llama_index.core.callbacks import CBEventType, LlamaDebugHandler
+    from llama_index.core.node_parser import SentenceSplitter
+
+    debug_handler = LlamaDebugHandler()
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    callback_manager = CallbackManager([debug_handler, opik_callback_handler])
+    splitter = SentenceSplitter(
+        chunk_size=50, chunk_overlap=0, callback_manager=callback_manager
+    )
+
+    with callback_manager.as_trace("split"):
+        nodes = splitter.get_nodes_from_documents([Document(text="Hello world. " * 30)])
+
+    opik_callback_handler.flush()
+
+    chunking_end_event = debug_handler.get_event_pairs(CBEventType.CHUNKING)[0][1]
+    assert len(chunking_end_event.payload["chunks"]) == len(nodes)
+
+    chunking_spans = [
+        span
+        for trace_tree in fake_backend.trace_trees
+        for node_parsing_span in trace_tree.spans
+        for span in node_parsing_span.spans
+        if span.name == "chunking"
+    ]
+    assert len(chunking_spans) == 1
+    assert chunking_spans[0].output == {"output": {"num_chunks": len(nodes)}}

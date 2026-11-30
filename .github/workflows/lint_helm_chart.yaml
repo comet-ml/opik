@@ -40,10 +40,13 @@ jobs:
 
     steps:
         - name: Checkout
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+          with:
+            # Read-only job (helm only, no git/gh calls): don't leave github.token in .git/config.
+            persist-credentials: false
 
         - name: Install Helm ${{ matrix.helm-version }}
-          uses: azure/setup-helm@v5.0.1
+          uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
           with:
             version: ${{ matrix.helm-version }}
 
@@ -52,7 +55,6 @@ jobs:
               set -e
               cd deployment/helm_chart/opik
               helm repo add mysql https://comet-ml.github.io/comet-mysql-helm/
-              helm repo add bitnami https://charts.bitnami.com/bitnami
               helm repo add clickhouse-operator https://docs.altinity.com/clickhouse-operator
               helm dependency build
               helm lint --values values.yaml .
@@ -66,10 +68,13 @@ jobs:
 
     steps:
         - name: Checkout
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+          with:
+            # Read-only job (helm only, no git/gh calls): don't leave github.token in .git/config.
+            persist-credentials: false
 
         - name: Install Helm
-          uses: azure/setup-helm@v5.0.1
+          uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
           with:
             version: v3.21.0
 
@@ -81,7 +86,6 @@ jobs:
               set -e
               cd deployment/helm_chart/opik
               helm repo add mysql https://comet-ml.github.io/comet-mysql-helm/
-              helm repo add bitnami https://charts.bitnami.com/bitnami
               helm repo add clickhouse-operator https://docs.altinity.com/clickhouse-operator
               helm dependency build
               helm unittest .
@@ -96,7 +100,7 @@ jobs:
 
     steps:
         - name: Checkout
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
           with:
             # This job executes a script from the checked-out tree, which on a
             # pull_request is PR-controlled. Do not leave github.token in
@@ -104,12 +108,15 @@ jobs:
             persist-credentials: false
 
         - name: Install Helm
-          uses: azure/setup-helm@v5.0.1
+          uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
           with:
             version: v3.21.0
 
         - name: Run cold-tier migration script tests
           run: deployment/helm_chart/opik/tests/shell/cold_tier_migration_script_test.sh
+
+        - name: Run tiered-storage TTL script tests
+          run: deployment/helm_chart/opik/tests/shell/tiered_storage_ttl_script_test.sh
 
   # Prove the chart renders equivalently under Helm 3.x and Helm 4.x so we can ship
   # Helm 4 support without changing behavior for Helm 3 users (DND-537). Each version
@@ -123,10 +130,13 @@ jobs:
 
     steps:
         - name: Checkout
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+          with:
+            # Read-only job (helm only, no git/gh calls): don't leave github.token in .git/config.
+            persist-credentials: false
 
         - name: Render with Helm 3.x
-          uses: azure/setup-helm@v5.0.1
+          uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
           with:
             version: v3.21.0
 
@@ -136,14 +146,13 @@ jobs:
               cd deployment/helm_chart/opik
               rm -rf charts Chart.lock
               helm repo add mysql https://comet-ml.github.io/comet-mysql-helm/
-              helm repo add bitnami https://charts.bitnami.com/bitnami
               helm repo add clickhouse-operator https://docs.altinity.com/clickhouse-operator
               helm dependency build
               helm template opik . --values values.yaml > "${RUNNER_TEMP}/render-helm3.yaml"
               cd -
 
         - name: Render with Helm 4.x
-          uses: azure/setup-helm@v5.0.1
+          uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
           with:
             version: v4.2.0
 
@@ -154,7 +163,6 @@ jobs:
               # Wipe Helm 3's resolved deps so Helm 4 runs its own dependency resolution.
               rm -rf charts Chart.lock
               helm repo add mysql https://comet-ml.github.io/comet-mysql-helm/
-              helm repo add bitnami https://charts.bitnami.com/bitnami
               helm repo add clickhouse-operator https://docs.altinity.com/clickhouse-operator
               helm dependency build
               helm template opik . --values values.yaml > "${RUNNER_TEMP}/render-helm4.yaml"

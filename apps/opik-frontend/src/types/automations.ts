@@ -20,6 +20,7 @@ export enum EVALUATORS_RULE_SCOPE {
 export enum UI_EVALUATORS_RULE_TYPE {
   llm_judge = "llm_judge",
   python_code = "python_code",
+  decision_model = "decision_model",
 }
 
 export enum EVAL_TRIGGER_SCOPE {
@@ -28,11 +29,15 @@ export enum EVAL_TRIGGER_SCOPE {
   both = "both",
 }
 
+// The provider API a judge calls when its model has more than one; absent means the model's default.
+export type LLMJudgeModelApi = "decisions";
+
 export interface LLMJudgeModel {
   name: PROVIDER_MODEL_TYPE;
   temperature?: number;
   seed?: number | null;
   custom_parameters?: Record<string, unknown> | null;
+  api?: LLMJudgeModelApi;
 }
 
 export interface LLMJudgeObject {

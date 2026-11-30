@@ -7,6 +7,11 @@ run-name: "SDK Lib Guardrails Tests ${{ github.ref_name }} by @${{ github.actor 
 permissions:
   contents: read
 env:
+  # Retry transient PyPI/network failures longer before failing the build.
+  PIP_RETRIES: 8
+  PIP_DEFAULT_TIMEOUT: 30
+  UV_HTTP_TIMEOUT: 30
+  UV_HTTP_RETRIES: 8
   OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
   OPENAI_ORG_ID:  ${{ secrets.OPENAI_ORG_ID }}
   GUARDRAILS_API_KEY: ${{ secrets.GUARDRAILS_API_KEY }}
@@ -28,19 +33,21 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        python_version: ${{ fromJSON(vars.PYTHON_VERSIONS) }}
+        # Lowest and highest supported Python only: these suites make paid
+        # LLM calls and the intermediate versions add cost without coverage.
+        python_version: ["3.10", "3.14"]
 
     steps:
       - name: Check out code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Python ${{matrix.python_version}}
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{matrix.python_version}}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
       - name: Install opik
         run: uv pip install --system .

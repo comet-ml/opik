@@ -247,7 +247,7 @@ class DatasetsClient:
             Project ID. Takes precedence over project_name when both are provided.
 
         project_name : typing.Optional[str]
-            For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dataset is created at workspace level.
+            For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dataset is created in the Default Project.
 
         type : typing.Optional[DatasetWriteType]
 
@@ -846,9 +846,10 @@ class DatasetsClient:
         self,
         id: str,
         *,
-        experiment_ids: str,
         page: typing.Optional[int] = None,
         size: typing.Optional[int] = None,
+        experiment_ids: typing.Optional[str] = None,
+        dataset_versions: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         search: typing.Optional[str] = None,
@@ -862,11 +863,13 @@ class DatasetsClient:
         ----------
         id : str
 
-        experiment_ids : str
-
         page : typing.Optional[int]
 
         size : typing.Optional[int]
+
+        experiment_ids : typing.Optional[str]
+
+        dataset_versions : typing.Optional[str]
 
         filters : typing.Optional[str]
 
@@ -888,13 +891,14 @@ class DatasetsClient:
         --------
         from Opik import OpikApi
         client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
-        client.datasets.find_dataset_items_with_experiment_items(id='id', experiment_ids='experiment_ids', )
+        client.datasets.find_dataset_items_with_experiment_items(id='id', )
         """
         _response = self._raw_client.find_dataset_items_with_experiment_items(
             id,
-            experiment_ids=experiment_ids,
             page=page,
             size=size,
+            experiment_ids=experiment_ids,
+            dataset_versions=dataset_versions,
             filters=filters,
             sorting=sorting,
             search=search,
@@ -1269,6 +1273,86 @@ class DatasetsClient:
         _response = self._raw_client.start_dataset_export(id, request_options=request_options)
         return _response.data
 
+    def stream_dataset_experiment_items(
+        self,
+        *,
+        dataset_id: typing.Optional[str] = OMIT,
+        dataset_name: typing.Optional[str] = OMIT,
+        project_name: typing.Optional[str] = OMIT,
+        dataset_versions: typing.Optional[typing.Sequence[str]] = OMIT,
+        filters: typing.Optional[str] = OMIT,
+        limit: typing.Optional[int] = OMIT,
+        last_retrieved_experiment_id: typing.Optional[str] = OMIT,
+        last_retrieved_id: typing.Optional[str] = OMIT,
+        truncate: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.Iterator[bytes]:
+        """
+        Stream the experiment items of every regular experiment on a dataset, one experiment item per line.
+        Optimizer trial, mini-batch and mutation experiments are excluded.
+
+        Rows are ordered by experiment, then dataset item. To read the next page, send the id of the last row
+        received as last_retrieved_id; a page with fewer rows than the limit is the last one. Optionally also
+        send its experiment_id as last_retrieved_experiment_id: it is only used if that row was deleted, to
+        resume from the start of its experiment instead of from the start of the stream.
+
+        Parameters
+        ----------
+        dataset_id : typing.Optional[str]
+            Dataset ID. Set this or dataset_name
+
+        dataset_name : typing.Optional[str]
+            Dataset name. Set this or dataset_id
+
+        project_name : typing.Optional[str]
+            Project of the dataset, used with dataset_name
+
+        dataset_versions : typing.Optional[typing.Sequence[str]]
+            Dataset version hashes or tags, such as 'latest'. Only experiments run against one of these versions are included; omit for every version. Returns 404 if any version does not exist
+
+        filters : typing.Optional[str]
+            JSON array of dataset item filters, evaluated against the newest version of each item that the experiments reference
+
+        limit : typing.Optional[int]
+            Maximum number of experiment items to return
+
+        last_retrieved_experiment_id : typing.Optional[str]
+            Optional hint: experiment_id of the last experiment item received. Used only if that item was deleted, to resume from the start of its experiment instead of from the start of the stream. Requires last_retrieved_id
+
+        last_retrieved_id : typing.Optional[str]
+            id of the last experiment item received
+
+        truncate : typing.Optional[bool]
+            Truncate image included in either input, output or metadata
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.Iterator[bytes]
+            Experiment items stream or error during process
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.datasets.stream_dataset_experiment_items()
+        """
+        with self._raw_client.stream_dataset_experiment_items(
+            dataset_id=dataset_id,
+            dataset_name=dataset_name,
+            project_name=project_name,
+            dataset_versions=dataset_versions,
+            filters=filters,
+            limit=limit,
+            last_retrieved_experiment_id=last_retrieved_experiment_id,
+            last_retrieved_id=last_retrieved_id,
+            truncate=truncate,
+            request_options=request_options,
+        ) as r:
+            yield from r.data
+
     def stream_dataset_items(
         self,
         *,
@@ -1403,6 +1487,82 @@ class DatasetsClient:
         _response = self._raw_client.delete_version_tag(id, version_hash, tag, request_options=request_options)
         return _response.data
 
+    def get_dataset_version_by_hash(
+        self, id: str, version_hash: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> DatasetVersionPublic:
+        """
+        Get a specific version by its version hash
+
+        Parameters
+        ----------
+        id : str
+
+        version_hash : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        DatasetVersionPublic
+            Dataset version
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.datasets.get_dataset_version_by_hash(id='id', version_hash='versionHash', )
+        """
+        _response = self._raw_client.get_dataset_version_by_hash(id, version_hash, request_options=request_options)
+        return _response.data
+
+    def update_dataset_version(
+        self,
+        id: str,
+        version_hash: str,
+        *,
+        change_description: typing.Optional[str] = OMIT,
+        tags_to_add: typing.Optional[typing.Sequence[str]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> DatasetVersionPublic:
+        """
+        Update a dataset version's change_description and/or add new tags
+
+        Parameters
+        ----------
+        id : str
+
+        version_hash : str
+
+        change_description : typing.Optional[str]
+            Optional description of changes in this version
+
+        tags_to_add : typing.Optional[typing.Sequence[str]]
+            Optional list of tags to add to this version
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        DatasetVersionPublic
+            Version updated successfully
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.datasets.update_dataset_version(id='id', version_hash='versionHash', )
+        """
+        _response = self._raw_client.update_dataset_version(
+            id,
+            version_hash,
+            change_description=change_description,
+            tags_to_add=tags_to_add,
+            request_options=request_options,
+        )
+        return _response.data
+
     def list_dataset_versions(
         self,
         id: str,
@@ -1500,53 +1660,6 @@ class DatasetsClient:
         """
         _response = self._raw_client.retrieve_dataset_version(
             id, version_name=version_name, request_options=request_options
-        )
-        return _response.data
-
-    def update_dataset_version(
-        self,
-        id: str,
-        version_hash: str,
-        *,
-        change_description: typing.Optional[str] = OMIT,
-        tags_to_add: typing.Optional[typing.Sequence[str]] = OMIT,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> DatasetVersionPublic:
-        """
-        Update a dataset version's change_description and/or add new tags
-
-        Parameters
-        ----------
-        id : str
-
-        version_hash : str
-
-        change_description : typing.Optional[str]
-            Optional description of changes in this version
-
-        tags_to_add : typing.Optional[typing.Sequence[str]]
-            Optional list of tags to add to this version
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        DatasetVersionPublic
-            Version updated successfully
-
-        Examples
-        --------
-        from Opik import OpikApi
-        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
-        client.datasets.update_dataset_version(id='id', version_hash='versionHash', )
-        """
-        _response = self._raw_client.update_dataset_version(
-            id,
-            version_hash,
-            change_description=change_description,
-            tags_to_add=tags_to_add,
-            request_options=request_options,
         )
         return _response.data
 
@@ -1769,7 +1882,7 @@ class AsyncDatasetsClient:
             Project ID. Takes precedence over project_name when both are provided.
 
         project_name : typing.Optional[str]
-            For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dataset is created at workspace level.
+            For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dataset is created in the Default Project.
 
         type : typing.Optional[DatasetWriteType]
 
@@ -2413,9 +2526,10 @@ class AsyncDatasetsClient:
         self,
         id: str,
         *,
-        experiment_ids: str,
         page: typing.Optional[int] = None,
         size: typing.Optional[int] = None,
+        experiment_ids: typing.Optional[str] = None,
+        dataset_versions: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         search: typing.Optional[str] = None,
@@ -2429,11 +2543,13 @@ class AsyncDatasetsClient:
         ----------
         id : str
 
-        experiment_ids : str
-
         page : typing.Optional[int]
 
         size : typing.Optional[int]
+
+        experiment_ids : typing.Optional[str]
+
+        dataset_versions : typing.Optional[str]
 
         filters : typing.Optional[str]
 
@@ -2457,14 +2573,15 @@ class AsyncDatasetsClient:
         import asyncio
         client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
         async def main() -> None:
-            await client.datasets.find_dataset_items_with_experiment_items(id='id', experiment_ids='experiment_ids', )
+            await client.datasets.find_dataset_items_with_experiment_items(id='id', )
         asyncio.run(main())
         """
         _response = await self._raw_client.find_dataset_items_with_experiment_items(
             id,
-            experiment_ids=experiment_ids,
             page=page,
             size=size,
+            experiment_ids=experiment_ids,
+            dataset_versions=dataset_versions,
             filters=filters,
             sorting=sorting,
             search=search,
@@ -2869,6 +2986,90 @@ class AsyncDatasetsClient:
         _response = await self._raw_client.start_dataset_export(id, request_options=request_options)
         return _response.data
 
+    async def stream_dataset_experiment_items(
+        self,
+        *,
+        dataset_id: typing.Optional[str] = OMIT,
+        dataset_name: typing.Optional[str] = OMIT,
+        project_name: typing.Optional[str] = OMIT,
+        dataset_versions: typing.Optional[typing.Sequence[str]] = OMIT,
+        filters: typing.Optional[str] = OMIT,
+        limit: typing.Optional[int] = OMIT,
+        last_retrieved_experiment_id: typing.Optional[str] = OMIT,
+        last_retrieved_id: typing.Optional[str] = OMIT,
+        truncate: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.AsyncIterator[bytes]:
+        """
+        Stream the experiment items of every regular experiment on a dataset, one experiment item per line.
+        Optimizer trial, mini-batch and mutation experiments are excluded.
+
+        Rows are ordered by experiment, then dataset item. To read the next page, send the id of the last row
+        received as last_retrieved_id; a page with fewer rows than the limit is the last one. Optionally also
+        send its experiment_id as last_retrieved_experiment_id: it is only used if that row was deleted, to
+        resume from the start of its experiment instead of from the start of the stream.
+
+        Parameters
+        ----------
+        dataset_id : typing.Optional[str]
+            Dataset ID. Set this or dataset_name
+
+        dataset_name : typing.Optional[str]
+            Dataset name. Set this or dataset_id
+
+        project_name : typing.Optional[str]
+            Project of the dataset, used with dataset_name
+
+        dataset_versions : typing.Optional[typing.Sequence[str]]
+            Dataset version hashes or tags, such as 'latest'. Only experiments run against one of these versions are included; omit for every version. Returns 404 if any version does not exist
+
+        filters : typing.Optional[str]
+            JSON array of dataset item filters, evaluated against the newest version of each item that the experiments reference
+
+        limit : typing.Optional[int]
+            Maximum number of experiment items to return
+
+        last_retrieved_experiment_id : typing.Optional[str]
+            Optional hint: experiment_id of the last experiment item received. Used only if that item was deleted, to resume from the start of its experiment instead of from the start of the stream. Requires last_retrieved_id
+
+        last_retrieved_id : typing.Optional[str]
+            id of the last experiment item received
+
+        truncate : typing.Optional[bool]
+            Truncate image included in either input, output or metadata
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.AsyncIterator[bytes]
+            Experiment items stream or error during process
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.datasets.stream_dataset_experiment_items()
+        asyncio.run(main())
+        """
+        async with self._raw_client.stream_dataset_experiment_items(
+            dataset_id=dataset_id,
+            dataset_name=dataset_name,
+            project_name=project_name,
+            dataset_versions=dataset_versions,
+            filters=filters,
+            limit=limit,
+            last_retrieved_experiment_id=last_retrieved_experiment_id,
+            last_retrieved_id=last_retrieved_id,
+            truncate=truncate,
+            request_options=request_options,
+        ) as r:
+            async for data in r.data:
+                yield data
+
     async def stream_dataset_items(
         self,
         *,
@@ -3015,6 +3216,90 @@ class AsyncDatasetsClient:
         _response = await self._raw_client.delete_version_tag(id, version_hash, tag, request_options=request_options)
         return _response.data
 
+    async def get_dataset_version_by_hash(
+        self, id: str, version_hash: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> DatasetVersionPublic:
+        """
+        Get a specific version by its version hash
+
+        Parameters
+        ----------
+        id : str
+
+        version_hash : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        DatasetVersionPublic
+            Dataset version
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.datasets.get_dataset_version_by_hash(id='id', version_hash='versionHash', )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_dataset_version_by_hash(
+            id, version_hash, request_options=request_options
+        )
+        return _response.data
+
+    async def update_dataset_version(
+        self,
+        id: str,
+        version_hash: str,
+        *,
+        change_description: typing.Optional[str] = OMIT,
+        tags_to_add: typing.Optional[typing.Sequence[str]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> DatasetVersionPublic:
+        """
+        Update a dataset version's change_description and/or add new tags
+
+        Parameters
+        ----------
+        id : str
+
+        version_hash : str
+
+        change_description : typing.Optional[str]
+            Optional description of changes in this version
+
+        tags_to_add : typing.Optional[typing.Sequence[str]]
+            Optional list of tags to add to this version
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        DatasetVersionPublic
+            Version updated successfully
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.datasets.update_dataset_version(id='id', version_hash='versionHash', )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.update_dataset_version(
+            id,
+            version_hash,
+            change_description=change_description,
+            tags_to_add=tags_to_add,
+            request_options=request_options,
+        )
+        return _response.data
+
     async def list_dataset_versions(
         self,
         id: str,
@@ -3123,55 +3408,5 @@ class AsyncDatasetsClient:
         """
         _response = await self._raw_client.retrieve_dataset_version(
             id, version_name=version_name, request_options=request_options
-        )
-        return _response.data
-
-    async def update_dataset_version(
-        self,
-        id: str,
-        version_hash: str,
-        *,
-        change_description: typing.Optional[str] = OMIT,
-        tags_to_add: typing.Optional[typing.Sequence[str]] = OMIT,
-        request_options: typing.Optional[RequestOptions] = None,
-    ) -> DatasetVersionPublic:
-        """
-        Update a dataset version's change_description and/or add new tags
-
-        Parameters
-        ----------
-        id : str
-
-        version_hash : str
-
-        change_description : typing.Optional[str]
-            Optional description of changes in this version
-
-        tags_to_add : typing.Optional[typing.Sequence[str]]
-            Optional list of tags to add to this version
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        DatasetVersionPublic
-            Version updated successfully
-
-        Examples
-        --------
-        from Opik import AsyncOpikApi
-        import asyncio
-        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
-        async def main() -> None:
-            await client.datasets.update_dataset_version(id='id', version_hash='versionHash', )
-        asyncio.run(main())
-        """
-        _response = await self._raw_client.update_dataset_version(
-            id,
-            version_hash,
-            change_description=change_description,
-            tags_to_add=tags_to_add,
-            request_options=request_options,
         )
         return _response.data

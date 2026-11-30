@@ -140,6 +140,7 @@ export enum EXPERIMENT_STATUS {
   COMPLETED = "completed",
   CANCELLED = "cancelled",
   RUNNING = "running",
+  FAILED = "failed",
 }
 
 export enum EVALUATION_METHOD {
@@ -180,6 +181,7 @@ export interface Experiment {
   assertion_scores?: AssertionScoreAverage[];
   created_at: string;
   last_updated_at: string;
+  finished_at?: string | null;
   comments?: CommentItems;
 }
 
@@ -238,9 +240,9 @@ export interface ExperimentsAggregations {
   trace_count: number;
   total_estimated_cost?: number;
   total_estimated_cost_avg?: number;
-  pass_rate?: number;
-  passed_count?: number;
-  total_count?: number;
+  pass_rate_avg?: number;
+  passed_count_sum?: number;
+  total_count_sum?: number;
   duration?: AggregatedDuration;
   feedback_scores?: AggregatedFeedbackScore[];
   experiment_scores?: AggregatedFeedbackScore[];

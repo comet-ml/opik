@@ -15,11 +15,14 @@ import com.comet.opik.domain.filter.FilterStrategy;
 import com.comet.opik.domain.sorting.SortingQueryBuilder;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
+import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.core.Response;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +31,7 @@ import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.sql.SQLIntegrityConstraintViolationException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -74,6 +78,7 @@ class DashboardServiceImpl implements DashboardService {
     private final @NonNull SortingQueryBuilder sortingQueryBuilder;
     private final @NonNull FilterQueryBuilder filterQueryBuilder;
     private final @NonNull ProjectService projectService;
+    private final @NonNull DashboardSavedQueryService dashboardSavedQueryService;
 
     @Override
     public Dashboard create(@NonNull Dashboard dashboard, @NonNull DashboardScope scope) {
@@ -83,6 +88,7 @@ class DashboardServiceImpl implements DashboardService {
         // Generate ID if not provided
         var dashboardId = dashboard.id() != null ? dashboard.id() : idGenerator.generateId();
         IdGenerator.validateVersion(dashboardId, "dashboard");
+        validateOllieCharts(dashboard.config());
 
         final UUID resolvedProjectId;
         if (StringUtils.isNotBlank(dashboard.projectName()) && dashboard.projectId() == null) {
@@ -94,22 +100,14 @@ class DashboardServiceImpl implements DashboardService {
 
         projectService.validateProjectIdExists(resolvedProjectId, workspaceId);
 
-        // Generate slug from name
-        String baseSlug = SlugUtils.generateSlug(dashboard.name());
-
         return template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(DashboardDAO.class);
-
-            // Check for existing slugs to generate unique slug
-            long existingCount = dao.countBySlugPrefix(workspaceId, baseSlug);
-            String uniqueSlug = SlugUtils.generateUniqueSlug(baseSlug, existingCount);
 
             // Build the complete dashboard, forcing the provided scope
             var newDashboard = dashboard.toBuilder()
                     .id(dashboardId)
                     .projectId(resolvedProjectId)
                     .workspaceId(workspaceId)
-                    .slug(uniqueSlug)
                     .type(Optional.ofNullable(dashboard.type()).orElse(DashboardType.MULTI_PROJECT))
                     .scope(scope)
                     .createdBy(userName)
@@ -118,12 +116,12 @@ class DashboardServiceImpl implements DashboardService {
 
             try {
                 dao.save(newDashboard, workspaceId);
-                log.info("Created dashboard with id '{}', name '{}', slug '{}', scope '{}' in workspace '{}'",
-                        dashboardId, dashboard.name(), uniqueSlug, scope, workspaceId);
+                log.info("Created dashboard with id '{}', name '{}', scope '{}' in workspace '{}'",
+                        dashboardId, dashboard.name(), scope, workspaceId);
                 return dao.findById(dashboardId, workspaceId, scope.getValue()).orElseThrow();
             } catch (UnableToExecuteStatementException e) {
                 if (e.getCause() instanceof SQLIntegrityConstraintViolationException) {
-                    log.warn("Dashboard slug constraint violation in workspace '{}'", workspaceId);
+                    log.warn("Dashboard with id '{}' already exists in workspace '{}'", dashboardId, workspaceId);
                     throw new EntityAlreadyExistsException(new ErrorMessage(List.of(DASHBOARD_ALREADY_EXISTS)));
                 } else {
                     throw e;
@@ -232,37 +230,24 @@ class DashboardServiceImpl implements DashboardService {
 
         log.info("Updating dashboard with id '{}' and scope '{}' in workspace '{}'", id, scope, workspaceId);
 
+        if (dashboardUpdate.config() != null) {
+            validateOllieCharts(dashboardUpdate.config());
+        }
+
         return template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(DashboardDAO.class);
 
-            // Generate new slug if name is being updated
-            String newSlug = null;
-            if (StringUtils.isNotBlank(dashboardUpdate.name())) {
-                String baseSlug = SlugUtils.generateSlug(dashboardUpdate.name());
-                long existingCount = dao.countBySlugPrefix(workspaceId, baseSlug);
-                newSlug = SlugUtils.generateUniqueSlug(baseSlug, existingCount);
+            int result = dao.update(workspaceId, id, dashboardUpdate, userName, scope.getValue());
+
+            if (result == 0) {
+                log.warn("Dashboard not found with id '{}' and scope '{}' in workspace '{}'",
+                        id, scope, workspaceId);
+                throw new NotFoundException(DASHBOARD_NOT_FOUND);
             }
 
-            try {
-                int result = dao.update(workspaceId, id, dashboardUpdate, newSlug, userName, scope.getValue());
+            log.info("Updated dashboard with id '{}' and scope '{}' in workspace '{}'", id, scope, workspaceId);
 
-                if (result == 0) {
-                    log.warn("Dashboard not found with id '{}' and scope '{}' in workspace '{}'",
-                            id, scope, workspaceId);
-                    throw new NotFoundException(DASHBOARD_NOT_FOUND);
-                }
-
-                log.info("Updated dashboard with id '{}' and scope '{}' in workspace '{}'", id, scope, workspaceId);
-
-                return dao.findById(id, workspaceId, scope.getValue()).orElseThrow();
-            } catch (UnableToExecuteStatementException e) {
-                if (e.getCause() instanceof SQLIntegrityConstraintViolationException) {
-                    log.warn("Dashboard slug constraint violation in workspace '{}'", workspaceId);
-                    throw new EntityAlreadyExistsException(new ErrorMessage(List.of(DASHBOARD_ALREADY_EXISTS)));
-                } else {
-                    throw e;
-                }
-            }
+            return dao.findById(id, workspaceId, scope.getValue()).orElseThrow();
         });
     }
 
@@ -309,4 +294,15 @@ class DashboardServiceImpl implements DashboardService {
                 ids.size(), scope, workspaceId);
     }
 
+    private void validateOllieCharts(JsonNode config) {
+        var errors = new ArrayList<>(OllieChartWidgets.validate(config));
+        var queryIds = OllieChartWidgets.queryIds(config);
+        var existing = dashboardSavedQueryService.findExistingIds(queryIds);
+        queryIds.stream()
+                .filter(queryId -> !existing.contains(queryId))
+                .forEach(queryId -> errors.add("Dashboard saved query '%s' not found".formatted(queryId)));
+        if (!errors.isEmpty()) {
+            throw new ClientErrorException(Response.status(422).entity(new ErrorMessage(errors)).build());
+        }
+    }
 }

@@ -50,4 +50,27 @@ public class FeatureFlags {
         }
     }
 
+    public boolean isGuardrailsValidationsEnabled() {
+        return config.getServiceToggles() != null && config.getServiceToggles().isGuardrailsValidationsEnabled();
+    }
+
+    /**
+     * @throws ForbiddenException if the backend does not run guardrails
+     */
+    public void checkGuardrailsValidationsEnabled() {
+        if (!isGuardrailsValidationsEnabled()) {
+            log.warn("Guardrails validation service is disabled, returning 403");
+            throw new ForbiddenException("Guardrails validation service is not enabled");
+        }
+    }
+
+    /**
+     * @throws ForbiddenException if the deployment does not let workspaces train guardrail models
+     */
+    public void checkGuardrailsTrainingEnabled() {
+        if (config.getServiceToggles() == null || !config.getServiceToggles().isGuardrailsTrainingEnabled()) {
+            log.warn("Guardrail model training is disabled, returning 403");
+            throw new ForbiddenException("Guardrail model training is not enabled");
+        }
+    }
 }

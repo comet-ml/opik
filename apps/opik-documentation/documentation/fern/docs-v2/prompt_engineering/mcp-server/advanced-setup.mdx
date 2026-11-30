@@ -10,16 +10,30 @@ title: Advanced setup
 everything else: writing the config yourself, checking what each client points
 at, and the difference between the hosted and local server.
 
+## Which setup do I need?
+
+Start from where your Opik runs:
+
+| Your Opik | Server to use | What you need |
+|---|---|---|
+| Opik Cloud (`www.comet.com`) | [Hosted](#hosted-server), or [local](#local-server) | Browser sign-in for the hosted server; an API key and workspace for the local one |
+| A dedicated or self-hosted Comet deployment, such as `https://<company>.comet-hosted.com` | [Hosted](#hosted-server) when your deployment runs it, otherwise [local](#self-hosted-and-dedicated-deployments) | The address you open Comet at. Browser sign-in for the hosted server; an API key and your workspace for the local one |
+| Open-source Opik, such as `http://localhost:5173` | [Local](#open-source-opik) | Your Opik URL; no API key |
+
+`uvx opik mcp configure` checks whether your deployment runs the hosted server and
+uses it when it does. The hosted server does not take API keys: there are no
+headers to add to its URL. If all you have is an API key, use the local server.
+
 ## Check what's configured
 
 Each AI client keeps its own copy of the MCP configuration, and it isn't updated
 when your Opik configuration changes. To see what every detected client points at:
 
-```bash
+```bash wordWrap
 uvx opik mcp status
 ```
 
-```text
+```text wordWrap
   Claude Code
     Config        ~/.claude.json
     Connection    Hosted (HTTP + OAuth)
@@ -43,8 +57,8 @@ matters when you configure by hand:
 
 | | Hosted server | Local server |
 |---|---|---|
-| Available on | Opik Cloud, and any deployment that provides it | Everywhere, and with `--local-server` |
-| Transport | HTTP at `https://www.comet.com/opik/api/v1/mcp` | `uvx opik-mcp` over stdio |
+| Available on | Opik Cloud, and dedicated or self-hosted Comet deployments that run it | Everywhere, and with `--local-server` |
+| Transport | HTTP at `/opik/api/v1/mcp` on your Comet address | `uvx opik-mcp` over stdio |
 | Credentials | Browser sign-in (OAuth); **no API key stored** | `OPIK_API_KEY` in the client's config |
 | Workspace | Chosen at sign-in | Written into the client's config |
 | Needs `uv` | Only for the setup command | Yes, every run |
@@ -60,9 +74,10 @@ confidently. Run `uvx opik configure`, pick a workspace, then re-run
 
 ## Set it up by hand
 
-On Opik Cloud, any MCP client can take the hosted server in one line:
+Any MCP client can take the hosted server in one line. On a dedicated or
+self-hosted Comet deployment, swap in [its own URL](#hosted-server):
 
-```bash
+```bash wordWrap
 npx add-mcp https://www.comet.com/opik/api/v1/mcp --name opik-mcp
 ```
 
@@ -75,34 +90,36 @@ For the skill pack on a client the CLI doesn't cover, the community
 [`skills`](https://github.com/vercel-labs/skills) CLI knows the skill directories
 for 76+ agents (needs Node.js):
 
-```bash
+```bash wordWrap
 npx skills add comet-ml/opik-skills
 ```
 
 ### Hosted server
 
-Every client below asks for the same URL:
+Every client below asks for the hosted server's URL: the address you open Comet
+at, followed by `/opik/api/v1/mcp`.
 
-```text title="Remote MCP server URL"
-https://www.comet.com/opik/api/v1/mcp
-```
+| Your Opik | Remote MCP server URL |
+|---|---|
+| Opik Cloud | `https://www.comet.com/opik/api/v1/mcp` |
+| A dedicated or self-hosted Comet deployment | `https://<company>.comet-hosted.com/opik/api/v1/mcp` |
 
-On a self-hosted deployment this is your own Opik API base plus `/v1/mcp`, and
-the deployment has to run the MCP OAuth authorization server — it is off by
-default. See [MCP OAuth](/self-host/configure/mcp-oauth) for the flags. Where it
-is off, the endpoint has no sign-in routes at all, so use the local server
-instead.
+The examples below use Opik Cloud's URL; swap in yours. Until you sign in, the
+hosted server answers `401 Unauthorized`. A `404 Not Found` means your deployment
+doesn't run it: use the [local server](#self-hosted-and-dedicated-deployments)
+there. On open-source Opik, turning on [MCP OAuth](/self-host/configure/mcp-oauth)
+adds the sign-in routes, not the MCP server itself.
 
 <Tabs>
     <Tab title="Claude Code">
 
-    ```bash
+    ```bash wordWrap
     claude mcp add --transport http opik-mcp https://www.comet.com/opik/api/v1/mcp
     ```
 
     Or edit `~/.claude.json`:
 
-    ```json
+    ```json wordWrap
     {
       "mcpServers": {
         "opik-mcp": {
@@ -115,7 +132,7 @@ instead.
 
     Restart Claude Code, complete the browser sign-in, then ask your assistant:
 
-    ```text title="Check it worked"
+    ```text title="Check it worked" wordWrap
     List my Opik projects.
     ```
 
@@ -124,7 +141,7 @@ instead.
 
     Edit `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (project):
 
-    ```json
+    ```json wordWrap
     {
       "mcpServers": {
         "opik-mcp": {
@@ -143,7 +160,7 @@ instead.
 
     Create or open `.vscode/mcp.json` in your workspace:
 
-    ```json
+    ```json wordWrap
     {
       "servers": {
         "opik-mcp": {
@@ -159,7 +176,7 @@ instead.
     </Tab>
     <Tab title="Codex">
 
-    ```bash
+    ```bash wordWrap
     codex mcp add opik-mcp --url https://www.comet.com/opik/api/v1/mcp
     ```
 
@@ -196,14 +213,14 @@ client's `env` block.
 
 <Tip>
 `OPIK_WORKSPACE` is **optional** — omit it and the server uses the `default`
-workspace, which is correct for local and OSS installs. Set it only if you
-connect to a named cloud workspace.
+workspace, which is correct for open-source Opik. Set it on Opik Cloud and on
+Comet deployments.
 </Tip>
 
 <Tabs>
     <Tab title="Claude Code">
 
-    ```bash
+    ```bash wordWrap
     claude mcp add --transport stdio opik-mcp \
       --env OPIK_API_KEY=<your-key> \
       --env OPIK_WORKSPACE=<your-workspace> \
@@ -212,7 +229,7 @@ connect to a named cloud workspace.
 
     Or edit `~/.claude.json`:
 
-    ```json
+    ```json wordWrap
     {
       "mcpServers": {
         "opik-mcp": {
@@ -235,7 +252,7 @@ connect to a named cloud workspace.
 
     Edit `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (project):
 
-    ```json
+    ```json wordWrap
     {
       "mcpServers": {
         "opik-mcp": {
@@ -259,7 +276,7 @@ connect to a named cloud workspace.
     Create or open `.vscode/mcp.json`, or run the
     **MCP: Open User Configuration** command to add it globally:
 
-    ```json
+    ```json wordWrap
     {
       "servers": {
         "opik-mcp": {
@@ -281,7 +298,7 @@ connect to a named cloud workspace.
     </Tab>
     <Tab title="Codex">
 
-    ```bash
+    ```bash wordWrap
     codex mcp add opik-mcp \
       --env OPIK_API_KEY=<your-key> \
       --env OPIK_WORKSPACE=<your-workspace> \
@@ -290,7 +307,7 @@ connect to a named cloud workspace.
 
     Or add an `[mcp_servers.opik-mcp]` table to `~/.codex/config.toml`:
 
-    ```toml
+    ```toml wordWrap
     [mcp_servers.opik-mcp]
     command = "uvx"
     args = ["opik-mcp"]
@@ -312,7 +329,7 @@ connect to a named cloud workspace.
     `$OPENCODE_CONFIG_DIR`). opencode uses its own vocabulary: `local` rather than
     `stdio`, one `command` list, and `environment` rather than `env`:
 
-    ```json
+    ```json wordWrap
     {
       "mcp": {
         "opik-mcp": {
@@ -331,22 +348,143 @@ connect to a named cloud workspace.
     </Tab>
 </Tabs>
 
-<Tip>
-**Self-hosted Opik.** Add `COMET_URL_OVERRIDE` to the `env` block, and `OPIK_URL`
-if Opik lives at a non-default path.
-</Tip>
+### Self-hosted and dedicated deployments
+
+When your dedicated or self-hosted Comet deployment runs the hosted server, use
+it: point your client at [your deployment's URL](#hosted-server), or let the CLI
+write it. The URL is all it needs:
+
+```bash wordWrap
+uvx opik mcp configure --ai-client cursor --deployment self-hosted \
+  --url https://<company>.comet-hosted.com
+```
+
+Otherwise, use the local server and tell it where your Comet is. You need three
+values:
+
+| Variable | Value | Where to find it |
+|---|---|---|
+| `COMET_URL_OVERRIDE` | The address you open Comet at, with no `/opik` and no trailing slash, such as `https://<company>.comet-hosted.com` | Your browser's address bar. The server adds `/opik/api` itself |
+| `OPIK_API_KEY` | Your API key | Account settings, or the user menu at the top right of Comet |
+| `OPIK_WORKSPACE` | Your workspace name | The address bar, right after `/opik/` |
+
+<Tabs>
+    <Tab title="Claude Code">
+
+    ```bash
+    claude mcp add --transport stdio opik-mcp \
+      --env OPIK_API_KEY=<your-key> \
+      --env OPIK_WORKSPACE=<your-workspace> \
+      --env COMET_URL_OVERRIDE=https://<company>.comet-hosted.com \
+      -- uvx opik-mcp
+    ```
+
+    Or edit `~/.claude.json`, or `.mcp.json` in your project:
+
+    ```json
+    {
+      "mcpServers": {
+        "opik-mcp": {
+          "type": "stdio",
+          "command": "uvx",
+          "args": ["opik-mcp"],
+          "env": {
+            "OPIK_API_KEY": "<your-key>",
+            "OPIK_WORKSPACE": "<your-workspace>",
+            "COMET_URL_OVERRIDE": "https://<company>.comet-hosted.com"
+          }
+        }
+      }
+    }
+    ```
+
+    Restart Claude Code and verify with `/mcp`.
+
+    </Tab>
+    <Tab title="Cursor">
+
+    Edit `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (project):
+
+    ```json
+    {
+      "mcpServers": {
+        "opik-mcp": {
+          "type": "stdio",
+          "command": "uvx",
+          "args": ["opik-mcp"],
+          "env": {
+            "OPIK_API_KEY": "<your-key>",
+            "OPIK_WORKSPACE": "<your-workspace>",
+            "COMET_URL_OVERRIDE": "https://<company>.comet-hosted.com"
+          }
+        }
+      }
+    }
+    ```
+
+    Reload Cursor; the green dot next to `opik-mcp` confirms the connection.
+
+    </Tab>
+    <Tab title="Other clients">
+
+    Take the client's block from [Local server](#local-server) and add
+    `COMET_URL_OVERRIDE` to its `env` block (`environment` in opencode, or
+    `--env` on the `codex mcp add` command line).
+
+    </Tab>
+</Tabs>
+
+Or let the CLI write it. Set `OPIK_API_KEY` in your environment first; it is not
+read from the command line:
+
+```bash
+uvx opik mcp configure --ai-client cursor --deployment self-hosted --local-server \
+  --url https://<company>.comet-hosted.com --workspace <your-workspace>
+```
+
+On a Comet deployment where Opik lives at a non-default path, set `OPIK_URL` to
+the full Opik REST base as well.
+
+### Open-source Opik
+
+Open-source Opik, whether on your machine or your own Kubernetes cluster, has no
+hosted server: use the local server. Set `OPIK_URL` to the full Opik REST base,
+such as `http://localhost:5173/api`, and leave out `OPIK_API_KEY` and
+`OPIK_WORKSPACE`. Or let the CLI write it:
+
+```bash wordWrap
+uvx opik mcp configure --ai-client cursor --deployment local --url http://localhost:5173
+```
 
 ## From a script or CI
 
 Setup writes into your AI client's own configuration, so a run with no terminal
 writes nothing unless you name the client:
 
-```bash
+```bash wordWrap
 uvx opik mcp configure --ai-client cursor --skills
 ```
 
+`--ai-client` takes `claude-code` (or `claude`), `cursor`, `vscode`, `codex`,
+`opencode`, or `all`; repeat it for several. `--skills` installs the skill pack
+without asking, `--no-skills` skips it.
+
 Credentials come from `~/.opik.config`, or from `OPIK_API_KEY` and
 `OPIK_WORKSPACE` already in the environment, such as a CI secret — do not paste
-the key into the command line. `--ai-client` takes `claude-code`, `cursor`,
-`vscode`, `codex`, `opencode`, or `all`; repeat it for several. `--skills`
-installs the skill pack without asking, `--no-skills` skips it.
+the key into the command line. A saved Opik that needs a key and has none stops
+and asks for `OPIK_API_KEY`. With no `~/.opik.config`, no `OPIK_URL_OVERRIDE`
+or `OPIK_API_KEY`, and no `--deployment`, it uses a local Opik that answers at
+`http://localhost:5173`.
+
+`--deployment` picks which Opik to connect to instead, and sets the saved
+configuration aside for that run. `cloud` needs no API key: the client signs in
+through the browser. `self-hosted` needs only `--url` when the Comet platform runs
+the hosted MCP server, which signs in the same way. Without one, or with
+`--local-server`, it reads the key from `OPIK_API_KEY` only, and the workspace
+from `--workspace` or `OPIK_WORKSPACE`.
+
+```bash wordWrap
+uvx opik mcp configure --ai-client cursor --deployment cloud
+uvx opik mcp configure --ai-client cursor --deployment local --url http://opik.internal:5173
+uvx opik mcp configure --ai-client cursor --deployment self-hosted --url https://comet.example.com
+```

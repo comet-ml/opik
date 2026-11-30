@@ -1,5 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.AnnotationQueue;
+import com.comet.opik.api.AnnotationQueueReference;
 import com.comet.opik.api.BatchDelete;
 import com.comet.opik.api.BatchDeleteByProject;
 import com.comet.opik.api.Comment;
@@ -14,6 +16,7 @@ import com.comet.opik.api.FeedbackScoreBatchContainer;
 import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem.FeedbackScoreBatchItemBuilder;
 import com.comet.opik.api.FeedbackScoreNames;
+import com.comet.opik.api.Guardrail;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.ReactServiceErrorResponse;
 import com.comet.opik.api.ScoreSource;
@@ -47,14 +50,19 @@ import com.comet.opik.api.resources.utils.DurationUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.PayloadCases;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
+import com.comet.opik.api.resources.utils.SlimPayloadStorageCheck;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.api.resources.utils.resources.AnnotationQueuesResourceClient;
 import com.comet.opik.api.resources.utils.resources.AttachmentResourceClient;
 import com.comet.opik.api.resources.utils.resources.DatasetResourceClient;
 import com.comet.opik.api.resources.utils.resources.EnvironmentsResourceClient;
 import com.comet.opik.api.resources.utils.resources.ExperimentResourceClient;
+import com.comet.opik.api.resources.utils.resources.GuardrailsGenerator;
+import com.comet.opik.api.resources.utils.resources.GuardrailsResourceClient;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.ThreadCommentResourceClient;
@@ -67,7 +75,9 @@ import com.comet.opik.api.sorting.SortableFields;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.EnvironmentService;
 import com.comet.opik.domain.FeedbackScoreMapper;
+import com.comet.opik.domain.GuardrailsMapper;
 import com.comet.opik.domain.SpanType;
+import com.comet.opik.domain.ThreadDAOTestQueries;
 import com.comet.opik.domain.cost.CostService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
@@ -78,7 +88,9 @@ import com.comet.opik.podam.InRangeStrategy;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.AttachmentPayloadUtilsTest;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.template.TemplateUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
@@ -93,6 +105,7 @@ import lombok.Builder;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.Pair;
 import org.apache.http.HttpStatus;
 import org.assertj.core.api.Assertions;
@@ -102,6 +115,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -131,10 +145,12 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.AbstractMap;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -163,6 +179,7 @@ import static com.comet.opik.api.resources.utils.TestHttpClientUtils.PROJECT_NAM
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.PROJECT_NOT_FOUND_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
 import static com.comet.opik.api.resources.utils.TestUtils.toURLEncodedQueryParam;
+import static com.comet.opik.api.resources.utils.traces.TraceAssertions.IGNORED_FIELDS_SCORES;
 import static com.comet.opik.api.validation.InRangeValidator.MAX_ANALYTICS_DB;
 import static com.comet.opik.api.validation.InRangeValidator.MAX_ANALYTICS_DB_PRECISION_9;
 import static com.comet.opik.api.validation.InRangeValidator.MIN_ANALYTICS_DB;
@@ -244,6 +261,9 @@ class TracesResourceTest {
     private DatasetResourceClient datasetResourceClient;
     private ExperimentResourceClient experimentResourceClient;
     private EnvironmentsResourceClient environmentsResourceClient;
+    private GuardrailsResourceClient guardrailsResourceClient;
+    private AnnotationQueuesResourceClient annotationQueuesResourceClient;
+    private final GuardrailsGenerator guardrailsGenerator = new GuardrailsGenerator();
 
     @BeforeAll
     void setUpAll(ClientSupport client) {
@@ -263,6 +283,8 @@ class TracesResourceTest {
         this.datasetResourceClient = new DatasetResourceClient(this.client, baseURI);
         this.experimentResourceClient = new ExperimentResourceClient(this.client, baseURI, factory);
         this.environmentsResourceClient = new EnvironmentsResourceClient(this.client, baseURI);
+        this.guardrailsResourceClient = new GuardrailsResourceClient(this.client, baseURI);
+        this.annotationQueuesResourceClient = new AnnotationQueuesResourceClient(this.client, baseURI);
     }
 
     private void mockTargetWorkspace(String apiKey, String workspaceName, String workspaceId) {
@@ -2383,6 +2405,291 @@ class TracesResourceTest {
         }
     }
 
+    @Nested
+    @DisplayName("Trace id in more than one project:")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class TraceIdInMultipleProjects {
+
+        private static final String[] AGGREGATE_FIELDS = {"totalEstimatedCost", "spanCount", "llmSpanCount",
+                "hasToolSpans", "providers", "spanFeedbackScores", "guardrailsValidations", "annotationQueues"};
+
+        private static final String[] IGNORED_FIELDS_AGGREGATES = Arrays.stream(IGNORED_FIELDS_SCORES)
+                .map(field -> "spanFeedbackScores." + field)
+                .toArray(String[]::new);
+
+        @Test
+        @DisplayName("when a trace id exists in two projects, then get by id returns the trace with the highest project id and only its project's data")
+        void getTrace__whenTraceIdExistsInTwoProjects__thenReturnHighestProjectWithItsOwnData() {
+            var sharedTrace = createSharedTrace();
+
+            assertSharedTrace(sharedTrace, ExpectedTraces.builder()
+                    .returned(sharedTrace.returned().expectedTrace())
+                    .other(sharedTrace.other().expectedTrace())
+                    .build());
+        }
+
+        Stream<Arguments> writeByTraceId() {
+            return Stream.of(
+                    arguments(Named.of("score create", (Function<SharedTrace, ExpectedTraces>) this::createScore)),
+                    arguments(Named.of("score delete", (Function<SharedTrace, ExpectedTraces>) this::deleteScore)),
+                    arguments(Named.of("comment create",
+                            (Function<SharedTrace, ExpectedTraces>) this::createComment)),
+                    arguments(Named.of("comment update",
+                            (Function<SharedTrace, ExpectedTraces>) this::updateComment)));
+        }
+
+        @ParameterizedTest
+        @MethodSource("writeByTraceId")
+        @DisplayName("when a trace id exists in two projects, then a write by trace id acts on the project that get by id returns")
+        void write__whenTraceIdExistsInTwoProjects__thenActOnReturnedProject(
+                Function<SharedTrace, ExpectedTraces> write) {
+            var sharedTrace = createSharedTrace();
+
+            var expectedTraces = write.apply(sharedTrace);
+
+            assertSharedTrace(sharedTrace, expectedTraces);
+        }
+
+        /**
+         * Logs the same trace id in two projects, each with its own spans, trace scores (one name shared by both
+         * projects), span scores, comment, guardrails and annotation queue. The trace in the project that is not
+         * returned by id is created first, so its comment is added while it is the only project with that trace id.
+         */
+        private SharedTrace createSharedTrace() {
+            // ClickHouse compares project_id as a string, so the trace by id comes from the larger UUID string.
+            var projects = Stream.generate(() -> "project-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                    .limit(2)
+                    .map(name -> Map.entry(name, projectResourceClient.createProject(name, API_KEY, TEST_WORKSPACE)))
+                    .sorted(Map.Entry.comparingByValue(Comparator.comparing(UUID::toString)))
+                    .toList();
+
+            var id = generator.generate();
+            var sharedScoreName = RandomStringUtils.secure().nextAlphanumeric(32);
+
+            // Per project: the batch endpoint keeps one trace per id, and the comment of the project that is not
+            // returned has to be added before the other project's trace exists.
+            var other = createTraceWithComment(id, projects.getFirst().getKey(), projects.getFirst().getValue(),
+                    sharedScoreName);
+            var returned = createTraceWithComment(id, projects.getLast().getKey(), projects.getLast().getValue(),
+                    sharedScoreName);
+            var seeds = List.of(other, returned);
+
+            // One request each, covering both projects.
+            batchCreateSpansAndAssert(seeds.stream().flatMap(seed -> seed.spans().stream()).toList(), API_KEY,
+                    TEST_WORKSPACE);
+            traceResourceClient.feedbackScores(seeds.stream().flatMap(seed -> seed.traceScores().stream()).toList(),
+                    API_KEY, TEST_WORKSPACE);
+            spanResourceClient.feedbackScores(seeds.stream().flatMap(seed -> seed.spanScores().stream()).toList(),
+                    API_KEY, TEST_WORKSPACE);
+            guardrailsResourceClient.addBatch(seeds.stream().flatMap(seed -> seed.guardrails().stream()).toList(),
+                    API_KEY, TEST_WORKSPACE);
+            annotationQueuesResourceClient.createAnnotationQueueBatch(
+                    seeds.stream().map(ProjectSeed::queue).collect(Collectors.toCollection(LinkedHashSet::new)),
+                    API_KEY, TEST_WORKSPACE, HttpStatus.SC_NO_CONTENT);
+            seeds.forEach(seed -> annotationQueuesResourceClient.addItemsToAnnotationQueue(seed.queue().id(),
+                    Set.of(id), API_KEY, TEST_WORKSPACE, HttpStatus.SC_NO_CONTENT));
+
+            return SharedTrace.builder()
+                    .id(id)
+                    .returned(toProjectTrace(returned))
+                    .other(toProjectTrace(other))
+                    .sharedScoreName(sharedScoreName)
+                    .build();
+        }
+
+        /** Creates the trace and its comment, and generates the rest of the project's data without sending it. */
+        private ProjectSeed createTraceWithComment(UUID id, String projectName, UUID projectId,
+                String sharedScoreName) {
+            var trace = createTrace().toBuilder()
+                    .id(id)
+                    .projectName(projectName)
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(trace), API_KEY, TEST_WORKSPACE);
+
+            var comment = traceResourceClient.generateAndCreateComment(id, API_KEY, TEST_WORKSPACE,
+                    HttpStatus.SC_CREATED);
+
+            var spans = PodamFactoryUtils.manufacturePojoList(factory, Span.class).stream()
+                    .map(span -> span.toBuilder()
+                            .projectName(projectName)
+                            .traceId(id)
+                            .parentSpanId(null)
+                            .build())
+                    .toList();
+
+            var traceScores = Stream.concat(
+                    PodamFactoryUtils.manufacturePojoList(factory, FeedbackScoreBatchItem.class).stream(),
+                    Stream.of(factory.manufacturePojo(FeedbackScoreBatchItem.class).toBuilder()
+                            .name(sharedScoreName)
+                            .build()))
+                    .<FeedbackScoreBatchItem>map(score -> score.toBuilder()
+                            .id(id)
+                            .projectName(projectName)
+                            .build())
+                    .toList();
+
+            var spanScores = spans.stream()
+                    .<FeedbackScoreBatchItem>map(
+                            span -> factory.manufacturePojo(FeedbackScoreBatchItem.class).toBuilder()
+                                    .id(span.id())
+                                    .projectName(projectName)
+                                    .build())
+                    .toList();
+
+            var queue = factory.manufacturePojo(AnnotationQueue.class).toBuilder()
+                    .projectId(projectId)
+                    .scope(AnnotationQueue.AnnotationScope.TRACE)
+                    .build();
+
+            return ProjectSeed.builder()
+                    .projectName(projectName)
+                    .projectId(projectId)
+                    .trace(trace)
+                    .comment(comment)
+                    .spans(spans)
+                    .traceScores(traceScores)
+                    .spanScores(spanScores)
+                    .guardrails(guardrailsGenerator.generateGuardrailsForTrace(id, spans.getFirst().id(), projectName))
+                    .queue(queue)
+                    .build();
+        }
+
+        private ProjectTrace toProjectTrace(ProjectSeed seed) {
+            var spans = seed.spans();
+            var expectedTrace = seed.trace().toBuilder()
+                    .usage(aggregateSpansUsage(spans))
+                    .totalEstimatedCost(getTotalEstimatedCost(spans))
+                    .spanCount(spans.size())
+                    .llmSpanCount((int) spans.stream().filter(span -> span.type() == SpanType.llm).count())
+                    .hasToolSpans(spans.stream().anyMatch(span -> span.type() == SpanType.tool))
+                    .providers(spans.stream()
+                            .map(Span::provider)
+                            .filter(StringUtils::isNotEmpty)
+                            .distinct()
+                            .sorted()
+                            .toList())
+                    .feedbackScores(
+                            seed.traceScores().stream().map(TracesResourceTest.this::mapFeedbackScore).toList())
+                    .spanFeedbackScores(
+                            seed.spanScores().stream().map(TracesResourceTest.this::mapFeedbackScore).toList())
+                    .comments(List.of(seed.comment()))
+                    .guardrailsValidations(GuardrailsMapper.INSTANCE.mapToValidations(seed.guardrails()))
+                    .annotationQueues(List.of(new AnnotationQueueReference(seed.queue().id(), seed.queue().name())))
+                    .build();
+
+            return ProjectTrace.builder()
+                    .projectName(seed.projectName())
+                    .projectId(seed.projectId())
+                    .expectedTrace(expectedTrace)
+                    .comment(seed.comment())
+                    .build();
+        }
+
+        private void assertSharedTrace(SharedTrace sharedTrace, ExpectedTraces expectedTraces) {
+            var actualTrace = getAndAssert(expectedTraces.returned(), sharedTrace.returned().projectId(), API_KEY,
+                    TEST_WORKSPACE);
+            assertAggregates(actualTrace, expectedTraces.returned());
+
+            assertProjectTrace(sharedTrace.returned(), expectedTraces.returned());
+            assertProjectTrace(sharedTrace.other(), expectedTraces.other());
+        }
+
+        private void assertProjectTrace(ProjectTrace projectTrace, Trace expectedTrace) {
+            var actualTraces = traceResourceClient.getTraces(projectTrace.projectName(), null, API_KEY,
+                    TEST_WORKSPACE, null, null, 10, Map.of()).content();
+
+            TraceAssertions.assertTraces(actualTraces, List.of(expectedTrace), USER);
+            assertThat(actualTraces.getFirst().projectId()).isEqualTo(projectTrace.projectId());
+            assertAggregates(actualTraces.getFirst(), expectedTrace);
+        }
+
+        /** Compares the fields that {@link TraceAssertions} ignores or only checks when present. */
+        private void assertAggregates(Trace actualTrace, Trace expectedTrace) {
+            assertThat(actualTrace)
+                    .usingRecursiveComparison()
+                    .comparingOnlyFields(AGGREGATE_FIELDS)
+                    .ignoringFields(IGNORED_FIELDS_AGGREGATES)
+                    .ignoringCollectionOrder()
+                    .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                    .isEqualTo(expectedTrace);
+            // TraceAssertions skips comments when the actual trace has none, so a lost comments join would pass it.
+            assertComments(expectedTrace.comments(), actualTrace.comments());
+        }
+
+        private ExpectedTraces createScore(SharedTrace sharedTrace) {
+            var score = factory.manufacturePojo(FeedbackScore.class);
+            traceResourceClient.feedbackScore(sharedTrace.id(), score, TEST_WORKSPACE, API_KEY);
+
+            var returned = sharedTrace.returned().expectedTrace();
+            var feedbackScores = Stream.concat(returned.feedbackScores().stream(), Stream.of(score)).toList();
+            return ExpectedTraces.builder()
+                    .returned(returned.toBuilder().feedbackScores(feedbackScores).build())
+                    .other(sharedTrace.other().expectedTrace())
+                    .build();
+        }
+
+        private ExpectedTraces deleteScore(SharedTrace sharedTrace) {
+            traceResourceClient.deleteTraceFeedbackScore(
+                    DeleteFeedbackScore.builder().name(sharedTrace.sharedScoreName()).build(),
+                    sharedTrace.id(), API_KEY, TEST_WORKSPACE);
+
+            var returned = sharedTrace.returned().expectedTrace();
+            var feedbackScores = returned.feedbackScores().stream()
+                    .filter(score -> !score.name().equals(sharedTrace.sharedScoreName()))
+                    .toList();
+            return ExpectedTraces.builder()
+                    .returned(returned.toBuilder().feedbackScores(feedbackScores).build())
+                    .other(sharedTrace.other().expectedTrace())
+                    .build();
+        }
+
+        private ExpectedTraces createComment(SharedTrace sharedTrace) {
+            var comment = traceResourceClient.generateAndCreateComment(sharedTrace.id(), API_KEY, TEST_WORKSPACE,
+                    HttpStatus.SC_CREATED);
+
+            var returned = sharedTrace.returned().expectedTrace();
+            var comments = Stream.concat(returned.comments().stream(), Stream.of(comment))
+                    .sorted(Comparator.comparing(Comment::id))
+                    .toList();
+            return ExpectedTraces.builder()
+                    .returned(returned.toBuilder().comments(comments).build())
+                    .other(sharedTrace.other().expectedTrace())
+                    .build();
+        }
+
+        private ExpectedTraces updateComment(SharedTrace sharedTrace) {
+            // The comment of the project that is not returned by id, added before the other project existed.
+            var comment = sharedTrace.other().comment();
+            var text = RandomStringUtils.secure().nextAlphanumeric(32);
+            traceResourceClient.updateComment(text, comment.id(), API_KEY, TEST_WORKSPACE, HttpStatus.SC_NO_CONTENT);
+
+            return ExpectedTraces.builder()
+                    .returned(sharedTrace.returned().expectedTrace())
+                    .other(sharedTrace.other().expectedTrace().toBuilder()
+                            .comments(List.of(comment.toBuilder().text(text).build()))
+                            .build())
+                    .build();
+        }
+
+        @Builder(toBuilder = true)
+        private record ProjectSeed(String projectName, UUID projectId, Trace trace, Comment comment, List<Span> spans,
+                List<FeedbackScoreBatchItem> traceScores, List<FeedbackScoreBatchItem> spanScores,
+                List<Guardrail> guardrails, AnnotationQueue queue) {
+        }
+
+        @Builder(toBuilder = true)
+        private record ProjectTrace(String projectName, UUID projectId, Trace expectedTrace, Comment comment) {
+        }
+
+        @Builder(toBuilder = true)
+        private record SharedTrace(UUID id, ProjectTrace returned, ProjectTrace other, String sharedScoreName) {
+        }
+
+        @Builder(toBuilder = true)
+        private record ExpectedTraces(Trace returned, Trace other) {
+        }
+    }
+
     private Trace createTrace() {
         return fromBuilder(factory.manufacturePojo(Trace.class).toBuilder());
     }
@@ -2404,6 +2711,46 @@ class TracesResourceTest {
 
     private void create(UUID entityId, FeedbackScore score, String workspaceName, String apiKey) {
         traceResourceClient.feedbackScore(entityId, score, workspaceName, apiKey);
+    }
+
+    @Nested
+    @DisplayName("Payload storage:")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class PayloadStorage {
+
+        Stream<JsonNode> batchAndSingleCreateStoreTheSamePayload() {
+            return PayloadCases.payloads();
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a batch create and a single create store the same input and output")
+        void batchAndSingleCreateStoreTheSamePayload(JsonNode payload) {
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var batchTrace = PayloadCases.trace(factory, projectName, payload);
+            var singleTrace = PayloadCases.trace(factory, projectName, payload);
+
+            traceResourceClient.batchCreateTraces(List.of(batchTrace), API_KEY, TEST_WORKSPACE);
+            traceResourceClient.createTrace(singleTrace, API_KEY, TEST_WORKSPACE);
+
+            getAndAssert(batchTrace, null, API_KEY, TEST_WORKSPACE);
+            getAndAssert(singleTrace, null, API_KEY, TEST_WORKSPACE);
+        }
+
+        @Test
+        @DisplayName("a batch create and a single create store the same slim input and output")
+        void batchAndSingleCreateStoreTheSameSlimPayload() {
+            SlimPayloadStorageCheck.builder()
+                    .traceResourceClient(traceResourceClient)
+                    .projectResourceClient(projectResourceClient)
+                    .experimentResourceClient(experimentResourceClient)
+                    .factory(factory)
+                    .apiKey(API_KEY)
+                    .workspaceName(TEST_WORKSPACE)
+                    .user(USER)
+                    .build()
+                    .assertBatchAndSingleCreateStoreTheSameSlimPayload();
+        }
     }
 
     private Trace getAndAssert(Trace expectedTrace, UUID expectedProjectId, String apiKey, String workspaceName) {
@@ -2433,6 +2780,21 @@ class TracesResourceTest {
     @DisplayName("Create:")
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class CreateTrace {
+
+        @Test
+        void create__whenProjectNameTooLong__thenReturnUnprocessableEntity() {
+            var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .projectName(RandomStringUtils.secure().nextAlphanumeric(Project.NAME_MAX_LENGTH + 1))
+                    .usage(null)
+                    .feedbackScores(null)
+                    .build();
+
+            try (var actualResponse = traceResourceClient.callCreateTrace(trace, API_KEY, TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+                var expectedError = new ErrorMessage(List.of("projectName cannot exceed 150 characters"));
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+        }
 
         @Test
         @DisplayName("Success")
@@ -2939,6 +3301,22 @@ class TracesResourceTest {
                     API_KEY);
         }
 
+        @Test
+        void batch__whenProjectNameTooLong__thenReturnUnprocessableEntity() {
+            var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .projectName(RandomStringUtils.secure().nextAlphanumeric(Project.NAME_MAX_LENGTH + 1))
+                    .usage(null)
+                    .feedbackScores(null)
+                    .build();
+
+            try (var actualResponse = traceResourceClient.callBatchCreateTraces(List.of(trace), API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+                var expectedError = new ErrorMessage(List.of("traces[0].projectName cannot exceed 150 characters"));
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+        }
+
         @ParameterizedTest
         @MethodSource
         void batch__whenSendingMultipleTracesWithSameId__dedupeTraces__thenReturnNoContent(
@@ -3428,9 +3806,10 @@ class TracesResourceTest {
                 assertThat(retrieved.id()).isEqualTo(trace.id());
             }
 
-            // The trace BATCH_INSERT and the side-effect trace_threads INSERT must both stop
-            // tripping the FORMAT Values fast-path. These counters are silent in production (the
-            // inserts succeed) but pollute system.errors and pod stderr. See OPIK-5694.
+            // The trace batch path writes JSONEachRow and cannot reach the Values fast-path; the
+            // side-effect trace_threads INSERT still goes through it, so that is the live arm here.
+            // These counters are silent in production (the inserts succeed) but pollute
+            // system.errors and pod stderr. See OPIK-5694.
             assertThat(readClickHouseErrorCount(templateAsync, 70) - convertTypeBefore)
                     .as("CANNOT_CONVERT_TYPE (70): NULL bound to non-nullable last_updated_at")
                     .isZero();
@@ -4109,6 +4488,65 @@ class TracesResourceTest {
                 var actualEntity = response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class);
                 assertThat(actualEntity).isEqualTo(expectedEntity);
             }
+        }
+
+        // The payload columns travel in the FORMAT Values row, so the Values input format, not the SQL lexer,
+        // unescapes them: quotes, escaped quotes, newlines, backslashes and non-ASCII must round-trip unchanged.
+        private JsonNode escapingPayload() {
+            return JsonUtils.readTree("{\"q\": \"it's a \\\"quote\\\"\\nline\\\\2 ✓ 日本 "
+                    + RandomStringUtils.secure().nextAlphanumeric(16) + "\"}");
+        }
+
+        @Test
+        @DisplayName("when an update payload carries quotes, escapes and non-ASCII, then it round-trips unchanged")
+        void update__whenPayloadNeedsEscaping__thenRoundTripsUnchanged() {
+            var traceUpdate = TraceUpdate.builder()
+                    .projectName(trace.projectName())
+                    .input(escapingPayload())
+                    .output(escapingPayload())
+                    .metadata(escapingPayload())
+                    .build();
+            traceResourceClient.updateTrace(id, traceUpdate, API_KEY, TEST_WORKSPACE);
+
+            getAndAssert(trace.toBuilder()
+                    .input(traceUpdate.input())
+                    .output(traceUpdate.output())
+                    .metadata(traceUpdate.metadata())
+                    .build(), null, API_KEY, TEST_WORKSPACE);
+        }
+
+        @Test
+        @DisplayName("when an update before create carries quotes, escapes and non-ASCII, then it round-trips unchanged")
+        void update__whenTraceDoesNotExistAndPayloadNeedsEscaping__thenRoundTripsUnchanged() {
+            var id = generator.generate();
+            var traceUpdate = factory.manufacturePojo(TraceUpdate.class).toBuilder()
+                    .projectId(null)
+                    .name(null)
+                    .input(escapingPayload())
+                    .output(escapingPayload())
+                    .metadata(escapingPayload())
+                    .build();
+            var expectedTrace = Trace.builder()
+                    .id(id)
+                    .name(null)
+                    .startTime(Instant.EPOCH)
+                    .endTime(traceUpdate.endTime())
+                    .input(traceUpdate.input())
+                    .output(traceUpdate.output())
+                    .metadata(traceUpdate.metadata())
+                    .tags(traceUpdate.tags())
+                    .createdAt(Instant.now())
+                    .errorInfo(traceUpdate.errorInfo())
+                    .threadId(traceUpdate.threadId())
+                    .ttft(traceUpdate.ttft())
+                    .source(traceUpdate.source())
+                    .environment(traceUpdate.environment())
+                    .build();
+
+            traceResourceClient.updateTrace(id, traceUpdate, API_KEY, TEST_WORKSPACE);
+
+            var projectId = projectResourceClient.getByName(traceUpdate.projectName(), API_KEY, TEST_WORKSPACE).id();
+            getAndAssert(expectedTrace, projectId, API_KEY, TEST_WORKSPACE);
         }
 
         @Test
@@ -6229,6 +6667,428 @@ class TracesResourceTest {
             // Allow up to 10% overhead for JSON serialization
             assertThat(threadWithTruncate.firstMessage().toString().length()).isLessThan(11000);
             assertThat(threadWithTruncate.lastMessage().toString().length()).isLessThan(11000);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("when a thread has several traces, then messages come from the earliest started and latest ended traces and the other aggregates are intact")
+        void getTraceThread__whenSeveralTraces__thenMessagesAndAggregatesMatch(boolean truncate) {
+            var threadId = UUID.randomUUID().toString();
+            var projectName = UUID.randomUUID().toString();
+            var environment = RandomStringUtils.secure().nextAlphanumeric(10);
+            var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+            // Ids ascend a < b < c, while neither start_time nor end_time follows id order
+            var a = threadTrace(threadId, projectName, environment, now.minusSeconds(40), now.minusSeconds(5));
+            var b = threadTrace(threadId, projectName, environment, now.minusSeconds(50), now.minusSeconds(30));
+            var c = threadTrace(threadId, projectName, environment, now.minusSeconds(20), now.minusSeconds(10));
+            var traces = List.of(a, b, c);
+            traceResourceClient.batchCreateTraces(traces, API_KEY, TEST_WORKSPACE);
+
+            var spans = traces.stream()
+                    .flatMap(trace -> Stream.of(costSpan(trace, projectName), costSpan(trace, projectName)))
+                    .toList();
+            spanResourceClient.batchCreateSpans(spans, API_KEY, TEST_WORKSPACE);
+
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+            var threadModelId = awaitThreadModelId(threadId, projectId);
+
+            var tags = Set.of(RandomStringUtils.secure().nextAlphanumeric(10));
+            traceResourceClient.updateThread(TraceThreadUpdate.builder().tags(tags).build(), threadModelId, API_KEY,
+                    TEST_WORKSPACE, HttpStatus.SC_NO_CONTENT);
+            var comment = threadCommentResourceClient.generateAndCreateComment(threadModelId, API_KEY, TEST_WORKSPACE,
+                    HttpStatus.SC_CREATED);
+            traceResourceClient.closeTraceThread(threadId, null, projectName, API_KEY, TEST_WORKSPACE);
+            var score = factory.manufacturePojo(FeedbackScoreBatchItemThread.class).toBuilder()
+                    .threadId(threadId)
+                    .projectName(projectName)
+                    .projectId(null)
+                    .build();
+            traceResourceClient.threadFeedbackScores(List.of(score), API_KEY, TEST_WORKSPACE);
+
+            var actualThread = traceResourceClient.getTraceThread(threadId, projectId, truncate, API_KEY,
+                    TEST_WORKSPACE);
+
+            var expectedThread = getExpectedThreads(traces, projectId, threadId, spans, TraceThreadStatus.INACTIVE,
+                    List.of(createExpectedFeedbackScore(score, Instant.now()))).getFirst().toBuilder()
+                    .tags(tags)
+                    .comments(actualThread.comments())
+                    .build();
+            TraceAssertions.assertThreads(List.of(expectedThread), List.of(actualThread));
+            assertThat(actualThread.firstMessage()).isEqualTo(b.input());
+            assertThat(actualThread.lastMessage()).isEqualTo(a.output());
+            assertThat(actualThread.numberOfMessages()).isEqualTo(6);
+            assertThat(actualThread.environment()).isEqualTo(environment);
+            assertComments(List.of(comment), actualThread.comments());
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("when a trace is updated, then the thread uses the latest version of its input, output and end time")
+        void getTraceThread__whenTraceUpdated__thenLatestVersionWins(boolean truncate) {
+            var threadId = UUID.randomUUID().toString();
+            var projectName = UUID.randomUUID().toString();
+            var environment = RandomStringUtils.secure().nextAlphanumeric(10);
+            var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+            var a = threadTrace(threadId, projectName, environment, now.minusSeconds(50), now.minusSeconds(40));
+            var b = threadTrace(threadId, projectName, environment, now.minusSeconds(30), now.minusSeconds(20));
+            traceResourceClient.batchCreateTraces(List.of(a, b), API_KEY, TEST_WORKSPACE);
+
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+            var initialThread = traceResourceClient.getTraceThread(threadId, projectId, truncate, API_KEY,
+                    TEST_WORKSPACE);
+            assertThat(initialThread.firstMessage()).isEqualTo(a.input());
+            assertThat(initialThread.lastMessage()).isEqualTo(b.output());
+
+            // The update makes `a` both the first and the last trace, with a new payload
+            var updatedA = a.toBuilder()
+                    .input(JsonUtils.getJsonNodeFromString("{\"updated_input\": \"%s\"}".formatted(UUID.randomUUID())))
+                    .output(JsonUtils
+                            .getJsonNodeFromString("{\"updated_output\": \"%s\"}".formatted(UUID.randomUUID())))
+                    .endTime(now.minusSeconds(1))
+                    .build();
+            traceResourceClient.updateTrace(a.id(), TraceUpdate.builder()
+                    .projectName(projectName)
+                    .input(updatedA.input())
+                    .output(updatedA.output())
+                    .endTime(updatedA.endTime())
+                    .build(), API_KEY, TEST_WORKSPACE);
+
+            var actualThread = traceResourceClient.getTraceThread(threadId, projectId, truncate, API_KEY,
+                    TEST_WORKSPACE);
+
+            var expectedThread = getExpectedThreads(List.of(updatedA, b), projectId, threadId, List.of(),
+                    TraceThreadStatus.ACTIVE).getFirst();
+            TraceAssertions.assertThreads(List.of(expectedThread), List.of(actualThread));
+            assertThat(actualThread.firstMessage()).isEqualTo(updatedA.input());
+            assertThat(actualThread.lastMessage()).isEqualTo(updatedA.output());
+            assertThat(actualThread.endTime()).isEqualTo(updatedA.endTime());
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("when traces tie on start time or end time, then the trace with the largest id wins the tie")
+        void getTraceThread__whenTracesTieOnStartAndEndTime__thenLargestIdWins(boolean truncate) {
+            var threadId = UUID.randomUUID().toString();
+            var projectName = UUID.randomUUID().toString();
+            var environment = RandomStringUtils.secure().nextAlphanumeric(10);
+            var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+            var startTime = now.minusSeconds(60);
+
+            // Ids ascend a < b < c < d; all start together, a and b end last together
+            var a = threadTrace(threadId, projectName, environment, startTime, now.minusSeconds(10));
+            var b = threadTrace(threadId, projectName, environment, startTime, now.minusSeconds(10));
+            var c = threadTrace(threadId, projectName, environment, startTime, now.minusSeconds(20));
+            var d = threadTrace(threadId, projectName, environment, startTime, now.minusSeconds(30));
+            traceResourceClient.batchCreateTraces(List.of(c, a, d, b), API_KEY, TEST_WORKSPACE);
+
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+            var actualThread = traceResourceClient.getTraceThread(threadId, projectId, truncate, API_KEY,
+                    TEST_WORKSPACE);
+
+            assertThat(actualThread.firstMessage()).isEqualTo(d.input());
+            assertThat(actualThread.lastMessage()).isEqualTo(b.output());
+            assertThat(actualThread.startTime()).isEqualTo(startTime);
+            assertThat(actualThread.endTime()).isEqualTo(a.endTime());
+            assertThat(actualThread.numberOfMessages()).isEqualTo(8);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("when traces start less than a microsecond apart, then the earlier one is still the first message")
+        void getTraceThread__whenStartTimesDifferBelowMicrosecond__thenEarlierTraceIsFirst(boolean truncate) {
+            var threadId = UUID.randomUUID().toString();
+            var projectName = UUID.randomUUID().toString();
+            var environment = RandomStringUtils.secure().nextAlphanumeric(10);
+            var sameMicrosecond = Instant.now().truncatedTo(ChronoUnit.MICROS).minusSeconds(60);
+
+            // The test schema stores start_time as DateTime64(9): the earlier trace has the smaller id, so a
+            // tie-break that dropped the nanoseconds would pick the later one
+            var earlier = threadTrace(threadId, projectName, environment, sameMicrosecond.plusNanos(100),
+                    sameMicrosecond.plusSeconds(10));
+            var later = threadTrace(threadId, projectName, environment, sameMicrosecond.plusNanos(900),
+                    sameMicrosecond.plusSeconds(5));
+            traceResourceClient.batchCreateTraces(List.of(later, earlier), API_KEY, TEST_WORKSPACE);
+
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+            var actualThread = traceResourceClient.getTraceThread(threadId, projectId, truncate, API_KEY,
+                    TEST_WORKSPACE);
+
+            assertThat(actualThread.firstMessage()).isEqualTo(earlier.input());
+            assertThat(actualThread.startTime()).isEqualTo(earlier.startTime());
+            assertThat(actualThread.lastMessage()).isEqualTo(earlier.output());
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("when only some traces have an end time, then the last message comes from the latest ended trace")
+        void getTraceThread__whenSomeTracesHaveNoEndTime__thenLastMessageFromLatestEnded(boolean truncate) {
+            var threadId = UUID.randomUUID().toString();
+            var projectName = UUID.randomUUID().toString();
+            var environment = RandomStringUtils.secure().nextAlphanumeric(10);
+            var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+            var a = threadTrace(threadId, projectName, environment, now.minusSeconds(50), null);
+            var b = threadTrace(threadId, projectName, environment, now.minusSeconds(40), now.minusSeconds(30));
+            var c = threadTrace(threadId, projectName, environment, now.minusSeconds(20), null);
+            traceResourceClient.batchCreateTraces(List.of(a, b, c), API_KEY, TEST_WORKSPACE);
+
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+            var actualThread = traceResourceClient.getTraceThread(threadId, projectId, truncate, API_KEY,
+                    TEST_WORKSPACE);
+
+            assertThat(actualThread.firstMessage()).isEqualTo(a.input());
+            assertThat(actualThread.lastMessage()).isEqualTo(b.output());
+            assertThat(actualThread.startTime()).isEqualTo(a.startTime());
+            assertThat(actualThread.endTime()).isEqualTo(b.endTime());
+            assertThat(actualThread.numberOfMessages()).isEqualTo(6);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("when no trace has an end time, then the thread has no last message, end time or duration")
+        void getTraceThread__whenNoTraceHasEndTime__thenNoLastMessage(boolean truncate) {
+            var threadId = UUID.randomUUID().toString();
+            var projectName = UUID.randomUUID().toString();
+            var environment = RandomStringUtils.secure().nextAlphanumeric(10);
+            var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+            var a = threadTrace(threadId, projectName, environment, now.minusSeconds(50), null);
+            var b = threadTrace(threadId, projectName, environment, now.minusSeconds(40), null);
+            traceResourceClient.batchCreateTraces(List.of(a, b), API_KEY, TEST_WORKSPACE);
+
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+            var actualThread = traceResourceClient.getTraceThread(threadId, projectId, truncate, API_KEY,
+                    TEST_WORKSPACE);
+
+            assertThat(actualThread.firstMessage()).isEqualTo(a.input());
+            assertThat(actualThread.lastMessage()).isNull();
+            assertThat(actualThread.endTime()).isNull();
+            assertThat(actualThread.duration()).isNull();
+            assertThat(actualThread.numberOfMessages()).isEqualTo(4);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("when a thread has a single trace, then its input and output are the first and last message")
+        void getTraceThread__whenSingleTrace__thenItsInputAndOutputAreTheMessages(boolean truncate) {
+            var threadId = UUID.randomUUID().toString();
+            var projectName = UUID.randomUUID().toString();
+            var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+            var trace = threadTrace(threadId, projectName, RandomStringUtils.secure().nextAlphanumeric(10),
+                    now.minusSeconds(50), now.minusSeconds(40));
+            traceResourceClient.batchCreateTraces(List.of(trace), API_KEY, TEST_WORKSPACE);
+
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+            var actualThread = traceResourceClient.getTraceThread(threadId, projectId, truncate, API_KEY,
+                    TEST_WORKSPACE);
+
+            var expectedThread = getExpectedThreads(List.of(trace), projectId, threadId, List.of(),
+                    TraceThreadStatus.ACTIVE).getFirst();
+            TraceAssertions.assertThreads(List.of(expectedThread), List.of(actualThread));
+            assertThat(actualThread.firstMessage()).isEqualTo(trace.input());
+            assertThat(actualThread.lastMessage()).isEqualTo(trace.output());
+        }
+
+        @Test
+        @DisplayName("when messages exceed the truncation threshold, then only those messages are truncated, and only with truncate")
+        void getTraceThread__whenMessagesExceedThreshold__thenOnlyThoseAreTruncated() {
+            var threadId = UUID.randomUUID().toString();
+            var projectName = UUID.randomUUID().toString();
+            var environment = RandomStringUtils.secure().nextAlphanumeric(10);
+            var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+            var longInput = JsonUtils.getJsonNodeFromString("{\"content\": \"%s\"}".formatted("x".repeat(15_000)));
+            var longOutput = JsonUtils.getJsonNodeFromString("{\"result\": \"%s\"}".formatted("y".repeat(15_000)));
+
+            // The first trace carries a long input and a short output, the last one the reverse
+            var first = threadTrace(threadId, projectName, environment, now.minusSeconds(50), now.minusSeconds(45))
+                    .toBuilder().input(longInput).build();
+            var last = threadTrace(threadId, projectName, environment, now.minusSeconds(40), now.minusSeconds(30))
+                    .toBuilder().output(longOutput).build();
+            traceResourceClient.batchCreateTraces(List.of(first, last), API_KEY, TEST_WORKSPACE);
+
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+
+            var fullThread = traceResourceClient.getTraceThread(threadId, projectId, false, API_KEY, TEST_WORKSPACE);
+            assertThat(fullThread.firstMessage()).isEqualTo(longInput);
+            assertThat(fullThread.lastMessage()).isEqualTo(longOutput);
+
+            var truncatedThread = traceResourceClient.getTraceThread(threadId, projectId, true, API_KEY,
+                    TEST_WORKSPACE);
+            assertThat(truncatedThread.firstMessage().isTextual()).isTrue();
+            assertThat(truncatedThread.firstMessage().asText()).isEqualTo(longInput.toString().substring(0, 10_001));
+            assertThat(truncatedThread.lastMessage().isTextual()).isTrue();
+            assertThat(truncatedThread.lastMessage().asText()).isEqualTo(longOutput.toString().substring(0, 10_001));
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("when the same thread id exists in another project and workspace, then their traces do not leak in")
+        void getTraceThread__whenSameThreadIdElsewhere__thenOtherTracesDoNotLeak(boolean truncate) {
+            var threadId = UUID.randomUUID().toString();
+            var projectName = UUID.randomUUID().toString();
+            var environment = RandomStringUtils.secure().nextAlphanumeric(10);
+            var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+            var own = threadTrace(threadId, projectName, environment, now.minusSeconds(50), now.minusSeconds(40));
+            traceResourceClient.batchCreateTraces(List.of(own), API_KEY, TEST_WORKSPACE);
+
+            // Earlier start and later end than the own trace, so any leak would take over both messages
+            var otherProject = threadTrace(threadId, UUID.randomUUID().toString(), environment,
+                    now.minusSeconds(100), now.minusSeconds(1));
+            traceResourceClient.batchCreateTraces(List.of(otherProject), API_KEY, TEST_WORKSPACE);
+
+            var otherWorkspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var otherApiKey = UUID.randomUUID().toString();
+            mockTargetWorkspace(otherApiKey, otherWorkspaceName, UUID.randomUUID().toString());
+            var otherWorkspace = threadTrace(threadId, projectName, environment, now.minusSeconds(100),
+                    now.minusSeconds(1));
+            traceResourceClient.batchCreateTraces(List.of(otherWorkspace), otherApiKey, otherWorkspaceName);
+
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+            var actualThread = traceResourceClient.getTraceThread(threadId, projectId, truncate, API_KEY,
+                    TEST_WORKSPACE);
+
+            var expectedThread = getExpectedThreads(List.of(own), projectId, threadId, List.of(),
+                    TraceThreadStatus.ACTIVE).getFirst();
+            TraceAssertions.assertThreads(List.of(expectedThread), List.of(actualThread));
+            assertThat(actualThread.firstMessage()).isEqualTo(own.input());
+            assertThat(actualThread.lastMessage()).isEqualTo(own.output());
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("when a trace's newer version moves it to another thread, then find_thread_by_id returns only the requested thread")
+        void findThreadById__whenTraceMovedToAnotherThread__thenOnlyRequestedThreadIsReturned(boolean truncate,
+                TransactionTemplateAsync templateAsync) {
+            var workspaceId = UUID.randomUUID().toString();
+            var projectId = generator.generate();
+            var threadId = UUID.randomUUID().toString();
+            var movedTo = UUID.randomUUID().toString();
+            var moved = generator.generate();
+            var kept = generator.generate();
+
+            // A plain MergeTree copy of traces never collapses versions, so the moved trace's stale version stays
+            // visible to traces_ids on every run, without depending on merge timing in the shared traces table
+            var fixtureTable = "traces_moved_" + RandomStringUtils.secure().nextAlphanumeric(10).toLowerCase();
+            runClickHouse(templateAsync,
+                    "CREATE TABLE %s AS traces ENGINE = MergeTree ORDER BY (workspace_id, project_id, id)"
+                            .formatted(fixtureTable));
+            try {
+                runClickHouse(templateAsync,
+                        """
+                                INSERT INTO %s (id, workspace_id, project_id, thread_id, start_time, end_time, input, output,
+                                    last_updated_at) VALUES
+                                ('%s', '%s', '%s', '%s', now64(9) - 100, now64(9) - 1, '{"v":"stale"}', '{"v":"stale"}', now64(6) - 10),
+                                ('%s', '%s', '%s', '%s', now64(9) - 100, now64(9) - 1, '{"v":"moved"}', '{"v":"moved"}', now64(6)),
+                                ('%s', '%s', '%s', '%s', now64(9) - 50, now64(9) - 40, '{"v":"kept"}', '{"v":"kept"}', now64(6))
+                                """
+                                .formatted(fixtureTable, moved, workspaceId, projectId, threadId, moved, workspaceId,
+                                        projectId, movedTo, kept, workspaceId, projectId, threadId));
+
+                var sql = TemplateUtils.newST(ThreadDAOTestQueries.selectTraceThreadById())
+                        .add("truncate", truncate)
+                        .add("log_comment", "find_thread_by_id_moved_trace_test")
+                        .render()
+                        .replaceAll("FROM traces\\b", "FROM " + fixtureTable);
+                var rows = templateAsync.stream(connection -> Flux.from(connection.createStatement(sql)
+                        .bind("workspace_id", workspaceId)
+                        .bind("project_id", projectId)
+                        .bind("thread_id", threadId)
+                        .execute())
+                        .flatMap(result -> result.map((row, metadata) -> List.of(
+                                row.get("id", String.class),
+                                String.valueOf(row.get("number_of_messages", Long.class)),
+                                row.get("first_message", String.class),
+                                row.get("last_message", String.class)))))
+                        .collectList()
+                        .block();
+
+                // Without the thread filter the moved trace forms a second row, in arbitrary order
+                assertThat(rows).containsExactly(List.of(threadId, "2", "{\"v\":\"kept\"}", "{\"v\":\"kept\"}"));
+            } finally {
+                runClickHouse(templateAsync, "DROP TABLE IF EXISTS " + fixtureTable);
+            }
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("when a trace is moved to another thread, then each thread is retrieved with only its own traces")
+        void getTraceThread__whenTraceMovedToAnotherThread__thenEachThreadHasOnlyItsOwnTraces(boolean truncate) {
+            // Covers binding and mapping through the public endpoint. Whether the moved trace's versions have merged
+            // yet is irrelevant here, as the right answer is the same either way; the query-level test above is the
+            // one that keeps the stale version present and so guarantees the thread filter is exercised.
+            var threadId = UUID.randomUUID().toString();
+            var movedTo = UUID.randomUUID().toString();
+            var projectName = UUID.randomUUID().toString();
+            var environment = RandomStringUtils.secure().nextAlphanumeric(10);
+            var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+            // The moved trace starts first and ends last, so it would take over both messages if it leaked back
+            var moved = threadTrace(threadId, projectName, environment, now.minusSeconds(100), now.minusSeconds(1));
+            var kept = threadTrace(threadId, projectName, environment, now.minusSeconds(50), now.minusSeconds(40));
+            traceResourceClient.batchCreateTraces(List.of(moved, kept), API_KEY, TEST_WORKSPACE);
+            traceResourceClient.updateTrace(moved.id(), TraceUpdate.builder()
+                    .projectName(projectName)
+                    .threadId(movedTo)
+                    .build(), API_KEY, TEST_WORKSPACE);
+
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+            var expectedByThread = Map.of(
+                    threadId, kept,
+                    movedTo, moved.toBuilder().threadId(movedTo).build());
+            expectedByThread.forEach((expectedThreadId, expectedTrace) -> {
+                var threadModelId = awaitThreadModelId(expectedThreadId, projectId);
+                var actualThread = traceResourceClient.getTraceThread(expectedThreadId, projectId, truncate, API_KEY,
+                        TEST_WORKSPACE);
+
+                var expectedThread = getExpectedThreads(List.of(expectedTrace), projectId, expectedThreadId,
+                        List.of(), TraceThreadStatus.ACTIVE).getFirst();
+                TraceAssertions.assertThreads(List.of(expectedThread), List.of(actualThread));
+                assertThat(actualThread.threadModelId()).isEqualTo(threadModelId);
+                assertThat(actualThread.firstMessage()).isEqualTo(expectedTrace.input());
+                assertThat(actualThread.lastMessage()).isEqualTo(expectedTrace.output());
+            });
+        }
+
+        private void runClickHouse(TransactionTemplateAsync templateAsync, String sql) {
+            templateAsync.nonTransaction(connection -> Mono.from(connection.createStatement(sql).execute())
+                    .flatMap(result -> Mono.from(result.getRowsUpdated()))
+                    .defaultIfEmpty(0L)).block();
+        }
+
+        private Trace threadTrace(String threadId, String projectName, String environment, Instant startTime,
+                Instant endTime) {
+            return createTrace().toBuilder()
+                    .id(generator.generate())
+                    .threadId(threadId)
+                    .projectName(projectName)
+                    .environment(environment)
+                    .startTime(startTime)
+                    .endTime(endTime)
+                    .build();
+        }
+
+        private Span costSpan(Trace trace, String projectName) {
+            return factory.manufacturePojo(Span.class).toBuilder()
+                    .projectName(projectName)
+                    .traceId(trace.id())
+                    .parentSpanId(null)
+                    .usage(Map.of("prompt_tokens", RandomUtils.secure().randomInt(1, 10_000)))
+                    .totalEstimatedCost(BigDecimal.valueOf(RandomUtils.secure().randomDouble(0.01, 1))
+                            .setScale(6, RoundingMode.HALF_UP))
+                    .comments(null)
+                    .feedbackScores(null)
+                    .build();
+        }
+
+        private UUID awaitThreadModelId(String threadId, UUID projectId) {
+            Awaitility.await().pollInterval(100, TimeUnit.MILLISECONDS).untilAsserted(() -> assertThat(
+                    traceResourceClient.getTraceThread(threadId, projectId, API_KEY, TEST_WORKSPACE).threadModelId())
+                    .isNotNull());
+            return traceResourceClient.getTraceThread(threadId, projectId, API_KEY, TEST_WORKSPACE).threadModelId();
         }
 
         @Test
@@ -8439,6 +9299,129 @@ class TracesResourceTest {
 
             TraceAssertions.assertTraces(page.content(), List.of(traces.get(1)),
                     List.of(traces.get(0), traces.get(2)), USER);
+        }
+    }
+
+    @Nested
+    @DisplayName("Large Payload Tests")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class LargePayloadTests {
+
+        // The single-row writes below (create, update, update-before-create, batch update) used to inline input and
+        // output as SQL literals, so the whole statement had to fit in max_query_size: 100,000,000 bytes, set in
+        // config-test.yml as in production. A payload a batch create accepts then failed with code 62 ("Max query
+        // size exceeded"). Two halves of ~57.7 MB clear that limit together while each stays under the 100 MiB
+        // maxStringLength cap on a single JSON string.
+        // Each test pins the expected lastUpdatedAt to the instant before its write: left null, TraceAssertions
+        // checks it against Instant.now() within 2 s, which reading back ~115 MB outlasts.
+        private TextNode oversizedHalf() {
+            return TextNode.valueOf(RandomStringUtils.secure().nextAlphanumeric(1024).repeat(55 * 1024));
+        }
+
+        private Trace newTrace() {
+            return Trace.builder()
+                    .projectName("project-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                    .id(generator.generate())
+                    .startTime(Instant.now().minusSeconds(10))
+                    .createdAt(Instant.now())
+                    .visibilityMode(VisibilityMode.DEFAULT)
+                    .environment("")
+                    .build();
+        }
+
+        @Test
+        @DisplayName("a single trace create whose payload exceeds max_query_size is written")
+        void oversizedSingleTraceCreateIsWritten() {
+            var trace = newTrace().toBuilder()
+                    .input(oversizedHalf())
+                    .output(oversizedHalf())
+                    .build();
+
+            var writeStart = Instant.now().truncatedTo(ChronoUnit.MICROS);
+            traceResourceClient.createTrace(trace, API_KEY, TEST_WORKSPACE);
+
+            var expectedTrace = trace.toBuilder().lastUpdatedAt(writeStart).build();
+
+            getAndAssert(expectedTrace, null, API_KEY, TEST_WORKSPACE);
+        }
+
+        @Test
+        @DisplayName("a trace update whose payload exceeds max_query_size is written")
+        void oversizedTraceUpdateIsWritten() {
+            var trace = newTrace();
+            traceResourceClient.createTrace(trace, API_KEY, TEST_WORKSPACE);
+
+            var traceUpdate = TraceUpdate.builder()
+                    .projectName(trace.projectName())
+                    .input(oversizedHalf())
+                    .output(oversizedHalf())
+                    .build();
+            var writeStart = Instant.now().truncatedTo(ChronoUnit.MICROS);
+            traceResourceClient.updateTrace(trace.id(), traceUpdate, API_KEY, TEST_WORKSPACE);
+
+            getAndAssert(trace.toBuilder()
+                    .input(traceUpdate.input())
+                    .output(traceUpdate.output())
+                    .lastUpdatedAt(writeStart)
+                    .build(), null, API_KEY, TEST_WORKSPACE);
+        }
+
+        @Test
+        @DisplayName("a trace update arriving before its create, whose payload exceeds max_query_size, is written")
+        void oversizedTraceUpdateBeforeCreateIsWritten() {
+            var id = generator.generate();
+            var traceUpdate = factory.manufacturePojo(TraceUpdate.class).toBuilder()
+                    .projectId(null)
+                    .name(null)
+                    .input(oversizedHalf())
+                    .output(oversizedHalf())
+                    .build();
+            var expectedTrace = Trace.builder()
+                    .id(id)
+                    .name(null)
+                    .startTime(Instant.EPOCH)
+                    .endTime(traceUpdate.endTime())
+                    .input(traceUpdate.input())
+                    .output(traceUpdate.output())
+                    .metadata(traceUpdate.metadata())
+                    .tags(traceUpdate.tags())
+                    .createdAt(Instant.now())
+                    .errorInfo(traceUpdate.errorInfo())
+                    .threadId(traceUpdate.threadId())
+                    .ttft(traceUpdate.ttft())
+                    .source(traceUpdate.source())
+                    .environment(traceUpdate.environment())
+                    .build();
+
+            var writeStart = Instant.now().truncatedTo(ChronoUnit.MICROS);
+            traceResourceClient.updateTrace(id, traceUpdate, API_KEY, TEST_WORKSPACE);
+
+            var projectId = projectResourceClient.getByName(traceUpdate.projectName(), API_KEY, TEST_WORKSPACE).id();
+            getAndAssert(expectedTrace.toBuilder().lastUpdatedAt(writeStart).build(), projectId, API_KEY,
+                    TEST_WORKSPACE);
+        }
+
+        @Test
+        @DisplayName("a trace batch update whose payload exceeds max_query_size is written")
+        void oversizedTraceBatchUpdateIsWritten() {
+            var trace = newTrace();
+            traceResourceClient.createTrace(trace, API_KEY, TEST_WORKSPACE);
+
+            var traceUpdate = TraceUpdate.builder()
+                    .projectName(trace.projectName())
+                    .input(oversizedHalf())
+                    .output(oversizedHalf())
+                    .build();
+            var writeStart = Instant.now().truncatedTo(ChronoUnit.MICROS);
+            traceResourceClient.batchUpdateTraces(
+                    TraceBatchUpdate.builder().ids(Set.of(trace.id())).update(traceUpdate).build(),
+                    API_KEY, TEST_WORKSPACE);
+
+            getAndAssert(trace.toBuilder()
+                    .input(traceUpdate.input())
+                    .output(traceUpdate.output())
+                    .lastUpdatedAt(writeStart)
+                    .build(), null, API_KEY, TEST_WORKSPACE);
         }
     }
 

@@ -40,6 +40,9 @@ import {
   ColumnsStatistic,
   HeaderIconType,
   OnChangeFn,
+  COLUMN_ACTIONS_ID,
+  COLUMN_PIN_ID,
+  COLUMN_SELECT_ID,
   ROW_HEIGHT,
 } from "@/types/shared";
 import {
@@ -59,13 +62,19 @@ import useCustomRowClick from "@/shared/DataTable/useCustomRowClick";
 import useColumnVirtualization, {
   ColumnVirtualizationConfig,
   ColumnSpacerCell,
+  getColumnWidths,
   isColumnSpacer,
   sliceColumnWindow,
   sliceColumnWindowHeaders,
 } from "@/shared/DataTable/columnVirtualization";
 
+const FIXED_WIDTH_COLUMN_IDS = new Set([
+  COLUMN_SELECT_ID,
+  COLUMN_PIN_ID,
+  COLUMN_ACTIONS_ID,
+]);
+
 declare module "@tanstack/react-table" {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   interface TableMeta<TData extends RowData> {
     columnsStatistic?: ColumnsStatistic;
     rowHeight: ROW_HEIGHT;
@@ -77,7 +86,6 @@ declare module "@tanstack/react-table" {
     projectName?: string;
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   export interface ColumnMeta<TData extends RowData, TValue> {
     type?: COLUMN_TYPE;
     header?: string;
@@ -284,6 +292,11 @@ const DataTable = <TData, TValue>({
     supported: !isFunction(renderCustomRow),
   });
 
+  const colWidths = useMemo(
+    () => getColumnWidths(cols, columnWindow, FIXED_WIDTH_COLUMN_IDS),
+    [cols, columnWindow],
+  );
+
   const [tableHeight, setTableHeight] = useState(0);
   const [hasHorizontalScroll, setHasHorizontalScroll] = useState(false);
   const { ref: tableRef } = useObserveResizeNode<HTMLTableElement>((node) => {
@@ -457,13 +470,13 @@ const DataTable = <TData, TValue>({
           >
             <colgroup>
               {sliceColumnWindow(cols, columnWindow).map((i) => (
-                <col key={i.id} style={{ width: `${i.size}px` }} />
+                <col key={i.id} style={{ width: colWidths[i.id] }} />
               ))}
             </colgroup>
             <TableHeader
               className={cn(stickyHeader && "sticky z-10")}
               {...(stickyHeader && {
-                ...{ [STICKY_ATTRIBUTE_VERTICAL]: STICKY_DIRECTION.vertical },
+                [STICKY_ATTRIBUTE_VERTICAL]: STICKY_DIRECTION.vertical,
               })}
             >
               {table.getHeaderGroups().map((headerGroup, index, groups) => {

@@ -3,6 +3,7 @@ import { AxiosError, HttpStatusCode } from "axios";
 import get from "lodash/get";
 
 import { useActiveProjectId } from "@/store/AppStore";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import useDatasetCreateMutation from "@/api/datasets/useDatasetCreateMutation";
 import useDatasetItemsFromCsvMutation from "@/api/datasets/useDatasetItemsFromCsvMutation";
 import useDatasetItemsFromJsonMutation from "@/api/datasets/useDatasetItemsFromJsonMutation";
@@ -43,9 +44,9 @@ const useDatasetForm = ({
   open,
   setOpen,
   onDatasetCreated,
-  hideUpload,
+  hideUpload: hideUploadProp,
   csvRequired = false,
-  skipEvaluationCriteria = false,
+  skipEvaluationCriteria: skipEvaluationCriteriaProp = false,
   appendDateToAutoName = false,
   datasetType,
   onNameConflict,
@@ -53,6 +54,13 @@ const useDatasetForm = ({
 }: UseDatasetFormParams) => {
   const activeProjectId = useActiveProjectId();
   const { toast } = useToast();
+  const {
+    permissions: { canEditDatasets },
+  } = usePermissions();
+
+  // Items, assertions and run policy are saved with edit rights, not create.
+  const hideUpload = hideUploadProp || !canEditDatasets;
+  const skipEvaluationCriteria = skipEvaluationCriteriaProp || !canEditDatasets;
 
   const { mutate: createMutate } = useDatasetCreateMutation();
   const { mutate: updateMutate } = useDatasetUpdateMutation();
@@ -125,7 +133,7 @@ const useDatasetForm = ({
   }, [open, dataset, datasetType]);
 
   const isEdit = Boolean(dataset);
-  const hasValidUploadFile = uploadFile && !uploadError;
+  const hasValidUploadFile = !hideUpload && uploadFile && !uploadError;
   const isValid =
     name.length > 0 &&
     (isEdit || hideUpload || !csvRequired || hasValidUploadFile);
@@ -189,9 +197,9 @@ const useDatasetForm = ({
   );
 
   const uploadItems = useCallback(
-    (datasetId: string, onDone: () => void) => {
+    (datasetId: string, onDone: (uploadAccepted: boolean) => void) => {
       if (!uploadFile || !uploadFormat) {
-        onDone();
+        onDone(true);
         return;
       }
       const label = formatToHumanLabel(uploadFormat);
@@ -201,6 +209,7 @@ const useDatasetForm = ({
             title: `${label} upload accepted`,
             description: `Your ${label} file is being processed in the background. Items will appear automatically when ready. If you don't see them, try refreshing the page.`,
           });
+          onDone(true);
         },
         onError: (error: unknown) => {
           console.error(`Error uploading ${label} file:`, error);
@@ -212,8 +221,8 @@ const useDatasetForm = ({
             ),
             variant: "destructive",
           });
+          onDone(false);
         },
-        onSettled: onDone,
       };
 
       if (uploadFormat === "csv") {
@@ -252,9 +261,10 @@ const useDatasetForm = ({
         onDatasetCreated?.(newDataset);
       };
 
-      const finalize = () => {
+      const finalize = (uploadAccepted: boolean) => {
         setIsSubmitting(false);
-        if (onCreateSuccess) {
+        // A success toast here would replace the upload error toast
+        if (onCreateSuccess && uploadAccepted) {
           onCreateSuccess(newDataset, navigateToDataset);
         } else {
           navigateToDataset();
@@ -267,7 +277,7 @@ const useDatasetForm = ({
         };
         applyEvaluationCriteria(newDataset.id, uploadThenFinalize);
       } else {
-        applyEvaluationCriteria(newDataset.id, finalize);
+        applyEvaluationCriteria(newDataset.id, () => finalize(true));
       }
     },
     [
@@ -419,6 +429,8 @@ const useDatasetForm = ({
     buttonText,
     submitHandler,
     handleFileSelect,
+    hideUpload,
+    canEditDatasets,
   };
 };
 

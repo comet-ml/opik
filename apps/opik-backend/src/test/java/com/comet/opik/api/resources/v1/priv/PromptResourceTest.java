@@ -47,6 +47,7 @@ import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.comet.opik.utils.TemplateParseUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.client.Entity;
@@ -96,6 +97,8 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -109,6 +112,7 @@ import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NO_API_KEY_
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
 import static com.comet.opik.api.resources.utils.TestUtils.toURLEncodedQueryParam;
 import static com.comet.opik.api.resources.utils.resources.PromptTestAssertions.PROMPT_IGNORED_FIELDS;
+import static com.comet.opik.api.resources.utils.resources.PromptTestAssertions.PROMPT_VERSION_SERVER_SET_FIELDS;
 import static com.comet.opik.api.sorting.SortableFields.CREATED_AT;
 import static com.comet.opik.api.sorting.SortableFields.CREATED_BY;
 import static com.comet.opik.api.sorting.SortableFields.DESCRIPTION;
@@ -117,6 +121,7 @@ import static com.comet.opik.api.sorting.SortableFields.LAST_UPDATED_AT;
 import static com.comet.opik.api.sorting.SortableFields.LAST_UPDATED_BY;
 import static com.comet.opik.api.sorting.SortableFields.NAME;
 import static com.comet.opik.api.sorting.SortableFields.TAGS;
+import static com.comet.opik.domain.ProjectService.DEFAULT_PROJECT;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -1191,7 +1196,7 @@ class PromptResourceTest {
                                     .withComparatorForType(PromptResourceTest::comparatorForCreateAtAndUpdatedAt,
                                             Instant.class)
                                     .build())
-                    .isEqualTo(updatedPrompt);
+                    .isEqualTo(withDefaultProject(List.of(updatedPrompt), API_KEY, TEST_WORKSPACE).getFirst());
         }
 
         @Test
@@ -1993,6 +1998,74 @@ class PromptResourceTest {
         }
 
         @Test
+        @DisplayName("when versions are created concurrently, then id order matches version number order")
+        void when__versionsCreatedConcurrently__thenIdOrderMatchesVersionNumberOrder() throws Exception {
+
+            var prompt = buildPrompt()
+                    .lastUpdatedBy(USER)
+                    .createdBy(USER)
+                    .templateStructure(TemplateStructure.TEXT)
+                    .build();
+
+            UUID promptId = createPrompt(prompt, API_KEY, TEST_WORKSPACE);
+
+            // id and commit left null so the server mints them; that is the path the per-prompt lock orders
+            int concurrency = 20;
+            var createdVersions = new ArrayList<PromptVersion>();
+            var executor = Executors.newFixedThreadPool(concurrency);
+            try {
+                // One latch releases every request together, so they all contend for the per-prompt lock
+                var start = new CountDownLatch(1);
+                var futures = IntStream.range(0, concurrency)
+                        .mapToObj(i -> factory.manufacturePojo(PromptVersion.class).toBuilder()
+                                .id(null)
+                                .commit(null)
+                                .createdBy(USER)
+                                .build())
+                        .map(version -> executor.submit(() -> {
+                            start.await();
+                            return createPromptVersion(
+                                    createPromptVersionRequest(prompt.name(), version, prompt.templateStructure()),
+                                    API_KEY, TEST_WORKSPACE);
+                        }))
+                        .toList();
+                start.countDown();
+                for (var future : futures) {
+                    createdVersions.add(future.get(30, TimeUnit.SECONDS));
+                }
+            } finally {
+                executor.shutdownNow();
+                // A timed-out request must not keep writing into the tests that follow
+                assertThat(executor.awaitTermination(30, TimeUnit.SECONDS)).isTrue();
+            }
+
+            List<PromptVersion> expectedVersions = createdVersions.stream()
+                    .sorted(Comparator.comparing(
+                            (PromptVersion version) -> Integer.parseInt(version.versionNumber().substring(1)))
+                            .reversed())
+                    .toList();
+
+            // The versions page orders by id DESC, so it only matches when ids follow version numbers
+            findPromptVersionsAndAssertPage(expectedVersions, promptId, API_KEY, TEST_WORKSPACE,
+                    expectedVersions.size(), 1, expectedVersions.size() + 1);
+
+            // The prompt view carries neither on latestVersion: promptId is not in it, template_structure is not selected
+            var expectedLatestVersion = expectedVersions.getFirst().toBuilder()
+                    .promptId(null)
+                    .templateStructure(null)
+                    .build();
+
+            assertThat(getPrompt(promptId, API_KEY, TEST_WORKSPACE).latestVersion())
+                    .usingRecursiveComparison(
+                            RecursiveComparisonConfiguration.builder()
+                                    .withComparatorForType(
+                                            PromptResourceTest::comparatorForCreateAtAndUpdatedAt,
+                                            Instant.class)
+                                    .build())
+                    .isEqualTo(expectedLatestVersion);
+        }
+
+        @Test
         @DisplayName("when prompt does not exist, then return not found")
         void when__promptDoesNotExist__thenReturnNotFound() {
 
@@ -2024,6 +2097,7 @@ class PromptResourceTest {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
 
             var actualPrompt = response.readEntity(Prompt.class);
+            expectedPrompt = withDefaultProject(List.of(expectedPrompt), apiKey, workspaceName).getFirst();
 
             assertThat(actualPrompt)
                     .usingRecursiveComparison(
@@ -2434,6 +2508,216 @@ class PromptResourceTest {
                     arguments(true), // prompt exists - tests NPE fix
                     arguments(false) // prompt doesn't exist - tests default to TEXT
             );
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("when content is unchanged, then return the latest version without creating a new one")
+        void when__contentIsUnchanged__thenReturnLatestVersion(TemplateStructure templateStructure,
+                PromptVersion latest, PromptVersion unchanged) {
+
+            var prompt = buildPrompt()
+                    .lastUpdatedBy(USER)
+                    .createdBy(USER)
+                    .template(null)
+                    .templateStructure(templateStructure)
+                    .build();
+
+            UUID promptId = createPrompt(prompt, API_KEY, TEST_WORKSPACE);
+
+            PromptVersion latestVersion = createPromptVersion(
+                    createPromptVersionRequest(prompt.name(), latest, templateStructure), API_KEY, TEST_WORKSPACE);
+
+            PromptVersion actualVersion = createPromptVersion(
+                    createPromptVersionRequest(prompt.name(), unchanged, templateStructure), API_KEY, TEST_WORKSPACE);
+
+            assertThat(actualVersion).isEqualTo(latestVersion);
+            findPromptVersionsAndAssertPage(List.of(latestVersion), promptId, API_KEY, TEST_WORKSPACE, null, 1, 1);
+        }
+
+        @Test
+        @DisplayName("when identical versions are created concurrently, then only one version is created")
+        void when__identicalVersionsCreatedConcurrently__thenOnlyOneVersionIsCreated() throws Exception {
+
+            var prompt = buildPrompt()
+                    .lastUpdatedBy(USER)
+                    .createdBy(USER)
+                    .template(null)
+                    .templateStructure(TemplateStructure.TEXT)
+                    .build();
+
+            UUID promptId = createPrompt(prompt, API_KEY, TEST_WORKSPACE);
+
+            var version = contentOnlyVersion("Hello {{name}} " + UUID.randomUUID(), randomMetadata());
+
+            int concurrency = 20;
+            var createdVersions = new ArrayList<PromptVersion>();
+            var executor = Executors.newFixedThreadPool(concurrency);
+            try {
+                // One latch releases every request together, so they all contend for the per-prompt lock
+                var start = new CountDownLatch(1);
+                var futures = IntStream.range(0, concurrency)
+                        .mapToObj(i -> executor.submit(() -> {
+                            start.await();
+                            return createPromptVersion(
+                                    createPromptVersionRequest(prompt.name(), version, TemplateStructure.TEXT),
+                                    API_KEY, TEST_WORKSPACE);
+                        }))
+                        .toList();
+                start.countDown();
+                for (var future : futures) {
+                    createdVersions.add(future.get(30, TimeUnit.SECONDS));
+                }
+            } finally {
+                executor.shutdownNow();
+                // A timed-out request must not keep writing into the tests that follow
+                assertThat(executor.awaitTermination(30, TimeUnit.SECONDS)).isTrue();
+            }
+
+            var expectedVersion = createdVersions.getFirst();
+
+            assertThat(createdVersions).containsOnly(expectedVersion);
+            findPromptVersionsAndAssertPage(List.of(expectedVersion), promptId, API_KEY, TEST_WORKSPACE, null, 1, 1);
+        }
+
+        Stream<Arguments> when__contentIsUnchanged__thenReturnLatestVersion() {
+            var text = contentOnlyVersion("Hello {{name}} " + UUID.randomUUID(), randomMetadata());
+            var chatTemplate = "[{\"role\":\"user\",\"content\":\"Hello {{name}} %s\"}]".formatted(UUID.randomUUID());
+            var chat = contentOnlyVersion(chatTemplate, null);
+            var score = RandomUtils.secure().randomInt(1, 100);
+
+            return Stream.of(
+                    arguments(TemplateStructure.TEXT, text, text),
+                    arguments(TemplateStructure.TEXT, text.toBuilder().metadata(null).build(),
+                            text.toBuilder().metadata(JsonUtils.getJsonNodeFromString("{}")).build()),
+                    arguments(TemplateStructure.TEXT,
+                            text.toBuilder().metadata(JsonUtils.getJsonNodeFromString(
+                                    "{\"score\":%d}".formatted(score))).build(),
+                            text.toBuilder().metadata(JsonUtils.getJsonNodeFromString(
+                                    "{\"score\":%d.0}".formatted(score))).build()),
+                    arguments(TemplateStructure.CHAT, chat,
+                            chat.toBuilder().template(chatTemplate.replace(",", ", ").replace(":", ": ")).build()));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("when content changes or the request asks for a new version, then create a new version")
+        void when__contentChangesOrNewVersionIsRequested__thenCreateNewVersion(TemplateStructure templateStructure,
+                PromptVersion latest, PromptVersion requested) {
+
+            var prompt = buildPrompt()
+                    .lastUpdatedBy(USER)
+                    .createdBy(USER)
+                    .template(null)
+                    .templateStructure(templateStructure)
+                    .build();
+
+            UUID promptId = createPrompt(prompt, API_KEY, TEST_WORKSPACE);
+
+            PromptVersion latestVersion = createPromptVersion(
+                    createPromptVersionRequest(prompt.name(), latest, templateStructure), API_KEY, TEST_WORKSPACE);
+
+            PromptVersion actualVersion = createPromptVersion(
+                    createPromptVersionRequest(prompt.name(), requested, templateStructure), API_KEY, TEST_WORKSPACE);
+
+            // id and commit are minted by the server when the request leaves them out
+            assertThat(actualVersion)
+                    .usingRecursiveComparison()
+                    .ignoringExpectedNullFields()
+                    .ignoringFields(PROMPT_VERSION_SERVER_SET_FIELDS)
+                    .isEqualTo(requested);
+            assertThat(actualVersion.id()).isNotEqualTo(latestVersion.id());
+
+            // The list is ordered by id, newest first
+            var expectedVersions = Stream.of(actualVersion, latestVersion)
+                    .sorted(Comparator.comparing(PromptVersion::id).reversed())
+                    .toList();
+            findPromptVersionsAndAssertPage(expectedVersions, promptId, API_KEY, TEST_WORKSPACE, null, 1, 2);
+        }
+
+        @Test
+        @DisplayName("when a mask has the latest version's content, then create the mask")
+        void when__maskHasLatestVersionContent__thenCreateMask() {
+
+            var prompt = buildPrompt()
+                    .lastUpdatedBy(USER)
+                    .createdBy(USER)
+                    .template(null)
+                    .templateStructure(TemplateStructure.TEXT)
+                    .build();
+
+            UUID promptId = createPrompt(prompt, API_KEY, TEST_WORKSPACE);
+
+            var latest = contentOnlyVersion("Hello {{name}} " + UUID.randomUUID(), randomMetadata());
+            var mask = latest.toBuilder().versionType(PromptVersionType.MASK).build();
+
+            PromptVersion latestVersion = createPromptVersion(
+                    createPromptVersionRequest(prompt.name(), latest, TemplateStructure.TEXT), API_KEY,
+                    TEST_WORKSPACE);
+
+            PromptVersion actualMask = createPromptVersion(
+                    createPromptVersionRequest(prompt.name(), mask, TemplateStructure.TEXT), API_KEY,
+                    TEST_WORKSPACE);
+
+            assertThat(actualMask)
+                    .usingRecursiveComparison()
+                    .ignoringExpectedNullFields()
+                    .ignoringFields(PROMPT_VERSION_SERVER_SET_FIELDS)
+                    .isEqualTo(mask);
+            assertThat(actualMask.id()).isNotEqualTo(latestVersion.id());
+
+            // Masks are not listed with the prompt's versions
+            findPromptVersionsAndAssertPage(List.of(latestVersion), promptId, API_KEY, TEST_WORKSPACE, null, 1, 1);
+        }
+
+        Stream<Arguments> when__contentChangesOrNewVersionIsRequested__thenCreateNewVersion() {
+            var text = contentOnlyVersion("Hello {{name}} " + UUID.randomUUID(), randomMetadata());
+            var chatTemplate = RandomStringUtils.secure().nextAlphanumeric(10);
+            var chat = contentOnlyVersion(chatTemplate, null);
+            var versionId = factory.manufacturePojo(UUID.class);
+
+            return Stream.of(
+                    arguments(TemplateStructure.TEXT, text,
+                            text.toBuilder().template(text.template() + " changed").build()),
+                    arguments(TemplateStructure.TEXT, text, text.toBuilder().metadata(randomMetadata()).build()),
+                    // Metadata isn't required to be an object, and a bare number is compared through the comparator
+                    arguments(TemplateStructure.TEXT,
+                            text.toBuilder().metadata(JsonUtils.getJsonNodeFromString(
+                                    String.valueOf(RandomUtils.secure().randomInt(1, 100)))).build(),
+                            text.toBuilder().metadata(null).build()),
+                    arguments(TemplateStructure.TEXT, text, text.toBuilder()
+                            .type(text.type() == PromptType.MUSTACHE ? PromptType.JINJA2 : PromptType.MUSTACHE)
+                            .build()),
+                    arguments(TemplateStructure.TEXT, text,
+                            text.toBuilder().changeDescription(UUID.randomUUID().toString()).build()),
+                    arguments(TemplateStructure.TEXT, text,
+                            text.toBuilder().tags(Set.of(UUID.randomUUID().toString())).build()),
+                    arguments(TemplateStructure.TEXT, text, text.toBuilder().id(versionId).build()),
+                    arguments(TemplateStructure.TEXT, text,
+                            text.toBuilder().commit(RandomStringUtils.secure().nextAlphanumeric(8)).build()),
+                    arguments(TemplateStructure.TEXT, text, text.toBuilder()
+                            .environments(Set.of("env_" + RandomStringUtils.secure().nextAlphanumeric(8))).build()),
+                    // A plain-text chat template is not the JSON string with the same text
+                    arguments(TemplateStructure.CHAT, chat,
+                            chat.toBuilder().template("\"%s\"".formatted(chatTemplate)).build()));
+        }
+
+        private PromptVersion contentOnlyVersion(String template, JsonNode metadata) {
+            return factory.manufacturePojo(PromptVersion.class).toBuilder()
+                    .id(null)
+                    .commit(null)
+                    .changeDescription(null)
+                    .tags(null)
+                    .environment(null)
+                    .environments(null)
+                    .versionType(PromptVersionType.PROMPT_VERSION)
+                    .template(template)
+                    .metadata(metadata)
+                    .build();
+        }
+
+        private JsonNode randomMetadata() {
+            return JsonUtils.getJsonNodeFromString("{\"key\":\"%s\"}".formatted(UUID.randomUUID()));
         }
     }
 
@@ -2945,8 +3229,8 @@ class PromptResourceTest {
         }
 
         @Test
-        @DisplayName("when prompt has no project and project_name is provided, then fall back to workspace-level and return it")
-        void whenPromptHasNoProjectAndProjectNameProvided__thenFallBackToWorkspaceAndReturnIt() {
+        @DisplayName("when prompt is in the Default Project and another project_name is provided, then return not found")
+        void whenPromptInDefaultProjectAndOtherProjectNameProvided__thenReturnNotFound() {
             var projectName = "project-" + UUID.randomUUID();
             projectResourceClient.createProject(projectName, API_KEY, TEST_WORKSPACE);
 
@@ -2958,41 +3242,7 @@ class PromptResourceTest {
                     .templateStructure(TemplateStructure.TEXT)
                     .build();
 
-            // Create prompt version with no project (workspace-level)
-            var createRequest = CreatePromptVersion.builder()
-                    .name(prompt.name())
-                    .version(factory.manufacturePojo(PromptVersion.class).toBuilder()
-                            .createdBy(USER)
-                            .build())
-                    .build();
-
-            var createdPromptVersion = createPromptVersion(createRequest, API_KEY, TEST_WORKSPACE);
-
-            // Retrieve with a project name: project-level lookup misses, falls back to workspace-wide and finds it
-            var retrieveRequest = PromptVersionRetrieve.builder()
-                    .name(prompt.name())
-                    .projectName(projectName)
-                    .build();
-
-            retrievePromptVersionAndAssert(retrieveRequest, createdPromptVersion, API_KEY, TEST_WORKSPACE);
-        }
-
-        @Test
-        @DisplayName("when the prompt has no project, fall back to the legacy prompt and return X-Opik-Deprecation header")
-        void whenProjectNameDoesNotMatch__thenReturnDeprecationHeader() {
-            var projectName = "project-" + UUID.randomUUID();
-            projectResourceClient.createProject(projectName, API_KEY, TEST_WORKSPACE);
-
-            var prompt = buildPrompt()
-                    .lastUpdatedBy(USER)
-                    .createdBy(USER)
-                    .template(null)
-                    .latestVersion(null)
-                    .templateStructure(TemplateStructure.TEXT)
-                    .build();
-
-            // No project on the create request: this is a legacy project-less prompt, the only kind the
-            // deprecated workspace fallback is meant to resolve.
+            // Create prompt version with no project, so in the Default Project
             var createRequest = CreatePromptVersion.builder()
                     .name(prompt.name())
                     .version(factory.manufacturePojo(PromptVersion.class).toBuilder()
@@ -3009,10 +3259,7 @@ class PromptResourceTest {
 
             try (var response = promptResourceClient.callRetrievePromptVersion(retrieveRequest, API_KEY,
                     TEST_WORKSPACE)) {
-                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
-                assertThat(response.getHeaderString(RequestContext.WORKSPACE_FALLBACK_HEADER))
-                        .isEqualTo(RequestContext.WORKSPACE_FALLBACK_MESSAGE_TEMPLATE.formatted("Prompt",
-                                prompt.name()));
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
             }
         }
 
@@ -3449,8 +3696,24 @@ class PromptResourceTest {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
 
             var promptPage = response.readEntity(Prompt.PromptPage.class);
-            assertPromptsPage(promptPage, expectedPrompts, expectedTotal, page);
+            assertPromptsPage(promptPage, withDefaultProject(expectedPrompts, apiKey, workspaceName), expectedTotal,
+                    page);
         }
+    }
+
+    /**
+     * Prompts created without a project are created in the Default Project.
+     */
+    private List<Prompt> withDefaultProject(List<Prompt> expectedPrompts, String apiKey, String workspaceName) {
+        if (expectedPrompts.stream().allMatch(prompt -> prompt.projectId() != null)) {
+            return expectedPrompts;
+        }
+        var defaultProjectId = projectResourceClient.getByName(DEFAULT_PROJECT, apiKey, workspaceName).id();
+        return expectedPrompts.stream()
+                .map(prompt -> prompt.projectId() == null
+                        ? prompt.toBuilder().projectId(defaultProjectId).build()
+                        : prompt)
+                .toList();
     }
 
     private void findProjectPromptsAndAssertPage(List<Prompt> expectedPrompts, String apiKey, String workspaceName,

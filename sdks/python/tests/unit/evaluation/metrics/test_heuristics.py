@@ -1,3 +1,4 @@
+import collections
 import concurrent.futures
 import math
 import re
@@ -25,7 +26,7 @@ from opik.evaluation.metrics.heuristics.distribution_metrics import (
 from opik.evaluation.metrics.heuristics.meteor import METEOR
 from opik.evaluation.metrics.heuristics.gleu import GLEU
 from opik.evaluation.metrics.heuristics.bertscore import BERTScore
-from opik.evaluation.metrics.heuristics.chrf import ChrF
+from opik.evaluation.metrics.heuristics.chrf import ChrF, _effective_char_order
 from opik.evaluation.metrics.heuristics.spearman import SpearmanRanking
 from opik.evaluation.metrics.heuristics.vader_sentiment import VADERSentiment
 from opik.evaluation.metrics.heuristics.readability import Readability
@@ -164,6 +165,125 @@ def test_evaluation__equals_with_numeric_inputs():
     # Mixed types that don't match
     assert metric.score(output=42, reference="forty-two") == ScoreResult(
         name=metric.name, value=0.0, reason=None, metadata=None
+    )
+
+
+@pytest.mark.parametrize(
+    "output,reference",
+    [
+        ({"a": 1, "b": 2}, {"b": 2, "a": 1}),
+        ({"outer": {"x": 1, "y": [1, 2]}}, {"outer": {"y": [1, 2], "x": 1}}),
+        ([{"a": 1, "b": 2}, 3], [{"b": 2, "a": 1}, 3]),
+        ({"x", "y", "z"}, {"z", "y", "x"}),
+        (frozenset({"x", "y", "z"}), frozenset({"z", "y", "x"})),
+        ({"a": "Hello"}, {"a": "hello"}),
+        ({"B": 1, "a": 2}, {"a": 2, "b": 1}),
+        # Same items, different iteration order: set items must be sorted.
+        ({1, 9}, {9, 1}),
+        ({1: "a", "1": "b", None: "c"}, {None: "c", "1": "b", 1: "a"}),
+        (collections.OrderedDict([("b", 2), ("a", 1)]), {"a": 1, "b": 2}),
+        (collections.defaultdict(list, {"b": [2], "a": [1]}), {"a": [1], "b": [2]}),
+    ],
+)
+def test_equals__containers_with_same_content__score_one(output, reference):
+    metric = equals.Equals(track=False)
+
+    assert metric.score(output=output, reference=reference) == ScoreResult(
+        name=metric.name, value=1.0, reason=None, metadata=None
+    )
+
+
+@pytest.mark.parametrize(
+    "output,reference",
+    [
+        ([1, 2], [2, 1]),
+        ({"a": 1}, {"a": 1, "b": 2}),
+        ({"a": 1}, {"a": "1"}),
+        ({"a": 1}, {"a": 1.0}),
+        ({"a": True}, {"a": 1}),
+        ([1, 2], (1, 2)),
+        ({"a": 1}, '{"a": 1}'),
+        ({"A": 1, "a": 2}, {"A": 2, "a": 1}),
+        (frozenset({"x"}), {"x"}),
+        ((1, 2), (2, 1)),
+        (collections.namedtuple("Point", "x y")(1, 2), (1, 2)),
+    ],
+)
+def test_equals__containers_with_different_content__score_zero(output, reference):
+    metric = equals.Equals(track=False)
+
+    assert metric.score(output=output, reference=reference) == ScoreResult(
+        name=metric.name, value=0.0, reason=None, metadata=None
+    )
+
+
+def test_equals__case_sensitive__applies_to_strings_inside_containers():
+    metric = equals.Equals(case_sensitive=True, track=False)
+
+    assert metric.score(output={"a": "Hello"}, reference={"a": "hello"}).value == 0.0
+    assert (
+        metric.score(output={"b": "Hi", "a": 1}, reference={"a": 1, "b": "Hi"}).value
+        == 1.0
+    )
+
+
+def test_equals__container_subclass__compared_by_stored_content():
+    class NoItems(dict):
+        def items(self):
+            return iter(())
+
+    metric = equals.Equals(track=False)
+
+    assert metric.score(output=NoItems(a=1), reference={}).value == 0.0
+    assert metric.score(output=NoItems(a=1), reference={"a": 1}).value == 1.0
+
+
+def test_equals__self_referencing_containers__do_not_recurse_forever():
+    output: list = [1]
+    output.append(output)
+    reference: list = [1]
+    reference.append(reference)
+    output_dict: dict = {"a": 1}
+    output_dict["self"] = output_dict
+    reference_dict: dict = {"a": 1}
+    reference_dict["self"] = reference_dict
+    metric = equals.Equals(track=False)
+
+    assert metric.score(output=output, reference=reference) == ScoreResult(
+        name=metric.name, value=1.0, reason=None, metadata=None
+    )
+    assert metric.score(output=output_dict, reference=reference_dict) == ScoreResult(
+        name=metric.name, value=1.0, reason=None, metadata=None
+    )
+
+
+def test_equals__repeated_reference__rendered_in_full():
+    shared = [1]
+    metric = equals.Equals(track=False)
+
+    assert metric.score(output=[shared, shared], reference=[[1], [1]]) == ScoreResult(
+        name=metric.name, value=1.0, reason=None, metadata=None
+    )
+
+
+def test_equals__deeply_nested_containers__compared_by_str():
+    def nest(depth: int, first: str, second: str) -> dict:
+        value: dict = {first: 0, second: 0}
+        for _ in range(depth):
+            value = {"k": value}
+        return value
+
+    metric = equals.Equals(track=False)
+
+    # Past the nesting cap key order counts again, as str() is order-sensitive.
+    assert metric.score(output=nest(700, "a", "b"), reference=nest(700, "a", "b")) == (
+        ScoreResult(name=metric.name, value=1.0, reason=None, metadata=None)
+    )
+    assert metric.score(output=nest(700, "a", "b"), reference=nest(700, "b", "a")) == (
+        ScoreResult(name=metric.name, value=0.0, reason=None, metadata=None)
+    )
+    assert metric.score(output=nest(50, "a", "b"), reference=nest(50, "b", "a")) == (
+        ScoreResult(name=metric.name, value=1.0, reason=None, metadata=None)
     )
 
 
@@ -482,6 +602,34 @@ def test_js_divergence_requires_non_empty():
         metric.score(output="non empty", reference="   ")
 
 
+@pytest.mark.parametrize("bad_output", [None, 5, 3.5, {"text": "hello"}, ["token"]])
+def test_js_divergence__non_string_output__raises_metric_error(bad_output):
+    metric = JSDivergence(track=False)
+    with pytest.raises(MetricComputationError, match="string 'output'"):
+        metric.score(output=bad_output, reference="non empty")
+
+
+@pytest.mark.parametrize("bad_reference", [None, 5, 3.5, {"text": "hello"}, ["token"]])
+def test_js_divergence__non_string_reference__raises_metric_error(bad_reference):
+    metric = JSDivergence(track=False)
+    with pytest.raises(MetricComputationError, match="string 'reference'"):
+        metric.score(output="non empty", reference=bad_reference)
+
+
+@pytest.mark.parametrize("bad_output", [None, 5, 3.5, {"text": "hello"}, ["token"]])
+def test_kl_divergence__non_string_output__raises_metric_error(bad_output):
+    metric = KLDivergence(track=False)
+    with pytest.raises(MetricComputationError, match="string 'output'"):
+        metric.score(output=bad_output, reference="non empty")
+
+
+@pytest.mark.parametrize("bad_reference", [None, 5, 3.5, {"text": "hello"}, ["token"]])
+def test_kl_divergence__non_string_reference__raises_metric_error(bad_reference):
+    metric = KLDivergence(track=False)
+    with pytest.raises(MetricComputationError, match="string 'reference'"):
+        metric.score(output="non empty", reference=bad_reference)
+
+
 def test_js_distance_matches_metadata():
     metric = JSDistance(track=False)
     result = metric.score(output="token token", reference="token other")
@@ -726,6 +874,12 @@ def test_chrf_metric__non_numeric_beta__raises_value_error(beta):
         ChrF(beta=beta, track=False)
 
 
+@pytest.mark.parametrize("beta", [math.nan, math.inf, -math.inf])
+def test_chrf_metric__non_finite_beta__raises_value_error(beta):
+    with pytest.raises(ValueError, match="beta must be finite"):
+        ChrF(beta=beta, track=False)
+
+
 @pytest.mark.parametrize("char_order", ["6", 6.0, None, True])
 def test_chrf_metric__non_integer_char_order__raises_value_error(char_order):
     with pytest.raises(ValueError, match="char_order must be an integer"):
@@ -872,6 +1026,113 @@ def test_chrf_metric__multiple_references__scores_against_best_match():
     # reference alone (the pre-fix bug returned a middling value here).
     single = metric.score(output="hello world", reference="hello world").value
     assert match_second == pytest.approx(single)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a", "hello", "a b", "  a  "],
+)
+@pytest.mark.parametrize("ignore_whitespace", [True, False])
+def test_chrf_metric__identical_strings__score_is_one(text, ignore_whitespace):
+    # Orders longer than the text have no n-grams. They used to be averaged in as
+    # zeros, so identical short strings scored well below 1.0 (e.g. "a" -> 0.1667).
+    pytest.importorskip("nltk")
+
+    result = ChrF(ignore_whitespace=ignore_whitespace, track=False).score(
+        output=text, reference=text
+    )
+
+    assert result.value == pytest.approx(1.0)
+
+
+def test_chrf_metric__identical_short_strings_with_custom_char_order__score_is_one():
+    pytest.importorskip("nltk")
+
+    for char_order in (1, 2, 3, 10):
+        result = ChrF(char_order=char_order, track=False).score(
+            output="hello", reference="hello"
+        )
+        assert result.value == pytest.approx(1.0)
+
+
+def test_chrf_metric__only_one_side_is_short__orders_clamped_to_shorter_side():
+    # The shorter side ("h") only has unigrams, so only order 1 applies:
+    # F = (1 + beta^2) * P * R / (beta^2 * P + R) with beta = 2.
+    pytest.importorskip("nltk")
+    metric = ChrF(track=False)
+
+    # hypothesis "hello": P = 1/5, R = 1/1
+    assert metric.score(output="hello", reference="h").value == pytest.approx(
+        5 * 0.2 * 1.0 / (4 * 0.2 + 1.0)
+    )
+    # hypothesis "h": P = 1/1, R = 1/5
+    assert metric.score(output="h", reference="hello").value == pytest.approx(
+        5 * 1.0 * 0.2 / (4 * 1.0 + 0.2)
+    )
+
+
+@pytest.mark.parametrize(
+    "candidate,reference,char_order,ignore_whitespace,expected",
+    [
+        ("hello world", "hello world", 6, True, 6),
+        ("hello", "hello world", 6, True, 5),
+        ("hello world", "abc", 6, True, 3),
+        ("a b", "a b", 6, True, 2),
+        ("a b", "a b", 6, False, 3),
+        ("hello", "hello", 2, True, 2),
+        ("", "hello", 6, True, 1),
+        ("   ", "hello", 6, True, 1),
+    ],
+)
+def test_chrf_effective_char_order__clamped_to_shorter_side(
+    candidate, reference, char_order, ignore_whitespace, expected
+):
+    assert (
+        _effective_char_order(
+            candidate,
+            reference,
+            char_order=char_order,
+            ignore_whitespace=ignore_whitespace,
+        )
+        == expected
+    )
+
+
+def test_chrf_metric__short_strings_partial_overlap__scored_on_available_orders():
+    # "abc" vs "abd": orders 1..3 apply. Order 1: 2/3 both ways -> F = 2/3.
+    # Order 2: 1/2 both ways -> F = 1/2. Order 3: no match -> epsilon (~0).
+    pytest.importorskip("nltk")
+
+    result = ChrF(track=False).score(output="abc", reference="abd")
+
+    assert result.value == pytest.approx((2 / 3 + 1 / 2 + 0.0) / 3)
+
+
+def test_chrf_metric__normal_length_strings__scores_unchanged():
+    # Strings with at least char_order non-whitespace characters keep the
+    # historical scores, pinned here from the pre-fix behaviour.
+    pytest.importorskip("nltk")
+    metric = ChrF(track=False)
+
+    assert metric.score(
+        output="The quick brown fox", reference="The quick brown fox jumps"
+    ).value == pytest.approx(0.7692151129457631)
+    assert metric.score(output="the cat", reference="the dog").value == pytest.approx(
+        0.19166666666666674
+    )
+    assert metric.score(
+        output="the quick brown fox", reference="the quick brown fox"
+    ).value == pytest.approx(1.0)
+
+
+def test_chrf_metric__multiple_references__each_clamped_independently():
+    pytest.importorskip("nltk")
+
+    result = ChrF(track=False).score(
+        output="hello", reference=["a much longer reference", "hello"]
+    )
+
+    assert result.value == pytest.approx(1.0)
 
 
 def test_spearman_ranking_metric():
@@ -1442,6 +1703,102 @@ def test_rouge_score_using_custom_tokenizer(
     )
 
 
+@pytest.mark.parametrize("rouge_type", ["rouge1", "rouge2", "rougeL", "rougeLsum"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ذهب الولد إلى المدرسة صباحا مع أخيه",  # Arabic
+        "مُحَمَّدٌ رَسُولُ اللَّهِ",  # Arabic with diacritics (harakat)
+        "Кошка сидит на ковре у окна",  # Russian
+        "Η γάτα κάθεται στο χαλί",  # Greek
+        "बिल्ली चटाई पर बैठी है",  # Hindi, with vowel signs
+        "我 喜欢 学习 中文",  # Chinese, pre-segmented
+    ],
+)
+def test_rouge_score_non_latin_identical_texts_score_one(text, rouge_type):
+    metric = rouge.ROUGE(rouge_type=rouge_type, track=False)
+    result = metric.score(output=text, reference=text)
+    assert result.value == pytest.approx(1.0)
+
+
+def test_rouge_score_non_latin_partial_overlap():
+    # Arabic: 2 of 3 candidate words appear in the 4-word reference.
+    # Precision = 2/3, Recall = 2/4, F1 = 2 * (2/3 * 1/2) / (2/3 + 1/2) = 0.5714
+    metric = rouge.ROUGE(rouge_type="rouge1", track=False)
+    result = metric.score(output="ذهب الولد مسرعا", reference="ذهب الولد إلى المدرسة")
+    assert result.value == pytest.approx(4 / 7)
+
+
+def test_rouge_score_diacritics_stay_inside_words():
+    # Combining marks must not split a word into separate letters, otherwise
+    # unrelated words that share letters would look like partial matches.
+    metric = rouge.ROUGE(rouge_type="rouge1", track=False)
+    result = metric.score(output="مُحَمَّدٌ", reference="مَحْمُودٌ")
+    assert result.value == 0.0
+
+
+def test_rouge_score_accented_latin_words_are_kept_whole():
+    metric = rouge.ROUGE(rouge_type="rouge1", track=False)
+    assert metric.score(output="Le café", reference="Le caf").value == pytest.approx(
+        0.5
+    )
+
+
+@pytest.mark.parametrize("use_stemmer", [False, True])
+def test_rouge_default_tokenizer_matches_rouge_score_for_ascii_text(use_stemmer):
+    from rouge_score import tokenizers
+
+    texts = [
+        "The quick brown fox jumps over the lazy dog.",
+        "John is an accomplished artist.\n He is part of a music band",
+        "It's 3:45pm -- the user_id=42 (v2.0) e-mail's [OK]!",
+        "The brown dogs jumps on the log quickly",
+        "running runs ran runner's RUNNING",
+        "  \t\n ",
+    ]
+    expected = tokenizers.DefaultTokenizer(use_stemmer=use_stemmer)
+    actual = rouge._UnicodeTokenizer(use_stemmer=use_stemmer)
+    for text in texts:
+        assert actual.tokenize(text) == expected.tokenize(text), text
+
+
+@pytest.mark.parametrize("rouge_type", ["rouge1", "rouge2", "rougeL", "rougeLsum"])
+def test_rouge_score_nfc_and_nfd_spellings_match(rouge_type):
+    # The same word spelled with a precomposed character (NFC) and with a base
+    # letter plus a combining mark (NFD) must tokenize identically, otherwise
+    # canonically equivalent text scores below 1.0.
+    import unicodedata
+
+    text = "Le café est très bon"
+    nfc = unicodedata.normalize("NFC", text)
+    nfd = unicodedata.normalize("NFD", text)
+    assert nfc != nfd  # guard: the two forms really do differ byte-for-byte
+
+    metric = rouge.ROUGE(rouge_type=rouge_type, track=False)
+    assert metric.score(output=nfd, reference=nfc).value == pytest.approx(1.0)
+
+
+def test_rouge_tokenizer_drops_leading_combining_mark():
+    # A combining mark with no preceding base character must not create a token
+    # that can never match a correctly ordered word.
+    tokenizer = rouge._UnicodeTokenizer()
+    assert tokenizer.tokenize("\u0301abc") == ["abc"]
+
+
+def test_rouge2_is_zero_for_identical_unsegmented_cjk():
+    # Documented limitation: without word segmentation an unsegmented CJK run is a
+    # single token, so there are no bigrams and rouge2 is 0.0 even for identical
+    # text, while rouge1 is still 1.0. Users should pass a word-segmenting
+    # tokenizer for such languages.
+    text = "我喜欢学习中文"
+    assert rouge.ROUGE(rouge_type="rouge1", track=False).score(
+        output=text, reference=text
+    ).value == pytest.approx(1.0)
+    assert rouge.ROUGE(rouge_type="rouge2", track=False).score(
+        output=text, reference=text
+    ).value == pytest.approx(0.0)
+
+
 def test_tone_empty_lexicons_disable_the_defaults():
     text = "This is terrible and useless."
 
@@ -1575,6 +1932,23 @@ def test_readability__unsupported_language__raises_named_metric_error():
     )
     assert 0.0 <= result.value <= 1.0
     assert not result.scoring_failed
+
+
+def test_readability__restores_previous_textstat_language():
+    textstat = pytest.importorskip("textstat")
+    original_lang = textstat.textstat._textstatistics__lang
+    textstat.set_lang("fr_FR")
+    try:
+        Readability(language="de_DE", track=False).score(
+            "Das ist ein einfacher Satz. Hier ist noch einer."
+        )
+        assert textstat.textstat._textstatistics__lang == "fr_FR"
+
+        with pytest.raises(MetricComputationError):
+            Readability(language="xx", track=False).score("This is a sentence.")
+        assert textstat.textstat._textstatistics__lang == "fr_FR"
+    finally:
+        textstat.set_lang(original_lang)
 
 
 def test_readability__unrelated_key_error_with_known_language__propagates():
@@ -1793,3 +2167,24 @@ def test_vader_lexicon__interrupted_download_can_be_retried(monkeypatch):
     _vader_lexicon._download_lexicon_once()
     assert calls == ["vader_lexicon", "vader_lexicon"]
     assert _vader_lexicon._download_attempted is True
+
+
+@pytest.mark.parametrize("metric_cls", [SentenceBLEU, GLEU, METEOR])
+@pytest.mark.parametrize("value", [None, 5, 3.5, {"text": "hello"}, ["token"]])
+def test_heuristic_metrics__non_string_output__raises_metric_computation_error(
+    metric_cls, value
+):
+    # These metrics called .strip() before any type check, so a non-string
+    # output from an agent/tool step surfaced as a bare AttributeError.
+    metric = metric_cls(track=False)
+    with pytest.raises(MetricComputationError, match="string 'output'"):
+        metric.score(output=value, reference="a b")
+
+
+@pytest.mark.parametrize("metric_cls", [SentenceBLEU, GLEU, METEOR])
+def test_heuristic_metrics__non_string_reference_item__raises_metric_computation_error(
+    metric_cls,
+):
+    metric = metric_cls(track=False)
+    with pytest.raises(MetricComputationError, match="string 'reference'"):
+        metric.score(output="a b", reference=["good", 5])

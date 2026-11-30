@@ -93,7 +93,7 @@ export const DEFAULT_SELECTED_COLUMNS: string[] = [];
 const DEFAULT_COLUMNS: ColumnData<FlattenedTrialItem>[] = [
   {
     id: COLUMN_ID_ID,
-    label: "Test suite item ID",
+    label: "Item ID",
     type: COLUMN_TYPE.string,
     accessorFn: (row) => row.dataset_item_id,
     cell: IdCell as never,
@@ -311,17 +311,15 @@ const TrialItemsTab: React.FC<TrialItemsTabProps> = ({
     const definitions: ChipDefinition[] = sortBy(
       dynamicDatasetColumns,
       "label",
-    ).map(
-      ({ id, label, columnType }): ChipDefinition => ({
-        id,
-        field: id,
-        label: `${label} (Test suite)`,
-        kind: "query-builder",
-        columnType,
-        operators: OPERATORS_MAP[columnType].map((o) => o.value),
-        defaultOperator: DEFAULT_OPERATOR_MAP[columnType],
-      }),
-    );
+    ).map(({ id, label, columnType }): ChipDefinition => ({
+      id,
+      field: id,
+      label: `${label} (${isTestSuite ? "Test suite" : "Dataset"})`,
+      kind: "query-builder",
+      columnType,
+      operators: OPERATORS_MAP[columnType].map((o) => o.value),
+      defaultOperator: DEFAULT_OPERATOR_MAP[columnType],
+    }));
 
     definitions.push({
       id: "output",
@@ -349,7 +347,7 @@ const TrialItemsTab: React.FC<TrialItemsTabProps> = ({
     });
 
     return definitions;
-  }, [dynamicDatasetColumns, scoreNameOptions]);
+  }, [dynamicDatasetColumns, scoreNameOptions, isTestSuite]);
 
   const {
     chipsPinned,
@@ -373,37 +371,33 @@ const TrialItemsTab: React.FC<TrialItemsTabProps> = ({
   });
 
   const datasetColumnsData = useMemo(() => {
-    return [
-      ...dynamicDatasetColumns.map(
-        ({ label, id, columnType }) =>
-          ({
-            id,
-            label,
-            type: columnType,
-            accessorFn: (row: FlattenedTrialItem) =>
-              get(row, ["data", label], ""),
-            cell: AutodetectCell as never,
-            ...(columnType === COLUMN_TYPE.dictionary && { size: 400 }),
-          }) as ColumnData<FlattenedTrialItem>,
-      ),
-    ];
+    return dynamicDatasetColumns.map(
+      ({ label, id, columnType }) =>
+        ({
+          id,
+          label,
+          type: columnType,
+          accessorFn: (row: FlattenedTrialItem) =>
+            get(row, ["data", label], ""),
+          cell: AutodetectCell as never,
+          ...(columnType === COLUMN_TYPE.dictionary && { size: 400 }),
+        }) as ColumnData<FlattenedTrialItem>,
+    );
   }, [dynamicDatasetColumns]);
 
   const outputColumnsData = useMemo(() => {
-    return [
-      ...dynamicOutputColumns.map(
-        ({ label, id, columnType }) =>
-          ({
-            id,
-            label,
-            type: columnType,
-            accessorFn: (row: FlattenedTrialItem) =>
-              get(row.experimentItem.output, label, ""),
-            cell: AutodetectCell as never,
-            ...(columnType === COLUMN_TYPE.dictionary && { size: 400 }),
-          }) as ColumnData<FlattenedTrialItem>,
-      ),
-    ];
+    return dynamicOutputColumns.map(
+      ({ label, id, columnType }) =>
+        ({
+          id,
+          label,
+          type: columnType,
+          accessorFn: (row: FlattenedTrialItem) =>
+            get(row.experimentItem.output, label, ""),
+          cell: AutodetectCell as never,
+          ...(columnType === COLUMN_TYPE.dictionary && { size: 400 }),
+        }) as ColumnData<FlattenedTrialItem>,
+    );
   }, [dynamicOutputColumns]);
 
   const scoresColumnsData = useMemo(() => {
@@ -493,7 +487,7 @@ const TrialItemsTab: React.FC<TrialItemsTabProps> = ({
         columnHelper.group({
           id: "dataset",
           meta: {
-            header: "Test suite",
+            header: isTestSuite ? "Test suite" : "Dataset",
           },
           header: SectionHeader,
           columns: convertColumnDataToColumn<
@@ -548,6 +542,7 @@ const TrialItemsTab: React.FC<TrialItemsTabProps> = ({
     return retVal;
   }, [
     activeDefaultColumns,
+    isTestSuite,
     datasetColumnsData,
     selectedColumns,
     outputColumnsData,

@@ -33,6 +33,7 @@ import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStor
 import {
   generateActionsColumDef,
   generateSelectColumDef,
+  PAGE_BODY_SELECT_COLUMN_SIZE,
   getRowId,
 } from "@/shared/DataTable/utils";
 import SearchInput from "@/shared/SearchInput/SearchInput";
@@ -72,7 +73,6 @@ import TimeCell from "@/shared/DataTableCells/TimeCell";
 import useTraceThreadPanelsState from "@/v2/pages-shared/traces/useTraceThreadPanelsState";
 import { EXPLAINER_ID, EXPLAINERS_MAP } from "@/v2/constants/explainers";
 import useAppStore from "@/store/AppStore";
-import { generateAnnotationQueueIdFilter } from "@/lib/filters";
 import SelectBox, { SelectBoxProps } from "@/shared/SelectBox/SelectBox";
 import { useTruncationEnabled } from "@/contexts/server-sync-provider";
 
@@ -309,16 +309,11 @@ const ThreadQueueItemsTab: React.FunctionComponent<
 
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 
-  const extendedFilters = useMemo(
-    () => [...filters, ...generateAnnotationQueueIdFilter(annotationQueue.id)],
-    [annotationQueue.id, filters],
-  );
-
   const { data, isPending, isPlaceholderData, isFetching } = useThreadsList(
     {
       projectId: annotationQueue.project_id,
       sorting: sortedColumns,
-      filters: extendedFilters,
+      filters,
       page: page as number,
       size: size as number,
       search: search as string,
@@ -366,22 +361,20 @@ const ThreadQueueItemsTab: React.FunctionComponent<
   }, [annotationQueue.feedback_definition_names]);
 
   const scoresColumnsData = useMemo(() => {
-    return [
-      ...dynamicScoresColumns.map(
-        ({ label, id, columnType }) =>
-          ({
-            id,
-            label,
-            type: columnType,
-            header: FeedbackScoreHeader as never,
-            cell: FeedbackScoreCell as never,
-            accessorFn: (row) =>
-              row.feedback_scores?.find((f) => f.name === label),
-            statisticKey: `${COLUMN_FEEDBACK_SCORES_ID}.${label}`,
-            statisticDataFormater: formatScoreDisplay,
-          }) as ColumnData<Thread>,
-      ),
-    ];
+    return dynamicScoresColumns.map(
+      ({ label, id, columnType }) =>
+        ({
+          id,
+          label,
+          type: columnType,
+          header: FeedbackScoreHeader as never,
+          cell: FeedbackScoreCell as never,
+          accessorFn: (row) =>
+            row.feedback_scores?.find((f) => f.name === label),
+          statisticKey: `${COLUMN_FEEDBACK_SCORES_ID}.${label}`,
+          statisticDataFormater: formatScoreDisplay,
+        }) as ColumnData<Thread>,
+    );
   }, [dynamicScoresColumns]);
 
   const rows: Thread[] = useMemo(() => data?.content ?? [], [data]);
@@ -466,7 +459,7 @@ const ThreadQueueItemsTab: React.FunctionComponent<
     );
 
     return [
-      generateSelectColumDef<Thread>(),
+      generateSelectColumDef<Thread>(undefined, PAGE_BODY_SELECT_COLUMN_SIZE),
       ...convertedColumns,
       ...convertColumnDataToColumn<Thread, Thread>(scoresColumnsData, {
         columnsOrder: scoresColumnsOrder,

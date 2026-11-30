@@ -23,16 +23,20 @@ const DEFAULT_STATE: FeatureToggles = {
   // guardrail data — they don't depend on the guardrails validation service being
   // deployed. Keep them always available regardless of backend config.
   [FeatureToggleKeys.GUARDRAILS_ENABLED]: true,
+  [FeatureToggleKeys.GUARDRAILS_VALIDATIONS_ENABLED]: false,
   [FeatureToggleKeys.TOGGLE_OPIK_AI_ENABLED]: false,
   [FeatureToggleKeys.WELCOME_WIZARD_ENABLED]: false,
   [FeatureToggleKeys.EXPORT_ENABLED]: true,
   [FeatureToggleKeys.DATASET_EXPORT_ENABLED]: true,
   [FeatureToggleKeys.DEMO_DATA_ENABLED]: true,
   [FeatureToggleKeys.OLLIE_ENABLED]: false,
+  [FeatureToggleKeys.CUSTOM_CHARTS_ENABLED_FOR_WORKSPACE]: false,
   // Matches the backend default, so a backend that omits the key keeps Diagnostics as-is.
   [FeatureToggleKeys.AGENT_INSIGHTS_ENABLED]: true,
+  [FeatureToggleKeys.AGENT_INSIGHTS_GUIDANCE_ENABLED]: false,
   [FeatureToggleKeys.PROJECT_HOMEPAGE_ENABLED]: false,
   [FeatureToggleKeys.ANNOTATION_QUEUE_AUTOMATION_ENABLED]: false,
+  [FeatureToggleKeys.EVENT_BRIDGE_ALERTS_ENABLED]: false,
   [FeatureToggleKeys.COST_INTELLIGENCE_ENABLED]: false,
   [FeatureToggleKeys.SPAN_LLM_AS_JUDGE_ENABLED]: false,
   [FeatureToggleKeys.SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED]: false,
