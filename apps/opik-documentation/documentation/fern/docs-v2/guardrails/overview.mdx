@@ -12,10 +12,14 @@ Guardrails are real-time checks that run inline with your LLM calls to catch uns
 
 ## What Opik offers
 
-- **Five rule types** — PII detection, allowed and restricted topics, prompt injection and jailbreak detection, an LLM-as-a-judge check written in plain language, and your own trained classifier.
-- **Stored policies** — define your checks once in the Opik UI and reference them by name from your application. Workspace-wide policies can also be enforced on every application, whether or not it asks for them.
-- **Model fine-tuning** — for a check the built-in rules do not cover, fine-tune a language model on your own labeled examples. Opik hosts the training, reports how accurate the result is, and serves the model inline. No training infrastructure of your own, and no deployment step.
+- **Four rule types** — PII detection, allowed and restricted topics, and prompt injection and jailbreak detection, checked by Opik itself, plus an LLM-as-a-judge check written in plain language that runs in the SDK.
+- **Stored policies** — define your checks once in the Opik UI and reference them by name from your application. Global policies are added to every guardrail an application builds from stored policies, whether or not it names them.
 - **Full observability** — every guardrail run is logged as a span on the trace it protects, so you can inspect what failed and track failure rates over time.
+
+<Note>
+  Guardrails run on Opik Cloud and are enabled per organization: reach out to the Opik team at
+  [sales@comet.com](mailto:sales@comet.com) to enable them for yours. They need the Python SDK `opik` 2.3.0 or later.
+</Note>
 
 ## Concepts
 
@@ -23,7 +27,7 @@ Three words come up throughout these pages, and it helps to separate them up fro
 
 | Term | What it is |
 | --- | --- |
-| **Rule** | One check, configured — for example "block credit card numbers". Each rule has a type: PII, topic, prompt injection, LLM judge, or custom classifier. |
+| **Rule** | One check, configured — for example "block credit card numbers". Each rule has a type: PII, topic, prompt injection, or LLM judge. |
 | **Policy** | A named group of rules, stored in your workspace. Your application references the name, so the checks can change without a code change. |
 | **Guardrail** | What your application actually calls. You build it from one or more policies, rules defined in code, or both, and it runs every rule they hold on each piece of text you give it. |
 
@@ -72,10 +76,7 @@ Use **[online evaluation](/production/online-evaluation/rules)** when you want t
     Define your checks once in the UI and reference them by name from your application.
   </Card>
   <Card title="Rules" href="/guardrails/guardrails" icon="fa-regular fa-shield-check">
-    What each of the five rule types detects, and what you configure on it.
-  </Card>
-  <Card title="Custom models" href="/guardrails/custom-guardrails" icon="fa-regular fa-brain">
-    Fine-tune a model on your own labeled examples for a check of your own.
+    What each of the four rule types detects, and what you configure on it.
   </Card>
   <Card title="Online evaluation" href="/production/online-evaluation/rules" icon="fa-regular fa-gauge-high">
     Score production traces with automated LLM-as-a-Judge metrics.
