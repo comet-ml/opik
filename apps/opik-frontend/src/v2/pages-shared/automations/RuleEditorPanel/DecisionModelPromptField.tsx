@@ -68,9 +68,7 @@ export const DecisionModelSelect: React.FC<{
   const model = form.watch("llmJudgeDetails.model");
   const noModelReason = model
     ? undefined
-    : getJevUnavailableReason(
-        openRouterRegionInfo?.unavailable_decision_models,
-      );
+    : getJevUnavailableReason(openRouterRegionInfo);
   // DECISION_MODELS (Jev) are all OpenRouter's. With no model picked because Jev can't run here, connecting a
   // Decisions API model's provider is what helps.
   const provider =

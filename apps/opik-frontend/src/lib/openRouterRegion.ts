@@ -1,8 +1,4 @@
-import {
-  OpenRouterRegion,
-  OpenRouterRegionInfo,
-  UnavailableDecisionModel,
-} from "@/types/providers";
+import { OpenRouterRegion, OpenRouterRegionInfo } from "@/types/providers";
 import { DECISION_MODELS } from "@/constants/decisionModels";
 
 const OPENROUTER_REGION_NAMES: Partial<Record<OpenRouterRegion, string>> = {
@@ -73,13 +69,16 @@ export const getDecisionModelUnavailableReason = (
 };
 
 export const getJevUnavailableReason = (
-  unavailableDecisionModels?: UnavailableDecisionModel[],
+  regionInfo?: OpenRouterRegionInfo,
 ): string | undefined => {
-  const region = unavailableDecisionModels?.find(
-    (decisionModel) => decisionModel.model === DECISION_MODELS[0].value,
-  )?.region;
-  const regional = region && REGIONAL_OPENROUTER_REGIONS[region];
-  return regional
-    ? `TypeSafe Jev is not available in OpenRouter's ${regional.shortName} region`
-    : undefined;
+  const refusal = findDecisionModelRefusal(
+    DECISION_MODELS[0].value,
+    regionInfo,
+  );
+  if (!refusal) {
+    return undefined;
+  }
+  return refusal.byDecisionsEndpoint
+    ? `TypeSafe Jev is not available: this server's OpenRouter Decisions endpoint is in the ${refusal.shortName} region`
+    : `TypeSafe Jev is not available in OpenRouter's ${refusal.shortName} region`;
 };
