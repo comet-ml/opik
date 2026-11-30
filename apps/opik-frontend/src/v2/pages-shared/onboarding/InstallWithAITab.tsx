@@ -70,7 +70,9 @@ const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
               <h4 className="comet-body-s-accented">
                 Give this prompt to your coding agent
               </h4>
-              <OpenPromptButton prompt={prompt} />
+              <div className="-my-1">
+                <OpenPromptButton prompt={prompt} />
+              </div>
             </div>
             <CodeSnippet
               title="Prompt"

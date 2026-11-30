@@ -15,7 +15,7 @@ const TimelineStep: React.FC<TimelineStepProps> = ({
   children,
 }) => (
   <div className="flex gap-3">
-    <div className="flex flex-col items-center">
+    <div className="flex flex-col items-center pt-0.5">
       {number != null ? (
         <div className="flex size-4 shrink-0 items-center justify-center rounded-full border border-[var(--timeline-connector)] text-[8px] font-semibold text-[var(--timeline-connector)]">
           {number}
