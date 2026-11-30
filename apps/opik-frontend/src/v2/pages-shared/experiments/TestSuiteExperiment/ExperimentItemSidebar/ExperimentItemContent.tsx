@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import sortBy from "lodash/sortBy";
 import groupBy from "lodash/groupBy";
 import isFunction from "lodash/isFunction";
-import { Database, ListTree } from "lucide-react";
+import { Braces, Database, ListTree, MessagesSquare } from "lucide-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
   ResizableHandle,
@@ -15,6 +15,11 @@ import AttachmentsList from "@/v2/pages-shared/traces/TraceDetailsPanel/TraceDat
 import { MediaProvider } from "@/shared/PrettyLLMMessage/llmMessages";
 import { useExperimentItemMedia } from "@/hooks/useExperimentItemMedia";
 import NoData from "@/shared/NoData/NoData";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
+import CopyButton from "@/shared/CopyButton/CopyButton";
+import ExperimentMessagesViewer from "@/v2/pages-shared/experiments/ExperimentMessagesViewer/ExperimentMessagesViewer";
+import { outputRendersAsMessages } from "@/v2/pages-shared/experiments/ExperimentMessagesViewer/outputRendersAsMessages";
+import { Button } from "@/ui/button";
 import { Tag } from "@/ui/tag";
 import {
   DatasetItem,
@@ -50,23 +55,76 @@ const ExperimentRunOutput: React.FC<ExperimentRunOutputProps> = ({
     projectId,
   });
 
-  const highlighter = (
-    <SyntaxHighlighter
-      data={transformedOutput as object}
-      preserveKey={preserveKey}
-      maxHeight={maxHeight}
-    />
+  // The SDK stores a test-suite run as `{ input, output }`, the task's input
+  // and its result, so the conversation is read from inside that wrapper.
+  // Unwrapping after media extraction keeps one placeholder numbering across
+  // both sides.
+  const messages = useMemo(() => {
+    const wrapper = transformedOutput as Record<string, unknown> | undefined;
+    if (!wrapper || !outputRendersAsMessages(wrapper.output)) return null;
+    return { input: wrapper.input, output: wrapper.output };
+  }, [transformedOutput]);
+
+  // Scoped to the item because this component is reused across rows and runs:
+  // a plain boolean would open every following item in raw mode too.
+  const [rawOutputItemId, setRawOutputItemId] = useState<string | null>(null);
+  const showRawOutput = rawOutputItemId === item.id;
+
+  const rawToggle = (
+    <TooltipWrapper
+      content={showRawOutput ? "Show as messages" : "Show raw output"}
+    >
+      <Button
+        variant="outline"
+        size="icon-2xs"
+        onClick={() => setRawOutputItemId(showRawOutput ? null : item.id)}
+      >
+        {showRawOutput ? <MessagesSquare /> : <Braces />}
+      </Button>
+    </TooltipWrapper>
   );
 
+  const content =
+    messages && !showRawOutput ? (
+      <div className="h-full overflow-y-auto">
+        <ExperimentMessagesViewer
+          key={item.id}
+          input={messages.input}
+          output={messages.output}
+          actions={
+            <>
+              {rawToggle}
+              <CopyButton
+                text={JSON.stringify(item.output, null, 2)}
+                message="Successfully copied output"
+                tooltipText="Copy output"
+                variant="outline"
+                size="icon-2xs"
+              />
+            </>
+          }
+        />
+      </div>
+    ) : (
+      <div className="flex flex-col">
+        {messages && <div className="flex justify-end pb-1">{rawToggle}</div>}
+        <SyntaxHighlighter
+          data={transformedOutput as object}
+          preserveKey={preserveKey}
+          maxHeight={maxHeight}
+        />
+      </div>
+    );
+
   if (!media.length) {
-    return highlighter;
+    return content;
   }
 
   return (
     <MediaProvider media={media}>
-      <div className="flex flex-col gap-2">
+      <div className="flex h-full flex-col gap-2">
         <AttachmentsList media={media} />
-        {highlighter}
+        <div className="min-h-0 flex-1">{content}</div>
       </div>
     </MediaProvider>
   );
