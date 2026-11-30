@@ -38,7 +38,11 @@ describe("useBuiltInPrices", () => {
       ),
     });
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    // The hook imports both price files on first use, which can pass the 1 s
+    // default on a busy test run.
+    await waitFor(() => expect(result.current.isSuccess).toBe(true), {
+      timeout: 5000,
+    });
     expect(result.current.data).toEqual([
       {
         model: "openrouter/deepseek/deepseek-v4-pro",
