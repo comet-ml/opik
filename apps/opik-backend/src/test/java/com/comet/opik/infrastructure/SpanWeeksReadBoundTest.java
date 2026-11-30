@@ -18,8 +18,9 @@ import com.comet.opik.api.filter.SpanField;
 import com.comet.opik.api.filter.SpanFilter;
 import com.comet.opik.api.filter.TraceField;
 import com.comet.opik.api.filter.TraceFilter;
-import com.comet.opik.api.filter.TraceThreadField;
 import com.comet.opik.api.filter.TraceThreadFilter;
+import com.comet.opik.api.metrics.KpiCardRequest;
+import com.comet.opik.api.metrics.KpiCardResponse;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -34,6 +35,7 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppCon
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.api.resources.utils.resources.AlertResourceClient;
 import com.comet.opik.api.resources.utils.resources.AnnotationQueuesResourceClient;
 import com.comet.opik.api.resources.utils.resources.DatasetResourceClient;
 import com.comet.opik.api.resources.utils.resources.ExperimentResourceClient;
@@ -43,7 +45,6 @@ import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.resources.utils.spans.SpanAssertions;
 import com.comet.opik.api.resources.utils.traces.TraceAssertions;
-import com.comet.opik.api.resources.v1.events.SpanWeeksListener;
 import com.comet.opik.api.sorting.Direction;
 import com.comet.opik.api.sorting.SortableFields;
 import com.comet.opik.api.sorting.SortingField;
@@ -63,9 +64,12 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.AsyncUtils;
+import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.redis.testcontainers.RedisContainer;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
+import org.apache.commons.lang3.tuple.Pair;
 import org.apache.http.HttpStatus;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
 import org.awaitility.Awaitility;
@@ -77,6 +81,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
@@ -88,11 +93,19 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.math.BigDecimal;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -102,6 +115,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.FilterTestUtils.threadIdFilter;
 import static com.comet.opik.api.resources.utils.resources.ExperimentTestAssertions.EXPERIMENT_IGNORED_FIELDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -109,8 +123,11 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 /**
  * The spans reads bounded by the span_weeks index ({@code spanWeeksReadEnabled}), keyed by traces or by a project,
  * return every span of their traces or project, a far-future one included, on the weekly-partitioned spans table: each
- * read is compared as a whole against what those spans add up to. Weeks are registered by {@code span_weeks_mv} alone
- * ({@link SpanWeeksListener} is disabled), and each fixture waits for them to be indexed unless it says otherwise.
+ * read is compared as a whole against what those spans add up to. Weeks are registered by {@code span_weeks_mv} alone,
+ * and each fixture waits for them to be indexed unless it says otherwise.
+ * <p>
+ * The alert total cost adds up the same spans with or without its bound, so no result can show the bound applies: its
+ * test also reads, from {@code query_log}, the partitions the statement opened.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
@@ -137,6 +154,27 @@ class SpanWeeksReadBoundTest {
      * 0 without it. Short words, as a long run of base64 characters would be stripped as an attachment.
      */
     private static final String LARGE_INPUT = "opik ".repeat(1_200_000);
+
+    /** The {@code spans} partitions the latest statement of an op, mentioning the given id, read. */
+    private static final String SPANS_PARTITIONS_READ = """
+            SELECT arrayStringConcat(arrayFilter(p -> startsWith(p, :prefix), partitions), ',')
+            FROM system.query_log
+            WHERE log_comment LIKE concat(:op, ':%')
+            AND type = 'QueryFinish'
+            AND query LIKE concat('%', :mentioned_id, '%')
+            ORDER BY event_time_microseconds DESC
+            LIMIT 1
+            """;
+
+    private static final String PARTITION_PREFIX = "%s.spans.".formatted(DATABASE_NAME);
+
+    /** How many of the spans are stored, and in how many parts. */
+    private static final String SPAN_PARTS = """
+            SELECT count() AS spans, uniqExact(_part) AS parts
+            FROM spans
+            WHERE workspace_id = :workspace_id
+            AND id IN :ids
+            """;
 
     private final Network network = Network.newNetwork();
     private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
@@ -178,7 +216,6 @@ class SpanWeeksReadBoundTest {
                                 // Finished experiments aggregate after this delay; its bucket lives twice as long, so
                                 // the job's 5s tick always finds it.
                                 new CustomConfig("experimentDenormalization.debounceDelay", "5s")))
-                        .disableExtensions(List.of(SpanWeeksListener.class))
                         .build());
     }
 
@@ -192,10 +229,12 @@ class SpanWeeksReadBoundTest {
     private ExperimentAggregatesService experimentAggregatesService;
     private SpanService spanService;
     private SpanWeeksReadFixtures fixtures;
+    private TraceCostAlerts traceCostAlerts;
+    private TransactionTemplateAsync template;
 
     @BeforeAll
     void beforeAll(ClientSupport clientSupport, SpanService spanService,
-            ExperimentAggregatesService experimentAggregatesService) {
+            ExperimentAggregatesService experimentAggregatesService, TransactionTemplateAsync template) {
         var baseUrl = TestUtils.getBaseUrl(clientSupport);
         ClientSupportUtils.config(clientSupport);
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, WORKSPACE_NAME, WORKSPACE_ID, USER);
@@ -212,6 +251,8 @@ class SpanWeeksReadBoundTest {
                 projectResourceClient, traceResourceClient,
                 spanResourceClient, datasetResourceClient, experimentResourceClient,
                 spanService);
+        this.traceCostAlerts = new TraceCostAlerts(wireMock.server(), new AlertResourceClient(clientSupport));
+        this.template = template;
     }
 
     @Test
@@ -223,6 +264,140 @@ class SpanWeeksReadBoundTest {
 
         TraceAssertions.assertPage(actual, 1, 1, 1);
         TraceAssertions.assertTraces(actual.content(), List.of(expectedTrace(trace)), USER);
+    }
+
+    /** The trace KPI cost reads its span weeks from span_weeks in both query shapes: no filter, and a payload filter. */
+    private Stream<Arguments> traceKpiCostCountsAFarFutureSpan() {
+        return Stream.of(
+                arguments(Named.of("no filter", (Function<FarFutureTrace, List<TraceFilter>>) trace -> List.of())),
+                arguments(Named.of("input filter", (Function<FarFutureTrace, List<TraceFilter>>) trace -> List.of(
+                        TraceFilter.builder()
+                                .field(TraceField.INPUT)
+                                .operator(Operator.CONTAINS)
+                                .value(trace.trace().input().propertyStream().toList().getFirst().getValue().asText())
+                                .build()))));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    void traceKpiCostCountsAFarFutureSpan(Function<FarFutureTrace, List<TraceFilter>> filters) {
+        var trace = fixtures.createFarFutureTrace();
+
+        var actual = projectResourceClient.getKpiCards(trace.projectId(), KpiCardRequest.builder()
+                .entityType(KpiCardRequest.EntityType.TRACES)
+                .intervalStart(trace.trace().startTime().minus(Duration.ofHours(1)))
+                .filters(JsonUtils.writeValueAsString(filters.apply(trace)))
+                .build(), API_KEY, WORKSPACE_NAME);
+
+        var durationMs = Duration.between(trace.trace().startTime(), trace.trace().endTime()).toNanos() / 1_000_000.0;
+        var expected = KpiCardResponse.builder()
+                .stats(List.of(
+                        kpi(KpiCardResponse.KpiMetricType.COUNT, 1.0, 0.0),
+                        kpi(KpiCardResponse.KpiMetricType.ERRORS, trace.trace().errorInfo() != null ? 100.0 : 0.0,
+                                0.0),
+                        kpi(KpiCardResponse.KpiMetricType.AVG_DURATION, durationMs, null),
+                        kpi(KpiCardResponse.KpiMetricType.TOTAL_COST, trace.totalCost().doubleValue(), 0.0)))
+                .build();
+        assertThat(actual)
+                .usingRecursiveComparison()
+                .ignoringCollectionOrder()
+                .withComparatorForType((a, b) -> Math.abs(a - b) <= 1e-6 ? 0 : Double.compare(a, b), Double.class)
+                .isEqualTo(expected);
+    }
+
+    private static KpiCardResponse.KpiMetric kpi(KpiCardResponse.KpiMetricType type, Double current,
+            Double previous) {
+        return KpiCardResponse.KpiMetric.builder().type(type).currentValue(current).previousValue(previous).build();
+    }
+
+    /**
+     * A workspace of its own each time, so a workspace-wide alert adds up only this case's spans. A project alert
+     * filters span_weeks by project, a workspace alert by the trace-id range alone.
+     */
+    @ParameterizedTest(name = "project alert: {0}")
+    @ValueSource(booleans = {true, false})
+    void alertTotalCostReadsOnlyTheSpanWeeksOfTheTracesInItsWindow(boolean projectAlert) {
+        var apiKey = "apiKey-" + UUID.randomUUID();
+        var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        var workspaceId = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, workspaceId, USER);
+        var workspaceFixtures = new SpanWeeksReadFixtures(apiKey, workspaceName, workspaceId, USER, factory,
+                projectResourceClient, traceResourceClient, spanResourceClient, datasetResourceClient,
+                experimentResourceClient, spanService);
+        var trace = workspaceFixtures.createFarFutureTrace();
+        // In an earlier week, one part holding spans of traces before and after the alert window: the trace-id range
+        // cannot rule the part out, only the week bound can.
+        var fillerMonday = LocalDate.now(ZoneOffset.UTC).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                .minusWeeks(RandomUtils.secure().randomInt(1, 105));
+        var fillerSpanAt = fillerMonday.atStartOfDay(ZoneOffset.UTC).toInstant()
+                .plusMillis(RandomUtils.secure().randomLong(0, Duration.ofDays(7).toMillis()));
+        var now = trace.trace().startTime();
+        var fillerSpans = Stream.of(now.minus(TraceCostAlerts.WINDOW).minus(randomDuration()),
+                now.plus(randomDuration()))
+                .map(traceAt -> factory.manufacturePojo(Span.class).toBuilder()
+                        .id(ID_GENERATOR.getTimeOrderedEpoch(fillerSpanAt.toEpochMilli()))
+                        .projectName(trace.projectName())
+                        .traceId(ID_GENERATOR.getTimeOrderedEpoch(traceAt.toEpochMilli()))
+                        .parentSpanId(null)
+                        .feedbackScores(null)
+                        .build())
+                .toList();
+        spanResourceClient.batchCreateSpans(fillerSpans, apiKey, workspaceName);
+        assertThat(partsHolding(workspaceId, fillerSpans))
+                .as("the filler spans share one part, or the trace-id range alone could exclude each")
+                .isOne();
+
+        var actual = traceCostAlerts.totalCost(projectAlert ? trace.projectId() : null, apiKey, workspaceName,
+                workspaceId);
+
+        assertThat(actual).isEqualByComparingTo(trace.totalCost());
+        assertThat(spansPartitionsRead("AlertMetrics_getTotalCost", UUID.fromString(workspaceId)))
+                .containsExactlyInAnyOrderElementsOf(trace.spans().stream()
+                        .map(span -> String.valueOf(workspaceFixtures.week(span.id())))
+                        .collect(Collectors.toSet()));
+    }
+
+    /** The parts holding the spans, once all of them are readable. */
+    private long partsHolding(String workspaceId, List<Span> spans) {
+        var ids = spans.stream().map(span -> span.id().toString()).toArray(String[]::new);
+        return Awaitility.await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(200))
+                .until(() -> template.nonTransaction(connection -> Mono.from(connection
+                        .createStatement(SPAN_PARTS)
+                        .bind("workspace_id", workspaceId)
+                        .bind("ids", ids)
+                        .execute())
+                        .flatMap(result -> Mono.from(result.map((row, _) -> Pair.of(
+                                row.get("spans", Long.class), row.get("parts", Long.class))))))
+                        .block(), spansAndParts -> spansAndParts.getLeft() == ids.length)
+                .getRight();
+    }
+
+    /**
+     * One hour to one day: longer than the alert job takes to run after the write, so a trace this far outside the
+     * window is still outside it when the job reads.
+     */
+    private static Duration randomDuration() {
+        return Duration.ofMinutes(RandomUtils.secure().randomLong(60, 24 * 60));
+    }
+
+    /** Polled: a statement's {@code query_log} row is written asynchronously. */
+    private Set<String> spansPartitionsRead(String queryName, UUID mentionedId) {
+        var partitions = Awaitility.await()
+                .alias("query_log holds a %s statement mentioning id %s".formatted(queryName, mentionedId))
+                .atMost(Duration.ofSeconds(30))
+                .pollInterval(Duration.ofMillis(200))
+                .until(() -> template.nonTransaction(connection -> Mono.from(connection
+                        .createStatement(SPANS_PARTITIONS_READ)
+                        .bind("prefix", PARTITION_PREFIX)
+                        .bind("op", queryName)
+                        .bind("mentioned_id", mentionedId.toString())
+                        .execute())
+                        .flatMap(result -> Mono.from(result.map((row, _) -> row.get(0, String.class)))))
+                        .block(), Objects::nonNull);
+        return Arrays.stream(partitions.split(","))
+                .filter(partition -> !partition.isEmpty())
+                .map(partition -> partition.substring(PARTITION_PREFIX.length()))
+                .collect(Collectors.toSet());
     }
 
     /**
@@ -462,15 +637,21 @@ class SpanWeeksReadBoundTest {
     }
 
     /**
-     * A search keeps the page pushdown, whose spans reads take every trace of the page's threads, the ones the search
-     * drops included: the search matches the trace by id, so its copy in the same thread must not count.
+     * A search keeps the page pushdown and picks threads: the search matches the far-future trace by id, and the
+     * thread counts the spans of all its traces, its copy in the same thread included, as without the search.
      */
     @Test
-    void threadListSearchCountsOnlyTheSpansOfTheMatchingTrace() {
+    void threadListSearchCountsTheSpansOfAllTheMatchingThreadTraces() {
         var trace = fixtures.createFarFutureTrace();
-        fixtures.createThisWeekCopy(trace, trace.trace().threadId());
+        var copy = fixtures.createThisWeekCopy(trace, trace.trace().threadId());
 
-        var expectedThreads = List.of(expectedThread(trace));
+        var expectedUsage = new HashMap<>(trace.totalUsage());
+        copy.totalUsage().forEach((key, value) -> expectedUsage.merge(key, value, Long::sum));
+        var expectedThreads = List.of(expectedThread(trace).toBuilder()
+                .numberOfMessages(4L)
+                .totalEstimatedCost(trace.totalCost().add(copy.totalCost()))
+                .usage(expectedUsage)
+                .build());
         // Threads are materialised from their traces asynchronously.
         Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
             var actualThreads = traceResourceClient.getTraceThreads(trace.projectId(), null, API_KEY, WORKSPACE_NAME,
@@ -776,6 +957,62 @@ class SpanWeeksReadBoundTest {
         assertThat(actualSizeWithCopy).isEqualTo(2 * expectedSize);
     }
 
+    /**
+     * Project delete pages through the trace ids of the project's spans, each page past the last one bounded to the
+     * weeks the index holds for the project's traces past the cursor. The trace past the first page was never logged
+     * and has only a far-future span, so only that bounded read finds it. Read back through the service, as the span
+     * endpoints 404 once the project is gone.
+     */
+    @Test
+    void projectDeleteRemovesAFarFutureSpanPastTheFirstPage() {
+        var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+        var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        // One full page of the project delete, of traces never logged, one span each.
+        var pageSpans = Stream.generate(() -> newSpan(projectName, ID_GENERATOR.generateId(),
+                ID_GENERATOR.generateId(), now))
+                .limit(1_000)
+                .toList();
+        // Its trace id is minted after every page one, so it sorts past the page.
+        var farFutureSpan = newSpan(projectName, ID_GENERATOR.getTimeOrderedEpoch(now.plusSeconds(60).toEpochMilli()),
+                ID_GENERATOR.getTimeOrderedEpoch(Instant.parse("2200-06-15T12:00:00Z").toEpochMilli()), now);
+        spanResourceClient.batchCreateSpans(pageSpans, API_KEY, WORKSPACE_NAME);
+        spanResourceClient.batchCreateSpans(List.of(farFutureSpan), API_KEY, WORKSPACE_NAME);
+        var traceIds = Stream.concat(pageSpans.stream(), Stream.of(farFutureSpan))
+                .map(Span::traceId)
+                .collect(Collectors.toUnmodifiableSet());
+        Awaitility.await().atMost(Duration.ofSeconds(30))
+                .untilAsserted(() -> assertThat(spansOfTraces(traceIds)).hasSize(traceIds.size()));
+
+        projectResourceClient.deleteProject(projectId, API_KEY, WORKSPACE_NAME);
+
+        // The trace deletes cascade to the spans on the event bus, after the project delete returns.
+        Awaitility.await().atMost(Duration.ofSeconds(30))
+                .untilAsserted(() -> assertThat(spansOfTraces(traceIds)).isEmpty());
+    }
+
+    private Span newSpan(String projectName, UUID traceId, UUID id, Instant startTime) {
+        return factory.manufacturePojo(Span.class).toBuilder()
+                .id(id)
+                .projectName(projectName)
+                .traceId(traceId)
+                .parentSpanId(null)
+                .startTime(startTime)
+                .endTime(null)
+                .input(null)
+                .output(null)
+                .metadata(null)
+                .feedbackScores(null)
+                .build();
+    }
+
+    private List<Span> spansOfTraces(Set<UUID> traceIds) {
+        return spanService.getByTraceIds(traceIds)
+                .contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, USER, WORKSPACE_ID))
+                .collectList()
+                .block();
+    }
+
     private long spansSize(Set<UUID> traceIds) {
         return spanService.getSpansSizeByTraceIds(traceIds)
                 .contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, USER, WORKSPACE_ID))
@@ -950,14 +1187,6 @@ class SpanWeeksReadBoundTest {
                 .status(TraceThreadStatus.ACTIVE)
                 .environment(source.environment())
                 .build();
-    }
-
-    private List<TraceThreadFilter> threadIdFilter(String threadId) {
-        return List.of(TraceThreadFilter.builder()
-                .field(TraceThreadField.ID)
-                .operator(Operator.EQUAL)
-                .value(threadId)
-                .build());
     }
 
     /** The partitioned successor has no public API before the cutover, so it is installed the way the cutover does. */

@@ -12,6 +12,7 @@ import { IN_PROGRESS_OPTIMIZATION_STATUSES } from "@/lib/optimizations";
 import { formatDate } from "@/lib/date";
 import useBreadcrumbsStore from "@/store/BreadcrumbsStore";
 import { useOptimizationData } from "./useOptimizationData";
+import { useRedirectToOwnProject } from "@/v2/hooks/useRedirectToOwnProject";
 import { useOptimizationColumns } from "./useOptimizationColumns";
 import OptimizationHeader from "./OptimizationHeader";
 import OptimizationTrialsControls from "./OptimizationTrialsControls";
@@ -84,6 +85,8 @@ const OptimizationPage: React.FC = () => {
     trialSidebar,
   } = useOptimizationData();
 
+  useRedirectToOwnProject(optimization?.project_id);
+
   const [selectedTrialId, setSelectedTrialId] = useState<string | undefined>();
   const [activeTab, setActiveTab] = useState<string>(OPTIMIZATION_TAB.OVERVIEW);
   const setBreadcrumbParam = useBreadcrumbsStore((state) => state.setParam);
@@ -134,7 +137,7 @@ const OptimizationPage: React.FC = () => {
     optimization?.status === OPTIMIZATION_STATUS.COMPLETED &&
     improvedOverBaseline === false;
   const resultCandidate = noImprovement
-    ? baselineCandidate ?? bestCandidate
+    ? (baselineCandidate ?? bestCandidate)
     : bestCandidate;
 
   // Drives the panel copy, its severity, and the KPI score-card caption.

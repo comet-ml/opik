@@ -33,6 +33,7 @@ import com.comet.opik.api.resources.utils.DurationUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.PayloadCases;
 import com.comet.opik.api.resources.utils.RandomTestUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -1467,6 +1468,36 @@ class SpansResourceTest {
     class CreateSpan {
 
         @Test
+        void create__whenProjectNameTooLong__thenReturnUnprocessableEntity() {
+            var span = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .projectName(RandomStringUtils.secure().nextAlphanumeric(Project.NAME_MAX_LENGTH + 1))
+                    .parentSpanId(null)
+                    .feedbackScores(null)
+                    .build();
+
+            try (var actualResponse = spanResourceClient.callCreateSpan(span, API_KEY, TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+                var expectedError = new ErrorMessage(List.of("projectName cannot exceed 150 characters"));
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+        }
+
+        @Test
+        void create__whenTraceIdIsNull__thenReturnUnprocessableEntity() {
+            var span = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .traceId(null)
+                    .parentSpanId(null)
+                    .feedbackScores(null)
+                    .build();
+
+            try (var actualResponse = spanResourceClient.callCreateSpan(span, API_KEY, TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+                var expectedError = new ErrorMessage(List.of("traceId must not be null"));
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+        }
+
+        @Test
         void createAndGetById() {
             var expectedSpan = podamFactory.manufacturePojo(Span.class).toBuilder()
                     .feedbackScores(null)
@@ -2161,6 +2192,48 @@ class SpansResourceTest {
                     List.of());
         }
 
+        @Test
+        void batch__whenProjectNameTooLong__thenReturnUnprocessableEntity() {
+            var span = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .projectName(RandomStringUtils.secure().nextAlphanumeric(Project.NAME_MAX_LENGTH + 1))
+                    .parentSpanId(null)
+                    .feedbackScores(null)
+                    .build();
+
+            try (var actualResponse = spanResourceClient.callBatchCreateSpans(List.of(span), API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+                var expectedError = new ErrorMessage(List.of("spans[0].projectName cannot exceed 150 characters"));
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+        }
+
+        @Test
+        void batch__whenTraceIdIsNull__thenReturnUnprocessableEntity() {
+            var span = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .traceId(null)
+                    .parentSpanId(null)
+                    .feedbackScores(null)
+                    .build();
+
+            try (var actualResponse = spanResourceClient.callBatchCreateSpans(List.of(span), API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+                var expectedError = new ErrorMessage(List.of("spans[0].traceId must not be null"));
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+        }
+
+        @Test
+        void batch__whenSpanIsNull__thenReturnUnprocessableEntity() {
+            try (var actualResponse = spanResourceClient.callBatchCreateSpans(Arrays.asList((Span) null), API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+                var expectedError = new ErrorMessage(List.of("spans[0].<list element> must not be null"));
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+        }
+
         @ParameterizedTest
         @MethodSource
         void batch__whenSendingMultipleSpansWithSameId__dedupeSpans__thenReturnNoContent(
@@ -2495,6 +2568,31 @@ class SpansResourceTest {
         }
     }
 
+    @Nested
+    @DisplayName("Payload storage:")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class PayloadStorage {
+
+        Stream<JsonNode> batchAndSingleCreateStoreTheSamePayload() {
+            return PayloadCases.payloads();
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a batch create and a single create store the same input and output")
+        void batchAndSingleCreateStoreTheSamePayload(JsonNode payload) {
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var batchSpan = PayloadCases.span(podamFactory, projectName, payload);
+            var singleSpan = PayloadCases.span(podamFactory, projectName, payload);
+
+            spanResourceClient.batchCreateSpans(List.of(batchSpan), API_KEY, TEST_WORKSPACE);
+            spanResourceClient.createSpan(singleSpan, API_KEY, TEST_WORKSPACE);
+
+            getAndAssert(batchSpan, API_KEY, TEST_WORKSPACE);
+            getAndAssert(singleSpan, API_KEY, TEST_WORKSPACE);
+        }
+    }
+
     private Span getAndAssert(Span expectedSpan, String apiKey, String workspaceName) {
         return getAndAssert(expectedSpan, null, apiKey, workspaceName);
     }
@@ -2553,6 +2651,30 @@ class SpansResourceTest {
 
                 assertThat(actualError.getMessage()).isEqualTo(expectedError);
             }
+        }
+
+        @Test
+        void getWhenSpanIdIsInTwoProjectsReturnsLatest() {
+            var latestProjectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var latestProjectId = projectResourceClient.createProject(latestProjectName, API_KEY, TEST_WORKSPACE);
+            var olderProjectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            projectResourceClient.createProject(olderProjectName, API_KEY, TEST_WORKSPACE);
+
+            var now = Instant.now();
+            var expectedSpan = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .projectName(latestProjectName)
+                    .lastUpdatedAt(now)
+                    .feedbackScores(null)
+                    .build();
+            var olderSpan = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .id(expectedSpan.id())
+                    .projectName(olderProjectName)
+                    .lastUpdatedAt(now.minus(1, ChronoUnit.MINUTES))
+                    .build();
+            spanResourceClient.batchCreateSpans(List.of(expectedSpan), API_KEY, TEST_WORKSPACE);
+            spanResourceClient.batchCreateSpans(List.of(olderSpan), API_KEY, TEST_WORKSPACE);
+
+            getAndAssert(expectedSpan, latestProjectId, API_KEY, TEST_WORKSPACE);
         }
     }
 
@@ -2811,6 +2933,59 @@ class SpansResourceTest {
 
             SpanMapper.INSTANCE.updateSpanBuilder(expectedSpanBuilder, expectedSpanUpdate);
             getAndAssert(expectedSpanBuilder.build(), API_KEY, TEST_WORKSPACE);
+        }
+
+        // The payload columns travel in the FORMAT Values row, so the Values input format, not the SQL lexer,
+        // unescapes them: quotes, escaped quotes, newlines, backslashes and non-ASCII must round-trip unchanged.
+        private JsonNode escapingPayload() {
+            return JsonUtils.readTree("{\"q\": \"it's a \\\"quote\\\"\\nline\\\\2 ✓ 日本 "
+                    + RandomStringUtils.secure().nextAlphanumeric(16) + "\"}");
+        }
+
+        @Test
+        @DisplayName("when an update payload carries quotes, escapes and non-ASCII, then it round-trips unchanged")
+        void update__whenPayloadNeedsEscaping__thenRoundTripsUnchanged() {
+            var expectedSpan = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .projectName(null)
+                    .parentSpanId(null)
+                    .feedbackScores(null)
+                    .build();
+            spanResourceClient.createSpan(expectedSpan, API_KEY, TEST_WORKSPACE);
+
+            var spanUpdate = SpanUpdate.builder()
+                    .projectName(expectedSpan.projectName())
+                    .traceId(expectedSpan.traceId())
+                    .parentSpanId(expectedSpan.parentSpanId())
+                    .input(escapingPayload())
+                    .output(escapingPayload())
+                    .metadata(escapingPayload())
+                    .build();
+            spanResourceClient.updateSpan(expectedSpan.id(), spanUpdate, API_KEY, TEST_WORKSPACE);
+
+            var expectedSpanBuilder = expectedSpan.toBuilder().projectName(DEFAULT_PROJECT);
+            SpanMapper.INSTANCE.updateSpanBuilder(expectedSpanBuilder, spanUpdate);
+            getAndAssert(expectedSpanBuilder.build(), API_KEY, TEST_WORKSPACE);
+        }
+
+        @Test
+        @DisplayName("when an update before create carries quotes, escapes and non-ASCII, then it round-trips unchanged")
+        void update__whenSpanDoesNotExistAndPayloadNeedsEscaping__thenRoundTripsUnchanged() {
+            var id = generator.generate();
+            var expectedSpanBuilder = Span.builder().id(id).startTime(Instant.EPOCH).createdAt(Instant.now());
+            var spanUpdate = podamFactory.manufacturePojo(SpanUpdate.class).toBuilder()
+                    .projectId(null)
+                    .name(null)
+                    .type(null)
+                    .input(escapingPayload())
+                    .output(escapingPayload())
+                    .metadata(escapingPayload())
+                    .build();
+
+            spanResourceClient.updateSpan(id, spanUpdate, API_KEY, TEST_WORKSPACE);
+
+            var projectId = projectResourceClient.getByName(spanUpdate.projectName(), API_KEY, TEST_WORKSPACE).id();
+            SpanMapper.INSTANCE.updateSpanBuilder(expectedSpanBuilder, spanUpdate);
+            getAndAssert(expectedSpanBuilder.name(null).type(null).build(), projectId, API_KEY, TEST_WORKSPACE);
         }
 
         @Test

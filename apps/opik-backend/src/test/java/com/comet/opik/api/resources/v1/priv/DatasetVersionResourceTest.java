@@ -34,6 +34,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
@@ -63,6 +64,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import io.r2dbc.spi.Statement;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.hc.core5.http.HttpStatus;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -85,6 +87,7 @@ import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -110,6 +113,8 @@ import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsContain;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsInAnyOrder;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsInOrder;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DATASET_EDIT;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DATASET_VIEW;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -160,6 +165,7 @@ class DatasetVersionResourceTest {
     private final PodamFactory factory = PodamFactoryUtils.newPodamFactory();
 
     private String baseURI;
+    private ClientSupport client;
     private DatasetResourceClient datasetResourceClient;
     private ExperimentResourceClient experimentResourceClient;
     private TraceResourceClient traceResourceClient;
@@ -170,6 +176,7 @@ class DatasetVersionResourceTest {
 
     @BeforeAll
     void setUpAll(ClientSupport client, TransactionTemplate mySqlTemplate, Injector injector) {
+        this.client = client;
         this.baseURI = TestUtils.getBaseUrl(client);
         this.mySqlTemplate = mySqlTemplate;
 
@@ -480,6 +487,46 @@ class DatasetVersionResourceTest {
                     TEST_WORKSPACE)) {
                 assertThat(response.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_NOT_FOUND);
             }
+        }
+    }
+
+    @Nested
+    @DisplayName("Required permissions")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class RequiredPermissions {
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var base = "/v1/private/datasets/" + UUID.randomUUID() + "/versions";
+            var versionHash = RandomStringUtils.secure().nextAlphanumeric(8);
+            var tag = RandomStringUtils.secure().nextAlphanumeric(10);
+            return Stream.of(
+                    ProtectedEndpoint.patch(base + "/hash/" + versionHash, DATASET_EDIT),
+                    ProtectedEndpoint.post(base + "/hash/" + versionHash + "/tags", DATASET_EDIT),
+                    ProtectedEndpoint.delete(base + "/" + versionHash + "/tags/" + tag, DATASET_EDIT),
+                    ProtectedEndpoint.post(base + "/restore", DATASET_EDIT),
+                    ProtectedEndpoint.get(base, DATASET_VIEW),
+                    ProtectedEndpoint.get(base + "/hash/" + versionHash, DATASET_VIEW),
+                    ProtectedEndpoint.post(base + "/retrieve", DATASET_VIEW),
+                    ProtectedEndpoint.get(base + "/diff", DATASET_VIEW));
+        }
+
+        @ParameterizedTest
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Dataset version endpoints pass exactly their required permissions to auth endpoint")
+        void annotatedEndpointPassesExactlyItsRequiredPermissionsToAuthEndpoint(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest
+        @MethodSource("permissionDenials")
+        @DisplayName("Dataset version endpoints return 403 when a required permission is denied")
+        void annotatedEndpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
         }
     }
 
@@ -1422,6 +1469,44 @@ class DatasetVersionResourceTest {
             // Every v1 item must appear in v2 with the same fields. id changes per version, so
             // the helper ignores it and compares the rest of the entity.
             assertDatasetItemsContain(v2Items, v1Items);
+        }
+
+        @Test
+        @DisplayName("Success: concurrent first versions of adjacent datasets all succeed")
+        void applyChanges__whenConcurrentFirstVersions__thenAllCreated() throws Exception {
+            // Datasets created back to back get adjacent UUIDv7 ids, so their first 'latest' tags
+            // contend on the same dataset_version_tags index gap.
+            int datasetCount = 20;
+            List<UUID> datasetIds = IntStream.range(0, datasetCount)
+                    .mapToObj(i -> createDataset(UUID.randomUUID().toString()))
+                    .toList();
+            var changes = DatasetItemChanges.builder().build();
+
+            ExecutorService executor = Executors.newFixedThreadPool(datasetCount);
+            CyclicBarrier barrier = new CyclicBarrier(datasetCount);
+            List<Integer> actualStatuses;
+            try {
+                var futures = datasetIds.stream()
+                        .map(datasetId -> CompletableFuture.supplyAsync(() -> {
+                            try {
+                                barrier.await(30, TimeUnit.SECONDS);
+                            } catch (InterruptedException | BrokenBarrierException | TimeoutException e) {
+                                throw new IllegalStateException(e);
+                            }
+                            try (var response = datasetResourceClient.callApplyDatasetItemChanges(
+                                    datasetId, changes, true, API_KEY, TEST_WORKSPACE)) {
+                                return response.getStatus();
+                            }
+                        }, executor))
+                        .toList();
+                actualStatuses = futures.stream().map(CompletableFuture::join).toList();
+            } finally {
+                executor.shutdown();
+                executor.awaitTermination(30, TimeUnit.SECONDS);
+            }
+
+            var expectedStatuses = Collections.nCopies(datasetCount, HttpStatus.SC_CREATED);
+            assertThat(actualStatuses).isEqualTo(expectedStatuses);
         }
     }
 

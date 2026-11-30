@@ -4,6 +4,7 @@ export interface User {
   apiKeys: string[];
   defaultWorkspace: string;
   email: string;
+  emailVerificationRequired?: boolean;
   gitHub: boolean;
   loggedIn: boolean;
   orgReachedTraceLimit?: boolean;
@@ -18,7 +19,6 @@ export interface GetTeams {
 }
 
 export interface Team {
-  academic: boolean;
   admin: boolean;
   default_team: boolean;
   organizationId: string;
@@ -51,7 +51,6 @@ export interface Organization {
   id: string;
   name: string;
   paymentPlan: string;
-  academic: boolean;
   role: ORGANIZATION_ROLE_TYPE;
   onlyAdminsInviteByEmail: boolean;
   workspaceRolesEnabled: boolean;
@@ -74,6 +73,7 @@ export enum ManagementPermissionsNames {
   DATASET_CREATE = "dataset_create",
   DATASET_EDIT = "dataset_edit",
   DATASET_DELETE = "dataset_delete",
+  PROJECT_DATA_VIEW = "project_data_view",
   ANNOTATION_QUEUE_CREATE = "annotation_queue_create",
   ANNOTATION_QUEUE_EDIT = "annotation_queue_edit",
   ANNOTATION_QUEUE_DELETE = "annotation_queue_delete",

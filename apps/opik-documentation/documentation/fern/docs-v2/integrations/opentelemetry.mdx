@@ -159,8 +159,8 @@ smolagents, LiveKit and Langfuse.
 | Model | `gen_ai.request.model`, `gen_ai.response.model` | `llm.model_name` | |
 | Provider | `gen_ai.system`, `gen_ai.provider.name` | | |
 | Token usage | `gen_ai.usage.*` | `llm.token_count.*` | |
-| Cost | `gen_ai.usage.cost` | | |
-| Metadata | `gen_ai.request.temperature`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.operation.name`, `gen_ai.agent.*`, `gen_ai.tool.*`, `gen_ai.cost.*` | | `opik.metadata.*` |
+| Cost | `gen_ai.usage.cost`, `gen_ai.usage.cost.amount` | | |
+| Metadata | `gen_ai.request.temperature`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.operation.name`, `gen_ai.agent.*`, `gen_ai.tool.*`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source` | | `opik.metadata.*` |
 | Tags | | | `opik.tags` |
 | Thread ID | `gen_ai.conversation.id` | | `thread_id` |
 
@@ -168,6 +168,9 @@ Some other rules apply:
 
 - A more specific attribute has priority over a prefix. For example, `gen_ai.request.model` sets the model, and the
   other `gen_ai.request.*` attributes go to the input.
+- `gen_ai.usage.cost` and `gen_ai.usage.cost.amount` set the span's estimated cost. `gen_ai.usage.cost.currency` and
+  `gen_ai.usage.cost.source` are stored in metadata. Opik doesn't convert currencies: estimated cost is displayed and
+  aggregated as USD, whatever currency is reported.
 - Opik renames the `input_tokens` and `output_tokens` usage keys to `prompt_tokens` and `completion_tokens`. If the span
   has no `total_tokens`, Opik calculates it.
 - Opik sets the span type to `llm` when the span has a GenAI or OpenInference model or token usage attribute. Opik sets
@@ -194,7 +197,7 @@ the standard OpenTelemetry API on any span.
 | `opik.tags` | Adds tags to the span. On the root span, Opik also adds the tags to the trace, so you can filter your traces by tag. |
 | `opik.metadata.<key>` | Adds `<key>` to the metadata of the span. The metadata of the root span also becomes the metadata of the trace. |
 | `thread_id` | Groups traces into one conversational thread. See [Multi-turn conversations](/evaluation/evaluate_threads). |
-| `opik.trace_id`, `opik.parent_span_id`, `opik.span_id` | Attaches the span to an Opik trace and parent span that already exist. See [Distributed traces](/tracing/advanced/log_distributed_traces). |
+| `opik.trace_id`, `opik.parent_span_id`, `opik.span_id` | Attaches the span to an Opik trace and parent span that already exist. The descendants of the span in the same export request go into the same trace. See [Distributed traces](/tracing/advanced/log_distributed_traces). |
 
 ### Tagging traces and spans
 
@@ -224,20 +227,21 @@ with tracer.start_as_current_span("chatbot_conversation") as conversation_span:
 Some OpenTelemetry Collector processors, such as `tail_sampling`, do not forward the HTTP headers of the incoming
 request. In that case, set the project with the `opik.project_name` attribute instead of the `projectName` header.
 
-Opik picks the project of each span on its own, in this order:
+Opik picks the project of each span in this order:
 
 1. The `opik.project_name` attribute of the span
 2. The `opik.project_name` attribute of the resource of the span
-3. The `projectName` header
-4. The `Default Project`
+3. The project of the nearest ancestor span in the same export request, from the span or its resource
+4. The `projectName` header
+5. The `Default Project`
 
 Opik ignores a value longer than 150 characters.
 
 <Warning>
-  Every span must have the `opik.project_name` attribute. Opik does not copy the project from the root span to the
-  other spans: OpenTelemetry exports the spans of a long trace in more than one batch, and the root span usually comes
-  last. If you set the attribute on the root span only, the other spans go to the project in the header, and they do
-  not show under any trace. Set the project as a resource attribute, so that every span has it.
+  Set the project as a resource attribute, so that every span has it. Opik copies the project of an ancestor span only
+  inside one export request. OpenTelemetry exports the spans of a long trace in more than one batch, and the root span
+  usually comes last. If you set the attribute on the root span only, the spans in the other batches go to the project
+  in the header, and they do not show under any trace.
 </Warning>
 
 #### Set the project on every span

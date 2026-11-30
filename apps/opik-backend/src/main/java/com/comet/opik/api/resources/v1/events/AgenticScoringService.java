@@ -4,12 +4,15 @@ import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.attachment.AttachmentInfo;
+import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
 import com.comet.opik.api.resources.v1.events.tools.ToolRegistry;
 import com.comet.opik.api.resources.v1.events.tools.TraceCompressor;
 import com.comet.opik.api.resources.v1.events.tools.TraceToolContext;
 import com.comet.opik.domain.attachment.AttachmentUtils;
 import com.comet.opik.domain.evaluation.EvaluationRecorder;
+import com.comet.opik.domain.llm.ModelCapabilities;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
+import com.comet.opik.infrastructure.llm.LlmModelRegistryService;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.base.Preconditions;
@@ -159,14 +162,12 @@ public interface AgenticScoringService {
     /**
      * Tool choice for the FIRST call of the agentic loop. {@link ToolChoice#REQUIRED} is what stops an
      * OpenAI judge from answering straight from visible context (see {@link SupportedJudgeProvider} for
-     * the empirical asymmetry), but langchain4j's {@code VertexAiGeminiChatModel} rejects any explicit
-     * tool choice with {@code UnsupportedFeatureException} — and since that is terminal, forcing it there
-     * failed the evaluation outright instead of scoring it. Vertex therefore gets
-     * {@link ToolChoice#AUTO}: the model may skip the tool loop, which the loop already handles (a first
-     * response with no tool-execution requests finishes it), so a possibly-tool-less evaluation replaces
-     * a guaranteed failure.
+     * the empirical asymmetry). The Claude models that answer a forced choice with a 400, and any Claude
+     * given a thinking budget, get {@link ToolChoice#AUTO} instead: the model may skip the tool loop, which
+     * the loop already handles (a first response with no tool-execution requests finishes it), so a
+     * possibly-tool-less evaluation replaces a guaranteed failure.
      */
-    ToolChoice firstRoundToolChoice(LlmProvider provider);
+    ToolChoice firstRoundToolChoice(LlmProvider provider, LlmAsJudgeModelParameters modelParameters);
 
     /**
      * Attach the tool specs from the registered {@link ToolRegistry} and the given {@code toolChoice} to
@@ -250,6 +251,7 @@ class AgenticScoringServiceImpl implements AgenticScoringService {
 
     private final @NonNull @Config("onlineScoring") OnlineScoringConfig onlineScoringConfig;
     private final @NonNull ToolRegistry toolRegistry;
+    private final @NonNull LlmModelRegistryService registryService;
 
     @Override
     public Mono<ChatResponse> runToolCallLoop(@NonNull ChatResponse initialResponse,
@@ -452,15 +454,25 @@ class AgenticScoringServiceImpl implements AgenticScoringService {
     }
 
     @Override
-    public ToolChoice firstRoundToolChoice(@NonNull LlmProvider provider) {
+    public ToolChoice firstRoundToolChoice(@NonNull LlmProvider provider,
+            @NonNull LlmAsJudgeModelParameters modelParameters) {
+        if (ModelCapabilities.refusesForcedToolChoice(modelParameters.name(), registryService)
+                || hasExplicitThinkingEnabled(modelParameters.customParameters())) {
+            return ToolChoice.AUTO;
+        }
         return switch (provider) {
-            case OPEN_AI, ANTHROPIC, GEMINI, OPEN_ROUTER, BEDROCK -> ToolChoice.REQUIRED;
-            // VERTEX_AI: VertexAiGeminiChatModel.validate() throws UnsupportedFeatureException on any
-            // toolChoice other than AUTO, even though the provider does support tools. The rest have no
-            // tool support at all, so callers gate them out before reaching here; AUTO keeps a caller
+            case OPEN_AI, ANTHROPIC, GEMINI, OPEN_ROUTER, VERTEX_AI, BEDROCK -> ToolChoice.REQUIRED;
+            // No tool support at all, so callers gate them out before reaching here; AUTO keeps a caller
             // that forgets the gate on the harmless side.
-            case VERTEX_AI, OLLAMA, CUSTOM_LLM, OPIK_FREE -> ToolChoice.AUTO;
+            case OLLAMA, CUSTOM_LLM, OPIK_FREE -> ToolChoice.AUTO;
         };
+    }
+
+    // Anthropic answers "Thinking may not be enabled when tool_choice forces tool use" to a thinking budget, while
+    // adaptive thinking takes a forced choice.
+    private boolean hasExplicitThinkingEnabled(JsonNode customParameters) {
+        return customParameters != null
+                && "enabled".equalsIgnoreCase(customParameters.path("thinking").path("type").asText());
     }
 
     @Override

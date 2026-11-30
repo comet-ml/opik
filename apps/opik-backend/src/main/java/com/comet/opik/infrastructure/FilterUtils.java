@@ -11,6 +11,8 @@ import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TraceSearchCriteria;
 import com.comet.opik.domain.filter.FilterQueryBuilder;
 import com.comet.opik.domain.filter.FilterStrategy;
+import com.comet.opik.domain.topics.TopicFilterScope;
+import com.comet.opik.domain.topics.TraceTopic;
 import com.comet.opik.utils.template.TemplateUtils;
 import io.dropwizard.db.DataSourceFactory;
 import io.r2dbc.spi.Statement;
@@ -27,6 +29,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -37,6 +40,7 @@ public class FilterUtils {
     public static final int ANALYTICS_DELETE_BATCH_SIZE = 10000;
     public static final int UUID_POOL_MULTIPLIER = 2;
     private static final String LOG_COMMENT = "<query_name>:<workspace_id>:<user_name>:<details>";
+    private static final Pattern LOG_COMMENT_UNSUPPORTED_CHARS = Pattern.compile("[^A-Za-z0-9 _.,:=@+-]");
 
     /*
      * A trace in no annotation queue has an empty queue id list, which only these operators accept: queue filters
@@ -166,6 +170,7 @@ public class FilterUtils {
                     FilterQueryBuilder.toAnalyticsDbFilters(filters, FilterStrategy.EXPERIMENT_AGGREGATION)
                             .ifPresent(traceExperimentFilters -> template.add("experiment_filters",
                                     traceExperimentFilters));
+                    addTopicFilters(template, filters, traceSearchCriteria.topicScope());
                     FilterQueryBuilder.toAnalyticsDbFilters(
                             filters, FilterStrategy.TRACE_THREAD, traceColumnsNonNullable)
                             .ifPresent(threadFilters -> template.add("trace_thread_filters", threadFilters));
@@ -216,6 +221,8 @@ public class FilterUtils {
                     FilterQueryBuilder.bind(statement, filters, FilterStrategy.TRACE_SPAN_FEEDBACK_SCORES);
                     FilterQueryBuilder.bind(statement, filters, FilterStrategy.ANNOTATION_AGGREGATION);
                     FilterQueryBuilder.bind(statement, filters, FilterStrategy.EXPERIMENT_AGGREGATION);
+                    bindTopicFilters(statement, filters, traceSearchCriteria.projectId(),
+                            traceSearchCriteria.topicScope());
                     FilterQueryBuilder.bind(statement, filters, FilterStrategy.TRACE_THREAD);
                     FilterQueryBuilder.bind(statement, filters, FilterStrategy.FEEDBACK_SCORES_IS_EMPTY);
                     FilterQueryBuilder.bind(statement, filters, FilterStrategy.TRACE_SPAN_FEEDBACK_SCORES_IS_EMPTY);
@@ -238,6 +245,43 @@ public class FilterUtils {
                 .ifPresent(searchText -> statement.bind("search_text", "%" + searchText + "%"));
     }
 
+    /**
+     * The topic filter of a trace query: a subquery that keeps the ids of the project's traces whose topic matches
+     * {@code <topic_filters>}. A trace's topic is its latest {@code trace_topics} row, a run row over an arrival row
+     * stamped at the same time, as in the topics read API's counts, and a topic that is not live is Other. A trace
+     * with no row has no topic, so no operator keeps it, {@code !=} included. The subquery reads the rows in sort-key
+     * order and keeps one per trace; the trace read holds the ids that pass as a set, so its memory grows with the
+     * traces that match. The query's id range bounds the subquery; with none, it reads the project's whole history.
+     * The scope's guards go to the query's {@code SETTINGS}. With a topic filter and no scope it adds
+     * {@code topic_no_match}: the query keeps no trace and its response keeps its shape.
+     */
+    public static void addTopicFilters(ST template, List<? extends Filter> filters, TopicFilterScope scope) {
+        if (filters == null) {
+            return;
+        }
+        FilterQueryBuilder.toAnalyticsDbFilters(filters, FilterStrategy.TOPICS).ifPresent(topicFilters -> {
+            if (scope == null) {
+                template.add("topic_no_match", true);
+                return;
+            }
+            template.add("topic_filters", topicFilters);
+            template.add("topic_max_execution_time", scope.maxExecutionSeconds());
+            template.add("topic_max_memory_usage", scope.maxMemoryUsage());
+        });
+    }
+
+    public static void bindTopicFilters(Statement statement, List<? extends Filter> filters, UUID projectId,
+            TopicFilterScope scope) {
+        if (filters == null || scope == null
+                || FilterQueryBuilder.toAnalyticsDbFilters(filters, FilterStrategy.TOPICS).isEmpty()) {
+            return;
+        }
+        FilterQueryBuilder.bind(statement, filters, FilterStrategy.TOPICS);
+        statement.bind("topic_project_id", projectId.toString())
+                .bind("topic_live_ids", scope.liveIds().stream().map(UUID::toString).toArray(String[]::new))
+                .bind("topic_other_id", TraceTopic.OTHER.toString());
+    }
+
     // EQUAL only: the pushdown SQL template is hardcoded to `thread_id = :thread_id_pushdown`,
     // and EQUAL is the only operator that unlocks `idx_traces_thread_id_bf` (CONTAINS / STARTS_WITH
     // / ENDS_WITH don't benefit from the bloom filter). Other operators keep using the outer
@@ -257,10 +301,14 @@ public class FilterUtils {
 
     public static String getLogComment(String queryName, String workspaceId, String userName, Object details) {
         return TemplateUtils.newST(LOG_COMMENT)
-                .add("query_name", queryName != null ? queryName.replace("'", "''") : null)
-                .add("workspace_id", workspaceId != null ? workspaceId.replace("'", "''") : null)
-                .add("user_name", userName != null ? userName.replace("'", "''") : null)
-                .add("details", details != null ? details.toString().replace("'", "''") : null)
+                .add("query_name", toLogCommentPart(queryName))
+                .add("workspace_id", toLogCommentPart(workspaceId))
+                .add("user_name", toLogCommentPart(userName))
+                .add("details", toLogCommentPart(details))
                 .render();
+    }
+
+    private static String toLogCommentPart(Object value) {
+        return value != null ? LOG_COMMENT_UNSUPPORTED_CHARS.matcher(value.toString()).replaceAll("-") : null;
     }
 }

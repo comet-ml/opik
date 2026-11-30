@@ -2,6 +2,7 @@ import { test, type Page, type Locator } from '@playwright/test';
 import { expect } from '@playwright/test';
 import { loadEnvConfig } from '../config/env.config';
 import { assertAllowedModelDisplayName } from '@e2e/core/llm-model-policy';
+import { waitForAssistantSidebarLoaded } from './assistant-sidebar';
 
 export type EvaluatorType = 'LLM-as-a-Judge' | 'Decision model' | 'Code evaluator';
 
@@ -9,10 +10,22 @@ export type RuleScopeLabel = 'Threads' | 'Traces' | 'Spans';
 
 export interface CreateRuleLLMJudgeFields {
   name: string;
-  /** Template label as shown in the Templates menu. */
   template: 'Hallucination' | 'Moderation' | 'Answer relevance' | 'Tool correctness';
   /** Model display name as shown in the model picker (e.g. "Claude Haiku 4.5"). */
   modelDisplayName: string;
+  /**
+   * The provider group to pick `modelDisplayName` out of, when the name alone
+   * is ambiguous.
+   *
+   * Needed because two providers legitimately offer the same model under the
+   * same display label — "Gemini 3 Flash Preview" is both `gemini-3-flash-preview`
+   * and `vertex_ai/gemini-3-flash-preview` — and because an OpenRouter id
+   * ("openai/gpt-5-nano") is only offered under the OpenRouter group, where the
+   * `openai/` stem makes a group-blind search read as the native OpenAI row.
+   * Omitted, the search is group-blind, which is what every existing caller
+   * wants.
+   */
+  providerGroup?: string;
 }
 
 export interface CreateRulePythonEqualsFields {
@@ -56,6 +69,7 @@ export class OnlineEvaluationPage {
     await this.page.goto(
       `${env.baseUrl}/${env.workspace}/projects/${projectId}/online-evaluation`,
     );
+    await waitForAssistantSidebarLoaded(this.page);
   }
 
   /** Resolves once either the empty state or a real rule row is on screen. */
@@ -156,20 +170,65 @@ export class OnlineEvaluationPage {
   }
 
   /**
-   * Opens the create panel. A new judge or decision model starts on cards, so
-   * this also picks one: the given template, or the card to write your own.
+   * Every validation message the editor is currently rendering, in DOM order.
+   *
+   * The whole set rather than one message, because the claim a submit-block
+   * spec needs to make is an exhaustive one: "this is the only thing wrong" is
+   * what separates a refinement that names the missing field from one that also
+   * flags a field the user has not been offered yet (which is what the start
+   * cards hid, and what #9143's last commit stopped). A membership check on one
+   * message cannot see a second one beside it.
+   *
+   * By class, which the conventions put last and which is justified here the
+   * same way `costLimitInput`'s placeholder is: `FormErrorSkeleton` is the one
+   * component every form error in this panel renders through, and it carries no
+   * test id, no role and no accessible name — only `text-destructive`. The
+   * right fix is a `data-testid` on it, added with the FE change; this branch
+   * may only touch `tests_end_to_end/`, so it is flagged here instead.
+   *
+   * `div` is load-bearing, not decoration: `ScoreNameTitle` paints an errored
+   * score NAME with the same class on a `<span>`, and that span is the name
+   * itself rather than a message — counting it would report the same error
+   * twice and break the exhaustive comparison above.
+   *
+   * Deliberately NOT wrapped in a `test.step`, unlike most of this POM:
+   * validation renders a tick after the submit, so callers read this through
+   * `expect.poll`, and a step per poll attempt buries the step the assertion
+   * belongs to under a dozen identical ones. Same reason
+   * `readModelPickerText` has none.
    */
+  async panelErrorMessages(): Promise<string[]> {
+    const messages = await this.panel.locator('div.text-destructive').allInnerTexts();
+    return messages.map((message) => message.trim());
+  }
+
   async openCreateRulePanel(type: EvaluatorType = 'LLM-as-a-Judge', startCard?: string): Promise<void> {
     return test.step(`open the create panel for a ${type} evaluator`, async () => {
-      await this.page.getByTestId('online-evaluation-create-rule-button').click();
-      await this.page.getByRole('menuitem', { name: new RegExp(`^${type}`) }).click();
-      // The Evaluator menu animates out over the panel; clicks land on it until it is gone.
-      await expect(this.page.getByRole('menu')).toHaveCount(0);
-      await this.waitForPanelOpen();
+      await this.openEvaluatorMenuItem(type);
       if (type !== 'Code evaluator') {
-        await this.chooseStartCard(startCard ?? (type === 'Decision model' ? 'Write your own' : 'Type your prompt'));
+        await this.chooseStartCard(startCard ?? 'Start blank');
       }
     });
+  }
+
+  async openCreateRulePanelOnStartCards(
+    type: Exclude<EvaluatorType, 'Code evaluator'>,
+  ): Promise<void> {
+    return test.step(`open the create panel for a ${type} evaluator, on its start cards`, async () => {
+      await this.openEvaluatorMenuItem(type);
+      await expect(
+        this.startCards,
+        `a new ${type} rule opens on the start cards`,
+      ).toHaveCount(1);
+    });
+  }
+
+  private async openEvaluatorMenuItem(type: EvaluatorType): Promise<void> {
+    await this.page.getByTestId('online-evaluation-create-rule-button').click();
+    await this.page.getByRole('menuitem', { name: new RegExp(`^${type}`) }).click();
+    // The Evaluator menu animates out over the panel; clicks land on it until it is gone.
+    await expect(this.page.getByRole('menu')).toHaveCount(0);
+    await this.waitForPanelOpen();
   }
 
   get startCards(): Locator {
@@ -180,6 +239,22 @@ export class OnlineEvaluationPage {
     return test.step(`start from the "${label}" card`, async () => {
       await this.startCards.getByRole('button', { name: new RegExp(`^${label}`) }).click();
       await expect(this.startCards).toHaveCount(0);
+    });
+  }
+
+  async openTemplates(): Promise<void> {
+    await this.panel.getByRole('tab', { name: 'Templates' }).click();
+    await expect(this.startCards).toHaveCount(1);
+  }
+
+  templateCard(label: string): Locator {
+    return this.startCards.getByRole('button', { name: new RegExp(`^${label}`) });
+  }
+
+  async chooseTemplate(label: string): Promise<void> {
+    return test.step(`choose the "${label}" template`, async () => {
+      await this.openTemplates();
+      await this.chooseStartCard(label);
     });
   }
 
@@ -527,11 +602,6 @@ export class OnlineEvaluationPage {
     return ((await this.modelPicker.textContent()) ?? '').trim();
   }
 
-  /**
-   * The model-parameters gear. Absent (not disabled) when the model has nothing
-   * a rule can set. It has no accessible name (its label is a tooltip), and the
-   * Templates button is another menu trigger, hence the icon filter.
-   */
   get judgeModelParametersTrigger(): Locator {
     return this.panel
       .locator('button[aria-haspopup="menu"]')
@@ -798,11 +868,7 @@ export class OnlineEvaluationPage {
 
   /** Replaces the prompt and scores, and (when creating) sets the name to the template label. */
   async applyJudgeTemplate(label: CreateRuleLLMJudgeFields['template']): Promise<void> {
-    return test.step(`apply the "${label}" judge template`, async () => {
-      await this.panel.getByRole('button', { name: 'Templates' }).click();
-      await this.page.getByRole('menuitem', { name: new RegExp(`^${label}`) }).click();
-      await expect(this.page.getByRole('menu')).toHaveCount(0);
-    });
+    return this.chooseTemplate(label);
   }
 
   /** The panel's one CodeMirror editor: the prompt, or the code of a code evaluator. */
@@ -831,16 +897,76 @@ export class OnlineEvaluationPage {
     return this.panel.locator('button[role="combobox"]:has([data-testid="decision-model-select"])');
   }
 
-  async chooseDecisionModel(model: string): Promise<void> {
-    return test.step(`choose the decision model "${model}"`, async () => {
-      await this.decisionModelSelect.click();
-      await this.page.getByRole('option', { name: model, exact: true }).click();
-      await expect(this.decisionModelSelect).toHaveText(model);
+  /**
+   * Open the decision-model select and return its listbox.
+   *
+   * Retried as a whole: the editor remounts the select while its queries
+   * settle, which closes a listbox that had just opened and detaches its
+   * options mid-click (seen on staging 2.2.138).
+   */
+  async openDecisionModelSelect(): Promise<Locator> {
+    return test.step('open the decision-model select', async () => {
+      const listbox = this.page.getByRole('listbox');
+      await expect(async () => {
+        if (!(await listbox.isVisible())) await this.decisionModelSelect.click({ timeout: 2_000 });
+        await expect(listbox).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 15_000 });
+      return listbox;
     });
   }
 
+  async chooseDecisionModel(model: string): Promise<void> {
+    return test.step(`choose the decision model "${model}"`, async () => {
+      await expect(async () => {
+        const listbox = await this.openDecisionModelSelect();
+        await listbox.getByRole('option', { name: model, exact: true }).click({ timeout: 2_000 });
+        await expect(this.decisionModelSelect).toHaveText(model, { timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
+    });
+  }
+
+  /**
+   * The Questions card's question boxes, in render order — one per score a
+   * decision-model rule declares.
+   *
+   * By placeholder because the boxes have no label of their own: the heading
+   * above each one is the editable score NAME (`ScoreNameTitle`), not a
+   * `<label>`, so there is nothing for `getByLabel` to match.
+   */
+  get questionInputs(): Locator {
+    return this.panel.getByPlaceholder('For example: Does the output fully answer the input?');
+  }
+
   get mainQuestionInput(): Locator {
-    return this.panel.getByPlaceholder('For example: Does the output fully answer the input?').first();
+    return this.questionInputs.first();
+  }
+
+  /**
+   * The question text of every score the Questions card shows, in order.
+   *
+   * The whole list, because a template that applied only its first question is
+   * the regression: reading just the main box would pass for a Support reply
+   * that silently lost two of its three questions.
+   *
+   * Read in one `evaluateAll` rather than as several `inputValue()` round trips
+   * so the list cannot be stitched together across a re-render, the same reason
+   * `mountedJudgeParameterIds` does it that way.
+   */
+  async readQuestions(): Promise<string[]> {
+    return test.step('read the question list out of the Questions card', async () => {
+      return this.questionInputs.evaluateAll((els) =>
+        els.map((el) => (el as HTMLTextAreaElement).value),
+      );
+    });
+  }
+
+  async readQuestionNames(): Promise<string[]> {
+    return test.step('read the score names the Questions card shows', async () => {
+      const names = await this.panel
+        .getByRole('button', { name: 'Edit score name' })
+        .allInnerTexts();
+      return names.map((name) => name.trim());
+    });
   }
 
   /**
@@ -909,7 +1035,11 @@ export class OnlineEvaluationPage {
       await this.waitForPanelOpen();
       await this.applyJudgeTemplate(fields.template);
       await this.nameInput.fill(fields.name);
-      await this.selectJudgeModel(fields.modelDisplayName);
+      if (fields.providerGroup === undefined) {
+        await this.selectJudgeModel(fields.modelDisplayName);
+      } else {
+        await this.selectJudgeModelFromProvider(fields.providerGroup, fields.modelDisplayName);
+      }
     });
   }
 

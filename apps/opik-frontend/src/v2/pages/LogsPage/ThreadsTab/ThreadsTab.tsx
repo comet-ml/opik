@@ -48,7 +48,10 @@ import {
   migrateSelectedColumns,
 } from "@/lib/table";
 import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStorageState";
-import { generateSelectColumDef } from "@/shared/DataTable/utils";
+import {
+  generateSelectColumDef,
+  PAGE_BODY_SELECT_COLUMN_SIZE,
+} from "@/shared/DataTable/utils";
 import DataTableEmptyContent from "@/shared/DataTableNoData/DataTableEmptyContent";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import { useOpenQuickStartDialog } from "@/v2/pages-shared/onboarding/QuickstartDialog/QuickstartDialog";
@@ -106,6 +109,7 @@ import {
   FEEDBACK_SCORE_OPERATORS,
   STRING_OPERATORS,
   LIST_OPERATORS,
+  COMMENTS_OPERATORS,
 } from "@/shared/filter-chips/chips/QueryBuilderChip/operators";
 import { useTagsOptions } from "@/v2/pages-shared/TagsAutocomplete/useTagsOptions";
 import ListCell from "@/shared/DataTableCells/ListCell";
@@ -377,6 +381,15 @@ const THREAD_CHIP_DEFINITIONS: ChipDefinition[] = [
     defaultOperator: "contains",
     value: { placeholder: "Enter annotation queue ID" },
   },
+  {
+    id: "comments",
+    field: "comments",
+    label: "Comments",
+    kind: "query-builder",
+    columnType: COLUMN_TYPE.list,
+    operators: COMMENTS_OPERATORS,
+    defaultOperator: "is_not_empty",
+  },
 ];
 
 const THREAD_CHIP_ORDER: string[] = [
@@ -389,6 +402,7 @@ const THREAD_CHIP_ORDER: string[] = [
   "tags",
   "id",
   "annotation_queue_ids",
+  "comments",
   "feedback_scores",
 ];
 
@@ -817,7 +831,7 @@ export const ThreadsTab: React.FC<ThreadsTabProps> = ({
     );
 
     return [
-      generateSelectColumDef<Thread>(),
+      generateSelectColumDef<Thread>(undefined, PAGE_BODY_SELECT_COLUMN_SIZE),
       ...injectColumnCallback(convertedColumns, COLUMN_ID_ID, handleRowClick),
       ...convertColumnDataToColumn<Thread, Thread>(scoresColumnsData, {
         columnsOrder: scoresColumnsOrder,

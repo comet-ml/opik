@@ -1,5 +1,6 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.api.InstantToUUIDMapper;
 import com.comet.opik.api.ProjectStats;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Span;
@@ -47,6 +48,8 @@ import org.reactivestreams.Publisher;
 import org.stringtemplate.v4.ST;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.util.function.Tuple2;
+import reactor.util.function.Tuples;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -96,6 +99,9 @@ public class SpanDAO {
      * and {@code SpanMutationRoutingArchTest}.
      */
     private static final String SPANS_TABLE = "spans";
+
+    private static final Comparator<Span> LATEST_SPAN_ORDER = Comparator.comparing(Span::lastUpdatedAt)
+            .thenComparing(Span::projectId);
 
     /** The {@code MergeTree} shard beneath the {@code Distributed} wrapper, and the mutation target once it is live. */
     private static final String SPANS_LOCAL_TABLE = "spans_local";
@@ -1243,12 +1249,18 @@ public class SpanDAO {
      * scope only — so it is always a primary-key-prunable {@code LIMIT 1}. It intentionally does not support
      * filters, search, trace_id, type, or time ranges: no consumer needs them, and adding them back would
      * reintroduce a full-project COUNT fallback.
+     * <p>
+     * With {@code <recent_weeks>}, only the previous, current and next week (see {@link #existsByProjectId}). The
+     * week set is the partition key of the partitioned table, so it opens no other week; the id lower bound serves
+     * the unpartitioned table through its {@code id} minmax index.
      */
     private static final String EXISTS_BY_PROJECT_ID = """
             SELECT 1 AS exist
             FROM spans
             WHERE workspace_id = :workspace_id
             AND project_id = :project_id
+            <if(recent_weeks)>AND id >= :recent_from_id
+            AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :recent_weeks<endif>
             <if(source)> AND source IN (:source<if(source_legacy)>, :source_legacy<endif>) <endif>
             LIMIT 1
             SETTINGS log_comment = '<log_comment>'
@@ -2126,6 +2138,7 @@ public class SpanDAO {
     private final @NonNull OpikConfiguration configuration;
     private final @NonNull WorkspacesService workspacesService;
     private final @NonNull JsonEachRowBulkInsert jsonBulkInsert;
+    private final @NonNull InstantToUUIDMapper instantToUUIDMapper;
 
     @WithSpan
     public Mono<Void> insert(@NonNull Span span) {
@@ -2170,7 +2183,7 @@ public class SpanDAO {
 
                         return SpanJsonRowMapper.toJsonRow(span, userName, workspaceId, nowForBatch, cost,
                                 costVersion, spanColumnsNonNullable(),
-                                configuration.getResponseFormatting().getTruncationSize());
+                                configuration.getResponseFormatting().getTruncationSize(), streamPayloads());
                     });
         });
     }
@@ -2189,9 +2202,7 @@ public class SpanDAO {
                     .bind("start_time", span.startTime().toString())
                     .bind("model", StringUtils.defaultIfBlank(span.model(), ""))
                     .bind("provider", StringUtils.defaultIfBlank(span.provider(), ""));
-            StreamedPayload.bind(statement,
-                    TruncationUtils.toJsonString(span.input()),
-                    TruncationUtils.toJsonString(span.output()),
+            StreamedPayload.bind(statement, streamPayloads(), span.input(), span.output(),
                     Objects.toString(span.metadata(), ""));
             if (span.parentSpanId() != null) {
                 statement.bind("parent_span_id", span.parentSpanId());
@@ -2472,11 +2483,13 @@ public class SpanDAO {
                 .ifPresent(environment -> statement.bind("environment", environment));
     }
 
-    private static void bindStreamedPayload(SpanUpdate spanUpdate, Statement statement) {
-        StreamedPayload.bind(statement,
-                Objects.toString(spanUpdate.input(), null),
-                Objects.toString(spanUpdate.output(), null),
+    private void bindStreamedPayload(SpanUpdate spanUpdate, Statement statement) {
+        StreamedPayload.bind(statement, streamPayloads(), spanUpdate.input(), spanUpdate.output(),
                 Objects.toString(spanUpdate.metadata(), null));
+    }
+
+    private boolean streamPayloads() {
+        return configuration.getDatabaseAnalytics().isStreamPayloads();
     }
 
     private ST newUpdateTemplate(SpanUpdate spanUpdate, String sql, boolean isManualCostExist, String queryName,
@@ -2526,8 +2539,28 @@ public class SpanDAO {
     @WithSpan
     public Mono<Span> getById(@NonNull UUID id) {
         log.info("Getting span by id '{}'", id);
-        return getByIds(Set.of(id))
-                .singleOrEmpty();
+        return Mono.deferContextual(ctx -> getByIds(Set.of(id))
+                .index()
+                .reduce((current, next) -> Tuples.of(next.getT1(),
+                        LATEST_SPAN_ORDER.compare(current.getT2(), next.getT2()) >= 0 ? current.getT2() : next.getT2()))
+                .doOnNext(lastIndexed -> logFanOut(lastIndexed.getT1() + 1, id,
+                        ctx.getOrDefault(RequestContext.WORKSPACE_ID, "unknown")))
+                .map(Tuple2::getT2));
+    }
+
+    /**
+     * The rows returned for a single span id are reduced to at most one {@link Span} as they stream, keeping the
+     * current pick and the last row's index. The by-ids query dedups per {@code (workspace_id, project_id, id)}, so a
+     * span id written under more than one project returns one row per project; a strict single-item reducer throws
+     * {@code IndexOutOfBoundsException} ("Source emitted more than one item"), which surfaces as a 500. The latest write
+     * wins, as it does within a project, the project id breaks a tie so repeated reads return the same span, and the
+     * fan-out is logged once per read so the duplication stays visible.
+     */
+    private static void logFanOut(long rows, UUID id, String workspaceId) {
+        if (rows > 1) {
+            log.warn("Span get-by-id fanned out, returning the latest. rows '{}', workspaceId '{}', spanId '{}'",
+                    rows, workspaceId, id);
+        }
     }
 
     @WithSpan
@@ -2924,14 +2957,31 @@ public class SpanDAO {
                         SpanPage.empty(page, sortingFactory.getSortableFields())));
     }
 
+    /**
+     * Probes the recent weeks first, as the traces probe does, and every week only for a project with no span in
+     * them, so the answer is that of the unbounded probe.
+     */
     @WithSpan
     public Mono<Boolean> existsByProjectId(@NonNull SpanSearchCriteria spanSearchCriteria) {
+        return existsByProjectId(spanSearchCriteria, true)
+                .filter(Boolean::booleanValue)
+                .switchIfEmpty(Mono.defer(() -> existsByProjectId(spanSearchCriteria, false)));
+    }
+
+    private Mono<Boolean> existsByProjectId(SpanSearchCriteria spanSearchCriteria, boolean recentWeeksOnly) {
         return Mono.from(connectionFactory.create())
                 .flatMap(connection -> makeMonoContextAware((userName, workspaceId) -> {
-                    var template = getSTWithLogComment(EXISTS_BY_PROJECT_ID, "exists_spans_by_project_id",
-                            workspaceId, userName, "");
-
                     var source = spanSearchCriteria.source();
+                    var details = source == null
+                            ? "project_id=%s".formatted(spanSearchCriteria.projectId())
+                            : "project_id=%s, source=%s".formatted(spanSearchCriteria.projectId(), source);
+                    var template = getSTWithLogComment(EXISTS_BY_PROJECT_ID,
+                            recentWeeksOnly ? "exists_spans_by_project_id" : "exists_spans_by_project_id_all_weeks",
+                            workspaceId, userName, details);
+                    if (recentWeeksOnly) {
+                        template.add("recent_weeks", true);
+                    }
+
                     var sourceLegacy = source == null
                             ? Optional.<String>empty()
                             : Source.legacyFallbackDbValue(source.getValue());
@@ -2950,8 +3000,15 @@ public class SpanDAO {
                         statement.bind("source", source.getValue());
                         sourceLegacy.ifPresent(legacy -> statement.bind("source_legacy", legacy));
                     }
+                    if (recentWeeksOnly) {
+                        var previousMonday = WeeklyPartitions.previousMonday();
+                        statement.bind("recent_from_id", instantToUUIDMapper.toLowerBound(previousMonday).toString());
+                        statement.bind("recent_weeks",
+                                WeeklyPartitions.recentWeeks(previousMonday).toArray(Long[]::new));
+                    }
 
-                    Segment segment = startSegment("spans", "Clickhouse", "existsByProjectId");
+                    Segment segment = startSegment("spans", "Clickhouse",
+                            recentWeeksOnly ? "existsByProjectId" : "existsByProjectIdAllWeeks");
 
                     return Mono.from(statement.execute())
                             .doFinally(signalType -> endSegment(segment))

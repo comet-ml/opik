@@ -9,6 +9,10 @@ logging:
   loggers:
     com.comet: DEBUG
     com.comet.opik.infrastructure.llm: INFO
+    # Default: ERROR
+    # Description: langchain4j logs each retry of a model's own retry loop with the provider's response; Opik logs its
+    #   own retries without it
+    dev.langchain4j.internal.RetryUtils: ERROR
 
 # Description: state database configuration
 # https://www.dropwizard.io/en/stable/manual/configuration.html#database
@@ -101,6 +105,17 @@ databaseAnalytics:
   #  Default: 1s
   #  Description: Timeout for the ClickHouse health check query (e.g. 1s, 500ms, 2 minutes)
   healthCheckTimeout: 1s
+  #  Default: false
+  #  Description: How span and trace input/output are written to ClickHouse. true writes each payload and its slim copy
+  #   from the parsed JSON without reparsing it, embeds them in JSONEachRow rows as raw JSON, and writes bulk insert rows
+  #   straight into the request body while it is sent, so the batch is never buffered (each insert then holds its
+  #   pooled connection while its rows are serialized). false is the string path: payloads serialized to strings, slim
+  #   copies reparsed from them, and bulk insert bodies buffered before the connection is taken.
+  #   Turn it on together with a larger clientMaxOpenConnections (20 was tested), sized to ClickHouse's headroom: at
+  #   the default 10, large batches can wait past the pool's lease timeout. Watch opik.clickhouse.client.pool.pending
+  #   to see inserts waiting for a connection; turning it off again restores the string path.
+  streamPayloads: false
+  clientMaxOpenConnections: 10
 
 # Description: Cutover toggles migrating the trace analytics columns to non-nullable, sentinel-defaulted form.
 databaseAnalyticsDataModel:
@@ -173,14 +188,8 @@ databaseAnalyticsDataModel:
   #   rather than serving traffic whose span deletes are guaranteed to fail.
   spansDistributedWrapEnabled: false
   #  Default: false
-  #  Description: Register each written span's weekly partition in the span_weeks index (OPIK-8706). Leave false at
-  #   deploy time; turn true before the span weeks backfill starts, so every span written after its snapshot is
-  #   indexed. Off writes nothing.
-  spanWeeksWriteEnabled: false
-  #  Default: false
   #  Description: Schedule the span weeks backfill job (tuned under spanWeeksBackfill), which fills span_weeks from the
-  #   spans already written, one range of weeks at a time. Turn true only once spanWeeksWriteEnabled is live on every
-  #   instance: the backfill covers the spans written until its first run, live registration the rest.
+  #   spans written before span_weeks_mv, one range of weeks at a time. The MV registers every span inserted since.
   spanWeeksBackfillEnabled: false
   #  Default: false
   #  Description: Bound the spans reads keyed by traces or by a project to the weeks the span_weeks index holds for
@@ -188,19 +197,6 @@ databaseAnalyticsDataModel:
   #   spans are indexed by span_weeks_mv in their insert, older ones by the span weeks backfill: turn true once the
   #   backfill logs that it is complete, as spans it has not indexed yet would be skipped.
   spanWeeksReadEnabled: false
-
-# Span weeks registration (OPIK-8706): retry of a failed span weeks write, with exponential backoff. Registration is
-# switched on by databaseAnalyticsDataModel.spanWeeksWriteEnabled.
-spanWeeksRegistration:
-  #  Default: 3
-  #  Description: Retries after the first attempt; a repeat registration collapses in span_weeks
-  maxRetries: 3
-  #  Default: 200ms
-  #  Description: First backoff; it doubles on each retry, with jitter, up to maxBackoff
-  minBackoff: 200ms
-  #  Default: 2s
-  #  Description: Upper bound of the exponential backoff
-  maxBackoff: 2s
 
 # Span weeks backfill (OPIK-8706) tuning; the job is switched on by databaseAnalyticsDataModel.spanWeeksBackfillEnabled.
 # It tiles the span ids into ranges of weeks, from the install week (the first project's created_at) to the plan's own
@@ -273,10 +269,9 @@ databaseAnalyticsReadOnlyFreeFormExtendedSql:
 #   query's system.query_log entries and plan that every table it read was read under a row policy.
 freeFormSqlPostRunCheck:
   #  Default: audit
-  #  Description: off, audit or enforce. audit: scalar subqueries reading a table are reported, not rejected, and
-  #   the check runs after the response and only reports (logs, opik.free_form_sql.post_run_check). Nothing it
-  #   finds or fails on affects the request. enforce: scalar subqueries reading a table are rejected (400) and
-  #   results are withheld unless the check passes, which adds at least logReadDelay to every response.
+  #  Description: off skips the post-run check. audit reports outcomes without withholding results.
+  #   enforce withholds results unless the check passes, which adds at least logReadDelay to every response.
+  #   Scalar subqueries that read tables are rejected before the main query in every mode.
   # Quoted: YAML reads a bare off as the boolean false.
   mode: audit
   #  Default: 10s
@@ -442,14 +437,57 @@ authentication:
   reactService:
     url: ''
 
-  # Per-call read timeout for auth requests to the React service (overrides jerseyClient.timeout for this hop).
+  # Default: 3s
+  # Description: Per-call read timeout for auth requests to the React service, overriding
+  #   jerseyClient.timeout (30s) for this hop only. Sized from measured production latency of
+  #   successful auth calls: p50 22ms, p99 147ms, p99.9 305ms, p99.99 1.15s -- so 3s is ~2.6x
+  #   p99.99 and normal calls never reach it. Without this override a stalled auth call blocks
+  #   for the full 30s and returns a 500 to the user. Set to 0s to inherit the shared timeout.
+  #   Does NOT apply to listEligibleWorkspaces, which has a documented large-payload case.
+  #   NOTE: this bounds a single attempt, not the whole operation -- see requestMaxRetries for
+  #   the end-to-end budget. It is an override rather than a clamp: it wins over
+  #   jerseyClient.timeout in both directions, so lowering jerseyClient.timeout alone does not cap
+  #   the auth hop -- lower this value too.
   requestTimeout: 3s
-  # Maximum retry attempts for a failed auth request. Transport failures only; HTTP error statuses are not retried.
+  # Default: 1
+  # Description: Maximum number of RETRIES for a failed auth request -- additional attempts after
+  #   the first, not a total attempt budget. The default of 1 therefore permits 2 outbound calls. The call is issued through the
+  #   shared RetriableHttpClient, which owns the retry policy for outbound calls in this service --
+  #   nothing bespoke is implemented for this hop. Retried: transport failures per
+  #   RetryUtils.handleHttpErrors (SocketException, TimeoutException, InterruptedIOException --
+  #   covering SocketTimeoutException and ConnectTimeoutException -- and NoHttpResponseException),
+  #   plus HTTP 503/504, which RetriableHttpClient maps to RetryableHttpException. React emits 503s
+  #   while draining during a rolling restart, so that is useful here. NOT retried: any other HTTP
+  #   error status, since verifyResponse maps 4xx to ClientErrorException, which is not retriable --
+  #   a 401 surfaces on the first attempt. Retries will NOT recover a React CPU brownout: those last
+  #   1-3 minutes, so the retry lands in the same brownout. Set to 0 to disable.
   requestMaxRetries: 1
-  # Minimum backoff between auth request attempts.
+  # Default: 250ms
+  # Description: Minimum backoff between auth request attempts. Deliberately non-zero -- an
+  #   immediate retry adds load to a React service that may already be CPU-starved.
   requestRetryMinBackoff: 250ms
-  # Upper bound on the backoff between auth request attempts.
+  # Default: 1s
+  # Description: Upper bound on the exponential backoff between auth request attempts.
   requestRetryMaxBackoff: 1s
+  # Default: 10m
+  # Description: How long a workspace's organization, as Comet reported it, is reused before Comet is asked again.
+  #   Used for organization settings such as custom model prices. After this time, requests still get the old
+  #   answer at once while Comet is asked again in the background, so a workspace moved to another organization
+  #   picks up the new one shortly after this time. Between 1m and 60m.
+  organizationCacheTTL: 10m
+  # Default: 60m
+  # Description: How long the last known organization of a workspace is kept, for when Comet can't be reached and
+  #   for background jobs that carry no organization of their own. Comet brownouts last minutes, so an hour covers
+  #   them with room to spare. At least organizationCacheTTL, and between 1m and 60m.
+  organizationCacheStaleTTL: 60m
+  # Default: 30s
+  # Description: While Comet fails, how long the last known organization is served before Comet is asked again.
+  #   When Comet itself fails (a 5xx, or no answer in time), a workspace with no known organization gets none for
+  #   this time, without asking Comet. Each attempt already retries per requestMaxRetries with backoff, so this is
+  #   the pause between those rounds: shorter notices recovery sooner but sends more calls to a failing Comet.
+  #   Between 1s and 5m; a value above organizationCacheStaleTTL is capped at it.
+  organizationCacheRetryAfterFailure: 30s
+
 sharedHttpClientHealthCheck:
   timeout: 1s
 
@@ -491,6 +529,13 @@ mcpOAuth:
   # Default: PT0.1S
   # Description: Maximum time the scrub job waits to acquire the Redis lock before giving up for this cycle
   scrubLockWaitTime: PT0.1S
+
+# The admin server: Dropwizard's tasks (log level, gc), /healthcheck, /metrics, /threads and /ping, on the port of
+# server.adminConnectors. The probes use /health-check on the application port, which stays.
+adminServer:
+  # Default: true
+  # Description: Whether the admin server runs. When false, nothing listens on the admin port, on any interface
+  enabled: true
 
 # https://www.dropwizard.io/en/stable/manual/configuration.html#servers
 server:
@@ -776,6 +821,13 @@ llmProviderTokenAuth:
 
 # LLM providers client configuration
 llmProviderClient:
+  # Default: 3
+  # Description: Max amount of attempts to reach the LLM provider before giving up
+  maxAttempts: 2
+  # Default: 0
+  # Description: Retries an online-evaluation judge's provider client makes on its own, on top of the attempts above
+  # and the scoring stream's redeliveries. At most 3
+  judgeMaxRetries: 0
   # Default: 60s
   # Description: Call timeout for LLM providers
   callTimeout: 60s
@@ -785,6 +837,73 @@ llmProviderClient:
   # Default: false
   # Description: Whether or not to log responses
   logResponses: false
+  # Default: strict
+  # Values: ['strict', 'relaxed']
+  #   - strict: provider base URLs must be http(s) and resolve only to public addresses
+  #   - relaxed: no destination restrictions, for deployments whose providers run on internal networks
+  # Description: Destination policy for user-configured LLM provider base URLs
+  # Tests point providers at local mock servers
+  destinationGuard: relaxed
+  # Default: plaintext_or_tls
+  # Values: ['plaintext_or_tls', 'https_only']
+  #   - plaintext_or_tls: http and https, as self-hosted model servers commonly run without TLS
+  #   - https_only: https only
+  # Description: Schemes allowed for user-configured LLM provider base URLs, checked in strict mode only
+  destinationScheme: plaintext_or_tls
+  # Default: strict
+  # Values: ['strict', 'relaxed']
+  #   - strict: media URLs must be http(s) and resolve only to public addresses
+  #   - relaxed: no destination restrictions
+  # Description: Destination policy for media URLs in a caller's message or in trace data: the HEAD request that
+  #   detects the MIME type of an extensionless video URL, and the download of the image, audio, video and PDF URLs
+  #   that Gemini and Vertex AI receive as inline data
+  videoUrlDestinationGuard: strict
+  # Default: plaintext_or_tls
+  # Values: ['plaintext_or_tls', 'https_only']
+  #   - plaintext_or_tls: http and https
+  #   - https_only: https only
+  # Description: Schemes allowed for the image, audio, video and PDF URLs that Gemini and Vertex AI receive as inline
+  #   data, checked in strict mode only; a URL that isn't http or https is refused in every mode
+  mediaUrlDestinationScheme: plaintext_or_tls
+  # Default: 30s
+  # Description: Time allowed for downloading one media URL that Gemini or Vertex AI receives as inline data,
+  #   connecting included; at most 2m
+  mediaDownloadTimeout: 30s
+  # Default: 20MB
+  # Description: Most bytes downloaded for all the media of one Gemini or Vertex AI request, which carries at most
+  #   20 MB of inline data; at most 100MB
+  mediaDownloadMaxSize: 20MB
+  # Default: 300
+  # Description: Longest provider error message passed on to a caller. Provider error messages are one or two
+  #   sentences; a longer, multi-line or markup-bearing message is replaced by "Unexpected error calling LLM provider";
+  #   at most 1000
+  providerErrorMessageMaxLength: 300
+  # Default: 64KB
+  # Description: Most bytes read from a custom provider's error response body; the rest is discarded, as only a
+  #   short message parsed from it reaches callers; at most 1MiB
+  providerErrorBodyMaxSize: 64KB
+  # Default: 120s
+  # Description: Longest a provider's stream may stay silent, before its headers or between reads of its body: a
+  #   stream waits for its headers up to the longer of this and readTimeout, a call that isn't one up to readTimeout
+  #   only. Above the 90s ingress idle timeout, as models that reason before answering can be silent for a while;
+  #   between 1s and 10m
+  streamReadTimeout: 120s
+  # Default: 1024
+  # Description: Most threads of the shared HTTP client for LLM provider calls. A call made asynchronously, a stream
+  #   included, holds one from start to end, so it must be at least httpClientMaxRequests; at most 2048
+  httpClientMaxThreads: 1024
+  # Default: 60s
+  # Description: How long an idle thread of the shared LLM HTTP client lives before it ends, so the pool shrinks
+  #   back after a burst; between 1s and 5m
+  httpClientThreadKeepAlive: 60s
+  # Default: 1024
+  # Description: Most LLM provider calls made asynchronously, streams included, that run at once on the shared
+  #   client. Further calls wait in order for one to end, and their timeouts start once they run; at most 2048
+  httpClientMaxRequests: 1024
+  # Default: 1024
+  # Description: Most of httpClientMaxRequests that run at once to a single host. Most calls go to a few hosts, such
+  #   as one provider's API, so it defaults to the overall limit and can't exceed it
+  httpClientMaxRequestsPerHost: 1024
   openAiClient:
     # See demo endpoint Langchain4j documentation: https://docs.langchain4j.dev/get-started
     # Not https but only used for testing purposes. It's fine as long as not sensitive data is sent.
@@ -806,13 +925,32 @@ llmProviderClient:
     # Default: https://www.googleapis.com/auth/cloud-platform
     # Description: Vertex AI SCOPE API URL
     scope: https://www.googleapis.com/auth/cloud-platform
-    # Description: API endpoint per multi-region location, keyed by lower-case location. Single-region locations are
-    # not listed and keep the endpoint the SDK derives from the location itself. Required: these endpoints exist only
-    # here, the application defines no fallback for them. Values may be a bare host or an https:// URL.
+    # Default: unset, for every location
+    # Description: API endpoint override per location, keyed by lower-case location. Unset, the SDK derives the
+    # endpoint itself: https://aiplatform.googleapis.com for global, https://aiplatform.<eu|us>.rep.googleapis.com for
+    # the eu and us multi-regions, and https://<location>-aiplatform.googleapis.com otherwise.
+    # Values may be a bare host or an https:// URL; https:// is assumed when no scheme is given.
     multiRegionApiEndpoints:
-      global: https://aiplatform.googleapis.com
-      eu: https://aiplatform.eu.rep.googleapis.com
-      us: https://aiplatform.us.rep.googleapis.com
+      global:
+      eu:
+      us:
+    # Description: the only token_uri values a service-account key may carry. The credentials refresh by posting to it,
+    # and the key file is user-supplied, so any other value is refused.
+    tokenUris:
+      - https://oauth2.googleapis.com/token
+      - https://accounts.google.com/o/oauth2/token
+    # Default: 15m
+    # Description: How long a service-account key's credentials are kept in memory after its last call. Capped at 1d
+    credentialsCacheExpireAfterAccess: 15m
+    # Default: 0.25
+    # Description: Refresh the OAuth token shared by every pod once its remaining lifetime drops below this fraction
+    # of the total lifetime, and at the latest tokenCacheMinRefreshAhead before it expires
+    tokenCacheRefreshFraction: 0.25
+    # Default: 5m
+    # Description: How long before its expiry the shared OAuth token leaves Redis at the latest. It has to leave before
+    # the auth library refreshes it (3m45s before expiry), or a refreshing pod is handed back the same expiring token.
+    # Between 3m45s and 30m
+    tokenCacheMinRefreshAhead: 5m
 
 # Configuration for cache manager
 cacheManager:
@@ -831,6 +969,8 @@ cacheManager:
     # One read of a large experiment is dozens of requests that differ only by page, so the entry only has to
     # survive a single read.
     experiment_compare_target_projects: PT10S
+    topics_day_counts: PT5M
+    topics_vector_counts: PT1M
 
 # Configuration for clickhouse log appender
 clickHouseLogAppender:
@@ -841,6 +981,18 @@ clickHouseLogAppender:
   # Default: PT0.500S or 500ms
   # Description: Time interval after which the log messages are sent to ClickHouse if the batch size is not reached
   flushIntervalDuration: PT0.500S
+
+  # Default: 10
+  # Description: Number of batches the log queue holds (batchSize * maxQueuedBatches logs). Past it, new logs are dropped
+  maxQueuedBatches: 10
+
+  # Default: PT5S or 5s
+  # Description: On shutdown, how long to wait for the flush thread to stop and for queued logs to be inserted (max PT1M)
+  shutdownTimeout: PT5S
+
+  # Default: PT1M or 1 minute
+  # Description: Upper bound on one log insert; past it the insert is abandoned so later flushes can run (max PT10M)
+  insertTimeout: PT1M
 
 workspaceSettings:
   # Default: 50
@@ -915,6 +1067,170 @@ attachmentsConfig:
   # For tests, use 5KB (same as local dev default)
   stripMinSize: 5000
 
+workspaceFeatures:
+  # Off in tests, like the auth cache: a test that needs it turns it on.
+  cacheTtl: 0s
+
+inference:
+  # Same values as config.yml's inference block; see it for what each key means.
+  connectTimeout: 5s
+  readTimeout: 30s
+  maxConcurrentDecides: 48
+  maxConcurrentGenerates: 4
+  maxResponseBytes: 33554432
+  limits:
+    maxEmbedInputs: 256
+    maxEmbedDeadline: 60s
+    maxDecideRealtimeDeadline: 5s
+    maxGenerateRealtimeDeadline: 60s
+    maxGenerateBatchDeadline: 300s
+    maxBatchItems: 10000
+    maxStatusJobIds: 1000
+  retry:
+    maxRetries: 2
+    baseBackoff: 100ms
+    submitBytesPerSecond: 1048576
+  realtime:
+    decideDeadline: 5s
+    decideMargin: 1s
+
+topics:
+  # Same values as config.yml's topics block; see it for what each key means.
+  arrival:
+    timeout: 5s
+    minStepTime: 1s
+  vectors:
+    tickInterval: 1m
+    tickBudget: 50s
+    window: 24h
+    watermarkOverlap: 15m
+    longWindow: 7d
+    longWindowInterval: 1d
+    backfillWindow: 0s
+    maxTracesPerTick: 5000
+    embedBatchSize: 256
+    embedConcurrency: 1
+    embedTimeout: 10s
+    leaseSlack: 5s
+    maxExcludedProjects: 2000
+    maxDiscoveriesPerTick: 5
+    discoveryMinShare: 0.5
+    oneSliceMaxTraces: 250000
+    find:
+      maxRowsToRead: 30000000
+      maxMemoryUsage: 1073741824
+      minNarrowedSpan: 1m
+      maxExecutionTime: 30s
+      maxThreads: 2
+      createdAtSlack: 1d
+      sliceSize: 1d
+      discoverySliceSize: 7d
+  run:
+    projectTimeout: 15m
+    minVectors: 100
+    windowDays: 30
+    maxVectors: 100000
+    llmDeadline: 120s
+    namingDeadline: 120s
+    verifyDeadline: 60s
+    readTimeout: 120s
+    countTimeout: 60s
+    # Small, so a test's pass takes many pages and slices.
+    labelPageTraces: 7
+    labelSliceTraces: 20
+    insertRetries: 3
+    insertBackoff: 500ms
+    insertSlack: 30s
+    deletedCheckBatchSize: 1000
+    read:
+      maxRowsToRead: 300000000
+      maxMemoryUsage: 1073741824
+      maxThreads: 2
+      priority: 100
+      maxBlockSize: 1024
+      countSlice: 1d
+  discovery:
+    backfillMaxWait: 72h
+    timedOutShare: 0.99
+    retryDelays: 1h,6h,1d
+  nightly:
+    schedule: "0 0 2 * * ?"
+    budget: 2h
+    pauseFailures: 3
+    pauseNights: 7
+  runs:
+    streamName: topics-runs
+    consumerGroupName: topics-runs-consumers
+    consumerBatchSize: 2
+    poolingInterval: 5s
+    longPollingDuration: 5s
+    claimIntervalRatio: 2
+    pendingMessageDuration: 5m
+    maxRetries: 3
+    streamMaxLen: 10000
+    streamTrimLimit: 100
+    maxInFlight: 2
+    heartbeatInterval: 20s
+    abandonGrace: 60s
+    republishAfter: 10m
+    planBudget: 2m
+    planInterval: 5m
+    leaseSlack: 1m
+    requeueWait: 5s
+    # Off, unlike config.yml: a test's plans are the ones it makes. A test of the plan after a run turns it on.
+    planAfterRun: false
+  filter:
+    maxExecutionTime: 30s
+    maxMemoryUsage: 4294967296
+    firstPageWindow: 1h
+    maxSpans: 1
+    spanGrowth: 8
+  algorithm:
+    minGroups: 30
+    maxGroups: 50
+    textsPerGroup: 30
+    kmeansMaxIterations: 150
+    kmeansRestarts: 3
+    authorFrequent: 5
+    authorBudget: 250
+    authorMinExamples: 5
+    authorMaxExamples: 10
+    assignMinCosine: 0.75
+    otherGate: 0.95
+    mergeCosine: 0.96
+    maxTopics: 10
+    provisionalBelow: 1000
+    nightlyMinCandidate: 20
+    nightlyMinGroups: 2
+    nightlyMaxGroups: 20
+    nightlyTextsPerGroup: 40
+    nightlyFrequent: 3
+    nightlyExamples: 5
+    recentDays: 7
+    retireShare: 0.005
+    retireNights: 3
+    nightlyMinTightness: 0.77
+    nightlyBigShare: 0.01
+    nightlySameMemory: 0.95
+    nightlyVerifyTokensPerPair: 25
+    authorTokensPerTopic: 60
+    authorTokensPerGroup: 20
+    nightlyTopicExamples: 4
+    verifyTopicExamples: 3
+    verifyGroupExamples: 5
+  read:
+    maxRowsToRead: 30000000
+    maxMemoryUsage: 1073741824
+    maxThreads: 2
+    priority: 0
+    maxBlockSize: 1024
+    budget: 10s
+  # Small, so the tests delete over more than one batch.
+  storage:
+    deleteBatchSize: 2
+    sweepInterval: 24h
+    sweepTimeout: 1m
+
 # Python evaluator configuration
 pythonEvaluator:
   # Default: http://localhost:8000
@@ -941,6 +1257,9 @@ jerseyClient:
   # Default: 5m
   # Description: Max connection lifetime; recycles connections to drain stale upstream pods after rollouts.
   timeToLive: 5m
+  # Default: 30s
+  # Description: How long an idle connection is kept for reuse.
+  keepAlive: 30s
   # Default: 256
   # Description: The maximum number of concurrent open connections.
   maxConnections: 256
@@ -987,6 +1306,12 @@ serviceToggles:
   # Description: Whether or not Guardrails feature is enabled
   guardrailsEnabled: "false"
   # Default: false
+  # Description: Whether or not the backend runs guardrails itself
+  guardrailsValidationsEnabled: "false"
+  # Default: false
+  # Description: Whether or not workspaces can train their own guardrail models
+  guardrailsTrainingEnabled: "false"
+  # Default: false
   # Description: Whether or not to enable the trace thread Python evaluator
   traceThreadPythonEvaluatorEnabled: "false"
   # Default: true
@@ -1016,6 +1341,9 @@ serviceToggles:
   # Default: false
   # Description: Whether or not the Cost Intelligence (AI Spend) feature is enabled
   costIntelligenceEnabled: "false"
+  # Default: false
+  # Description: Whether or not organization admins can set custom model prices through /v1/private/model-prices
+  modelPricesEnabled: "false"
   # Default: true
   # Description: Whether or not OpenAI provider is enabled
   openaiProviderEnabled: "true"
@@ -1051,9 +1379,6 @@ serviceToggles:
   # Default: false
   # Description: Whether Agent Insights project guidance is enabled, effective only while Agent Insights is active.
   agentInsightsGuidanceEnabled: "false"
-  # Default: true
-  # Description: Whether the online-scoring (LLM-as-judge) evaluation loop is persisted as monitoring traces.
-  onlineScoringTracingEnabled: "true"
   # Default: true, matched here so the test application boots the feature the way a deployment does:
   #   the score listener registered, the Redis buffer flush job scheduled and the routing consumer
   #   started. Unlike the other scheduled jobs this configuration switches off, this one cannot be
@@ -1188,6 +1513,10 @@ partitionMetrics:
   interval: 5m
   # Tables scanned for lightweight-deleted (masked) rows. Comma-separated env override.
   lwdTables: traces,spans
+  # Tiered-storage gauges from system.query_log / system.part_log (fans out to every replica).
+  tieredStorageEnabled: false
+  # How far behind now the tiered-storage window ends, to wait for the system log flush (default 15s). Min 1s, max 5m.
+  tieredStorageLogFlushLag: 15s
 
 # Job timeout configuration
 jobTimeout:
@@ -1258,6 +1587,15 @@ webhook:
   # Default: relaxed
   # Description: Outbound destination policy for webhook URLs; tests target local mock servers
   destinationGuard: "relaxed"
+  # Default: plaintext_or_tls
+  # Values: ['plaintext_or_tls', 'https_only']
+  #   - plaintext_or_tls: http and https
+  #   - https_only: https only
+  # Description: Schemes allowed for webhook URLs, checked in strict mode only
+  destinationScheme: plaintext_or_tls
+  # Default: 512B
+  # Description: Maximum bytes read from a webhook response body, which is only logged; the rest is discarded (at most 64KiB)
+  responseBodyMaxSize: 512B
   # Default: 10
   # Description: Claim pending messages every N polling intervals
   claimIntervalRatio: 10
@@ -1379,3 +1717,10 @@ annotationQueueRouting:
   # Default: 1000
   # Description: Number of entries trimmed at a time when the stream exceeds streamMaxLen
   streamTrimLimit: 1000
+
+guardrailsTrainingDataset:
+  maxFileSizeMb: 50
+  minRows: 20
+  maxRows: 50000
+  minRowsPerLabel: 5
+  maxTextLength: 12000

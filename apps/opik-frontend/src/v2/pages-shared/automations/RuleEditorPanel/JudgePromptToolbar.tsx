@@ -6,12 +6,10 @@ import { Separator } from "@/ui/separator";
 import useAppStore from "@/store/AppStore";
 import useLLMProviderModelsData from "@/hooks/useLLMProviderModelsData";
 import useLastPickedModel from "@/hooks/useLastPickedModel";
+import useOpenAiPipelineMode from "@/hooks/useOpenAiPipelineMode";
 import { COMPOSED_PROVIDER_TYPE, PROVIDER_MODEL_TYPE } from "@/types/providers";
 import PromptModelSelect from "@/v2/pages-shared/llm/PromptModelSelect/PromptModelSelect";
 import PromptModelConfigs from "@/v2/pages-shared/llm/PromptModelSettings/PromptModelConfigs";
-import { LLMPromptTemplate } from "@/types/llm";
-import JudgeTemplateMenu from "@/v2/pages-shared/automations/RuleEditorPanel/JudgeTemplateMenu";
-import { getJudgeTemplateOptions } from "@/v2/pages-shared/automations/RuleEditorPanel/judgeTemplates";
 import { RULE_UNSUPPORTED_PARAMS } from "@/v2/pages-shared/llm/PromptModelSettings/modelConfigParams";
 import { hasVisibleControls } from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/visibleControls";
 import { parseComposedProviderType } from "@/lib/provider";
@@ -24,16 +22,11 @@ import { useCalculateRuleDefaultModel } from "@/v2/pages-shared/automations/Rule
 
 type JudgePromptToolbarProps = {
   form: UseFormReturn<EvaluationRuleFormType>;
-  onSelectTemplate?: (template: LLMPromptTemplate, label: string) => void;
-  onAfterSelectTemplate?: () => void;
 };
 
-const JudgePromptToolbar: React.FC<JudgePromptToolbarProps> = ({
-  form,
-  onSelectTemplate,
-  onAfterSelectTemplate,
-}) => {
+const JudgePromptToolbar: React.FC<JudgePromptToolbarProps> = ({ form }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
+  const openAiPipelineMode = useOpenAiPipelineMode(workspaceName);
   const { calculateModelProvider } = useLLMProviderModelsData();
   const calculateRuleDefaultModel = useCalculateRuleDefaultModel();
   const [, setLastPickedModel] = useLastPickedModel({
@@ -50,6 +43,7 @@ const JudgePromptToolbar: React.FC<JudgePromptToolbarProps> = ({
       model,
       config,
       RULE_UNSUPPORTED_PARAMS,
+      openAiPipelineMode,
     );
   const hasModelError = Boolean(
     get(form.formState.errors, ["llmJudgeDetails", "model", "message"]),
@@ -79,12 +73,13 @@ const JudgePromptToolbar: React.FC<JudgePromptToolbarProps> = ({
             selectedProvider ||
             "",
         },
+        openAiPipelineMode,
       );
       if (adjustedConfig !== currentConfig) {
         form.setValue("llmJudgeDetails.config", adjustedConfig);
       }
     },
-    [form, calculateModelProvider],
+    [form, calculateModelProvider, openAiPipelineMode],
   );
 
   const handleModelChange = useCallback(
@@ -159,6 +154,7 @@ const JudgePromptToolbar: React.FC<JudgePromptToolbarProps> = ({
             model={model}
             configs={config}
             unsupportedParams={RULE_UNSUPPORTED_PARAMS}
+            openAiPipelineMode={openAiPipelineMode}
             onChange={(partialConfig) =>
               form.setValue("llmJudgeDetails.config", {
                 ...form.getValues("llmJudgeDetails.config"),
@@ -167,15 +163,6 @@ const JudgePromptToolbar: React.FC<JudgePromptToolbarProps> = ({
             }
           />
         </>
-      )}
-      {onSelectTemplate && (
-        <div className="ml-auto">
-          <JudgeTemplateMenu
-            options={getJudgeTemplateOptions(form.watch("scope"))}
-            onSelect={onSelectTemplate}
-            onAfterSelect={onAfterSelectTemplate}
-          />
-        </div>
       )}
     </>
   );
