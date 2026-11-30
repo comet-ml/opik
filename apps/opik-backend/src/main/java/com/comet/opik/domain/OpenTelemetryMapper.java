@@ -111,7 +111,8 @@ public class OpenTelemetryMapper {
                 .type(SpanType.general)
                 .source(Source.SDK)
                 .startTime(Instant.ofEpochMilli(startTimeMs))
-                .endTime(Instant.ofEpochMilli(endTimeMs));
+                .endTime(Instant.ofEpochMilli(endTimeMs))
+                .environment(extractOpikEnvironment(otelSpan).orElse(null));
 
         List<Span.Event> events = otelSpan.getEventsList();
         enrichSpanWithAttributes(spanBuilder, otelSpan.getAttributesList(), integrationName, events,
@@ -569,6 +570,33 @@ public class OpenTelemetryMapper {
                         .flatMap(attributes -> extractStringAttribute(attributes, key).stream()))
                 .map(String::strip)
                 .toList();
+    }
+
+    /**
+     * Returns the span with {@code opik.environment} set to the given environment, so that {@link #toOpikSpan}
+     * reads it. The span is copied only when its own {@code opik.environment} differs, e.g. when the environment
+     * comes from the resource or from {@code deployment.environment.name}.
+     */
+    public static Span withEnvironment(Span otelSpan, String environment) {
+        if (extractOpikEnvironment(otelSpan).filter(environment::equals).isPresent()) {
+            return otelSpan;
+        }
+        var attributes = otelSpan.getAttributesList().stream()
+                .filter(attribute -> !GeneralMappingRules.OPIK_ENVIRONMENT_ATTR.equals(attribute.getKey()))
+                .toList();
+        return otelSpan.toBuilder()
+                .clearAttributes()
+                .addAllAttributes(attributes)
+                .addAttributes(KeyValue.newBuilder()
+                        .setKey(GeneralMappingRules.OPIK_ENVIRONMENT_ATTR)
+                        .setValue(AnyValue.newBuilder().setStringValue(environment)))
+                .build();
+    }
+
+    private static Optional<String> extractOpikEnvironment(Span otelSpan) {
+        return extractStringAttribute(otelSpan, GeneralMappingRules.OPIK_ENVIRONMENT_ATTR)
+                .map(String::strip)
+                .filter(OpenTelemetryMapper::isValidEnvironment);
     }
 
     public static boolean isValidEnvironment(String environment) {
