@@ -64,6 +64,7 @@
   },
   "scripts": {
     "build": "tsup && tsc -p tsconfig.build.json && cp src/styles.css dist/styles.css && npm run licenses && npm run emit",
+    "dev": "tsx scripts/dev.ts",
     "emit": "tsx scripts/emit.ts",
     "licenses": "tsx scripts/licenses.ts",
     "smoke": "tsx scripts/smoke.ts",

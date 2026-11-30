@@ -53,6 +53,7 @@ Run from `sdks/genui`.
 - A change a stored view could notice is a new contract: the bootstrap, the CSP, the base stylesheet, the message shapes, the `onViewData` and `onViewTheme` callbacks or the meaning of a token name. Add `CONTRACTS[n + 1]` next to the existing ones and leave the old ones as they are; `ENGINE_VERSION` follows. Stored views are never migrated.
 - Not a new contract: a new token, a new token value, a change to the guidance, a host-side change in `HtmlFrame.tsx`, `ViewHost.tsx` or `styles.css` that keeps the messages the same.
 - A new contract ships with Opik first; Ollie and opik-mcp move to it by upgrading their pin of the packages.
+- Ollie and opik-mcp are other repositories and cannot link this checkout, so local work against an unreleased engine goes through packages: `npm run pack:local` here builds both and writes `local-packages/opik-genui-<version>.tgz` (npm) and `local-packages/opik_genui-<version>-py3-none-any.whl` (PyPI). The folder is git-ignored and rewritten on every run. A consumer installs from it without touching a tracked file: `npm install --no-save <opik>/sdks/genui/local-packages/opik-genui-*.tgz` and `uv pip install --reinstall <opik>/sdks/genui/local-packages/opik_genui-*.whl`. Rerun `pack:local` and reinstall after every engine change; the packages carry the version in `js/package.json`, which a released version may share, so say which `opik` commit they were built from. Each consumer documents where it installs them (Ollie: `docs/generative-ui/plans/engine-dependency.md`).
 
 ## Release
 
