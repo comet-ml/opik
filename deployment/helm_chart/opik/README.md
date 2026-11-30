@@ -2,7 +2,7 @@
 
 A Helm chart for Comet Opik
 
-![Version: 2.3.4](https://img.shields.io/badge/Version-2.3.4-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.3.4](https://img.shields.io/badge/AppVersion-2.3.4-informational?style=flat-square)
+![Version: 2.3.9](https://img.shields.io/badge/Version-2.3.9-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.3.9](https://img.shields.io/badge/AppVersion-2.3.9-informational?style=flat-square)
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/opik)](https://artifacthub.io/packages/search?repo=opik)
 
 # Run Comet Opik with Helm
@@ -275,9 +275,9 @@ Call opik api on http://localhost:5173/api
 | component.backend.env.LLM_MODEL_REGISTRY_REFRESH_INTERVAL_SECONDS | string | `"300"` |  |
 | component.backend.env.LLM_MODEL_REGISTRY_REMOTE_ENABLED | string | `"false"` |  |
 | component.backend.env.LLM_MODEL_REGISTRY_REMOTE_URL | string | `""` |  |
-| component.backend.env.LLM_PROVIDER_DESTINATION_GUARD | string | `"relaxed"` |  |
-| component.backend.env.LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD | string | `"relaxed"` |  |
-| component.backend.env.LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD | string | `"relaxed"` |  |
+| component.backend.env.LLM_PROVIDER_DESTINATION_GUARD | string | `"strict"` |  |
+| component.backend.env.LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD | string | `"strict"` |  |
+| component.backend.env.LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD | string | `"strict"` |  |
 | component.backend.env.OPIK_OTEL_SDK_ENABLED | bool | `false` |  |
 | component.backend.env.OTEL_EXPERIMENTAL_EXPORTER_OTLP_RETRY_ENABLED | bool | `true` |  |
 | component.backend.env.OTEL_EXPERIMENTAL_RESOURCE_DISABLED_KEYS | string | `"process.command_args"` |  |
@@ -292,7 +292,7 @@ Call opik api on http://localhost:5173/api
 | component.backend.env.STATE_DB_URL | string | `"opik-mysql:3306/opik?rewriteBatchedStatements=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"` |  |
 | component.backend.env.STATE_DB_USER | string | `"opik"` |  |
 | component.backend.env.UI_DEFAULT_PAGE_SIZE | string | `"100"` |  |
-| component.backend.env.WEBHOOK_DESTINATION_GUARD | string | `"relaxed"` |  |
+| component.backend.env.WEBHOOK_DESTINATION_GUARD | string | `"strict"` |  |
 | component.backend.envFrom[0].configMapRef.name | string | `"opik-backend"` |  |
 | component.backend.image.pullPolicy | string | `"IfNotPresent"` |  |
 | component.backend.image.registry | string | `nil` | Registry for this component only. Defaults to the chart-wide `registry`. Set it when one component is pulled from a different registry. |
@@ -434,7 +434,7 @@ Call opik api on http://localhost:5173/api
 | component.frontend.serviceAccount.name | string | `"opik-frontend"` |  |
 | component.frontend.throttling | object | `{}` |  |
 | component.frontend.upstreamConfig | object | `{}` |  |
-| component.python-backend.automountServiceAccountToken | bool | `true` |  |
+| component.python-backend.automountServiceAccountToken | bool | `false` |  |
 | component.python-backend.autoscaling.behavior.scaleDown.policies[0].periodSeconds | int | `60` |  |
 | component.python-backend.autoscaling.behavior.scaleDown.policies[0].type | string | `"Percent"` |  |
 | component.python-backend.autoscaling.behavior.scaleDown.policies[0].value | int | `50` |  |
@@ -500,7 +500,7 @@ Call opik api on http://localhost:5173/api
 | component.python-backend.readinessProbe.timeoutSeconds | int | `3` |  |
 | component.python-backend.replicaCount | int | `1` |  |
 | component.python-backend.secretRefs | list | `[]` |  |
-| component.python-backend.securityContext.privileged | bool | `true` |  |
+| component.python-backend.securityContext | object | `{"seccompProfile":{"type":"RuntimeDefault"}}` | securityContext of the python-backend containers. The `RuntimeDefault` seccomp profile blocks system calls that code metrics have no use for. With `env.PYTHON_CODE_EXECUTOR_STRATEGY: "docker"` the chart adds `privileged: true`, which the Docker daemon inside the container needs; the default process strategy runs unprivileged. If the strategy comes from `envFrom` or `secretRefs` instead, set `privileged: true` here yourself. |
 | component.python-backend.service.ports[0].name | string | `"http"` |  |
 | component.python-backend.service.ports[0].port | int | `8000` |  |
 | component.python-backend.service.ports[0].protocol | string | `"TCP"` |  |

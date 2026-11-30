@@ -12,6 +12,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collection;
@@ -61,7 +62,13 @@ class TopicsRunReconciler {
                     : republishIfStale(run, night, now);
             case RUNNING -> {
                 if (run.heartbeatAt() == null || run.heartbeatAt().isBefore(stale)) {
-                    yield store.abandon(run, stale).map(abandoned -> !abandoned);
+                    yield store.abandon(run, stale)
+                            .doOnNext(abandoned -> {
+                                if (abandoned) {
+                                    logAbandoned(run, now);
+                                }
+                            })
+                            .map(abandoned -> !abandoned);
                 }
                 var cancel = reason.or(() -> run.deadlineAt() != null && run.deadlineAt().isBefore(now)
                         ? Optional.of(CancelReason.DEADLINE)
@@ -83,6 +90,14 @@ class TopicsRunReconciler {
         };
     }
 
+    private void logAbandoned(InFlightRun run, Instant now) {
+        log.warn("Topics run '{}' abandoned, workspace '{}', project '{}', mode '{}', silent for '{}' (last heartbeat "
+                + "'{}', topics.runs.abandonGrace '{}')", run.runId(), run.workspaceId(), run.projectId(),
+                run.runMode().getValue(),
+                run.heartbeatAt() == null ? "unknown" : Duration.between(run.heartbeatAt(), now),
+                run.heartbeatAt(), config.getRuns().getAbandonGrace());
+    }
+
     private static Optional<CancelReason> leftReason(InFlightRun run, Set<String> enabled) {
         if (run.projectDeleted()) {
             return Optional.of(CancelReason.PROJECT_DELETED);
@@ -92,7 +107,9 @@ class TopicsRunReconciler {
 
     /**
      * Publishes a run queued before {@code topics.runs.republishAfter} again. A discovery run is counted again for
-     * {@code night}, as the stream entry carries the window's count.
+     * {@code night}, as the stream entry carries the window's count; a nightly update for the current night, which
+     * the row does not keep. A nightly update with no current night is dropped as {@code deadline}: run on a day the schedule did not fire, it would move the list's
+     * window past the next scheduled night.
      */
     private Mono<Boolean> republishIfStale(InFlightRun run, LocalDate night, Instant now) {
         var queuedBefore = now.minus(config.getRuns().getRepublishAfter().toJavaDuration());
@@ -101,10 +118,20 @@ class TopicsRunReconciler {
         }
         var message = TopicsRunMessage.builder().runId(run.runId()).workspaceId(run.workspaceId())
                 .projectId(run.projectId()).mode(run.runMode());
-        var ready = run.runMode() == RunMode.DISCOVERY
-                ? candidates.windowVectors(run.workspaceId(), run.projectId(), night)
-                        .map(vectors -> message.night(night).windowTraces(vectors).build())
-                : Mono.just(message.build());
+        var current = TopicsNight.current(config.getNightly().getSchedule(), now).map(TopicsNight::date);
+        if (run.runMode() == RunMode.UPDATE && current.isEmpty()) {
+            return store.dropQueued(run.workspaceId(), run.projectId(), run.runId(), CancelReason.DEADLINE)
+                    .map(dropped -> !dropped);
+        }
+        var counted = switch (run.runMode()) {
+            case DISCOVERY -> night;
+            case UPDATE -> current.get();
+            case LABELS -> null;
+        };
+        var ready = counted == null
+                ? Mono.just(message.build())
+                : candidates.windowVectors(run.workspaceId(), run.projectId(), counted)
+                        .map(vectors -> message.night(counted).windowTraces(vectors).build());
         return ready.flatMap(built -> store.write(dao -> dao.republish(run.workspaceId(), run.projectId(),
                 run.runId(), queuedBefore, now))
                 .flatMap(marked -> {
