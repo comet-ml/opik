@@ -93,7 +93,7 @@ For quickstarts, installs, and any sequential procedure. `title` on each `<Step>
 
 Prefer this over `<Tabs>` when only the code varies.
 
-```mdx
+````mdx
 <CodeBlocks>
   ```python title="Python"
   import opik
@@ -106,7 +106,7 @@ Prefer this over `<Tabs>` when only the code varies.
   ```
 
 </CodeBlocks>
-```
+````
 
 ### `<CardGroup>` / `<Card>` — landing and integration grids
 
