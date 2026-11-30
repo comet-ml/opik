@@ -92,7 +92,7 @@ class TopicsAlgorithmRulesTest {
         @DisplayName("catch-all names: the author's rule drops a name only when it is a catch-all as a whole")
         void catchAllName(String name, boolean expected) {
             var groups = List.of(GroupSummary.builder().group(0).size(1).build());
-            var answer = new AuthorAnswer(List.of(new AuthorTopic(name, "d", List.of(0))));
+            var answer = authorAnswer(List.of(new AuthorTopic(name, "d", List.of(0))));
 
             var applied = AuthorApplier.apply(answer, groups, 10);
 
@@ -114,19 +114,34 @@ class TopicsAlgorithmRulesTest {
         }
 
         @Test
-        @DisplayName("each cluster goes to the topic of its first mention; -1 and an index off the list end in Other")
+        @DisplayName("each cluster goes to the topic of its name at its first mention; \"-1\" and a name off the list end "
+                + "in Other, and only the name off the list counts as unmatched")
         void perCluster() throws IOException {
-            var answer = AuthorAnswer.parse(InferenceJson.MAPPER.readTree("{\"topics\": [{\"name\": \"A\", "
-                    + "\"definition\": \"a\"}, {\"name\": \"B\", \"definition\": \"b\"}], \"assignment\": ["
-                    + "{\"cluster\": 0, \"topic\": 1}, {\"cluster\": 1, \"topic\": 0}, {\"cluster\": 0, \"topic\": 0}, "
-                    + "{\"cluster\": 2, \"topic\": -1}, {\"cluster\": 3, \"topic\": 7}]}"));
+            var answer = AuthorAnswer
+                    .parse(InferenceJson.MAPPER.readTree("{\"topics\": [{\"name\": \"Alpha Requests\", "
+                            + "\"definition\": \"a\"}, {\"name\": \"Beta Requests\", \"definition\": \"b\"}], \"assignment\": ["
+                            + "{\"cluster\": 0, \"topic\": \"Beta Requests\"}, {\"cluster\": 1, \"topic\": \"alpha  requests\"}, "
+                            + "{\"cluster\": 0, \"topic\": \"Alpha Requests\"}, {\"cluster\": 2, \"topic\": \"-1\"}, "
+                            + "{\"cluster\": 3, \"topic\": \"Gamma Requests\"}]}"));
 
-            assertThat(answer.topics()).extracting(AuthorTopic::name).containsExactly("A", "B");
+            assertThat(answer.topics()).extracting(AuthorTopic::name).containsExactly("Alpha Requests",
+                    "Beta Requests");
             assertThat(answer.topics().get(0).clusters()).containsExactly(1);
             assertThat(answer.topics().get(1).clusters()).containsExactly(0);
+            assertThat(answer.unmatched()).isEqualTo(1);
             var groups = IntStream.range(0, 4).mapToObj(j -> GroupSummary.builder().group(j).size(10).build())
                     .toList();
             assertThat(AuthorApplier.apply(answer, groups, 10).other()).containsExactly(2, 3);
+        }
+
+        @Test
+        @DisplayName("a topic named \"-1\" takes no cluster the answer sent to Other")
+        void otherBeforeName() throws IOException {
+            var answer = AuthorAnswer.parse(InferenceJson.MAPPER.readTree("{\"topics\": [{\"name\": \" -1 \", "
+                    + "\"definition\": \"d\"}], \"assignment\": [{\"cluster\": 0, \"topic\": \"-1\"}]}"));
+
+            assertThat(answer.topics().getFirst().clusters()).isEmpty();
+            assertThat(answer.unmatched()).isZero();
         }
 
         @ParameterizedTest(name = "{0}")
@@ -134,7 +149,8 @@ class TopicsAlgorithmRulesTest {
                 "{\"topics\": []}",
                 "{\"assignment\": []}",
                 "{\"topics\": [{\"name\": \"A\"}], \"assignment\": []}",
-                "{\"topics\": [{\"name\": \"A\", \"definition\": \"d\"}], \"assignment\": [{\"cluster\": 1.5, \"topic\": 0}]}",
+                "{\"topics\": [{\"name\": \"A\", \"definition\": \"d\"}], \"assignment\": [{\"cluster\": 1.5, \"topic\": \"A\"}]}",
+                "{\"topics\": [{\"name\": \"A\", \"definition\": \"d\"}], \"assignment\": [{\"cluster\": 1, \"topic\": 0}]}",
                 "{\"topics\": [{\"name\": \"A\", \"definition\": \"d\"}], \"assignment\": [{\"cluster\": 1}]}",
                 "{\"topics\": [{\"name\": 3, \"definition\": \"d\"}], \"assignment\": []}",
                 "[1, 2]"})
@@ -165,6 +181,21 @@ class TopicsAlgorithmRulesTest {
     @Nested
     @DisplayName("the author prompt")
     class Prompt {
+
+        @Test
+        @DisplayName("startup takes an author answer estimate equal to the author task's max_tokens and fails one "
+                + "group above it")
+        void authorAnswerBudget() {
+            var config = TopicsTestAlgorithm.config();
+            int fits = (new TopicTasks().author().effectiveMaxTokens()
+                    - config.getMaxTopics() * config.getAuthorTokensPerTopic()) / config.getAuthorTokensPerGroup();
+            config.setMaxGroups(fits);
+            TopicsTestAlgorithm.algorithm(config);
+
+            config.setMaxGroups(fits + 1);
+            assertThatThrownBy(() -> TopicsTestAlgorithm.algorithm(config)).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("author answer");
+        }
 
         @Test
         @DisplayName("examples: the repeated texts, then the ones nearest the centre, no text twice")
@@ -277,6 +308,44 @@ class TopicsAlgorithmRulesTest {
     }
 
     @Nested
+    @DisplayName("merge in place")
+    class MergeInPlace {
+
+        @Test
+        @DisplayName("gives the copy's merge and fit bit for bit, and the restore puts every row back")
+        void sameAsTheCopy() {
+            int d = 8;
+            var random = new SplittableRandom(7);
+            for (int round = 0; round < 20; round++) {
+                int n = 1 + random.nextInt(400);
+                // Repeats, in time order unrelated to the code point order of the texts.
+                var texts = IntStream.range(0, n).mapToObj(i -> "t" + random.nextInt(1 + n / 3)).toArray(String[]::new);
+                var vectors = new float[n * d];
+                for (int i = 0; i < vectors.length; i++) {
+                    vectors[i] = (float) random.nextDouble(-1, 1);
+                }
+                var original = vectors.clone();
+                var copied = IntentMerger.merge(texts, vectors, d);
+
+                var inPlace = IntentMerger.mergeInPlace(texts, vectors, d);
+                var merged = inPlace.merged();
+                assertThat(merged.vectors()).isSameAs(vectors);
+                assertThat(Arrays.copyOf(merged.vectors(), copied.size() * d)).isEqualTo(copied.vectors());
+                assertThat(merged.toBuilder().vectors(copied.vectors()).build()).usingRecursiveComparison()
+                        .isEqualTo(copied);
+                var weights = Arrays.stream(copied.weights()).asDoubleStream().toArray();
+                int k = 1 + random.nextInt(Math.min(copied.size(), 5));
+                assertThat(KMeans.fit(merged.vectors(), weights, d, k, round, MAX_ITERATIONS, RESTARTS))
+                        .usingRecursiveComparison()
+                        .isEqualTo(KMeans.fit(copied.vectors(), weights, d, k, round, MAX_ITERATIONS, RESTARTS));
+
+                inPlace.restore();
+                assertThat(vectors).isEqualTo(original);
+            }
+        }
+    }
+
+    @Nested
     @DisplayName("apply")
     class Apply {
 
@@ -292,7 +361,7 @@ class TopicsAlgorithmRulesTest {
             for (int j = 1; j <= 11; j++) {
                 topics.add(new AuthorTopic("Topic " + j, "d", List.of(j)));
             }
-            var applied = AuthorApplier.apply(new AuthorAnswer(topics), groups, 10);
+            var applied = AuthorApplier.apply(authorAnswer(topics), groups, 10);
             assertThat(applied.topics()).extracting(AppliedTopic::name)
                     .containsExactly("Topic 1", "Topic 2", "Topic 3", "Topic 4", "Topic 5", "Topic 6", "Topic 7",
                             "Topic 8", "Topic 9", "Topic 10");
@@ -302,7 +371,7 @@ class TopicsAlgorithmRulesTest {
         @Test
         @DisplayName("a group goes to the largest topic that lists it; invalid and repeated ids are ignored")
         void claims() {
-            var answer = new AuthorAnswer(List.of(
+            var answer = authorAnswer(List.of(
                     new AuthorTopic(" Small ", " d ", List.of(5, 99, -1)),
                     new AuthorTopic("Big", "d", List.of(1, 2, 2, 5)),
                     new AuthorTopic("Empty", "d", List.of(1))));
@@ -316,7 +385,7 @@ class TopicsAlgorithmRulesTest {
         @Test
         @DisplayName("names and definitions are stripped as Python strips them; ties keep the answer's order")
         void strip() {
-            var answer = new AuthorAnswer(List.of(
+            var answer = authorAnswer(List.of(
                     new AuthorTopic(" B ", " b ", List.of(3)),
                     new AuthorTopic("A", "a", List.of(4, -5))));
             var flat = IntStream.range(0, 6)
@@ -329,7 +398,7 @@ class TopicsAlgorithmRulesTest {
         @Test
         @DisplayName("topics with the same name merge into the largest one, at the first one's place")
         void sameNames() {
-            var answer = new AuthorAnswer(List.of(
+            var answer = authorAnswer(List.of(
                     new AuthorTopic("Email Drafting", "small", List.of(9, 4)),
                     new AuthorTopic("Billing", "d", List.of(2)),
                     new AuthorTopic(" email\u00A0 drafting", "large", List.of(3, 4)),
@@ -345,7 +414,7 @@ class TopicsAlgorithmRulesTest {
         @Test
         @DisplayName("a blank name is no name: its groups go to Other and it takes no slot")
         void blankName() {
-            var answer = new AuthorAnswer(List.of(
+            var answer = authorAnswer(List.of(
                     new AuthorTopic(" \u00A0 ", "d", List.of(1)),
                     new AuthorTopic("Billing", "d", List.of(2))));
             var applied = AuthorApplier.apply(answer, groups, 1);
@@ -357,7 +426,7 @@ class TopicsAlgorithmRulesTest {
         @DisplayName("a name over 255 code points is cut to 255, so the save can't fail on it")
         void longName() {
             var name = "\uD83D\uDE00".repeat(300);
-            var answer = new AuthorAnswer(List.of(new AuthorTopic(name, "d", List.of(1))));
+            var answer = authorAnswer(List.of(new AuthorTopic(name, "d", List.of(1))));
             var stored = AuthorApplier.apply(answer, groups, 10).topics().getFirst().name();
             assertThat(stored.codePointCount(0, stored.length())).isEqualTo(TopicText.MAX_NAME_LENGTH);
             assertThat(TopicText.name(" Billing ")).isEqualTo("Billing");
@@ -367,7 +436,7 @@ class TopicsAlgorithmRulesTest {
         @DisplayName("two names that share their first 255 code points are one stored name, so they merge")
         void sameNameAfterTheCut() {
             var prefix = "a".repeat(TopicText.MAX_NAME_LENGTH);
-            var answer = new AuthorAnswer(List.of(
+            var answer = authorAnswer(List.of(
                     new AuthorTopic(prefix + " one", "d", List.of(1)),
                     new AuthorTopic(prefix + " two", "d", List.of(2))));
 
@@ -382,7 +451,7 @@ class TopicsAlgorithmRulesTest {
         @Test
         @DisplayName("same name: outer and inner whitespace as Python splits it, and case, don't matter")
         void sameNameKey() {
-            var answer = new AuthorAnswer(List.of(
+            var answer = authorAnswer(List.of(
                     new AuthorTopic("\u00A0 Email \t\u2003Drafting \n", "d", List.of(1)),
                     new AuthorTopic("email drafting", "d", List.of(2))));
 
@@ -395,7 +464,7 @@ class TopicsAlgorithmRulesTest {
         @Test
         @DisplayName("a topic that claims no group takes no slot")
         void emptyTopicTakesNoSlot() {
-            var answer = new AuthorAnswer(List.of(
+            var answer = authorAnswer(List.of(
                     new AuthorTopic("Nothing", "d", List.of(99)),
                     new AuthorTopic("Billing", "d", List.of(2))));
 
@@ -446,13 +515,19 @@ class TopicsAlgorithmRulesTest {
                 int from = p > 0 && p % 5 == 0 ? p - 1 : p;
                 prototypes.add(Arrays.copyOfRange(flat, from * dimensions, (from + 1) * dimensions));
             }
+            // The assigner widens the rows to double once: on widened rows, dot2 and dot give the float dot bit for bit.
+            var wideVectors = widened(vectors);
+            var wideFlat = widened(flat);
             var cosines = new double[2];
             for (int i = 0; i < n; i++) {
                 for (int p = 0; p + 1 < count; p++) {
-                    VectorMath.dot2(vectors, i * dimensions, flat, p * dimensions, (p + 1) * dimensions, dimensions,
-                            cosines);
-                    assertThat(Double.doubleToRawLongBits(cosines[0])).isEqualTo(Double.doubleToRawLongBits(
-                            VectorMath.dot(vectors, i * dimensions, flat, p * dimensions, dimensions)));
+                    VectorMath.dot2(wideVectors, i * dimensions, wideFlat, p * dimensions, (p + 1) * dimensions,
+                            dimensions, cosines);
+                    long single = Double.doubleToRawLongBits(
+                            VectorMath.dot(vectors, i * dimensions, flat, p * dimensions, dimensions));
+                    assertThat(Double.doubleToRawLongBits(cosines[0])).isEqualTo(single);
+                    assertThat(Double.doubleToRawLongBits(VectorMath.dot(wideVectors, i * dimensions, wideFlat,
+                            p * dimensions, dimensions))).isEqualTo(single);
                     assertThat(Double.doubleToRawLongBits(cosines[1])).isEqualTo(Double.doubleToRawLongBits(
                             VectorMath.dot(vectors, i * dimensions, flat, (p + 1) * dimensions, dimensions)));
                 }
@@ -475,6 +550,75 @@ class TopicsAlgorithmRulesTest {
                 expected[i] = best;
             }
             assertThat(assigner.winners(vectors)).containsExactly(expected);
+        }
+
+        @ParameterizedTest(name = "{0} groups, seed {1}")
+        @CsvSource({"30, 1", "31, 2", "50, 3", "1, 4", "2, 5"})
+        @DisplayName("from the cosine table to the group centres, the owners are the ones the vectors give, the gated "
+                + "known-Other centres left out alike")
+        void fromCosineTable(int groups, long seed) {
+            int d = TopicEmbedding.DIMENSIONS;
+            var random = new SplittableRandom(seed);
+            int n = 2_000;
+            // Unit vectors near the centres, so most traces clear minCosine and the gate has something to gate.
+            var centres = unitRows(randomRows(random, groups, d), d);
+            var vectors = new float[n * d];
+            for (int i = 0; i < n; i++) {
+                int g = random.nextInt(groups);
+                for (int t = 0; t < d; t++) {
+                    vectors[i * d + t] = centres[g * d + t] + (float) (random.nextDouble() * 0.04 - 0.02);
+                }
+            }
+            vectors = unitRows(vectors, d);
+            var topicGroups = new ArrayList<Integer>();
+            var owners = new ArrayList<Integer>();
+            var otherGroups = new ArrayList<Integer>();
+            for (int g = 0; g < groups; g++) {
+                int pick = random.nextInt(5);
+                if (pick < 3) {
+                    // Two groups per topic, as a topic's prototypes are its groups' centres.
+                    owners.add(topicGroups.size() / 2);
+                    topicGroups.add(g);
+                } else if (pick == 3) {
+                    otherGroups.add(g);
+                }
+            }
+            if (topicGroups.size() > 1) {
+                // A centre listed twice, as a topic prototype and as known Other: the gate leaves the Other one out.
+                otherGroups.add(topicGroups.getFirst());
+            }
+            var assigner = new PrototypeAssigner(
+                    topicGroups.stream().map(g -> Arrays.copyOfRange(centres, g * d, (g + 1) * d)).toList(), owners,
+                    otherGroups.stream().map(g -> Arrays.copyOfRange(centres, g * d, (g + 1) * d)).toList(), d, 0.75,
+                    OTHER_GATE);
+
+            var table = PrototypeAssigner.cosines(vectors, centres, groups, d);
+
+            assertThat(assigner.assign(table, groups, topicGroups.stream().mapToInt(Integer::intValue).toArray(),
+                    otherGroups.stream().mapToInt(Integer::intValue).toArray()))
+                    .containsExactly(assigner.assign(vectors));
+        }
+
+        private static float[] unitRows(float[] rows, int dimensions) {
+            var out = rows.clone();
+            for (int r = 0; r < out.length / dimensions; r++) {
+                double norm = 0;
+                for (int t = 0; t < dimensions; t++) {
+                    norm += (double) out[r * dimensions + t] * out[r * dimensions + t];
+                }
+                for (int t = 0; t < dimensions; t++) {
+                    out[r * dimensions + t] = (float) (out[r * dimensions + t] / Math.sqrt(norm));
+                }
+            }
+            return out;
+        }
+
+        private static double[] widened(float[] values) {
+            var out = new double[values.length];
+            for (int i = 0; i < values.length; i++) {
+                out[i] = values[i];
+            }
+            return out;
         }
 
         private static float[] randomRows(SplittableRandom random, int rows, int dimensions) {
@@ -740,5 +884,9 @@ class TopicsAlgorithmRulesTest {
             labels[u] = traceLabels[merged.firstIndex()[u]];
         }
         return GroupSummaries.authorExamples(merged, labels, centres, frequent, extra);
+    }
+
+    private static AuthorAnswer authorAnswer(List<AuthorTopic> topics) {
+        return AuthorAnswer.builder().topics(topics).build();
     }
 }
