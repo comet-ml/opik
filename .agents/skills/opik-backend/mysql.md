@@ -1,4 +1,4 @@
-# MySQL Transaction Patterns
+# MySQL Patterns
 
 ## Always Use TransactionTemplate
 
@@ -34,6 +34,9 @@ public class UserService {
 
 ## Transaction Block Best Practices
 
+Inside the transaction: only the statements that must share a snapshot or commit together. Build objects, compute,
+call other services, log and record metrics outside it; return the rows from the transaction and work on them after.
+
 ```java
 // ✅ GOOD - Only database operations inside transaction
 public UserResponse createUser(UserCreateRequest request) {
@@ -56,7 +59,35 @@ public UserResponse createUser(UserCreateRequest request) {
 }
 ```
 
+## Locking
+
+- No `FOR UPDATE` or `FOR SHARE` in features that tolerate brief inconsistency. Lock only for critical invariants.
+- Background work never makes a user operation wait.
+- Control concurrency optimistically (see Concurrency below); a lost race is skipped, retried or reported.
+- Under REPEATABLE READ (the default), an `UPDATE` or `DELETE` that reads another table locks the rows it reads.
+  Sweep orphans in two steps: a plain `SELECT` of the missing keys, then a delete by key.
+
+## Concurrency
+
+- A conditional write (compare-and-set) checks every precondition in its `WHERE` and changes values relative to the
+  row (`SET count = count + 1`). Check the affected row count to know whether it won.
+- Never use an `ON UPDATE` timestamp as a version: any write moves it. Use an explicit version column.
+
+## Bulk Writes
+
+- Find the keys with a plain read, then write or delete them in configured-size batches, one transaction per batch,
+  with an iteration cap. This applies to hand-triggered endpoints too.
+
+## Indexes
+
+- `EXPLAIN ANALYZE` each new query on realistic volume: no `type ALL`, no `filesort`, rows read close to rows returned.
+- The index serves both the filter and the order.
+- Replace an index that a new, wider one makes redundant.
+
 ## DAO Interface Pattern
+
+- One DAO per table: all statements, row mappers, enum mappers and compare-and-set rules for a table live in it.
+- Callers return early on empty lists. Keep `@BindList` at its default `onEmpty = THROW`.
 
 ```java
 @RegisterRowMapper(UserRowMapper.class)

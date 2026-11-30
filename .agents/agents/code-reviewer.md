@@ -86,12 +86,31 @@ git status               # Modified files
 
 **Backend (Java)**
 
-- TransactionTemplate usage for write operations
-- ClickHouse queries use LIMIT 1 BY for deduplication
-- Proper error mapping to API responses
-- No StringTemplate memory leaks
+The authoring guidance is the checklist: walk every file of `.agents/skills/opik-backend/` (start from the index in
+`apps/opik-backend/AGENTS.md`) section by section against the diff, not only the rules the diff reminds you of.
+
 - **SQL is never assembled from strings**: in Java sources, flag any query built with `+`, `String.format`/`.formatted(...)`, `StringBuilder`, `MessageFormat`, or `String.join` when the joined parts are clauses, including `%s` slots in a query text block that a caller fills in. Values belong in `.bind(...)`; varying fragments belong in `<if(x)>…<endif>` template conditionals. Critical when the diff **adds or modifies** such a query, even if the spliced fragment is currently a constant — the next caller is what makes it injectable. Scope it to the diff: pre-existing occurrences the change doesn't touch are known debt, not a finding, and `❌ BAD` snippets in docs or skill files are illustrations, not code
-- **Multi-tenant isolation**: For changes involving data storage, retrieval, auth, or request context, check if identifiers (cache keys, session IDs, file paths, lookup keys) could collide across users. Verify: (1) Can two users generate the same identifier? (2) If data is stored in multiple places, do ALL use consistent isolation? (3) Is retrieved data validated before use? (4) Are there tests with multiple users accessing same-named resources?
+- **Multi-tenant isolation**: For changes involving data storage, retrieval, auth, or request context, check if identifiers (cache keys, session IDs, file paths, lookup keys) could collide across users. Verify: (1) Can two users generate the same identifier? (2) If data is stored in multiple places, do ALL use consistent isolation? (3) Is retrieved data validated before use? (4) Are there tests with multiple users accessing same-named resources? (5) Does every query bind `workspace_id` and every Redis key include it? (6) Can work on a shared queue or stream trim, delete or starve another workspace's entries? See `.agents/skills/opik-backend/SKILL.md` → Workspace Isolation.
+
+**How to review backend changes**
+
+- Review the design before the lines: list each large class's responsibilities against `design.md`, then comment on
+  lines.
+- Trace the whole change: find every writer and reader of a new type or table, including later PRs of a stack. Raise a
+  needed split on the earliest PR that adds to the class. A record or table with no producer in the PR can't be judged:
+  ask for it to ship with the code that writes it.
+- Verify each point against `main` and the real artifacts (schemas, contracts) before writing it; re-check every
+  "Done" reply on the new head.
+- Before flagging a pattern as fragile, grep the backend for it. If it's the established convention, it's not a
+  finding.
+- A guard that handles a symptom doesn't settle where state or logic should live; judge placement first.
+- Check how callers use a return value before judging it; a result nobody reads outside tests is dead weight.
+- `EXPLAIN` every new or changed query on seeded volume; measure before raising a performance finding (the
+  `query-performance` skill, `performance.md`).
+- A test run counts only when its report lists the diff's test classes.
+- Relaxed application defaults for destination guards are intentional: deployments pin them strict in their own
+  values. Don't flag the default.
+- Code you suggest follows the same skill files.
 
 **Frontend (React/TypeScript)**
 

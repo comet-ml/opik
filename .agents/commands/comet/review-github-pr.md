@@ -121,11 +121,15 @@ Review the diff using Opik domain knowledge from `.agents/skills/` and `.agents/
 
 #### Backend (`apps/opik-backend/**`)
 
-- Architecture: Resources → Services → DAOs → Models pattern
-- SQL: Parameterized queries, proper transaction handling
-- API: RESTful conventions, proper HTTP status codes, input validation
-- Migrations: Backward-compatible schema changes, proper rollback support
-- Logging: Appropriate log levels, no sensitive data in logs
+- Walk every file of `.agents/skills/opik-backend/` (index in `apps/opik-backend/AGENTS.md`) section by section against
+  the diff. Those files are what authors read while writing; the review applies the same text.
+- Apply the review process in `.agents/agents/code-reviewer.md` → "How to review backend changes": design first, trace
+  every writer and reader across the stack, verify each point on `main` before writing it, grep for precedent before
+  calling a pattern fragile.
+- Post a performance finding only with the measured variant and its numbers (`query-performance` skill,
+  `.agents/skills/opik-backend/performance.md`).
+- Code in a suggestion passes the same skill files.
+- The repository is public: no customer names, workspace ids, counts or production details in comments.
 
 #### Frontend (`apps/opik-frontend/**`)
 

@@ -9,6 +9,30 @@
 
 Always use **plural** names for database tables: `traces`, `spans`, `feedback_scores`, `datasets`, `experiments` (not `trace`, `span`, `feedback_score`).
 
+## Before Writing a New Table
+
+Choose the store first ([storage.md](storage.md)). Then the PR states:
+
+- **Volume and growth**: rows per what, bytes per row, size at the largest workspace today and in a year. Unbounded
+  growth needs retention or a `TTL` matching the longest reader's look-back.
+- **Every query on the table**: filters, grouping, order and frequency, each checked against the key, partitions and
+  indexes (`EXPLAIN`).
+- **Deletion**: how rows go with their trace or project, wired in the same PR (see [storage.md](storage.md#deletion)).
+
+Before numbering a migration, check that no open PR adds one with the same number (`gh pr list`, then the changed
+files of PRs touching the migrations folder).
+
+## Column Rules
+
+- Every workspace-scoped table, MySQL and ClickHouse, has `workspace_id` leading its key or index:
+  `(workspace_id, project_id, ...)`.
+- A column every writer sets is `NOT NULL`, and its record field `@NonNull`.
+- Past events are `Instant` in Java and `TIMESTAMP(6)` in MySQL. `LocalDate`/`DATE` only for future dates and
+  schedules.
+- Use `DEFAULT CURRENT_TIMESTAMP(6)` only when the database must set the current time itself (audit columns).
+- `VARBINARY(n)` and `CHAR(n)` accept shorter values: add `CHECK (LENGTH(x) = n)` or validate in the mapper when the
+  length is fixed.
+
 ## Liquibase Format
 
 ```sql
@@ -30,15 +54,20 @@ Always use **plural** names for database tables: `traces`, `spans`, `feedback_sc
 --comment: Create users table with authentication fields
 
 CREATE TABLE users (
-    id VARCHAR(36) PRIMARY KEY,
-    name VARCHAR(255) NOT NULL,
-    email VARCHAR(255) NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    id              CHAR(36)     NOT NULL,
+    workspace_id    VARCHAR(150) NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    email           VARCHAR(255) NOT NULL,
+    last_login_at   TIMESTAMP(6) NULL,
+    created_at      TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    created_by      VARCHAR(100) NOT NULL DEFAULT 'admin',
+    last_updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    last_updated_by VARCHAR(100) NOT NULL DEFAULT 'admin',
+    CONSTRAINT users_pk PRIMARY KEY (id)
 );
 
--- Index for email lookups (frequent login queries)
-CREATE INDEX idx_users_email ON users(email);
+-- Index for email lookups within a workspace (frequent login queries)
+CREATE INDEX idx_users_workspace_id_email ON users(workspace_id, email);
 
 ```
 
@@ -115,7 +144,8 @@ This applies to any dependency chain: `MATERIALIZED`, `ALIAS`, indexes referenci
 
 ## Index Comments
 
-Always explain why an index exists:
+Always explain why an index exists. Every size or behaviour claim in a migration comment is measured or cited, never
+estimated:
 
 ```sql
 -- ❌ BAD - No explanation

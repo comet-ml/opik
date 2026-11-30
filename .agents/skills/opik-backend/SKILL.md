@@ -9,7 +9,17 @@ description: Java backend patterns for Opik. Use when working in apps/opik-backe
 
 - **Layered**: Resource → Service → DAO (never skip layers)
 - **DI**: Guice modules, constructor injection with `@Inject`
-- **Databases**: MySQL (metadata, transactional) + ClickHouse (analytics, append-only)
+- **Databases**: MySQL (metadata, transactional) + ClickHouse (analytics, append-only); pick per
+  [storage.md](storage.md)
+- **Services**: stateless coordinators, no class cycles: [design.md](design.md)
+- **Execution model**: reactive end to end, entry points own schedulers: [reactive.md](reactive.md)
+
+## Workspace Isolation
+
+- Every query binds `workspace_id`; workspace-scoped tables lead their key or index with it.
+- Every Redis key, lock name and cache key includes the workspace.
+- Work on shared queues and streams can't trim, delete or starve another workspace's entries.
+- Endpoints taking ids verify the ids belong to the caller's workspace before acting on them.
 
 ## Naming Conventions
 
@@ -89,6 +99,8 @@ public record MyRequest(@NonNull @NotNull UUID id) {}
 ### Dependency Injection
 
 - Use `@RequiredArgsConstructor(onConstructor_ = @Inject)` instead of manual constructors
+- Mark injected fields Lombok `@NonNull`: Lombok generates the null check in the constructor. Jakarta `@NotNull`
+  validates nothing there, so don't use it on constructor-injected fields or parameters
 
 ```java
 // ✅ GOOD
@@ -124,6 +136,17 @@ interface MyService {
     void process(@NonNull String workspaceId, @NonNull UUID promptId);
 }
 ```
+
+## Java Style
+
+- Import every type (static imports for AssertJ and WireMock); no fully qualified names inline, tests included.
+- Switches over enums and sealed types list every case with no `default`. For a non-sealed type, switch on its enum
+  discriminator.
+- When a member needs a comment, write it as Javadoc, not `//`. Comment only why (see `.agents/rules/code-style.mdc`).
+- No `+` to wrap any string, SQL or not: use a text block or `.formatted(...)`.
+- A closed set of values is an enum implementing `HasValue`, never a group of `String` constants.
+- Avoid nested classes. Only `private` nested types are allowed; anything else is a top-level class in its own file.
+- A parameter every caller passes the same value to is a constant in its owner.
 
 ## Critical Gotchas
 
@@ -220,6 +243,12 @@ filter clause — must be produced by the allow-listed builders (`SortingQueryBu
 
 `.formatted(...)` stays correct for log and exception messages. The rule is about SQL text only.
 
+Each query is written whole. Don't extract a repeated block (column list, CTE) into a constant to concatenate into
+several queries. Keep every query complete and guard the copies with a test that asserts they stay in sync.
+
+No comments inside SQL text (`--` or `/* */`): put the rationale in the DAO method's Javadoc. A `--` line also breaks
+parameter substitution when the query is rendered.
+
 Some `%s` query templates predate this rule. Don't copy them and don't add new ones.
 
 ### Immutable Collections
@@ -260,6 +289,11 @@ throw new NotFoundException("User not found: '%s'".formatted(id));
 throw new ConflictException("Already exists");
 throw new InternalServerErrorException("System error", cause);
 ```
+
+### Custom Exceptions
+
+- A custom exception is a top-level class annotated with Lombok `@StandardException` (see `RefusedHostException`).
+- Always pass the cause when wrapping another exception.
 
 ### Error Response Classes
 
@@ -304,6 +338,8 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - Emails, passwords, tokens, API keys
 - PII, personal identifiers
 - Database credentials
+- Throwable messages that carry keys: Redis and Redisson errors list the keys of the command, and some keys embed API
+  keys. Log a sanitized class and message instead of the raw throwable.
 
 ## Reference Files
 
@@ -313,3 +349,9 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - [migrations.md](migrations.md) - Liquibase format for MySQL/ClickHouse
 - [permissions.md](permissions.md) - `@RequiredPermissions` annotation guidance for endpoints
 - [streaming.md](streaming.md) - Cursor-stream endpoints: request record, resource, DAO ordering and cursor, tests
+- [storage.md](storage.md) - Choosing the store; volume, retention and deletion of new data
+- [design.md](design.md) - Stateless services, cohesion, records and types, ownership
+- [reactive.md](reactive.md) - Execution model, schedulers and pools, Reactor context, cancellation, loop guards
+- [config.md](config.md) - Tunables in `config.yml`, `*Config` classes, `config-test.yml`
+- [http-clients.md](http-clients.md) - External services: client factory, deadlines, retries, bodies, contracts, LLM prompts
+- [performance.md](performance.md) - Java-side memory, CPU and I/O of heavy methods; libraries; benchmarks

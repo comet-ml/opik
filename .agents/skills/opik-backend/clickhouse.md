@@ -4,6 +4,11 @@
 
 - **Never invent schema** - check migrations: `src/main/resources/liquibase/db-app-analytics/migrations/`
 - Find similar queries before writing new ones
+- Choose codecs and element types for large columns from a measurement on real values; don't copy them from another
+  table. The element type (for example `BFloat16` vs `Float32`) usually moves size more than the codec.
+- A derived or aggregate table takes every field it serves from the source row: never a hardcoded `null` or default.
+- Updates in place and frequent `ALTER ... UPDATE/DELETE` mutations on a hot path are a smell: the data belongs in
+  MySQL (see [storage.md](storage.md)).
 
 ## Deduplication (ReplacingMergeTree)
 
@@ -25,6 +30,14 @@ WHERE workspace_id = :workspace_id
 -- ❌ BAD - missing deduplication, returns duplicates
 SELECT * FROM traces WHERE workspace_id = :workspace_id
 ```
+
+Start the dedup `ORDER BY` with the table's sort key so ClickHouse reads parts in order (`ReadPoolInOrder` in
+`EXPLAIN PIPELINE`). Keep `DESC` where most-recent-first is needed, for example newest entities first; otherwise let
+`EXPLAIN` and measurement decide the direction.
+
+Aggregations keep state per distinct key, so size them by their `GROUP BY`. `argMax(<large column>, version)` holds a
+copy of that column per key; prefer the streaming `ORDER BY <sort key>... LIMIT 1 BY` unless the query keeps per-key
+state anyway.
 
 ### FINAL vs LIMIT 1 BY
 
@@ -88,6 +101,10 @@ SELECT * FROM (
 ) WHERE status = 'active'
 SETTINGS use_skip_indexes_if_final=1
 ```
+
+The time bound is a semantic filter: use it only when the read is meant to see recent rows. Never add it as a speed
+hint to a read that must see every row. Decide with `EXPLAIN indexes = 1` and, when possible, verify on real traffic
+in `system.query_log` (read rows, memory, duration).
 
 ## StringTemplate Gotchas
 
@@ -198,11 +215,23 @@ spans and traces. See `testing.md` → "Sorting / Pagination / Field-Exclusion S
 
 ## Performance
 
-- **Prefer subqueries over JOINs** for filtering
-- Filter early in CTEs — but only on immutable columns (see above)
-- Use `IN (subquery)` pattern
+- Filter early in CTEs, but only on immutable columns (see above)
 - Batch inserts (1000+ rows)
 - Use `LEFT ANY JOIN` when the right table has at most one match per key
+- Every hot query has a key serving it: each `WHERE` is served by the sort key, the partition or a skip index
+  (`EXPLAIN indexes = 1`). A range on the partition column also prunes parts; don't drop it as redundant.
+- A CTE is re-evaluated at every reference, `IN (SELECT ... FROM cte)` included. Count references in hot queries.
+- No blanket preference between `IN (subquery)` and a JOIN onto a narrow aggregate: the `EXPLAIN` plan (indexes and
+  pipeline) and a measurement decide which is cheaper for the query.
+- Don't use `enable_materialized_cte` (`AS MATERIALIZED`). Remove a double scan by rewriting the query instead.
+- A per-tick query reads incrementally, since a per-workspace watermark with a small overlap, not
+  `now() - <fixed window>`. A rarer full pass is the safety net.
+- Partition and time hints must follow from the predicate and never drop rows. To narrow partitions, run a pre-pass on
+  key columns (no `FINAL`), then the full read limited to what it found. For example, a span's partition can't be
+  derived from its trace's id. Never trade completeness for speed.
+- Query `SETTINGS` (`max_threads`, memory, row and time guards) come from the feature's config block, one per
+  workload (see [config.md](config.md)).
+- Measure cost with the `query-performance` skill before claiming a query is fast or slow.
 
 ## Query Logging
 

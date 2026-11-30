@@ -25,6 +25,19 @@ To see these conventions already in practice, grep `apps/opik-backend` for the e
 
 Apply alongside the `opik-backend` skill (general conventions, logging rule).
 
+When to instrument: every new job phase and every heavy method (see `.agents/skills/opik-backend/performance.md`)
+emits duration, size and outcome metrics in the same PR.
+
+Classify each signal first:
+
+- **Application metric**: an event in the code (a call, a failure, a duration). Emit it as an OTel instrument at the
+  event, as specified below.
+- **Business metric**: the state of the data (how many rows are pending, how old the oldest is). Compute it from a
+  store query, never from a gauge reading a service field: services hold no state
+  (`.agents/skills/opik-backend/design.md`).
+- Don't add a table whose only readers are gauges, runbooks or tests: emit metrics and structured logs instead
+  (`.agents/skills/opik-backend/storage.md`).
+
 ---
 
 ## 1. Model
@@ -88,14 +101,14 @@ public Mono<Void> enqueue(List<?> messages, Type type) {
         return Flux.fromIterable(messages).flatMap(m -> redisAdd(m)
             .doOnNext(id -> counter.add(1, successAttrs))
             .doOnError(e -> { counter.add(1, errorAttrs); log.error("Error … id='{}'", id, e); }));
-    }).then().subscribeOn(Schedulers.boundedElastic());
+    }).then();
 }
 ```
 
 - The method MUST return `Mono<Void>` and MUST NOT self-subscribe. Callers MUST subscribe or compose it.
 - Request-scoped reactive callers MUST compose it (`.then(...)` / `flatMap`) so it inherits the workspace context.
-- Event-driven / synchronous callers MUST fire-and-forget via a single shared helper that subscribes with an explicit `.contextWrite(ctx -> ctx.put(WORKSPACE_ID, id).put(WORKSPACE_NAME, defaultIfBlank(name, id)))` and an error-logging consumer (one helper, not duplicated per caller).
-- Blocking lookups (JDBC/`findById`) MUST run via `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`. The enqueue/IO work MUST run on a bounded scheduler, not the caller's (e.g. EventBus) thread. Where a caller already holds a resolved object, provide an overload that skips the lookup.
+- Event-driven / synchronous callers MUST fire-and-forget via a single shared helper that subscribes with an explicit `.contextWrite(ctx -> ctx.put(WORKSPACE_ID, id).put(WORKSPACE_NAME, defaultIfBlank(name, id)))` and an error-logging consumer (one helper, not duplicated per caller). The helper MUST be called only from non-reactive callers: inside a reactive chain, compose the `Mono` instead (`.subscribe()` inside a chain's callbacks detaches the work, see `.agents/skills/opik-backend/reactive.md#cancellation`).
+- Blocking lookups (JDBC/`findById`) MUST run via `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`; that hop belongs to the lookup only. Non-blocking reactive I/O (the reactive Redis enqueue above) MUST NOT add a `subscribeOn` hop: it never blocks the caller's (e.g. EventBus) thread. Where a caller already holds a resolved object, provide an overload that skips the lookup.
 
 2.5 Log statements MUST single-quote placeholders (`evaluator='{}' workspaceId='{}'`) per `.agents/skills/opik-backend/SKILL.md`, and SHOULD include the batch size on enqueue logs.
 
@@ -115,7 +128,7 @@ public Mono<Void> enqueue(List<?> messages, Type type) {
 
 4.2 The workspace MUST be sourced from the reactive context, not a name-service lookup, where the context carries it (§2.3).
 
-4.3 IO/enqueue work MUST run on a bounded scheduler, off the caller's thread (§2.4).
+4.3 Blocking work (JDBC lookups) MUST hop to `boundedElastic`, off the caller's thread; non-blocking reactive I/O runs on its client's threads with no extra hop (§2.4, `.agents/skills/opik-backend/reactive.md`).
 
 4.4 A backpressure / poll-tick counter (e.g. `backpressure_drops_total`) counts skipped scheduler ticks while a consumer is busy; it is NOT lost work and MUST NOT be alerted on alone. Emit it, but document it as benign for whoever builds the dashboard.
 
