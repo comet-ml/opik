@@ -6,6 +6,9 @@ import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
 import { BASE_API_URL } from "@/api/api";
 import { maskAPIKey } from "@/lib/utils";
 import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
+import SetupProgressSteps, {
+  SetupProgress,
+} from "@/v2/pages-shared/onboarding/SetupProgressSteps";
 
 const OPIK_CLOUD_API_URL = "https://www.comet.com/opik/api";
 const OPIK_INSTRUMENT_SKILL_URL =
@@ -40,12 +43,16 @@ interface InstallWithAITabProps {
   traceReceived: boolean;
   agentName?: string;
   showTraceStep?: boolean;
+  progress?: SetupProgress;
+  onPromptAction?: () => void;
 }
 
 const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
   traceReceived,
   agentName = "",
   showTraceStep = true,
+  progress,
+  onPromptAction,
 }) => {
   const apiKey = useUserApiKey();
   const workspaceName = useActiveWorkspaceName();
@@ -64,14 +71,23 @@ const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
   return (
     <div className="flex flex-col gap-4 px-1">
       <div className="flex flex-col">
-        <TimelineStep number={1} isLast={!showTraceStep}>
+        <TimelineStep
+          number={1}
+          isLast={!showTraceStep}
+          completed={
+            progress &&
+            (progress.promptSent ||
+              progress.connected ||
+              progress.traceReceived)
+          }
+        >
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2">
               <h4 className="comet-body-s-accented">
                 Give this prompt to your coding agent
               </h4>
               <div className="-my-1">
-                <OpenPromptButton prompt={prompt} />
+                <OpenPromptButton prompt={prompt} onAction={onPromptAction} />
               </div>
             </div>
             <CodeSnippet
@@ -82,7 +98,11 @@ const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
           </div>
         </TimelineStep>
 
-        {showTraceStep && (
+        {showTraceStep && progress && (
+          <SetupProgressSteps progress={progress} />
+        )}
+
+        {showTraceStep && !progress && (
           <TimelineStep isLast completed={traceReceived}>
             <div className="flex flex-col gap-1">
               <h4 className="comet-body-s-accented text-primary">

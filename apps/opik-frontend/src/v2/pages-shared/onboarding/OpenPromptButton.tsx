@@ -59,15 +59,20 @@ const OTHER_AGENTS: AgentDeeplink[] = [
 
 type OpenPromptButtonProps = {
   prompt: string;
+  onAction?: () => void;
 };
 
-const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({ prompt }) => {
+const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({
+  prompt,
+  onAction,
+}) => {
   const { toast } = useToast();
 
   // An app link fails silently when the app is not installed or has not
   // registered its handler yet, so the prompt always lands on the clipboard too.
   const handleOpen = ({ action, agent }: AgentDeeplink) => {
     copy(prompt);
+    onAction?.();
     trackEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action });
     toast({
       title: `Opening ${agent}…`,
@@ -78,6 +83,7 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({ prompt }) => {
 
   const handleCopy = () => {
     copy(prompt);
+    onAction?.();
     trackEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action: "copy" });
     toast({ description: "Prompt copied to clipboard" });
   };

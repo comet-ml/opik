@@ -9,8 +9,6 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/ui/tabs";
 import Slack from "@/icons/slack.svg?react";
 import usePluginsStore from "@/store/PluginsStore";
 import { useUserApiKey } from "@/store/AppStore";
-import useProjectByName from "@/api/projects/useProjectByName";
-import useTracesList from "@/api/traces/useTracesList";
 import useSandboxConnectionStatus from "@/api/agent-sandbox/useSandboxConnectionStatus";
 import { RunnerConnectionStatus } from "@/types/agent-sandbox";
 import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
@@ -18,9 +16,9 @@ import {
   useAgentOnboarding,
   AGENT_ONBOARDING_STEPS,
   AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY,
-  TRACES_OLDEST_FIRST_SORTING,
   DEFAULT_ONBOARDING_FLOW,
 } from "./AgentOnboardingContext";
+import useAgentSetupProgress from "./useAgentSetupProgress";
 import AgentOnboardingCard from "./AgentOnboardingCard";
 import ConnectToOllieTab from "./ConnectToOllieTab";
 import InstallWithAITab from "@/v2/pages-shared/onboarding/InstallWithAITab";
@@ -31,7 +29,6 @@ import ApiKeyChip from "@/v2/pages-shared/onboarding/ApiKeyChip";
 import { INTEGRATIONS } from "@/constants/integrations";
 import { SLACK_LINK } from "@/v2/pages-shared/onboarding/IntegrationExplorer/components/HelpLinks";
 
-const TRACE_POLL_INTERVAL = 5000;
 const FIRST_TRACE_TRACKED_KEY = "agent-onboarding-first-trace-tracked";
 
 const ConnectAgentStep: React.FC = () => {
@@ -59,29 +56,9 @@ const ConnectAgentStep: React.FC = () => {
     string | null
   >(null);
 
-  const { data: project } = useProjectByName(
-    { projectName: agentName },
-    { enabled: !!agentName },
-  );
-  const projectId = project?.id;
-
-  const { data: tracesData } = useTracesList(
-    {
-      projectId: projectId ?? "",
-      page: 1,
-      size: 1,
-      sorting: TRACES_OLDEST_FIRST_SORTING,
-      stripAttachments: true,
-    },
-    {
-      enabled: !!projectId,
-      refetchInterval: (query) =>
-        query.state.data?.total ? false : TRACE_POLL_INTERVAL,
-    },
-  );
-
-  const firstTraceId = tracesData?.content?.[0]?.id;
-  const traceReceived = !!firstTraceId;
+  const [promptSent, setPromptSent] = useState(false);
+  const { projectId, firstTraceId, traceReceived, progress } =
+    useAgentSetupProgress({ agentName, promptSent });
 
   const [trackedTraceId, setTrackedTraceId] = useLocalStorageState<
     string | null
@@ -149,6 +126,8 @@ const ConnectAgentStep: React.FC = () => {
               <InstallWithAITab
                 traceReceived={traceReceived}
                 agentName={agentName}
+                progress={progress}
+                onPromptAction={() => setPromptSent(true)}
               />
             ),
           },
@@ -166,7 +145,14 @@ const ConnectAgentStep: React.FC = () => {
         ),
       },
     ],
-    [showOllieTab, connected, traceReceived, manualCategory, agentName],
+    [
+      showOllieTab,
+      connected,
+      traceReceived,
+      manualCategory,
+      agentName,
+      progress,
+    ],
   );
 
   if (selectedIntegration) {
