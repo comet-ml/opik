@@ -129,8 +129,8 @@ interface MyService {
 
 ### Reactive Threading
 
-After a Redis or ClickHouse call, code runs on the client's I/O thread. Blocking calls and heavy CPU must move off
-it: follow the [reactive-threading](../reactive-threading/SKILL.md) skill.
+After any async I/O call (ClickHouse, Redis, an async HTTP or AWS client), code runs on that client's thread. Blocking
+or I/O calls (MySQL, S3 and other AWS services, sync HTTP) and heavy CPU must move off it: follow the [reactive-threading](../reactive-threading/SKILL.md) skill.
 
 ### StringTemplate Memory Leak
 

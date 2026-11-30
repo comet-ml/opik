@@ -39,8 +39,11 @@ public class Offload {
 
     private static final String ORIGINAL_SCHEDULER = "originalScheduler";
 
+    private static final String OFFLOAD_REQUEST = "offload-request";
+
     private static final Scheduler VIRTUAL_THREADS = Schedulers.fromExecutorService(
-            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("request-vt-", 0).factory()), "request-vt");
+            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name(OFFLOAD_REQUEST + "-", 0).factory()),
+            OFFLOAD_REQUEST);
 
     /**
      * Runs a blocking call on {@link Schedulers#boundedElastic()}. What follows runs there too until the next hop, so
@@ -66,9 +69,11 @@ public class Offload {
     }
 
     /**
-     * A scheduler that runs each task on a new virtual thread, shared across the service. It needs no sizing and no
-     * lifecycle, so an entry point without a pool of its own (a resource) records it with
-     * {@link #originalOn(Context, Scheduler)}.
+     * A scheduler that runs each task on a new virtual thread, shared across the service. A resource records it with
+     * {@link #originalOn(Context, Scheduler)} in place of its request thread, which stays parked in {@code block()}
+     * for the whole request and can't take work back. Each request then has at most one task here at a time, so the
+     * Jetty pool ({@code server.maxThreads}) already bounds it: resume once, after the last client call, never per
+     * item of a {@code Flux}.
      */
     public static Scheduler virtualThreads() {
         return VIRTUAL_THREADS;

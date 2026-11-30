@@ -80,7 +80,7 @@ class OffloadTest {
                     .block();
 
             assertThat(resumedThread.isVirtual()).isTrue();
-            assertThat(resumedThread.getName()).startsWith("request-vt-");
+            assertThat(resumedThread.getName()).startsWith("offload-request-");
         } finally {
             client.dispose();
         }

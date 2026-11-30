@@ -64,9 +64,9 @@ return Mono.defer(() -> processEvent(message, messageId))
 Where the code stands today:
 
 - **Redis subscribers** run `processEvent` on their workers (`subscribeOn(workersScheduler)`) but don't record it yet.
-- **Resources** record `Offload.virtualThreads()`, a shared `request-vt` virtual-thread scheduler, through
-  `AsyncUtils.setRequestContext(context, requestContext)`, but the chain still starts on the Jetty request thread in
-  `block()`.
+- **Resources** record `Offload.virtualThreads()` through `AsyncUtils.setRequestContext(context, requestContext)`,
+  but the chain still starts on the Jetty request thread in `block()`. It is a shared `offload-request` virtual-thread
+  scheduler that stands in for that parked thread, so the Jetty pool bounds it: resume once, never per item.
 - **Jobs and event-bus listeners** set nothing.
 
 New entry points follow the practice; existing ones move to it with the flow changes that need it.

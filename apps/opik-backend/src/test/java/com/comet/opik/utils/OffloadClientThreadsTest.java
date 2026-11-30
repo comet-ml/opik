@@ -8,6 +8,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.redis.testcontainers.RedisContainer;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
+import lombok.Builder;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -52,6 +53,7 @@ class OffloadClientThreadsTest {
     private RedissonReactiveClient redisClient;
 
     /** The pool the client replied on, the pool the next step ran on as written today, and with {@code Offload}. */
+    @Builder(toBuilder = true)
     private record Pools(String reply, String withoutOffload, String withOffload) {
     }
 
@@ -80,7 +82,8 @@ class OffloadClientThreadsTest {
         // The attachment delete cascade: a DAO read, then an S3 delete
         var actual = pools(() -> clickHouseRows(1).next(), Offload::blocking);
 
-        assertThat(actual).isEqualTo(new Pools(CLICKHOUSE_WORKER, CLICKHOUSE_WORKER, BOUNDED_ELASTIC));
+        assertThat(actual).isEqualTo(Pools.builder().reply(CLICKHOUSE_WORKER).withoutOffload(CLICKHOUSE_WORKER)
+                .withOffload(BOUNDED_ELASTIC).build());
     }
 
     @Test
@@ -91,7 +94,8 @@ class OffloadClientThreadsTest {
 
         var actual = pools(() -> redisClient.getBucket(key).get(), Offload::blocking);
 
-        assertThat(actual).isEqualTo(new Pools(REDISSON_NETTY, REDISSON_NETTY, BOUNDED_ELASTIC));
+        assertThat(actual).isEqualTo(Pools.builder().reply(REDISSON_NETTY).withoutOffload(REDISSON_NETTY)
+                .withOffload(BOUNDED_ELASTIC).build());
     }
 
     @Test
@@ -118,7 +122,8 @@ class OffloadClientThreadsTest {
         // The topics window build: rows from ClickHouse, then work that grows with them
         var actual = pools(() -> clickHouseRows(1).next(), Offload::cpu);
 
-        assertThat(actual).isEqualTo(new Pools(CLICKHOUSE_WORKER, CLICKHOUSE_WORKER, PARALLEL));
+        assertThat(actual).isEqualTo(Pools.builder().reply(CLICKHOUSE_WORKER).withoutOffload(CLICKHOUSE_WORKER)
+                .withOffload(PARALLEL).build());
     }
 
     @Test
@@ -126,7 +131,8 @@ class OffloadClientThreadsTest {
         // The v2 client, which the JSONEachRow bulk insert uses, replies on its own pool, not on ClickHouseWorker
         var actual = pools(this::clickHouseV2Query, Offload::blocking);
 
-        assertThat(actual).isEqualTo(new Pools(CHC_OPERATION, CHC_OPERATION, BOUNDED_ELASTIC));
+        assertThat(actual).isEqualTo(Pools.builder().reply(CHC_OPERATION).withoutOffload(CHC_OPERATION)
+                .withOffload(BOUNDED_ELASTIC).build());
     }
 
     @Test
@@ -139,17 +145,21 @@ class OffloadClientThreadsTest {
             var flow = Mono.defer(() -> redisClient.getBucket(key).get()
                     .flatMap(__ -> clickHouseRows(1).next()));
 
-            var actual = new Pools(
-                    flow.map(__ -> pool()).subscribeOn(workers).block(),
-                    flow.map(__ -> pool()).subscribeOn(workers).block(),
-                    flow.transform(Offload::resumeOriginal)
+            var actual = Pools.builder()
+                    .reply(flow.map(__ -> pool()).subscribeOn(workers).block())
+                    .withoutOffload(flow.map(__ -> pool()).subscribeOn(workers).block())
+                    .withOffload(flow.transform(Offload::resumeOriginal)
                             .map(__ -> pool())
                             .subscribeOn(workers)
                             .contextWrite(context -> Offload.originalOn(context, workers))
-                            .block());
+                            .block())
+                    .build();
 
-            assertThat(actual).isEqualTo(new Pools(
-                    CLICKHOUSE_WORKER, CLICKHOUSE_WORKER, "redis-subscriber-workers-scheduler-test"));
+            assertThat(actual).isEqualTo(Pools.builder()
+                    .reply(CLICKHOUSE_WORKER)
+                    .withoutOffload(CLICKHOUSE_WORKER)
+                    .withOffload("redis-subscriber-workers-scheduler-test")
+                    .build());
         } finally {
             workers.dispose();
         }
@@ -171,14 +181,15 @@ class OffloadClientThreadsTest {
                 .block();
 
         assertThat(resumed.isVirtual()).isTrue();
-        assertThat(resumed.getName()).startsWith("request-vt-");
+        assertThat(resumed.getName()).startsWith("offload-request-");
     }
 
     private Pools pools(Supplier<Mono<?>> reply, Function<Callable<String>, Mono<String>> offload) {
-        return new Pools(
-                reply.get().map(__ -> pool()).block(),
-                reply.get().flatMap(__ -> Mono.fromCallable(this::pool)).block(),
-                reply.get().flatMap(__ -> offload.apply(this::pool)).block());
+        return Pools.builder()
+                .reply(reply.get().map(__ -> pool()).block())
+                .withoutOffload(reply.get().flatMap(__ -> Mono.fromCallable(this::pool)).block())
+                .withOffload(reply.get().flatMap(__ -> offload.apply(this::pool)).block())
+                .build();
     }
 
     private Flux<Long> clickHouseRows(int count) {
