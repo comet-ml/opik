@@ -171,6 +171,7 @@ public class OnlineScoringConfig {
      */
     @Valid @JsonProperty
     @NotNull @MinDuration(value = 1, unit = TimeUnit.HOURS)
+    @MaxDuration(value = 7, unit = TimeUnit.DAYS)
     private Duration scoringStatusTtl;
 
     /**
