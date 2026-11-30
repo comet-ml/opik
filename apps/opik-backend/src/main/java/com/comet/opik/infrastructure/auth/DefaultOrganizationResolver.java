@@ -14,4 +14,9 @@ class DefaultOrganizationResolver implements OrganizationResolver {
     public Mono<String> requireOrganizationAdmin() {
         return organizationId();
     }
+
+    @Override
+    public Mono<String> fetchOrganizationId() {
+        return organizationId();
+    }
 }

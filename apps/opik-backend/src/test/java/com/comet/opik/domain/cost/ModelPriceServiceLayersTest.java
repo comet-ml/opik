@@ -1,7 +1,8 @@
 package com.comet.opik.domain.cost;
 
 import com.comet.opik.domain.IdGenerator;
-import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.FeatureFlags;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
@@ -22,12 +23,11 @@ class ModelPriceServiceLayersTest {
 
     private final TransactionTemplate transactionTemplate = mock(TransactionTemplate.class);
     private final OrganizationResolver organizationResolver = mock(OrganizationResolver.class);
-    private final ServiceTogglesConfig serviceToggles = new ServiceTogglesConfig();
-
     private ModelPriceService service(boolean enabled) {
-        serviceToggles.setModelPricesEnabled(enabled);
+        var configuration = new OpikConfiguration();
+        configuration.getServiceToggles().setModelPricesEnabled(enabled);
         return new ModelPriceServiceImpl(transactionTemplate, mock(IdGenerator.class), organizationResolver,
-                serviceToggles);
+                new FeatureFlags(configuration));
     }
 
     @Test

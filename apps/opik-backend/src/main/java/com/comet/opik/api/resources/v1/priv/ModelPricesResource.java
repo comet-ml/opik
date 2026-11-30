@@ -8,10 +8,11 @@ import com.comet.opik.api.modelprice.CustomModelPriceReplace;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
+import com.comet.opik.domain.cost.ModelPriceMapper;
 import com.comet.opik.domain.cost.ModelPriceReplaceRequest;
 import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.cost.ModelPriceValidationException;
-import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
@@ -61,18 +62,19 @@ public class ModelPricesResource {
     private final @NonNull ModelPriceService modelPriceService;
     private final @NonNull OrganizationResolver organizationResolver;
     private final @NonNull Provider<RequestContext> requestContext;
-    private final @NonNull OpikConfiguration config;
+    private final @NonNull FeatureFlags featureFlags;
 
     @GET
-    @Operation(operationId = "findModelPrices", summary = "Find model prices", description = "The organization's price rows and the list version; an empty list at version 0 when the organization has none or is unknown", responses = {
+    @Operation(operationId = "findModelPrices", summary = "Find model prices", description = "The organization's price rows and the list version; an empty list at version 0 when the workspace has no organization", responses = {
             @ApiResponse(responseCode = "200", description = "Model prices", content = @Content(schema = @Schema(implementation = CustomModelPriceList.class))),
-            @ApiResponse(responseCode = "503", description = "Custom model prices are disabled", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+            @ApiResponse(responseCode = "503", description = "Custom model prices are disabled, or the organization could not be looked up", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
     public Response find() {
         return whenEnabled(() -> {
             String workspaceId = requestContext.get().getWorkspaceId();
             log.info("Finding model prices, workspace '{}'", workspaceId);
-            var list = organizationResolver.organizationId()
+            var list = organizationResolver.fetchOrganizationId()
                     .flatMap(modelPriceService::findRows)
+                    .map(ModelPriceMapper.INSTANCE::toList)
                     .defaultIfEmpty(CustomModelPriceList.EMPTY)
                     .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                     .block();
@@ -106,7 +108,7 @@ public class ModelPricesResource {
                         .flatMap(organizationId -> dryRun
                                 ? modelPriceService.previewReplaceAll(organizationId, request)
                                 : modelPriceService.replaceAll(organizationId, request, userName))
-                        .map(CustomModelPriceReplaceResult::from)
+                        .map(ModelPriceMapper.INSTANCE::toReplaceResult)
                         .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                         .block();
                 log.info("Finished replacing model prices, workspace '{}', dry run '{}', version '{}', saved '{}'",
@@ -129,15 +131,16 @@ public class ModelPricesResource {
     @Path("/history")
     @Operation(operationId = "findModelPriceHistory", summary = "Find model price history", description = "Every saved change, newest first", responses = {
             @ApiResponse(responseCode = "200", description = "Model price history", content = @Content(schema = @Schema(implementation = CustomModelPriceHistoryPage.class))),
-            @ApiResponse(responseCode = "503", description = "Custom model prices are disabled", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+            @ApiResponse(responseCode = "503", description = "Custom model prices are disabled, or the organization could not be looked up", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
     public Response findHistory(
             @QueryParam("page") @Min(1) @DefaultValue("1") int page,
             @QueryParam("size") @Min(1) @Max(1000) @DefaultValue("100") int size) {
         return whenEnabled(() -> {
             String workspaceId = requestContext.get().getWorkspaceId();
             log.info("Finding model price history, workspace '{}', page '{}'", workspaceId, page);
-            var history = organizationResolver.organizationId()
+            var history = organizationResolver.fetchOrganizationId()
                     .flatMap(organizationId -> modelPriceService.findHistory(organizationId, page, size))
+                    .map(ModelPriceMapper.INSTANCE::toHistoryPage)
                     .defaultIfEmpty(CustomModelPriceHistoryPage.empty(page, size))
                     .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                     .block();
@@ -167,7 +170,7 @@ public class ModelPricesResource {
     }
 
     private Response whenEnabled(Supplier<Response> endpoint) {
-        if (config.getServiceToggles() == null || !config.getServiceToggles().isModelPricesEnabled()) {
+        if (!featureFlags.isModelPricesEnabled()) {
             return Response.status(Response.Status.SERVICE_UNAVAILABLE)
                     .entity(new ErrorMessage(Response.Status.SERVICE_UNAVAILABLE.getStatusCode(), DISABLED))
                     .build();

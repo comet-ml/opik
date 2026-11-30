@@ -110,6 +110,11 @@ class SpanOrganizationPricesTest {
         public Mono<String> requireOrganizationAdmin() {
             return defaultOrganization();
         }
+
+        @Override
+        public Mono<String> fetchOrganizationId() {
+            return organizationId();
+        }
     }
 
     private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();

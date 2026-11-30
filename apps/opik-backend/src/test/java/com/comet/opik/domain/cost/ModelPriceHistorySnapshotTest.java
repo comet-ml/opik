@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.api.modelprice.CustomModelPriceAliasOf;
 import com.comet.opik.api.modelprice.CustomModelPriceRow;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Named;
@@ -33,8 +34,12 @@ class ModelPriceHistorySnapshotTest {
         return CustomModelPriceRow.builder().model(MODEL).provider(provider).kind(kind);
     }
 
-    private static CustomModelPriceRow.AliasOf aliasOf(String model, String provider) {
-        return CustomModelPriceRow.AliasOf.builder().model(model).provider(provider).build();
+    private static CustomModelPriceAliasOf aliasOf(String model, String provider) {
+        return CustomModelPriceAliasOf.builder().model(model).provider(provider).build();
+    }
+
+    private static CustomModelPriceRow listedFrom(String snapshot) {
+        return ModelPriceMapper.INSTANCE.toRow(ModelPriceHistorySnapshot.draftOf(snapshot));
     }
 
     static Stream<Arguments> savedRows() {
@@ -76,25 +81,25 @@ class ModelPriceHistorySnapshotTest {
 
     @ParameterizedTest
     @MethodSource("savedRows")
-    void rowOfReturnsTheSavedRowInTheListedShape(ModelPriceDraft saved, CustomModelPriceRow expected) {
-        var snapshot = ModelPriceStore.HistorySnapshot.jsonOf(saved.price(), saved.note());
+    void readBackReturnsTheSavedRowInTheListedShape(ModelPriceDraft saved, CustomModelPriceRow expected) {
+        var snapshot = ModelPriceHistorySnapshot.jsonOf(saved.price(), saved.note());
 
-        assertThat(ModelPriceStore.HistorySnapshot.rowOf(snapshot)).isEqualTo(expected);
+        assertThat(listedFrom(snapshot)).isEqualTo(expected);
     }
 
     @Test
-    void rowOfReadsPricesStoredAsNumbersOrStringsAndIgnoresUnknownFields() {
+    void readBackTakesPricesStoredAsNumbersOrStringsAndIgnoresUnknownFields() {
         var snapshot = """
                 {"model": "%s", "provider": "openai", "kind": "fixed", "input_price": 0.6, "output_price": "8.50",
                  "dropped_field": true}
                 """.formatted(MODEL);
 
-        assertThat(ModelPriceStore.HistorySnapshot.rowOf(snapshot))
+        assertThat(listedFrom(snapshot))
                 .isEqualTo(listed("openai", CustomModelPrice.Kind.FIXED).inputPrice("0.6").outputPrice("8.5").build());
     }
 
     @Test
-    void rowOfIsNullWithoutSnapshot() {
-        assertThat(ModelPriceStore.HistorySnapshot.rowOf(null)).isNull();
+    void draftOfIsNullWithoutSnapshot() {
+        assertThat(ModelPriceHistorySnapshot.draftOf(null)).isNull();
     }
 }
