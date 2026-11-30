@@ -71,7 +71,9 @@ def create_anonymizer(
         raise ValueError(f"Unsupported rules type: {type(anonymizer_rules)}")
 
     return rules_anonymizer.RulesAnonymizer(
-        rule_objects, max_depth=max_depth, anonymize_dict_keys=anonymize_dict_keys
+        rule_objects,
+        max_depth=max_depth,
+        anonymize_dict_keys=anonymize_dict_keys,  # betterleaks:allow
     )
 
 

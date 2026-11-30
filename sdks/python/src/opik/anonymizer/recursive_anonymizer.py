@@ -28,7 +28,7 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
                       kept apart with a numeric suffix.
         """
         self.max_depth = max_depth
-        self.anonymize_dict_keys = anonymize_dict_keys
+        self.anonymize_dict_keys = anonymize_dict_keys  # betterleaks:allow
 
     def anonymize(
         self, data: anonymizer.AnonymizerDataType, **kwargs: Any
@@ -58,8 +58,10 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
             # Keys live at the same level as their values, so they follow the
             # same depth limit: once values are no longer anonymized, keys
             # are left untouched too.
-            anonymize_keys = self.anonymize_dict_keys and depth + 1 < self.max_depth
-            result = {}
+            anonymize_keys = (
+                self.anonymize_dict_keys and depth + 1 < self.max_depth
+            )
+            result: Dict[Any, Any] = {}
             for key, value in data.items():
                 new_value = self._recursive_anonymize(
                     value, depth + 1, field_name=f"{field_name}.{key}", **kwargs
