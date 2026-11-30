@@ -85,6 +85,8 @@ vi.mock("@/store/AppStore", () => ({
   default: vi.fn((selector) => selector({ activeWorkspaceName: "default" })),
 }));
 
+const providerKeys = vi.hoisted(() => ({ failed: false }));
+
 vi.mock("@/api/provider-keys/useProviderKeys", () => {
   const data = {
     content: [
@@ -94,13 +96,29 @@ vi.mock("@/api/provider-keys/useProviderKeys", () => {
       },
     ],
   };
-  return { default: () => ({ data, isPending: false }) };
+  return {
+    default: () =>
+      providerKeys.failed
+        ? { data: undefined, isPending: true, isFetched: true }
+        : { data, isPending: false, isFetched: true },
+  };
 });
 
 describe("useRuleDefaultModel", () => {
   beforeEach(() => {
     localStorage.clear();
     openRouterRegion.data = undefined;
+    providerKeys.failed = false;
+  });
+
+  // A failed query with no data is pending again while it refetches; not ready here would unmount the form,
+  // whose remount refetches the keys again, in a loop.
+  it("stays ready while a failed keys request is retried", () => {
+    providerKeys.failed = true;
+
+    const { result } = renderHook(() => useRuleDefaultModel());
+
+    expect(result.current.isReady).toBe(true);
   });
 
   it.each<[string, PROVIDER_MODEL_TYPE, PROVIDER_MODEL_TYPE | undefined]>([

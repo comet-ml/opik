@@ -95,13 +95,15 @@ const useRuleDefaultModel = () => {
     isFetched: isModelsFetched,
   } = useLLMProviderModelsData();
   const calculateRuleDefaultModel = useCalculateRuleDefaultModel();
-  const { data: providerKeysData, isPending: isProviderKeysPending } =
+  const { data: providerKeysData, isFetched: isProviderKeysFetched } =
     useProviderKeys({ workspaceName });
   const [lastPickedModel] = useLastPickedModel({
     key: RULE_LAST_PICKED_MODEL,
   });
 
-  const isReady = isModelsFetched && !isProviderKeysPending;
+  // Not !isPending: a failed keys query goes back to pending each time the form mounts a new observer of it,
+  // and the panel unmounts the form while it's not ready, so a keys error would refetch in a loop.
+  const isReady = isModelsFetched && isProviderKeysFetched;
   const setupProviders = (providerKeysData?.content ?? []).map(
     (p) => p.ui_composed_provider,
   );
