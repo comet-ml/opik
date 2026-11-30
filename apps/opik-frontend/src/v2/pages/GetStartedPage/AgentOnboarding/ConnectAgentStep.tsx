@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import useLocalStorageState from "use-local-storage-state";
-import { ArrowRight, MonitorPlay, Undo2 } from "lucide-react";
+import { ArrowRight, BookOpen, Undo2 } from "lucide-react";
 import { useFeatureFlagVariantKey } from "posthog-js/react";
 import { Button } from "@/ui/button";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
@@ -29,10 +29,7 @@ import ManualIntegrationDetail from "./ManualIntegrationDetail";
 import ShowDemoProjectButton from "./ShowDemoProjectButton";
 import ApiKeyChip from "@/v2/pages-shared/onboarding/ApiKeyChip";
 import { INTEGRATIONS } from "@/constants/integrations";
-import {
-  SLACK_LINK,
-  VIDEO_TUTORIAL_LINK,
-} from "@/v2/pages-shared/onboarding/IntegrationExplorer/components/HelpLinks";
+import { SLACK_LINK } from "@/v2/pages-shared/onboarding/IntegrationExplorer/components/HelpLinks";
 
 const TRACE_POLL_INTERVAL = 5000;
 const FIRST_TRACE_TRACKED_KEY = "agent-onboarding-first-trace-tracked";
@@ -222,16 +219,16 @@ const ConnectAgentStep: React.FC = () => {
                 size="2xs"
                 className="flex-1"
                 asChild
-                id="onboarding-watch-tutorial"
-                data-fs-element="OnboardingWatchTutorial"
+                id="onboarding-integration-docs"
+                data-fs-element="OnboardingIntegrationDocs"
               >
                 <a
-                  href={VIDEO_TUTORIAL_LINK}
+                  href={selectedIntegration.docsLink}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  <MonitorPlay className="mr-1.5 size-3" />
-                  Watch our tutorial
+                  <BookOpen className="mr-1.5 size-3" />
+                  Read the docs
                 </a>
               </Button>
             </div>

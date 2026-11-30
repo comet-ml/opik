@@ -1,5 +1,4 @@
 import React from "react";
-import { ExternalLink } from "lucide-react";
 import CodeHighlighter from "@/shared/CodeHighlighter/CodeHighlighter";
 import { IntegrationStep } from "@/v2/pages-shared/onboarding/IntegrationExplorer/components/IntegrationStep";
 import { useActiveWorkspaceName, useUserApiKey } from "@/store/AppStore";
@@ -51,31 +50,14 @@ const ManualIntegrationDetail: React.FC<ManualIntegrationDetailProps> = ({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1.5">
-        <h3 className="comet-title-xs flex items-center gap-1.5">
-          <img
-            alt={integration.title}
-            src={iconSrc}
-            className="size-7 shrink-0"
-          />
-          Integrate Opik with {integration.title}
-        </h3>
-        <p className="comet-body-s text-muted-slate">
-          It all starts with a trace. Follow these quick steps to log your first
-          set of LLM calls so you can use Opik to analyze them and improve
-          performance.{" "}
-          <a
-            href={integration.docsLink}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-primary hover:underline dark:text-primary-hover"
-          >
-            Read the full guide
-            <ExternalLink className="size-3" />
-          </a>{" "}
-          in our docs.
-        </p>
-      </div>
+      <h3 className="comet-title-xs flex items-center gap-1.5">
+        <img
+          alt={integration.title}
+          src={iconSrc}
+          className="size-7 shrink-0"
+        />
+        Integrate Opik with {integration.title}
+      </h3>
       <Separator />
 
       <IntegrationStep
