@@ -15,9 +15,11 @@ import com.comet.opik.api.resources.utils.resources.EnvironmentsResourceClient;
 import com.comet.opik.domain.EnvironmentService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.redis.testcontainers.RedisContainer;
+import jakarta.ws.rs.core.Response;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.hc.core5.http.HttpStatus;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
@@ -42,6 +44,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -141,6 +144,41 @@ class EnvironmentsResourceTest {
         assertThat(actual.lastUpdatedBy()).isEqualTo(USER);
         assertThat(actual.createdAt()).isNotNull().isInstanceOf(Instant.class);
         assertThat(actual.lastUpdatedAt()).isNotNull().isInstanceOf(Instant.class);
+    }
+
+    @Nested
+    @DisplayName("Required permissions")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class RequiredPermissionsTest {
+
+        Stream<Arguments> environmentWrites() {
+            return Stream.of(
+                    Arguments.of("create", (BiFunction<String, String, Response>) (apiKey,
+                            workspaceName) -> environmentsClient.callCreate(buildEnvironment(), apiKey, workspaceName)),
+                    Arguments.of("update", (BiFunction<String, String, Response>) (apiKey,
+                            workspaceName) -> environmentsClient.callUpdate(UUID.randomUUID(),
+                                    EnvironmentUpdate.builder().description("updated desc").build(), apiKey,
+                                    workspaceName)),
+                    Arguments.of("batch delete", (BiFunction<String, String, Response>) (apiKey,
+                            workspaceName) -> environmentsClient.callBatchDelete(Set.of(UUID.randomUUID()), apiKey,
+                                    workspaceName)));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("environmentWrites")
+        @DisplayName("Environment writes return 403 when WORKSPACE_SETTINGS_CONFIGURE permission is denied")
+        void environmentWriteReturnsForbiddenWhenPermissionDenied(String endpoint,
+                BiFunction<String, String, Response> call) {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE.getValue());
+
+            try (var response = call.apply(apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+            }
+        }
     }
 
     @Nested
