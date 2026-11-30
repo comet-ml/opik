@@ -344,10 +344,17 @@ class LlmModelRegistryServiceTest {
     void defaultResourceCarriesOpenRouterRegions() {
         var service = new LlmModelRegistryService(new LlmModelRegistryConfig());
 
-        assertThat(service.getRegistry().get("openrouter"))
-                .anySatisfy(model -> assertThat(model.regions()).contains("eu"))
-                .anySatisfy(model -> assertThat(model.regions()).contains("us"))
-                .anySatisfy(model -> assertThat(model.regions()).containsExactly("global"));
+        var openRouterModels = service.getRegistry().get("openrouter");
+
+        assertThat(openRouterModels)
+                .filteredOn(model -> model.regions() == null)
+                .extracting(LlmModelDefinition::id)
+                .allSatisfy(id -> assertThat(id).startsWith("~"));
+        // The UI falls back to this model on EU and US servers (regionalFallbackModel), so it must stay served in each.
+        assertThat(openRouterModels)
+                .filteredOn(model -> model.id().equals("openai/gpt-5.5"))
+                .extracting(LlmModelDefinition::regions)
+                .containsExactly(List.of("global", "eu", "us"));
     }
 
     @Test
