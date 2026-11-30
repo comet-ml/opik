@@ -1659,6 +1659,47 @@ areas:
       read-role-view-only:         { covered: true, tier: t3-nightly, note: "Read: no create/delete controls anywhere; annotation queues remain accessible" }
       permission-api-cross-check:  { covered: true, tier: t3-nightly, note: "getUserPermissions() response asserted against the UI-enforced access per role" }
 
+  # The workspace-level Guardrails page — nav label "Guardrails" in the
+  # workspace sidebar, docs section Guardrails -> Policies. A policy is a named
+  # group of rules stored in the workspace, which an application then asks for
+  # by name; the docs call the UI the place policies are created and edited.
+  #
+  # Distinct from the two guardrail keys under `traces` (set-guardrail,
+  # guardrail-results), which are the TRACE side — what a validation that
+  # already ran put on a trace. Also not the SDK's
+  # Guardrail.from_stored_policies, which reads these policies but is not part
+  # of this surface.
+  #
+  # NOT cloud_only, despite a plugin appearing in the gate: useGuardrailsEnabled
+  # takes the `guardrails_validations_enabled` feature toggle AND, where the
+  # comet plugin supplies getGuardrailsEnabled, that organization's guardrails
+  # feature — and falls back to the toggle alone without the plugin ("Without
+  # the plugin (OSS) the toggle alone decides"), so a self-hosted install with
+  # the toggle on reaches the page. Per the rules above that makes it a flag,
+  # not a cloud-only surface.
+  guardrails:
+    label: Guardrails
+    nav_group: Workspace
+    routes: ["/$workspaceName/guardrails"]
+    specs: []
+    capabilities:
+      list-policies:         { covered: false, note: "GuardrailsPage table — name, description, rules (one tag per rule type), execution scope, created / created by / last updated; sortable columns come from the response's own sortable_by, plus pagination" }
+      create-policy:         { covered: false, note: "GuardrailPolicyPanel mode=create -> POST /v1/private/guardrails/policies" }
+      edit-policy:           { covered: false, note: "a row click, or Edit in the row menu, opens the same panel in mode=edit -> PUT /{id}. There is no detail page, so the panel is also where an existing policy's created-by / last-updated-by lines live" }
+      duplicate-policy:      { covered: false, note: "Duplicate in the row menu opens the panel prefilled from that row under buildCopyName's 'X (copy)' / 'X (copy 2)', stepping past the names the current page knows about" }
+      delete-policy:         { covered: false, note: "the row menu's Delete and the toolbar's bulk delete over the row selection — both behind ConfirmDialog, both through useGuardrailPolicyBatchDeleteMutation" }
+      search-policies:       { covered: false, note: "SearchInput -> ?name=, resolved server-side" }
+      policy-rule-types:     { covered: false, note: "RuleConfig: PII's entity checkboxes, Topic's allowed/restricted lists, and Prompt injection, which has nothing to configure. ONE key rather than three — a policy holds at most one rule of each type and all three are switches on the same form. Includes that an entity written through the API but not offered by the form is kept rather than dropped on save" }
+      policy-form-refusals:  { covered: false, note: "a blank name, no rule switched on (NO_RULE_MESSAGE), the PII rule on with no entity, the Topic rule on with no topic, and the backend's 409 surfaced inline on the name field as NAME_TAKEN_MESSAGE rather than as a toast" }
+      execution-scope:       { covered: false, note: "On request (the default — applies only to applications that name the policy) vs Global (applies to every application in the workspace, named or not)" }
+      rename-policy-warning: { covered: false, note: "an edit that changes the name warns that applications reference a policy BY name. Compared against the name the form opened with, so a teammate's rename arriving on a refetch does not raise it" }
+      policy-code-snippet:   { covered: false, note: "the collapsed 'Use in your code' section and its copy button — the Guardrail.from_stored_policies snippet, rebuilt from whatever is currently typed in the name field" }
+      open-policy-by-link:   { covered: false, note: "?policyId= opens the panel; a policy not on the current page is fetched by id, and an id that cannot be loaded is dropped from the URL with a toast rather than leaving a panel that never opens" }
+
+    visual:
+      guardrails-list:  { covered: false, state: default }
+      guardrails-empty: { covered: false, state: empty, note: "'No policies yet'" }
+
   onboarding:
     label: Get started
     nav_group: Onboarding
