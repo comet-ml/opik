@@ -179,7 +179,6 @@ public class InsightsViewsResource {
     })
     // The rows are project data, so this is gated like the endpoints behind the built-in charts.
     @RequiredPermissions({WorkspaceUserPermission.DASHBOARD_VIEW, WorkspaceUserPermission.PROJECT_DATA_VIEW})
-    @RateLimited(value = "dashboardWidgetQueries:{workspaceId}", shouldAffectWorkspaceLimit = false, shouldAffectUserGeneralLimit = false)
     public Response runWidgetQuery(
             @PathParam("insightsViewId") UUID id,
             @PathParam("widgetId") String widgetId,

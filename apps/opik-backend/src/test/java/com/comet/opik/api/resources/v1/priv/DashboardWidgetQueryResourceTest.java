@@ -25,6 +25,7 @@ import com.comet.opik.api.validation.InRangeValidator;
 import com.comet.opik.domain.FreeFormSqlConcurrencyLimiter;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.RateLimitConfig.LimitConfig;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.podam.PodamFactoryUtils;
@@ -102,6 +103,11 @@ class DashboardWidgetQueryResourceTest {
     private static final int MAX_CONCURRENT_QUERIES = 2;
     private static final Duration SLOT_WAIT = Duration.ofSeconds(2);
 
+    // Per workspace. Above what any workspace spends across this class, so only the slot test's burst could reach it.
+    private static final int RATE_LIMIT = 50;
+    private static final String RATE_LIMIT_BUCKET = "dashboardWidgetQueries";
+    private static final String RATE_LIMIT_MESSAGE = "You have exceeded the rate limit for dashboard widget queries in this workspace. Please try again later.";
+
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
     private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer();
@@ -128,6 +134,12 @@ class DashboardWidgetQueryResourceTest {
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .runtimeInfo(wireMock.runtimeInfo())
                         .redisUrl(REDIS.getRedisURI())
+                        .rateLimitEnabled(true)
+                        .limit(10_000L)
+                        .workspaceLimit(10_000L)
+                        .limitDurationInSeconds(60L)
+                        .customLimits(Map.of(RATE_LIMIT_BUCKET, new LimitConfig("Dashboard-Widget-Queries",
+                                "dashboard_widget_queries", RATE_LIMIT, 60, RATE_LIMIT_MESSAGE)))
                         // The read-only ClickHouse users come from users.xml on the container and config-test.yml.
                         .customConfigs(List.of(
                                 new CustomConfig("serviceToggles.ollieEnabled", "true"),
@@ -279,6 +291,37 @@ class DashboardWidgetQueryResourceTest {
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isGreaterThanOrEqualTo(SLOT_WAIT);
 
         permits.forEach(permit -> lockService.releaseSlot(lock, permit).block());
+    }
+
+    @Test
+    @DisplayName("widget queries rejected for want of a slot do not spend the widget rate budget")
+    void runWidgetQuery__whenRejectedForSlots__thenRateBudgetNotSpent() {
+        String workspaceName = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+        var widget = createWidget(apiKey, workspaceName);
+        var lock = widgetSlotLock(workspaceId);
+        var permits = takeAllSlots(lock);
+
+        // More rejections than the rate budget, in parallel so their slot waits overlap. Had they been charged to
+        // the budget, the call after the release would be rate limited.
+        var statuses = IntStream.rangeClosed(0, RATE_LIMIT).parallel()
+                .mapToObj(i -> {
+                    try (Response response = dashboardClient.callRunWidgetQuery(widget.dashboardId(),
+                            widget.widgetId(), window(null, null), apiKey, workspaceName)) {
+                        return response.getStatus() + " " + response.readEntity(String.class);
+                    }
+                })
+                .toList();
+        assertThat(statuses).hasSize(RATE_LIMIT + 1).allSatisfy(status -> assertThat(status)
+                .startsWith(String.valueOf(Response.Status.TOO_MANY_REQUESTS.getStatusCode()))
+                .contains(FreeFormSqlConcurrencyLimiter.TOO_MANY_QUERIES_MESSAGE));
+
+        lockService.releaseSlot(lock, permits.getFirst()).block();
+
+        run(dashboardClient.callRunWidgetQuery(widget.dashboardId(), widget.widgetId(), window(null, null), apiKey,
+                workspaceName));
     }
 
     @Test

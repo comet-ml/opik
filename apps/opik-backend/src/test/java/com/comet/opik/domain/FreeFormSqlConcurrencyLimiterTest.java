@@ -43,8 +43,7 @@ class FreeFormSqlConcurrencyLimiterTest {
     private static final int WIDGET_LIMIT = 3;
     private static final int PUBLIC_LIMIT = 2;
     private static final Duration WIDGET_WAIT = Duration.ofSeconds(30);
-    private static final Pool POOL = Pool.PUBLIC;
-    private static final int LIMIT = PUBLIC_LIMIT;
+    private static final Pool PUBLIC_POOL = Pool.PUBLIC;
     /** AUDIT mode: socket timeout 200s plus the 60s margin. */
     private static final Duration LEASE = Duration.ofSeconds(260);
 
@@ -52,7 +51,8 @@ class FreeFormSqlConcurrencyLimiterTest {
     private final VirtualTimeScheduler scheduler = VirtualTimeScheduler.create();
     private final String workspaceId = UUID.randomUUID().toString();
     private final String permitId = UUID.randomUUID().toString();
-    private final LockService.Lock lock = FreeFormSqlConcurrencyLimiter.slotLock(workspaceId, POOL, LIMIT);
+    private final LockService.Lock lock = FreeFormSqlConcurrencyLimiter.slotLock(workspaceId, PUBLIC_POOL,
+            PUBLIC_LIMIT);
 
     private final FreeFormSqlConcurrencyLimiter limiter = newLimiter(FreeFormSqlPostRunCheckConfig.Mode.AUDIT);
 
@@ -74,7 +74,7 @@ class FreeFormSqlConcurrencyLimiterTest {
     }
 
     private void slotFree() {
-        when(lockService.tryAcquireSlot(eq(lock), eq(LIMIT), any(), any())).thenReturn(Mono.just(permitId));
+        when(lockService.tryAcquireSlot(eq(lock), eq(PUBLIC_LIMIT), any(), any())).thenReturn(Mono.just(permitId));
     }
 
     @ParameterizedTest
@@ -82,11 +82,13 @@ class FreeFormSqlConcurrencyLimiterTest {
     @DisplayName("the slot lease covers the socket timeout, the enforced log reads and a 60s margin")
     void run__whenAcquiring__thenLeaseDerivedFromTimeouts(FreeFormSqlPostRunCheckConfig.Mode mode,
             long expectedLeaseSeconds) {
-        when(lockService.tryAcquireSlot(eq(lock), eq(LIMIT), eq(Duration.ofSeconds(expectedLeaseSeconds)), any()))
+        when(lockService.tryAcquireSlot(eq(lock), eq(PUBLIC_LIMIT), eq(Duration.ofSeconds(expectedLeaseSeconds)),
+                any()))
                 .thenReturn(Mono.just(permitId));
         var result = UUID.randomUUID().toString();
 
-        assertThat(newLimiter(mode).run(workspaceId, POOL, () -> CompletableFuture.completedFuture(result)).join())
+        assertThat(
+                newLimiter(mode).run(workspaceId, PUBLIC_POOL, () -> CompletableFuture.completedFuture(result)).join())
                 .isEqualTo(result);
         verify(lockService).releaseSlot(lock, permitId);
     }
@@ -115,7 +117,7 @@ class FreeFormSqlConcurrencyLimiterTest {
     void slotLock__thenKeyedByWorkspacePoolAndLimit() {
         assertThat(FreeFormSqlConcurrencyLimiter.slotLock(workspaceId, Pool.WIDGETS, WIDGET_LIMIT).key())
                 .isEqualTo(workspaceId + "-free-form-sql-widget-slots-" + WIDGET_LIMIT);
-        assertThat(lock.key()).isEqualTo(workspaceId + "-free-form-sql-public-slots-" + LIMIT);
+        assertThat(lock.key()).isEqualTo(workspaceId + "-free-form-sql-public-slots-" + PUBLIC_LIMIT);
     }
 
     @Test
@@ -125,7 +127,7 @@ class FreeFormSqlConcurrencyLimiterTest {
         var query = new CompletableFuture<String>();
         var result = UUID.randomUUID().toString();
 
-        var actual = limiter.run(workspaceId, POOL, () -> query);
+        var actual = limiter.run(workspaceId, PUBLIC_POOL, () -> query);
         verify(lockService, never()).releaseSlot(any(), any());
 
         query.complete(result);
@@ -139,7 +141,7 @@ class FreeFormSqlConcurrencyLimiterTest {
         slotFree();
         var query = new CompletableFuture<String>();
 
-        var actual = limiter.run(workspaceId, POOL, () -> query);
+        var actual = limiter.run(workspaceId, PUBLIC_POOL, () -> query);
         scheduler.advanceTimeBy(LEASE.dividedBy(3).multipliedBy(2));
         verify(lockService, times(2)).refreshSlot(lock, permitId, LEASE);
 
@@ -159,7 +161,7 @@ class FreeFormSqlConcurrencyLimiterTest {
         var query = new CompletableFuture<String>();
         var result = UUID.randomUUID().toString();
 
-        var actual = limiter.run(workspaceId, POOL, () -> query);
+        var actual = limiter.run(workspaceId, PUBLIC_POOL, () -> query);
         scheduler.advanceTimeBy(LEASE);
 
         query.complete(result);
@@ -174,7 +176,7 @@ class FreeFormSqlConcurrencyLimiterTest {
         slotFree();
         var failure = new IllegalStateException(UUID.randomUUID().toString());
 
-        assertThatThrownBy(limiter.run(workspaceId, POOL, () -> {
+        assertThatThrownBy(limiter.run(workspaceId, PUBLIC_POOL, () -> {
             throw failure;
         })::join)
                 .isInstanceOf(CompletionException.class)
@@ -190,7 +192,7 @@ class FreeFormSqlConcurrencyLimiterTest {
                 .thenReturn(Mono.error(new RedisConnectionException(UUID.randomUUID().toString())));
         var result = UUID.randomUUID().toString();
 
-        assertThat(limiter.run(workspaceId, POOL, () -> CompletableFuture.completedFuture(result)).join())
+        assertThat(limiter.run(workspaceId, PUBLIC_POOL, () -> CompletableFuture.completedFuture(result)).join())
                 .isEqualTo(result);
         verify(lockService).releaseSlot(lock, permitId);
     }
@@ -202,7 +204,7 @@ class FreeFormSqlConcurrencyLimiterTest {
         var query = new CompletableFuture<String>();
         var failure = new IllegalStateException(UUID.randomUUID().toString());
 
-        var actual = limiter.run(workspaceId, POOL, () -> query);
+        var actual = limiter.run(workspaceId, PUBLIC_POOL, () -> query);
         verify(lockService, never()).releaseSlot(any(), any());
 
         query.completeExceptionally(failure);
@@ -215,10 +217,10 @@ class FreeFormSqlConcurrencyLimiterTest {
     @Test
     @DisplayName("every slot taken returns 429 with Retry-After and the limiter's message, without running the query")
     void run__whenSlotsFull__thenTooManyRequests() {
-        when(lockService.tryAcquireSlot(eq(lock), eq(LIMIT), any(), any())).thenReturn(Mono.empty());
+        when(lockService.tryAcquireSlot(eq(lock), eq(PUBLIC_LIMIT), any(), any())).thenReturn(Mono.empty());
         var ran = new AtomicBoolean();
 
-        assertThatThrownBy(() -> limiter.run(workspaceId, POOL, () -> {
+        assertThatThrownBy(() -> limiter.run(workspaceId, PUBLIC_POOL, () -> {
             ran.set(true);
             return CompletableFuture.completedFuture(UUID.randomUUID().toString());
         }))
@@ -236,11 +238,11 @@ class FreeFormSqlConcurrencyLimiterTest {
     @Test
     @DisplayName("a Redis failure runs the query without the limit")
     void run__whenRedisFails__thenRunsWithoutLimit() {
-        when(lockService.tryAcquireSlot(eq(lock), eq(LIMIT), any(), any()))
+        when(lockService.tryAcquireSlot(eq(lock), eq(PUBLIC_LIMIT), any(), any()))
                 .thenReturn(Mono.error(new RedisConnectionException(UUID.randomUUID().toString())));
         var result = UUID.randomUUID().toString();
 
-        assertThat(limiter.run(workspaceId, POOL, () -> CompletableFuture.completedFuture(result)).join())
+        assertThat(limiter.run(workspaceId, PUBLIC_POOL, () -> CompletableFuture.completedFuture(result)).join())
                 .isEqualTo(result);
         verify(lockService, never()).releaseSlot(any(), any());
         verify(lockService, never()).refreshSlot(any(), any(), any());
@@ -250,10 +252,10 @@ class FreeFormSqlConcurrencyLimiterTest {
     @DisplayName("an error other than a Redis failure fails the request instead of dropping the limit")
     void run__whenNonRedisError__thenFails() {
         var failure = new IllegalArgumentException(UUID.randomUUID().toString());
-        when(lockService.tryAcquireSlot(eq(lock), eq(LIMIT), any(), any())).thenReturn(Mono.error(failure));
+        when(lockService.tryAcquireSlot(eq(lock), eq(PUBLIC_LIMIT), any(), any())).thenReturn(Mono.error(failure));
         var ran = new AtomicBoolean();
 
-        assertThatThrownBy(() -> limiter.run(workspaceId, POOL, () -> {
+        assertThatThrownBy(() -> limiter.run(workspaceId, PUBLIC_POOL, () -> {
             ran.set(true);
             return CompletableFuture.completedFuture(UUID.randomUUID().toString());
         }))
