@@ -3198,19 +3198,22 @@ class TraceDAOImpl implements TraceDAO {
             ;
             """;
 
-    // Split-B: per-project feedback-score and span-feedback-score aggregates.
-    //
-    // trace_final is read once: score_rows (trace scores, plus span scores keyed by their span's trace) is joined to
-    // it, so the hash side is the scores and no id set of trace_final is built. scored_trace_ids narrows trace_final
-    // to scored traces first, which is what keeps a search from scanning every trace in range.
-    //
-    // scored_spans carries the spans partition key as an IN over the weeks of the scored span ids themselves, so
-    // it prunes without assuming anything about where a span sits relative to its trace. The ids exist only inside
-    // ClickHouse here, so the set is a subquery rather than WeeklyPartitions.weeksOf. Each scored id is cast exactly as
-    // spans_local_v2 materialises id_at (DateTime64(0), saturating past 2300), so the set holds the row's own partition
-    // value. Emitted only once spans is that partitioned successor (spans_partitioned): the legacy table has no
-    // partitions to prune, so there the subquery would be pure cost. Non-v7 ids never reach spans (ingestion rejects
-    // them).
+    /**
+     * Split-B: per-project feedback-score and span-feedback-score aggregates.
+     *
+     * <p>{@code trace_final} is read once: {@code score_rows} (trace scores, plus span scores keyed by their span's
+     * trace) is joined to it, so the hash side is the scores and no id set of {@code trace_final} is built.
+     * {@code scored_trace_ids} narrows {@code trace_final} to scored traces first, which is what keeps a search from
+     * scanning every trace in range.
+     *
+     * <p>{@code scored_spans} carries the spans partition key as an IN over the weeks of the scored span ids
+     * themselves, so it prunes without assuming anything about where a span sits relative to its trace. The ids exist
+     * only inside ClickHouse here, so the set is a subquery rather than {@code WeeklyPartitions.weeksOf}. Each scored id
+     * is cast exactly as {@code spans_local_v2} materialises {@code id_at} ({@code DateTime64(0)}, saturating past
+     * 2300), so the set holds the row's own partition value. Emitted only once spans is that partitioned successor
+     * ({@code spans_partitioned}): the legacy table has no partitions to prune, so there the subquery would be pure
+     * cost. Non-v7 ids never reach spans (ingestion rejects them).
+     */
     @VisibleForTesting
     static final String SELECT_FEEDBACK_SCORES_STATS = """
             WITH span_scores AS (
