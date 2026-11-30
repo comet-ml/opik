@@ -7,6 +7,8 @@ import { BASE_API_URL } from "@/api/api";
 import { INSTALL_OPIK_SKILLS_COMMAND } from "@/constants/shared";
 import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
 
+const OPIK_CLOUD_API_URL = "https://www.comet.com/opik/api";
+
 type InstrumentPromptSettings = {
   workspaceName: string;
   projectName: string;
@@ -17,17 +19,20 @@ const buildInstrumentPrompt = ({
   workspaceName,
   projectName,
   apiKey,
-}: InstrumentPromptSettings) =>
-  [
+}: InstrumentPromptSettings) => {
+  const apiUrl = new URL(BASE_API_URL, window.location.origin).toString();
+
+  return [
     "Add Opik tracing to my agent and confirm that a trace reaches Opik.",
     "",
     `1. If you do not have the opik-instrument skill, install the Opik skills with \`${INSTALL_OPIK_SKILLS_COMMAND}\`, then read the opik-instrument SKILL.md that it installed.`,
     "2. Follow the opik-instrument skill with these Opik settings:",
-    `OPIK_URL_OVERRIDE=${new URL(BASE_API_URL, window.location.origin)}`,
+    ...(apiKey ? [`OPIK_API_KEY=${apiKey}`] : []),
     `OPIK_WORKSPACE=${workspaceName}`,
     ...(projectName ? [`OPIK_PROJECT_NAME=${projectName}`] : []),
-    ...(apiKey ? [`OPIK_API_KEY=${apiKey}`] : []),
+    ...(apiUrl !== OPIK_CLOUD_API_URL ? [`OPIK_URL_OVERRIDE=${apiUrl}`] : []),
   ].join("\n");
+};
 
 interface InstallWithAITabProps {
   traceReceived: boolean;

@@ -28,7 +28,7 @@ import InstallWithAITab from "@/v2/pages-shared/onboarding/InstallWithAITab";
 import ManualIntegrationList from "./ManualIntegrationList";
 import ManualIntegrationDetail from "./ManualIntegrationDetail";
 import ShowDemoProjectButton from "./ShowDemoProjectButton";
-import AgentCopyButtons from "@/v2/pages-shared/onboarding/AgentCopyButtons";
+import ApiKeyChip from "@/v2/pages-shared/onboarding/ApiKeyChip";
 import { INTEGRATIONS } from "@/constants/integrations";
 import {
   SLACK_LINK,
@@ -178,17 +178,20 @@ const ConnectAgentStep: React.FC = () => {
       <AgentOnboardingCard
         title=""
         headerContent={
-          <Button
-            variant="outline"
-            size="xs"
-            onClick={() => setSelectedIntegrationId(null)}
-            className="w-fit"
-            id="onboarding-integration-back"
-            data-fs-element="OnboardingIntegrationBack"
-          >
-            <Undo2 className="mr-1 size-3" />
-            Back to integrations
-          </Button>
+          <div className="flex items-center justify-between gap-4">
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => setSelectedIntegrationId(null)}
+              className="w-fit"
+              id="onboarding-integration-back"
+              data-fs-element="OnboardingIntegrationBack"
+            >
+              <Undo2 className="mr-1 size-3" />
+              Back to integrations
+            </Button>
+            <ApiKeyChip />
+          </div>
         }
         showFooterSeparator
         footer={
@@ -245,16 +248,8 @@ const ConnectAgentStep: React.FC = () => {
     <AgentOnboardingCard
       title={`Set up Opik for ${agentName}`}
       description="Connect your repo so Opik can help set up tracing, or instrument your code manually."
-      headerContent={
-        activeTab === "install-with-ai" ? (
-          <Separator />
-        ) : (
-          <div className="flex flex-col gap-3">
-            <Separator />
-            <AgentCopyButtons agentName={agentName} />
-          </div>
-        )
-      }
+      headerAction={<ApiKeyChip />}
+      headerContent={<Separator />}
       showFooterSeparator
       footer={
         primaryReady || !demoDataEnabled ? (

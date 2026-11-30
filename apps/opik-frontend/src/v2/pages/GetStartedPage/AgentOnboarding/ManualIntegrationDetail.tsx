@@ -10,7 +10,6 @@ import {
   INSTALL_OPIK_DEFAULT_TITLE,
 } from "@/constants/shared";
 import { useAgentOnboarding } from "./AgentOnboardingContext";
-import AgentCopyButtons from "@/v2/pages-shared/onboarding/AgentCopyButtons";
 import AdditionalIntegrationSteps from "@/shared/OnboardingIntegrationsPage/AdditionalIntegrationSteps";
 import { Separator } from "@/ui/separator";
 import { useTheme } from "@/contexts/theme-provider";
@@ -78,8 +77,6 @@ const ManualIntegrationDetail: React.FC<ManualIntegrationDetailProps> = ({
         </p>
       </div>
       <Separator />
-
-      <AgentCopyButtons agentName={agentName} />
 
       <IntegrationStep
         title={integration.installTitle ?? INSTALL_OPIK_DEFAULT_TITLE}
