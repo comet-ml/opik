@@ -6,8 +6,13 @@
 -- holds theirs: later settings, such as what "yes" and "no" mean, become keys with no migration, and a later shape
 -- raises the version. MySQL commits each DDL statement on its own, so each step is its own changeset, which a retry
 -- after a failure runs again from its start.
+--
+-- Before dropping config, the rollback gives every model its current prompt back as its description, which the
+-- previous code asks the classifier, so a prompt edited after the deploy survives, cut to the description's 1,000
+-- characters.
 ALTER TABLE guardrail_models ADD COLUMN config JSON NULL AFTER description;
 
+--rollback UPDATE guardrail_models SET description = LEFT(config->>'$.prompt', 1000);
 --rollback ALTER TABLE guardrail_models DROP COLUMN config;
 
 --changeset aliaksandrk:000129_add_guardrail_models_config_fill
@@ -16,12 +21,11 @@ ALTER TABLE guardrail_models ADD COLUMN config JSON NULL AFTER description;
 -- 000118 rendered the question from the description; it is the prompt now, so existing models keep their description
 -- as their prompt. The description becomes an optional note for people, which no check reads.
 --
--- The rollback gives every model its current prompt back as its description, which the previous code asks the
--- classifier, so a prompt edited after the deploy survives, cut to the description's 1,000 characters.
+-- The rollback is empty: making the description nullable is an in-place change, which stays. The _add rollback gives
+-- every model a description again and drops config.
 UPDATE guardrail_models SET config = JSON_OBJECT('version', 1, 'prompt', description);
 ALTER TABLE guardrail_models
     MODIFY COLUMN config JSON NOT NULL,
     MODIFY COLUMN description VARCHAR(1000) NULL;
 
---rollback UPDATE guardrail_models SET description = LEFT(config->>'$.prompt', 1000);
---rollback ALTER TABLE guardrail_models MODIFY COLUMN config JSON NULL, MODIFY COLUMN description VARCHAR(1000) NOT NULL;
+--rollback empty
