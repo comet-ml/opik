@@ -53,12 +53,20 @@ vi.mock("@/shared/Loader/Loader", () => ({
   default: () => null,
 }));
 
+// `basepath` is "/opik" on cloud and "/" on OSS; `prefix` is what it adds in
+// front of the workspace segment of a URL.
+type Deployment = {
+  label: string;
+  basepath: string;
+  prefix: string;
+  workspaceName: string;
+};
+
 // Minimal route tree mirroring the real workspace and project-scoped routes
-// these redirects target. `basepath` is "/opik" on cloud and "/" on OSS.
+// these redirects target.
 async function navigateFrom(
-  workspaceName: string,
+  { basepath, prefix, workspaceName }: Deployment,
   path: string,
-  basepath: string,
 ) {
   mockWorkspaceName = workspaceName;
 
@@ -92,7 +100,6 @@ async function navigateFrom(
     ]),
   ]);
 
-  const prefix = basepath === "/" ? "" : basepath;
   const router = createRouter({
     routeTree,
     basepath,
@@ -136,22 +143,25 @@ const CASES = [
   },
 ];
 
-const DEPLOYMENTS = [
+const CLOUD = { label: "cloud", basepath: "/opik", prefix: "/opik" };
+const OSS = { label: "OSS", basepath: "/", prefix: "" };
+
+const DEPLOYMENTS: Deployment[] = [
   // Regression: TanStack strips the basepath from `to` with an unbounded
   // prefix replace, so a literal "/opik-testing/..." became "/-testing/...".
-  { label: "cloud", basepath: "/opik", workspaceName: "opik-testing" },
-  { label: "cloud", basepath: "/opik", workspaceName: "acme" },
-  { label: "OSS", basepath: "/", workspaceName: "opik" },
-  { label: "OSS", basepath: "/", workspaceName: "default" },
+  { ...CLOUD, workspaceName: "opik-testing" },
+  { ...CLOUD, workspaceName: "acme" },
+  { ...OSS, workspaceName: "opik" },
+  { ...OSS, workspaceName: "default" },
 ];
 
 describe.each(DEPLOYMENTS)(
   "workspace redirects — $label (basepath $basepath), workspace $workspaceName",
-  ({ basepath, workspaceName }) => {
-    const prefix = basepath === "/" ? "" : basepath;
+  (deployment) => {
+    const { prefix, workspaceName } = deployment;
 
     it.each(CASES)("$name keeps the workspace name", async ({ from, to }) => {
-      const router = await navigateFrom(workspaceName, from, basepath);
+      const router = await navigateFrom(deployment, from);
 
       await waitFor(() =>
         expect(router.state.location.pathname).toBe(
@@ -162,9 +172,8 @@ describe.each(DEPLOYMENTS)(
 
     it("keeps the query params of an SDK experiment link", async () => {
       const router = await navigateFrom(
-        workspaceName,
+        deployment,
         "/experiments/ds-1/compare?experiments=%5B%22exp-1%22%5D",
-        basepath,
       );
 
       await waitFor(() =>
@@ -176,9 +185,8 @@ describe.each(DEPLOYMENTS)(
 
     it("opens the alerts tab of the configuration page", async () => {
       const router = await navigateFrom(
-        workspaceName,
+        deployment,
         `/projects/${ACTIVE_PROJECT_ID}/alerts`,
-        basepath,
       );
 
       await waitFor(() =>
