@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure.llm.customllm;
 
 import dev.langchain4j.exception.NonRetriableException;
+import lombok.Getter;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 
@@ -32,13 +33,14 @@ public class ProviderRequestRefusedException extends NonRetriableException {
                 the provider URL doesn't serve the Bedrock Converse API: use the bedrock-runtime endpoint with no \
                 path, such as https://bedrock-runtime.us-east-1.amazonaws.com"""),
         JEV_NOT_IN_OPEN_ROUTER_EU("""
-                TypeSafe Jev is not available in OpenRouter's EU region, which this workspace's OpenRouter requests \
-                are set to use: OpenRouter serves it only on openrouter.ai"""),
+                TypeSafe Jev is not available in OpenRouter's EU region (OpenRouter serves it only on openrouter.ai), \
+                so this rule needs another model"""),
         JEV_NOT_IN_OPEN_ROUTER_US("""
-                TypeSafe Jev is not available in OpenRouter's US region, which this workspace's OpenRouter requests \
-                are set to use: OpenRouter serves it only on openrouter.ai"""),
+                TypeSafe Jev is not available in OpenRouter's US region (OpenRouter serves it only on openrouter.ai), \
+                so this rule needs another model"""),
         ;
 
+        @Getter
         private final String message;
     }
 
