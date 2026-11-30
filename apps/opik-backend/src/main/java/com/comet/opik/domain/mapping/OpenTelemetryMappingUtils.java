@@ -74,7 +74,9 @@ public class OpenTelemetryMappingUtils {
             }
             case INT_VALUE, DOUBLE_VALUE, BOOL_VALUE, ARRAY_VALUE, KVLIST_VALUE, BYTES_VALUE ->
                 node.set(key, toJsonNode(value));
-            case STRING_VALUE_STRINDEX, VALUE_NOT_SET -> log.warn("Unsupported attribute: {} -> {}", key, value);
+            case STRING_VALUE_STRINDEX, VALUE_NOT_SET ->
+                log.debug("Skipped attribute without a value, key '{}', valueCase '{}'",
+                        key, value.getValueCase());
         }
     }
 
