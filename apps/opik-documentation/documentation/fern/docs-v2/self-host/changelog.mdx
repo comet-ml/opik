@@ -23,6 +23,17 @@ This page only lists breaking and critical changes that affect self-hosted Opik 
   Saved queries, dashboards and BI tools that query these tables directly don't fail; they return wrong results. See [Querying traces and spans in ClickHouse](/self-host/querying-traces-and-spans) for how to check each table and what to change. The REST API, the SDKs and the Opik UI are unaffected.
 </Warning>
 
+## Release 2.3.8
+
+### Security Change
+
+**Helm only.** The chart now ships safer defaults for the backend's SSRF guards and the Python backend's Kubernetes token:
+
+- `LLM_PROVIDER_DESTINATION_GUARD`, `LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD` and `LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD` now default to `strict` (they were `relaxed`). The backend refuses LLM provider URLs, custom-provider token URLs and media URLs (the type check of extensionless video URLs, and the image, audio, video and PDF downloads for Gemini and Vertex AI) that resolve to private, loopback or link-local addresses.
+- `component.python-backend.automountServiceAccountToken` now defaults to `false`, so the pod that runs code metrics no longer gets a Kubernetes API token. The Python backend never calls the Kubernetes API, and workload identity tokens such as IRSA use a separate volume, so nothing else changes.
+
+If an AI provider, its token URL or the media you send to a model is on your private network (for example an internal Ollama or vLLM server, an LLM gateway, an internal auth service or an internal file server), set the matching guard back to `relaxed` under `component.backend.env`. Otherwise those requests are refused with an error that names the variable. Docker Compose keeps `relaxed`, so local model servers keep working there.
+
 ## Release 2.3.5, 2026-11-26
 
 ### Security Change

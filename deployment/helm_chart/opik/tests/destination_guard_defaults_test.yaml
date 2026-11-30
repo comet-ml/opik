@@ -1,0 +1,37 @@
+suite: backend destination guard defaults
+
+templates:
+  - templates/configmap-backend.yaml
+
+tests:
+  - it: renders the LLM provider destination guards as strict by default
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD
+          value: strict
+      - equal:
+          path: data.LLM_PROVIDER_DESTINATION_GUARD
+          value: strict
+      - equal:
+          path: data.LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD
+          value: strict
+      - equal:
+          path: data.WEBHOOK_DESTINATION_GUARD
+          value: relaxed
+
+  - it: lets an install relax a guard for a private-network provider
+    set:
+      component.backend.env.LLM_PROVIDER_DESTINATION_GUARD: relaxed
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.LLM_PROVIDER_DESTINATION_GUARD
+          value: relaxed
+      - equal:
+          path: data.LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD
+          value: strict
