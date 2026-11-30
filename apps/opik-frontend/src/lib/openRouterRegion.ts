@@ -17,6 +17,9 @@ const REGIONAL_OPENROUTER_REGIONS: Partial<
 export const getOpenRouterRegionName = (region?: OpenRouterRegion) =>
   region ? OPENROUTER_REGION_NAMES[region] : undefined;
 
+export const getOpenRouterRegionShortName = (region?: OpenRouterRegion) =>
+  region ? REGIONAL_OPENROUTER_REGIONS[region]?.shortName : undefined;
+
 const getRegionalUnavailableReason = (region?: OpenRouterRegion) => {
   const regional = region && REGIONAL_OPENROUTER_REGIONS[region];
   return regional

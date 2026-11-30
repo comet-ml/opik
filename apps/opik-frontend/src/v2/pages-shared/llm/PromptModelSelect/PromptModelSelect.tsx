@@ -72,8 +72,11 @@ const PromptModelSelect = ({
   const [openProviderMenu, setOpenProviderMenu] =
     useState<COMPOSED_PROVIDER_TYPE | null>(null);
   const [isSelectOpen, setIsSelectOpen] = useState(false);
-  const { providerModels: registryProviderModels, getModelUnavailableReason } =
-    useLLMProviderModelsData();
+  const {
+    providerModels: registryProviderModels,
+    getModelUnavailableReason,
+    openRouterRegion,
+  } = useLLMProviderModelsData();
   const providerModels = useMemo<ProviderModelsMap>(
     () => mergeProviderModels(registryProviderModels, extraProviderModels),
     [extraProviderModels, registryProviderModels],
@@ -103,7 +106,12 @@ const PromptModelSelect = ({
     filteredFreeModel,
     filteredGroups,
     modelProviderMapRef,
-  } = useModelOptions(configuredProvidersList, providerModels, filterValue);
+  } = useModelOptions(
+    configuredProvidersList,
+    providerModels,
+    filterValue,
+    openRouterRegion,
+  );
 
   const unavailableReason = getModelUnavailableReason(value, provider);
 

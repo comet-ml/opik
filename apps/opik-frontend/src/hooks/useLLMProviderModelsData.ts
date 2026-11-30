@@ -487,6 +487,7 @@ const useLLMProviderModelsData = () => {
     calculateDefaultModel,
     isDropdownModel,
     getModelUnavailableReason,
+    openRouterRegion,
     // Defaults computed before the region arrives could start a prompt on a model the region doesn't serve.
     isPending: isPending || !isRegionFetched,
     isFetched: isFetched && isRegionFetched,

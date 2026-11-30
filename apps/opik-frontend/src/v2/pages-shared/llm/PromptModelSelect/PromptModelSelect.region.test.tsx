@@ -90,9 +90,9 @@ const renderPicker = (value: PROVIDER_MODEL_TYPE) =>
     </TooltipProvider>,
   );
 
-const openRouterOptions = () => {
+const openRouterOptions = (groupLabel = "OpenRouter") => {
   fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
-  fireEvent.mouseEnter(screen.getByText("OpenRouter"));
+  fireEvent.mouseEnter(screen.getByText(groupLabel));
   return within(screen.getByRole("dialog"))
     .getAllByRole("option")
     .map((option) => option.textContent);
@@ -115,12 +115,14 @@ describe("PromptModelSelect in a regional OpenRouter setup", () => {
     );
   });
 
-  it("lists only the OpenRouter models the EU region serves", () => {
+  it("lists only the OpenRouter models the EU region serves, under OpenRouter (EU)", () => {
     openRouterRegion.data = "eu";
     renderPicker(PROVIDER_MODEL_TYPE.OPENAI_GPT_5_5);
 
     expect(screen.queryByTestId("model-unavailable-reason")).toBeNull();
-    expect(openRouterOptions()).toEqual([PROVIDER_MODEL_TYPE.OPENAI_GPT_5_5]);
+    expect(openRouterOptions("OpenRouter (EU)")).toEqual([
+      PROVIDER_MODEL_TYPE.OPENAI_GPT_5_5,
+    ]);
   });
 
   it("lists every OpenRouter model and warns about none on a global server", () => {

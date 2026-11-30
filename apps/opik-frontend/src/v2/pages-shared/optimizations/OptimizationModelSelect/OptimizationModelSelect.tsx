@@ -58,7 +58,7 @@ const OptimizationModelSelect: React.FC<OptimizationModelSelectProps> = ({
   const [openConfigDialog, setOpenConfigDialog] = useState(false);
 
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
-  const { providerModels, getModelUnavailableReason } =
+  const { providerModels, getModelUnavailableReason, openRouterRegion } =
     useLLMProviderModelsData();
 
   const {
@@ -73,7 +73,12 @@ const OptimizationModelSelect: React.FC<OptimizationModelSelectProps> = ({
   );
 
   const { freeModelOption, groupOptions, filteredFreeModel, filteredGroups } =
-    useModelOptions(configuredProvidersList, providerModels, filterValue);
+    useModelOptions(
+      configuredProvidersList,
+      providerModels,
+      filterValue,
+      openRouterRegion,
+    );
 
   const resolveInfo = useCallback(
     (modelValue: string) => {
