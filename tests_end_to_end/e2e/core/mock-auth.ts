@@ -9,7 +9,7 @@
  *    the provider config (token URL, base URL). Locally the backend is a host process, so the
  *    default is the same localhost; when the backend runs inside docker-compose, set
  *    MOCK_AUTH_URL_FOR_BACKEND=http://host.docker.internal:9878 (and make sure the backend
- *    runs with LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD=relaxed, as the compose file ships).
+ *    runs with LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD=relaxed, as the E2E workflows start it).
  */
 import { loadEnvConfig } from '../config/env.config';
 import { AuthConfigCheckError, checkProviderAuthConfig } from './provider-keys';
