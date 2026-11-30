@@ -1,39 +1,29 @@
 package com.comet.opik.domain.cost;
 
-import com.comet.opik.api.modelprice.CustomModelPriceHistoryPage;
-import com.comet.opik.api.modelprice.CustomModelPriceList;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
-import com.comet.opik.api.modelprice.CustomModelPriceRow;
 import com.comet.opik.domain.IdGenerator;
-import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.cache.CacheEvict;
 import com.comet.opik.infrastructure.cache.Cacheable;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.google.inject.ImplementedBy;
 import com.google.inject.Singleton;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.LongCounter;
 import jakarta.inject.Inject;
-import lombok.Builder;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.context.ContextView;
-import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
-import javax.annotation.Nullable;
-
 import java.time.Duration;
-import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
@@ -44,21 +34,17 @@ public interface ModelPriceService {
 
     String CACHE_NAME = "model_prices";
 
-    @Builder(toBuilder = true)
-    record ReplaceRequest(@NonNull List<JsonNode> rows, @Nullable Long expectedVersion) {
-    }
-
     /** The organization's saved rows; an organization with none gets an empty list at version 0. */
     Mono<ModelPriceList> findOrganizationList(String organizationId);
 
-    Mono<ModelPriceReplaceResult> replaceAll(String organizationId, ReplaceRequest request, String userName);
+    Mono<ModelPriceReplaceResult> replaceAll(String organizationId, ModelPriceReplaceRequest request, String userName);
 
     /** What {@link #replaceAll} would change, without writing anything. */
-    Mono<ModelPriceReplaceResult> previewReplaceAll(String organizationId, ReplaceRequest request);
+    Mono<ModelPriceReplaceResult> previewReplaceAll(String organizationId, ModelPriceReplaceRequest request);
 
-    Mono<CustomModelPriceList> findRows(String organizationId);
+    Mono<ModelPriceRows> findRows(String organizationId);
 
-    Mono<CustomModelPriceHistoryPage> findHistory(String organizationId, int page, int size);
+    Mono<ModelPriceHistoryPage> findHistory(String organizationId, int page, int size);
 
     /**
      * The price layers the current workspace's spans are priced with: its organization's rows, or built-in only.
@@ -84,17 +70,17 @@ class ModelPriceServiceImpl implements ModelPriceService {
 
     private final TransactionTemplate transactionTemplate;
     private final OrganizationResolver organizationResolver;
-    private final ServiceTogglesConfig serviceToggles;
+    private final FeatureFlags featureFlags;
     private final ModelPriceStore store;
     private final AtomicLong lastLoadFailureLoggedAt = new AtomicLong();
 
     @Inject
     ModelPriceServiceImpl(@NonNull TransactionTemplate transactionTemplate, @NonNull IdGenerator idGenerator,
             @NonNull OrganizationResolver organizationResolver,
-            @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceToggles) {
+            @NonNull FeatureFlags featureFlags) {
         this.transactionTemplate = transactionTemplate;
         this.organizationResolver = organizationResolver;
-        this.serviceToggles = serviceToggles;
+        this.featureFlags = featureFlags;
         this.store = new ModelPriceStore(idGenerator::generateId);
     }
 
@@ -108,11 +94,13 @@ class ModelPriceServiceImpl implements ModelPriceService {
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
-    // A Mono, not a plain value, so the cache interceptor evicts inside the chain, before the response goes out. A
-    // plain method evicts later in the background, and the next span batch could still read the old prices.
+    // A Mono, not a plain value, so the cache interceptor evicts inside the chain, before the response goes out; a
+    // plain method evicts later in the background. A read that loaded the old list before this save committed can
+    // still cache it after the eviction, and it stays until the model_prices TTL ends it.
     @Override
     @CacheEvict(name = CACHE_NAME, key = "'organization-' + $organizationId")
-    public Mono<ModelPriceReplaceResult> replaceAll(@NonNull String organizationId, @NonNull ReplaceRequest request,
+    public Mono<ModelPriceReplaceResult> replaceAll(@NonNull String organizationId,
+            @NonNull ModelPriceReplaceRequest request,
             @NonNull String userName) {
         return Mono.fromCallable(() -> {
             var validation = validate(request);
@@ -129,7 +117,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
 
     @Override
     public Mono<ModelPriceReplaceResult> previewReplaceAll(@NonNull String organizationId,
-            @NonNull ReplaceRequest request) {
+            @NonNull ModelPriceReplaceRequest request) {
         return Mono.fromCallable(() -> {
             var validation = validate(request);
             return transactionTemplate.inTransaction(READ_ONLY, handle -> store.previewReplaceAll(handle,
@@ -141,44 +129,22 @@ class ModelPriceServiceImpl implements ModelPriceService {
     }
 
     @Override
-    public Mono<CustomModelPriceList> findRows(@NonNull String organizationId) {
-        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY, handle -> {
-            var dao = handle.attach(ModelPriceDAO.class);
-            long version = dao.findList(organizationId).map(ModelPriceDAO.ListHeader::version).orElse(0L);
-            return CustomModelPriceList.builder()
-                    .version(version)
-                    .rows(dao.findRows(organizationId).stream().map(CustomModelPriceRow::from).toList())
-                    .build();
-        })).subscribeOn(Schedulers.boundedElastic());
+    public Mono<ModelPriceRows> findRows(@NonNull String organizationId) {
+        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY,
+                handle -> store.findRows(handle, organizationId)))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     @Override
-    public Mono<CustomModelPriceHistoryPage> findHistory(@NonNull String organizationId, int page, int size) {
-        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY, handle -> {
-            var dao = handle.attach(ModelPriceDAO.class);
-            var entries = dao.findHistory(organizationId, size, (long) (page - 1) * size).stream()
-                    .map(row -> CustomModelPriceHistoryPage.Entry.builder()
-                            .listVersion(row.listVersion())
-                            .rowId(UUID.fromString(row.rowId()))
-                            .action(row.action())
-                            .before(ModelPriceStore.HistorySnapshot.rowOf(row.beforeRow()))
-                            .after(ModelPriceStore.HistorySnapshot.rowOf(row.afterRow()))
-                            .createdAt(row.createdAt())
-                            .createdBy(row.createdBy())
-                            .build())
-                    .toList();
-            return CustomModelPriceHistoryPage.builder()
-                    .page(page)
-                    .size(entries.size())
-                    .total(dao.countHistory(organizationId))
-                    .content(entries)
-                    .build();
-        })).subscribeOn(Schedulers.boundedElastic());
+    public Mono<ModelPriceHistoryPage> findHistory(@NonNull String organizationId, int page, int size) {
+        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY,
+                handle -> store.findHistory(handle, organizationId, page, size)))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     @Override
     public Mono<PriceLayers> layersFor() {
-        if (!serviceToggles.isModelPricesEnabled()) {
+        if (!featureFlags.isModelPricesEnabled()) {
             return Mono.just(PriceLayers.BUILT_IN_ONLY);
         }
         return organizationResolver.organizationId()
@@ -215,7 +181,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
         return layersFor().map(layers -> ModelPriceExplainer.explain(request, layers));
     }
 
-    private CustomModelPriceValidator.Result validate(ReplaceRequest request) {
+    private CustomModelPriceValidator.Result validate(ModelPriceReplaceRequest request) {
         var validation = CustomModelPriceValidator.validate(request.rows());
         if (!validation.isValid()) {
             throw new ModelPriceValidationException(validation);

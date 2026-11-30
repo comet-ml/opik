@@ -16,13 +16,16 @@ import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.inject.AbstractModule;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.client.Entity;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -40,6 +43,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -60,6 +64,7 @@ class SpanOrganizationPricesTest {
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
     private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer();
     private final ClickHouseContainer CLICKHOUSE = ClickHouseContainerUtils.newClickHouseContainer(ZOOKEEPER_CONTAINER);
+    private final SwitchableOrganizationResolver organizationResolver = new SwitchableOrganizationResolver();
 
     @RegisterApp
     private final TestDropwizardAppExtension APP;
@@ -78,7 +83,38 @@ class SpanOrganizationPricesTest {
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(REDIS.getRedisURI())
                         .customConfigs(List.of(new CustomConfig("serviceToggles.modelPricesEnabled", "true")))
+                        .modules(List.of(new AbstractModule() {
+                            @Override
+                            protected void configure() {
+                                bind(OrganizationResolver.class).toInstance(organizationResolver);
+                            }
+                        }))
                         .build());
+    }
+
+    // Answers as the app does without Comet, unless a test swaps in another answer to the organization lookup.
+    private static class SwitchableOrganizationResolver implements OrganizationResolver {
+
+        private final AtomicReference<Mono<String>> organizationId = new AtomicReference<>(defaultOrganization());
+
+        private static Mono<String> defaultOrganization() {
+            return Mono.just(ProjectService.DEFAULT_ORGANIZATION_ID);
+        }
+
+        @Override
+        public Mono<String> organizationId() {
+            return Mono.defer(organizationId::get);
+        }
+
+        @Override
+        public Mono<String> requireOrganizationAdmin() {
+            return defaultOrganization();
+        }
+
+        @Override
+        public Mono<String> fetchOrganizationId() {
+            return organizationId();
+        }
     }
 
     private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
@@ -153,6 +189,20 @@ class SpanOrganizationPricesTest {
                             row.get("total_estimated_cost", BigDecimal.class),
                             row.get("total_estimated_cost_version", String.class)))));
         }).block();
+    }
+
+    private void withOrganizationLookup(Mono<String> answer, Runnable action) {
+        organizationResolver.organizationId.set(answer);
+        try {
+            action.run();
+        } finally {
+            organizationResolver.organizationId.set(SwitchableOrganizationResolver.defaultOrganization());
+        }
+    }
+
+    private void renameTable(String from, String to) {
+        Jdbi.create(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .useHandle(handle -> handle.execute("RENAME TABLE %s TO %s".formatted(from, to)));
     }
 
     private static void assertCost(StoredCost stored, String expectedCost, String expectedVersion) {
@@ -284,5 +334,45 @@ class SpanOrganizationPricesTest {
         spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
 
         assertCost(storedCost(span.id()), "0.30", organizationVersion);
+    }
+
+    @Test
+    void spanOfAWorkspaceWithNoOrganizationIsPricedWithBuiltInPrices() {
+        var span = span("gpt-5-mini", "openai", ONE_MILLION_IN_100K_OUT);
+
+        withOrganizationLookup(Mono.empty(),
+                () -> spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME));
+
+        var stored = storedCost(span.id());
+        // 1M*2.5e-7 + 100k*2e-6
+        assertThat(stored.cost()).isEqualByComparingTo("0.45");
+        assertThat(stored.version()).matches("1\\.1;b[0-9a-f]{8}");
+    }
+
+    @Test
+    void failedOrganizationLookupPricesWithBuiltInPricesAndMarksTheSpan() {
+        var span = span("gpt-5-mini", "openai", ONE_MILLION_IN_100K_OUT);
+
+        withOrganizationLookup(Mono.error(new IllegalStateException("Comet is down")),
+                () -> spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME));
+
+        assertCost(storedCost(span.id()), "0.45", "1.1;fb");
+    }
+
+    @Test
+    void pricesThatFailToLoadPriceWithBuiltInPricesAndMarkTheSpan() {
+        var span = span("gpt-5-mini", "openai", ONE_MILLION_IN_100K_OUT);
+        // A new organization has nothing cached, so pricing reads MySQL, where the table is gone.
+        var organizationId = UUID.randomUUID().toString();
+
+        renameTable("model_prices", "model_prices_unavailable");
+        try {
+            withOrganizationLookup(Mono.just(organizationId),
+                    () -> spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME));
+        } finally {
+            renameTable("model_prices_unavailable", "model_prices");
+        }
+
+        assertCost(storedCost(span.id()), "0.45", "1.1;fb");
     }
 }
