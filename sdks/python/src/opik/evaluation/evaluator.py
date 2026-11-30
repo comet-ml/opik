@@ -691,6 +691,7 @@ def _evaluate_task(
             total_time,
             evaluation_result_.test_results,
             computed_experiment_scores,
+            resumed=previous_test_results is not None,
         )
 
     if experiment_url is not None:

@@ -371,7 +371,7 @@ class TestMergeWithPreviouslyCompleted:
             == 3
         )
 
-    def test_experiment_scoring_functions__called_once_over_merged_set(self):
+    def test_experiment_scoring_functions__called_once_over_merged_set(self, capsys):
         context = _make_context(
             items_to_stream=[
                 dataset_item.DatasetItem(id="done"),
@@ -409,7 +409,9 @@ class TestMergeWithPreviouslyCompleted:
                 return_value=reconstructed,
             ),
             mock.patch.object(
-                evaluator.report, "display_experiment_results"
+                evaluator.report,
+                "display_experiment_results",
+                wraps=evaluator.report.display_experiment_results,
             ) as display_results,
         ):
             result = evaluator.evaluate_resume(
@@ -433,7 +435,11 @@ class TestMergeWithPreviouslyCompleted:
             mock.ANY,
             result.test_results,
             result.experiment_scores,
+            resumed=True,
         )
+        output = capsys.readouterr().out
+        assert "Resume time:" in output
+        assert "mean_equals: 0.5000" in output
 
 
 class TestErrorToleranceIsInherited:
