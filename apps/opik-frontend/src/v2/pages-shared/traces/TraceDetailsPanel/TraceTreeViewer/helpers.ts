@@ -458,15 +458,18 @@ export const filterFunction = (
 };
 
 export const constructDataMapAndSearchIds = (
-  trace: Trace,
+  trace: Trace | undefined,
   traceSpans: Span[],
   predicate: (data: Trace | Span) => boolean,
 ): [Map<string, Span | Trace>, Set<string>] => {
-  const dataMap = new Map<string, Span | Trace>([[trace.id, trace]]);
+  const dataMap = new Map<string, Span | Trace>();
   const searchIds = new Set<string>();
 
-  if (predicate(trace)) {
-    searchIds.add(trace.id);
+  if (trace) {
+    dataMap.set(trace.id, trace);
+    if (predicate(trace)) {
+      searchIds.add(trace.id);
+    }
   }
 
   traceSpans.forEach((s) => {

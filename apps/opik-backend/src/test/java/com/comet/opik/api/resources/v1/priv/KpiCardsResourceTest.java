@@ -598,7 +598,22 @@ class KpiCardsResourceTest {
                                 .key("score2")
                                 .value("")
                                 .build(),
-                        2, 2, 0, 0));
+                        2, 2, 0, 0),
+                // Every span is logged with its trace, in both periods
+                Arguments.of(
+                        (Function<Span, SpanFilter>) span -> SpanFilter.builder()
+                                .field(SpanField.TRACE)
+                                .operator(Operator.IS_NOT_EMPTY)
+                                .value("")
+                                .build(),
+                        3, 3, 1, 1),
+                Arguments.of(
+                        (Function<Span, SpanFilter>) span -> SpanFilter.builder()
+                                .field(SpanField.TRACE)
+                                .operator(Operator.IS_EMPTY)
+                                .value("")
+                                .build(),
+                        0, 0, 0, 0));
     }
 
     // === Trace Filter Tests ===

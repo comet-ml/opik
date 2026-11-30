@@ -1120,6 +1120,38 @@ class WorkspacesResourceTest {
             }
         }
 
+        // The trace existence filter bounds its trace lookup to a single project's spans.
+        @ParameterizedTest
+        @EnumSource(value = Operator.class, names = {"IS_EMPTY", "IS_NOT_EMPTY"})
+        void traceFilter_returnsBadRequest(Operator operator) {
+            var workspaceName = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
+
+            var projectId = projectResourceClient.createProject(RandomStringUtils.randomAlphabetic(10), apiKey,
+                    workspaceName);
+
+            var startTime = Instant.now().minus(Duration.ofDays(1));
+            var filter = SpanFilter.builder()
+                    .field(SpanField.TRACE)
+                    .operator(operator)
+                    .value("")
+                    .build();
+            var request = spanRequest(MetricType.SPAN_TOKEN_USAGE, Set.of(projectId), startTime, Instant.now(), null)
+                    .toBuilder()
+                    .filters(List.of(filter))
+                    .build();
+
+            var expected = new io.dropwizard.jersey.errors.ErrorMessage(HttpStatus.SC_BAD_REQUEST,
+                    "Filter is only supported for a single project, field '%s'"
+                            .formatted(SpanField.TRACE.getQueryParamField()));
+
+            try (var response = workspaceResourceClient.callGetWorkspaceSpanMetric(request, apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+                assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class)).isEqualTo(expected);
+            }
+        }
+
         @Test
         void filterOperatorUnsupportedForFieldType_returnsBadRequest() {
             // These body filters used to skip FiltersFactory validation, so the pair reached the query builder

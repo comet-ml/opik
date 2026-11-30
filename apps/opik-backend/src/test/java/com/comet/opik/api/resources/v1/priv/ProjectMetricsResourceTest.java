@@ -3148,7 +3148,15 @@ class ProjectMetricsResourceTest {
                                 .key("score2")
                                 .value("")
                                 .build(),
-                        Arrays.asList(1, 3, 4)));
+                        Arrays.asList(1, 3, 4)),
+                // No trace is logged for these spans, so every span is an orphan
+                Arguments.of(
+                        (Function<Span, SpanFilter>) span -> SpanFilter.builder()
+                                .field(SpanField.TRACE)
+                                .operator(IS_EMPTY)
+                                .value("")
+                                .build(),
+                        List.of(2, 3, 4)));
     }
 
     @Nested
