@@ -190,23 +190,17 @@ const NewRunSidebarForm: React.FC<NewRunSidebarFormProps> = ({
 
   // On an EU or US host the first listed OpenRouter model can be a `~` alias, which the regional hosts don't list,
   // so a new run there starts on the model a new Playground prompt gets.
-  const regionalOpenRouterModel = useMemo(() => {
-    const firstModel = seedModels[0] as PROVIDER_MODEL_TYPE | undefined;
-    return firstModel &&
-      isRegionalOpenRouterRegion(openRouterRegion) &&
-      calculateModelProvider(firstModel) === PROVIDER_TYPE.OPEN_ROUTER
+  const firstSeedModel = seedModels[0] as PROVIDER_MODEL_TYPE | undefined;
+  const regionalOpenRouterModel =
+    firstSeedModel &&
+    isRegionalOpenRouterRegion(openRouterRegion) &&
+    calculateModelProvider(firstSeedModel) === PROVIDER_TYPE.OPEN_ROUTER
       ? calculateDefaultModel(
           "",
           [PROVIDER_TYPE.OPEN_ROUTER],
           PROVIDER_TYPE.OPEN_ROUTER,
         )
       : undefined;
-  }, [
-    seedModels,
-    openRouterRegion,
-    calculateModelProvider,
-    calculateDefaultModel,
-  ]);
 
   // Only resolve the default once providers are genuinely known: the keys query
   // has settled AND (no providers configured OR their models have loaded).
