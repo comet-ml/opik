@@ -33,6 +33,7 @@ OPIK_DEPLOYMENT=cloud \
 - `OPIK_TEST_USER_EMAIL`, `OPIK_TEST_USER_PASSWORD`, `OPIK_TEST_USER_NAME` — required for cloud (browser-login flow lands in Phase 2)
 - `OLLIE_ENABLED` — `true`/`false`, defaults per deployment
 - `OPIK_CONNECT_ENABLED` — `true`/`false`, defaults per deployment
+- `OPIK_PROVIDER_DESTINATION_GUARD` — `strict`/`relaxed`, the target's `LLM_PROVIDER_DESTINATION_GUARD`. Defaults to `strict` on cloud and `relaxed` otherwise; set `strict` for a self-hosted target installed with the Helm chart
 - `ANTHROPIC_API_KEY` — enables Layer B LLM judges; if unset, judges skip
 - `SKIP_LLM_JUDGES` — `true` to force-skip Layer B calls
 - `OPIK_LEAVE_FAILURES` — `true` to preserve failed-test entities for inspection

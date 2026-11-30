@@ -1680,9 +1680,9 @@ llmProviderTokenAuth:
   #     link-local (including the cloud metadata endpoint 169.254.169.254), RFC 1918 private
   #     ranges, IPv6 unique-local (fc00::/7), multicast, wildcard, and unresolvable hosts
   #   - relaxed: no destination restrictions, for deployments whose auth service is internal
-  # Description: SSRF guard applied to the customer-supplied token URL before each fetch. This
-  # strict default protects cloud; note that the docker-compose and Helm distributions ship
-  # 'relaxed' explicitly, so self-hosted installs are NOT covered by this default
+  # Description: SSRF guard applied to the customer-supplied token URL before each fetch. The Helm
+  # chart ships this strict default too; docker-compose ships 'relaxed' explicitly, so Compose
+  # installs are NOT covered by it
   destinationGuard: ${LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD:-strict}
 
 llmProviderClient:

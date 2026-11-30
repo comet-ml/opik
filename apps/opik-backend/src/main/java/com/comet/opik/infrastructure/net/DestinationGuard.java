@@ -25,7 +25,7 @@ import static org.apache.commons.lang3.StringUtils.isBlank;
  * RFC 1918 private ranges, carrier-grade NAT (100.64.0.0/10), the other IANA special-purpose IPv4
  * ranges (0.0.0.0/8, 192.0.0.0/24, 198.18.0.0/15, 240.0.0.0/4), IPv6 unique-local, the IPv6 forms that embed an IPv4
  * address (NAT64, IPv4-compatible, 6to4, Teredo), multicast, and unresolvable hosts. IPv4-mapped IPv6 literals resolve to their IPv4 form and are checked as such. In
- * {@code RELAXED} mode (self-hosted default) it is a no-op — internal gateways legitimately live on
+ * {@code RELAXED} mode (the Docker Compose default) it is a no-op — internal gateways legitimately live on
  * private ranges there.
  *
  * <p>HTTPS enforcement is a separate control, requested per caller via {@link Scheme}. It protects

@@ -35,3 +35,6 @@ tests:
       - equal:
           path: data.LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD
           value: strict
+      - equal:
+          path: data.LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD
+          value: strict

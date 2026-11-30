@@ -75,7 +75,7 @@ export type UnresponsiveProviderSeed = UnreachableProviderSeed;
  * Base URL for a provider that can never answer, in the form this deployment's
  * destination guard will store.
  *
- * Where the guard is `relaxed` — the shipped self-hosted default — this is the
+ * Where the guard is `relaxed` — the Docker Compose default — this is the
  * discard port on the backend's own loopback: nothing listens there, so the
  * connect is REFUSED immediately and every call through this provider fails in
  * milliseconds, with no dependency on the mock gateway, on an external host, or
