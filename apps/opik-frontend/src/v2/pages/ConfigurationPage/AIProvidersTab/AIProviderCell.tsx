@@ -5,22 +5,13 @@ import CellWrapper from "@/shared/DataTableCells/CellWrapper";
 import { PROVIDERS } from "@/constants/providers";
 import { ProviderObject, PROVIDER_TYPE } from "@/types/providers";
 import { getProviderDisplayName } from "@/lib/provider";
-import useAppStore from "@/store/AppStore";
-import useOpenRouterRegion from "@/api/provider-keys/useOpenRouterRegion";
+import OpenRouterProviderLabel from "@/v2/pages-shared/llm/OpenRouterProviderLabel";
 
 const AIProviderCell = (
   context: CellContext<ProviderObject, PROVIDER_TYPE>,
 ) => {
   const row = context.row.original;
-  const workspaceName = useAppStore((state) => state.activeWorkspaceName);
-  const { data: openRouterRegionInfo } = useOpenRouterRegion({
-    workspaceName,
-  });
   const Icon = PROVIDERS[row.provider]?.icon || null;
-  const providerKeyLabel = getProviderDisplayName(
-    row,
-    openRouterRegionInfo?.region,
-  );
 
   return (
     <CellWrapper
@@ -30,7 +21,11 @@ const AIProviderCell = (
     >
       {Icon && <Icon className="text-foreground" />}
       <span data-testid="ai-provider-row-cell" data-provider={row.provider}>
-        {providerKeyLabel}
+        {row.provider === PROVIDER_TYPE.OPEN_ROUTER ? (
+          <OpenRouterProviderLabel />
+        ) : (
+          getProviderDisplayName(row)
+        )}
       </span>
     </CellWrapper>
   );
