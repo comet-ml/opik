@@ -74,6 +74,7 @@ import java.nio.file.Path;
 import java.security.KeyPairGenerator;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -953,6 +954,122 @@ class VertexAIClientGeneratorTest {
                     .path("toolConfig");
             assertThat(actualToolConfig)
                     .isEqualTo(JsonUtils.getJsonNodeFromString("{\"functionCallingConfig\": {\"mode\": \"ANY\"}}"));
+        }
+    }
+
+    @Nested
+    @DisplayName("Cost-attribution labels")
+    class CostAttributionLabels {
+
+        private static final String STREAM_GENERATE_CONTENT_PATH = ".*:streamGenerateContent";
+
+        /** Labels sit on the request itself, next to the contents, not in the generation config. */
+        private JsonNode sentLabels(String path) {
+            var requests = wireMock.server().findAll(postRequestedFor(urlPathMatching(path)));
+            assertThat(requests).hasSize(1);
+
+            return JsonUtils.getJsonNodeFromString(requests.getFirst().getBodyAsString()).get("labels");
+        }
+
+        private VertexAIClientGenerator generatorWith(Map<String, String> labels) {
+            var config = clientConfig();
+            config.setVertexAIClient(config.getVertexAIClient().toBuilder().labels(labels).build());
+
+            return new VertexAIClientGenerator(config, registry, LlmTestClients.REMOTE_MEDIA_INLINER,
+                    LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache);
+        }
+
+        private LlmProviderClientApiConfig apiConfig() {
+            return LlmProviderClientApiConfig.builder()
+                    .apiKey(serviceAccountJson)
+                    .configuration(Map.of("location", "global"))
+                    .build();
+        }
+
+        private ChatCompletionRequest request() {
+            return ChatCompletionRequest.builder().model(MODEL).addUserMessage("hello").build();
+        }
+
+        @Test
+        @DisplayName("the shipped test configuration labels a chat request as coming from Opik")
+        void chatCarriesTheShippedLabel() {
+            new VertexAIClientGenerator(clientConfig(), registry, LlmTestClients.REMOTE_MEDIA_INLINER,
+                    LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache)
+                    .generate(apiConfig(), request())
+                    .chat(UserMessage.from("hello"));
+
+            assertThat(sentLabels(GENERATE_CONTENT_PATH))
+                    .isEqualTo(JsonUtils.getJsonNodeFromString("{\"origin\": \"opik\"}"));
+        }
+
+        @Test
+        @DisplayName("every configured label is sent")
+        void chatCarriesEveryConfiguredLabel() {
+            generatorWith(Map.of("origin", "opik", "cost_center", "ml-platform"))
+                    .generate(apiConfig(), request())
+                    .chat(UserMessage.from("hello"));
+
+            assertThat(sentLabels(GENERATE_CONTENT_PATH)).isEqualTo(
+                    JsonUtils.getJsonNodeFromString("{\"origin\": \"opik\", \"cost_center\": \"ml-platform\"}"));
+        }
+
+        @Test
+        @DisplayName("the judge's model sends them too")
+        void judgeCarriesTheLabels() {
+            generatorWith(Map.of("origin", "opik"))
+                    .generateChat(apiConfig(), new LlmAsJudgeModelParameters(MODEL, null, null, null, null))
+                    .chat(UserMessage.from("hello"));
+
+            assertThat(sentLabels(GENERATE_CONTENT_PATH))
+                    .isEqualTo(JsonUtils.getJsonNodeFromString("{\"origin\": \"opik\"}"));
+        }
+
+        @Test
+        @DisplayName("a streamed request sends them too")
+        void streamingCarriesTheLabels() throws Exception {
+            wireMock.server().stubFor(post(urlPathMatching(STREAM_GENERATE_CONTENT_PATH))
+                    .willReturn(aResponse()
+                            .withHeader("Content-Type", "text/event-stream")
+                            .withBody("data: " + GENERATE_CONTENT_RESPONSE.replace("\n", " ") + "\n\n")));
+            var completed = new CompletableFuture<ChatResponse>();
+
+            generatorWith(Map.of("origin", "opik"))
+                    .newVertexAIStreamingClient(apiConfig(), request())
+                    .chat(List.of(UserMessage.from("hello")), new StreamingChatResponseHandler() {
+                        @Override
+                        public void onCompleteResponse(ChatResponse response) {
+                            completed.complete(response);
+                        }
+
+                        @Override
+                        public void onError(Throwable error) {
+                            completed.completeExceptionally(error);
+                        }
+                    });
+            completed.get(10, TimeUnit.SECONDS);
+
+            assertThat(sentLabels(STREAM_GENERATE_CONTENT_PATH))
+                    .isEqualTo(JsonUtils.getJsonNodeFromString("{\"origin\": \"opik\"}"));
+        }
+
+        @Test
+        @DisplayName("a label with a blank value is not sent, and none left means no labels field")
+        void blankValuesAreLeftOut() {
+            var labels = new HashMap<String, String>();
+            labels.put("origin", "");
+            labels.put("team", " ");
+
+            generatorWith(labels).generate(apiConfig(), request()).chat(UserMessage.from("hello"));
+
+            assertThat(sentLabels(GENERATE_CONTENT_PATH)).isNull();
+        }
+
+        @Test
+        @DisplayName("no labels configured at all sends no labels field")
+        void absentLabelsAreLeftOut() {
+            generatorWith(null).generate(apiConfig(), request()).chat(UserMessage.from("hello"));
+
+            assertThat(sentLabels(GENERATE_CONTENT_PATH)).isNull();
         }
     }
 

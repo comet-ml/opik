@@ -4,12 +4,16 @@ import io.dropwizard.jersey.validation.Validators;
 import io.dropwizard.util.Duration;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.net.URI;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,6 +27,7 @@ class VertexAIClientConfigTest {
         return VertexAIClientConfig.builder()
                 .scope("https://www.googleapis.com/auth/cloud-platform")
                 .multiRegionApiEndpoints(Map.of())
+                .labels(Map.of("origin", "opik"))
                 .tokenUris(Set.of(URI.create("https://oauth2.googleapis.com/token")))
                 .credentialsCacheExpireAfterAccess(expireAfterAccess)
                 .tokenCacheRefreshFraction(0.25)
@@ -85,5 +90,54 @@ class VertexAIClientConfigTest {
 
     static Stream<Duration> minRefreshAheadPastItsBoundsFails() {
         return Stream.of(Duration.seconds(224), Duration.seconds(1801));
+    }
+
+    @ParameterizedTest(name = "{0}={1}")
+    @MethodSource
+    @DisplayName("a label that meets Google's contract is accepted")
+    void labelWithinTheContractPasses(String key, String value) {
+        var config = config(Duration.minutes(15)).toBuilder().labels(Map.of(key, value)).build();
+
+        assertThat(validator.validate(config)).isEmpty();
+    }
+
+    static Stream<Arguments> labelWithinTheContractPasses() {
+        return Stream.of(
+                Arguments.of("origin", "opik"),
+                Arguments.of("cost_center", "ml-platform-2"),
+                Arguments.of("a", ""),
+                Arguments.of("k".repeat(63), "v".repeat(63)));
+    }
+
+    @ParameterizedTest(name = "{0}={1}")
+    @MethodSource
+    @DisplayName("a label Google would reject fails startup")
+    void labelOutsideTheContractFails(String key, String value) {
+        var config = config(Duration.minutes(15)).toBuilder().labels(Map.of(key, value)).build();
+
+        assertThat(validator.validate(config)).isNotEmpty();
+    }
+
+    static Stream<Arguments> labelOutsideTheContractFails() {
+        return Stream.of(
+                Arguments.of("Origin", "opik"),
+                Arguments.of("1origin", "opik"),
+                Arguments.of("origin", "Opik"),
+                Arguments.of("origin", "my team"),
+                Arguments.of("k".repeat(64), "opik"),
+                Arguments.of("origin", "v".repeat(64)));
+    }
+
+    @Test
+    @DisplayName("more than 64 labels fail startup")
+    void tooManyLabelsFail() {
+        var labels = IntStream.range(0, 65).boxed()
+                .collect(Collectors.toMap(index -> "key" + index, index -> "value"));
+
+        var config = config(Duration.minutes(15)).toBuilder().labels(labels).build();
+
+        assertThat(validator.validate(config))
+                .extracting(violation -> violation.getPropertyPath().toString())
+                .containsExactly("labels");
     }
 }
