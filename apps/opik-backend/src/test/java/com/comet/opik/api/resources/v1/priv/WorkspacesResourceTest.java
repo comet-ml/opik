@@ -1120,7 +1120,7 @@ class WorkspacesResourceTest {
             }
         }
 
-        // The trace existence filter bounds its trace lookup to a single project's spans.
+        // The trace existence filter bounds its trace lookup to one project's spans, so only project metrics take it.
         @ParameterizedTest
         @EnumSource(value = Operator.class, names = {"IS_EMPTY", "IS_NOT_EMPTY"})
         void traceFilter_returnsBadRequest(Operator operator) {
@@ -1143,7 +1143,7 @@ class WorkspacesResourceTest {
                     .build();
 
             var expected = new io.dropwizard.jersey.errors.ErrorMessage(HttpStatus.SC_BAD_REQUEST,
-                    "Filter is only supported for a single project, field '%s'"
+                    "Filter is not supported on workspace span metrics, use the project metrics instead, field '%s'"
                             .formatted(SpanField.TRACE.getQueryParamField()));
 
             try (var response = workspaceResourceClient.callGetWorkspaceSpanMetric(request, apiKey, workspaceName)) {

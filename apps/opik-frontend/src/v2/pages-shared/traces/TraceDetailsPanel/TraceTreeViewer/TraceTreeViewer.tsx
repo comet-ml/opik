@@ -2,20 +2,17 @@ import React, { useCallback, useEffect, useMemo, useRef } from "react";
 
 import {
   addAllParentIds,
+  buildTraceTree,
   constructDataMapAndSearchIds,
   filterFunction,
 } from "./helpers";
 import { Span, Trace } from "@/types/traces";
 import { Filters } from "@/types/filters";
-import { SPANS_COLORS_MAP, TRACE_TYPE_FOR_TREE } from "@/constants/traces";
 import NoData from "@/shared/NoData/NoData";
 import VirtualizedTreeViewer from "@/v2/pages-shared/traces/TraceDetailsPanel/TraceTreeViewer/VirtualizedTreeViewer";
 import useTreeDetailsStore, {
-  TreeNode,
   TreeNodeConfig,
 } from "@/v2/pages-shared/traces/TraceDetailsPanel/TreeDetailsStore";
-
-export const MISSING_TRACE_NAME = "Missing trace";
 
 type TraceTreeViewerProps = {
   traceId: string;
@@ -91,99 +88,7 @@ const TraceTreeViewer: React.FunctionComponent<TraceTreeViewerProps> = ({
       return;
     }
 
-    const spans = filteredTraceSpans
-      .filter((span) => span.trace_id === traceId)
-      .sort((s1, s2) => s1.start_time.localeCompare(s2.start_time));
-
-    // Without a trace, the timeline spans its spans' own range.
-    const spansStartTime = Math.min(
-      ...spans.map((span) => new Date(span.start_time).getTime()),
-    );
-    const spansEndTime = Math.max(
-      ...spans.map((span) =>
-        new Date(span.end_time || span.start_time).getTime(),
-      ),
-    );
-    const sharedData = trace
-      ? {
-          maxStartTime: new Date(trace.start_time).getTime(),
-          maxEndTime: new Date(trace.end_time).getTime(),
-          maxDuration: trace.duration,
-        }
-      : {
-          maxStartTime: spansStartTime,
-          maxEndTime: spansEndTime,
-          maxDuration: spansEndTime - spansStartTime,
-        };
-
-    const lookup: Record<string, TreeNode> = {};
-    const retVal: TreeNode[] = [];
-
-    if (trace) {
-      lookup[trace.id] = {
-        id: trace.id,
-        name: trace.name,
-        data: {
-          ...trace,
-          ...sharedData,
-          spanColor: SPANS_COLORS_MAP[TRACE_TYPE_FOR_TREE],
-          parent_span_id: "",
-          trace_id: trace.id,
-          type: TRACE_TYPE_FOR_TREE,
-          tokens: trace.usage?.total_tokens,
-          duration: trace.duration,
-          startTimestamp: new Date(trace.start_time).getTime(),
-          name: trace.name,
-          hasError: Boolean(trace.error_info),
-          isInSearch:
-            searchIds.size === 0 ? undefined : searchIds.has(trace.id),
-        },
-        children: [],
-      };
-    } else {
-      lookup[traceId] = {
-        id: traceId,
-        name: MISSING_TRACE_NAME,
-        data: {
-          ...sharedData,
-          id: traceId,
-          trace_id: traceId,
-          parent_span_id: "",
-          name: MISSING_TRACE_NAME,
-          type: TRACE_TYPE_FOR_TREE,
-          // No duration of its own, so no timeline bar
-          maxDuration: 0,
-          isInSearch: searchIds.size === 0 ? undefined : false,
-        } as TreeNode["data"],
-        children: [],
-      };
-    }
-    retVal.push(lookup[traceId]);
-
-    spans.forEach((span) => {
-      lookup[span.id] = {
-        id: span.id,
-        name: span.name,
-        data: {
-          ...span,
-          ...sharedData,
-          spanColor: SPANS_COLORS_MAP[span.type],
-          tokens: span.usage?.total_tokens,
-          duration: span.duration,
-          startTimestamp: new Date(span.start_time).getTime(),
-          hasError: Boolean(span.error_info),
-          isInSearch: searchIds.size === 0 ? undefined : searchIds.has(span.id),
-        },
-        children: [],
-      };
-    });
-
-    spans.forEach((span: Span) => {
-      const parent = lookup[span.parent_span_id] ?? lookup[traceId];
-      parent.children?.push(lookup[span.id]);
-    });
-
-    setTree(retVal);
+    setTree(buildTraceTree(trace, traceId, filteredTraceSpans, searchIds));
   }, [filteredTraceSpans, trace, traceId, searchIds, setTree]);
 
   return (

@@ -599,21 +599,21 @@ class KpiCardsResourceTest {
                                 .value("")
                                 .build(),
                         2, 2, 0, 0),
-                // Every span is logged with its trace, in both periods
+                // Each period has two spans with their trace and one orphan span
                 Arguments.of(
                         (Function<Span, SpanFilter>) span -> SpanFilter.builder()
                                 .field(SpanField.TRACE)
                                 .operator(Operator.IS_NOT_EMPTY)
                                 .value("")
                                 .build(),
-                        3, 3, 1, 1),
+                        2, 2, 1, 1),
                 Arguments.of(
                         (Function<Span, SpanFilter>) span -> SpanFilter.builder()
                                 .field(SpanField.TRACE)
                                 .operator(Operator.IS_EMPTY)
                                 .value("")
                                 .build(),
-                        0, 0, 0, 0));
+                        1, 1, 0, 0));
     }
 
     // === Trace Filter Tests ===
@@ -810,7 +810,10 @@ class KpiCardsResourceTest {
                     .errorInfo(entityType == EntityType.TRACES && hasError ? buildErrorInfo() : null)
                     .threadId(threadId)
                     .build();
-            traces.add(trace);
+            // The last span of each span batch is an orphan: its trace is never logged
+            if (entityType != EntityType.SPANS || i < count - 1) {
+                traces.add(trace);
+            }
 
             spans.add(factory.manufacturePojo(Span.class).toBuilder()
                     .id(idGenerator.generateId(now.plus(1, ChronoUnit.MILLIS)))

@@ -177,7 +177,7 @@ public class WorkspacesResource {
         if (validatedRequest.filters() != null
                 && FilterQueryBuilder.hasField(validatedRequest.filters(), SpanField.TRACE).isPresent()) {
             throw new BadRequestException(
-                    "Filter is only supported for a single project, field '%s'"
+                    "Filter is not supported on workspace span metrics, use the project metrics instead, field '%s'"
                             .formatted(SpanField.TRACE.getQueryParamField()));
         }
 

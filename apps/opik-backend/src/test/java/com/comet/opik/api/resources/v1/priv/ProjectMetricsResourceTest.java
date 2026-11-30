@@ -16,6 +16,7 @@ import com.comet.opik.api.TraceThread;
 import com.comet.opik.api.TraceThreadUpdate;
 import com.comet.opik.api.Visibility;
 import com.comet.opik.api.VisibilityMode;
+import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.SpanField;
 import com.comet.opik.api.filter.SpanFilter;
 import com.comet.opik.api.filter.TraceField;
@@ -3243,6 +3244,66 @@ class ProjectMetricsResourceTest {
 
         Stream<Arguments> happyPathWithFilter() {
             return ProjectMetricsResourceTest.spanHappyPathWithFilterArguments();
+        }
+
+        Stream<Arguments> happyPathWithTraceFilter() {
+            return Stream.of(TimeInterval.HOURLY, TimeInterval.DAILY, TimeInterval.WEEKLY)
+                    .flatMap(interval -> Stream.of(
+                            Arguments.of(interval, IS_EMPTY, List.of(2, 1, 1)),
+                            Arguments.of(interval, IS_NOT_EMPTY, List.of(1, 1, 1))));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void happyPathWithTraceFilter(TimeInterval interval, Operator operator, List<Integer> expected) {
+            // setup
+            mockTargetWorkspace();
+
+            Instant marker = getIntervalStart(interval);
+            String projectName = RandomStringUtils.secure().nextAlphabetic(10);
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+
+            // In each bucket, the first span is logged with its trace and the others are orphans
+            createSpansWithOneTrace(projectName, subtract(marker, TIME_BUCKET_3, interval), 3);
+            createSpansWithOneTrace(projectName, subtract(marker, TIME_BUCKET_1, interval), 2);
+            createSpansWithOneTrace(projectName, marker, 2);
+
+            getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
+                    .metricType(MetricType.SPAN_COUNT)
+                    .interval(interval)
+                    .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
+                    .intervalEnd(Instant.now())
+                    .spanFilters(List.of(SpanFilter.builder()
+                            .field(SpanField.TRACE)
+                            .operator(operator)
+                            .value("")
+                            .build()))
+                    .build(), marker, List.of("spans"), Integer.class,
+                    Map.of("spans", expected.getFirst()),
+                    Map.of("spans", expected.get(1)),
+                    Map.of("spans", expected.getLast()));
+        }
+
+        private void createSpansWithOneTrace(String projectName, Instant marker, int count) {
+            var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .id(idGenerator.generateId(marker))
+                    .projectName(projectName)
+                    .startTime(marker)
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(trace), API_KEY, WORKSPACE_NAME);
+
+            var spans = IntStream.range(0, count)
+                    .mapToObj(i -> {
+                        Instant spanStartTime = marker.plus(i, ChronoUnit.SECONDS);
+                        return factory.manufacturePojo(Span.class).toBuilder()
+                                .id(idGenerator.generateId(spanStartTime))
+                                .traceId(i == 0 ? trace.id() : idGenerator.generateId(spanStartTime))
+                                .projectName(projectName)
+                                .startTime(spanStartTime)
+                                .build();
+                    })
+                    .toList();
+            spanResourceClient.batchCreateSpans(spans, API_KEY, WORKSPACE_NAME);
         }
 
         @ParameterizedTest

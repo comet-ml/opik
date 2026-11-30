@@ -377,6 +377,9 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
       return <NoData />;
     }
 
+    // The missing trace's root is selected: there is no data to show.
+    const isMissingTraceSelected = !isLoading && !dataToView && isTraceMissing;
+
     const treeViewer =
       isLoading || (!trace && !isTraceMissing) ? (
         <TraceTreeSkeleton />
@@ -397,6 +400,10 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
       activeSection === DetailsActionSection.Annotate ||
       activeSection === DetailsActionSection.Annotations ||
       activeSection === DetailsActionSection.Comments;
+
+    // The section is kept in the url, so it can carry over from another trace.
+    const isAssistantOnMissingTrace =
+      isTraceMissing && activeSection === DetailsActionSection.AIAssistants;
 
     const showAgentGraph = !isLoading && Boolean(agentGraphData);
 
@@ -475,14 +482,16 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
           <ResizableHandle />
           <ResizablePanel id="data-viewer" defaultSize={60} minSize={30}>
             <div className="flex size-full flex-col">
-              <TraceDataToolbar
-                dataToView={dataToView}
-                setActiveSection={setActiveSection}
-                isLoading={isLoading}
-                hideAnnotateActions={hideAnnotateActions}
-              />
+              {!isMissingTraceSelected && (
+                <TraceDataToolbar
+                  dataToView={dataToView}
+                  setActiveSection={setActiveSection}
+                  isLoading={isLoading}
+                  hideAnnotateActions={hideAnnotateActions}
+                />
+              )}
               <div className="relative flex-auto overflow-hidden">
-                {!isLoading && !dataToView && isTraceMissing ? (
+                {isMissingTraceSelected ? (
                   <NoData
                     message="No trace was received for this trace ID. Select a span to see its details."
                     icon={null}
@@ -517,7 +526,8 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
           </ResizablePanel>
           {!isLoading &&
             Boolean(activeSection) &&
-            (canAnnotateTraceSpanThread || !isAnnotating) && (
+            (canAnnotateTraceSpanThread || !isAnnotating) &&
+            !isAssistantOnMissingTrace && (
               <>
                 <ResizableHandle />
                 <ResizablePanel

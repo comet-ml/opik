@@ -1625,6 +1625,18 @@ class FindSpansResourceTest {
             traceResourceClient.batchCreateTraces(List.of(traceInProject, traceInOtherProject), apiKey,
                     workspaceName);
 
+            // A trace with the same id in another workspace must not count as this span's trace
+            var otherWorkspaceName = UUID.randomUUID().toString();
+            var otherApiKey = UUID.randomUUID().toString();
+            mockTargetWorkspace(otherApiKey, otherWorkspaceName, UUID.randomUUID().toString());
+            var orphanTraceIds = List.of(generator.generate(), generator.generate(), generator.generate());
+            var traceInOtherWorkspace = podamFactory.manufacturePojo(Trace.class).toBuilder()
+                    .id(orphanTraceIds.getLast())
+                    .projectId(null)
+                    .projectName(projectName)
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(traceInOtherWorkspace), otherApiKey, otherWorkspaceName);
+
             var spansWithTrace = Stream.of(traceInProject.id(), traceInProject.id(), traceInOtherProject.id())
                     .map(traceId -> podamFactory.manufacturePojo(Span.class).toBuilder()
                             .projectId(null)
@@ -1634,11 +1646,11 @@ class FindSpansResourceTest {
                             .totalEstimatedCost(null)
                             .build())
                     .toList();
-            var orphanSpans = IntStream.range(0, 2)
-                    .mapToObj(i -> podamFactory.manufacturePojo(Span.class).toBuilder()
+            var orphanSpans = orphanTraceIds.stream()
+                    .map(traceId -> podamFactory.manufacturePojo(Span.class).toBuilder()
                             .projectId(null)
                             .projectName(projectName)
-                            .traceId(generator.generate())
+                            .traceId(traceId)
                             .feedbackScores(null)
                             .totalEstimatedCost(null)
                             .build())

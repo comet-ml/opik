@@ -157,7 +157,8 @@ public class FilterQueryBuilder {
     private static final String TRACE_HAS_COMMENTS_DB = "id IN (SELECT entity_id FROM comments WHERE workspace_id = :workspace_id AND entity_type = 'trace')";
     // A span's trace is looked up by workspace, as the trace endpoints do, so a trace logged to another project still
     // counts. The lookup is bounded to the trace ids of the project's spans in the window bound by bindSpanTraceWindow:
-    // an unbounded one reads every trace id of the workspace.
+    // an unbounded one reads every trace id of the workspace. Each side applies only when the query has that bound,
+    // like the span query's own window, so the lookup holds every span the query can return.
     private static final String SPAN_HAS_TRACE_DB = """
             trace_id IN (
                 SELECT id FROM traces
@@ -166,19 +167,17 @@ public class FilterQueryBuilder {
                     SELECT trace_id FROM spans
                     WHERE workspace_id = :workspace_id
                     AND project_id = :project_id
-                    AND id >= :span_trace_window_start
-                    AND id <= :span_trace_window_end
-                    AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
-                        >= toYYYYMMDD(toDate32(UUIDv7ToDateTime(toUUID(:span_trace_window_start), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:span_trace_window_start), 'UTC'), 1)))
-                    AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
-                        <= toYYYYMMDD(toDate32(UUIDv7ToDateTime(toUUID(:span_trace_window_end), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:span_trace_window_end), 'UTC'), 1)))
+                    AND (:span_trace_window_has_start = 0 OR (id >= :span_trace_window_start
+                        AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                            >= toYYYYMMDD(toDate32(UUIDv7ToDateTime(toUUID(:span_trace_window_start), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:span_trace_window_start), 'UTC'), 1)))))
+                    AND (:span_trace_window_has_end = 0 OR (id <= :span_trace_window_end
+                        AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                            <= toYYYYMMDD(toDate32(UUIDv7ToDateTime(toUUID(:span_trace_window_end), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:span_trace_window_end), 'UTC'), 1)))))
                 )
             )""";
-    private static final InstantToUUIDMapper INSTANT_TO_UUID_MAPPER = new InstantToUUIDMapper();
-    private static final UUID SPAN_TRACE_WINDOW_MIN = INSTANT_TO_UUID_MAPPER.toLowerBound(Instant.EPOCH);
-    // The last day ClickHouse's DateTime64 holds, which the window's week bounds are computed in
-    private static final UUID SPAN_TRACE_WINDOW_MAX = INSTANT_TO_UUID_MAPPER
-            .toUpperBound(Instant.parse("2299-12-31T00:00:00Z"));
+    // Bound in place of an absent window side, whose predicate is then off: any valid UUIDv7 does
+    private static final String SPAN_TRACE_WINDOW_UNUSED = new InstantToUUIDMapper().toLowerBound(Instant.EPOCH)
+            .toString();
     private static final String THREAD_HAS_COMMENTS_DB = "thread_model_id IN (SELECT entity_id FROM comments WHERE workspace_id = :workspace_id AND entity_type = 'thread')";
     private static final String WEBHOOK_URL_DB = "webhook_url";
     private static final String ALERT_TYPE_DB = "alert_type";
@@ -945,8 +944,8 @@ public class FilterQueryBuilder {
 
     /**
      * Binds the parameters of the {@link SpanField#TRACE} filter when the filters hold it: the project and the span
-     * window its trace lookup is bounded to. The window must hold every span the query can return, so callers pass
-     * their own span window; an open end falls back to the widest id the analytics dates can hold.
+     * window its trace lookup is bounded to. Callers pass their own span window, so the lookup holds every span the
+     * query can return; a null side leaves the lookup open on that side, as the query is.
      */
     public static void bindSpanTraceWindow(@NonNull Statement statement, @NonNull List<? extends Filter> filters,
             @NonNull UUID projectId, UUID windowStart, UUID windowEnd) {
@@ -954,9 +953,12 @@ public class FilterQueryBuilder {
             return;
         }
         statement.bind("project_id", projectId.toString())
+                .bind("span_trace_window_has_start", windowStart != null ? 1 : 0)
                 .bind("span_trace_window_start",
-                        Optional.ofNullable(windowStart).orElse(SPAN_TRACE_WINDOW_MIN).toString())
-                .bind("span_trace_window_end", Optional.ofNullable(windowEnd).orElse(SPAN_TRACE_WINDOW_MAX).toString());
+                        Optional.ofNullable(windowStart).map(UUID::toString).orElse(SPAN_TRACE_WINDOW_UNUSED))
+                .bind("span_trace_window_has_end", windowEnd != null ? 1 : 0)
+                .bind("span_trace_window_end",
+                        Optional.ofNullable(windowEnd).map(UUID::toString).orElse(SPAN_TRACE_WINDOW_UNUSED));
     }
 
     public static Optional<Boolean> hasField(@NonNull List<? extends Filter> filters, @NonNull Field field) {
