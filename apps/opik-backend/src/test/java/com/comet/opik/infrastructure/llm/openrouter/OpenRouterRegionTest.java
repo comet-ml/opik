@@ -36,7 +36,10 @@ class OpenRouterRegionTest {
                     arguments("https://EU.OpenRouter.AI/api/v1", OpenRouterRegion.EU),
                     arguments("https://eu.openrouter.ai:443/api/v1", OpenRouterRegion.EU),
                     arguments("http://us.openrouter.ai", OpenRouterRegion.US),
-                    arguments("https://user@eu.openrouter.ai/api/v1", OpenRouterRegion.EU));
+                    arguments("https://user@eu.openrouter.ai/api/v1", OpenRouterRegion.EU),
+                    arguments("https://openrouter.ai.", OpenRouterRegion.GLOBAL),
+                    arguments("https://eu.openrouter.ai./api/v1", OpenRouterRegion.EU),
+                    arguments("https://us.openrouter.ai./api/alpha/decisions", OpenRouterRegion.US));
         }
 
         @ParameterizedTest(name = "{0} -> {1}")
@@ -52,7 +55,7 @@ class OpenRouterRegionTest {
                 "https://eu.openrouter.ai.example.com/api/v1",
                 "https://example.com/eu.openrouter.ai/api/v1",
                 "https://eu.openrouter.ai@example.com/api/v1",
-                "https://openrouter.ai.",
+                "https://eu.openrouter.ai.example.com./api/v1",
                 "eu.openrouter.ai/api/v1",
                 "https://eu.openrouter.ai/{model}",
                 "not a url"})

@@ -60,8 +60,6 @@ export const DecisionModelSelect: React.FC<{
   const { data: openRouterRegionInfo } = useOpenRouterRegion({
     workspaceName,
   });
-  const unavailableDecisionModels =
-    openRouterRegionInfo?.unavailable_decision_models;
   const {
     permissions: { canUpdateAIProviders },
   } = usePermissions();
@@ -70,7 +68,9 @@ export const DecisionModelSelect: React.FC<{
   const model = form.watch("llmJudgeDetails.model");
   const noModelReason = model
     ? undefined
-    : getJevUnavailableReason(unavailableDecisionModels);
+    : getJevUnavailableReason(
+        openRouterRegionInfo?.unavailable_decision_models,
+      );
   // DECISION_MODELS (Jev) are all OpenRouter's. With no model picked because Jev can't run here, connecting a
   // Decisions API model's provider is what helps.
   const provider =
@@ -88,13 +88,13 @@ export const DecisionModelSelect: React.FC<{
   );
   const unavailableReason = getDecisionModelUnavailableReason(
     model,
-    unavailableDecisionModels,
+    openRouterRegionInfo,
   );
   const options = [
     ...DECISION_MODELS.map((decisionModel) => {
       const reason = getDecisionModelUnavailableReason(
         decisionModel.value,
-        unavailableDecisionModels,
+        openRouterRegionInfo,
       );
       return reason
         ? { ...decisionModel, disabled: true, description: reason }

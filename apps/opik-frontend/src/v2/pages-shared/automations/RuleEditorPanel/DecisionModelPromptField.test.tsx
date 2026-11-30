@@ -100,10 +100,15 @@ describe("DecisionModelSelect on a regional OpenRouter setup", () => {
     ).toBeInTheDocument();
   });
 
-  it("disables Jev when only the server's decisions URL is regional", () => {
+  it("names the server's decisions endpoint when only its URL is regional", () => {
     renderSelect(JEV_LATEST, jevUnavailableIn("eu", "global"));
 
-    expect(screen.getByText(EU_REASON)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Not available: this server's OpenRouter Decisions endpoint is in the EU region",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(EU_REASON)).toBeNull();
   });
 
   it.each<OpenRouterRegionInfo | undefined>([

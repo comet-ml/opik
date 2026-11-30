@@ -517,7 +517,9 @@ describe("useLLMProviderModelsData OpenRouter regions", () => {
         "~typesafe/jev-latest" as PROVIDER_MODEL_TYPE,
         PROVIDER_TYPE.OPEN_ROUTER,
       ),
-    ).toBe("Not available in OpenRouter's EU region");
+    ).toBe(
+      "Not available: this server's OpenRouter Decisions endpoint is in the EU region",
+    );
     expect(
       result.current.getModelUnavailableReason(
         PROVIDER_MODEL_TYPE.OPENAI_GPT_4O,

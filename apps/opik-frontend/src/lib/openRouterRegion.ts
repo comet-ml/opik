@@ -1,4 +1,8 @@
-import { OpenRouterRegion, UnavailableDecisionModel } from "@/types/providers";
+import {
+  OpenRouterRegion,
+  OpenRouterRegionInfo,
+  UnavailableDecisionModel,
+} from "@/types/providers";
 import { DECISION_MODELS } from "@/constants/decisionModels";
 
 const OPENROUTER_REGION_NAMES: Partial<Record<OpenRouterRegion, string>> = {
@@ -36,15 +40,37 @@ export const getOpenRouterUnavailableReason = (
     ? getRegionalUnavailableReason(region)
     : undefined;
 
+const findDecisionModelRefusal = (
+  model: string,
+  regionInfo?: OpenRouterRegionInfo,
+) => {
+  const unavailable = regionInfo?.unavailable_decision_models?.find(
+    (decisionModel) => decisionModel.model === model,
+  );
+  const regional =
+    unavailable && REGIONAL_OPENROUTER_REGIONS[unavailable.region];
+  return regional
+    ? {
+        shortName: regional.shortName,
+        // The server checks its decisions URL before the workspace's region, so a region that differs from the
+        // workspace's can only come from the decisions URL.
+        byDecisionsEndpoint: unavailable.region !== regionInfo?.region,
+      }
+    : undefined;
+};
+
 export const getDecisionModelUnavailableReason = (
   model: string,
-  unavailableDecisionModels?: UnavailableDecisionModel[],
-): string | undefined =>
-  getRegionalUnavailableReason(
-    unavailableDecisionModels?.find(
-      (decisionModel) => decisionModel.model === model,
-    )?.region,
-  );
+  regionInfo?: OpenRouterRegionInfo,
+): string | undefined => {
+  const refusal = findDecisionModelRefusal(model, regionInfo);
+  if (!refusal) {
+    return undefined;
+  }
+  return refusal.byDecisionsEndpoint
+    ? `Not available: this server's OpenRouter Decisions endpoint is in the ${refusal.shortName} region`
+    : `Not available in OpenRouter's ${refusal.shortName} region`;
+};
 
 export const getJevUnavailableReason = (
   unavailableDecisionModels?: UnavailableDecisionModel[],

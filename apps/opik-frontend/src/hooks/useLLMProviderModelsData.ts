@@ -423,10 +423,7 @@ const useLLMProviderModelsData = () => {
         return undefined;
       }
       return (
-        getDecisionModelUnavailableReason(
-          modelName,
-          unavailableDecisionModels,
-        ) ??
+        getDecisionModelUnavailableReason(modelName, openRouterRegionInfo) ??
         getOpenRouterUnavailableReason(
           openRouterRegions.get(modelName),
           openRouterRegion,
@@ -436,6 +433,7 @@ const useLLMProviderModelsData = () => {
     [
       calculateModelProvider,
       openRouterRegion,
+      openRouterRegionInfo,
       openRouterRegions,
       unavailableDecisionModels,
     ],

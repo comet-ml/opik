@@ -7,7 +7,11 @@ import {
   getOpenRouterUnavailableReason,
   isRegionalOpenRouterRegion,
 } from "@/lib/openRouterRegion";
-import { PROVIDER_MODEL_TYPE } from "@/types/providers";
+import {
+  OpenRouterRegion,
+  OpenRouterRegionInfo,
+  PROVIDER_MODEL_TYPE,
+} from "@/types/providers";
 
 const JEV_MODELS = ["~typesafe/jev-latest", "typesafe/jev-1.13"];
 
@@ -26,32 +30,55 @@ describe("getOpenRouterRegionName", () => {
 });
 
 describe("getDecisionModelUnavailableReason", () => {
-  const JEV_UNAVAILABLE_IN = (region: "eu" | "us") =>
-    JEV_MODELS.map((model) => ({ model, region }));
+  const jevUnavailableIn = (
+    unservedRegion: "eu" | "us",
+    region: OpenRouterRegion = unservedRegion,
+  ): OpenRouterRegionInfo => ({
+    region,
+    unavailable_decision_models: JEV_MODELS.map((model) => ({
+      model,
+      region: unservedRegion,
+    })),
+  });
 
-  it.each(JEV_MODELS)("names the region the server lists for %s", (model) => {
+  it.each(JEV_MODELS)("names the workspace's region for %s", (model) => {
     expect(
-      getDecisionModelUnavailableReason(model, JEV_UNAVAILABLE_IN("eu")),
+      getDecisionModelUnavailableReason(model, jevUnavailableIn("eu")),
     ).toBe("Not available in OpenRouter's EU region");
     expect(
-      getDecisionModelUnavailableReason(model, JEV_UNAVAILABLE_IN("us")),
+      getDecisionModelUnavailableReason(model, jevUnavailableIn("us")),
     ).toBe("Not available in OpenRouter's US region");
   });
 
-  it.each([[], undefined])(
-    "keeps Jev available when the server lists nothing (%j)",
-    (unavailable) => {
+  it.each<OpenRouterRegion>(["global", "unknown", "us"])(
+    "names the server's decisions endpoint when the workspace's region is %s",
+    (region) => {
       expect(
-        getDecisionModelUnavailableReason(JEV_MODELS[0], unavailable),
-      ).toBeUndefined();
+        getDecisionModelUnavailableReason(
+          JEV_MODELS[0],
+          jevUnavailableIn("eu", region),
+        ),
+      ).toBe(
+        "Not available: this server's OpenRouter Decisions endpoint is in the EU region",
+      );
     },
   );
+
+  it.each<OpenRouterRegionInfo | undefined>([
+    { region: "global", unavailable_decision_models: [] },
+    { region: "eu" },
+    undefined,
+  ])("keeps Jev available when the server lists nothing (%j)", (regionInfo) => {
+    expect(
+      getDecisionModelUnavailableReason(JEV_MODELS[0], regionInfo),
+    ).toBeUndefined();
+  });
 
   it("keeps GPT 6 Luna available while Jev is listed", () => {
     expect(
       getDecisionModelUnavailableReason(
         PROVIDER_MODEL_TYPE.GPT_6_LUNA,
-        JEV_UNAVAILABLE_IN("eu"),
+        jevUnavailableIn("eu"),
       ),
     ).toBeUndefined();
   });
