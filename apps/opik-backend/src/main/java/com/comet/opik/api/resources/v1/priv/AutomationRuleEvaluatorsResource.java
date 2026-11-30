@@ -192,7 +192,7 @@ public class AutomationRuleEvaluatorsResource {
         String userName = requestContext.get().getUserName();
 
         Set<UUID> projectIds = extractAndValidateProjectIds(evaluator.getProjectIds(), evaluator.getProjectId());
-        decisionModelRuleValidator.validate(evaluator);
+        decisionModelRuleValidator.validate(evaluator, workspaceId);
         validateFilters(evaluator.getFilters());
 
         log.info("Creating {} evaluator for '{}' projects on workspace_id '{}'", evaluator.getType(),
@@ -224,7 +224,7 @@ public class AutomationRuleEvaluatorsResource {
 
         Set<UUID> projectIds = extractAndValidateProjectIds(evaluatorUpdate.getProjectIds(),
                 evaluatorUpdate.getProjectId());
-        decisionModelRuleValidator.validate(evaluatorUpdate);
+        decisionModelRuleValidator.validate(evaluatorUpdate, workspaceId);
         validateFilters(evaluatorUpdate.getFilters());
 
         log.info("Updating automation rule evaluator by id '{}' and project_ids '{}' on workspace_id '{}'", id,
