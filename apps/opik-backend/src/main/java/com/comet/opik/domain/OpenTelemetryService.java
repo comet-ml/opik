@@ -160,8 +160,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             }
             if (skippedEnvironmentSpanCount > 0) {
                 log.warn(
-                        "Ignored an environment attribute on {} in workspaceId '{}' because the value is longer than {} characters",
-                        spans(skippedEnvironmentSpanCount), workspaceId, OpenTelemetryMapper.ENVIRONMENT_MAX_LENGTH);
+                        "Ignored environment attributes longer than the limit, maxLength '{}', spans '{}', workspaceId '{}'",
+                        OpenTelemetryMapper.ENVIRONMENT_MAX_LENGTH, skippedEnvironmentSpanCount, workspaceId);
             }
 
             return Flux.fromIterable(spansByProjectName.entrySet())
@@ -215,18 +215,18 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return count + (count == 1 ? " span" : " spans");
     }
 
-    private Mono<Long> storeProjectSpans(List<ResolvedSpan> otelSpans, Project project, String integrationName) {
+    private Mono<Long> storeProjectSpans(List<ResolvedSpan> resolvedSpans, Project project, String integrationName) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
 
             // otelTraceId -> minimum timestamp seen with that traceId
-            var otelTracesAndMinTimestamp = otelSpans.stream()
+            var otelTracesAndMinTimestamp = resolvedSpans.stream()
                     .map(ResolvedSpan::otelSpan)
                     .collect(Collectors.toMap(Span::getTraceId, Span::getStartTimeUnixNano, Math::min));
 
             // get or create a mapping of otel trace id -> opik trace id
             return otelToOpikTraceIdMapper(otelTracesAndMinTimestamp, project.id(), workspaceId)
-                    .flatMap(traceMapper -> doStoreSpans(otelSpans, traceMapper, project.name(), integrationName));
+                    .flatMap(traceMapper -> doStoreSpans(resolvedSpans, traceMapper, project.name(), integrationName));
         });
     }
 
@@ -238,15 +238,15 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return "otelTraceId:" + workspaceId + ":" + projectId + ":" + otelId;
     }
 
-    private Mono<Long> doStoreSpans(List<ResolvedSpan> otelSpans, Map<String, UUID> traceIdMapper, String projectName,
-            String integrationName) {
+    private Mono<Long> doStoreSpans(List<ResolvedSpan> resolvedSpans, Map<String, UUID> traceIdMapper,
+            String projectName, String integrationName) {
 
         // Track trace IDs that came from opik.trace_id attribute overrides.
         // These spans connect to existing OPIK traces, so we must not create new traces for them.
         Set<UUID> overriddenTraceIds = new HashSet<>();
 
         // converts otel spans into opik spans, using the mapped opik trace id
-        var opikSpans = otelSpans.stream()
+        var opikSpans = resolvedSpans.stream()
                 .map(resolvedSpan -> {
                     var otelSpan = resolvedSpan.otelSpan();
                     var otelTraceIdBase64 = base64OtelId(otelSpan.getTraceId());
