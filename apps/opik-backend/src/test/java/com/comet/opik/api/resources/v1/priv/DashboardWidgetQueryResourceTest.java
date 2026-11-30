@@ -49,6 +49,7 @@ import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
+import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
@@ -99,6 +100,7 @@ class DashboardWidgetQueryResourceTest {
             + " WHERE start_time >= {{window_start}} AND start_time <= {{window_end}}";
 
     private static final int MAX_CONCURRENT_QUERIES = 2;
+    private static final Duration SLOT_WAIT = Duration.ofSeconds(2);
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
@@ -130,8 +132,11 @@ class DashboardWidgetQueryResourceTest {
                         .customConfigs(List.of(
                                 new CustomConfig("serviceToggles.ollieEnabled", "true"),
                                 new CustomConfig("customCharts.enabled", "true"),
-                                new CustomConfig("customCharts.maxConcurrentQueriesPerWorkspace",
-                                        String.valueOf(MAX_CONCURRENT_QUERIES))))
+                                new CustomConfig("customCharts.maxConcurrentWidgetQueriesPerWorkspace",
+                                        String.valueOf(MAX_CONCURRENT_QUERIES)),
+                                new CustomConfig("customCharts.maxConcurrentPublicQueriesPerWorkspace",
+                                        String.valueOf(MAX_CONCURRENT_QUERIES)),
+                                new CustomConfig("customCharts.widgetSlotWait", SLOT_WAIT.toSeconds() + "s")))
                         .build());
     }
 
@@ -257,35 +262,85 @@ class DashboardWidgetQueryResourceTest {
     }
 
     @Test
-    @DisplayName("with every workspace slot taken returns 429 with Retry-After, and runs once a slot is freed")
-    void runWidgetQuery__whenWorkspaceSlotsTaken__thenTooManyRequestsUntilOneFrees() {
-        String widgetId = UUID.randomUUID().toString();
-        UUID queryId;
-        try (var response = callSaveDashboardQuery(WINDOWED_QUERY, null, API_KEY_C, WORKSPACE_NAME_C)) {
-            assertThat(response.getStatus()).isEqualTo(Response.Status.CREATED.getStatusCode());
-            queryId = response.readEntity(DashboardSavedQuery.class).id();
-        }
-        UUID dashboardId = dashboardClient.create(dashboard(widgetId, "ollie_chart", queryId), API_KEY_C,
-                WORKSPACE_NAME_C);
-        var lock = FreeFormSqlConcurrencyLimiter.slotLock(WORKSPACE_ID_C, MAX_CONCURRENT_QUERIES);
-        // Longer than the test can run, so only the release below can free a slot.
-        var permits = IntStream.range(0, MAX_CONCURRENT_QUERIES)
-                .mapToObj(i -> lockService.tryAcquireSlot(lock, MAX_CONCURRENT_QUERIES, Duration.ofMinutes(10)).block())
-                .toList();
-        assertThat(permits).doesNotContainNull();
+    @DisplayName("with every workspace widget slot taken waits for one, then returns 429 with Retry-After")
+    void runWidgetQuery__whenWorkspaceSlotsTaken__thenTooManyRequestsAfterWait() {
+        var widget = createWidget(API_KEY_C, WORKSPACE_NAME_C);
+        var lock = widgetSlotLock(WORKSPACE_ID_C);
+        var permits = takeAllSlots(lock);
 
-        try (Response response = dashboardClient.callRunWidgetQuery(dashboardId, widgetId, window(null, null),
-                API_KEY_C, WORKSPACE_NAME_C)) {
+        long start = System.nanoTime();
+        try (Response response = dashboardClient.callRunWidgetQuery(widget.dashboardId(), widget.widgetId(),
+                window(null, null), API_KEY_C, WORKSPACE_NAME_C)) {
             assertThat(response.getStatus()).isEqualTo(Response.Status.TOO_MANY_REQUESTS.getStatusCode());
             assertThat(response.getHeaderString(HttpHeaders.RETRY_AFTER)).isEqualTo("1");
             assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(
                     new ErrorMessage(List.of(FreeFormSqlConcurrencyLimiter.TOO_MANY_QUERIES_MESSAGE)));
         }
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isGreaterThanOrEqualTo(SLOT_WAIT);
 
-        lockService.releaseSlot(lock, permits.getFirst()).block();
+        permits.forEach(permit -> lockService.releaseSlot(lock, permit).block());
+    }
 
-        run(dashboardClient.callRunWidgetQuery(dashboardId, widgetId, window(null, null), API_KEY_C,
-                WORKSPACE_NAME_C));
+    @Test
+    @DisplayName("a widget query waiting for a slot runs once one frees up within the wait")
+    void runWidgetQuery__whenSlotFreesDuringWait__thenRuns() {
+        String workspaceName = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+        var widget = createWidget(apiKey, workspaceName);
+        var lock = widgetSlotLock(workspaceId);
+        var permits = takeAllSlots(lock);
+
+        Mono.delay(SLOT_WAIT.dividedBy(4))
+                .then(lockService.releaseSlot(lock, permits.getFirst()))
+                .subscribe();
+
+        run(dashboardClient.callRunWidgetQuery(widget.dashboardId(), widget.widgetId(), window(null, null), apiKey,
+                workspaceName));
+    }
+
+    @Test
+    @DisplayName("public analytics-queries callers holding every public slot do not block widget queries")
+    void runWidgetQuery__whenPublicSlotsTaken__thenRuns() {
+        String workspaceName = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+        var widget = createWidget(apiKey, workspaceName);
+        takeAllSlots(FreeFormSqlConcurrencyLimiter.slotLock(workspaceId, FreeFormSqlConcurrencyLimiter.Pool.PUBLIC,
+                MAX_CONCURRENT_QUERIES));
+
+        run(dashboardClient.callRunWidgetQuery(widget.dashboardId(), widget.widgetId(), window(null, null), apiKey,
+                workspaceName));
+    }
+
+    private record Widget(UUID dashboardId, String widgetId) {
+    }
+
+    private Widget createWidget(String apiKey, String workspaceName) {
+        String widgetId = UUID.randomUUID().toString();
+        UUID queryId;
+        try (var response = callSaveDashboardQuery(WINDOWED_QUERY, null, apiKey, workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(Response.Status.CREATED.getStatusCode());
+            queryId = response.readEntity(DashboardSavedQuery.class).id();
+        }
+        return new Widget(dashboardClient.create(dashboard(widgetId, "ollie_chart", queryId), apiKey, workspaceName),
+                widgetId);
+    }
+
+    private static LockService.Lock widgetSlotLock(String workspaceId) {
+        return FreeFormSqlConcurrencyLimiter.slotLock(workspaceId, FreeFormSqlConcurrencyLimiter.Pool.WIDGETS,
+                MAX_CONCURRENT_QUERIES);
+    }
+
+    /** Leased longer than the test can run, so only an explicit release frees a slot. */
+    private List<String> takeAllSlots(LockService.Lock lock) {
+        var permits = IntStream.range(0, MAX_CONCURRENT_QUERIES)
+                .mapToObj(i -> lockService.tryAcquireSlot(lock, MAX_CONCURRENT_QUERIES, Duration.ofMinutes(10)).block())
+                .toList();
+        assertThat(permits).doesNotContainNull();
+        return permits;
     }
 
     @Test
@@ -416,6 +471,11 @@ class DashboardWidgetQueryResourceTest {
                 .header(HttpHeaders.AUTHORIZATION, apiKey)
                 .header(WORKSPACE_HEADER, workspaceName)
                 .post(Entity.json(DashboardSavedQuery.builder().sql(sql).projectId(projectId).build()));
+    }
+
+    private void mockTargetWorkspace(String apiKey, String workspaceName, String workspaceId) {
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, workspaceId, USER);
+        mockDashboardSavedQueriesAuth(apiKey, workspaceName, workspaceId);
     }
 
     private void mockDashboardSavedQueriesAuth(String apiKey, String workspaceName, String workspaceId) {

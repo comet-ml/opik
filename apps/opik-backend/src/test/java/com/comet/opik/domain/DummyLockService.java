@@ -46,7 +46,7 @@ public class DummyLockService implements LockService {
     }
 
     @Override
-    public Mono<String> tryAcquireSlot(Lock lock, int totalSlots, Duration leaseTime) {
+    public Mono<String> tryAcquireSlot(Lock lock, int totalSlots, Duration leaseTime, Duration waitTime) {
         return Mono.just("dummy-permit");
     }
 

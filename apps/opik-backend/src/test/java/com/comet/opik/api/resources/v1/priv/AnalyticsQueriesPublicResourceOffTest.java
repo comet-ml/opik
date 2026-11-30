@@ -2,7 +2,6 @@ package com.comet.opik.api.resources.v1.priv;
 
 import com.comet.opik.api.ScopedAnalyticsQueryRequest;
 import com.comet.opik.domain.FreeFormSqlConcurrencyLimiter;
-import com.comet.opik.domain.FreeFormSqlQueryService;
 import com.comet.opik.infrastructure.CustomChartsConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -17,7 +16,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 class AnalyticsQueriesPublicResourceOffTest {
 
-    private final FreeFormSqlQueryService freeFormSqlQueryService = mock(FreeFormSqlQueryService.class);
+    private final AnalyticsQueriesPublicRunner runner = mock(AnalyticsQueriesPublicRunner.class);
     private final FreeFormSqlConcurrencyLimiter concurrencyLimiter = mock(FreeFormSqlConcurrencyLimiter.class);
     @SuppressWarnings("unchecked")
     private final Provider<RequestContext> requestContext = mock(Provider.class);
@@ -29,7 +28,7 @@ class AnalyticsQueriesPublicResourceOffTest {
         serviceToggles.setOllieEnabled(true);
         var customCharts = new CustomChartsConfig();
         customCharts.setEnabled(true);
-        var resource = new AnalyticsQueriesPublicResource(freeFormSqlQueryService, concurrencyLimiter, requestContext,
+        var resource = new AnalyticsQueriesPublicResource(runner, concurrencyLimiter, requestContext,
                 serviceToggles,
                 customCharts);
 
@@ -38,6 +37,6 @@ class AnalyticsQueriesPublicResourceOffTest {
                 .build())) {
             assertThat(response.getStatus()).isEqualTo(Response.Status.NOT_IMPLEMENTED.getStatusCode());
         }
-        verifyNoInteractions(freeFormSqlQueryService, concurrencyLimiter);
+        verifyNoInteractions(runner, concurrencyLimiter);
     }
 }

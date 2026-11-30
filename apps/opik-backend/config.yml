@@ -338,14 +338,23 @@ customCharts:
   #  Description: Cap on distinct ids resolved to names in one result. Above it no row gets a name column, rather
   #   than labelling some and not others.
   maxNameLookupIds: ${CUSTOM_CHARTS_MAX_NAME_LOOKUP_IDS:-5000}
-  #  Default: 4
-  #  Description: How many free-form SQL queries one workspace may run at once, across every backend pod. Counts the
-  #   public analytics-queries endpoint and the dashboard and Insights Views widget queries; above it they answer 429
-  #   with Retry-After. Ollie's chart authoring (POST /v1/internal/analytics-queries) is not counted: our
-  #   internal model runs those queries.
-  #   Keep it below the EXTENDED account's per-replica max_concurrent_queries_for_user.
+  #  Default: 3
+  #  Description: How many dashboard and Insights Views widget queries one workspace may run at once, across every
+  #   backend pod. A widget query that finds every slot taken waits up to widgetSlotWait, then answers 429 with
+  #   Retry-After. Ollie's chart authoring (POST /v1/internal/analytics-queries) is not counted: our internal model
+  #   runs those queries.
+  #   Keep it plus maxConcurrentPublicQueriesPerWorkspace below the EXTENDED account's per-replica
+  #   max_concurrent_queries_for_user.
   #   If Redis is unreachable the limit is skipped and only that ClickHouse cap applies.
-  maxConcurrentQueriesPerWorkspace: ${CUSTOM_CHARTS_MAX_CONCURRENT_QUERIES_PER_WORKSPACE:-4}
+  maxConcurrentWidgetQueriesPerWorkspace: ${CUSTOM_CHARTS_MAX_CONCURRENT_WIDGET_QUERIES_PER_WORKSPACE:-3}
+  #  Default: 1
+  #  Description: How many public analytics-queries calls (API keys and the Opik MCP server) one workspace may run at
+  #   once, across every backend pod. Its own pool, so these callers cannot starve the widgets. Above it the call
+  #   answers 429 with Retry-After at once.
+  maxConcurrentPublicQueriesPerWorkspace: ${CUSTOM_CHARTS_MAX_CONCURRENT_PUBLIC_QUERIES_PER_WORKSPACE:-1}
+  #  Default: 30s
+  #  Description: How long a widget query waits for a free slot before answering 429. Between 0s and 120s.
+  widgetSlotWait: ${CUSTOM_CHARTS_WIDGET_SLOT_WAIT:-30s}
 
 # Description: the free-form SQL post-run check, defense in depth on top of the row policies. It verifies from each
 #   query's system.query_log entries and plan that every table it read was read under a row policy.

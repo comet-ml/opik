@@ -118,7 +118,7 @@ class AnalyticsQueriesPublicResourceTest {
                                 new CustomConfig("serviceToggles.ollieEnabled", "true"),
                                 new CustomConfig("customCharts.enabled", "true"),
                                 new CustomConfig("customCharts.publicEndpointsEnabled", "true"),
-                                new CustomConfig("customCharts.maxConcurrentQueriesPerWorkspace",
+                                new CustomConfig("customCharts.maxConcurrentPublicQueriesPerWorkspace",
                                         String.valueOf(MAX_CONCURRENT_QUERIES)),
                                 // On so the redaction refusal can be reached; callers holding original_data_view
                                 // are unaffected.
@@ -233,20 +233,26 @@ class AnalyticsQueriesPublicResourceTest {
     }
 
     @Test
-    @DisplayName("with every workspace slot taken returns 429 with Retry-After, and runs once a slot is freed")
+    @DisplayName("with every workspace slot taken returns 429 with Retry-After without spending the rate budget, and "
+            + "runs once a slot is freed")
     void runQuery__whenWorkspaceSlotsTaken__thenTooManyRequestsUntilOneFrees() {
-        var lock = FreeFormSqlConcurrencyLimiter.slotLock(WORKSPACE_ID_C, MAX_CONCURRENT_QUERIES);
+        var lock = FreeFormSqlConcurrencyLimiter.slotLock(WORKSPACE_ID_C, FreeFormSqlConcurrencyLimiter.Pool.PUBLIC,
+                MAX_CONCURRENT_QUERIES);
         // Longer than the test can run, so only the release below can free a slot.
         var permits = IntStream.range(0, MAX_CONCURRENT_QUERIES)
                 .mapToObj(i -> lockService.tryAcquireSlot(lock, MAX_CONCURRENT_QUERIES, Duration.ofMinutes(10)).block())
                 .toList();
         assertThat(permits).doesNotContainNull();
 
-        try (Response response = analyticsQueriesClient.callRun(null, RESULT_QUERY, API_KEY_C, WORKSPACE_NAME_C)) {
-            assertThat(response.getStatus()).isEqualTo(Response.Status.TOO_MANY_REQUESTS.getStatusCode());
-            assertThat(response.getHeaderString(HttpHeaders.RETRY_AFTER)).isEqualTo("1");
-            assertThat(response.readEntity(ErrorMessage.class))
-                    .isEqualTo(new ErrorMessage(List.of(FreeFormSqlConcurrencyLimiter.TOO_MANY_QUERIES_MESSAGE)));
+        // More rejections than the rate budget: had they been charged to it, the call below would be rate limited.
+        for (int i = 0; i <= RATE_LIMIT; i++) {
+            try (Response response = analyticsQueriesClient.callRun(null, RESULT_QUERY, API_KEY_C,
+                    WORKSPACE_NAME_C)) {
+                assertThat(response.getStatus()).isEqualTo(Response.Status.TOO_MANY_REQUESTS.getStatusCode());
+                assertThat(response.getHeaderString(HttpHeaders.RETRY_AFTER)).isEqualTo("1");
+                assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(
+                        new ErrorMessage(List.of(FreeFormSqlConcurrencyLimiter.TOO_MANY_QUERIES_MESSAGE)));
+            }
         }
 
         lockService.releaseSlot(lock, permits.getFirst()).block();

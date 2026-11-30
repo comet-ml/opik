@@ -119,8 +119,9 @@ class DashboardWidgetQueryServiceImpl implements DashboardWidgetQueryService {
         String sql = bindWindow(savedQuery.sql(), start, end);
         try {
             return concurrencyLimiter
-                    .run(workspaceId, () -> freeFormSqlQueryService.executeQuery(FreeFormSqlAccount.EXTENDED,
-                            workspaceId, savedQuery.projectId(), sql))
+                    .run(workspaceId, FreeFormSqlConcurrencyLimiter.Pool.WIDGETS,
+                            () -> freeFormSqlQueryService.executeQuery(FreeFormSqlAccount.EXTENDED,
+                                    workspaceId, savedQuery.projectId(), sql))
                     .join();
         } catch (CompletionException e) {
             // Unwrap so the mapped WebApplicationException, and its HTTP status, reaches the JAX-RS handling.
