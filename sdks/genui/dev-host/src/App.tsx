@@ -16,6 +16,7 @@ interface Example {
   view: View;
   data: ViewData;
   theme?: Theme;
+  loadError?: "input" | "library";
 }
 
 const EXAMPLE = cost as Example;
@@ -63,22 +64,30 @@ function ExampleView({
   onError: (error: Error) => void;
 }) {
   const fetchInput = useCallback(
-    (name: string, _input: ViewInput) =>
-      name in example.data
+    (name: string, _input: ViewInput) => {
+      if (example.loadError === "input")
+        throw new Error("Input is unavailable");
+      return name in example.data
         ? Promise.resolve(example.data[name])
-        : Promise.reject(new Error(`No data for the input "${name}"`)),
+        : Promise.reject(new Error(`No data for the input "${name}"`));
+    },
     [example],
   );
   const adapter = useMemo<HostAdapter>(
     () => ({
       fetchInput,
-      fetchLibrary,
+      fetchLibrary:
+        example.loadError === "library"
+          ? () => {
+              throw new Error("Library is unavailable");
+            }
+          : fetchLibrary,
       theme,
       onError,
       fill: filling,
       ...(saving ? { loadState, saveState } : {}),
     }),
-    [fetchInput, theme, onError],
+    [example.loadError, fetchInput, theme, onError],
   );
   return <ViewHost view={example.view} adapter={adapter} />;
 }

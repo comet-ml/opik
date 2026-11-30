@@ -133,14 +133,14 @@ export function ViewHost({ view, adapter }: ViewHostProps) {
     );
     Promise.all([
       Promise.all(
-        Object.entries(view.inputs).map(([name, input]) =>
-          fetchInput(name, input).then((value) => [name, value] as const),
+        Object.entries(view.inputs).map(
+          async ([name, input]) =>
+            [name, await fetchInput(name, input)] as const,
         ),
       ),
       Promise.all(
-        (view.libraries ?? []).map((name) => {
-          if (!fetchLibrary)
-            return Promise.reject(new Error("This host loads no libraries."));
+        (view.libraries ?? []).map(async (name) => {
+          if (!fetchLibrary) throw new Error("This host loads no libraries.");
           const cache = libraryCache.current;
           const cached = cache.get(name);
           if (cached) return cached;

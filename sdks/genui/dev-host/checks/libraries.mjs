@@ -36,6 +36,25 @@ export async function libraries(h) {
     },
     data: { cost: [{ model: "gpt-4o", usd: 12.4 }] },
   };
+
+  for (const [loadError, message] of [
+    ["input", "Input is unavailable"],
+    ["library", "Library is unavailable"],
+  ]) {
+    await open(loadHash({ ...chart, loadError }), { initialized: false });
+    const errorText = await page.evaluate(
+      () => document.querySelector(".ov-view .ov-error")?.textContent,
+    );
+    const reportedErrors = await errors();
+    expect(
+      `a synchronous ${loadError} loader error shows the view error state`,
+      errorText === message &&
+        reportedErrors.length === 1 &&
+        reportedErrors[0] === message,
+      { errorText, reportedErrors },
+    );
+  }
+
   await open(loadHash(chart));
   const drawn = await viewFrame()
     .waitForFunction(
