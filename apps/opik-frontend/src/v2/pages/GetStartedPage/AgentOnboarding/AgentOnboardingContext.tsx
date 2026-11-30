@@ -34,7 +34,6 @@ export const GUIDED_MOBILE_ONBOARDING_VARIANTS = {
 export const TRACES_OLDEST_FIRST_SORTING = [{ id: "id", desc: false }];
 
 export const AGENT_ONBOARDING_STEPS = {
-  SELECT_INTENT: "select-intent",
   AGENT_NAME: "agent-name",
   CONNECT_AGENT: "connect-agent",
   DEMO_LOADING: "demo-loading",
@@ -74,7 +73,7 @@ export const useAgentOnboarding = () => {
 };
 
 const DEFAULT_STATE: AgentOnboardingState = {
-  step: AGENT_ONBOARDING_STEPS.SELECT_INTENT,
+  step: AGENT_ONBOARDING_STEPS.AGENT_NAME,
   agentName: "",
 };
 

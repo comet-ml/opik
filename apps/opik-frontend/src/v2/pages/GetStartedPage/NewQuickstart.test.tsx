@@ -183,7 +183,6 @@ vi.mock("./AgentOnboarding/AgentOnboardingContext", () => ({
     "guided-mobile-onboarding-flow",
   GUIDED_MOBILE_ONBOARDING_VARIANTS: { CONTROL: "control", TEST: "test" },
   AGENT_ONBOARDING_STEPS: {
-    SELECT_INTENT: "select-intent",
     AGENT_NAME: "agent-name",
     CONNECT_AGENT: "connect-agent",
     DEMO_LOADING: "demo-loading",
@@ -353,7 +352,7 @@ describe("NewQuickstart — non-manual variants", () => {
 
   it("renders AgentOnboardingOverlay when onboarding is not done", () => {
     mockVariant = "control";
-    setAgentOnboardingState({ step: "select-intent" });
+    setAgentOnboardingState({ step: "agent-name" });
     render(<NewQuickstart />);
 
     expect(screen.getByTestId("agent-onboarding-overlay")).toBeInTheDocument();

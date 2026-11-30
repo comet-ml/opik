@@ -68,6 +68,9 @@ const AgentNameStep: React.FC = () => {
     <div className="mx-auto flex min-h-full max-w-[1200px] items-center justify-center gap-14 px-10 py-16">
       <form onSubmit={handleSubmit} className="w-full max-w-[480px]">
         <div className="flex flex-col gap-1.5">
+          <p className="comet-body-s text-muted-slate">
+            Welcome to Opik - let&apos;s get you set up
+          </p>
           <h2 className="comet-title-m">Name your project</h2>
           <p className="comet-body-s text-muted-slate">
             This creates a project where your traces and experiments will live.
