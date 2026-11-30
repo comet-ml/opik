@@ -131,9 +131,7 @@ public class TopicReadService {
             @NonNull Instant to) {
         var read = config.getRead();
         return windowDAO.countByProject(workspaceId, Set.of(projectId), from, to, read, read.getBudget().toSeconds())
-                .next()
-                .map(TopicWindowDAO.ProjectCount::traces)
-                .defaultIfEmpty(0L)
+                .map(counts -> counts.get(projectId))
                 .timeout(clientTimeout());
     }
 
@@ -166,6 +164,9 @@ public class TopicReadService {
                 .liveIds(live.stream().map(Topic::id).toList())
                 .maxExecutionSeconds(config.getFilter().getMaxExecutionTime().toSeconds())
                 .maxMemoryUsage(config.getFilter().getMaxMemoryUsage())
+                .firstPageWindow(config.getFilter().getFirstPageWindow().toJavaDuration())
+                .maxSpans(config.getFilter().getMaxSpans())
+                .spanGrowth(config.getFilter().getSpanGrowth())
                 .build());
     }
 

@@ -7,12 +7,17 @@ import com.comet.opik.api.Page;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluator;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorUpdate;
 import com.comet.opik.api.filter.AutomationRuleEvaluatorFilter;
+import com.comet.opik.api.filter.Filter;
 import com.comet.opik.api.filter.FiltersFactory;
+import com.comet.opik.api.filter.SpanField;
 import com.comet.opik.api.sorting.AutomationRuleEvaluatorSortingFactory;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.evaluators.AutomationRuleEvaluatorSearchCriteria;
 import com.comet.opik.domain.evaluators.AutomationRuleEvaluatorService;
 import com.comet.opik.domain.evaluators.DecisionModelRuleValidator;
+import com.comet.opik.domain.evaluators.OnlineScoringStatusService;
+import com.comet.opik.domain.evaluators.UserLog;
+import com.comet.opik.domain.filter.FilterQueryBuilder;
 import com.comet.opik.domain.sorting.SortingQueryBuilder;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
@@ -52,6 +57,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -59,6 +65,7 @@ import java.util.UUID;
 import static com.comet.opik.api.LogItem.LogPage;
 import static com.comet.opik.api.evaluators.AutomationRuleEvaluator.AutomationRuleEvaluatorPage;
 import static com.comet.opik.api.evaluators.AutomationRuleEvaluator.View;
+import static com.comet.opik.api.evaluators.OnlineScoringStatus.OnlineScoringStatusList;
 import static com.comet.opik.utils.AsyncUtils.setRequestContext;
 
 @Path("/v1/private/automations/evaluators/")
@@ -76,6 +83,7 @@ public class AutomationRuleEvaluatorsResource {
     private final @NonNull FiltersFactory filtersFactory;
     private final @NonNull AutomationRuleEvaluatorSortingFactory sortingFactory;
     private final @NonNull SortingQueryBuilder sortingQueryBuilder;
+    private final @NonNull OnlineScoringStatusService scoringStatusService;
 
     @GET
     @Operation(operationId = "findEvaluators", summary = "Find project Evaluators", description = "Find project Evaluators", responses = {
@@ -160,6 +168,19 @@ public class AutomationRuleEvaluatorsResource {
         return extractedProjectIds;
     }
 
+    /**
+     * Rejects the span {@code trace} existence filter on rules. Spans are sampled as they arrive, often before
+     * their trace, so whether the trace exists isn't known yet. Span rules run on every span, orphan spans included.
+     *
+     * @throws BadRequestException if the filters hold the {@code trace} field
+     */
+    private void validateFilters(List<? extends Filter> filters) {
+        if (filters != null && FilterQueryBuilder.hasField(filters, SpanField.TRACE).isPresent()) {
+            throw new BadRequestException("Filter is not supported on automation rules, field '%s'"
+                    .formatted(SpanField.TRACE.getQueryParamField()));
+        }
+    }
+
     @POST
     @Operation(operationId = "createAutomationRuleEvaluator", summary = "Create automation rule evaluator", description = "Create automation rule evaluator", responses = {
             @ApiResponse(responseCode = "201", description = "Created", headers = {
@@ -176,7 +197,8 @@ public class AutomationRuleEvaluatorsResource {
         String userName = requestContext.get().getUserName();
 
         Set<UUID> projectIds = extractAndValidateProjectIds(evaluator.getProjectIds(), evaluator.getProjectId());
-        decisionModelRuleValidator.validate(evaluator);
+        decisionModelRuleValidator.validate(evaluator, workspaceId);
+        validateFilters(evaluator.getFilters());
 
         log.info("Creating {} evaluator for '{}' projects on workspace_id '{}'", evaluator.getType(),
                 projectIds.size(), workspaceId);
@@ -207,7 +229,8 @@ public class AutomationRuleEvaluatorsResource {
 
         Set<UUID> projectIds = extractAndValidateProjectIds(evaluatorUpdate.getProjectIds(),
                 evaluatorUpdate.getProjectId());
-        decisionModelRuleValidator.validate(evaluatorUpdate);
+        decisionModelRuleValidator.validate(evaluatorUpdate, workspaceId);
+        validateFilters(evaluatorUpdate.getFilters());
 
         log.info("Updating automation rule evaluator by id '{}' and project_ids '{}' on workspace_id '{}'", id,
                 projectIds, workspaceId);
@@ -245,12 +268,19 @@ public class AutomationRuleEvaluatorsResource {
             @ApiResponse(responseCode = "200", description = "Automation rule evaluator logs resource", content = @Content(schema = @Schema(implementation = LogPage.class)))
     })
     public Response getLogs(@PathParam("id") UUID evaluatorId,
-            @QueryParam("size") @Min(1) @DefaultValue("1000") int size) {
+            @QueryParam("size") @Min(1) @DefaultValue("1000") int size,
+            @QueryParam("trace_id") @Schema(description = "Only the logs about this trace") UUID traceId) {
         String workspaceId = requestContext.get().getWorkspaceId();
 
-        log.info("Looking for logs for automated evaluator: id '{}' on workspace_id '{}'",
-                evaluatorId, workspaceId);
-        var criteria = LogCriteria.builder().entityId(evaluatorId).size(size).build();
+        log.info("Looking for logs for automated evaluator: id '{}', trace_id '{}' on workspace_id '{}'",
+                evaluatorId, traceId, workspaceId);
+        var criteria = LogCriteria.builder()
+                .entityId(evaluatorId)
+                .size(size)
+                .markers(Optional.ofNullable(traceId)
+                        .map(id -> Map.of(UserLog.TRACE_ID, id.toString()))
+                        .orElse(null))
+                .build();
         LogPage logs = service.getLogs(criteria)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
@@ -260,4 +290,14 @@ public class AutomationRuleEvaluatorsResource {
         return Response.ok(logs).build();
     }
 
+    @GET
+    @Path("/traces/{trace_id}/scoring-statuses")
+    @Operation(operationId = "getOnlineScoringStatuses", summary = "Get why rules have not scored a trace", description = "Get, per rule, why an experiment trace has no score from it yet: retrying, failed or skipped. A rule with no entry has scored the trace or not reported on it", responses = {
+            @ApiResponse(responseCode = "200", description = "Online scoring statuses", content = @Content(schema = @Schema(implementation = OnlineScoringStatusList.class)))
+    })
+    public Response getScoringStatuses(@PathParam("trace_id") UUID traceId) {
+        String workspaceId = requestContext.get().getWorkspaceId();
+        var statuses = scoringStatusService.find(workspaceId, traceId).block();
+        return Response.ok(OnlineScoringStatusList.builder().content(statuses).build()).build();
+    }
 }

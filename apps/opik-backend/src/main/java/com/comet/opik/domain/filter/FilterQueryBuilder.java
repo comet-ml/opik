@@ -1,5 +1,6 @@
 package com.comet.opik.domain.filter;
 
+import com.comet.opik.api.InstantToUUIDMapper;
 import com.comet.opik.api.filter.AlertField;
 import com.comet.opik.api.filter.AnnotationQueueField;
 import com.comet.opik.api.filter.AutomationRuleEvaluatorField;
@@ -28,6 +29,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.stringtemplate.v4.ST;
 import ru.yandex.clickhouse.ClickHouseUtil;
 
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -38,6 +40,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
@@ -152,6 +155,29 @@ public class FilterQueryBuilder {
     private static final String TOPIC_ANALYTICS_DB = "topic";
     // Comments reference the trace id and the thread model id (not the user-facing thread id)
     private static final String TRACE_HAS_COMMENTS_DB = "id IN (SELECT entity_id FROM comments WHERE workspace_id = :workspace_id AND entity_type = 'trace')";
+    // A span's trace is looked up by workspace, as the trace endpoints do, so a trace logged to another project still
+    // counts. The lookup is bounded to the trace ids of the project's spans in the window bound by bindSpanTraceWindow:
+    // an unbounded one reads every trace id of the workspace. Each side applies only when the query has that bound,
+    // like the span query's own window, so the lookup holds every span the query can return.
+    private static final String SPAN_HAS_TRACE_DB = """
+            trace_id IN (
+                SELECT id FROM traces
+                WHERE workspace_id = :workspace_id
+                AND id IN (
+                    SELECT trace_id FROM spans
+                    WHERE workspace_id = :workspace_id
+                    AND project_id = :project_id
+                    AND (:span_trace_window_has_start = 0 OR (id >= :span_trace_window_start
+                        AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                            >= toYYYYMMDD(toDate32(UUIDv7ToDateTime(toUUID(:span_trace_window_start), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:span_trace_window_start), 'UTC'), 1)))))
+                    AND (:span_trace_window_has_end = 0 OR (id <= :span_trace_window_end
+                        AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                            <= toYYYYMMDD(toDate32(UUIDv7ToDateTime(toUUID(:span_trace_window_end), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:span_trace_window_end), 'UTC'), 1)))))
+                )
+            )""";
+    // Bound in place of an absent window side, whose predicate is then off: any valid UUIDv7 does
+    private static final String SPAN_TRACE_WINDOW_UNUSED = new InstantToUUIDMapper().toLowerBound(Instant.EPOCH)
+            .toString();
     private static final String THREAD_HAS_COMMENTS_DB = "thread_model_id IN (SELECT entity_id FROM comments WHERE workspace_id = :workspace_id AND entity_type = 'thread')";
     private static final String WEBHOOK_URL_DB = "webhook_url";
     private static final String ALERT_TYPE_DB = "alert_type";
@@ -333,6 +359,8 @@ public class FilterQueryBuilder {
                             FieldType.ENUM,
                             "empty(%1$s)",
                             FieldType.COMMENTS,
+                            "NOT (%1$s)",
+                            FieldType.EXISTENCE,
                             "NOT (%1$s)")))
                     .put(Operator.IS_NOT_EMPTY, new EnumMap<>(Map.of(
                             FieldType.FEEDBACK_SCORES_NUMBER,
@@ -348,6 +376,8 @@ public class FilterQueryBuilder {
                             FieldType.ENUM,
                             "notEmpty(%1$s)",
                             FieldType.COMMENTS,
+                            "%1$s",
+                            FieldType.EXISTENCE,
                             "%1$s")))
                     .put(Operator.IN, new EnumMap<>(Map.of(
                             FieldType.ENUM, "%1$s IN :filter%2$d",
@@ -441,6 +471,7 @@ public class FilterQueryBuilder {
                     .put(SpanField.ERROR_TYPE, ERROR_TYPE_DB)
                     .put(SpanField.TYPE, TYPE_ANALYTICS_DB)
                     .put(SpanField.TRACE_ID, TRACE_ID_DB)
+                    .put(SpanField.TRACE, SPAN_HAS_TRACE_DB)
                     .put(SpanField.SOURCE, SOURCE_DB)
                     .put(SpanField.ENVIRONMENT, ENVIRONMENT_DB)
                     .build());
@@ -673,6 +704,7 @@ public class FilterQueryBuilder {
                 SpanField.ERROR_TYPE,
                 SpanField.TYPE,
                 SpanField.TRACE_ID,
+                SpanField.TRACE,
                 SpanField.SOURCE,
                 SpanField.ENVIRONMENT));
 
@@ -908,6 +940,25 @@ public class FilterQueryBuilder {
 
     public static Optional<Boolean> hasGuardrailsFilter(@NonNull List<? extends Filter> filters) {
         return hasField(filters, TraceField.GUARDRAILS);
+    }
+
+    /**
+     * Binds the parameters of the {@link SpanField#TRACE} filter when the filters hold it: the project and the span
+     * window its trace lookup is bounded to. Callers pass their own span window, so the lookup holds every span the
+     * query can return; a null side leaves the lookup open on that side, as the query is.
+     */
+    public static void bindSpanTraceWindow(@NonNull Statement statement, @NonNull List<? extends Filter> filters,
+            @NonNull UUID projectId, UUID windowStart, UUID windowEnd) {
+        if (hasField(filters, SpanField.TRACE).isEmpty()) {
+            return;
+        }
+        statement.bind("project_id", projectId.toString())
+                .bind("span_trace_window_has_start", windowStart != null ? 1 : 0)
+                .bind("span_trace_window_start",
+                        Optional.ofNullable(windowStart).map(UUID::toString).orElse(SPAN_TRACE_WINDOW_UNUSED))
+                .bind("span_trace_window_has_end", windowEnd != null ? 1 : 0)
+                .bind("span_trace_window_end",
+                        Optional.ofNullable(windowEnd).map(UUID::toString).orElse(SPAN_TRACE_WINDOW_UNUSED));
     }
 
     public static Optional<Boolean> hasField(@NonNull List<? extends Filter> filters, @NonNull Field field) {
