@@ -120,8 +120,10 @@ class LlmProviderApiKeyServiceImpl implements LlmProviderApiKeyService {
         var unavailableDecisionModels = Arrays.stream(OpenRouterDecisionModel.values())
                 .flatMap(model -> OpenRouterDecisionModel
                         .findUnservedRegion(model.getValue(), decisionsRegion, region)
-                        .map(unservedRegion -> new OpenRouterRegionResponse.UnavailableDecisionModel(
-                                model.getValue(), unservedRegion))
+                        .map(unservedRegion -> OpenRouterRegionResponse.UnavailableDecisionModel.builder()
+                                .model(model.getValue())
+                                .region(unservedRegion)
+                                .build())
                         .stream())
                 .toList();
         return OpenRouterRegionResponse.builder()

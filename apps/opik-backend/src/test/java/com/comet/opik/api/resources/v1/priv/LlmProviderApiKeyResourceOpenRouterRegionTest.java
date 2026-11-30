@@ -53,8 +53,14 @@ class LlmProviderApiKeyResourceOpenRouterRegionTest {
     private static final String SERVER_OPENROUTER_URL = "https://eu.openrouter.ai/api/v1";
     private static final String SERVER_OPENROUTER_DECISIONS_URL = "https://eu.openrouter.ai/api/alpha/decisions";
     private static final List<OpenRouterRegionResponse.UnavailableDecisionModel> JEV_UNAVAILABLE_IN_EU = List.of(
-            new OpenRouterRegionResponse.UnavailableDecisionModel("~typesafe/jev-latest", OpenRouterRegion.EU),
-            new OpenRouterRegionResponse.UnavailableDecisionModel("typesafe/jev-1.13", OpenRouterRegion.EU));
+            OpenRouterRegionResponse.UnavailableDecisionModel.builder()
+                    .model("~typesafe/jev-latest")
+                    .region(OpenRouterRegion.EU)
+                    .build(),
+            OpenRouterRegionResponse.UnavailableDecisionModel.builder()
+                    .model("typesafe/jev-1.13")
+                    .region(OpenRouterRegion.EU)
+                    .build());
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer();
