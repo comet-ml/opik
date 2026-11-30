@@ -15,8 +15,6 @@ const AIProvidersRowActionsCell: React.FunctionComponent<
   const providerKey = context.row.original;
   const [open, setOpen] = useState<boolean | number>(false);
 
-  const isReadOnly = providerKey.read_only === true;
-
   const { mutate: deleteProviderKey } = useProviderKeysDeleteMutation();
 
   const deleteProviderKeyHandler = useCallback(() => {
@@ -25,30 +23,28 @@ const AIProvidersRowActionsCell: React.FunctionComponent<
     });
   }, [providerKey.id, deleteProviderKey]);
 
+  if (providerKey.read_only) return null;
+
   const openDialog = (dialog: number) => {
     setOpen(dialog);
     resetKeyRef.current = resetKeyRef.current + 1;
   };
 
-  // Read-only (system-managed) providers can't be edited or deleted; the name
-  // column marks them as read-only.
-  const rowActions: RowAction[] = isReadOnly
-    ? []
-    : [
-        {
-          id: "edit",
-          label: "Edit",
-          icon: Pencil,
-          onClick: () => openDialog(2),
-        },
-        {
-          id: "delete",
-          label: "Delete",
-          icon: Trash,
-          onClick: () => openDialog(1),
-          destructive: true,
-        },
-      ];
+  const rowActions: RowAction[] = [
+    {
+      id: "edit",
+      label: "Edit",
+      icon: Pencil,
+      onClick: () => openDialog(2),
+    },
+    {
+      id: "delete",
+      label: "Delete",
+      icon: Trash,
+      onClick: () => openDialog(1),
+      destructive: true,
+    },
+  ];
 
   return (
     <>
