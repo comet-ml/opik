@@ -178,10 +178,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "Claude Opus 4.5",
     },
     {
-      value: PROVIDER_MODEL_TYPE.CLAUDE_SONNET_4_5,
-      label: "Claude Sonnet 4.5",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.CLAUDE_HAIKU_4_5,
       label: "Claude Haiku 4.5",
     },
@@ -594,8 +590,12 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "inclusionai/ling-3.1-flash",
     },
     {
-      value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_2_FLASH_FREE,
-      label: "inclusionai/ling-3.2-flash:free",
+      value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_2_FLASH,
+      label: "inclusionai/ling-3.2-flash",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LINGSANTE_3_1_AIR_VL,
+      label: "inclusionai/lingsante-3.1-air-vl",
     },
     {
       value: PROVIDER_MODEL_TYPE.INFERENCE_NET_SCHEMATRON_V2_SMALL,
@@ -788,6 +788,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.MOONDREAM_MOONDREAM3_1_9B_A2B,
       label: "moondream/moondream3.1-9b-a2b",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_K2_0905,
+      label: "moonshotai/kimi-k2-0905",
     },
     {
       value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_K2_5,
@@ -1199,10 +1203,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "qwen/qwen3-235b-a22b-2507",
     },
     {
-      value: PROVIDER_MODEL_TYPE.QWEN_QWEN3_235B_A22B_THINKING_2507,
-      label: "qwen/qwen3-235b-a22b-thinking-2507",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.QWEN_QWEN3_30B_A3B,
       label: "qwen/qwen3-30b-a3b",
     },
@@ -1459,20 +1459,12 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "thinkingmachines/inkling-small",
     },
     {
+      value: PROVIDER_MODEL_TYPE.TNGTECH_DEEPSEEK_R1T2_CHIMERA,
+      label: "tngtech/deepseek-r1t2-chimera",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.TYPESAFE_JEV_ROUTER,
       label: "typesafe/jev-router",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.UNBIASED_PARETO_26_10,
-      label: "unbiased/pareto-26.10",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.UNBIASED_PARETO_26_10_PREVIEW,
-      label: "unbiased/pareto-26.10-preview",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.UNBIASED_PARETO_26_9,
-      label: "unbiased/pareto-26.9",
     },
     {
       value: PROVIDER_MODEL_TYPE.UNDI95_REMM_SLERP_L2_13B,

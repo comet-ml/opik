@@ -13,6 +13,45 @@ This page only lists breaking and critical changes that affect self-hosted Opik 
   If you are upgrading from Opik 1.x to Opik 2.x, follow the [Opik 2.0 migration guide](/self-host/v1-to-v2-migration).
 </Tip>
 
+<Warning>
+  **Backward incompatible for direct SQL: the `traces` and `spans` storage cutovers.** The ClickHouse `traces` and `spans` tables each have a storage cutover. It is not tied to an Opik release: it changes a table only when your installation's operators run it, following its runbook. After it:
+
+  - `end_time`, `duration` and `ttft` store an epoch or `NaN` sentinel instead of `NULL`. `IS NULL` filters on them match nothing, and `avg`, `sum` and `count(x)` include the `NaN` values.
+  - `start_time`, `end_time` and `created_at` are stored at microsecond precision.
+  - On `spans`, `parent_span_id` is `FixedString(36)`, so `length(parent_span_id)` is 36 even for a root span, and the deduplication key no longer includes it.
+
+  Saved queries, dashboards and BI tools that query these tables directly don't fail; they return wrong results. See [Querying traces and spans in ClickHouse](/self-host/querying-traces-and-spans) for how to check each table and what to change. The REST API, the SDKs and the Opik UI are unaffected.
+</Warning>
+
+## Release 2.4.0, 2026-11-30
+
+### Backward Incompatible Change
+
+The backend's SSRF guards now default to `strict` on every launch path, and the Helm chart no longer gives the Python backend a Kubernetes token:
+
+- `LLM_PROVIDER_DESTINATION_GUARD`, `LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD`, `LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD` and `WEBHOOK_DESTINATION_GUARD` now default to `strict` in the Helm chart and Docker Compose (they were `relaxed`), and `WEBHOOK_DESTINATION_GUARD` also for a backend started any other way. The backend refuses an LLM provider URL (every provider except Vertex AI), a custom-provider token URL, a media URL it downloads for Gemini and Vertex AI, or an alert webhook URL when the host doesn't resolve or resolves to a private, loopback, link-local or other internal address. That includes a public provider that your DNS resolves to a private address, for example Azure OpenAI or Amazon Bedrock through a private endpoint, and a local model server reached through `host.docker.internal`. Token URLs must also use `https`.
+- `component.python-backend.automountServiceAccountToken` now defaults to `false`, so the pod that runs code metrics no longer gets a Kubernetes API token. The Python backend never calls the Kubernetes API, and workload identity tokens such as IRSA use a separate volume, so nothing else changes.
+
+If any of these is on your private network (for example a local or internal Ollama or vLLM server, an LLM gateway, an internal auth service, an internal file server or an internal webhook receiver), set the matching guard back to `relaxed`: under `component.backend.env` in the Helm chart, or exported before starting Docker Compose, for example `LLM_PROVIDER_DESTINATION_GUARD=relaxed ./opik.sh`. Otherwise saving the provider, and playground calls through it, fail with an error that names the variable. Online evaluation rules that use it stop scoring, and their logs show only the error type. Alert webhooks to it aren't delivered. A video URL without a file extension on a private host is still sent to the model, just without its detected type. See [AI providers](/administration/workspace-settings/ai_providers) and [Webhooks and admin port](/self-host/configure/webhooks-and-admin-port) for details.
+
+Helm upgrades with `--reuse-values` keep the previous chart's defaults (`relaxed` and `true`), and so does a values file copied from an older chart's `values.yaml`. Set the values explicitly, or upgrade with `--reset-then-reuse-values`.
+
+## Release 2.3.5, 2026-11-26
+
+### Security Change
+
+The Python backend container now runs in privileged mode only with the `docker` code executor strategy, whose
+in-container Docker daemon needs it. With the default `process` strategy it runs unprivileged.
+
+- **Helm:** no change needed. The chart adds `privileged: true` when `component.python-backend.env.PYTHON_CODE_EXECUTOR_STRATEGY`
+  is `docker`. If you set the strategy through `envFrom` or `secretRefs` instead, set
+  `component.python-backend.securityContext.privileged: true`. The Python backend container also runs with the
+  `RuntimeDefault` seccomp profile now; set `component.python-backend.securityContext.seccompProfile: null` to drop it.
+- **Docker Compose:** no change needed. `PYTHON_CODE_EXECUTOR_STRATEGY` also sets privileged mode, through the
+  `python-backend-<strategy>.yaml` file that the Python backend service extends.
+
+The Python backend also logs a warning at startup naming the strategy in use and its trade-off.
+
 ## Release 2.3.0, 2026-11-23
 
 ### Security Change
