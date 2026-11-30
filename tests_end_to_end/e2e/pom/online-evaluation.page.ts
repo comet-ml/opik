@@ -926,6 +926,38 @@ export class OnlineEvaluationPage {
   }
 
   /**
+   * One option of the open decision-model select, addressed by the model it
+   * offers.
+   *
+   * By accessible name and `exact`, which is both stable and necessary here:
+   * a disabled option renders its reason as a second line INSIDE the same
+   * element (`SelectItem`'s `description`), so the option's text content is
+   * `"<model><reason>"` while its accessible name stays the model — radix
+   * points `aria-labelledby` at the `ItemText` alone. A substring text match
+   * would also hit the reason, and `~typesafe/jev-latest` is a prefix of
+   * nothing else only by luck.
+   *
+   * Callers open the select with {@link openDecisionModelSelect} first; the
+   * listbox is portalled to the page root, not into the panel.
+   */
+  decisionModelOption(model: string): Locator {
+    return this.page.getByRole('listbox').getByRole('option', { name: model, exact: true });
+  }
+
+  /**
+   * The reason line a decision-model option carries when the deployment will
+   * not run it — `getDecisionModelUnavailableReason`'s text (opik#9857).
+   *
+   * Scoped to the option rather than matched across the listbox, so a reason
+   * rendered against the WRONG model cannot satisfy it: both Jev models are
+   * unavailable together and carry the same wording, which is exactly the case
+   * a listbox-wide text match would read as a pass.
+   */
+  decisionModelOptionReason(model: string, reason: string): Locator {
+    return this.decisionModelOption(model).getByText(reason, { exact: true });
+  }
+
+  /**
    * The Questions card's question boxes, in render order — one per score a
    * decision-model rule declares.
    *

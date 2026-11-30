@@ -163,6 +163,117 @@ export class ConfigurationPage {
   }
 
   /**
+   * Open the add-provider dialog on the provider GRID, without choosing
+   * anything — the first of the dialog's two steps.
+   *
+   * Split out from `ensureProviderConfigured`, which owns the whole add flow,
+   * because a spec whose subject is what the configuration FORM renders must
+   * not create a provider: a built-in provider key is one row per workspace,
+   * so saving one would overwrite a credential every parallel spec shares.
+   */
+  async openProviderDialog(): Promise<Locator> {
+    return test.step('open the add-provider dialog', async () => {
+      // Two buttons carry the name "Add configuration" — the toolbar one and
+      // the empty-state CTA inside the table's no-data row. The toolbar button
+      // is the one that is always present.
+      const tabpanel = this.page.getByTestId('ai-providers-tabpanel');
+      await tabpanel
+        .getByRole('button', { name: 'Add configuration', exact: true })
+        .first()
+        .click();
+      const dialog = this.page.getByTestId('add-provider-dialog');
+      await dialog.waitFor({ state: 'visible' });
+      return dialog;
+    });
+  }
+
+  /**
+   * Choose a built-in provider's tile in the open dialog, landing on its
+   * configuration form.
+   *
+   * The form it opens on is the EDIT form when the workspace already holds a
+   * key for this provider and the ADD form when it does not —
+   * `handleProviderSelect` looks the tile up in the configured list — so a
+   * caller asserting on the form itself must not depend on which. Both render
+   * the same `CloudAIProviderDetails`.
+   */
+  async chooseProviderInDialog(dialog: Locator, provider: ProviderName): Promise<void> {
+    return test.step(`choose the "${provider}" tile`, async () => {
+      const providerType = PROVIDER_TYPE_MAP[provider];
+      const tile = dialog
+        .getByTestId('add-provider-dialog-option')
+        .and(this.page.locator(`[data-provider="${providerType}"]`))
+        .first();
+      // Asserted rather than probed-and-skipped, unlike `ensureProviderConfigured`:
+      // a caller here wants THIS provider's form, so a deployment that does not
+      // offer it has to fail loudly instead of silently testing nothing.
+      await expect(tile, `the deployment offers the ${provider} provider`).toBeVisible();
+      await tile.click();
+    });
+  }
+
+  /** Return to the provider grid from a provider's configuration form. */
+  async backToProviderGrid(dialog: Locator): Promise<void> {
+    return test.step('go back to the provider grid', async () => {
+      await dialog.getByRole('button', { name: 'Back' }).click();
+      await expect(
+        dialog.getByTestId('add-provider-dialog-option').first(),
+        'the grid is back on screen',
+      ).toBeVisible();
+    });
+  }
+
+  /**
+   * Open the EDIT dialog for a built-in provider row (OpenRouter, OpenAI, …)
+   * through its actions menu.
+   *
+   * A sibling of `openCustomProviderEdit` rather than a parameter on it: a
+   * built-in provider has no `provider_name`, so its row is addressed by the
+   * `data-provider` type alone and there is exactly one of them per workspace.
+   */
+  async openBuiltInProviderEdit(provider: ProviderName): Promise<Locator> {
+    return test.step(`open edit dialog for built-in provider "${provider}"`, async () => {
+      await this.waitForProvidersTableSettled();
+      const providerType = PROVIDER_TYPE_MAP[provider];
+      const row = this.page.locator('tr').filter({
+        has: this.page
+          .getByTestId('ai-provider-row-cell')
+          .and(this.page.locator(`[data-provider="${providerType}"]`)),
+      });
+      // Exactly one, not `.first()`: a built-in provider is one row per
+      // workspace, so a second match means the row lookup is wrong and the
+      // dialog would be opened on whichever happened to render first.
+      await expect(row, `exactly one ${provider} row`).toHaveCount(1);
+      await row.getByRole('button', { name: 'Actions menu' }).click();
+      await this.page.getByRole('menuitem', { name: 'Edit' }).click();
+      const dialog = this.page.getByTestId('add-provider-dialog');
+      await dialog.waitFor({ state: 'visible' });
+      await expect(
+        dialog.getByRole('heading', { name: 'Edit provider configuration' }),
+        'the dialog opened in edit mode',
+      ).toBeVisible();
+      return dialog;
+    });
+  }
+
+  /** Dismiss a provider dialog without saving anything. */
+  async closeProviderDialog(dialog: Locator): Promise<void> {
+    return test.step('close the provider dialog', async () => {
+      await this.page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+    });
+  }
+
+  /**
+   * The "Region: …" line the OpenRouter form renders (`OpenRouterRegionHint`,
+   * opik#9857). Absent — count 0 — for every other provider, and for an
+   * OpenRouter host the server does not recognise.
+   */
+  openRouterRegionHint(dialog: Locator): Locator {
+    return dialog.getByTestId('openrouter-region-hint');
+  }
+
+  /**
    * Add a Custom (vLLM / OpenAI-compatible) provider via the UI. Distinct from
    * `ensureProviderConfigured` because Custom providers carry a user-defined
    * provider_name and require URL + Models list fields. Idempotent: if a row

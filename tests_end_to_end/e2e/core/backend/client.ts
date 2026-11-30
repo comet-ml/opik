@@ -1909,6 +1909,65 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     totalOptimizationCost: o.totalOptimizationCost ?? null,
   });
 
+  /**
+   * Read one automation rule and PATCH back exactly what was read, with
+   * `overrides` applied on top — the edit dialog's own save shape.
+   *
+   * Shared by `resaveAutomationRuleFromReadBack` (no overrides, asserts 204)
+   * and `setAutomationRuleEnabledRaw` (one override, returns the status), so
+   * the two cannot drift on the parts that are subtle: `filters` has to be
+   * echoed or an omitted null silently clears a filtered rule's filters, and
+   * `project_ids` has to come from the read-back's `projects` or the PATCH
+   * detaches a multi-project rule from every project but one. See
+   * `resaveAutomationRuleFromReadBack` for why each of those matters.
+   *
+   * Hoisted next to the other closure helpers so both methods can reach it
+   * without depending on the not-yet-constructed return object.
+   */
+  const patchRuleFromReadBack = async (
+    ruleId: string,
+    projectId: string,
+    overrides: { enabled?: boolean } = {},
+  ): Promise<RawApiResult> => {
+    const read = await rawFetch('GET', `/v1/private/automations/evaluators/${ruleId}`);
+    if (read.status !== 200) {
+      throw new Error(
+        `patchRuleFromReadBack: GET ${ruleId} answered ${read.status}: ${read.message}`,
+      );
+    }
+    const rule = read.json as {
+      type?: string;
+      name?: string;
+      sampling_rate?: number;
+      enabled?: boolean;
+      trigger_scope?: string;
+      filters?: unknown;
+      projects?: Array<{ project_id?: string }>;
+      code?: unknown;
+    };
+    const readBackProjectIds = (rule.projects ?? [])
+      .map((p) => p.project_id)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const projectIds = readBackProjectIds.length > 0 ? readBackProjectIds : [projectId];
+    const { status, message } = await rawFetch(
+      'PATCH',
+      `/v1/private/automations/evaluators/${ruleId}`,
+      {
+        body: {
+          type: rule.type,
+          name: rule.name,
+          project_ids: projectIds,
+          sampling_rate: rule.sampling_rate,
+          enabled: overrides.enabled ?? rule.enabled,
+          trigger_scope: rule.trigger_scope,
+          ...(rule.filters === undefined ? {} : { filters: rule.filters }),
+          code: rule.code,
+        },
+      },
+    );
+    return { status, message };
+  };
+
   // Hoisted so the poll helpers (free functions) can call it without depending
   // on the not-yet-constructed return object.
   const localGetOptimization = async (id: string): Promise<OptimizationRef | null> => {
@@ -5769,6 +5828,79 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       }
       return id;
     },
+
+    /**
+     * Create a DECISION-MODEL rule, and hand back the status and the server's
+     * message instead of throwing on a non-201.
+     *
+     * A sibling of `createLlmJudgeRule` rather than an option on it, for two
+     * reasons that pull in the same direction:
+     *
+     *   - The raw return IS the contract here. Since opik#9857
+     *     `DecisionModelRuleValidator` refuses an ENABLED rule on a Jev model
+     *     the workspace's OpenRouter region does not serve, with a 400 whose
+     *     message is what the spec asserts — a throwing creator turns both the
+     *     status and the text into an `Error` string a caller has to parse back
+     *     out.
+     *   - The body is a different shape. A decisions rule carries `api:
+     *     "decisions"` on its model, no temperature and no spend budget, and
+     *     every score must be BOOLEAN; `createLlmJudgeRule`'s INTEGER default
+     *     schema is refused outright by the same validator, so the two cannot
+     *     share a default.
+     *
+     * The caller gets the `Location` header on a 201 (creation answers with an
+     * empty body, so it is the only place the id appears) and `null` on a
+     * refusal — which is itself worth asserting: a refused create must not
+     * report a created resource.
+     */
+    async createDecisionModelRuleRaw(args: {
+      projectId: string;
+      name: string;
+      /**
+       * Decision model id, e.g. `typesafe/jev-1.13`.
+       *
+       * Always saved with `api: "decisions"` on the model block, because that
+       * is what the editor saves: a model its provider also serves over chat
+       * (`gpt-6-luna`) only resolves as a decisions rule when the rule asks for
+       * it, and `DecisionModels.isDecisionsRule` is what reads it.
+       */
+      model: string;
+      /** The yes/no question the decision model answers about the text. */
+      question: string;
+      /** Name of the single BOOLEAN score the rule declares. */
+      scoreName: string;
+      enabled: boolean;
+      /** Fraction in [0, 1], the backend's own units — not the dialog's percentage. */
+      samplingRate?: number;
+    }): Promise<RawApiResult> {
+      const { status, message, location } = await rawFetch(
+        'POST',
+        '/v1/private/automations/evaluators/',
+        {
+          body: {
+            type: 'llm_as_judge',
+            action: 'evaluator',
+            name: args.name,
+            project_ids: [args.projectId],
+            sampling_rate: args.samplingRate ?? 1,
+            enabled: args.enabled,
+            code: {
+              model: { name: args.model, api: 'decisions' },
+              // Exactly one user message, text only: anything else is a
+              // different 400 from the same validator, which would read as the
+              // region refusal this exists to assert.
+              messages: [{ role: 'USER', content: `${args.question} {{output}}` }],
+              variables: { output: 'output.output' },
+              schema: [
+                { name: args.scoreName, type: 'BOOLEAN', description: args.question },
+              ],
+            },
+          },
+        },
+      );
+      return { status, message, location };
+    },
+
     /**
      * Create a THREAD-scope LLM-as-judge rule and return its id.
      *
@@ -6142,47 +6274,37 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * fallback for a response that carried no `projects`.
      */
     async resaveAutomationRuleFromReadBack(ruleId: string, projectId: string): Promise<void> {
-      const read = await rawFetch('GET', `/v1/private/automations/evaluators/${ruleId}`);
-      if (read.status !== 200) {
-        throw new Error(
-          `resaveAutomationRuleFromReadBack: GET ${ruleId} answered ${read.status}: ${read.message}`,
-        );
-      }
-      const rule = read.json as {
-        type?: string;
-        name?: string;
-        sampling_rate?: number;
-        enabled?: boolean;
-        trigger_scope?: string;
-        filters?: unknown;
-        projects?: Array<{ project_id?: string }>;
-        code?: unknown;
-      };
-      const readBackProjectIds = (rule.projects ?? [])
-        .map((p) => p.project_id)
-        .filter((id): id is string => typeof id === 'string' && id.length > 0);
-      const projectIds = readBackProjectIds.length > 0 ? readBackProjectIds : [projectId];
-      const { status, message } = await rawFetch(
-        'PATCH',
-        `/v1/private/automations/evaluators/${ruleId}`,
-        {
-          body: {
-            type: rule.type,
-            name: rule.name,
-            project_ids: projectIds,
-            sampling_rate: rule.sampling_rate,
-            enabled: rule.enabled,
-            trigger_scope: rule.trigger_scope,
-            ...(rule.filters === undefined ? {} : { filters: rule.filters }),
-            code: rule.code,
-          },
-        },
-      );
+      const { status, message } = await patchRuleFromReadBack(ruleId, projectId);
       if (status !== 204) {
         throw new Error(
           `resaveAutomationRuleFromReadBack: PATCH ${ruleId} expected 204, got ${status}: ${message}`,
         );
       }
+    },
+
+    /**
+     * Flip one rule's `enabled` flag through the same read-and-echo save, and
+     * hand back the status instead of throwing on it.
+     *
+     * The raw return is the whole point, and it is why this is not
+     * `resaveAutomationRuleFromReadBack` with a flag: since opik#9857 an UPDATE
+     * runs `DecisionModelRuleValidator` too, so enabling a decision-model rule
+     * the workspace's OpenRouter region does not serve is a 400 whose message
+     * is the assertion. A validator that only guarded the create would let a
+     * rule reach the scorer by the back door, and a helper that threw on the
+     * refusal could not tell that apart from a broken save.
+     *
+     * Everything else about the payload is deliberately the no-op save (see
+     * {@link resaveAutomationRuleFromReadBack}): only `enabled` differs from
+     * what the server returned, so a refusal can only be about the flag.
+     */
+    async setAutomationRuleEnabledRaw(
+      ruleId: string,
+      projectId: string,
+      enabled: boolean,
+    ): Promise<RawApiResult> {
+      const { status, message } = await patchRuleFromReadBack(ruleId, projectId, { enabled });
+      return { status, message };
     },
 
     /** One rule by id, including the `triggerScope` the pinned SDK cannot see. */
