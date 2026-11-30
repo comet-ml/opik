@@ -8,10 +8,12 @@ import com.comet.opik.api.evaluators.OnlineScoringStatus.State;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.llm.LlmProviderKeyNotConfiguredException;
+import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.util.Duration;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.ServerErrorException;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -76,6 +78,9 @@ class OnlineScoringStatusServiceTest {
                 Arguments.of(new ClientErrorException(randomMessage(), 403), Reason.AUTHENTICATION),
                 Arguments.of(new ClientErrorException(randomMessage(), 404), Reason.NOT_FOUND),
                 Arguments.of(new ClientErrorException(randomMessage(), 400), Reason.REJECTED),
+                Arguments.of(new BadRequestException(randomMessage(),
+                        new ProviderRequestRefusedException(ProviderRequestRefusedException.Reason.DESTINATION)),
+                        Reason.REFUSED),
                 Arguments.of(new ClientErrorException(randomMessage(), 408), Reason.TIMEOUT),
                 Arguments.of(new ClientErrorException(randomMessage(), 429), Reason.RATE_LIMITED),
                 Arguments.of(new ServerErrorException(randomMessage(), 503), Reason.SERVER_ERROR),

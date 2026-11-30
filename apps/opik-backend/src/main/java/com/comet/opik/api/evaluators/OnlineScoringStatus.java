@@ -58,6 +58,7 @@ public record OnlineScoringStatus(
         AUTHENTICATION("authentication"),
         NOT_FOUND("not_found"),
         REJECTED("rejected"),
+        REFUSED("refused"),
         RATE_LIMITED("rate_limited"),
         TIMEOUT("timeout"),
         UNREACHABLE("unreachable"),

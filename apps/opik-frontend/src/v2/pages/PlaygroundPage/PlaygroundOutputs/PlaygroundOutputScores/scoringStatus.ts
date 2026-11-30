@@ -24,6 +24,8 @@ const REASON_TEXT: Record<ONLINE_SCORING_REASON, string> = {
   [ONLINE_SCORING_REASON.AUTHENTICATION]: "The provider rejected the API key",
   [ONLINE_SCORING_REASON.NOT_FOUND]: "The provider doesn't serve this model",
   [ONLINE_SCORING_REASON.REJECTED]: "The provider rejected the request",
+  [ONLINE_SCORING_REASON.REFUSED]:
+    "Opik didn't send the request: check the rule's model and provider settings",
   [ONLINE_SCORING_REASON.RATE_LIMITED]: "The provider is rate limiting calls",
   [ONLINE_SCORING_REASON.TIMEOUT]: "The scoring call timed out",
   [ONLINE_SCORING_REASON.UNREACHABLE]: "The provider can't be reached",

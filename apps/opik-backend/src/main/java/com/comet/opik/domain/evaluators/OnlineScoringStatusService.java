@@ -5,6 +5,7 @@ import com.comet.opik.api.Trace;
 import com.comet.opik.api.evaluators.OnlineScoringStatus;
 import com.comet.opik.api.evaluators.OnlineScoringStatus.Reason;
 import com.comet.opik.api.evaluators.OnlineScoringStatus.State;
+import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.llm.LlmProviderKeyNotConfiguredException;
 import com.comet.opik.utils.JsonUtils;
@@ -84,6 +85,9 @@ public class OnlineScoringStatusService {
     public static Reason reasonOf(@NonNull Throwable error) {
         if (error instanceof LlmProviderKeyNotConfiguredException) {
             return Reason.NOT_CONFIGURED;
+        }
+        if (ProviderFailures.refusalMessage(error).isPresent()) {
+            return Reason.REFUSED;
         }
         if (!(error instanceof WebApplicationException webError)) {
             return Reason.OTHER;
