@@ -539,28 +539,39 @@ def fetch_openrouter_models() -> dict[str, OpenRouterCapabilities]:
 
 def fetch_openrouter_regions() -> dict[str, set[str]]:
     served_by_region = {}
+    alias_targets = {}
     for region, url in OPENROUTER_REGION_URLS.items():
         resp = requests.get(url, timeout=30)
         resp.raise_for_status()
-        served_by_region[region] = {
-            m["id"] for m in resp.json()["data"] if isinstance(m, dict) and isinstance(m.get("id"), str)
-        }
+        models = [m for m in resp.json()["data"] if isinstance(m, dict) and isinstance(m.get("id"), str)]
+        served_by_region[region] = {m["id"] for m in models}
         # Same outage rule as the model list: taken at its word, an empty list would mark every model as not served.
         if not served_by_region[region]:
             raise ValueError(f"the {region} model list is empty")
+        if region == "global":
+            alias_targets = {
+                m["id"]: (m.get("alias_target") or {}).get("slug") for m in models if m["id"].startswith("~")
+            }
+    return with_aliases_served_like_their_targets(served_by_region, alias_targets)
+
+
+def with_aliases_served_like_their_targets(
+    served_by_region: dict[str, set[str]], alias_targets: dict[str, str | None]
+) -> dict[str, set[str]]:
+    # The regional lists never include a `~` alias, even where the model it points to is served, so a regional host
+    # counts an alias as served when it serves the target. An alias that names no target stays visible everywhere.
+    for region, served in served_by_region.items():
+        if region == "global":
+            continue
+        served.update(alias for alias, target in alias_targets.items() if target is None or target in served)
     return served_by_region
 
 
 def openrouter_regions(model_ids: Iterable[str], served_by_region: dict[str, set[str]]) -> dict[str, list[str]]:
-    regions_by_id = {}
-    for model_id in model_ids:
-        regions = [region for region, served in served_by_region.items() if model_id in served]
-        # The regional lists never include a `~` alias, even when the model it points to is served there, so a live
-        # alias gets no regions line and stays visible in every region.
-        if model_id.startswith("~") and "global" in regions:
-            continue
-        regions_by_id[model_id] = regions
-    return regions_by_id
+    return {
+        model_id: [region for region, served in served_by_region.items() if model_id in served]
+        for model_id in model_ids
+    }
 
 
 # OpenRouter answers 404 for an id it no longer lists, so the picker shows only the ids it serves today.

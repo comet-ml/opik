@@ -346,10 +346,7 @@ class LlmModelRegistryServiceTest {
 
         var openRouterModels = service.getRegistry().get("openrouter");
 
-        assertThat(openRouterModels)
-                .filteredOn(model -> model.regions() == null)
-                .extracting(LlmModelDefinition::id)
-                .allSatisfy(id -> assertThat(id).startsWith("~"));
+        assertThat(openRouterModels).allSatisfy(model -> assertThat(model.regions()).as(model.id()).isNotNull());
         // The UI falls back to this model on EU and US servers (regionalFallbackModel), so it must stay served in each.
         assertThat(openRouterModels)
                 .filteredOn(model -> model.id().equals("openai/gpt-5.5"))
