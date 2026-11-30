@@ -22,15 +22,22 @@ type AgentDeeplink = {
   href: (prompt: string) => string;
 };
 
-const CLAUDE_CODE: AgentDeeplink = {
-  action: "open_claude_code",
-  agent: "Claude Code",
+const CLAUDE_DESKTOP: AgentDeeplink = {
+  action: "open_claude_desktop",
+  agent: "Claude",
   label: "Open in Claude",
   logo: claudeCodeLogo,
-  href: (prompt) => `claude-cli://open?q=${encodeURIComponent(prompt)}`,
+  href: (prompt) => `claude://code/new?q=${encodeURIComponent(prompt)}`,
 };
 
 const OTHER_AGENTS: AgentDeeplink[] = [
+  {
+    action: "open_claude_code",
+    agent: "Claude Code",
+    label: "Open in Claude Code (terminal)",
+    logo: claudeCodeLogo,
+    href: (prompt) => `claude-cli://open?q=${encodeURIComponent(prompt)}`,
+  },
   {
     action: "open_cursor",
     agent: "Cursor",
@@ -82,12 +89,12 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({ prompt }) => {
         size="xs"
         triggerClassName="-ml-px w-7 px-0"
         onPrimaryClick={() => {
-          handleOpen(CLAUDE_CODE);
-          window.location.href = CLAUDE_CODE.href(prompt);
+          handleOpen(CLAUDE_DESKTOP);
+          window.location.href = CLAUDE_DESKTOP.href(prompt);
         }}
       >
-        <img src={CLAUDE_CODE.logo} alt="" className="mr-1.5 size-3.5" />
-        {CLAUDE_CODE.label}
+        <img src={CLAUDE_DESKTOP.logo} alt="" className="mr-1.5 size-3.5" />
+        {CLAUDE_DESKTOP.label}
       </ButtonWithDropdownTrigger>
       <ButtonWithDropdownContent align="end">
         {OTHER_AGENTS.map((agent) => (
