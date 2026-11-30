@@ -121,6 +121,46 @@ Add individual items or batches. Items can include item-level assertions that ar
   ```
 </CodeBlocks>
 
+### Sync a suite from a file
+
+Keep your test items in a JSON or YAML file next to your agent code, and call `suite.sync` before each run.
+The suite then matches the file exactly:
+
+- An item with the same `data` keeps its id, so its experiment history continues. Its assertions,
+  description and execution policy are updated if they changed.
+- An item with new or changed `data` is added as a new item.
+- An item that is no longer in the file is deleted.
+
+All changes go into one new suite version, and no version is created when nothing changed. The file uses
+the same item format as `insert`, under an `items` key, and can also set the suite-level settings:
+
+```yaml title="suite.yaml" maxLines=1000 wordWrap
+global_assertions:
+  - The response is grounded in the provided context
+global_execution_policy:
+  runs_per_item: 1
+  pass_threshold: 1
+
+items:
+  - description: Project creation question
+    data:
+      question: How do I create a new project?
+      context: To create a new project, go to the Dashboard and click 'New Project'.
+    assertions:
+      - The response explains where to click
+```
+
+```python title="Python" wordWrap
+suite.sync("suite.yaml")
+```
+
+YAML files need `pyyaml` (`pip install pyyaml`). You can also pass a list of items, with
+`global_assertions` and `global_execution_policy` as arguments.
+
+<Note>
+  `sync` is available in the Python SDK.
+</Note>
+
 ### Define the task and run
 
 The task function receives each item's `data` and must return an object with `input` and `output` keys:

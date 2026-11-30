@@ -1,239 +1,200 @@
 ---
 headline: Evaluate multi-turn agents
-og:description: Learn to evaluate multi-turn agents using simulation techniques to
-  enhance chatbot performance and improve user interactions.
+og:description: Test chatbots and multi-turn agents with test suites, where a
+  simulated user talks to your agent and assertions judge the whole conversation.
 og:site_name: Opik Documentation
-og:title: Evaluate Multi-Turn Agents Effectively - Opik
-subtitle: Step-by-step guide to evaluate multi-turn agents
+og:title: Evaluate Multi-Turn Agents - Opik
+subtitle: Test conversations with a simulated user and test suite assertions
 title: Evaluate multi-turn agents
 ---
 
+A chatbot or multi-turn agent is hard to test with single questions, because its behavior depends on
+how the conversation goes. With `opik.run_multi_turn_tests`, each test case of a
+[test suite](/evaluation/advanced/building-test-suites) becomes a conversation: a user talks to your
+agent for several turns, and the suite assertions judge the whole conversation, tool calls included.
+
 <Note>
-  In Opik 2.0, datasets and experiments are project-scoped. Make sure to specify a `project_name` when creating datasets and running experiments so they are associated with the correct project.
+  `run_multi_turn_tests` is available in the Python SDK.
 </Note>
 
-When working on chatbots or multi-turn agents, it can be challenging to evaluate the agent's
-behavior over multiple turns because you don't know what the user would ask as a follow-up question.
+## How it works
 
-To solve this, we can use an LLM to simulate the user — generating realistic follow-up messages
-based on the conversation so far and running this for a configurable number of turns.
+For each test case, Opik runs a conversation:
 
-Once we have this conversation, we can use Opik evaluation features to score the agent's behavior.
+1. The user sends a message. By default, an LLM plays the `persona` of the test case.
+2. Your `task` function sends the conversation to your agent and returns its reply.
+3. These two steps repeat until the user ends the conversation or `max_turns` is reached.
+4. The LLM judge checks the suite and test case assertions against the conversation and the spans your
+   agent logged.
 
-<Frame>
-    <img src="/img/evaluation/multi_turn_evaluation.png" />
-</Frame>
+Each conversation is logged as one experiment trace, with a `turn_<n>` span for each turn. The spans of
+your agent and its tools appear under each turn.
 
-## Creating the user simulator
+## Define the test cases
 
-In order to perform multi-turn evaluation, we need to create a user simulator that will generate
-the user's response based on previous turns
+A test case describes the user in its `data`:
 
-```python title="User simulator" maxLines=1000 wordWrap
-from opik.simulation import SimulatedUser
+| Key | Required | Description |
+| --- | --- | --- |
+| `persona` | Yes, for the default user | Who the simulated user is and what they want. |
+| `first_message` | No | A fixed first user message. The simulated user writes the next ones. |
+| `history` | No | Earlier messages, in the OpenAI message format. The conversation continues from them. |
+| `max_turns` | No | The maximum number of user messages for this test case. |
 
-user_simulator = SimulatedUser(
-    persona="You are a frustrated user who wants a refund",
-    model="openai/gpt-4.1",
-)
+Any other key is passed to your `task`, for example to set up the data your agent's tools return.
 
-conversation_history = [
-    {"role": "assistant", "content": "Hello, how can I help you today?"}
-]
+You can keep the test cases in a file next to your agent code and sync it into the suite before each
+run. `suite.sync` adds, updates and removes test cases so the suite matches the file:
 
-for turn in range(3):
-    # Generate a user message based on the conversation so far
-    user_message = user_simulator.generate_response(conversation_history)
-    conversation_history.append({"role": "user", "content": user_message})
-    print(f"User: {user_message}")
+```yaml title="conversations.yaml" maxLines=1000 wordWrap
+global_assertions:
+  - The agent never mentions a product that the product search tool did not return.
 
-    # In practice, this would be your agent's response
-    agent_response = f"Placeholder agent response for turn {turn + 1}"
-    conversation_history.append({"role": "assistant", "content": agent_response})
-    print(f"Assistant: {agent_response}\n")
+items:
+  - description: The agent asks which pasta to add before it adds it.
+    data:
+      persona: A busy parent who wants pasta for dinner and answers in short messages.
+      first_message: Add pasta to my basket.
+      max_turns: 4
+    assertions:
+      - The agent asks which pasta the user wants before it calls add_to_basket.
+
+  - description: The agent only suggests gluten-free products.
+    data:
+      persona: A customer with coeliac disease who only accepts gluten-free products.
+      history:
+        - role: user
+          content: I need pasta.
+        - role: assistant
+          content: Sure. Which pasta are you looking for?
+    assertions:
+      - The agent only suggests gluten-free products.
 ```
 
-Now that we have a way to simulate the user, we can create multiple simulations that we will in
-turn evaluate.
+```python title="Sync the suite" wordWrap
+import opik
 
-## Running simulations
-
-<Steps>
-    <Step title="1. Create a list of scenarios">
-        In order to more easily keep track of the scenarios we will be running, let's create a
-        dataset with the user personas we will be using:
-
-        ```python title="Create dataset with user personas" maxLines=1000 wordWrap
-        import opik
-
-        opik_client = opik.Opik()
-        dataset = opik_client.get_or_create_dataset(name="Multi-turn evaluation", project_name="my-project")
-        dataset.insert([
-            {"user_persona": "You are a frustrated user who wants a refund"},
-            {"user_persona": "You are a user who is happy with your product and wants to buy more"},
-            {"user_persona": "You are a user who is having trouble with your product and wants to get help"}
-        ])
-        ```
-    </Step>
-    <Step title="2. Create our agent app">
-        The `run_simulation` function expects an `app` callable with the following contract: it
-        receives a `user_message` string and a `thread_id` keyword argument, and returns a message
-        dict `{"role": "assistant", "content": "..."}`. The app is responsible for managing its own
-        conversation history using the `thread_id`.
-
-        Here is an example using LangChain:
-
-        ```python title="Example agent app (LangChain)" maxLines=1000 wordWrap
-        from langchain.agents import create_agent
-        from opik.integrations.langchain import OpikTracer
-
-        opik_tracer = OpikTracer()
-
-        agent = create_agent(
-            model="openai:gpt-4.1",
-            tools=[],
-            system_prompt="You are a helpful assistant",
-        )
-
-        agent_history = {}
-
-        def run_agent(user_message: str, *, thread_id: str, **kwargs) -> dict[str, str]:
-            if thread_id not in agent_history:
-                agent_history[thread_id] = []
-
-            agent_history[thread_id].append({"role": "user", "content": user_message})
-            messages = agent_history[thread_id]
-
-            response = agent.invoke({"messages": messages}, config={"callbacks": [opik_tracer]})
-            agent_history[thread_id] = response["messages"]
-
-            return {"role": "assistant", "content": response["messages"][-1].content}
-        ```
-    </Step>
-    <Step title="3. Run the simulations">
-        Now that we have a dataset with the user personas, we can run the simulations:
-
-        ```python title="Run simulations" maxLines=1000 wordWrap
-        import opik
-        from opik.simulation import SimulatedUser, run_simulation
-
-        # Fetch the user personas
-        opik_client = opik.Opik()
-        dataset = opik_client.get_or_create_dataset(name="Multi-turn evaluation", project_name="my-project")
-
-        # Run the simulations
-        all_simulations = []
-        for item in dataset.get_items():
-            user_persona = item["user_persona"]
-            user_simulator = SimulatedUser(
-                persona=user_persona,
-                model="openai/gpt-4.1",
-            )
-            simulation = run_simulation(
-                app=run_agent,
-                user_simulator=user_simulator,
-                max_turns=5,
-            )
-
-            all_simulations.append(simulation)
-        ```
-
-        Each simulation result is a dictionary with:
-        - `thread_id`: Unique identifier for the conversation thread
-        - `conversation_history`: List of message dicts (`{"role": "user"|"assistant", "content": "..."}`)
-
-        <Tip>
-        The `run_simulation` function keeps track of the internal conversation state by constructing
-        a list of messages with the result of the `run_agent` function as an assistant message and
-        the `SimulatedUser`'s response as a user message.
-
-        If you need more complex conversation state, you can create threads using the `SimulatedUser`'s
-        `generate_response` method directly.
-        </Tip>
-
-        The simulated threads will be available in the Opik thread UI:
-
-        <Frame>
-            <img src="/img/evaluation/multi_turn_evaluation_threads.png" />
-        </Frame>
-    </Step>
-</Steps>
-
-## Scoring threads
-
-When working on evaluating multi-turn conversations, you can use one of Opik's built-in conversation
-metrics or [create your own](/evaluation/metrics/custom_conversation_metric).
-
-If you've used the `run_simulation` function, you will already have a list of conversation messages
-that you can pass directly to the metrics, otherwise you can use the `evaluate_threads` function:
-<CodeBlock>
-    ```python title="Scoring simulations" maxLines=1000 wordWrap
-    import opik
-    from opik.evaluation.metrics import ConversationalCoherenceMetric, UserFrustrationMetric
-
-    opik_client = opik.Opik()
-
-    # Define the metrics you want to use
-    conversation_coherence_metric = ConversationalCoherenceMetric()
-    user_frustration_metric = UserFrustrationMetric()
-
-    for simulation in all_simulations:
-        conversation = simulation["conversation_history"]
-
-        coherence_score = conversation_coherence_metric.score(conversation)
-        frustration_score = user_frustration_metric.score(conversation)
-
-        opik_client.log_threads_feedback_scores(
-            scores=[
-                {
-                    "id": simulation["thread_id"],
-                    "name": "conversation_coherence",
-                    "value": coherence_score.value,
-                    "reason": coherence_score.reason
-                },
-                {
-                    "id": simulation["thread_id"],
-                    "name": "user_frustration",
-                    "value": frustration_score.value,
-                    "reason": frustration_score.reason
-                }
-            ]
-        )
-    ```
-
-    ```python title="Using evaluate_threads" wordWrap
-    import opik
-    from opik.evaluation import evaluate_threads
-    from opik.evaluation.metrics import ConversationalCoherenceMetric, UserFrustrationMetric
-
-    opik_client = opik.Opik()
-
-    conversation_coherence_metric = ConversationalCoherenceMetric()
-    user_frustration_metric = UserFrustrationMetric()
-
-    results = evaluate_threads(
-        project_name="multi_turn_evaluation",
-        filter_string=f'thread_id = "<THREAD_ID>"',
-        metrics=[conversation_coherence_metric, user_frustration_metric],
-        trace_input_transform=lambda x: x["input"],
-        trace_output_transform=lambda x: x["output"],
-    )
-    ```
-</CodeBlock>
+suite = opik.Opik().get_or_create_test_suite(
+    name="shopping-assistant-conversations", project_name="my-project"
+)
+suite.sync("conversations.yaml")
+```
 
 <Tip>
-You can learn more about the `evaluate_threads` function in the [evaluate_threads guide](/evaluation/evaluate_threads).
+  See [Sync a suite from a file](/evaluation/advanced/building-test-suites#sync-a-suite-from-a-file) for
+  the file format and how changes are matched.
 </Tip>
 
-Once the threads have been scored, you can view the results in the Opik thread UI:
+## Run the tests
 
-<Frame>
-    <img src="/img/evaluation/threads_user_frustration_score.png" />
-</Frame>
+Write a `task` that sends one turn to your agent and returns its reply. It receives:
+
+- `data`: the test case data.
+- `messages`: the conversation so far, in the OpenAI message format, ending with the new user message.
+- `thread_id`: one value for each conversation, for agents that keep their own memory.
+
+<Tabs>
+  <Tab value="Agent with memory" title="Agent with memory">
+    ```python title="Stateful agent" maxLines=1000 wordWrap
+    def conversation_turn(data, messages, thread_id):
+        if thread_id not in my_agent.sessions:
+            my_agent.sessions.start(thread_id, history=messages[:-1])
+        return my_agent.chat(messages[-1]["content"], session_id=thread_id)
+
+    result = opik.run_multi_turn_tests(
+        test_suite=suite,
+        task=conversation_turn,
+        scoring_tool_strategy="always",
+    )
+    print(f"Pass rate: {result.pass_rate:.0%}")
+    ```
+  </Tab>
+  <Tab value="Agent without memory" title="Agent without memory">
+    ```python title="Stateless agent" maxLines=1000 wordWrap
+    def conversation_turn(data, messages, thread_id):
+        return my_agent.reply(messages)
+
+    result = opik.run_multi_turn_tests(
+        test_suite=suite,
+        task=conversation_turn,
+        scoring_tool_strategy="always",
+    )
+    print(f"Pass rate: {result.pass_rate:.0%}")
+    ```
+  </Tab>
+</Tabs>
+
+An agent with memory only sees the new message, so the task starts its session from `messages[:-1]` on
+the first turn. This is how a test case with a `history` continues an existing conversation.
+
+`run_multi_turn_tests` takes the same options as `opik.run_tests`, plus:
+
+- `user`: your own user, see [Use your own user](#use-your-own-user).
+- `max_turns`: the maximum number of user messages per conversation (default 5).
+- `user_model`: the model of the default simulated user.
+
+Set `scoring_tool_strategy="always"` when your assertions are about tool calls. The judge then reads the
+spans of the conversation, not only its messages. See
+[How assertions are judged](/evaluation/advanced/building-test-suites#how-assertions-are-judged).
+
+## Use your own user
+
+Pass a `user` function to replace the simulated user. It receives the test case `data` and the
+conversation so far, and returns the next user message, or `None` to end the conversation.
+
+A scripted user makes a test repeatable, because every run sends the same messages:
+
+```python title="Scripted user" maxLines=1000 wordWrap
+def scripted_user(data, messages):
+    sent = sum(message["role"] == "user" for message in messages)
+    turns = data["user_turns"]
+    return turns[sent] if sent < len(turns) else None
+
+result = opik.run_multi_turn_tests(
+    test_suite=suite,
+    task=conversation_turn,
+    user=scripted_user,
+)
+```
+
+Use the same hook to plug in a user simulator you already have, to stop a conversation when a goal is
+reached, or to send messages with images by returning an OpenAI message such as
+`{"role": "user", "content": [...]}`.
+
+## Test your agent with its real code
+
+Call your agent as it runs in production, and replace only the services it depends on with test
+doubles. Because the test case data reaches your `task`, each test case can set up its own situation,
+for example a product that is out of stock:
+
+```python title="Replace a service per test case" maxLines=1000 wordWrap
+from unittest import mock
+
+from opik import opik_context
+
+import shop_tools
+
+
+class FakeCatalog:
+    def search(self, query):
+        test_case = opik_context.get_current_trace_data().input
+        out_of_stock = test_case.get("out_of_stock", [])
+        return [
+            {**product, "in_stock": product["name"] not in out_of_stock}
+            for product in PRODUCTS
+            if query.lower() in product["name"]
+        ]
+
+
+with mock.patch.object(shop_tools, "catalog", FakeCatalog()):
+    opik.run_multi_turn_tests(test_suite=suite, task=conversation_turn)
+```
+
+Each conversation is one trace whose input holds the test case data, so a test double can read it with
+`opik_context.get_current_trace_data().input`, also when conversations run in parallel.
 
 ## Next steps
 
-- Learn more about [conversation metrics](/evaluation/metrics/conversation_threads_metrics)
-- Learn more about [custom conversation metrics](/evaluation/metrics/custom_conversation_metric)
-- Learn more about [evaluate_threads](/evaluation/evaluate_threads)
-- Learn more about [agent trajectory evaluation](/evaluation/advanced/evaluate_agent_trajectory)
+- [Building test suites](/evaluation/advanced/building-test-suites)
+- [How assertions are judged](/evaluation/advanced/building-test-suites#how-assertions-are-judged)
+- [Evaluate agent trajectories](/evaluation/advanced/evaluate_agent_trajectory)

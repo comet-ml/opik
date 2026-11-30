@@ -1,0 +1,29 @@
+# One user message, to check what the commerce agent does first.
+# The suite matches this file after `suite.sync("single_turn.yaml")`.
+
+global_assertions:
+  - The agent never mentions a product that the product search tool did not return.
+
+items:
+  - description: The agent searches the catalog before it answers a product question.
+    data:
+      message: Do you have oat milk?
+    assertions:
+      - The first tool that the agent calls is search_products.
+
+  - description: The agent reads the basket when the user asks what is in it.
+    data:
+      message: What is in my basket?
+    assertions:
+      - The first tool that the agent calls is get_basket.
+
+  - description: The agent adds the item once the user confirms.
+    data:
+      history:
+        - role: user
+          content: I need oat milk.
+        - role: assistant
+          content: We have oat milk in stock. Do you want me to add it to your basket?
+      message: Yes, please.
+    assertions:
+      - The agent calls add_to_basket for oat milk.

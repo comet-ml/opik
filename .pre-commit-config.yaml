@@ -87,6 +87,7 @@ repos:
             --disable-error-code,
             misc,
           ]
+        additional_dependencies: [types-PyYAML]
       - id: mypy
         name: 🤖 mypy — optimizer
         files: ^sdks/opik_optimizer

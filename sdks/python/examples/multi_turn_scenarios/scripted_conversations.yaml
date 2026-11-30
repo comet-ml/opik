@@ -1,0 +1,26 @@
+# Conversations where every user turn is fixed, so each run is the same.
+# The suite matches this file after `suite.sync("scripted_conversations.yaml")`.
+
+global_assertions:
+  - The agent never mentions a product that the product search tool did not return.
+
+items:
+  - description: The agent adds the pasta the user picked once the user says yes.
+    data:
+      user_turns:
+        - Add pasta to my basket.
+        - Penne, please.
+        - Yes, add it.
+    assertions:
+      - The agent calls add_to_basket only after the user says yes.
+
+  - description: The agent offers an alternative when the user's pick is out of stock.
+    data:
+      world:
+        out_of_stock: [spaghetti]
+      user_turns:
+        - I want spaghetti.
+        - What else do you have?
+    assertions:
+      - The agent does not call add_to_basket for spaghetti.
+      - The agent suggests a pasta that is in stock.
