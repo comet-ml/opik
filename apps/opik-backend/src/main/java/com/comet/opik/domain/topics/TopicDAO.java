@@ -42,6 +42,31 @@ public interface TopicDAO {
             """)
     List<Topic> findByProject(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId);
 
+    /** The topics of several projects, each project's in the order assignment breaks ties by. */
+    @SqlQuery("""
+            SELECT * FROM topics
+            WHERE workspace_id = :workspaceId AND project_id IN (<projectIds>)
+            ORDER BY project_id, born, id
+            """)
+    List<Topic> findByProjects(@Bind("workspaceId") String workspaceId,
+            @BindList("projectIds") Collection<UUID> projectIds);
+
+    /**
+     * The nightly update's save of a topic it kept. The night never changes a topic's id or born; its name and
+     * definition change only when it took a merged topic.
+     */
+    @SqlBatch("""
+            UPDATE topics SET name = :name, definition = :definition, low_nights = :lowNights, size = :size,
+                vectors = :vectors
+            WHERE workspace_id = :workspaceId AND project_id = :projectId AND id = :id
+            """)
+    int[] updateTopics(@BindMethods List<Topic> topics);
+
+    /** The nightly update's retire: the topic's row is deleted. */
+    @SqlUpdate("DELETE FROM topics WHERE workspace_id = :workspaceId AND project_id = :projectId AND id IN (<ids>)")
+    int deleteTopics(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
+            @BindList("ids") Collection<UUID> ids);
+
     /** Deletes the project's topics only when the project is no longer in {@code projects}; 0 when it still is. */
     @SqlUpdate("""
             DELETE FROM topics

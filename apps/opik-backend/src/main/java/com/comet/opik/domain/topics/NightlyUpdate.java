@@ -31,11 +31,12 @@ import java.util.stream.IntStream;
  * stay Other;</li>
  * <li>decisions become prototypes: the centre of every group given to a live topic is appended to its prototypes. The
  * memory keeps its prototypes whose held traces mostly stayed in Other, then the centre of every group the naming left
- * in Other (not a loose one), unless one kept is within {@code nightlySameMemory} of it;</li>
+ * in Other (not a loose one, nor one whose call failed), unless one kept is within {@code nightlySameMemory} of it;</li>
  * <li>the final assignment, as the discovery run's ({@link PrototypeAssigner}, with the {@code otherGate} Other
  * gate);</li>
  * <li>the lifecycle ({@link NightState#retireLowShare}): retirements on the share of the whole window, then a
- * reassignment when one happened, then the sizes;</li>
+ * reassignment when one happened; then {@link NightState#mergeOverlapping} folds a topic covering the same traces as a
+ * larger one into it, with a reassignment when one merged; then the sizes;</li>
  * <li>{@link #dropIdle}: a prototype that won no trace leaves, a live topic keeping at least one. The window is a
  * prototype's lifetime. A retired topic keeps no prototypes: a theme that comes back later is born as a new topic.</li>
  * </ol>
@@ -76,14 +77,14 @@ class NightlyUpdate {
                 : ForcedBirth.apply(state, candidates,
                         () -> liveTopics(state, window, before, recent, config.getNightlyTopicExamples()), maxTopics,
                         config, tasks);
-        return naming.map(named -> decided(state, window, config, owners, before, grouped, grouping, candidates,
-                big, named, memory));
+        return naming.then(named -> decided(state, window, config, tasks, owners, before, grouped, grouping,
+                candidates, big, named, memory));
     }
 
-    /** Steps d to g, once the naming has decided. */
-    private static Result decided(NightState state, NightWindow window, AlgorithmConfig config, int[] owners,
-            int[] before, int[] grouped, CandidateGrouper.Grouping grouping, List<NightGroup> candidates,
-            List<Integer> big, ForcedBirth.Named named, List<float[]> memory) {
+    /** Steps d to g, once the naming has decided, then the rename call when topics merged. */
+    private static NightStep<Result> decided(NightState state, NightWindow window, AlgorithmConfig config,
+            TopicTasks tasks, int[] owners, int[] before, int[] grouped, CandidateGrouper.Grouping grouping,
+            List<NightGroup> candidates, List<Integer> big, ForcedBirth.Named named, List<float[]> memory) {
         int d = window.dimensions();
         var map = named.groupMap();
         var forced = named.outcomes();
@@ -106,11 +107,15 @@ class NightlyUpdate {
         if (state.liveCount() < liveBefore) {
             last = assignFinal(state, window, config);
         }
+        var merges = state.mergeOverlapping(window.vectors(), last.labels(), d, config.getMergeCosine());
+        if (!merges.isEmpty()) {
+            last = assignFinal(state, window, config);
+        }
         var labels = last.labels();
         state.recordSizes(labels);
         // g. prototypes that won no trace in the last final assignment
         dropIdle(state, last);
-        return Result.builder()
+        var result = Result.builder()
                 .labels(labels)
                 .before(before)
                 .unassigned(grouped.length)
@@ -119,6 +124,24 @@ class NightlyUpdate {
                 .forced(forced)
                 .groupMap(Map.copyOf(map))
                 .build();
+        return rename(state, window, labels, merges, config.getNightlyTopicExamples(), tasks).map(renamed -> result);
+    }
+
+    /** The rename call over the topics that took others tonight; each gets its name. */
+    private static NightStep<Integer> rename(NightState state, NightWindow window, int[] labels,
+            List<TopicMerger.Merge> merges, int examples, TopicTasks tasks) {
+        return TopicMerger.rename(merges, state.getTopics().size(), state.live(),
+                t -> state.topic(t).getName(), (root, members) -> {
+                    var traces = IntStream.range(0, labels.length).filter(i -> labels[i] == root).toArray();
+                    return new TopicMerger.Merged(
+                            members.stream().map(t -> state.topic(t).getName()).toList(),
+                            members.stream().map(t -> state.topic(t).getDefinition()).toList(),
+                            (double) traces.length / labels.length,
+                            examples(window, traces, state.topic(root).getPrototypes(), examples));
+                }, tasks).map(names -> {
+                    names.forEach((root, name) -> state.topic(root).rename(name.name(), name.definition()));
+                    return names.size();
+                });
     }
 
     /**
@@ -174,8 +197,8 @@ class NightlyUpdate {
 
     /**
      * Step d's memory: the prototypes most of whose held traces are not in a placed group, then the centre of every
-     * group the naming left in Other (not a loose one; a new topic under {@code nightlyBigShare} included) that is not
-     * within {@code sameMemory} of one kept.
+     * group the naming left in Other (not a loose one, nor one whose call failed; a new topic under
+     * {@code nightlyBigShare} included) that is not within {@code sameMemory} of one kept.
      */
     private static List<float[]> memory(List<float[]> memory, int[] owners, int[] grouped,
             CandidateGrouper.Grouping grouping, Set<Integer> placed, List<ForcedBirth.Outcome> forced, int d,
@@ -290,47 +313,70 @@ class NightlyUpdate {
         for (boolean r : recent) {
             recentTotal += r ? 1 : 0;
         }
-        var out = new ArrayList<LiveTopic>();
-        for (int t : state.live()) {
-            var topic = state.topic(t);
-            int recentCount = 0;
-            var members = new ArrayList<Integer>();
-            for (int i = 0; i < n; i++) {
-                if (before[i] == t) {
-                    members.add(i);
-                    recentCount += recent[i] ? 1 : 0;
-                }
+        // One pass over the window buckets each live topic's members, in trace order.
+        var live = state.live();
+        var slot = new int[state.getTopics().size()];
+        Arrays.fill(slot, -1);
+        for (int k = 0; k < live.length; k++) {
+            slot[live[k]] = k;
+        }
+        var counts = new int[live.length];
+        var recentCounts = new int[live.length];
+        for (int i = 0; i < n; i++) {
+            int k = before[i] >= 0 && before[i] < slot.length ? slot[before[i]] : -1;
+            if (k >= 0) {
+                counts[k]++;
+                recentCounts[k] += recent[i] ? 1 : 0;
             }
-            int count = members.size();
+        }
+        var members = new int[live.length][];
+        for (int k = 0; k < live.length; k++) {
+            members[k] = new int[counts[k]];
+        }
+        var filled = new int[live.length];
+        for (int i = 0; i < n; i++) {
+            int k = before[i] >= 0 && before[i] < slot.length ? slot[before[i]] : -1;
+            if (k >= 0) {
+                members[k][filled[k]++] = i;
+            }
+        }
+        var out = new ArrayList<LiveTopic>(live.length);
+        for (int k = 0; k < live.length; k++) {
+            var topic = state.topic(live[k]);
             out.add(LiveTopic.builder()
-                    .topic(t)
+                    .topic(live[k])
                     .name(topic.getName())
                     .definition(topic.getDefinition())
-                    .share((double) count / n)
-                    .recentShare((double) recentCount / Math.max(1, recentTotal))
-                    .examples(examples(window, members.stream().mapToInt(Integer::intValue).toArray(),
-                            topic.getPrototypes(), examples))
+                    .share((double) counts[k] / n)
+                    .recentShare((double) recentCounts[k] / Math.max(1, recentTotal))
+                    .examples(examples(window, members[k], topic.getPrototypes(), examples))
                     .build());
         }
         return out;
     }
 
-    /** A topic's {@code examples} prompt texts among its member traces, picked as a group's. */
+    /**
+     * A topic's {@code examples} prompt texts among its member traces, picked as a group's: the texts, counts and first
+     * members of {@link IntentMerger#group}, so no vector is copied. Each text's nearness reads its first member's row
+     * in the window.
+     */
     private static List<String> examples(NightWindow window, int[] members, List<float[]> prototypes, int examples) {
         if (members.length == 0) {
             return List.of();
         }
         int d = window.dimensions();
-        var merged = IntentMerger.merge(window.texts(members), window.rows(members), d);
-        var sims = new double[merged.size()];
+        var groups = IntentMerger.group(window.texts(members));
+        var first = groups.firstIndex();
+        var sims = new double[groups.size()];
         for (int u = 0; u < sims.length; u++) {
+            int row = members[first[u]] * d;
             sims[u] = Double.NEGATIVE_INFINITY;
             for (var prototype : prototypes) {
-                sims[u] = Math.max(sims[u], VectorMath.dot(merged.vectors(), u * d, prototype, 0, d));
+                sims[u] = Math.max(sims[u], VectorMath.dot(window.vectors(), row, prototype, 0, d));
             }
         }
-        return GroupSummaries.pick(merged, IntStream.range(0, merged.size()).toArray(), 0, merged.size(),
-                merged.weights(), sims, examples, examples);
+        return GroupSummaries.pick(groups.texts(), first, IntStream.range(0, groups.size()).toArray(), 0,
+                groups.size(), groups.weights(), sims, examples, examples);
     }
 
     /**

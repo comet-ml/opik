@@ -8,6 +8,7 @@ import com.comet.opik.infrastructure.db.TopicRunModeMapper;
 import com.comet.opik.infrastructure.db.TopicRunStatusMapper;
 import com.comet.opik.infrastructure.db.UUIDArgumentFactory;
 import jakarta.annotation.Nullable;
+import org.jdbi.v3.core.mapper.Nested;
 import org.jdbi.v3.sqlobject.config.RegisterArgumentFactory;
 import org.jdbi.v3.sqlobject.config.RegisterColumnMapper;
 import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
@@ -19,6 +20,7 @@ import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -27,12 +29,13 @@ import java.util.UUID;
 /**
  * Every statement on {@code topic_projects}, a project's current topics state, never its history. Each group of
  * columns has its own writer and is never set by another: the run fields (the current or last run, discovery run,
- * nightly update or labelling pass), the list fields (the saved list, written by a run's save), and the backfill fields
- * (the topic vectors tick). A run moves {@code queued -> running -> saved | failed}, or through {@code cancelling} to
+ * nightly update or labelling pass), the list fields (the saved list, written by a run's save), the backfill fields
+ * (the topic vectors tick), and the night fields {@code last_night} and {@code not_reached_nights} (the planner's night
+ * pass, {@link TopicsNightPass}). A run moves {@code queued -> running -> saved | failed}, or through {@code cancelling} to
  * {@code failed}; every run statement is a compare-and-set on the project, the run id and the status it expects, so
  * one writer wins and a run that lost its row writes nothing. {@code failed_runs} and {@code first_failed_at} count
- * the failed discovery runs and nightly updates since the last saved one: a labelling pass, a cancel that is not the
- * run's fault and a stopped pod's requeue do not count. A row without {@code backfill_started_at} has no backfill yet; ClickHouse stays the only source of
+ * the failed discovery runs and nightly updates since the last saved one, and {@code last_failed_at} is when the last
+ * of them failed: a labelling pass, a cancel that is not the run's fault and a stopped pod's requeue do not count. A row without {@code backfill_started_at} has no backfill yet; ClickHouse stays the only source of
  * which traces have no vector.
  */
 @RegisterArgumentFactory(UUIDArgumentFactory.class)
@@ -158,6 +161,7 @@ public interface TopicProjectDAO {
                 failed_runs = failed_runs + IF(cancel_reason = 'deadline' AND run_mode <> 'labels', 1, 0),
                 first_failed_at = IF(cancel_reason = 'deadline' AND run_mode <> 'labels',
                     COALESCE(first_failed_at, run_started_at), first_failed_at),
+                last_failed_at = IF(cancel_reason = 'deadline' AND run_mode <> 'labels', :now, last_failed_at),
                 run_finished_at = :now, run_status = 'failed'
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND run_id = :runId
             AND run_status = 'cancelling'
@@ -174,6 +178,7 @@ public interface TopicProjectDAO {
             SET run_error_code = 'abandoned',
                 failed_runs = failed_runs + IF(run_mode = 'labels', 0, 1),
                 first_failed_at = IF(run_mode = 'labels', first_failed_at, COALESCE(first_failed_at, run_started_at)),
+                last_failed_at = IF(run_mode = 'labels', last_failed_at, :now),
                 run_finished_at = :now, run_status = 'failed'
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND run_id = :runId
             AND run_status IN ('running', 'cancelling') AND (heartbeat_at IS NULL OR heartbeat_at < :before)
@@ -186,6 +191,7 @@ public interface TopicProjectDAO {
             UPDATE topic_projects
             SET failed_runs = IF(run_mode = 'labels', failed_runs, 0),
                 first_failed_at = IF(run_mode = 'labels', first_failed_at, NULL),
+                last_failed_at = IF(run_mode = 'labels', last_failed_at, NULL),
                 run_finished_at = :finishedAt, run_status = 'saved'
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND run_id = :runId
             AND run_status = 'running'
@@ -199,6 +205,7 @@ public interface TopicProjectDAO {
             SET run_error_code = :code,
                 failed_runs = failed_runs + IF(run_mode = 'labels', 0, 1),
                 first_failed_at = IF(run_mode = 'labels', first_failed_at, COALESCE(first_failed_at, run_started_at)),
+                last_failed_at = IF(run_mode = 'labels', last_failed_at, :finishedAt),
                 run_finished_at = :finishedAt, run_status = 'failed'
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND run_id = :runId
             AND run_status = 'running'
@@ -280,12 +287,14 @@ public interface TopicProjectDAO {
     /**
      * Saves {@code runId}'s list on the project's row: a compare-and-set on {@code list_run_id}, which must still be
      * {@code expectedListRunId}, null for a discovery run. 0 when another run saved the project meanwhile, or the row is
-     * gone. {@code saved_runs} counts every save; {@code first_built_at} keeps the first.
+     * gone. {@code saved_runs} counts every save; {@code first_built_at} keeps the first. The labels fingerprint stays
+     * only when the labels were complete: MySQL sets the columns left to right, so it reads the old flag.
      */
     @SqlUpdate("""
             UPDATE topic_projects
             SET saved_runs = saved_runs + 1, first_built_at = COALESCE(first_built_at, :savedAt),
                 last_success_at = :savedAt, list_run_id = :runId, window_until = :windowUntil,
+                labels_fingerprint = IF(labels_complete, labels_fingerprint, NULL),
                 labels_complete = FALSE, other_vectors = :otherVectors, embed_model = :embedModel
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND list_run_id <=> :expectedListRunId
             """)
@@ -294,14 +303,24 @@ public interface TopicProjectDAO {
             @Bind("savedAt") Instant savedAt, @Bind("windowUntil") Instant windowUntil,
             @Nullable @Bind("otherVectors") PrototypeVectors otherVectors, @Bind("embedModel") String embedModel);
 
+    /** The workspace's next {@code limit} projects with a saved list, by project id after {@code after}. */
+    @SqlQuery("""
+            SELECT workspace_id, project_id FROM topic_projects
+            WHERE workspace_id = :workspaceId AND list_run_id IS NOT NULL AND project_id > :after
+            ORDER BY project_id
+            LIMIT :limit
+            """)
+    List<TopicProjectKey> findLists(@Bind("workspaceId") String workspaceId, @Bind("after") String after,
+            @Bind("limit") int limit);
+
     /**
      * Forgets the project's saved list, so its next discovery run builds a new one. The run and backfill fields stay.
      * 0 when the project has no row, or its run is not in one of {@code ended}: a run in flight keeps the list.
      */
     @SqlUpdate("""
             UPDATE topic_projects
-            SET list_run_id = NULL, window_until = NULL, labels_complete = FALSE, other_vectors = NULL,
-                embed_model = NULL
+            SET list_run_id = NULL, window_until = NULL, labels_complete = FALSE, labels_fingerprint = NULL,
+                other_vectors = NULL, embed_model = NULL
             WHERE workspace_id = :workspaceId AND project_id = :projectId
             AND (run_status IS NULL OR run_status IN (<ended>))
             """)
@@ -309,15 +328,29 @@ public interface TopicProjectDAO {
             @BindList("ended") Collection<TopicProject.RunStatus> ended);
 
     /**
-     * Marks the labels of the project's saved list complete. Only while the row still names {@code runId}: a pass that
-     * labelled an older run never marks a newer one. 0 when the row names another run or is gone.
+     * A nightly save that left no live topic: the project has no list again, and a later discovery run makes a new
+     * one. A compare-and-set on {@code list_run_id} as {@link #saveList}; the save still counts in {@code saved_runs}.
      */
     @SqlUpdate("""
-            UPDATE topic_projects SET labels_complete = TRUE
+            UPDATE topic_projects
+            SET saved_runs = saved_runs + 1, last_success_at = :savedAt, list_run_id = NULL, window_until = NULL,
+                labels_complete = FALSE, labels_fingerprint = NULL, other_vectors = NULL, embed_model = NULL
+            WHERE workspace_id = :workspaceId AND project_id = :projectId AND list_run_id <=> :expectedListRunId
+            """)
+    int clearList(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
+            @Bind("expectedListRunId") UUID expectedListRunId, @Bind("savedAt") Instant savedAt);
+
+    /**
+     * Marks the labels of the project's saved list complete, by the labeller of {@code fingerprint}. Only while the row
+     * still names {@code runId}: a pass that labelled an older run never marks a newer one. 0 when the row names
+     * another run or is gone.
+     */
+    @SqlUpdate("""
+            UPDATE topic_projects SET labels_complete = TRUE, labels_fingerprint = :fingerprint
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND list_run_id = :runId
             """)
     int markLabelsComplete(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
-            @Bind("runId") UUID runId);
+            @Bind("runId") UUID runId, @Bind("fingerprint") String fingerprint);
 
     @SqlQuery("SELECT * FROM topic_projects WHERE workspace_id = :workspaceId AND project_id IN (<projectIds>)")
     List<TopicProject> findProjects(@Bind("workspaceId") String workspaceId,
@@ -398,6 +431,116 @@ public interface TopicProjectDAO {
             WHERE workspace_id = :workspaceId AND project_id = :projectId
             """)
     int[] recordBackfills(@BindMethods List<TopicBackfillProgress> progress);
+
+    /**
+     * The night's candidates of {@code workspaceIds}: the projects with a saved list that the night on {@code night}
+     * has not looked at yet and that have no run in flight. The row the queue checks for an update is the source, so a
+     * project with topics but no list is not a candidate. A row whose run is an update queued since {@code nightStart}
+     * was the night's already, even if its {@code last_night} write failed: a failed one waits for the next night.
+     * Each row says whether its project was deleted: a deleted project keeps its rows until the sweep.
+     */
+    @SqlQuery("""
+            SELECT s.*, p.id IS NULL AS project_deleted
+            FROM topic_projects s
+            LEFT JOIN projects p ON p.workspace_id = s.workspace_id AND p.id = s.project_id
+            WHERE s.workspace_id IN (<workspaceIds>) AND s.list_run_id IS NOT NULL
+            AND (s.last_night IS NULL OR s.last_night < :night)
+            AND (s.run_status IS NULL OR s.run_status IN ('saved', 'failed'))
+            AND NOT COALESCE(s.run_mode = 'update' AND s.run_queued_at >= :nightStart, FALSE)
+            """)
+    @RegisterConstructorMapper(NightDue.class)
+    List<NightDue> findNightDue(@BindList("workspaceIds") Collection<String> workspaceIds,
+            @Bind("night") LocalDate night, @Bind("nightStart") Instant nightStart);
+
+    /** The night looked at the projects: updated or skipped them, for any reason. */
+    @SqlUpdate("""
+            UPDATE topic_projects SET last_night = :night, not_reached_nights = 0
+            WHERE workspace_id = :workspaceId AND project_id IN (<projectIds>)
+            """)
+    int markLooked(@Bind("workspaceId") String workspaceId, @BindList("projectIds") Collection<UUID> projectIds,
+            @Bind("night") LocalDate night);
+
+    /**
+     * The projects of {@code workspaceIds} with a list that the night did not look at, that does not cover the night (a
+     * list saved after the budget does), that the night did not queue an update for (as {@link #findNightDue}), and
+     * whose not-reached streak does not count the night yet: the ones {@link #markNotReached} writes. The streak expression is the same as there.
+     */
+    @SqlQuery("""
+            SELECT workspace_id, project_id FROM topic_projects
+            WHERE workspace_id IN (<workspaceIds>) AND list_run_id IS NOT NULL
+            AND (last_night IS NULL OR last_night < :night) AND (window_until IS NULL OR window_until < :night)
+            AND not_reached_nights < GREATEST(1, DATEDIFF(:night,
+                GREATEST(COALESCE(last_night, DATE(last_success_at), :night),
+                    COALESCE(DATE(last_success_at), last_night, :night))))
+            AND NOT COALESCE(run_mode = 'update' AND run_queued_at >= :nightStart, FALSE)
+            """)
+    List<TopicProjectKey> findNotReached(@BindList("workspaceIds") Collection<String> workspaceIds,
+            @Bind("night") LocalDate night, @Bind("nightStart") Instant nightStart);
+
+    /**
+     * The night's budget ended before the projects: their not-reached streak counts it, once. The streak is the nights
+     * since the last one that looked at the project, or since its last save when none did, at least 1. It comes from
+     * the dates alone, so writing it again for the same night changes nothing. {@link #findNotReached} uses the same
+     * expression.
+     */
+    @SqlUpdate("""
+            UPDATE topic_projects SET not_reached_nights = GREATEST(1, DATEDIFF(:night,
+                GREATEST(COALESCE(last_night, DATE(last_success_at), :night),
+                    COALESCE(DATE(last_success_at), last_night, :night))))
+            WHERE workspace_id = :workspaceId AND project_id IN (<projectIds>)
+            AND (last_night IS NULL OR last_night < :night) AND (window_until IS NULL OR window_until < :night)
+            """)
+    int markNotReached(@Bind("workspaceId") String workspaceId, @BindList("projectIds") Collection<UUID> projectIds,
+            @Bind("night") LocalDate night);
+
+    /** A project the night may look at ({@link #findNightDue}), and whether the project was deleted. */
+    record NightDue(@Nested TopicProject project, boolean projectDeleted) {
+    }
+
+    /** How the night on {@code night} ended for the projects of {@code workspaceIds}, for its end log. */
+    @SqlQuery("""
+            SELECT COALESCE(SUM(last_night = :night), 0) AS looked,
+                COALESCE(SUM(list_run_id IS NOT NULL AND (last_night IS NULL OR last_night < :night)
+                    AND (window_until IS NULL OR window_until < :night)
+                    AND NOT COALESCE(run_mode = 'update' AND run_queued_at >= :nightStart, FALSE)), 0) AS not_reached
+            FROM topic_projects
+            WHERE workspace_id IN (<workspaceIds>)
+            """)
+    @RegisterConstructorMapper(NightCounts.class)
+    NightCounts countNight(@BindList("workspaceIds") Collection<String> workspaceIds, @Bind("night") LocalDate night,
+            @Bind("nightStart") Instant nightStart);
+
+    /** The projects a night looked at, and the projects with a list it did not reach. */
+    record NightCounts(long looked, long notReached) {
+    }
+
+    /**
+     * {@code queued -> running} for a nightly update, only while the project still has a list that does not cover the
+     * night: its {@code window_until} is before {@code windowTo}, the night's start. 0 otherwise, as {@link #claim}.
+     */
+    @SqlUpdate("""
+            UPDATE topic_projects
+            SET run_status = 'running', run_started_at = :now, deadline_at = :deadline, heartbeat_at = :now
+            WHERE workspace_id = :workspaceId AND project_id = :projectId AND run_id = :runId
+            AND run_status = 'queued' AND list_run_id IS NOT NULL
+            AND (window_until IS NULL OR window_until < :windowTo)
+            """)
+    int claimUpdate(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
+            @Bind("runId") UUID runId, @Bind("now") Instant now, @Bind("deadline") Instant deadline,
+            @Bind("windowTo") Instant windowTo);
+
+    /**
+     * {@code queued -> failed} with {@code cancelled} for a nightly update whose project has no list any more, or whose
+     * list already covers the night (saved since it was queued). Not counted in {@code failed_runs}: it ran nothing.
+     */
+    @SqlUpdate("""
+            UPDATE topic_projects
+            SET run_finished_at = :now, run_error_code = 'cancelled', run_status = 'failed'
+            WHERE workspace_id = :workspaceId AND project_id = :projectId AND run_id = :runId
+            AND run_status = 'queued' AND (list_run_id IS NULL OR window_until >= :windowTo)
+            """)
+    int skipUpdate(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
+            @Bind("runId") UUID runId, @Bind("now") Instant now, @Bind("windowTo") Instant windowTo);
 
     /** The projects' whole rows: a deleted project has no topics state left. */
     @SqlUpdate("DELETE FROM topic_projects WHERE workspace_id = :workspaceId AND project_id IN (<projectIds>)")
