@@ -72,7 +72,8 @@ const PromptModelSelect = ({
   const [openProviderMenu, setOpenProviderMenu] =
     useState<COMPOSED_PROVIDER_TYPE | null>(null);
   const [isSelectOpen, setIsSelectOpen] = useState(false);
-  const { providerModels: registryProviderModels } = useLLMProviderModelsData();
+  const { providerModels: registryProviderModels, getModelUnavailableReason } =
+    useLLMProviderModelsData();
   const providerModels = useMemo<ProviderModelsMap>(
     () => mergeProviderModels(registryProviderModels, extraProviderModels),
     [extraProviderModels, registryProviderModels],
@@ -103,6 +104,8 @@ const PromptModelSelect = ({
     filteredGroups,
     modelProviderMapRef,
   } = useModelOptions(configuredProvidersList, providerModels, filterValue);
+
+  const unavailableReason = getModelUnavailableReason(value, provider);
 
   const selectedValue = useMemo(
     () =>
@@ -385,6 +388,19 @@ const PromptModelSelect = ({
           </div>
         </SelectContent>
       </Select>
+      {unavailableReason && (
+        <TooltipWrapper content={unavailableReason}>
+          <span
+            className={cn(
+              "comet-body-xs text-destructive",
+              compact ? "min-w-0 truncate" : "mt-1 block",
+            )}
+            data-testid="model-unavailable-reason"
+          >
+            {unavailableReason}
+          </span>
+        </TooltipWrapper>
+      )}
       {canUpdateAIProviders && (
         <ManageAIProviderDialog
           key={resetDialogKeyRef.current}
