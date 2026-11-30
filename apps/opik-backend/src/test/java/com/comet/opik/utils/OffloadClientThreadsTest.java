@@ -109,9 +109,9 @@ class OffloadClientThreadsTest {
     void stepAfterClientReply(String name, Supplier<Mono<?>> reply, Function<Callable<String>, Mono<String>> offload,
             Pools expected) {
         var actual = Pools.builder()
-                .reply(reply.get().map(__ -> pool()).block())
-                .withoutOffload(reply.get().flatMap(__ -> Mono.fromCallable(this::pool)).block())
-                .withOffload(reply.get().flatMap(__ -> offload.apply(this::pool)).block())
+                .reply(reply.get().map(__ -> OffloadTest.pool()).block())
+                .withoutOffload(reply.get().flatMap(__ -> Mono.fromCallable(OffloadTest::pool)).block())
+                .withOffload(reply.get().flatMap(__ -> offload.apply(OffloadTest::pool)).block())
                 .build();
 
         assertThat(actual).isEqualTo(expected);
@@ -122,12 +122,12 @@ class OffloadClientThreadsTest {
         // The streamer: subscribed on boundedElastic, each row written to the response in doOnNext
         var withoutOffload = clickHouseRows(5)
                 .subscribeOn(Schedulers.boundedElastic())
-                .map(__ -> pool())
+                .map(__ -> OffloadTest.pool())
                 .distinct()
                 .collectList()
                 .block();
         var withOffload = Offload.blockingEach(clickHouseRows(5))
-                .map(__ -> pool())
+                .map(__ -> OffloadTest.pool())
                 .distinct()
                 .collectList()
                 .block();
@@ -147,10 +147,10 @@ class OffloadClientThreadsTest {
                     .flatMap(__ -> clickHouseRows(1).next()));
 
             var actual = Pools.builder()
-                    .reply(flow.map(__ -> pool()).subscribeOn(workers).block())
-                    .withoutOffload(flow.map(__ -> pool()).subscribeOn(workers).block())
+                    .reply(flow.map(__ -> OffloadTest.pool()).subscribeOn(workers).block())
+                    .withoutOffload(flow.map(__ -> OffloadTest.pool()).subscribeOn(workers).block())
                     .withOffload(flow.transform(Offload::resumeOriginal)
-                            .map(__ -> pool())
+                            .map(__ -> OffloadTest.pool())
                             .subscribeOn(workers)
                             .contextWrite(context -> Offload.originalOn(context, workers))
                             .block())
@@ -194,9 +194,5 @@ class OffloadClientThreadsTest {
 
     private Mono<Long> clickHouseV2Query() {
         return AsyncUtils.usingClickHouseFuture(() -> clickHouseClient.query("SELECT 1"), QueryResponse::getReadRows);
-    }
-
-    private String pool() {
-        return Thread.currentThread().getName().replaceAll("(-\\d+)+$", "");
     }
 }

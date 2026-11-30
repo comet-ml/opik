@@ -110,7 +110,8 @@ class OffloadTest {
         assertThat(actual.getName()).startsWith("offload-request-");
     }
 
-    private String pool() {
-        return Thread.currentThread().getName().replaceAll("-\\d+$", "");
+    /** The current thread's pool: its name without the numeric suffixes ({@code ClickHouseWorker-3-1}). */
+    static String pool() {
+        return Thread.currentThread().getName().replaceAll("(-\\d+)+$", "");
     }
 }
