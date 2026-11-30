@@ -1681,8 +1681,7 @@ llmProviderTokenAuth:
   #     ranges, IPv6 unique-local (fc00::/7), multicast, wildcard, and unresolvable hosts
   #   - relaxed: no destination restrictions, for deployments whose auth service is internal
   # Description: SSRF guard applied to the customer-supplied token URL before each fetch. The Helm
-  # chart ships this strict default too; docker-compose ships 'relaxed' explicitly, so Compose
-  # installs are NOT covered by it
+  # chart and docker-compose ship this strict default too
   destinationGuard: ${LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD:-strict}
 
 llmProviderClient:
@@ -2374,11 +2373,11 @@ webhook:
   # Default: 5s
   # Description: HTTP connection timeout for webhook calls
   connectionTimeout: ${WEBHOOK_CONNECTION_TIMEOUT:-5s}
-  # Default: relaxed
+  # Default: strict
   # Description: Outbound destination policy for webhook URLs. 'strict' refuses loopback,
-  #   link-local, private and unresolvable destinations; 'relaxed' allows them, as self-hosted
-  #   deployments legitimately point webhooks at internal services
-  destinationGuard: ${WEBHOOK_DESTINATION_GUARD:-relaxed}
+  #   link-local, private and unresolvable destinations; 'relaxed' allows them, for deployments
+  #   that point webhooks at internal services
+  destinationGuard: ${WEBHOOK_DESTINATION_GUARD:-strict}
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https

@@ -4,7 +4,7 @@ templates:
   - templates/configmap-backend.yaml
 
 tests:
-  - it: renders the LLM provider destination guards as strict by default
+  - it: renders every destination guard as strict by default
     documentSelector:
       path: metadata.name
       value: opik-backend
@@ -20,7 +20,7 @@ tests:
           value: strict
       - equal:
           path: data.WEBHOOK_DESTINATION_GUARD
-          value: relaxed
+          value: strict
 
   - it: lets an install relax a guard for a private-network provider
     set:
