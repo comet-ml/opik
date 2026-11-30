@@ -205,6 +205,38 @@ const QUEUE_FORM_SUBMIT: Record<QueueFormMode, string> = {
 export const RETIRED_QUEUE_FORM_SUBMIT = 'Update queue';
 
 /**
+ * The chip id of one of the sheet's automation filter blocks, which is the
+ * second half of the `data-testid` `AutomationFilterBlocks` stamps on each one
+ * (`automation-filter-block-<id>`).
+ *
+ * The ids come from the Logs page's own chip definitions — `traceChipDefinitions`
+ * and `threadChipDefinitions` — because opik#9831 built the automation section
+ * out of those definitions rather than a list of its own. Kept as a union so a
+ * block a spec asks for is a block the product offers: a typo'd id would
+ * otherwise read as "the block never rendered" after a 15s locator timeout.
+ *
+ * Only the one id the estate's specs actually drive is listed, rather than the
+ * twenty the picker offers: an id with no spec behind it is a locator nothing
+ * has ever resolved. Adding one is copying its `id` and `label` from the
+ * relevant `*ChipDefinitions` file.
+ */
+export type AutomationFilterChipId = 'tags';
+
+/**
+ * The label the filter picker offers for each chip id — `ChipDefinition.label`,
+ * which is what `AutomationFilterBlocks` puts in its `SelectBox` options and in
+ * each block's header.
+ *
+ * Here as data, beside the ids, because a spec adding a block has to name the
+ * option it picks AND the block it then expects, and those are two different
+ * strings for the same thing. Deriving one from the other is what keeps a
+ * renamed label from silently selecting the wrong field.
+ */
+const AUTOMATION_FILTER_LABEL: Record<AutomationFilterChipId, string> = {
+  tags: 'Tags',
+};
+
+/**
  * `PREVIEW_SAMPLE_SIZE` from `AnnotatorView/annotatorViewData.ts` — the page
  * size the annotator card asks the traces endpoint for, which is what tells its
  * query apart from every other read of the same endpoint.
@@ -294,6 +326,161 @@ export class AnnotationQueueFormSheet {
   /** The submit for this mode — "Create queue" or "Save changes". */
   get submitButton(): Locator {
     return this.sheet.getByRole('button', { name: QUEUE_FORM_SUBMIT[this.mode], exact: true });
+  }
+
+  /**
+   * The automation section's on/off switch — "Add traces automatically"
+   * (opik#9831's `automation_enabled` field).
+   *
+   * Named by its `aria-label` rather than by the heading beside it, because the
+   * heading itself changes with the queue's scope ("Add traces automatically" /
+   * "Add threads automatically") while the control's contract does not.
+   */
+  get automationSwitch(): Locator {
+    return this.sheet.getByRole('switch', { name: 'Enable automation' });
+  }
+
+  /**
+   * Flip the automation switch to `enabled`, asserting both the state it was in
+   * and the state it ended in.
+   *
+   * Both halves matter. The switch is a toggle, so a click is only "turn it on"
+   * if it was off — and the automation section renders its filter blocks ONLY
+   * while the switch is on, so a spec that clicked a switch already in the
+   * target state would then be looking for blocks the sheet has just hidden,
+   * and would report that as a missing block rather than as a wrong premise.
+   */
+  async setAutomationEnabled(enabled: boolean): Promise<void> {
+    return test.step(`turn automation ${enabled ? 'on' : 'off'}`, async () => {
+      const toggle = this.automationSwitch;
+      await expect(
+        toggle,
+        `the automation switch must start ${enabled ? 'off' : 'on'} for this click to turn it ${enabled ? 'on' : 'off'}`,
+      ).toBeChecked({ checked: !enabled });
+      await toggle.click();
+      await expect(toggle, `the automation switch is now ${enabled ? 'on' : 'off'}`).toBeChecked({
+        checked: enabled,
+      });
+    });
+  }
+
+  /**
+   * One automation filter block, by the chip id DataTable-style `data-testid`
+   * carries — `automation-filter-block-<id>`, stamped by
+   * `AutomationFilterBlocks`.
+   *
+   * Addressed by id rather than by the header label next to it: the labels are
+   * display copy shared with the Logs filter chips, and two of them differ only
+   * by a prefix ("Trace feedback scores" / "Span feedback scores"), so a
+   * text-scoped block lookup is one copy change away from reading the wrong
+   * field's rows.
+   */
+  filterBlock(chipId: AutomationFilterChipId): Locator {
+    return this.sheet.getByTestId(`automation-filter-block-${chipId}`);
+  }
+
+  /**
+   * A filter block's operator cell — `OperatorCell`, whose `aria-label` is
+   * "Operator" inside every `QueryBuilderChipPopoverContent` row.
+   *
+   * Worth reading rather than assuming: the operator is stored alongside the
+   * value, and a rehydration that dropped it would fall back to the chip's
+   * `defaultOperator` — which for `tags` is `contains`, i.e. exactly the value
+   * a spec round-tripping a `contains` filter expects to see. So a spec that
+   * means to assert the STORED operator has to also store one the default
+   * cannot impersonate, or say plainly (as the create round-trip does) that the
+   * default is what it is checking.
+   */
+  filterBlockOperator(chipId: AutomationFilterChipId): Locator {
+    return this.filterBlock(chipId).getByRole('button', { name: 'Operator', exact: true });
+  }
+
+  /**
+   * A filter block's value input — `AutocompleteCell`'s
+   * `filter-chip-value-input`.
+   *
+   * The block's rows are not addressed individually: these specs drive
+   * single-row blocks, and asserting `toHaveCount(1)` on this locator (as
+   * {@link setFilterBlockValue} does) is what makes a block that grew a second
+   * row fail loudly instead of silently filling whichever input came first.
+   */
+  filterBlockValueInput(chipId: AutomationFilterChipId): Locator {
+    return this.filterBlock(chipId).getByTestId('filter-chip-value-input');
+  }
+
+  /**
+   * Add a filter block for `chipId` through the "Add filter" button and the
+   * picker it opens.
+   *
+   * The picker is a `SelectBox` rendered with `defaultOpen`, so it is already
+   * open when the picking row mounts and its options live in a Radix portal
+   * OUTSIDE the sheet — hence the page-scoped option lookup, where everything
+   * else here is sheet-scoped.
+   *
+   * Resolves once the block exists, so a caller can fill it immediately.
+   */
+  async addFilterBlock(chipId: AutomationFilterChipId): Promise<void> {
+    const label = AUTOMATION_FILTER_LABEL[chipId];
+    return test.step(`add the "${label}" automation filter block`, async () => {
+      await this.sheet.getByRole('button', { name: 'Add filter', exact: true }).click();
+      // Exact: "Tags" is a prefix of nothing here, but "Input"/"Output" and the
+      // two feedback-score entries are prefixes of each other, so the whole
+      // picker is matched exactly or not at all.
+      await this.page.getByRole('option', { name: label, exact: true }).click();
+      await expect(
+        this.filterBlock(chipId),
+        `the "${label}" block was added to the automation section`,
+      ).toHaveCount(1);
+    });
+  }
+
+  /**
+   * Type `value` into a filter block's value cell and commit it.
+   *
+   * The blur is the commit, not politeness: `AutocompleteCell` holds a local
+   * draft and calls `onChange` from its `onBlur`, so a `fill()` alone leaves the
+   * form state — and therefore the payload — carrying the OLD value while the
+   * input on screen shows the new one. That is the exact shape of a silent lost
+   * edit, so a spec about one must not reproduce it.
+   *
+   * The count assertion first: a block with two rows would otherwise have
+   * whichever input Playwright resolved first filled, and the other left as it
+   * was.
+   */
+  async setFilterBlockValue(chipId: AutomationFilterChipId, value: string): Promise<void> {
+    return test.step(`set the ${chipId} filter value to "${value}"`, async () => {
+      const input = this.filterBlockValueInput(chipId);
+      await expect(input, `the ${chipId} block holds exactly one value cell`).toHaveCount(1);
+      await input.fill(value);
+      await input.blur();
+      await expect(input, 'the value cell kept what was typed').toHaveValue(value);
+    });
+  }
+
+  /**
+   * The note the sheet shows when the stored automation carries filter groups
+   * beyond the first — the groups only the API can create, which the dialog
+   * does not edit and sends back untouched.
+   *
+   * Anchored end to end so the match is the note's own paragraph and not an
+   * ancestor that happens to contain it, and left as a pattern over the count
+   * and the scope word so a caller asserts the exact sentence it expects. That
+   * the note renders at all is the discriminating premise of any claim that
+   * those groups survived a save: a dialog that never loaded them would leave
+   * them alone just as convincingly as one that carried them back.
+   */
+  get apiFilterGroupsNote(): Locator {
+    return this.sheet.getByText(
+      /^(Traces|Threads) matching \d+ other filter groups? set through the API are added too\. They are kept as they are\.$/,
+    );
+  }
+
+  /** Dismiss the sheet through Cancel, discarding whatever it holds. */
+  async cancel(): Promise<void> {
+    return test.step(`cancel the ${this.mode} queue sheet`, async () => {
+      await this.sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await this.waitForClosed();
+    });
   }
 
   /**

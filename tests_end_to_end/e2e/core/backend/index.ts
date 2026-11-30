@@ -86,6 +86,8 @@ export {
   type AnnotationQueueWrite,
   type AnnotationQueueItemRef,
   type QueueAutomationRef,
+  type QueueAutomationFilterRef,
+  type QueueFilterAutomationRef,
   type QueueScoreConditionRef,
   type AlertWrite,
   type AlertDetail,

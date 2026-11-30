@@ -1,4 +1,4 @@
-export { test, expect } from './missing-trace-spans.fixture';
+export { test, expect } from './automation-tag-routed-traces.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -652,3 +652,7 @@ export {
   ORPHANS_CHIP_LABEL,
   SPANS_DEFAULT_PINNED_CHIPS,
 } from './missing-trace-spans.fixture';
+export type {
+  AutomationTagRoutedTracesRef,
+  AutomationTagRoutedTracesFixtures,
+} from './automation-tag-routed-traces.fixture';

@@ -863,6 +863,16 @@ export interface TraceBatchSeed {
    * absent value and a present one are different seeds.
    */
   environment?: string;
+  /**
+   * The trace's `tags`.
+   *
+   * Sent only when supplied, and deliberately not defaulted to `[]`: an untagged
+   * trace answers `GET /traces/{id}` with the field ABSENT, so "never tagged"
+   * and "tagged with nothing" are different rows — and a `tags contains` filter
+   * reads them differently. A seed whose whole point is that one trace carries a
+   * tag and its batch-mate does not has to be able to write either.
+   */
+  tags?: string[];
 }
 
 /**
@@ -1415,6 +1425,49 @@ export interface QueueAutomationRef {
   groups: QueueScoreConditionRef[][];
 }
 
+/**
+ * One automation filter, as the API stores and returns it — the shape opik#9831
+ * replaced score conditions with, which can read anything the Logs trace and
+ * thread filters read rather than feedback scores alone.
+ *
+ * A sibling of {@link QueueScoreConditionRef} rather than a widening of it: that
+ * shape is the score condition the dialog's feedback-score block writes, with a
+ * numeric `value` and a three-operator union, and every existing caller compares
+ * whole groups of it with `toEqual`. This one is the wire record — `value` is
+ * the string the API round-trips (`'4'`, not `4`), `operator` is any of the Logs
+ * filter operators, and `key` is present only for the keyed fields
+ * (`feedback_scores`, `metadata`, `usage`). Keeping them apart means a spec
+ * asserting a `tags contains` round-trip cannot be satisfied by a read that
+ * coerced the value to a number, which is precisely the kind of silent rewrite
+ * the round-trip exists to catch.
+ *
+ * `key` is OMITTED rather than null when the field carries none: the API leaves
+ * the key out of its response for an unkeyed filter, and a `toEqual` over the
+ * whole group is the assertion these specs make.
+ */
+export interface QueueAutomationFilterRef {
+  field: string;
+  operator: string;
+  key?: string;
+  value: string;
+}
+
+/**
+ * A queue's automation block read WITHOUT narrowing its filters to feedback
+ * scores — the counterpart of {@link QueueAutomationRef} for the non-score
+ * filters opik#9831 added.
+ *
+ * `filterGroups` is the whole OR-of-ANDs structure, so a spec compares it with
+ * `toEqual` instead of reaching into it: finding "my group" inside the response
+ * would pass just as well against an automation that also carried groups nobody
+ * configured, which is the half a disable-save regression breaks.
+ */
+export interface QueueFilterAutomationRef {
+  enabled: boolean;
+  maxItemsInQueue: number | null;
+  filterGroups: QueueAutomationFilterRef[][];
+}
+
 /** One row of `POST /v1/private/annotation-queues/{id}/items/search`. */
 export interface AnnotationQueueItemRef {
   id: string;
@@ -1506,6 +1559,18 @@ export interface AnnotationQueueWrite {
     enabled: boolean;
     maxItemsInQueue?: number;
     groups?: QueueScoreConditionRef[][];
+    /**
+     * Automation filter groups written verbatim — the general form of `groups`,
+     * for the non-score fields opik#9831 opened automation up to.
+     *
+     * Alongside `groups` rather than replacing it so the specs that write score
+     * conditions keep saying what they mean (a named score and a threshold)
+     * while a spec about `tags contains` can say that. Supplying both is a
+     * caller error and throws: the two would have to be merged into one
+     * `filter_groups`, and the order a merge chose would silently decide what
+     * a round-trip assertion compares against.
+     */
+    filterGroups?: QueueAutomationFilterRef[][];
   };
 }
 
@@ -7537,6 +7602,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
             ...(trace.input === undefined ? {} : { input: trace.input }),
             ...(trace.output === undefined ? {} : { output: trace.output }),
             ...(trace.metadata === undefined ? {} : { metadata: trace.metadata }),
+            ...(trace.tags === undefined ? {} : { tags: trace.tags }),
           })),
         },
         204,
@@ -8109,6 +8175,13 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * caller-supplied because creation answers 201 with no body.
      */
     async createAnnotationQueue(queue: AnnotationQueueWrite): Promise<RawApiResult> {
+      if (queue.automation?.groups && queue.automation.filterGroups) {
+        throw new Error(
+          `createAnnotationQueue('${queue.name}'): pass either automation.groups (score ` +
+            `conditions) or automation.filterGroups (raw filters), not both — merging them ` +
+            `would decide the stored order behind the caller's back.`,
+        );
+      }
       const { status, message } = await rawFetch('POST', '/v1/private/annotation-queues', {
         body: {
           id: queue.id,
@@ -8135,6 +8208,21 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
                             operator: condition.operator,
                             key: condition.scoreName,
                             value: String(condition.value),
+                          })),
+                        ),
+                      }
+                    : {}),
+                  ...(queue.automation.filterGroups
+                    ? {
+                        // Verbatim: the caller's filters ARE the subject of a round-trip
+                        // assertion, so nothing here may normalise a field, an operator or
+                        // a value on the way out.
+                        filter_groups: queue.automation.filterGroups.map((group) =>
+                          group.map((filter) => ({
+                            field: filter.field,
+                            operator: filter.operator,
+                            ...(filter.key === undefined ? {} : { key: filter.key }),
+                            value: filter.value,
                           })),
                         ),
                       }
@@ -8205,6 +8293,100 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
               scoreName: String(condition.key ?? ''),
               operator,
               value: Number(condition.value),
+            };
+          }),
+        ),
+      };
+    },
+
+    /**
+     * A queue's automation block with its filter groups read VERBATIM, or null
+     * when the queue carries none.
+     *
+     * The sibling of {@link getAnnotationQueueAutomation}, which exists because
+     * that one throws on any filter whose field is not `feedback_scores` — the
+     * narrowing that made it a faithful reader of the score conditions it
+     * replaced, and that makes it unable to see the `tags`, `number_of_messages`
+     * or `usage.total_tokens` filters opik#9831 opened automation up to.
+     *
+     * Nothing here coerces: `value` stays the string the API answered (a reader
+     * that turned `'0.8'` into `0.8` would make a round-trip assertion pass over
+     * a build that rewrote the stored value), and `key` is omitted rather than
+     * emptied when the filter carries none, so a whole-group `toEqual` is
+     * comparing the API's own shape.
+     *
+     * Read through `rawFetch` for the same reason the score reader is: the
+     * pinned SDK's queue type declares no `automation` at all, so a typed read
+     * would present a queue that stored nothing exactly like one that stored
+     * everything.
+     */
+    async getAnnotationQueueFilterAutomation(
+      id: string,
+    ): Promise<QueueFilterAutomationRef | null> {
+      const { status, message, json } = await rawFetch(
+        'GET',
+        `/v1/private/annotation-queues/${id}`,
+      );
+      if (status !== 200) {
+        throw new Error(
+          `getAnnotationQueueFilterAutomation('${id}'): expected 200, got ${status}: ${message}`,
+        );
+      }
+      const automation = (
+        json as {
+          automation?: {
+            enabled?: boolean;
+            max_items_in_queue?: number;
+            filter_groups?: Array<Array<Record<string, unknown>>>;
+          };
+        }
+      ).automation;
+      if (automation == null) return null;
+      if (typeof automation.enabled !== 'boolean') {
+        throw new Error(
+          `getAnnotationQueueFilterAutomation('${id}'): automation carried no boolean 'enabled'.`,
+        );
+      }
+      const groups = automation.filter_groups;
+      if (groups !== undefined && !Array.isArray(groups)) {
+        throw new Error(
+          `getAnnotationQueueFilterAutomation('${id}'): 'filter_groups' was present but not an ` +
+            `array (got ${typeof groups}).`,
+        );
+      }
+      return {
+        enabled: automation.enabled,
+        maxItemsInQueue:
+          typeof automation.max_items_in_queue === 'number' ? automation.max_items_in_queue : null,
+        filterGroups: (groups ?? []).map((group, groupIndex) =>
+          group.map((filter, filterIndex) => {
+            // Asserted rather than defaulted. A filter missing its field or
+            // operator is a response no caller can act on, and `String(undefined)`
+            // would hand `toEqual` the string 'undefined' to fail on instead of
+            // naming which filter came back malformed.
+            const { field, operator, key, value } = filter;
+            if (typeof field !== 'string' || typeof operator !== 'string') {
+              throw new Error(
+                `getAnnotationQueueFilterAutomation('${id}'): filter_groups[${groupIndex}]` +
+                  `[${filterIndex}] carried no string field/operator ` +
+                  `(got field=${typeof field}, operator=${typeof operator}).`,
+              );
+            }
+            if (typeof value !== 'string') {
+              throw new Error(
+                `getAnnotationQueueFilterAutomation('${id}'): filter_groups[${groupIndex}]` +
+                  `[${filterIndex}] ('${field} ${operator}') answered a non-string value ` +
+                  `(${typeof value}); the API stores filter values as strings.`,
+              );
+            }
+            return {
+              field,
+              operator,
+              // Absent and empty are different answers: an unkeyed filter omits
+              // the key, and a keyed one that lost its key is a stored filter
+              // that no longer names a score.
+              ...(key === undefined ? {} : { key: String(key) }),
+              value,
             };
           }),
         ),
