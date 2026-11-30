@@ -8,6 +8,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.infrastructure.net.DestinationGuardDnsResolver;
+import com.comet.opik.infrastructure.net.DestinationGuardException;
 import com.comet.opik.infrastructure.net.LoggableUrl;
 import com.comet.opik.utils.RetryUtils;
 import jakarta.inject.Inject;
@@ -46,6 +47,9 @@ public class WebhookHttpClient {
 
     private static final String USER_AGENT_VALUE = "Opik-Webhook/1.0";
     public static final String BEARER_PREFIX = "Bearer ";
+
+    public static final String REFUSED_HINT = " (self-hosted deployments sending webhooks to internal services can"
+            + " set WEBHOOK_DESTINATION_GUARD=relaxed)";
 
     private final @NonNull Client httpClient;
     private final @NonNull WebhookConfig webhookConfig;
@@ -116,7 +120,7 @@ public class WebhookHttpClient {
             String workspaceId) {
         return Mono.<String>create(sink -> {
             try {
-                destinationGuard.validate(event.getUrl());
+                validateDestination(event.getUrl());
 
                 var target = httpClient.target(event.getUrl());
                 var requestBuilder = target.request(MediaType.APPLICATION_JSON);
@@ -183,6 +187,14 @@ public class WebhookHttpClient {
                 .doFinally(signalType -> {
                     log.debug("Webhook '{}' request completed with signal: '{}'", event.getId(), signalType);
                 });
+    }
+
+    private void validateDestination(String url) {
+        try {
+            destinationGuard.validate(url);
+        } catch (DestinationGuardException exception) {
+            throw new DestinationGuardException(exception.getMessage() + REFUSED_HINT, exception);
+        }
     }
 
     private boolean isSuccessfulResponse(Response response) {
