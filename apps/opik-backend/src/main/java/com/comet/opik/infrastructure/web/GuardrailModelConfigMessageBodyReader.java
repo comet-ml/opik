@@ -37,8 +37,8 @@ public class GuardrailModelConfigMessageBodyReader implements MessageBodyReader<
             return JsonUtils.getMapper().readValue(entityStream, GuardrailModelConfig.class);
         } catch (JsonProcessingException exception) {
             // Jersey turns a reader's IOException into a bare 400, so the message names the part.
-            throw new BadRequestException(
-                    "Unable to process the config part as JSON. " + exception.getOriginalMessage());
+            throw new BadRequestException("Unable to process the config part as JSON, error '%s'"
+                    .formatted(exception.getOriginalMessage()));
         }
     }
 }

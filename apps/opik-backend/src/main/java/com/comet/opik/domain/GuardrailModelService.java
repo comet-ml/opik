@@ -90,7 +90,8 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
 
         template.inTransaction(WRITE, handle -> {
             try {
-                handle.attach(GuardrailModelDAO.class).save(id, workspaceId, name, description, config, userName);
+                handle.attach(GuardrailModelDAO.class).save(id, workspaceId, name, description, versioned(config),
+                        userName);
             } catch (UnableToExecuteStatementException exception) {
                 if (exception.getCause() instanceof SQLIntegrityConstraintViolationException) {
                     throw new EntityAlreadyExistsException(new ErrorMessage(List.of(MODEL_ALREADY_EXISTS)));
@@ -150,8 +151,10 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
         // Blank removes the description, as on create; the DAO stores an empty one as none.
         String newDescription = description != null && description.isBlank() ? "" : description;
 
+        var newConfig = config == null ? null : versioned(config);
+
         int updated = template.inTransaction(WRITE, handle -> handle.attach(GuardrailModelDAO.class)
-                .update(id, workspaceId, newDescription, config, userName));
+                .update(id, workspaceId, newDescription, newConfig, userName));
         if (updated == 0) {
             throw new NotFoundException(MODEL_NOT_FOUND);
         }
@@ -232,5 +235,10 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
                         .latestRun(runsById.get(model.latestRunId()))
                         .build())
                 .toList();
+    }
+
+    /** The config as stored: the server sets its version, whatever a request says. */
+    private static GuardrailModelConfig versioned(GuardrailModelConfig config) {
+        return config.toBuilder().version(GuardrailModelConfig.VERSION).build();
     }
 }

@@ -139,7 +139,7 @@ class GuardrailModelsToggleOffResourceTest {
         var multiPart = new FormDataMultiPart().field("name", randomUUID().toString()).field("description",
                 randomUUID().toString());
         multiPart.bodyPart(new FormDataBodyPart("config",
-                JsonUtils.writeValueAsString(new GuardrailModelConfig(randomUUID().toString())),
+                JsonUtils.writeValueAsString(GuardrailModelConfig.builder().prompt(randomUUID().toString()).build()),
                 MediaType.APPLICATION_JSON_TYPE));
         multiPart.bodyPart(new FormDataBodyPart("file",
                 new ByteArrayInputStream("{\"text\": \"t\", \"label\": \"yes\"}".getBytes(StandardCharsets.UTF_8)),

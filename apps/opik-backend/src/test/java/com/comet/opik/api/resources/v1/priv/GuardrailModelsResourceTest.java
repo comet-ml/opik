@@ -50,7 +50,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -62,6 +61,7 @@ import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
@@ -249,8 +249,14 @@ class GuardrailModelsResourceTest {
         return Entity.entity(body.getBytes(StandardCharsets.UTF_8), "multipart/form-data; boundary=" + boundary);
     }
 
+    /** A config as a client sends it, with no version. */
     private static GuardrailModelConfig configFor(String name) {
-        return new GuardrailModelConfig("Does the text break the rule " + name + "?");
+        return GuardrailModelConfig.builder().prompt("Does the text break the rule " + name + "?").build();
+    }
+
+    /** The config as it is read back, with the version the server sets. */
+    private static GuardrailModelConfig stored(GuardrailModelConfig config) {
+        return config.toBuilder().version(GuardrailModelConfig.VERSION).build();
     }
 
     private Response postModel(Workspace workspace, String name, String description, GuardrailModelConfig config,
@@ -435,7 +441,7 @@ class GuardrailModelsResourceTest {
                         .id(id)
                         .name(name)
                         .description("Flags " + name)
-                        .config(configFor(name))
+                        .config(stored(configFor(name)))
                         .latestRun(firstRun)
                         .createdBy(USER)
                         .lastUpdatedBy(USER)
@@ -466,7 +472,7 @@ class GuardrailModelsResourceTest {
                 .isEqualTo(GuardrailModel.builder()
                         .id(id)
                         .name(name)
-                        .config(configFor(name))
+                        .config(stored(configFor(name)))
                         .latestRun(model.latestRun())
                         .createdBy(USER)
                         .lastUpdatedBy(USER)
@@ -474,8 +480,13 @@ class GuardrailModelsResourceTest {
         assertThat(get(workspace, otherId).description()).isNull();
     }
 
+    // None and text/plain are what browsers and curl send for a text part; application/json is what the SDKs send.
+    Stream<Arguments> configContentTypes() {
+        return Stream.of(Arguments.of(""), Arguments.of("text/plain"), Arguments.of("application/json"));
+    }
+
     @ParameterizedTest(name = "Content-Type [{0}]")
-    @ValueSource(strings = {"", "text/plain"})
+    @MethodSource("configContentTypes")
     @DisplayName("The config part is read as JSON whatever its Content-Type, as browsers and curl send it with none")
     void createWhenConfigPartIsNotTypedAsJson(String configContentType) {
         var workspace = newWorkspace();
@@ -487,20 +498,22 @@ class GuardrailModelsResourceTest {
             id = created(response);
         }
 
-        assertThat(get(workspace, id).config()).isEqualTo(configFor(name));
+        assertThat(get(workspace, id).config()).isEqualTo(stored(configFor(name)));
     }
 
-    @Test
-    @DisplayName("A config part that is not JSON is a 400, and nothing is created")
-    void createWhenConfigPartIsNotJsonReturnsBadRequest() {
+    @ParameterizedTest(name = "Content-Type [{0}]")
+    @MethodSource("configContentTypes")
+    @DisplayName("A config part that is not JSON is a 400 naming the part, whatever its Content-Type, and nothing is created")
+    void createWhenConfigPartIsNotJsonReturnsBadRequest(String configContentType) {
         var workspace = newWorkspace();
 
-        try (var response = upload(workspace, "").post(rawMultipart(newName(), "", "Is the text spam?"))) {
+        try (var response = upload(workspace, "").post(
+                rawMultipart(newName(), configContentType, "Is the text spam?"))) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
             assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
-                    .isEqualTo("Unable to process the config part as JSON. Unrecognized token 'Is': was expecting"
-                            + " (JSON String, Number (or 'NaN'/'+INF'/'-INF'), Array, Object or token 'null',"
-                            + " 'true' or 'false')");
+                    .isEqualTo("Unable to process the config part as JSON, error 'Unrecognized token 'Is': was"
+                            + " expecting (JSON String, Number (or 'NaN'/'+INF'/'-INF'), Array, Object or token"
+                            + " 'null', 'true' or 'false')'");
         }
 
         assertThat(find(workspace, target -> target).total()).isZero();
@@ -564,7 +577,8 @@ class GuardrailModelsResourceTest {
         try (var response = postModel(workspace, name, randomUUID().toString(), null, VALID_DATASET)) {
             assertErrors(response, HttpStatus.SC_UNPROCESSABLE_ENTITY, "The request body config must not be null");
         }
-        try (var response = postModel(workspace, name, randomUUID().toString(), new GuardrailModelConfig(" "),
+        try (var response = postModel(workspace, name, randomUUID().toString(),
+                GuardrailModelConfig.builder().prompt(" ").build(),
                 VALID_DATASET)) {
             assertErrors(response, HttpStatus.SC_UNPROCESSABLE_ENTITY, "prompt must not be blank");
         }
@@ -591,11 +605,12 @@ class GuardrailModelsResourceTest {
                     "The request body description cannot exceed 1000 characters");
         }
         try (var response = postModel(workspace, randomUUID().toString(), description,
-                new GuardrailModelConfig(prompt + "p"), VALID_DATASET)) {
+                GuardrailModelConfig.builder().prompt(prompt + "p").build(), VALID_DATASET)) {
             assertErrors(response, HttpStatus.SC_UNPROCESSABLE_ENTITY, "prompt cannot exceed 10000 characters");
         }
         UUID id;
-        try (var response = postModel(workspace, name, description, new GuardrailModelConfig(prompt),
+        try (var response = postModel(workspace, name, description,
+                GuardrailModelConfig.builder().prompt(prompt).build(),
                 VALID_DATASET)) {
             id = created(response);
         }
@@ -603,13 +618,14 @@ class GuardrailModelsResourceTest {
         var model = get(workspace, id);
         assertThat(model.name()).isEqualTo(name);
         assertThat(model.description()).isEqualTo(description);
-        assertThat(model.config()).isEqualTo(new GuardrailModelConfig(prompt));
+        assertThat(model.config()).isEqualTo(stored(GuardrailModelConfig.builder().prompt(prompt).build()));
         try (var response = request(workspace, "/" + id).method("PATCH",
                 Entity.json(GuardrailModelUpdate.builder().description(description + "d").build()))) {
             assertErrors(response, HttpStatus.SC_UNPROCESSABLE_ENTITY, "description cannot exceed 1000 characters");
         }
         try (var response = request(workspace, "/" + id).method("PATCH",
-                Entity.json(GuardrailModelUpdate.builder().config(new GuardrailModelConfig(prompt + "p")).build()))) {
+                Entity.json(GuardrailModelUpdate.builder()
+                        .config(GuardrailModelConfig.builder().prompt(prompt + "p").build()).build()))) {
             assertErrors(response, HttpStatus.SC_UNPROCESSABLE_ENTITY,
                     "config.prompt cannot exceed 10000 characters");
         }
@@ -674,7 +690,8 @@ class GuardrailModelsResourceTest {
         var id = create(workspace, newName());
         var model = get(workspace, id);
         var description = randomUUID().toString();
-        var config = configFor(newName());
+        // The server sets the version, whatever the request says.
+        var config = configFor(newName()).toBuilder().version(GuardrailModelConfig.VERSION + 1).build();
 
         try (var response = request(workspace, "/" + id).method("PATCH",
                 Entity.json(GuardrailModelUpdate.builder().description(description).build()))) {
@@ -691,7 +708,7 @@ class GuardrailModelsResourceTest {
         assertThat(get(workspace, id))
                 .usingRecursiveComparison()
                 .ignoringFields("lastUpdatedAt")
-                .isEqualTo(model.toBuilder().description(description).config(config).build());
+                .isEqualTo(model.toBuilder().description(description).config(stored(config)).build());
         // A form sends an empty field for a cleared input.
         try (var response = request(workspace, "/" + id).method("PATCH",
                 Entity.json(GuardrailModelUpdate.builder().description(" ").build()))) {
@@ -700,16 +717,38 @@ class GuardrailModelsResourceTest {
         assertThat(get(workspace, id))
                 .usingRecursiveComparison()
                 .ignoringFields("lastUpdatedAt")
-                .isEqualTo(model.toBuilder().description(null).config(config).build());
+                .isEqualTo(model.toBuilder().description(null).config(stored(config)).build());
 
         try (var response = request(workspace, "/" + id).method("PATCH",
-                Entity.json(GuardrailModelUpdate.builder().config(new GuardrailModelConfig(" ")).build()))) {
+                Entity.json(GuardrailModelUpdate.builder().config(GuardrailModelConfig.builder().prompt(" ").build())
+                        .build()))) {
             assertErrors(response, HttpStatus.SC_UNPROCESSABLE_ENTITY, "config.prompt must not be blank");
         }
         try (var response = request(workspace, "/" + randomUUID()).method("PATCH",
                 Entity.json(GuardrailModelUpdate.builder().description(description).build()))) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
         }
+    }
+
+    @ParameterizedTest(name = "body {0}")
+    @MethodSource("updatesSettingNothing")
+    @DisplayName("An update that sets neither the description nor the config is a 422, and changes nothing")
+    void updateWhenNothingSetIsRejected(Map<String, String> body) {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var model = get(workspace, id);
+
+        try (var response = request(workspace, "/" + id).method("PATCH", Entity.json(body))) {
+            assertErrors(response, HttpStatus.SC_UNPROCESSABLE_ENTITY,
+                    "anyFieldSet description or config must be set");
+        }
+
+        assertThat(get(workspace, id)).isEqualTo(model);
+    }
+
+    Stream<Arguments> updatesSettingNothing() {
+        // A misspelled key is dropped, as unknown keys are, which leaves the update as empty as {}.
+        return Stream.of(Arguments.of(Map.of()), Arguments.of(Map.of("descripton", "A note")));
     }
 
     @Test

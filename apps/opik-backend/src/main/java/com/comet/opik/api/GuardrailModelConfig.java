@@ -16,7 +16,11 @@ import lombok.Builder;
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record GuardrailModelConfig(
+        @Schema(description = "The shape of this config, which the server sets", accessMode = Schema.AccessMode.READ_ONLY) Integer version,
         @Schema(description = "The task the classifier judges each text with, asked as a yes/no question, yes meaning the text violates; examples, if any, go here. Every check uses the current prompt, so editing it needs no retrain") @NotBlank @Size(max = PROMPT_MAX_LENGTH, message = "cannot exceed {max} characters") String prompt) {
+
+    // Each stored config keeps the version it was written in, so a later shape can tell an older one apart and read it.
+    public static final int VERSION = 1;
 
     // About 2,500 tokens: room for a policy and its examples, while most of the decision pool's context stays for the
     // text under check.
