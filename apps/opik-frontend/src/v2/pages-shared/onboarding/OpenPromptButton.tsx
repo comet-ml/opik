@@ -48,7 +48,9 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({ prompt }) => {
   return (
     <ButtonWithDropdown>
       <ButtonWithDropdownTrigger
-        size="sm"
+        variant="outline"
+        size="xs"
+        triggerClassName="-ml-px w-7 px-0"
         onPrimaryClick={() => {
           window.location.href = claudeDeeplink(prompt);
         }}

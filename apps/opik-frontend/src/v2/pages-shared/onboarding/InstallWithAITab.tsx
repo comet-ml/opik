@@ -5,6 +5,7 @@ import TimelineStep from "@/shared/TimelineStep/TimelineStep";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
 import { BASE_API_URL } from "@/api/api";
 import { INSTALL_OPIK_SKILLS_COMMAND } from "@/constants/shared";
+import { maskAPIKey } from "@/lib/utils";
 import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
 
 const OPIK_CLOUD_API_URL = "https://www.comet.com/opik/api";
@@ -53,6 +54,11 @@ const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
     projectName: agentName,
     apiKey,
   });
+  const displayedPrompt = buildInstrumentPrompt({
+    workspaceName,
+    projectName: agentName,
+    apiKey: apiKey && maskAPIKey(apiKey),
+  });
 
   return (
     <div className="flex flex-col gap-4 px-1">
@@ -65,7 +71,11 @@ const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
               </h4>
               <OpenPromptButton prompt={prompt} />
             </div>
-            <CodeSnippet title="Prompt" code={prompt} />
+            <CodeSnippet
+              title="Prompt"
+              code={displayedPrompt}
+              copyText={prompt}
+            />
           </div>
         </TimelineStep>
 

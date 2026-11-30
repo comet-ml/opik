@@ -1,30 +1,39 @@
-import React from "react";
+import React, { useState } from "react";
+import copy from "clipboard-copy";
+import { Check, Key } from "lucide-react";
+import { Button } from "@/ui/button";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { useUserApiKey } from "@/store/AppStore";
-import CopyButton from "@/shared/CopyButton/CopyButton";
-
-const VISIBLE_KEY_CHARS = 10;
+import { maskAPIKey } from "@/lib/utils";
 
 const ApiKeyChip: React.FC = () => {
   const apiKey = useUserApiKey();
+  const [copied, setCopied] = useState(false);
 
   if (!apiKey) return null;
 
+  const handleCopy = () => {
+    copy(apiKey);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
   return (
-    <div className="flex shrink-0 items-center overflow-hidden rounded-md border">
-      <span className="comet-body-xs border-r bg-primary-foreground px-2 py-1 text-muted-slate">
-        Your API key
-      </span>
-      <span className="px-2 py-1 font-code text-xs">
-        {apiKey.slice(0, VISIBLE_KEY_CHARS)}…
-      </span>
-      <CopyButton
-        text={apiKey}
-        message="API key copied to clipboard"
-        tooltipText="Copy the API key"
-        size="icon-2xs"
-        className="mr-1"
-      />
-    </div>
+    <TooltipWrapper content="Copy the API key">
+      <Button
+        variant="outline"
+        size="xs"
+        className="shrink-0"
+        onClick={handleCopy}
+      >
+        {copied ? (
+          <Check className="mr-1.5 size-3.5 shrink-0 text-primary" />
+        ) : (
+          <Key className="mr-1.5 size-3.5 shrink-0 text-amber-500" />
+        )}
+        {maskAPIKey(apiKey)}
+      </Button>
+    </TooltipWrapper>
   );
 };
 
