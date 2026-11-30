@@ -46,7 +46,8 @@ public enum OpenRouterRegion {
             return Optional.empty();
         }
         try {
-            return Optional.ofNullable(new URI(url).getHost());
+            // A trailing dot is the fully qualified form of the same host: "eu.openrouter.ai." still reaches the EU.
+            return Optional.ofNullable(new URI(url).getHost()).map(host -> StringUtils.removeEnd(host, "."));
         } catch (URISyntaxException exception) {
             return Optional.empty();
         }
