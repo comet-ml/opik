@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure.llm.openrouter;
 
+import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -12,6 +13,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 class OpenRouterRegionTest {
@@ -129,6 +131,16 @@ class OpenRouterRegionTest {
                 OpenRouterRegion chatRegion, OpenRouterRegion expected) {
             assertThat(OpenRouterDecisionModel.findUnservedRegion("typesafe/jev-1.13", decisionsRegion, chatRegion))
                     .isEqualTo(Optional.ofNullable(expected));
+        }
+
+        @Test
+        void namesTheRegionInTheRefusal() {
+            assertThat(OpenRouterDecisionModel.refusalIn(OpenRouterRegion.EU))
+                    .isEqualTo(ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_EU);
+            assertThat(OpenRouterDecisionModel.refusalIn(OpenRouterRegion.US))
+                    .isEqualTo(ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_US);
+            assertThatThrownBy(() -> OpenRouterDecisionModel.refusalIn(OpenRouterRegion.GLOBAL))
+                    .isInstanceOf(IllegalArgumentException.class);
         }
     }
 }

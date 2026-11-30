@@ -67,14 +67,6 @@ public class OpenRouterDecisionsClient implements DecisionsClient {
      */
     private static final Set<Integer> RETRYABLE_STATUSES = Set.of(429, 502, 529);
 
-    /**
-     * Regions a request is refused for when the model isn't served there. No entry for {@code UNKNOWN}: a host we
-     * don't recognise may be a proxy in front of openrouter.ai, so that request is sent and its answer decides.
-     */
-    private static final Map<OpenRouterRegion, ProviderRequestRefusedException.Reason> REGION_REFUSALS = Map.of(
-            OpenRouterRegion.EU, ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_EU,
-            OpenRouterRegion.US, ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_US);
-
     private final @NonNull RetriableHttpClient client;
     private final @NonNull LlmProviderClientConfig llmProviderClientConfig;
 
@@ -117,7 +109,7 @@ public class OpenRouterDecisionsClient implements DecisionsClient {
         return OpenRouterDecisionModel.findUnservedRegion(model,
                 OpenRouterRegion.fromUrl(llmProviderClientConfig.getOpenRouterDecisionsUrl()),
                 OpenRouterRegion.effective(config.baseUrl(), llmProviderClientConfig.getOpenRouterUrl()))
-                .map(REGION_REFUSALS::get);
+                .map(OpenRouterDecisionModel::refusalIn);
     }
 
     private DecisionsResponse processResponse(Response response) {

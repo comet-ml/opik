@@ -1,6 +1,8 @@
 package com.comet.opik.infrastructure.llm.openrouter;
 
+import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
 import lombok.Getter;
+import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 
 import java.util.Arrays;
@@ -39,7 +41,8 @@ public enum OpenRouterDecisionModel {
     /**
      * Both regions count. The request goes to the decisions URL, so a model that region doesn't serve can't answer.
      * The workspace's chat region is where its OpenRouter traffic is meant to stay, so a decisions URL left on
-     * openrouter.ai must not take the trace out of it.
+     * openrouter.ai must not take the trace out of it. A host we don't recognise is never refused: it may be a proxy in
+     * front of openrouter.ai, so the request is sent and its answer decides.
      */
     public static Optional<OpenRouterRegion> findUnservedRegion(String model, OpenRouterRegion decisionsRegion,
             OpenRouterRegion chatRegion) {
@@ -47,6 +50,15 @@ public enum OpenRouterDecisionModel {
                 .filter(OpenRouterRegion::isRegional)
                 .filter(region -> !isServedIn(model, region))
                 .findFirst();
+    }
+
+    public static ProviderRequestRefusedException.Reason refusalIn(@NonNull OpenRouterRegion region) {
+        return switch (region) {
+            case EU -> ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_EU;
+            case US -> ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_US;
+            case GLOBAL, UNKNOWN -> throw new IllegalArgumentException(
+                    "Decision models are only refused in a regional OpenRouter, region '%s'".formatted(region));
+        };
     }
 
     private static Optional<OpenRouterDecisionModel> find(String model) {
