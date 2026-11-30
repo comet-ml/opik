@@ -32,6 +32,7 @@ final class TopicsTestAlgorithm {
         config.setAuthorMaxExamples(10);
         config.setAssignMinCosine(0.75);
         config.setOtherGate(0.95);
+        config.setMergeCosine(0.96);
         config.setMaxTopics(10);
         config.setProvisionalBelow(1_000);
         config.setNightlyMinCandidate(20);
@@ -43,10 +44,12 @@ final class TopicsTestAlgorithm {
         config.setRecentDays(7);
         config.setRetireShare(0.005);
         config.setRetireNights(3);
-        config.setNightlyMinTightness(0.80);
-        config.setNightlyBigShare(0.02);
+        config.setNightlyMinTightness(0.77);
+        config.setNightlyBigShare(0.01);
         config.setNightlySameMemory(0.95);
         config.setNightlyVerifyTokensPerPair(25);
+        config.setAuthorTokensPerTopic(60);
+        config.setAuthorTokensPerGroup(20);
         config.setNightlyTopicExamples(4);
         config.setVerifyTopicExamples(3);
         config.setVerifyGroupExamples(5);
@@ -65,6 +68,14 @@ final class TopicsTestAlgorithm {
         var topics = new TopicsConfig();
         topics.setAlgorithm(config);
         return new KMeansTopicAlgorithm(topics, new TopicTasks());
+    }
+
+    /** {@code step}'s result, every call it asks answered badly: a rename keeps the larger topic's name. */
+    static <T> T finished(NightStep<T> step) {
+        while (step instanceof NightStep.Ask<T> ask) {
+            step = ask.next().apply(null);
+        }
+        return ((NightStep.Done<T>) step).result();
     }
 
     static KMeansTopicAlgorithm algorithm() {

@@ -7,12 +7,15 @@ import com.comet.opik.api.Page;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluator;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorUpdate;
 import com.comet.opik.api.filter.AutomationRuleEvaluatorFilter;
+import com.comet.opik.api.filter.Filter;
 import com.comet.opik.api.filter.FiltersFactory;
+import com.comet.opik.api.filter.SpanField;
 import com.comet.opik.api.sorting.AutomationRuleEvaluatorSortingFactory;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.evaluators.AutomationRuleEvaluatorSearchCriteria;
 import com.comet.opik.domain.evaluators.AutomationRuleEvaluatorService;
 import com.comet.opik.domain.evaluators.DecisionModelRuleValidator;
+import com.comet.opik.domain.filter.FilterQueryBuilder;
 import com.comet.opik.domain.sorting.SortingQueryBuilder;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
@@ -160,6 +163,19 @@ public class AutomationRuleEvaluatorsResource {
         return extractedProjectIds;
     }
 
+    /**
+     * Rejects the span {@code trace} existence filter on rules. Spans are sampled as they arrive, often before
+     * their trace, so whether the trace exists isn't known yet. Span rules run on every span, orphan spans included.
+     *
+     * @throws BadRequestException if the filters hold the {@code trace} field
+     */
+    private void validateFilters(List<? extends Filter> filters) {
+        if (filters != null && FilterQueryBuilder.hasField(filters, SpanField.TRACE).isPresent()) {
+            throw new BadRequestException("Filter is not supported on automation rules, field '%s'"
+                    .formatted(SpanField.TRACE.getQueryParamField()));
+        }
+    }
+
     @POST
     @Operation(operationId = "createAutomationRuleEvaluator", summary = "Create automation rule evaluator", description = "Create automation rule evaluator", responses = {
             @ApiResponse(responseCode = "201", description = "Created", headers = {
@@ -177,6 +193,7 @@ public class AutomationRuleEvaluatorsResource {
 
         Set<UUID> projectIds = extractAndValidateProjectIds(evaluator.getProjectIds(), evaluator.getProjectId());
         decisionModelRuleValidator.validate(evaluator, workspaceId);
+        validateFilters(evaluator.getFilters());
 
         log.info("Creating {} evaluator for '{}' projects on workspace_id '{}'", evaluator.getType(),
                 projectIds.size(), workspaceId);
@@ -208,6 +225,7 @@ public class AutomationRuleEvaluatorsResource {
         Set<UUID> projectIds = extractAndValidateProjectIds(evaluatorUpdate.getProjectIds(),
                 evaluatorUpdate.getProjectId());
         decisionModelRuleValidator.validate(evaluatorUpdate, workspaceId);
+        validateFilters(evaluatorUpdate.getFilters());
 
         log.info("Updating automation rule evaluator by id '{}' and project_ids '{}' on workspace_id '{}'", id,
                 projectIds, workspaceId);
