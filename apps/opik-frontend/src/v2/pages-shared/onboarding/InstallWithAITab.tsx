@@ -4,7 +4,6 @@ import { buildDocsUrl } from "@/v2/lib/utils";
 import TimelineStep from "@/shared/TimelineStep/TimelineStep";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
 import { BASE_API_URL } from "@/api/api";
-import { INSTALL_OPIK_SKILLS_COMMAND } from "@/constants/shared";
 import { maskAPIKey } from "@/lib/utils";
 import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
 
@@ -34,7 +33,6 @@ const buildInstrumentPrompt = ({
     `OPIK_WORKSPACE=${workspaceName}`,
     ...(projectName ? [`OPIK_PROJECT_NAME=${projectName}`] : []),
     ...(apiUrl !== OPIK_CLOUD_API_URL ? [`OPIK_URL_OVERRIDE=${apiUrl}`] : []),
-    `3. If you did not have the skill, install the Opik skills for my next sessions with \`${INSTALL_OPIK_SKILLS_COMMAND}\` when the trace is confirmed. Skip this step if npx is not available.`,
   ].join("\n");
 };
 
