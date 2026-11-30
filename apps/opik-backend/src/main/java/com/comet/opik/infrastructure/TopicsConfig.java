@@ -108,6 +108,13 @@ public class TopicsConfig {
         @JsonProperty
         @DecimalMin("0.0") @DecimalMax("1.0") private double otherGate;
 
+        /**
+         * Two topics whose centres have at least this cosine are one theme: a first build and every night merge them.
+         * Above 1 turns merging off.
+         */
+        @JsonProperty
+        @DecimalMin("0.0") @DecimalMax("2.0") private double mergeCosine;
+
         /** Most topics in a project's list. */
         @JsonProperty
         @Min(1) @Max(100) private int maxTopics;
@@ -154,6 +161,12 @@ public class TopicsConfig {
 
         @JsonProperty
         @Min(1) @Max(10_000) private int nightlyVerifyTokensPerPair;
+
+        @JsonProperty
+        @Min(1) @Max(1_000) private int authorTokensPerTopic;
+
+        @JsonProperty
+        @Min(1) @Max(1_000) private int authorTokensPerGroup;
 
         @JsonProperty
         @Min(1) @Max(100) private int nightlyTopicExamples;
@@ -332,6 +345,13 @@ public class TopicsConfig {
         @MaxDuration(value = 1, unit = TimeUnit.MINUTES)
         private Duration insertBackoff;
 
+        /**
+         * Trace ids per read of the check that deletes the {@code trace_topics} rows of traces deleted while a run or
+         * its labelling pass ran; the ids go into the query text, which {@code max_query_size} bounds.
+         */
+        @JsonProperty
+        @Min(1) @Max(5_000) private int deletedCheckBatchSize;
+
         /** Added to a run's longest insert (every attempt, every backoff) in its deadline, for the steps around it. */
         @NotNull @JsonProperty
         @MinDuration(value = 0, unit = TimeUnit.SECONDS)
@@ -486,6 +506,24 @@ public class TopicsConfig {
         /** ClickHouse's {@code max_memory_usage}, in bytes; it counts the trace read and the topic subquery together. */
         @JsonProperty
         @Min(1) @Max(64L * 1024 * 1024 * 1024) private long maxMemoryUsage;
+
+        /**
+         * The trace list filtered by topic, in its default order, first reads the newest traces of this span, then of
+         * longer spans ({@link #spanGrowth}, {@link #maxSpans}), until a read fills the page; then the whole range.
+         * Each read reads only its span of {@code trace_topics} and {@code traces}. Zero reads the whole range at once.
+         */
+        @NotNull @JsonProperty
+        @MinDuration(value = 0, unit = TimeUnit.SECONDS)
+        @MaxDuration(value = 30, unit = TimeUnit.DAYS)
+        private Duration firstPageWindow;
+
+        /** Span reads at most before the whole range; each costs about the fixed part of a whole-range read. */
+        @JsonProperty
+        @Min(1) @Max(4) private int maxSpans;
+
+        /** Each span after the first is this many times longer than the one before. */
+        @JsonProperty
+        @Min(2) @Max(64) private int spanGrowth;
 
         @JsonIgnore
         @AssertTrue(message = "topics.filter.maxExecutionTime must be whole seconds") public boolean isMaxExecutionTimeWholeSeconds() {
@@ -705,7 +743,10 @@ public class TopicsConfig {
         @MaxDuration(value = 1, unit = TimeUnit.HOURS)
         private Duration republishAfter;
 
-        /** The planner stops counting candidates after this, and queues what it found. */
+        /**
+         * One plan's deadline, for its night and discovery phases together: past it, the planner cuts the count still
+         * running and queues nothing more.
+         */
         @NotNull @JsonProperty
         @MinDuration(value = 1, unit = TimeUnit.SECONDS)
         @MaxDuration(value = 30, unit = TimeUnit.MINUTES)
@@ -728,6 +769,10 @@ public class TopicsConfig {
         @MinDuration(value = 1, unit = TimeUnit.SECONDS)
         @MaxDuration(value = 1, unit = TimeUnit.MINUTES)
         private Duration requeueWait;
+
+        /** Whether a run that ends starts a plan at once, to fill its slot before the next interval. */
+        @JsonProperty
+        private boolean planAfterRun;
 
         @Override
         @JsonIgnore
@@ -796,7 +841,7 @@ public class TopicsConfig {
         @MaxDuration(value = 365, unit = TimeUnit.DAYS)
         private Duration backfillWindow;
 
-        /** The most traces one tick embeds per workspace, and per project in the backfill phase. */
+        /** The most traces one read finds: a workspace read, or a backfill project read; see config.yml. */
         @JsonProperty
         @Min(1) @Max(100_000) private int maxTracesPerTick;
 
@@ -904,6 +949,12 @@ public class TopicsConfig {
 
         @JsonProperty
         @Min(1) @Max(8L * 1024 * 1024 * 1024) private long maxMemoryUsage;
+
+        /** The shortest status span a fresh read over a find guard is narrowed to; one still over it fails. */
+        @NotNull @JsonProperty
+        @MinDuration(value = 1, unit = TimeUnit.SECONDS)
+        @MaxDuration(value = 1, unit = TimeUnit.HOURS)
+        private Duration minNarrowedSpan;
 
         /** ClickHouse threads per read, so the tick stays a small share of the server. */
         @JsonProperty

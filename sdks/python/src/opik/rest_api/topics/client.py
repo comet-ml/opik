@@ -53,6 +53,32 @@ class TopicsClient:
         )
         return _response.data
 
+    def reset_workspace_topics(
+        self, *, workspace_id: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> None:
+        """
+        Resets, as the project reset does, every project of the workspace that has a saved list, topics.storage.deleteBatchSize projects per transaction. A project with a run in flight keeps its list and is listed in the answer. The workspace is opted in to topics at stage build or later.
+
+        Parameters
+        ----------
+        workspace_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.topics.reset_workspace_topics(workspace_id='workspace_id', )
+        """
+        _response = self._raw_client.reset_workspace_topics(workspace_id=workspace_id, request_options=request_options)
+        return _response.data
+
     def run_project_topics(
         self,
         project_id: str,
@@ -207,6 +233,37 @@ class AsyncTopicsClient:
         """
         _response = await self._raw_client.reset_project_topics(
             project_id, workspace_id=workspace_id, request_options=request_options
+        )
+        return _response.data
+
+    async def reset_workspace_topics(
+        self, *, workspace_id: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> None:
+        """
+        Resets, as the project reset does, every project of the workspace that has a saved list, topics.storage.deleteBatchSize projects per transaction. A project with a run in flight keeps its list and is listed in the answer. The workspace is opted in to topics at stage build or later.
+
+        Parameters
+        ----------
+        workspace_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.topics.reset_workspace_topics(workspace_id='workspace_id', )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.reset_workspace_topics(
+            workspace_id=workspace_id, request_options=request_options
         )
         return _response.data
 
