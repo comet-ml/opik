@@ -246,10 +246,14 @@ const ConnectAgentStep: React.FC = () => {
       title={`Set up Opik for ${agentName}`}
       description="Connect your repo so Opik can help set up tracing, or instrument your code manually."
       headerContent={
-        <div className="flex flex-col gap-3">
+        activeTab === "install-with-ai" ? (
           <Separator />
-          <AgentCopyButtons agentName={agentName} />
-        </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <Separator />
+            <AgentCopyButtons agentName={agentName} />
+          </div>
+        )
       }
       showFooterSeparator
       footer={
