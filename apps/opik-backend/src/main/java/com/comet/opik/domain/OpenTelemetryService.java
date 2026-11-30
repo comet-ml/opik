@@ -115,11 +115,22 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         Map<String, List<Span>> spansByProjectName = new HashMap<>();
         Set<String> skippedProjectNames = new LinkedHashSet<>();
         long skippedSpans = 0;
+        long skippedEnvironmentSpans = 0;
         for (var resourceSpans : traceRequest.getResourceSpansList()) {
-            var resourceProjectName = OpenTelemetryMapper
-                    .extractOpikProjectName(resourceSpans.getResource().getAttributesList());
+            var resourceAttributes = resourceSpans.getResource().getAttributesList();
+            var resourceProjectName = OpenTelemetryMapper.extractOpikProjectName(resourceAttributes);
             for (var scopeSpans : resourceSpans.getScopeSpansList()) {
-                for (var span : scopeSpans.getSpansList()) {
+                for (var otelSpan : scopeSpans.getSpansList()) {
+                    var environments = OpenTelemetryMapper.extractEnvironments(otelSpan.getAttributesList(),
+                            resourceAttributes);
+                    if (!environments.isEmpty() && !OpenTelemetryMapper.isValidEnvironment(environments.getFirst())) {
+                        skippedEnvironmentSpans++;
+                    }
+                    var span = environments.stream()
+                            .filter(OpenTelemetryMapper::isValidEnvironment)
+                            .findFirst()
+                            .map(environment -> OpenTelemetryMapper.withEnvironment(otelSpan, environment))
+                            .orElse(otelSpan);
                     var spanProjectName = OpenTelemetryMapper.extractOpikProjectName(span.getAttributesList());
                     var tooLong = Stream.of(spanProjectName, resourceProjectName)
                             .flatMap(Optional::stream)
@@ -138,6 +149,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             }
         }
         var skippedSpanCount = skippedSpans;
+        var skippedEnvironmentSpanCount = skippedEnvironmentSpans;
 
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
@@ -146,6 +158,11 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 log.warn("Ignored '{}' on {} in workspaceId '{}' because the value is longer than {} characters: {}",
                         GeneralMappingRules.OPIK_PROJECT_NAME_ATTR, spans(skippedSpanCount), workspaceId,
                         Project.NAME_MAX_LENGTH, describeSkippedProjectNames(skippedProjectNames));
+            }
+            if (skippedEnvironmentSpanCount > 0) {
+                log.warn(
+                        "Ignored environment attributes longer than the limit, maxLength '{}', spans '{}', workspaceId '{}'",
+                        OpenTelemetryMapper.ENVIRONMENT_MAX_LENGTH, skippedEnvironmentSpanCount, workspaceId);
             }
 
             return Flux.fromIterable(spansByProjectName.entrySet())
@@ -292,6 +309,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                             .metadata(rootSpan.metadata())
                             .tags(rootSpan.tags())
                             .errorInfo(rootSpan.errorInfo())
+                            .environment(rootSpan.environment())
                             .source(Source.SDK);
 
                     if (StringUtils.isNotBlank(threadId)) {
