@@ -11,7 +11,12 @@ const AlertNestedRoute: React.FunctionComponent = () => {
 
   if (isAlertsRootRoute) {
     return (
-      <Navigate to={`/${workspaceName}/configuration?tab=alerts`} replace />
+      <Navigate
+        to="/$workspaceName/configuration"
+        params={{ workspaceName }}
+        search={{ tab: "alerts" }}
+        replace
+      />
     );
   }
 
