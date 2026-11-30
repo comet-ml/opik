@@ -552,10 +552,15 @@ def fetch_openrouter_regions() -> dict[str, set[str]]:
 
 
 def openrouter_regions(model_ids: Iterable[str], served_by_region: dict[str, set[str]]) -> dict[str, list[str]]:
-    return {
-        model_id: [region for region, served in served_by_region.items() if model_id in served]
-        for model_id in model_ids
-    }
+    regions_by_id = {}
+    for model_id in model_ids:
+        regions = [region for region, served in served_by_region.items() if model_id in served]
+        # The regional lists never include a `~` alias, even when the model it points to is served there, so a live
+        # alias gets no regions line and stays visible in every region.
+        if model_id.startswith("~") and "global" in regions:
+            continue
+        regions_by_id[model_id] = regions
+    return regions_by_id
 
 
 # OpenRouter answers 404 for an id it no longer lists, so the picker shows only the ids it serves today.
