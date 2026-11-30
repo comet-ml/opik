@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import useLocalStorageState from "use-local-storage-state";
-import { ArrowRight, BookOpen, Undo2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Undo2 } from "lucide-react";
 import { useFeatureFlagVariantKey } from "posthog-js/react";
 import { Button } from "@/ui/button";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
@@ -233,18 +233,32 @@ const ConnectAgentStep: React.FC = () => {
       headerAction={<ApiKeyChip />}
       showFooterSeparator
       footer={
-        primaryReady || !demoDataEnabled ? (
+        <>
           <Button
-            onClick={handleViewTraces}
-            id="onboarding-step2-view-traces"
-            data-fs-element="onboarding-step2-view-traces"
+            variant="outline"
+            className="mr-auto gap-1.5"
+            onClick={() =>
+              goToStep(AGENT_ONBOARDING_STEPS.AGENT_NAME, { agentName })
+            }
+            id="onboarding-step2-back"
+            data-fs-element="onboarding-step2-back"
           >
-            Explore Opik
-            <ArrowRight className="size-3.5" />
+            <ArrowLeft className="size-3.5" />
+            Back
           </Button>
-        ) : (
-          <ShowDemoProjectButton />
-        )
+          {primaryReady || !demoDataEnabled ? (
+            <Button
+              onClick={handleViewTraces}
+              id="onboarding-step2-view-traces"
+              data-fs-element="onboarding-step2-view-traces"
+            >
+              Explore Opik
+              <ArrowRight className="size-3.5" />
+            </Button>
+          ) : (
+            <ShowDemoProjectButton />
+          )}
+        </>
       }
     >
       <Tabs value={activeTab} onValueChange={handleTabChange}>
