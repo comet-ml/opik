@@ -9,12 +9,14 @@ For the backend this overrides the root `AGENTS.md` "unit tests first" default.
 - Add no DAO or service integration test that a black-box test covers. A PR that adds the black-box test removes the
   layer tests it replaces.
 - No `Jdbi`, `ConnectionFactory`, ClickHouse client or raw SQL in tests.
-- Seed data through the API or the service write path. A fixture writes only what the API can't, owns its
-  destination, and says why in its Javadoc.
+- Seed data through the API or the service write path; a raw insert skips its defaults and routing and stops
+  following schema changes. A fixture writes only what the API can't, owns its destination, and says why in its
+  Javadoc.
 - Pure logic (math, parsing, classification) gets direct unit tests with no mocks.
 - More than ~5 mocks, or a test longer than ~1.5× its class, means the class does too much: split the class (see
   [design.md](design.md)).
-- No test-only constructors or seams in production code; override the one Guice binding instead.
+- No test-only constructors or seams in production code; override the one Guice binding instead, so tests run the
+  production wiring.
 
 ## What Not to Test
 
@@ -26,7 +28,8 @@ For the backend this overrides the root `AGENTS.md` "unit tests first" default.
 
 ## External Services
 
-- Stub HTTP services with WireMock (or the JDK `HttpServer`); no hand-written `new ServerSocket(` servers.
+- Stub HTTP services with WireMock (or the JDK `HttpServer`); a hand-written `new ServerSocket(` server is hundreds of
+  lines to maintain.
 - Validate every endpoint's request and response against the service's vendored contract (see
   [http-clients.md](http-clients.md#answers-and-contracts)).
 

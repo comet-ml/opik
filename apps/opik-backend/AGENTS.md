@@ -42,7 +42,8 @@ Non-negotiables:
 
 - **Workspace isolation**: every query binds `workspace_id`, every Redis key includes it, shared queues can't let one
   workspace affect another, and endpoints verify id ownership.
-- **Stateless services**: state lives in MySQL, ClickHouse or (if losable) Redis, never in service fields.
+- **Stateless services**: state lives in MySQL, ClickHouse or (if losable) Redis, not in service fields, which
+  diverge across instances and are lost on restart.
 - **No class dependency cycles**: move the shared piece so the dependency runs one way.
 - **One execution model per flow**: reactive end to end; only entry points subscribe and own schedulers.
 - **Tunables in `config.yml`**: with env vars, defaults only there, mirrored in `config-test.yml`.

@@ -144,9 +144,12 @@ interface MyService {
   discriminator.
 - When a member needs a comment, write it as Javadoc, not `//`. Comment only why (see `.agents/rules/code-style.mdc`).
 - No `+` to wrap any string, SQL or not: use a text block or `.formatted(...)`.
-- A closed set of values is an enum implementing `HasValue`, never a group of `String` constants.
-- Avoid nested classes. Only `private` nested types are allowed; anything else is a top-level class in its own file.
-- A parameter every caller passes the same value to is a constant in its owner.
+- A closed set of values is an enum implementing `HasValue`, not a group of `String` constants, which allow invalid
+  values and drift from the code they mirror.
+- Avoid nested classes. Only `private` nested types are allowed; anything else is a top-level class in its own file,
+  so callers don't depend on `Host.Type`.
+- A parameter every caller passes the same value to is a constant in its owner; the parameter only invites wrong
+  values.
 
 ## Critical Gotchas
 
@@ -243,8 +246,9 @@ filter clause — must be produced by the allow-listed builders (`SortingQueryBu
 
 `.formatted(...)` stays correct for log and exception messages. The rule is about SQL text only.
 
-Each query is written whole. Don't extract a repeated block (column list, CTE) into a constant to concatenate into
-several queries. Keep every query complete and guard the copies with a test that asserts they stay in sync.
+Each query is written whole, so it can be read and pasted as it runs. Keep a repeated block (column list, CTE) in
+every query that uses it instead of concatenating a constant, and guard the copies with a test that asserts they stay
+in sync.
 
 No comments inside SQL text (`--` or `/* */`): put the rationale in the DAO method's Javadoc. A `--` line also breaks
 parameter substitution when the query is rendered.

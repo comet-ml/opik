@@ -25,8 +25,9 @@ files of PRs touching the migrations folder).
 ## Column Rules
 
 - Every workspace-scoped table, MySQL and ClickHouse, has `workspace_id` leading its key or index:
-  `(workspace_id, project_id, ...)`.
-- A column every writer sets is `NOT NULL`, and its record field `@NonNull`.
+  `(workspace_id, project_id, ...)`. Each query enforces isolation with it, and workspace-wide scans need it.
+- A column every writer sets is `NOT NULL`, and its record field `@NonNull`; nullable-but-never-null pushes null
+  checks into readers.
 - Past events are `Instant` in Java and `TIMESTAMP(6)` in MySQL. `LocalDate`/`DATE` only for future dates and
   schedules.
 - Use `DEFAULT CURRENT_TIMESTAMP(6)` only when the database must set the current time itself (audit columns).

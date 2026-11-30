@@ -49,7 +49,8 @@ Matching rules:
 - Design an entity's state as one table keyed once; several 1-1 tables sharing a key are one table.
 - If every reader regroups child rows by parent, store the set on the parent.
 - A set that is always replaced whole is one value, not delete-all then insert-all.
-- Derived artifacts (embeddings, summaries, scores) store the model and version that produced them.
+- Derived artifacts (embeddings, summaries, scores) store the model and version that produced them, so a model
+  change is detectable.
 
 ## Write and read patterns
 
@@ -63,10 +64,11 @@ Matching rules:
 
 ## Volume and retention
 
-- State in the PR: rows per what, bytes per row, size at the largest workspace today and in a year.
+- State in the PR: rows per what, bytes per row, size at the largest workspace today and in a year. Tables that grow
+  with no real reader go unnoticed when nobody writes this down.
 - Unbounded growth needs retention or a `TTL` matching the longest reader's look-back.
 - Retention uses the store: ClickHouse partition drops aligned with the parent or `TTL`, Redis TTL, S3 lifecycle. Add a
-  MySQL cleanup job only when nothing native fits.
+  MySQL cleanup job only when nothing native fits, since it is housekeeping of its own to run and maintain.
 
 ## Deletion
 

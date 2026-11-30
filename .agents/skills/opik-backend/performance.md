@@ -30,7 +30,7 @@ external call. Write down its resource profile before calling it fine:
 - Decide pruning and truncation before parsing; materialize lazily. Don't parse what you'll throw away.
 - Each byte is parsed, serialized and walked at most once: parse once, compute sizes instead of serializing to
   measure, serialize once to send.
-- Once a step deduplicates or merges data, pass that form downstream.
+- Once a step deduplicates or merges data, pass that form downstream instead of recomputing per duplicate.
 - State the time complexity of loops over data. No O(n) work per step of a loop or search; keep running totals; use
   maps over list scans.
 
@@ -43,20 +43,21 @@ external call. Write down its resource profile before calling it fine:
 
 - A Java performance claim carries before/after wall time, CPU and allocation on several input sizes, with outputs
   compared for equality.
-- Benchmark on arm64 and x86, with typical and worst-case data.
-- Every new job phase or heavy method emits duration, size and outcome metrics (see the `metrics-instrumentation`
-  skill).
+- Benchmark on arm64 and x86, since deployments run on both, with typical and worst-case data.
+- Every new job phase or heavy method emits duration, size and outcome metrics, so a regression shows before a heap
+  dump does (see the `metrics-instrumentation` skill).
 
 ## Libraries
 
 - Before hand-writing an algorithm, look for a library: Apache-2.0, MIT or BSD licence (no GPL or AGPL, since Opik
   ships self-hosted), maintained, small footprint, API that fits.
-- Benchmark the candidates against ours and keep our own code only if the numbers say so.
+- Benchmark the candidates against ours and keep our own code only if the numbers say so: no code is better when
+  performance is similar.
 
 ## Numeric hot loops
 
 - Reductions use several accumulators combined in a fixed order; results stay deterministic and the JIT can pipeline
   them.
-- No `jdk.incubator.*` APIs in production code.
+- No `jdk.incubator.*` APIs in production code: they need `--add-modules` and can change.
 - Allocate large buffers once per call and reuse arrays fully overwritten each iteration; allocate rarely needed
   arrays inside their branch.

@@ -155,7 +155,7 @@ This keeps the scan shape visible at the template: the predicate is what prunes 
 .bind("workspaceId", workspaceId)
 ```
 
-## `FORMAT Values` cells must be literals (OPIK-5694)
+## `FORMAT Values` cells must be literals
 
 Every cell in an `INSERT ... FORMAT Values` per-row tuple must be a plain `:placeholder`
 bound to a value the driver serialises as a literal. Function calls, `if(...)`, `::`
@@ -225,7 +225,7 @@ spans and traces. See `testing.md` → "Sorting / Pagination / Field-Exclusion S
   pipeline) and a measurement decide which is cheaper for the query.
 - Don't use `enable_materialized_cte` (`AS MATERIALIZED`). Remove a double scan by rewriting the query instead.
 - A per-tick query reads incrementally, since a per-workspace watermark with a small overlap, not
-  `now() - <fixed window>`. A rarer full pass is the safety net.
+  `now() - <fixed window>`, which re-reads the same rows every tick. A rarer full pass is the safety net.
 - Partition and time hints must follow from the predicate and never drop rows. To narrow partitions, run a pre-pass on
   key columns (no `FINAL`), then the full read limited to what it found. For example, a span's partition can't be
   derived from its trace's id. Never trade completeness for speed.

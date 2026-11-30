@@ -95,19 +95,19 @@ The authoring guidance is the checklist: walk every file of `.agents/skills/opik
 **How to review backend changes**
 
 - Review the design before the lines: list each large class's responsibilities against `design.md`, then comment on
-  lines.
+  lines. A line-level pass misses design points.
 - Trace the whole change: find every writer and reader of a new type or table, including later PRs of a stack. Raise a
   needed split on the earliest PR that adds to the class. A record or table with no producer in the PR can't be judged:
   ask for it to ship with the code that writes it.
 - Verify each point against `main` and the real artifacts (schemas, contracts) before writing it; re-check every
-  "Done" reply on the new head.
+  "Done" reply on the new head, since a fix can introduce a new violation.
 - Before flagging a pattern as fragile, grep the backend for it. If it's the established convention, it's not a
   finding.
 - A guard that handles a symptom doesn't settle where state or logic should live; judge placement first.
 - Check how callers use a return value before judging it; a result nobody reads outside tests is dead weight.
-- `EXPLAIN` every new or changed query on seeded volume; measure before raising a performance finding (the
-  `query-performance` skill, `performance.md`).
-- A test run counts only when its report lists the diff's test classes.
+- `EXPLAIN` every new or changed query on seeded volume rather than reading the index from the code; measure before
+  raising a performance finding (the `query-performance` skill, `performance.md`).
+- A test run counts only when its report lists the diff's test classes: a filter that matches nothing still exits 0.
 - Relaxed application defaults for destination guards are intentional: deployments pin them strict in their own
   values. Don't flag the default.
 - Code you suggest follows the same skill files.

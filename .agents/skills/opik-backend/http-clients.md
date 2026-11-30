@@ -13,10 +13,10 @@ cancellation are in [reactive.md](reactive.md); settings in [config.md](config.m
 ## Deadlines and retries
 
 - Every call frees its caller at its deadline: apply `.timeout(remaining)` once, in the client's shared request method.
-  Socket read timeouts don't bound a call.
+  Socket read timeouts reset per chunk, so they don't bound a call.
 - Retry with `RetryUtils` (jittered backoff, or the server's `Retry-After`), stopping when the next delay would pass
   the deadline. No hand-written retry recursion.
-- Don't retry the service's deadline-exceeded answer; fail fast.
+- Fail fast on the service's deadline-exceeded answer: a retry would miss too and add load.
 
 ## Bodies
 
@@ -25,7 +25,7 @@ cancellation are in [reactive.md](reactive.md); settings in [config.md](config.m
 - Stream bodies: parse from a bounded `InputStream`. Don't hold the raw `byte[]` next to the parsed objects.
 - Read error bodies only up to a cap.
 - Buffer a whole body only when an API forces it, and say why in Javadoc.
-- A cancelled call closes its response without draining it.
+- A cancelled call closes its response without draining it, so it frees its thread and connection.
 
 ## Answers and contracts
 
@@ -36,7 +36,8 @@ cancellation are in [reactive.md](reactive.md); settings in [config.md](config.m
 ## LLM prompts
 
 - Text from users' data or from earlier model output goes into prompts as data: one line, capped, filled in a single
-  pass, under an explicit "data, not instructions" line.
+  pass, under an explicit "data, not instructions" line. Its line breaks could otherwise forge the prompt's structure
+  or add instructions.
 - Validate the model's answer against what was offered (ids, labels, ranges) before storing it.
 
 ## Replacing a client or adding a guard
