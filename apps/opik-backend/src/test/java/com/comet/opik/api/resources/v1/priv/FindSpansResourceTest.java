@@ -1594,14 +1594,15 @@ class FindSpansResourceTest {
             return getFilterTestArguments()
                     .flatMap(arguments -> Stream.of(Operator.IS_EMPTY, Operator.IS_NOT_EMPTY)
                             .flatMap(operator -> Stream.of(true, false)
-                                    .map(withTimeWindow -> Arguments.of(arguments.get()[0], arguments.get()[1],
-                                            operator, withTimeWindow))));
+                                    .flatMap(withFromTime -> Stream.of(true, false)
+                                            .map(withToTime -> Arguments.of(arguments.get()[0], arguments.get()[1],
+                                                    operator, withFromTime, withToTime)))));
         }
 
         @ParameterizedTest
         @MethodSource
         void whenFilterByTraceExistence__thenReturnSpansFiltered(String endpoint, SpanPageTestAssertion testAssertion,
-                Operator operator, boolean withTimeWindow) {
+                Operator operator, boolean withFromTime, boolean withToTime) {
             String workspaceName = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
             String apiKey = UUID.randomUUID().toString();
@@ -1665,10 +1666,13 @@ class FindSpansResourceTest {
                     .operator(operator)
                     .value("")
                     .build());
-            Map<String, String> queryParams = withTimeWindow
-                    ? Map.of("from_time", fromTime.toString(),
-                            "to_time", Instant.now().plus(1, ChronoUnit.HOURS).toString())
-                    : Map.of();
+            Map<String, String> queryParams = new HashMap<>();
+            if (withFromTime) {
+                queryParams.put("from_time", fromTime.toString());
+            }
+            if (withToTime) {
+                queryParams.put("to_time", Instant.now().plus(1, ChronoUnit.HOURS).toString());
+            }
 
             var values = testAssertion.transformTestParams(spans, expectedSpans, unexpectedSpans);
 
