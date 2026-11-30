@@ -8,6 +8,7 @@ import { maskAPIKey } from "@/lib/utils";
 import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
 import SetupProgressSteps, {
   SetupProgress,
+  isSetupStarted,
 } from "@/v2/pages-shared/onboarding/SetupProgressSteps";
 
 const OPIK_CLOUD_API_URL = "https://www.comet.com/opik/api";
@@ -74,12 +75,7 @@ const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
         <TimelineStep
           number={1}
           isLast={!showTraceStep}
-          completed={
-            progress &&
-            (progress.promptSent ||
-              progress.connected ||
-              progress.traceReceived)
-          }
+          completed={progress && isSetupStarted(progress)}
         >
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2">

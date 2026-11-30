@@ -23,14 +23,26 @@ export type SetupProgress = {
   checkTimedOut: boolean;
 };
 
+export const isSetupStarted = (progress: SetupProgress) =>
+  progress.promptSent || progress.connected || progress.traceReceived;
+
 type RowStatus = "done" | "active" | "pending" | "warning";
 
 type Row = {
   key: string;
-  status: RowStatus;
   title: string;
-  activeTitle: string;
-  detail?: React.ReactNode;
+  activeTitle?: string;
+  resolved: boolean;
+  warning?: boolean;
+  activeDetail?: React.ReactNode;
+  resolvedDetail?: React.ReactNode;
+};
+
+const TITLE_CLASS: Record<RowStatus, string> = {
+  done: "comet-body-s text-foreground",
+  active: "comet-body-s-accented text-primary",
+  pending: "comet-body-s text-light-slate",
+  warning: "comet-body-s-accented text-foreground",
 };
 
 const describeLlmCalls = ({
@@ -51,86 +63,68 @@ const describeLlmCalls = ({
     .join(" · ");
 
 const buildRows = (progress: SetupProgress): Row[] => {
-  const started =
-    progress.promptSent || progress.connected || progress.traceReceived;
-
-  const rows: Omit<Row, "status">[] = [];
-  const resolved: boolean[] = [];
-  const warnings: boolean[] = [];
-
-  rows.push({
-    key: "connected",
-    title: "Agent connected to Opik",
-    activeTitle: "Waiting for your agent to connect to Opik…",
-  });
-  resolved.push(progress.connected || progress.traceReceived);
-  warnings.push(false);
-
-  rows.push({
-    key: "trace",
-    title: "Agent ran your app",
-    activeTitle: "Your agent is adding tracing to your app…",
-    detail: (
-      <a
-        href={buildDocsUrl("/faq", "#troubleshooting")}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="underline hover:text-foreground"
-      >
-        Why isn&apos;t my trace showing?
-      </a>
-    ),
-  });
-  resolved.push(progress.traceReceived);
-  warnings.push(false);
-
-  rows.push(
+  const rows: Row[] = [
+    {
+      key: "connected",
+      title: "Agent connected to Opik",
+      activeTitle: "Waiting for your agent to connect to Opik…",
+      resolved: progress.connected || progress.traceReceived,
+    },
+    {
+      key: "trace",
+      title: "Agent ran your app",
+      activeTitle: "Your agent is adding tracing to your app…",
+      resolved: progress.traceReceived,
+      activeDetail: (
+        <a
+          href={buildDocsUrl("/faq", "#troubleshooting")}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline hover:text-foreground"
+        >
+          Why isn&apos;t my trace showing?
+        </a>
+      ),
+    },
     progress.llmMissing
       ? {
           key: "llm",
           title: "No LLM calls in the trace",
-          activeTitle: "",
-          detail:
+          resolved: true,
+          warning: true,
+          resolvedDetail:
             "Ask your agent to add the Opik integration for your LLM provider.",
         }
       : {
           key: "llm",
           title: "LLM calls captured",
           activeTitle: "Looking for LLM calls in the trace…",
-          detail: progress.llmCalls
-            ? describeLlmCalls(progress.llmCalls)
-            : undefined,
+          resolved: Boolean(progress.llmCalls),
+          resolvedDetail:
+            progress.llmCalls && describeLlmCalls(progress.llmCalls),
         },
-  );
-  resolved.push(Boolean(progress.llmCalls) || progress.llmMissing);
-  warnings.push(progress.llmMissing);
+  ];
 
-  if (!progress.checkTimedOut || progress.checked) {
+  if (progress.checked || !progress.checkTimedOut) {
     rows.push({
       key: "checked",
       title: "Agent checked the trace",
       activeTitle: "Your agent is checking the trace…",
+      resolved: progress.checked,
     });
-    resolved.push(progress.checked);
-    warnings.push(false);
   }
 
-  const activeIndex = started ? resolved.indexOf(false) : -1;
-
-  return rows.map((row, index) => {
-    let status: RowStatus = "pending";
-    if (warnings[index]) status = "warning";
-    else if (resolved[index]) status = "done";
-    else if (index === activeIndex) status = "active";
-    return { ...row, status };
-  });
+  return rows;
 };
 
-const TITLE_CLASS: Record<RowStatus, string> = {
-  done: "comet-body-s text-foreground",
-  active: "comet-body-s-accented text-primary",
-  pending: "comet-body-s text-light-slate",
-  warning: "comet-body-s-accented text-foreground",
+const getStatuses = (rows: Row[], started: boolean): RowStatus[] => {
+  const activeIndex = started ? rows.findIndex((row) => !row.resolved) : -1;
+
+  return rows.map((row, index) => {
+    if (row.warning) return "warning";
+    if (row.resolved) return "done";
+    return index === activeIndex ? "active" : "pending";
+  });
 };
 
 type SetupProgressStepsProps = {
@@ -141,33 +135,32 @@ const SetupProgressSteps: React.FC<SetupProgressStepsProps> = ({
   progress,
 }) => {
   const rows = buildRows(progress);
+  const statuses = getStatuses(rows, isSetupStarted(progress));
 
   return (
     <>
       {rows.map((row, index) => {
-        const showDetail =
-          row.detail &&
-          (row.key === "trace"
-            ? row.status === "active"
-            : row.status !== "pending");
+        const status = statuses[index];
+        const isActive = status === "active";
+        const detail = isActive
+          ? row.activeDetail
+          : status !== "pending" && row.resolvedDetail;
 
         return (
           <TimelineStep
             key={row.key}
             isLast={index === rows.length - 1}
-            completed={row.status === "done"}
-            pending={row.status === "pending"}
-            warning={row.status === "warning"}
+            completed={status === "done"}
+            pending={status === "pending"}
+            warning={status === "warning"}
             compact
           >
             <div className="flex flex-col gap-0.5">
-              <span className={TITLE_CLASS[row.status]}>
-                {row.status === "active" ? row.activeTitle : row.title}
+              <span className={TITLE_CLASS[status]}>
+                {isActive ? row.activeTitle : row.title}
               </span>
-              {showDetail && (
-                <span className="comet-body-xs text-muted-slate">
-                  {row.detail}
-                </span>
+              {detail && (
+                <span className="comet-body-xs text-muted-slate">{detail}</span>
               )}
             </div>
           </TimelineStep>

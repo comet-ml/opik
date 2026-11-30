@@ -70,7 +70,7 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({
 
   // An app link fails silently when the app is not installed or has not
   // registered its handler yet, so the prompt always lands on the clipboard too.
-  const handleOpen = ({ action, agent }: AgentDeeplink) => {
+  const handleOpen = ({ action, agent, href }: AgentDeeplink) => {
     copy(prompt);
     onAction?.();
     trackEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action });
@@ -79,6 +79,7 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({
       description:
         "The prompt is also in your clipboard. If nothing opens, paste it into your coding agent.",
     });
+    window.location.href = href(prompt);
   };
 
   const handleCopy = () => {
@@ -94,21 +95,19 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({
         variant="outline"
         size="xs"
         triggerClassName="-ml-px w-7 px-0"
-        onPrimaryClick={() => {
-          handleOpen(CLAUDE_DESKTOP);
-          window.location.href = CLAUDE_DESKTOP.href(prompt);
-        }}
+        onPrimaryClick={() => handleOpen(CLAUDE_DESKTOP)}
       >
         <img src={CLAUDE_DESKTOP.logo} alt="" className="mr-1.5 size-3.5" />
         {CLAUDE_DESKTOP.label}
       </ButtonWithDropdownTrigger>
       <ButtonWithDropdownContent align="end">
         {OTHER_AGENTS.map((agent) => (
-          <ButtonWithDropdownItem key={agent.action} asChild>
-            <a href={agent.href(prompt)} onClick={() => handleOpen(agent)}>
-              <img src={agent.logo} alt="" className="mr-2 size-4" />
-              {agent.label}
-            </a>
+          <ButtonWithDropdownItem
+            key={agent.action}
+            onSelect={() => handleOpen(agent)}
+          >
+            <img src={agent.logo} alt="" className="mr-2 size-4" />
+            {agent.label}
           </ButtonWithDropdownItem>
         ))}
         <ButtonWithDropdownSeparator />

@@ -25,7 +25,7 @@ import InstallWithAITab from "@/v2/pages-shared/onboarding/InstallWithAITab";
 import ManualIntegrationList from "./ManualIntegrationList";
 import ManualIntegrationDetail from "./ManualIntegrationDetail";
 import ShowDemoProjectButton from "./ShowDemoProjectButton";
-import ApiKeyChip from "@/v2/pages-shared/onboarding/ApiKeyChip";
+import CopyApiKeyButton from "@/v2/pages-shared/onboarding/CopyApiKeyButton";
 import { INTEGRATIONS } from "@/constants/integrations";
 import { SLACK_LINK } from "@/v2/pages-shared/onboarding/IntegrationExplorer/components/HelpLinks";
 
@@ -126,7 +126,7 @@ const ConnectAgentStep: React.FC = () => {
               <InstallWithAITab
                 traceReceived={traceReceived}
                 agentName={agentName}
-                progress={progress}
+                progress={aiAssistedUsesOpikSkills ? progress : undefined}
                 onPromptAction={() => setPromptSent(true)}
               />
             ),
@@ -151,6 +151,7 @@ const ConnectAgentStep: React.FC = () => {
       traceReceived,
       manualCategory,
       agentName,
+      aiAssistedUsesOpikSkills,
       progress,
     ],
   );
@@ -172,7 +173,7 @@ const ConnectAgentStep: React.FC = () => {
               <Undo2 className="mr-1 size-3" />
               Back to integrations
             </Button>
-            <ApiKeyChip />
+            <CopyApiKeyButton />
           </div>
         }
         showFooterSeparator
@@ -230,7 +231,7 @@ const ConnectAgentStep: React.FC = () => {
     <AgentOnboardingCard
       title={`Set up Opik for ${agentName}`}
       description="Let your coding agent add tracing, or set it up yourself."
-      headerAction={<ApiKeyChip />}
+      headerAction={<CopyApiKeyButton />}
       showFooterSeparator
       footer={
         <>

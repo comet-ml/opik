@@ -6,7 +6,7 @@ import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { useUserApiKey } from "@/store/AppStore";
 import { maskAPIKey } from "@/lib/utils";
 
-const ApiKeyChip: React.FC = () => {
+const CopyApiKeyButton: React.FC = () => {
   const apiKey = useUserApiKey();
   const [copied, setCopied] = useState(false);
 
@@ -37,4 +37,4 @@ const ApiKeyChip: React.FC = () => {
   );
 };
 
-export default ApiKeyChip;
+export default CopyApiKeyButton;

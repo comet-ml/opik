@@ -40,18 +40,10 @@ const AgentNameStep: React.FC = () => {
     e.preventDefault();
     if (!isValid || isPending || error) return;
 
-    if (agentCreatesProject) {
-      trackEvent(OpikEvent.ONBOARDING_AGENT_NAME_SUBMITTED, {
-        agent_name: trimmedName,
-      });
-      goToStep(AGENT_ONBOARDING_STEPS.CONNECT_AGENT, {
-        agentName: trimmedName,
-      });
-      return;
-    }
-
     try {
-      await createProject({ project: { name: trimmedName } });
+      if (!agentCreatesProject) {
+        await createProject({ project: { name: trimmedName } });
+      }
 
       trackEvent(OpikEvent.ONBOARDING_AGENT_NAME_SUBMITTED, {
         agent_name: trimmedName,

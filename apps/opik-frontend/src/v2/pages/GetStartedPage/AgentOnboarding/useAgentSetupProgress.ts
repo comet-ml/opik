@@ -37,6 +37,9 @@ const summarizeLlmCalls = (traces: Trace[]): LlmCallsSummary | null => {
   };
 };
 
+const hasComment = (traces: Trace[]) =>
+  traces.some((trace) => trace.comments?.length);
+
 type UseAgentSetupProgressParams = {
   agentName: string;
   promptSent: boolean;
@@ -73,8 +76,7 @@ const useAgentSetupProgress = ({
         const traces = query.state.data?.content ?? [];
         if (!traces.length) return POLL_INTERVAL;
         const llmResolved = Boolean(summarizeLlmCalls(traces)) || llmGraceOver;
-        const checkResolved =
-          traces.some((t) => t.comments?.length) || checkTimedOut;
+        const checkResolved = hasComment(traces) || checkTimedOut;
         return llmResolved && checkResolved ? false : POLL_INTERVAL;
       },
     },
@@ -108,7 +110,7 @@ const useAgentSetupProgress = ({
       traceReceived,
       llmCalls,
       llmMissing: traceReceived && !llmCalls && llmGraceOver,
-      checked: traces.some((t) => t.comments?.length),
+      checked: hasComment(traces),
       checkTimedOut,
     };
   }, [
