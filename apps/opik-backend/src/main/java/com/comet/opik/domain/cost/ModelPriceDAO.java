@@ -6,8 +6,6 @@ import com.comet.opik.infrastructure.db.UUIDArgumentFactory;
 import org.jdbi.v3.core.mapper.RowMapper;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.config.RegisterArgumentFactory;
-import org.jdbi.v3.sqlobject.config.RegisterColumnMapper;
-import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
@@ -26,9 +24,8 @@ import java.util.UUID;
 @RegisterArgumentFactory(UUIDArgumentFactory.class)
 @RegisterArgumentFactory(CustomModelPriceKindMapper.class)
 @RegisterArgumentFactory(ModelPriceHistoryActionMapper.class)
-@RegisterColumnMapper(ModelPriceHistoryActionMapper.class)
 @RegisterRowMapper(ModelPriceDAO.ModelPriceRowMapper.class)
-@RegisterConstructorMapper(ModelPriceHistoryRow.class)
+@RegisterRowMapper(ModelPriceDAO.ModelPriceHistoryRowMapper.class)
 interface ModelPriceDAO {
 
     // Not INSERT IGNORE: on an existing row that takes a shared lock, and two saves holding one each then deadlock on
@@ -150,6 +147,22 @@ interface ModelPriceDAO {
                     .createdBy(rs.getString("created_by"))
                     .lastUpdatedAt(rs.getTimestamp("last_updated_at").toInstant())
                     .lastUpdatedBy(rs.getString("last_updated_by"))
+                    .build();
+        }
+    }
+
+    class ModelPriceHistoryRowMapper implements RowMapper<ModelPriceHistoryRow> {
+
+        @Override
+        public ModelPriceHistoryRow map(ResultSet rs, StatementContext ctx) throws SQLException {
+            return ModelPriceHistoryRow.builder()
+                    .listVersion(rs.getLong("list_version"))
+                    .rowId(UUID.fromString(rs.getString("row_id")))
+                    .action(ModelPriceHistoryAction.fromString(rs.getString("action")))
+                    .before(ModelPriceHistorySnapshot.draftOf(rs.getString("before_row")))
+                    .after(ModelPriceHistorySnapshot.draftOf(rs.getString("after_row")))
+                    .createdAt(rs.getTimestamp("created_at").toInstant())
+                    .createdBy(rs.getString("created_by"))
                     .build();
         }
     }

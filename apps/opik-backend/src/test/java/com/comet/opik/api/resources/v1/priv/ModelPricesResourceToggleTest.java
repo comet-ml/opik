@@ -3,6 +3,7 @@ package com.comet.opik.api.resources.v1.priv;
 import com.comet.opik.api.modelprice.CustomModelPriceReplace;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.domain.cost.ModelPriceService;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -25,7 +26,7 @@ class ModelPricesResourceToggleTest {
     private final ModelPriceService modelPriceService = mock(ModelPriceService.class);
     private final OrganizationResolver organizationResolver = mock(OrganizationResolver.class);
     private final ModelPricesResource resource = new ModelPricesResource(modelPriceService, organizationResolver,
-            RequestContext::new, new OpikConfiguration());
+            RequestContext::new, new FeatureFlags(new OpikConfiguration()));
 
     static Stream<Named<Function<ModelPricesResource, Response>>> endpoints() {
         return Stream.of(

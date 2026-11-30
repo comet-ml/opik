@@ -51,7 +51,7 @@ class ModelPriceStoreTest {
 
     @Builder(toBuilder = true)
     private record HistoryRow(UUID rowId, ModelPriceHistoryAction action,
-            @Nullable ModelPriceStore.HistorySnapshot beforeRow, @Nullable ModelPriceStore.HistorySnapshot afterRow,
+            @Nullable ModelPriceHistorySnapshot beforeRow, @Nullable ModelPriceHistorySnapshot afterRow,
             String createdBy) {
     }
 
@@ -86,8 +86,8 @@ class ModelPriceStoreTest {
         return rows.stream().filter(row -> row.price().modelName().equals(modelName)).findFirst().orElseThrow();
     }
 
-    private static ModelPriceStore.HistorySnapshot snapshot(CustomModelPrice price, @Nullable String note) {
-        return ModelPriceStore.HistorySnapshot.builder()
+    private static ModelPriceHistorySnapshot snapshot(CustomModelPrice price, @Nullable String note) {
+        return ModelPriceHistorySnapshot.builder()
                 .model(price.modelName())
                 .provider(price.provider())
                 .kind(price.kind())
@@ -158,8 +158,8 @@ class ModelPriceStoreTest {
                 .list());
     }
 
-    private static ModelPriceStore.HistorySnapshot snapshotOf(@Nullable String json) {
-        return json == null ? null : JsonUtils.readValue(json, ModelPriceStore.HistorySnapshot.class);
+    private static ModelPriceHistorySnapshot snapshotOf(@Nullable String json) {
+        return json == null ? null : JsonUtils.readValue(json, ModelPriceHistorySnapshot.class);
     }
 
     private static final String TWO_ROWS = """

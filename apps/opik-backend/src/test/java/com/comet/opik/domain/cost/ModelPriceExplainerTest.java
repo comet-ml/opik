@@ -1,5 +1,8 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.api.modelprice.CustomModelPriceAliasOf;
+import com.comet.opik.api.modelprice.CustomModelPriceLine;
+import com.comet.opik.api.modelprice.CustomModelPriceMatch;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.api.modelprice.CustomModelPriceRow;
@@ -57,8 +60,8 @@ class ModelPriceExplainerTest {
                 .build();
     }
 
-    private static CustomModelPriceResolution.Line line(String name, String ratePerMillion, CostSource source) {
-        return CustomModelPriceResolution.Line.builder().name(name).ratePerMillion(ratePerMillion).source(source)
+    private static CustomModelPriceLine line(String name, String ratePerMillion, CostSource source) {
+        return CustomModelPriceLine.builder().name(name).ratePerMillion(ratePerMillion).source(source)
                 .build();
     }
 
@@ -76,7 +79,7 @@ class ModelPriceExplainerTest {
                 .cost("1.5125")
                 .costSource(CostSource.ORGANIZATION)
                 .listVersion(LIST_VERSION)
-                .match(CustomModelPriceResolution.Match.builder()
+                .match(CustomModelPriceMatch.builder()
                         .provider("openai")
                         .nameForm("exact")
                         .row(CustomModelPriceRow.builder()
@@ -110,14 +113,14 @@ class ModelPriceExplainerTest {
                 .cost("0.003")
                 .costSource(CostSource.ORGANIZATION)
                 .listVersion(LIST_VERSION)
-                .match(CustomModelPriceResolution.Match.builder()
+                .match(CustomModelPriceMatch.builder()
                         .provider("azure")
                         .nameForm("exact")
                         .row(CustomModelPriceRow.builder()
                                 .model("aide-gpt-5-mini")
                                 .provider("azure")
                                 .kind(CustomModelPrice.Kind.ALIAS)
-                                .aliasOf(CustomModelPriceRow.AliasOf.builder()
+                                .aliasOf(CustomModelPriceAliasOf.builder()
                                         .model("gpt-5-mini")
                                         .provider("azure")
                                         .build())
@@ -152,10 +155,10 @@ class ModelPriceExplainerTest {
                 .cost("0.00125")
                 .costSource(CostSource.ORGANIZATION)
                 .listVersion(LIST_VERSION)
-                .match(CustomModelPriceResolution.Match.builder()
+                .match(CustomModelPriceMatch.builder()
                         .provider(GATEWAY_HOST)
                         .nameForm("exact")
-                        .row(CustomModelPriceRow.from(aliasRow))
+                        .row(ModelPriceMapper.INSTANCE.toRow(aliasRow))
                         .build())
                 .lines(List.of(
                         line("input", "0.25", CostSource.BUILT_IN),
@@ -177,7 +180,7 @@ class ModelPriceExplainerTest {
                 .cost("0.00125")
                 .costSource(CostSource.BUILT_IN)
                 .listVersion(0)
-                .match(CustomModelPriceResolution.Match.builder().provider("openai").nameForm("exact").build())
+                .match(CustomModelPriceMatch.builder().provider("openai").nameForm("exact").build())
                 .lines(List.of(
                         line("input", "0.25", CostSource.BUILT_IN),
                         line("output", "2", CostSource.BUILT_IN),
@@ -215,10 +218,10 @@ class ModelPriceExplainerTest {
                 .cost("0")
                 .costSource(CostSource.NONE)
                 .listVersion(LIST_VERSION)
-                .match(CustomModelPriceResolution.Match.builder()
+                .match(CustomModelPriceMatch.builder()
                         .provider("openai")
                         .nameForm("exact")
-                        .row(CustomModelPriceRow.from(row))
+                        .row(ModelPriceMapper.INSTANCE.toRow(row))
                         .build())
                 .lines(List.of(
                         line("input", "1", CostSource.ORGANIZATION),

@@ -1,23 +1,15 @@
 package com.comet.opik.domain.cost;
 
-import com.comet.opik.api.modelprice.CustomModelPriceRow;
-import com.comet.opik.utils.JsonUtils;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
-import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.core.Response;
-import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import org.jdbi.v3.core.Handle;
 
 import javax.annotation.Nullable;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -30,56 +22,28 @@ class ModelPriceStore {
 
     private final @NonNull Supplier<UUID> newId;
 
-    @Builder(toBuilder = true)
-    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    record HistorySnapshot(@NonNull String model, @NonNull String provider, @NonNull CustomModelPrice.Kind kind,
-            @Nullable BigDecimal inputPrice, @Nullable BigDecimal outputPrice, @Nullable BigDecimal cacheReadPrice,
-            @Nullable BigDecimal cacheWritePrice, @Nullable String aliasModel, @Nullable String aliasProvider,
-            @Nullable String note) {
-
-        static String jsonOf(CustomModelPrice price, @Nullable String note) {
-            var snapshot = HistorySnapshot.builder()
-                    .model(price.modelName())
-                    .provider(price.provider())
-                    .kind(price.kind())
-                    .inputPrice(price.inputPerMillion())
-                    .outputPrice(price.outputPerMillion())
-                    .cacheReadPrice(price.cacheReadPerMillion())
-                    .cacheWritePrice(price.cacheWritePerMillion())
-                    .aliasModel(price.aliasModelName())
-                    .aliasProvider(price.aliasProvider())
-                    .note(note)
-                    .build();
-            return JsonUtils.valueToTree(snapshot).toString();
-        }
-
-        /** The stored snapshot as the API lists rows: string prices and alias_of, so history matches the list. */
-        static @Nullable CustomModelPriceRow rowOf(@Nullable String json) {
-            if (json == null) {
-                return null;
-            }
-            var snapshot = JsonUtils.readValue(json, HistorySnapshot.class);
-            var price = CustomModelPrice.builder()
-                    .modelName(snapshot.model())
-                    .provider(Objects.requireNonNullElse(snapshot.provider(), CustomModelPrice.ANY_PROVIDER))
-                    .kind(snapshot.kind())
-                    .inputPerMillion(snapshot.inputPrice())
-                    .outputPerMillion(snapshot.outputPrice())
-                    .cacheReadPerMillion(snapshot.cacheReadPrice())
-                    .cacheWritePerMillion(snapshot.cacheWritePrice())
-                    .aliasModelName(snapshot.aliasModel())
-                    .aliasProvider(snapshot.aliasProvider())
-                    .build();
-            return CustomModelPriceRow.from(price).toBuilder().note(snapshot.note()).build();
-        }
+    ModelPriceList load(@NonNull Handle handle, @NonNull String organizationId) {
+        var stored = findRows(handle, organizationId);
+        return ModelPriceList.builder()
+                .organizationId(organizationId)
+                .version(stored.version())
+                .rows(stored.rows().stream().map(ModelPriceRow::price).toList())
+                .build();
     }
 
-    ModelPriceList load(@NonNull Handle handle, @NonNull String organizationId) {
+    ModelPriceRows findRows(@NonNull Handle handle, @NonNull String organizationId) {
         var dao = handle.attach(ModelPriceDAO.class);
         long version = dao.findVersion(organizationId).orElse(0L);
-        List<CustomModelPrice> rows = dao.findRows(organizationId).stream().map(ModelPriceRow::price).toList();
-        return ModelPriceList.builder().organizationId(organizationId).version(version).rows(rows).build();
+        return ModelPriceRows.builder().version(version).rows(dao.findRows(organizationId)).build();
+    }
+
+    ModelPriceHistoryPage findHistory(@NonNull Handle handle, @NonNull String organizationId, int page, int size) {
+        var dao = handle.attach(ModelPriceDAO.class);
+        return ModelPriceHistoryPage.builder()
+                .page(page)
+                .total(dao.countHistory(organizationId))
+                .rows(dao.findHistory(organizationId, size, (long) (page - 1) * size))
+                .build();
     }
 
     ModelPriceReplaceResult replaceAll(@NonNull Handle handle, @NonNull String organizationId,
@@ -135,16 +99,16 @@ class ModelPriceStore {
         for (int i = 0; i < createdIds.size(); i++) {
             var created = diff.created().get(i);
             entries.add(historyEntry(createdIds.get(i), ModelPriceHistoryAction.CREATED)
-                    .afterRow(HistorySnapshot.jsonOf(created.price(), created.note()))
+                    .afterRow(ModelPriceHistorySnapshot.jsonOf(created.price(), created.note()))
                     .build());
         }
         diff.updated().forEach(change -> entries.add(
                 historyEntry(change.before().id(), ModelPriceHistoryAction.UPDATED)
-                        .beforeRow(HistorySnapshot.jsonOf(change.before().price(), change.before().note()))
-                        .afterRow(HistorySnapshot.jsonOf(change.after().price(), change.after().note()))
+                        .beforeRow(ModelPriceHistorySnapshot.jsonOf(change.before().price(), change.before().note()))
+                        .afterRow(ModelPriceHistorySnapshot.jsonOf(change.after().price(), change.after().note()))
                         .build()));
         diff.deleted().forEach(row -> entries.add(historyEntry(row.id(), ModelPriceHistoryAction.DELETED)
-                .beforeRow(HistorySnapshot.jsonOf(row.price(), row.note()))
+                .beforeRow(ModelPriceHistorySnapshot.jsonOf(row.price(), row.note()))
                 .build()));
         return entries;
     }
