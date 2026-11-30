@@ -450,9 +450,6 @@ class TraceDAOImpl implements TraceDAO {
             FORMAT Values (:input, :output, :metadata, :input_slim, :output_slim)
             """;
 
-    /** The sources an SDK logs under: {@link Source#isLoggingSource} as a bound list, legacy rows included. */
-    private static final String[] LOGGING_SOURCES = {Source.SDK.getValue(), Source.UNKNOWN_VALUE};
-
     /**
      * Reads the latest row per id rather than matching on any row. An out-of-order create leaves an earlier row
      * holding 'unknown' until the real source arrives (see the merge in the batch insert), and matching on any
@@ -527,6 +524,14 @@ class TraceDAOImpl implements TraceDAO {
      *
      * <p>Both {@code spans} accesses are bounded to {@code trace_span_weeks}, sourced as described in
      * {@link #SELECT_TRACES_SPANS_STATS}.
+     *
+     * <p>A trace id can exist in more than one project. The trace row returned is the one with the highest
+     * {@code project_id}, and every joined subquery (spans, comments, feedback scores, span feedback scores,
+     * guardrails and annotation queues) is keyed on {@code (id, project_id)}, so the aggregates come from that same
+     * project. The project lookups by trace id ({@link #SELECT_PROJECT_ID_FROM_TRACE} and
+     * {@link #SELECT_DETAILS_BY_ID}) resolve the highest {@code project_id} in the same way.
+     * {@code experiments_agg} is keyed on {@code trace_id} only, because {@code experiment_items.project_id} holds
+     * the project the item named, which can differ from the trace's project.
      */
     private static final String SELECT_BY_IDS = """
             WITH <if(spans_partitioned)>trace_span_weeks AS (
@@ -541,7 +546,7 @@ class TraceDAOImpl implements TraceDAO {
                 <if(has_target_projects)>AND project_id IN :target_project_ids<endif>
                 AND trace_id IN :ids
             ), <endif>target_spans AS (
-                SELECT id, trace_id, type
+                SELECT project_id, id, trace_id, type
                 FROM spans
                 WHERE workspace_id = :workspace_id
                 <if(has_target_projects)>AND project_id IN :target_project_ids<endif>
@@ -673,7 +678,7 @@ class TraceDAOImpl implements TraceDAO {
                            fs.last_updated_by AS author,
                            CAST('' AS FixedString(36)) AS source_queue_id
                     FROM feedback_scores AS fs
-                    INNER JOIN target_spans s ON fs.entity_id = s.id
+                    INNER JOIN target_spans s ON fs.entity_id = s.id AND fs.project_id = s.project_id
                     WHERE fs.entity_type = 'span'
                     AND fs.workspace_id = :workspace_id
                     <if(has_target_projects)>AND fs.project_id IN :target_project_ids<endif>
@@ -695,7 +700,7 @@ class TraceDAOImpl implements TraceDAO {
                            afs.author,
                            afs.source_queue_id
                     FROM authored_feedback_scores AS afs
-                    INNER JOIN target_spans s ON afs.entity_id = s.id
+                    INNER JOIN target_spans s ON afs.entity_id = s.id AND afs.project_id = s.project_id
                     WHERE afs.entity_type = 'span'
                     AND afs.workspace_id = :workspace_id
                     <if(has_target_projects)>AND afs.project_id IN :target_project_ids<endif>
@@ -738,6 +743,7 @@ class TraceDAOImpl implements TraceDAO {
                 FROM span_feedback_scores_grouped
             ), spans_deduped AS (
                 SELECT
+                    project_id,
                     trace_id,
                     id,
                     type,
@@ -753,6 +759,7 @@ class TraceDAOImpl implements TraceDAO {
                 LIMIT 1 BY workspace_id, project_id, id
             ), spans_agg AS (
                 SELECT
+                    project_id,
                     trace_id,
                     sumMap(usage) as usage,
                     sum(total_estimated_cost) as total_estimated_cost,
@@ -761,7 +768,7 @@ class TraceDAOImpl implements TraceDAO {
                     countIf(type = 'tool') > 0 AS has_tool_spans,
                     arraySort(groupUniqArrayIf(provider, provider != '')) as providers
                 FROM spans_deduped
-                GROUP BY trace_id
+                GROUP BY project_id, trace_id
             ), experiments_agg AS (
                 SELECT
                     ei.trace_id,
@@ -804,12 +811,13 @@ class TraceDAOImpl implements TraceDAO {
                 ORDER BY id DESC, last_updated_at DESC
                 LIMIT 1 BY id
             ), trace_annotation_queues AS (
-                SELECT trace_id,
+                SELECT project_id,
+                       trace_id,
                        groupArray(tuple(id, name)) AS annotation_queues
                 FROM (
-                    SELECT DISTINCT aqi.queue_id as id, aq.name as name, aqi.item_id as trace_id
+                    SELECT DISTINCT aqi.queue_id as id, aq.name as name, aqi.project_id as project_id, aqi.item_id as trace_id
                     FROM (
-                        SELECT queue_id, item_id
+                        SELECT queue_id, project_id, item_id
                         FROM annotation_queue_items
                         WHERE workspace_id = :workspace_id
                         <if(has_target_projects)>AND project_id IN :target_project_ids<endif>
@@ -818,7 +826,7 @@ class TraceDAOImpl implements TraceDAO {
                     ) AS aqi
                     JOIN trace_scope_queues AS aq ON aq.id = aqi.queue_id
                 ) AS queues_with_trace_id
-                GROUP BY trace_id
+                GROUP BY project_id, trace_id
             )
             <endif>
             SELECT
@@ -852,17 +860,19 @@ class TraceDAOImpl implements TraceDAO {
                 ORDER BY (workspace_id, project_id, id) DESC, last_updated_at DESC
                 LIMIT 1 BY id
             ) AS t
-            LEFT JOIN spans_agg s ON t.id = s.trace_id
+            LEFT JOIN spans_agg s ON t.id = s.trace_id AND t.project_id = s.project_id
             LEFT JOIN experiments_agg eaag ON eaag.trace_id = t.id
-            <if(include_annotation_queues)>LEFT JOIN trace_annotation_queues taq ON taq.trace_id = t.id<endif>
+            <if(include_annotation_queues)>LEFT JOIN trace_annotation_queues taq ON taq.trace_id = t.id AND taq.project_id = t.project_id<endif>
             LEFT JOIN (
                 SELECT
+                    project_id,
                     entity_id,
                     groupUniqArrayArray(comments_array) as comments
                 FROM (
                     SELECT
+                        project_id,
                         entity_id,
-                        groupArray(tuple(*)) AS comments_array
+                        groupArray(tuple(id, text, created_at, last_updated_at, created_by, last_updated_by, source_queue_id, entity_id)) AS comments_array
                     FROM (
                         SELECT
                             id,
@@ -872,20 +882,22 @@ class TraceDAOImpl implements TraceDAO {
                             created_by,
                             last_updated_by,
                             source_queue_id,
-                            entity_id
+                            entity_id,
+                            project_id
                         FROM comments
                         WHERE workspace_id = :workspace_id
                         <if(has_target_projects)>AND project_id IN :target_project_ids<endif>
                         AND entity_id IN :ids
                         ORDER BY (workspace_id, project_id, entity_id, id) DESC, last_updated_at DESC
-                        LIMIT 1 BY id
+                        LIMIT 1 BY project_id, id
                     )
-                    GROUP BY entity_id
+                    GROUP BY project_id, entity_id
                 )
-                GROUP BY entity_id
-            ) AS c ON t.id = c.entity_id
+                GROUP BY project_id, entity_id
+            ) AS c ON t.id = c.entity_id AND t.project_id = c.project_id
             LEFT JOIN (
                 SELECT
+                    project_id,
                     entity_id,
                     mapFromArrays(
                             groupArray(name),
@@ -905,9 +917,10 @@ class TraceDAOImpl implements TraceDAO {
                     )) AS feedback_scores_list
                 FROM feedback_scores_final
                 GROUP BY workspace_id, project_id, entity_id
-            ) AS fs ON t.id = fs.entity_id
+            ) AS fs ON t.id = fs.entity_id AND t.project_id = fs.project_id
             LEFT JOIN (
                 SELECT
+                    project_id,
                     trace_id,
                     groupArray(tuple(
                         name,
@@ -923,9 +936,10 @@ class TraceDAOImpl implements TraceDAO {
                     )) AS span_feedback_scores_list
                 FROM span_feedback_scores_final
                 GROUP BY workspace_id, project_id, trace_id
-            ) AS sfs ON t.id = sfs.trace_id
+            ) AS sfs ON t.id = sfs.trace_id AND t.project_id = sfs.project_id
             LEFT JOIN (
                 SELECT
+                    project_id,
                     entity_id,
                     groupArray(tuple(
                          entity_id,
@@ -940,24 +954,27 @@ class TraceDAOImpl implements TraceDAO {
                     FROM guardrails
                     WHERE entity_type = 'trace'
                     AND workspace_id = :workspace_id
+                    <if(has_target_projects)>AND project_id IN :target_project_ids<endif>
                     AND entity_id IN :ids
                     ORDER BY (workspace_id, project_id, entity_type, entity_id, id) DESC, last_updated_at DESC
-                    LIMIT 1 BY entity_id, id
+                    LIMIT 1 BY project_id, entity_id, id
                 )
                 GROUP BY workspace_id, project_id, entity_type, entity_id
-            ) AS gr ON t.id = gr.entity_id
+            ) AS gr ON t.id = gr.entity_id AND t.project_id = gr.project_id
             SETTINGS log_comment = '<log_comment>'
             ;
             """;
 
     /** Carries the {@code <id_weeks>} bound, see {@link #SELECT_TARGET_PROJECTS_FOR_TRACES}. */
     private static final String SELECT_DETAILS_BY_ID = """
-            SELECT DISTINCT
+            SELECT
                 workspace_id,
                 project_id
             FROM traces
             WHERE id = :id
             <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
+            ORDER BY workspace_id DESC, project_id DESC
+            LIMIT 1
             SETTINGS log_comment = '<log_comment>'
             ;
             """;
@@ -1047,6 +1064,30 @@ class TraceDAOImpl implements TraceDAO {
                 WHERE 1 = 1
                 <if(!annotation_queue_filters_match_unqueued)><if(annotation_queue_filters)> AND <annotation_queue_filters><endif><endif>
                 <if(annotation_queue_id)> AND has(taqi.annotation_queue_ids, :annotation_queue_id)<endif>
+            ), <endif><if(topic_filters)>topic_trace_ids AS (
+                SELECT trace_id
+                FROM (
+                    SELECT trace_id, if(topic_id IN :topic_live_ids, topic_id, :topic_other_id) AS topic
+                    FROM (
+                        SELECT trace_id, topic_id, is_deleted
+                        FROM trace_topics
+                        WHERE workspace_id = :workspace_id
+                        AND project_id = :topic_project_id
+                        <if(uuid_from_time)> AND trace_id >= :uuid_from_time
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                >= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC'), 1))) <endif>
+                        <if(uuid_to_time)> AND trace_id \\<= :uuid_to_time
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                \\<= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC'), 1))) <endif>
+                        <if(last_received_id)> AND trace_id \\< :last_received_id
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                \\<= (toDate32(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC'), 1))) <endif>
+                        ORDER BY workspace_id, project_id, trace_id, last_updated_at DESC, source = 'run' DESC
+                        LIMIT 1 BY workspace_id, project_id, trace_id
+                    )
+                    WHERE is_deleted = 0
+                )
+                WHERE <topic_filters>
             ), <endif><if(trace_span_weeks)>trace_span_weeks AS (
                 <if(span_weeks_bound)>
                 SELECT DISTINCT id_week AS week
@@ -1564,6 +1605,8 @@ class TraceDAOImpl implements TraceDAO {
                 <endif>
                 <if(annotation_queue_narrows)> AND id IN (SELECT trace_id FROM annotation_queue_trace_ids) <endif>
                 <if(annotation_queue_filters_match_unqueued)> AND id NOT IN (SELECT trace_id FROM annotation_queue_memberships AS taqi WHERE NOT (<annotation_queue_filters>)) <endif>
+                <if(topic_filters)> AND id IN (SELECT trace_id FROM topic_trace_ids) <endif>
+                <if(topic_no_match)> AND 0 <endif>
                 <if(feedback_scores_filters)>
                  AND id IN (
                     SELECT entity_id
@@ -1683,7 +1726,7 @@ class TraceDAOImpl implements TraceDAO {
              <if(sort_has_experiment || !exclude_experiment)>LEFT JOIN experiments_agg eaag ON eaag.trace_id = t.id<endif>
              <if(!exclude_annotation_queues)>LEFT JOIN trace_annotation_queue_ids taqi ON taqi.trace_id = t.id<endif>
              ORDER BY <if(sort_fields)> <sort_fields>, <endif>(workspace_id, project_id, id) DESC, last_updated_at DESC
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
             ;
             """;
 
@@ -1807,6 +1850,30 @@ class TraceDAOImpl implements TraceDAO {
                 WHERE 1 = 1
                 <if(!annotation_queue_filters_match_unqueued)><if(annotation_queue_filters)> AND <annotation_queue_filters><endif><endif>
                 <if(annotation_queue_id)> AND has(taqi.annotation_queue_ids, :annotation_queue_id)<endif>
+            ), <endif><if(topic_filters)>topic_trace_ids AS (
+                SELECT trace_id
+                FROM (
+                    SELECT trace_id, if(topic_id IN :topic_live_ids, topic_id, :topic_other_id) AS topic
+                    FROM (
+                        SELECT trace_id, topic_id, is_deleted
+                        FROM trace_topics
+                        WHERE workspace_id = :workspace_id
+                        AND project_id = :topic_project_id
+                        <if(uuid_from_time)> AND trace_id >= :uuid_from_time
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                >= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC'), 1))) <endif>
+                        <if(uuid_to_time)> AND trace_id \\<= :uuid_to_time
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                \\<= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC'), 1))) <endif>
+                        <if(last_received_id)> AND trace_id \\< :last_received_id
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                \\<= (toDate32(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC'), 1))) <endif>
+                        ORDER BY workspace_id, project_id, trace_id, last_updated_at DESC, source = 'run' DESC
+                        LIMIT 1 BY workspace_id, project_id, trace_id
+                    )
+                    WHERE is_deleted = 0
+                )
+                WHERE <topic_filters>
             ), <endif><if(trace_id_prefilter)>trace_id_prefilter AS (
                 SELECT DISTINCT id
                 FROM traces
@@ -2104,6 +2171,8 @@ class TraceDAOImpl implements TraceDAO {
                     <endif>
                     <if(annotation_queue_narrows)> AND id IN (SELECT trace_id FROM annotation_queue_trace_ids) <endif>
                     <if(annotation_queue_filters_match_unqueued)> AND id NOT IN (SELECT trace_id FROM annotation_queue_memberships AS taqi WHERE NOT (<annotation_queue_filters>)) <endif>
+                    <if(topic_filters)> AND id IN (SELECT trace_id FROM topic_trace_ids) <endif>
+                    <if(topic_no_match)> AND 0 <endif>
                     <if(feedback_scores_filters)>
                     AND id IN (
                         SELECT entity_id
@@ -2172,7 +2241,7 @@ class TraceDAOImpl implements TraceDAO {
                 HAVING <trace_aggregation_filters>
                 <endif>
             ) AS latest_rows
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
             ;
             """;
 
@@ -2187,13 +2256,18 @@ class TraceDAOImpl implements TraceDAO {
      * <p>
      * {@code <partition>} is interpolated, not bound: {@code IN PARTITION {p:UInt32}} is a ClickHouse syntax error. Safe
      * because the value is always a {@code long} from {@link WeeklyPartitions}.
+     * <p>
+     * {@code lightweight_deletes_sync = 2} is the server default, set here so the delete returns only once every
+     * replica applied it whatever the profile says. The ai-labels check for deleted traces
+     * ({@code AiLabelsDAO#findLiveTraceIds}) relies on it: with a lower value it can read the trace as live on a
+     * replica that has not applied the delete, and keep rows the cascade no longer finds.
      */
     private static final String DELETE_BY_PROJECT_ID_TRACE_ID_PAIRS = """
             DELETE FROM <traces_mutation_table>
             <if(partition)>IN PARTITION <partition><endif>
             WHERE workspace_id = :workspace_id
             AND (project_id, id) IN arrayZip(:project_ids, :trace_ids)
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', lightweight_deletes_sync = 2
             ;
             """;
 
@@ -2522,11 +2596,13 @@ class TraceDAOImpl implements TraceDAO {
     /** Carries the {@code <id_weeks>} bound, see {@link #SELECT_TARGET_PROJECTS_FOR_TRACES}. */
     private static final String SELECT_PROJECT_ID_FROM_TRACE = """
             SELECT
-                DISTINCT project_id
+                project_id
             FROM traces
             WHERE id = :id
             <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
             AND workspace_id = :workspace_id
+            ORDER BY project_id DESC
+            LIMIT 1
             SETTINGS log_comment = '<log_comment>'
             ;
             """;
@@ -2655,6 +2731,30 @@ class TraceDAOImpl implements TraceDAO {
                 WHERE 1 = 1
                 <if(!annotation_queue_filters_match_unqueued)><if(annotation_queue_filters)> AND <annotation_queue_filters><endif><endif>
                 <if(annotation_queue_id)> AND has(taqi.annotation_queue_ids, :annotation_queue_id)<endif>
+            ), <endif><if(topic_filters)>topic_trace_ids AS (
+                SELECT trace_id
+                FROM (
+                    SELECT trace_id, if(topic_id IN :topic_live_ids, topic_id, :topic_other_id) AS topic
+                    FROM (
+                        SELECT trace_id, topic_id, is_deleted
+                        FROM trace_topics
+                        WHERE workspace_id = :workspace_id
+                        AND project_id = :topic_project_id
+                        <if(uuid_from_time)> AND trace_id >= :uuid_from_time
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                >= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC'), 1))) <endif>
+                        <if(uuid_to_time)> AND trace_id \\<= :uuid_to_time
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                \\<= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC'), 1))) <endif>
+                        <if(last_received_id)> AND trace_id \\< :last_received_id
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                \\<= (toDate32(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC'), 1))) <endif>
+                        ORDER BY workspace_id, project_id, trace_id, last_updated_at DESC, source = 'run' DESC
+                        LIMIT 1 BY workspace_id, project_id, trace_id
+                    )
+                    WHERE is_deleted = 0
+                )
+                WHERE <topic_filters>
             ), <endif><if(spans_partitioned)>
             trace_span_weeks AS (
                 <if(span_weeks_bound)>
@@ -3007,6 +3107,8 @@ class TraceDAOImpl implements TraceDAO {
                 <endif>
                 <if(annotation_queue_narrows)> AND id IN (SELECT trace_id FROM annotation_queue_trace_ids) <endif>
                 <if(annotation_queue_filters_match_unqueued)> AND id NOT IN (SELECT trace_id FROM annotation_queue_memberships AS taqi WHERE NOT (<annotation_queue_filters>)) <endif>
+                <if(topic_filters)> AND id IN (SELECT trace_id FROM topic_trace_ids) <endif>
+                <if(topic_no_match)> AND 0 <endif>
                 <if(feedback_scores_filters)>
                 AND id IN (
                     SELECT entity_id
@@ -3092,23 +3194,86 @@ class TraceDAOImpl implements TraceDAO {
             LEFT JOIN spans_agg AS s ON t.id = s.trace_id
             LEFT JOIN guardrails_agg as g ON t.id = g.entity_id
             GROUP BY t.workspace_id, t.project_id
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
             ;
             """;
 
-    // Split-B: per-project feedback-score and span-feedback-score aggregates.
-    //
-    // scored_span_ids carries the spans partition key as an IN over the weeks of the scored span ids themselves, so
-    // it prunes without assuming anything about where a span sits relative to its trace. The ids exist only inside
-    // ClickHouse here, so the set is a subquery rather than WeeklyPartitions.weeksOf. Each scored id is cast exactly as
-    // spans_local_v2 materialises id_at (DateTime64(0), saturating past 2300), so the set holds the row's own partition
-    // value. Emitted only once spans is that partitioned successor (spans_partitioned): the legacy table has no
-    // partitions to prune, so there the subquery would be pure cost. Non-v7 ids never reach spans (ingestion rejects
-    // them).
+    /**
+     * Split-B: per-project feedback-score and span-feedback-score aggregates.
+     *
+     * <p>{@code trace_final} is read once: {@code score_rows} (trace scores, plus span scores keyed by their span's
+     * trace) is joined to it, so the hash side is the scores and no id set of {@code trace_final} is built.
+     * {@code scored_trace_ids} narrows {@code trace_final} to scored traces first, which is what keeps a search from
+     * scanning every trace in range.
+     *
+     * <p>{@code scored_spans} carries the spans partition key as an IN over the weeks of the scored span ids
+     * themselves, so it prunes without assuming anything about where a span sits relative to its trace. The ids exist
+     * only inside ClickHouse here, so the set is a subquery rather than {@code WeeklyPartitions.weeksOf}. Each scored id
+     * is cast exactly as {@code spans_local_v2} materialises {@code id_at} ({@code DateTime64(0)}, saturating past
+     * 2300), so the set holds the row's own partition value. Emitted only once spans is that partitioned successor
+     * ({@code spans_partitioned}): the legacy table has no partitions to prune, so there the subquery would be pure
+     * cost. Non-v7 ids never reach spans (ingestion rejects them).
+     */
     @VisibleForTesting
     static final String SELECT_FEEDBACK_SCORES_STATS = """
+            WITH span_scores AS (
+                <if(has_legacy_scores)>
+                SELECT project_id, entity_id, name, value
+                FROM feedback_scores FINAL
+                WHERE entity_type = 'span'
+                  AND workspace_id = :workspace_id
+                  AND project_id IN :project_ids
+                UNION ALL
+                <endif>
+                SELECT project_id, entity_id, name, value
+                FROM authored_feedback_scores FINAL
+                WHERE entity_type = 'span'
+                  AND workspace_id = :workspace_id
+                  AND project_id IN :project_ids
+            ), scored_spans AS (
+                SELECT DISTINCT id, trace_id
+                FROM spans
+                WHERE workspace_id = :workspace_id
+                AND project_id IN :project_ids
+                AND id IN (SELECT entity_id FROM span_scores)
+                <if(spans_partitioned)>
+                AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN (
+                    SELECT toYYYYMMDD(toDate32(scored_id_at) - toIntervalDay(toDayOfWeek(scored_id_at, 1)))
+                    FROM (
+                        SELECT CAST(UUIDv7ToDateTime(toUUID(entity_id)) AS DateTime64(0, 'UTC')) AS scored_id_at
+                        FROM span_scores
+                    )
+                )
+                <endif>
+                <if(uuid_from_time)> AND trace_id >= :uuid_from_time <endif>
+                <if(uuid_to_time)> AND trace_id \\<= :uuid_to_time <endif>
+            ), score_rows AS (
+                <if(has_legacy_scores && !annotation_queue_id)>
+                SELECT 'trace' AS kind, entity_id AS trace_id, project_id, entity_id, name, value
+                FROM feedback_scores FINAL
+                WHERE entity_type = 'trace'
+                  AND workspace_id = :workspace_id
+                  AND project_id IN :project_ids
+                  <if(uuid_from_time)> AND entity_id >= :uuid_from_time <endif>
+                  <if(uuid_to_time)> AND entity_id \\<= :uuid_to_time <endif>
+                UNION ALL
+                <endif>
+                SELECT 'trace' AS kind, entity_id AS trace_id, project_id, entity_id, name, value
+                FROM authored_feedback_scores FINAL
+                WHERE entity_type = 'trace'
+                  AND workspace_id = :workspace_id
+                  AND project_id IN :project_ids
+                  <if(annotation_queue_id)> AND source_queue_id = :annotation_queue_id <endif>
+                  <if(uuid_from_time)> AND entity_id >= :uuid_from_time <endif>
+                  <if(uuid_to_time)> AND entity_id \\<= :uuid_to_time <endif>
+                UNION ALL
+                SELECT 'span' AS kind, ss.trace_id AS trace_id, sc.project_id AS project_id, sc.entity_id AS entity_id,
+                       sc.name AS name, sc.value AS value
+                FROM span_scores sc
+                INNER JOIN scored_spans ss ON sc.entity_id = ss.id
+            ),
             <if(filters_present)>
-            WITH <if(annotation_queue_filters || annotation_queue_id)>annotation_queue_memberships AS (
+            <if(annotation_queue_filters || annotation_queue_id)>annotation_queue_memberships AS (
                 SELECT item_id AS trace_id, groupUniqArray(queue_id) AS annotation_queue_ids
                 FROM annotation_queue_items
                 WHERE workspace_id = :workspace_id
@@ -3125,6 +3290,30 @@ class TraceDAOImpl implements TraceDAO {
                 WHERE 1 = 1
                 <if(!annotation_queue_filters_match_unqueued)><if(annotation_queue_filters)> AND <annotation_queue_filters><endif><endif>
                 <if(annotation_queue_id)> AND has(taqi.annotation_queue_ids, :annotation_queue_id)<endif>
+            ), <endif><if(topic_filters)>topic_trace_ids AS (
+                SELECT trace_id
+                FROM (
+                    SELECT trace_id, if(topic_id IN :topic_live_ids, topic_id, :topic_other_id) AS topic
+                    FROM (
+                        SELECT trace_id, topic_id, is_deleted
+                        FROM trace_topics
+                        WHERE workspace_id = :workspace_id
+                        AND project_id = :topic_project_id
+                        <if(uuid_from_time)> AND trace_id >= :uuid_from_time
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                >= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC'), 1))) <endif>
+                        <if(uuid_to_time)> AND trace_id \\<= :uuid_to_time
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                \\<= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC'), 1))) <endif>
+                        <if(last_received_id)> AND trace_id \\< :last_received_id
+                            AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
+                                \\<= (toDate32(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC'), 1))) <endif>
+                        ORDER BY workspace_id, project_id, trace_id, last_updated_at DESC, source = 'run' DESC
+                        LIMIT 1 BY workspace_id, project_id, trace_id
+                    )
+                    WHERE is_deleted = 0
+                )
+                WHERE <topic_filters>
             ), <endif><if(spans_partitioned)>
             trace_span_weeks AS (
                 <if(span_weeks_bound)>
@@ -3359,6 +3548,29 @@ class TraceDAOImpl implements TraceDAO {
                  HAVING <feedback_scores_empty_filters>
             )
             <endif>
+            , scored_trace_ids AS (
+                <if(has_legacy_scores && !annotation_queue_id)>
+                SELECT entity_id AS id
+                FROM feedback_scores
+                WHERE entity_type = 'trace'
+                  AND workspace_id = :workspace_id
+                  AND project_id IN :project_ids
+                  <if(uuid_from_time)> AND entity_id >= :uuid_from_time <endif>
+                  <if(uuid_to_time)> AND entity_id \\<= :uuid_to_time <endif>
+                UNION ALL
+                <endif>
+                SELECT entity_id AS id
+                FROM authored_feedback_scores
+                WHERE entity_type = 'trace'
+                  AND workspace_id = :workspace_id
+                  AND project_id IN :project_ids
+                  <if(annotation_queue_id)> AND source_queue_id = :annotation_queue_id <endif>
+                  <if(uuid_from_time)> AND entity_id >= :uuid_from_time <endif>
+                  <if(uuid_to_time)> AND entity_id \\<= :uuid_to_time <endif>
+                UNION ALL
+                SELECT trace_id AS id
+                FROM scored_spans
+            )
             , trace_final AS (
                 SELECT id, project_id
                 FROM traces <if(!dedup_by_argmax)>final<endif>
@@ -3373,6 +3585,7 @@ class TraceDAOImpl implements TraceDAO {
                 <endif>
                 WHERE workspace_id = :workspace_id
                 AND project_id IN :project_ids
+                AND id IN (SELECT id FROM scored_trace_ids)
                 <if(uuid_from_time)>AND id >= :uuid_from_time
                 AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                     >= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC'), 1)))<endif>
@@ -3400,6 +3613,8 @@ class TraceDAOImpl implements TraceDAO {
                 <endif>
                 <if(annotation_queue_narrows)> AND id IN (SELECT trace_id FROM annotation_queue_trace_ids) <endif>
                 <if(annotation_queue_filters_match_unqueued)> AND id NOT IN (SELECT trace_id FROM annotation_queue_memberships AS taqi WHERE NOT (<annotation_queue_filters>)) <endif>
+                <if(topic_filters)> AND id IN (SELECT trace_id FROM topic_trace_ids) <endif>
+                <if(topic_no_match)> AND 0 <endif>
                 <if(feedback_scores_filters)>
                 AND id IN (
                     SELECT entity_id
@@ -3453,102 +3668,32 @@ class TraceDAOImpl implements TraceDAO {
                 <endif>
                 <endif>
             ),
-            <else>
-            WITH
             <endif>
-            span_scores AS (
-                <if(has_legacy_scores)>
-                SELECT project_id, entity_id, name, value,
-                       feedback_scores.last_updated_by AS author
-                FROM feedback_scores FINAL
-                WHERE entity_type = 'span'
-                  AND workspace_id = :workspace_id
-                  AND project_id IN :project_ids
-                UNION ALL
+            scores AS (
+                SELECT r.kind AS kind, r.project_id AS project_id, r.entity_id AS entity_id, r.name AS name,
+                       r.value AS value
+                <if(filters_present)>
+                FROM trace_final t
+                INNER JOIN score_rows r ON t.id = r.trace_id
+                <else>
+                FROM score_rows r
                 <endif>
-                SELECT project_id, entity_id, name, value, author
-                FROM authored_feedback_scores FINAL
-                WHERE entity_type = 'span'
-                  AND workspace_id = :workspace_id
-                  AND project_id IN :project_ids
-            ), scored_span_ids AS (
-                SELECT id
-                FROM spans
-                WHERE workspace_id = :workspace_id
-                AND project_id IN :project_ids
-                AND id IN (SELECT entity_id FROM span_scores)
-                <if(spans_partitioned)>
-                AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN (
-                    SELECT toYYYYMMDD(toDate32(scored_id_at) - toIntervalDay(toDayOfWeek(scored_id_at, 1)))
-                    FROM (
-                        SELECT CAST(UUIDv7ToDateTime(toUUID(entity_id)) AS DateTime64(0, 'UTC')) AS scored_id_at
-                        FROM span_scores
-                    )
-                )
-                <endif>
-                <if(uuid_from_time)> AND trace_id >= :uuid_from_time <endif>
-                <if(uuid_to_time)> AND trace_id \\<= :uuid_to_time <endif>
-                <if(filters_present)> AND trace_id IN (SELECT id FROM trace_final) <endif>
-            ), trace_fs AS (
-                <if(has_legacy_scores && !annotation_queue_id)>
-                SELECT project_id, entity_id, name, value,
-                       feedback_scores.last_updated_by AS author
-                FROM feedback_scores FINAL
-                WHERE entity_type = 'trace'
-                  AND workspace_id = :workspace_id
-                  AND project_id IN :project_ids
-                  <if(uuid_from_time)> AND entity_id >= :uuid_from_time <endif>
-                  <if(uuid_to_time)> AND entity_id \\<= :uuid_to_time <endif>
-                  <if(filters_present)> AND entity_id IN (SELECT id FROM trace_final) <endif>
-                UNION ALL
-                <endif>
-                SELECT project_id, entity_id, name, value, author
-                FROM authored_feedback_scores FINAL
-                WHERE entity_type = 'trace'
-                  AND workspace_id = :workspace_id
-                  AND project_id IN :project_ids
-                  <if(annotation_queue_id)> AND source_queue_id = :annotation_queue_id <endif>
-                  <if(uuid_from_time)> AND entity_id >= :uuid_from_time <endif>
-                  <if(uuid_to_time)> AND entity_id \\<= :uuid_to_time <endif>
-                  <if(filters_present)> AND entity_id IN (SELECT id FROM trace_final) <endif>
-            ), trace_fs_per_name AS (
-                SELECT project_id, entity_id, name, avg(value) AS value
-                FROM trace_fs
-                GROUP BY project_id, entity_id, name
-            ), trace_fs_per_project AS (
-                SELECT project_id, name, avg(value) AS value
-                FROM trace_fs_per_name
-                GROUP BY project_id, name
-            ), trace_feedback_scores AS (
-                SELECT project_id,
-                       mapFromArrays(groupArray(name), groupArray(value)) AS feedback_scores
-                FROM trace_fs_per_project
-                GROUP BY project_id
-            ), span_fs AS (
-                SELECT project_id, entity_id, name, value, author
-                FROM span_scores
-                WHERE entity_id IN (SELECT id FROM scored_span_ids)
-            ), span_fs_per_name AS (
-                SELECT project_id, entity_id, name, avg(value) AS value
-                FROM span_fs
-                GROUP BY project_id, entity_id, name
-            ), span_fs_per_project AS (
-                SELECT project_id, name, avg(value) AS value
-                FROM span_fs_per_name
-                GROUP BY project_id, name
-            ), span_feedback_scores AS (
-                SELECT project_id,
-                       mapFromArrays(groupArray(name), groupArray(value)) AS span_feedback_scores
-                FROM span_fs_per_project
-                GROUP BY project_id
+            ), scores_per_name AS (
+                SELECT kind, project_id, entity_id, name, avg(value) AS value
+                FROM scores
+                GROUP BY kind, project_id, entity_id, name
+            ), scores_per_project AS (
+                SELECT kind, project_id, name, avg(value) AS value
+                FROM scores_per_name
+                GROUP BY kind, project_id, name
             )
             SELECT
-                coalesce(t.project_id, s.project_id) AS project_id,
-                t.feedback_scores AS feedback_scores,
-                s.span_feedback_scores AS span_feedback_scores
-            FROM trace_feedback_scores t
-            FULL OUTER JOIN span_feedback_scores s ON t.project_id = s.project_id
-            SETTINGS log_comment = '<log_comment>'
+                project_id,
+                mapFromArrays(groupArrayIf(name, kind = 'trace'), groupArrayIf(value, kind = 'trace')) AS feedback_scores,
+                mapFromArrays(groupArrayIf(name, kind = 'span'), groupArrayIf(value, kind = 'span')) AS span_feedback_scores
+            FROM scores_per_project
+            GROUP BY project_id
+            SETTINGS log_comment = '<log_comment>'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
             ;
             """;
 
@@ -3779,9 +3924,7 @@ class TraceDAOImpl implements TraceDAO {
                 .bind("start_time", trace.startTime().toString())
                 .bind("thread_id", StringUtils.defaultIfBlank(trace.threadId(), ""));
 
-        StreamedPayload.bind(statement,
-                TruncationUtils.toJsonString(trace.input()),
-                TruncationUtils.toJsonString(trace.output()),
+        StreamedPayload.bind(statement, streamPayloads(), trace.input(), trace.output(),
                 TruncationUtils.toJsonString(trace.metadata()));
 
         bindEpochSentinel(statement, "end_time", trace.endTime());
@@ -4482,13 +4625,31 @@ class TraceDAOImpl implements TraceDAO {
             int size, int page, @NonNull TraceSearchCriteria traceSearchCriteria, @NonNull Connection connection) {
         return countTotal(traceSearchCriteria, connection)
                 .flatMap(result -> Mono.from(result.map((row, rowMetadata) -> row.get("count", Long.class))))
-                .flatMap(total -> getTracesByProjectId(size, page, traceSearchCriteria, connection) //Get count then pagination
-                        .flatMapMany(result1 -> mapToDto(result1, traceSearchCriteria.exclude()))
-                        .collectList()
+                .flatMap(total -> findPage(size, page, traceSearchCriteria, //Get count then pagination
+                        TopicPageWindows.lowerBounds(traceSearchCriteria, size, page, total, Instant.now()), connection)
                         .map(traces -> new TracePage(page, traces.size(), total, traces,
                                 sortingFactory.getSortableFields())))
                 .onErrorResume(e -> ErrorUtils.handleMalformedJsonPath(e,
                         TracePage.empty(page, sortingFactory.getSortableFields())));
+    }
+
+    /**
+     * The page, read in the spans of {@link TopicPageWindows} newest first: the first span read that fills the page is
+     * the page, else the whole range is read. The reads run one after another on the connection.
+     */
+    private Mono<List<Trace>> findPage(int size, int page, TraceSearchCriteria criteria, List<Instant> lowerBounds,
+            Connection connection) {
+        var whole = getTracesByProjectId(size, page, criteria, connection)
+                .flatMapMany(result -> mapToDto(result, criteria.exclude()))
+                .collectList();
+        return Flux.fromIterable(lowerBounds)
+                .concatMap(lower -> getTracesByProjectId(size, page,
+                        criteria.toBuilder().uuidFromTime(instantToUUIDMapper.toLowerBound(lower)).build(), connection)
+                        .flatMapMany(result -> mapToDto(result, criteria.exclude()))
+                        .collectList())
+                .filter(traces -> traces.size() == size)
+                .next()
+                .switchIfEmpty(Mono.defer(() -> whole));
     }
 
     @Override
@@ -4928,7 +5089,7 @@ class TraceDAOImpl implements TraceDAO {
                     traces,
                     trace -> TraceJsonRowMapper.toJsonRow(trace, userName, workspaceId, nowForBatch,
                             traceColumnsNonNullable(),
-                            configuration.getResponseFormatting().getTruncationSize()));
+                            configuration.getResponseFormatting().getTruncationSize(), streamPayloads()));
         });
     }
 
@@ -5094,7 +5255,7 @@ class TraceDAOImpl implements TraceDAO {
      * from the greatest {@code last_updated_at} is what {@code FINAL} + predicate computes.
      *
      * <p>Scoped to this template on purpose. It projects only group keys, so its aggregate state is small and peak
-     * memory improves, and it re-evaluates the CTE from three scopes, which is where the saving comes from.
+     * memory improves.
      * {@code SELECT_TRACES_SPANS_STATS} projects seven per-version columns and regresses on memory, so it keeps
      * {@code FINAL}. Numbers in OPIK-7636; re-measure before extending this to a wider projection.
      *
@@ -5154,6 +5315,8 @@ class TraceDAOImpl implements TraceDAO {
                 || template.getAttribute("span_feedback_scores_filters") != null
                 || template.getAttribute("trace_aggregation_filters") != null
                 || template.getAttribute("experiment_filters") != null
+                || template.getAttribute("topic_filters") != null
+                || template.getAttribute("topic_no_match") != null
                 || template.getAttribute("feedback_scores_empty_filters") != null
                 || template.getAttribute("span_feedback_scores_empty_filters") != null
                 || template.getAttribute("guardrails_filters") != null;
@@ -5176,7 +5339,7 @@ class TraceDAOImpl implements TraceDAO {
         // all-time semantics of the public getProjectStats API. The window is on TRACE time: only the traces
         // scan carries the parallel Date32 week-start predicate, so only it prunes by partition once traces is
         // partitioned; the spans scan is bounded by trace_id (correct — a span id may predate its trace) and
-        // will still read all partitions. Span feedback scores follow the trace window via scored_span_ids.
+        // will still read all partitions. Span feedback scores follow the trace window via scored_spans.
         String uuidFromTime = Objects.toString(instantToUUIDMapper.toLowerBound(fromTime), null);
         String uuidToTime = Objects.toString(instantToUUIDMapper.toUpperBound(toTime), null);
 
@@ -5470,7 +5633,7 @@ class TraceDAOImpl implements TraceDAO {
                     .bind("workspace_id", workspaceId)
                     .bind("project_ids", projectIds.toArray(UUID[]::new))
                     .bind("ids", traceIds.toArray(UUID[]::new))
-                    .bind("sources", LOGGING_SOURCES);
+                    .bind("sources", Source.loggingSourceDbValues());
 
             idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
 
@@ -5698,11 +5861,13 @@ class TraceDAOImpl implements TraceDAO {
         return template;
     }
 
-    private static void bindStreamedPayload(TraceUpdate traceUpdate, Statement statement) {
-        StreamedPayload.bind(statement,
-                Objects.toString(traceUpdate.input(), null),
-                Objects.toString(traceUpdate.output(), null),
+    private void bindStreamedPayload(TraceUpdate traceUpdate, Statement statement) {
+        StreamedPayload.bind(statement, streamPayloads(), traceUpdate.input(), traceUpdate.output(),
                 Objects.toString(traceUpdate.metadata(), null));
+    }
+
+    private boolean streamPayloads() {
+        return configuration.getDatabaseAnalytics().isStreamPayloads();
     }
 
     private void bindBulkUpdateParams(TraceUpdate traceUpdate, Statement statement) {

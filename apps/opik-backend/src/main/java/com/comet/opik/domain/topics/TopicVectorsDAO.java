@@ -25,7 +25,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static com.comet.opik.infrastructure.FilterUtils.getLogComment;
@@ -40,6 +39,7 @@ import static com.comet.opik.infrastructure.FilterUtils.getSTWithLogComment;
 public class TopicVectorsDAO {
 
     static final String TABLE = "topic_vectors";
+    static final String STATUS_TABLE = "topic_vector_status";
     private static final String QUERY_PREFIX = "topics";
 
     /**
@@ -84,6 +84,13 @@ public class TopicVectorsDAO {
      * {@code done} only: the other sides are joined to its keys. A slice, {@code trace_created_at < :created_before}:
      * half-open slices put each key in exactly one of them; a slice also bounds {@code id_at} from above by
      * {@code done}'s newest trace id, so an old slice does not read the outputs and vectors of every newer trace.
+     *
+     * <p>An as-of read ({@link TopicVectorsFind#asOf}) also bounds {@code done}'s statuses by {@code :upper_bound} before
+     * the dedup, and {@code id_at} from above as a slice does: the tick's read narrowed after a size guard, whose cost
+     * then follows its status span. This is the one read that filters {@code updated_at} from above before the dedup,
+     * on purpose: each trace takes its newest status at or before the bound, so the read returns what a plain read at
+     * that time would have, and the watermark moves only to the bound. A status written after the bound is read by a
+     * later tick; a vector is keyed by its task version, so that read writes nothing twice.
      */
     private static final String FIND_UNVECTORED = """
             WITH done AS (
@@ -98,6 +105,7 @@ public class TopicVectorsDAO {
                     AND trace_created_at >= parseDateTime64BestEffort(:created_after, 6, 'UTC')
                     <if(created_before)>AND trace_created_at \\< parseDateTime64BestEffort(:created_before, 6, 'UTC')<endif>
                     AND updated_at >= parseDateTime64BestEffort(:lower_bound, 6, 'UTC')
+                    <if(as_of)>AND updated_at \\<= parseDateTime64BestEffort(:upper_bound, 6, 'UTC')<endif>
                     ORDER BY workspace_id, project_id, task, trace_id, updated_at DESC
                     LIMIT 1 BY workspace_id, project_id, task, trace_id
                 )
@@ -114,7 +122,7 @@ public class TopicVectorsDAO {
                     AND task = :task
                     AND key = 'output'
                     AND id_at >= tupleElement(<id_at_bounds>, 1)
-                    <if(created_before)>AND id_at \\<= tupleElement(<id_at_bounds>, 2)<endif>
+                    <if(id_at_upper)>AND id_at \\<= tupleElement(<id_at_bounds>, 2)<endif>
                     AND (project_id, trace_id) IN (SELECT project_id, trace_id FROM done)
                     ORDER BY workspace_id, project_id, task, trace_id, key, updated_at DESC, task_version DESC, output DESC
                     LIMIT 1 BY workspace_id, project_id, task, trace_id, key
@@ -135,7 +143,24 @@ public class TopicVectorsDAO {
                     AND trace_created_at >= parseDateTime64BestEffort(:created_after, 6, 'UTC')
                     <if(created_before)>AND trace_created_at \\< parseDateTime64BestEffort(:created_before, 6, 'UTC')<endif>
                     AND id_at >= tupleElement(<id_at_bounds>, 1)
-                    <if(created_before)>AND id_at \\<= tupleElement(<id_at_bounds>, 2)<endif>
+                    <if(id_at_upper)>AND id_at \\<= tupleElement(<id_at_bounds>, 2)<endif>
+                    ORDER BY workspace_id, project_id, task, trace_id, task_version, last_updated_at DESC
+                    LIMIT 1 BY workspace_id, project_id, task, trace_id, task_version
+                )
+                WHERE is_deleted = 0
+            )
+            AND (project_id, trace_id, task_version) NOT IN (
+                SELECT project_id, trace_id, task_version
+                FROM (
+                    SELECT workspace_id, project_id, trace_id, task_version, is_deleted
+                    FROM topic_vector_status
+                    WHERE workspace_id = :workspace_id
+                    <if(project)>AND project_id = :project_id<endif>
+                    AND task = :task
+                    AND trace_created_at >= parseDateTime64BestEffort(:created_after, 6, 'UTC')
+                    <if(created_before)>AND trace_created_at \\< parseDateTime64BestEffort(:created_before, 6, 'UTC')<endif>
+                    AND id_at >= tupleElement(<id_at_bounds>, 1)
+                    <if(id_at_upper)>AND id_at \\<= tupleElement(<id_at_bounds>, 2)<endif>
                     ORDER BY workspace_id, project_id, task, trace_id, task_version, last_updated_at DESC
                     LIMIT 1 BY workspace_id, project_id, task, trace_id, task_version
                 )
@@ -150,10 +175,13 @@ public class TopicVectorsDAO {
 
     /**
      * {@code done}'s oldest and newest trace id times, the {@code id_at} bounds of the output and vector sides of
-     * {@link #FIND_UNVECTORED}. One scalar in one text: ClickHouse computes an identical scalar once per query.
+     * {@link #FIND_UNVECTORED}. One scalar in one text: ClickHouse computes an identical scalar once per query. With
+     * {@code done} empty, {@code min()} is 1970-01-01, which would read every partition of the three sides for no row;
+     * a far-future lower bound reads none instead.
      */
     private static final String ID_AT_BOUNDS = """
-            (SELECT (toStartOfSecond(min(UUIDv7ToDateTime(toUUID(trace_id), 'UTC'))),
+            (SELECT (toStartOfSecond(if(count() = 0, toDateTime('2100-01-01 00:00:00', 'UTC'),
+                    min(UUIDv7ToDateTime(toUUID(trace_id), 'UTC')))),
                 max(UUIDv7ToDateTime(toUUID(trace_id), 'UTC'))) FROM done)""";
 
     /**
@@ -174,7 +202,7 @@ public class TopicVectorsDAO {
      */
     private static final String FIND_BACKFILL_PROJECTS = """
             SELECT project_id,
-                uniqIf(trace_id, trace_created_at >= parseDateTime64BestEffort(:lower_bound, 6, 'UTC')) AS traces,
+                uniq(trace_id) AS traces,
                 max(updated_at) AS last_done_at
             FROM ai_label_status
             WHERE workspace_id = :workspace_id
@@ -193,7 +221,7 @@ public class TopicVectorsDAO {
      * Per project of {@code :project_ids}, in one slice of trace creation time: the traces with a live vector. Each
      * (trace, task version) key counts by its latest row, a key whose latest row is a tombstone is left out, and a
      * trace counts once, so a relabelled trace's older task versions and a row a tombstone replaced, not merged yet,
-     * do not raise it. The build reads a trace's highest live task version, so a trace with any live vector is
+     * do not raise it. The run reads a trace's highest live task version, so a trace with any live vector is
      * covered. The dedup is {@code LIMIT 1 BY} in the sort key's order, which needs far less memory than a
      * {@code GROUP BY} state per key.
      */
@@ -212,6 +240,19 @@ public class TopicVectorsDAO {
             )
             WHERE is_deleted = 0
             GROUP BY project_id
+            SETTINGS max_threads = <max_threads>, max_rows_to_read = <max_rows_to_read>,
+                max_memory_usage = <max_memory_usage>, max_execution_time = <max_execution_time>,
+                log_comment = '<log_comment>'
+            """;
+
+    /** Any row of the key is enough: the trace-delete cascade and retention delete all of a trace's rows. */
+    private static final String FIND_LIVE_TRACES = """
+            SELECT DISTINCT project_id, trace_id
+            FROM ai_label_status
+            WHERE workspace_id = :workspace_id
+            AND project_id IN :project_ids
+            AND task = :task
+            AND trace_id IN :trace_ids
             SETTINGS max_threads = <max_threads>, max_rows_to_read = <max_rows_to_read>,
                 max_memory_usage = <max_memory_usage>, max_execution_time = <max_execution_time>,
                 log_comment = '<log_comment>'
@@ -239,15 +280,33 @@ public class TopicVectorsDAO {
     }
 
     /**
-     * A project the backfill's discovery found: about how many traces created in the backfill window have a done
-     * status, and the latest done status written in it.
+     * A project the backfill's discovery found: about how many traces have a done status written in the backfill
+     * window, created within the window read's {@code trace_created_at} bound, and the latest such status. The same
+     * traces the window read returns, so the count bounds a read of the project.
      */
     @Builder(toBuilder = true)
     public record BackfillProject(@NonNull UUID projectId, long traces, @NonNull Instant lastDoneAt) {
+
+        /** One project as two slices found it: their traces added up, the later done status. */
+        static BackfillProject merge(@NonNull BackfillProject left, @NonNull BackfillProject right) {
+            return left.toBuilder()
+                    .traces(left.traces() + right.traces())
+                    .lastDoneAt(Collections.max(List.of(left.lastDoneAt(), right.lastDoneAt())))
+                    .build();
+        }
+    }
+
+    /** A trace of one project: a client can give the same trace id to traces of two projects. */
+    @Builder(toBuilder = true)
+    record ProjectTrace(@NonNull UUID projectId, @NonNull UUID traceId) {
+
+        static ProjectTrace of(VectorKey key) {
+            return ProjectTrace.builder().projectId(key.projectId()).traceId(key.traceId()).build();
+        }
     }
 
     /** A half-open slice of trace creation time; {@code before} is null on the newest, open-ended slice. */
-    private record Slice(@NonNull Instant from, @Nullable Instant before) {
+    record Slice(@NonNull Instant from, @Nullable Instant before) {
     }
 
     public Mono<Long> insert(List<TopicVector> rows) {
@@ -269,10 +328,31 @@ public class TopicVectorsDAO {
                     node.put("embed_model", row.embedModel());
                     node.put("embed_dimensions", row.embedDimensions());
                     node.put("text", row.text());
-                    var vector = node.putArray("vector");
-                    for (float value : row.vector()) {
-                        vector.add(value);
-                    }
+                    // Serialized as the float array it is: the same numbers as one node per value, without them.
+                    node.putPOJO("vector", row.vector());
+                    return node;
+                });
+    }
+
+    /** The status rows of traces that can never get a vector; the window read leaves their keys out. */
+    public Mono<Long> insertStatuses(List<TopicVectorStatus> rows) {
+        if (CollectionUtils.isEmpty(rows)) {
+            return Mono.just(0L);
+        }
+        return jsonBulkInsert.insert(
+                STATUS_TABLE,
+                getLogComment("topics:insert_vector_status", null, null, "rows=%d".formatted(rows.size())),
+                rows,
+                row -> {
+                    var candidate = row.candidate();
+                    var node = JsonUtils.createObjectNode();
+                    node.put("workspace_id", candidate.workspaceId());
+                    node.put("project_id", candidate.projectId().toString());
+                    node.put("task", TopicEmbedding.SUMMARY_TASK);
+                    node.put("trace_id", candidate.traceId().toString());
+                    node.put("trace_created_at", candidate.traceCreatedAt().toString());
+                    node.put("task_version", candidate.taskVersion());
+                    node.put("reason", row.reason().getValue());
                     return node;
                 });
     }
@@ -284,14 +364,16 @@ public class TopicVectorsDAO {
         var projectId = find.projectId();
         var excludedProjectIds = find.excludedProjectIds();
         var template = guarded(FIND_UNVECTORED, "topics:find_unvectored", workspaceId,
-                "lower_bound=%s, created_after=%s, created_before=%s, project_id=%s, excluded=%d, limit=%d".formatted(
-                        find.lowerBound(), find.createdAfter(), createdBefore, projectId, excludedProjectIds.size(),
-                        find.limit()),
+                "lower_bound=%s, created_after=%s, created_before=%s, project_id=%s, excluded=%d, limit=%d, as_of=%s"
+                        .formatted(find.lowerBound(), find.createdAfter(), createdBefore, projectId,
+                                excludedProjectIds.size(), find.limit(), find.asOf() ? find.upperBound() : null),
                 find.maxExecutionSeconds())
                 .add("id_at_bounds", ID_AT_BOUNDS)
                 .add("project", projectId != null)
                 .add("excluded", !excludedProjectIds.isEmpty())
-                .add("created_before", createdBefore != null);
+                .add("created_before", createdBefore != null)
+                .add("as_of", find.asOf())
+                .add("id_at_upper", createdBefore != null || find.asOf());
         return Mono.from(connectionFactory.create())
                 .flatMapMany(connection -> {
                     var statement = connection.createStatement(template.render())
@@ -325,80 +407,88 @@ public class TopicVectorsDAO {
                         .build()));
     }
 
-    /**
-     * The backfill's discovery of the traces created from {@code createdAfter} on, one read per slice of
-     * {@code topics.vectors.find.discoverySliceSize}; each read gets {@code maxExecutionSeconds}.
-     */
+    /** Of {@code keys}, the traces that still have an {@code ai_label_status} row of {@code task}: not deleted. */
+    public Mono<Set<ProjectTrace>> findLiveTraces(@NonNull String workspaceId, @NonNull String task,
+            @NonNull Collection<VectorKey> keys) {
+        if (keys.isEmpty()) {
+            return Mono.just(Set.of());
+        }
+        var projectIds = keys.stream().map(key -> key.projectId().toString()).distinct().toArray(String[]::new);
+        var traceIds = keys.stream().map(key -> key.traceId().toString()).distinct().toArray(String[]::new);
+        var template = guarded(FIND_LIVE_TRACES, "topics:find_live_trace_ids", workspaceId,
+                "traces=%d".formatted(traceIds.length),
+                config.getVectors().getFind().getMaxExecutionTime().toSeconds());
+        return Mono.from(connectionFactory.create())
+                .flatMapMany(connection -> connection.createStatement(template.render())
+                        .bind("workspace_id", workspaceId)
+                        .bind("task", task)
+                        .bind("project_ids", projectIds)
+                        .bind("trace_ids", traceIds)
+                        .execute())
+                .flatMap(result -> result.map((row, metadata) -> ProjectTrace.builder()
+                        .projectId(UUID.fromString(row.get("project_id", String.class)))
+                        .traceId(UUID.fromString(row.get("trace_id", String.class)))
+                        .build()))
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /** The backfill's discovery of the traces created in one {@link #slices} slice, one read. */
     public Flux<BackfillProject> findBackfillProjects(@NonNull String workspaceId, @NonNull String task,
-            @NonNull Instant lowerBound, @NonNull Instant createdAfter, long maxExecutionSeconds) {
-        return Flux.fromIterable(slices(createdAfter))
-                .concatMap(slice -> {
-                    var template = guarded(FIND_BACKFILL_PROJECTS, "topics:find_backfill_projects", workspaceId,
-                            "lower_bound=%s, created_after=%s, created_before=%s".formatted(lowerBound, slice.from(),
-                                    slice.before()),
-                            maxExecutionSeconds)
-                            .add("created_before", slice.before() != null);
-                    return Mono.from(connectionFactory.create())
-                            .flatMapMany(connection -> {
-                                var statement = connection.createStatement(template.render())
-                                        .bind("workspace_id", workspaceId)
-                                        .bind("task", task)
-                                        .bind("created_after", slice.from().toString())
-                                        .bind("lower_bound", lowerBound.toString());
-                                if (slice.before() != null) {
-                                    statement.bind("created_before", slice.before().toString());
-                                }
-                                return statement.execute();
-                            })
-                            .flatMap(result -> result.map((row, metadata) -> BackfillProject.builder()
-                                    .projectId(UUID.fromString(row.get("project_id", String.class)))
-                                    .traces(row.get("traces", Long.class))
-                                    .lastDoneAt(row.get("last_done_at", Instant.class))
-                                    .build()));
+            @NonNull Instant lowerBound, @NonNull Slice slice, long maxExecutionSeconds) {
+        var template = guarded(FIND_BACKFILL_PROJECTS, "topics:find_backfill_projects", workspaceId,
+                "lower_bound=%s, created_after=%s, created_before=%s".formatted(lowerBound, slice.from(),
+                        slice.before()),
+                maxExecutionSeconds)
+                .add("created_before", slice.before() != null);
+        return Mono.from(connectionFactory.create())
+                .flatMapMany(connection -> {
+                    var statement = connection.createStatement(template.render())
+                            .bind("workspace_id", workspaceId)
+                            .bind("task", task)
+                            .bind("created_after", slice.from().toString())
+                            .bind("lower_bound", lowerBound.toString());
+                    if (slice.before() != null) {
+                        statement.bind("created_before", slice.before().toString());
+                    }
+                    return statement.execute();
                 })
-                .collect(Collectors.toMap(BackfillProject::projectId, Function.identity(),
-                        (left, right) -> left.toBuilder()
-                                .traces(left.traces() + right.traces())
-                                .lastDoneAt(Collections.max(List.of(left.lastDoneAt(), right.lastDoneAt())))
-                                .build()))
-                .flatMapIterable(Map::values);
+                .flatMap(result -> result.map((row, metadata) -> BackfillProject.builder()
+                        .projectId(UUID.fromString(row.get("project_id", String.class)))
+                        .traces(row.get("traces", Long.class))
+                        .lastDoneAt(row.get("last_done_at", Instant.class))
+                        .build()));
     }
 
     /**
-     * Per project of {@code projectIds}, its traces created from {@code createdAfter} on with a live vector of
-     * {@code task}, one read per slice of {@code topics.vectors.find.discoverySliceSize}; each read gets
-     * {@code maxExecutionSeconds}. A project without one is left out.
+     * Per project of {@code projectIds}, its traces created in one {@link #slices} slice with a live vector of
+     * {@code task}, one read. A project without one is left out.
      */
     public Mono<Map<UUID, Long>> countTracesWithVectorsByProject(@NonNull String workspaceId, @NonNull String task,
-            @NonNull Instant createdAfter, @NonNull Collection<UUID> projectIds, long maxExecutionSeconds) {
+            @NonNull Slice slice, @NonNull Collection<UUID> projectIds, long maxExecutionSeconds) {
         if (projectIds.isEmpty()) {
             return Mono.just(Map.of());
         }
         var ids = projectIds.stream().map(UUID::toString).toArray(String[]::new);
-        return Flux.fromIterable(slices(createdAfter))
-                .concatMap(slice -> {
-                    var template = guarded(COUNT_TRACES_WITH_VECTORS_BY_PROJECT,
-                            "topics:count_traces_with_vectors_by_project", workspaceId,
-                            "projects=%d, created_after=%s, created_before=%s".formatted(ids.length, slice.from(),
-                                    slice.before()),
-                            maxExecutionSeconds)
-                            .add("created_before", slice.before() != null);
-                    return Mono.from(connectionFactory.create())
-                            .flatMapMany(connection -> {
-                                var statement = connection.createStatement(template.render())
-                                        .bind("workspace_id", workspaceId)
-                                        .bind("task", task)
-                                        .bind("project_ids", ids)
-                                        .bind("created_after", slice.from().toString());
-                                if (slice.before() != null) {
-                                    statement.bind("created_before", slice.before().toString());
-                                }
-                                return statement.execute();
-                            })
-                            .flatMap(result -> result.map((row, metadata) -> Map.entry(
-                                    UUID.fromString(row.get("project_id", String.class)),
-                                    row.get("traces_with_vectors", Long.class))));
+        var template = guarded(COUNT_TRACES_WITH_VECTORS_BY_PROJECT, "topics:count_traces_with_vectors_by_project",
+                workspaceId,
+                "projects=%d, created_after=%s, created_before=%s".formatted(ids.length, slice.from(), slice.before()),
+                maxExecutionSeconds)
+                .add("created_before", slice.before() != null);
+        return Mono.from(connectionFactory.create())
+                .flatMapMany(connection -> {
+                    var statement = connection.createStatement(template.render())
+                            .bind("workspace_id", workspaceId)
+                            .bind("task", task)
+                            .bind("project_ids", ids)
+                            .bind("created_after", slice.from().toString());
+                    if (slice.before() != null) {
+                        statement.bind("created_before", slice.before().toString());
+                    }
+                    return statement.execute();
                 })
+                .flatMap(result -> result.map((row, metadata) -> Map.entry(
+                        UUID.fromString(row.get("project_id", String.class)),
+                        row.get("traces_with_vectors", Long.class))))
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, Long::sum));
     }
 
@@ -406,7 +496,7 @@ public class TopicVectorsDAO {
      * Slices of {@code topics.vectors.find.discoverySliceSize} back from now down to {@code createdAfter}, the newest
      * open-ended, so a trace created during the reads is still in one of them.
      */
-    private List<Slice> slices(Instant createdAfter) {
+    List<Slice> slices(@NonNull Instant createdAfter) {
         var size = config.getVectors().getFind().getDiscoverySliceSize().toJavaDuration();
         var slices = new ArrayList<Slice>();
         Instant before = null;
@@ -433,20 +523,28 @@ public class TopicVectorsDAO {
                 .add("max_execution_time", maxExecutionSeconds);
     }
 
-    /** Traces linked to experiments survive retention, so their vectors do too. */
+    /**
+     * Traces linked to experiments survive retention, so their vectors do too. Each delete covers both tables,
+     * {@code topic_vectors} and {@code topic_vector_status}, which share the trace's keys and partitions.
+     */
     public Mono<Long> deleteForRetention(@NonNull List<String> workspaceIds, @NonNull UUID cutoffId,
             @NonNull UUID lowerBound) {
-        return deletes.deleteForRetention(TABLE, QUERY_PREFIX, workspaceIds, cutoffId, lowerBound);
+        return deletes.deleteForRetention(TABLE, QUERY_PREFIX, workspaceIds, cutoffId, lowerBound)
+                .zipWith(deletes.deleteForRetention(STATUS_TABLE, QUERY_PREFIX, workspaceIds, cutoffId,
+                        lowerBound), Long::sum);
     }
 
     public Mono<Long> deleteForRetentionBounded(@NonNull Map<String, UUID> workspaceMinIds, @NonNull UUID cutoffId,
             @NonNull UUID lowerBound) {
-        return deletes.deleteForRetentionBounded(TABLE, QUERY_PREFIX, workspaceMinIds, cutoffId, lowerBound);
+        return deletes.deleteForRetentionBounded(TABLE, QUERY_PREFIX, workspaceMinIds, cutoffId, lowerBound)
+                .zipWith(deletes.deleteForRetentionBounded(STATUS_TABLE, QUERY_PREFIX, workspaceMinIds,
+                        cutoffId, lowerBound), Long::sum);
     }
 
     /** The trace-delete cascade; workspace from the reactive context. */
     public Mono<Void> deleteByTraceIds(@NonNull Set<UUID> traceIds, @NonNull UUID projectId) {
-        return deletes.deleteByTraceIds(TABLE, QUERY_PREFIX, traceIds, projectId);
+        return deletes.deleteByTraceIds(TABLE, QUERY_PREFIX, traceIds, projectId)
+                .then(deletes.deleteByTraceIds(STATUS_TABLE, QUERY_PREFIX, traceIds, projectId));
     }
 
 }
