@@ -93,36 +93,32 @@ Write a `task` that sends one turn to your agent and returns its reply. It recei
 - `messages`: the conversation so far, in the OpenAI message format, ending with the new user message.
 - `thread_id`: one value for each conversation, for agents that keep their own memory.
 
-<Tabs>
-  <Tab value="Agent with memory" title="Agent with memory">
-    ```python title="Stateful agent" maxLines=1000 wordWrap
-    def conversation_turn(data, messages, thread_id):
-        if thread_id not in my_agent.sessions:
-            my_agent.sessions.start(thread_id, history=messages[:-1])
-        return my_agent.chat(messages[-1]["content"], session_id=thread_id)
+<CodeBlocks>
+```python title="Agent with memory" maxLines=1000 wordWrap
+def conversation_turn(data, messages, thread_id):
+    if thread_id not in my_agent.sessions:
+        my_agent.sessions.start(thread_id, history=messages[:-1])
+    return my_agent.chat(messages[-1]["content"], session_id=thread_id)
 
-    result = opik.run_multi_turn_tests(
-        test_suite=suite,
-        task=conversation_turn,
-        scoring_tool_strategy="always",
-    )
-    print(f"Pass rate: {result.pass_rate:.0%}")
-    ```
-  </Tab>
-  <Tab value="Agent without memory" title="Agent without memory">
-    ```python title="Stateless agent" maxLines=1000 wordWrap
-    def conversation_turn(data, messages, thread_id):
-        return my_agent.reply(messages)
+result = opik.run_multi_turn_tests(
+    test_suite=suite,
+    task=conversation_turn,
+    scoring_tool_strategy="always",
+)
+print(f"Pass rate: {result.pass_rate:.0%}")
+```
+```python title="Agent without memory" maxLines=1000 wordWrap
+def conversation_turn(data, messages, thread_id):
+    return my_agent.reply(messages)
 
-    result = opik.run_multi_turn_tests(
-        test_suite=suite,
-        task=conversation_turn,
-        scoring_tool_strategy="always",
-    )
-    print(f"Pass rate: {result.pass_rate:.0%}")
-    ```
-  </Tab>
-</Tabs>
+result = opik.run_multi_turn_tests(
+    test_suite=suite,
+    task=conversation_turn,
+    scoring_tool_strategy="always",
+)
+print(f"Pass rate: {result.pass_rate:.0%}")
+```
+</CodeBlocks>
 
 An agent with memory only sees the new message, so the task starts its session from `messages[:-1]` on
 the first turn. This is how a test case with a `history` continues an existing conversation.

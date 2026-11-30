@@ -9,7 +9,7 @@ from pathlib import Path
 
 import opik
 
-import commerce_agent
+import tasks
 
 HERE = Path(__file__).parent
 PROJECT = "commerce-agent"
@@ -27,14 +27,9 @@ def test_custom_user(simulated_world):
     )
     suite.sync(HERE / "scripted_conversations.yaml")
 
-    def conversation_turn(data: dict, messages: list[dict], thread_id: str) -> str:
-        if thread_id not in commerce_agent.sessions:
-            commerce_agent.sessions.start(thread_id, history=messages[:-1])
-        return commerce_agent.commerce_agent(messages[-1]["content"], thread_id)
-
     result = opik.run_multi_turn_tests(
         test_suite=suite,
-        task=conversation_turn,
+        task=tasks.conversation_turn,
         user=scripted_user,
         scoring_tool_strategy="always",
         verbose=1,

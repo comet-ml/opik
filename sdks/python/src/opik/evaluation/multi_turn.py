@@ -105,7 +105,7 @@ def run_multi_turn_tests(
             task=task,
             user=user or _simulated_user(data, user_model),
             data=data,
-            max_turns=int(data.get("max_turns", max_turns)),
+            max_turns=int(data.get("max_turns") or max_turns),
         )
         opik_context.update_current_trace(name=CONVERSATION_TRACE_NAME)
         return {"input": data, "output": {"messages": messages}}
@@ -135,7 +135,7 @@ def run_conversation(
     max_turns: int,
 ) -> List[Message]:
     thread_id = id_helpers.generate_id()
-    messages: List[Message] = list(data.get("history", []))
+    messages: List[Message] = list(data.get("history") or [])
 
     for turn in range(1, max_turns + 1):
         user_message = user(data, list(messages))
@@ -163,8 +163,10 @@ def _simulated_user(data: Dict[str, Any], model: Optional[str]) -> ConversationU
             "The test case data needs a 'persona' for the simulated user, "
             "unless run_multi_turn_tests gets a `user`."
         )
-    simulator = SimulatedUser(persona=persona, model=model, track=False)
-    history_length = len(data.get("history", []))
+    simulator = SimulatedUser(
+        persona=persona, model=model, track=False, fallback_on_error=False
+    )
+    history_length = len(data.get("history") or [])
 
     def next_message(data: Dict[str, Any], messages: List[Message]) -> str:
         if len(messages) == history_length and data.get("first_message"):

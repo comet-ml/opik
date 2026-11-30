@@ -829,6 +829,13 @@ class TestSuite:
             global_assertions, None, "suite-level assertions"
         )
 
+        evaluators, global_execution_policy = self._changed_settings(
+            evaluators, global_execution_policy
+        )
+        plan = item_sync.plan_sync(self.get_items(), items)
+        if plan.is_empty() and evaluators is None and global_execution_policy is None:
+            return
+
         version_info = (
             self._dataset.get_version_info()
             or rest_operations.create_initial_test_suite_version(
@@ -839,12 +846,6 @@ class TestSuite:
                 or execution_policy.DEFAULT_EXECUTION_POLICY.copy(),
             )
         )
-        evaluators, global_execution_policy = self._changed_settings(
-            evaluators, global_execution_policy
-        )
-        plan = item_sync.plan_sync(self.get_items(), items)
-        if plan.is_empty() and evaluators is None and global_execution_policy is None:
-            return
 
         rest_operations.apply_test_suite_item_changes(
             rest_client=self._dataset._rest_client,

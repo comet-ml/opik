@@ -103,7 +103,7 @@ def read_sync_file(path: Union[str, os.PathLike]) -> SyncFile:
 
 
 def _parse(file_path: pathlib.Path) -> Any:
-    text = file_path.read_text()
+    text = file_path.read_text(encoding="utf-8")
     if file_path.suffix.lower() not in (".yaml", ".yml"):
         return json.loads(text)
     try:
@@ -125,10 +125,5 @@ def _settings(item: suite_types.TestSuiteItem) -> Dict[str, Any]:
     return {
         "assertions": list(item.get("assertions") or []),
         "description": item.get("description"),
-        "execution_policy": {
-            "runs_per_item": policy.get("runs_per_item") or 1,
-            "pass_threshold": policy.get("pass_threshold") or 1,
-        }
-        if policy
-        else None,
+        "execution_policy": dict(policy) if policy else None,
     }
