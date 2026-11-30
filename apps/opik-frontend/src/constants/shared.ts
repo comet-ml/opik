@@ -24,6 +24,8 @@ export const USER_FEEDBACK_NAME = "User feedback";
 export const PIP_INSTALL_OPIK_COMMAND = "pip install opik";
 export const INSTALL_OPIK_SKILLS_COMMAND =
   "npx skills add comet-ml/opik-skills -g --all";
+export const INSTALL_OPIK_PLUGIN_COMMAND =
+  "/plugin install opik --marketplace comet-ml/opik-mcp";
 export const INSTALL_OPIK_SECTION_TITLE =
   "1. Install Opik using pip from the command line";
 // Default copy for the install step in onboarding integration dialogs.
