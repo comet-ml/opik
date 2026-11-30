@@ -5172,6 +5172,60 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     },
 
     /**
+     * `GET /v1/private/spans` under structured `filters`, reporting the STATUS
+     * instead of throwing on it.
+     *
+     * Separate from `searchSpanIdsPage`, which goes through the pinned SDK and
+     * so raises on any non-2xx with the body discarded. For a filter field the
+     * refusal IS the contract: an operator the backend cannot serve on that
+     * field must answer 400 naming it, and a 200 carrying rows would mean the
+     * filter had been silently dropped — the two are indistinguishable to a
+     * caller that can only see a thrown error.
+     *
+     * `filters` is `unknown[]` and sent verbatim so a caller can drive the
+     * exact payload the front end emits, empty-string `type`/`key`/`value`
+     * included, rather than a tidied-up copy of it.
+     *
+     * `total` is `null` when the answer carried no numeric one, which is what a
+     * rejection looks like: a caller asserting on a population must assert the
+     * status first rather than read a defaulted zero as an empty result.
+     */
+    async listSpanIdsByFilter(args: {
+      projectId: string;
+      filters?: unknown[];
+      page?: number;
+      size?: number;
+    }): Promise<RawApiResult & { ids: string[]; total: number | null }> {
+      const query = new URLSearchParams({
+        project_id: args.projectId,
+        page: String(args.page ?? 1),
+        size: String(args.size ?? 200),
+        truncate: 'true',
+      });
+      if (args.filters?.length) query.set('filters', JSON.stringify(args.filters));
+      // Retried on the status rather than through `withRateLimitRetry`, which
+      // only sees a THROWN rate-limit error: `rawFetch` reports a 429 as a
+      // status, so the shared helper would pass it straight through and the
+      // caller would read a shed read as an empty project. The ladder is
+      // `listSpansPage`'s, for its reason — the spans listing is limited per
+      // workspace and these callers poll it while a seed becomes queryable.
+      let answer = await rawFetch('GET', '/v1/private/spans', { query });
+      for (const standoff of [2_000, 5_000, 10_000, 20_000]) {
+        if (answer.status !== 429) break;
+        await new Promise((resolve) => setTimeout(resolve, standoff));
+        answer = await rawFetch('GET', '/v1/private/spans', { query });
+      }
+      const { status, message, json } = answer;
+      const body = json as { total?: unknown; content?: Array<{ id?: unknown }> } | null;
+      return {
+        status,
+        message,
+        ids: (body?.content ?? []).map((s) => String(s.id ?? '')),
+        total: typeof body?.total === 'number' ? body.total : null,
+      };
+    },
+
+    /**
      * `GET /v1/private/traces/stats` or `/v1/private/spans/stats` — the numbers
      * the Logs page renders beside its table, under the same `search` and
      * `filters` the listing was read with.
@@ -5238,11 +5292,18 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * thrown. The streamer really does emit one mid-stream on failure, and
      * silently skipping it would turn a truncated answer into a short page —
      * exactly the symptom a paging spec is supposed to catch.
+     *
+     * `filters` is sent verbatim when given, as the offset listing takes it.
+     * The two reads build their WHERE clause from the same
+     * `FilterQueryBuilder`, but they are different queries with different
+     * windows — so a filter honoured by one says nothing about the other, and a
+     * caller asserting a filter partitions a project has to drive both.
      */
     async searchSpanIds(args: {
       projectId: string;
       limit: number;
       lastRetrievedId?: string;
+      filters?: unknown[];
     }): Promise<string[]> {
       const headers: Record<string, string> = {
         Accept: 'application/octet-stream',
@@ -5262,6 +5323,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
             project_id: args.projectId,
             limit: args.limit,
             truncate: true,
+            ...(args.filters?.length ? { filters: args.filters } : {}),
             ...(args.lastRetrievedId ? { last_retrieved_id: args.lastRetrievedId } : {}),
           }),
         });

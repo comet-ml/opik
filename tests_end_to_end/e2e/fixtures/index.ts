@@ -1,4 +1,4 @@
-export { test, expect } from './environment-split-thread.fixture';
+export { test, expect } from './missing-trace-spans.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -640,3 +640,15 @@ export type {
   EnvironmentSplitThreadRef,
   EnvironmentSplitThreadFixtures,
 } from './environment-split-thread.fixture';
+export type {
+  MissingTraceSpanRole,
+  MissingTraceSpanRef,
+  MissingTraceSpansRef,
+  MissingTraceSpansFixtures,
+} from './missing-trace-spans.fixture';
+export {
+  MISSING_TRACE_NODE_NAME,
+  ORPHANS_CHIP_ID,
+  ORPHANS_CHIP_LABEL,
+  SPANS_DEFAULT_PINNED_CHIPS,
+} from './missing-trace-spans.fixture';

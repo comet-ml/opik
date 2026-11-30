@@ -1620,4 +1620,67 @@ export class LogsPage {
       },
     );
   }
+
+  /**
+   * Open a span's trace panel by clicking its row in the Spans table, the way a
+   * user reaches one.
+   *
+   * By click rather than by URL, and that matters for a span: `handleRowClick`
+   * on the Spans tab sets `trace` from the ROW's `trace_id` and `span` from its
+   * id, so the trace the panel opens on is the page's own answer rather than
+   * something the spec supplied. For a span whose trace does not exist that is
+   * the whole question — a spec that navigated to a `?trace=` it had minted
+   * itself would be asserting against a URL it wrote.
+   *
+   * The trace id is read back out of the URL for the same reason, and the panel
+   * object is keyed on it so its own `waitForURL` matches.
+   */
+  async openSpanById(spanId: string): Promise<TracePanelPage> {
+    return test.step(`Open span ${spanId} from its row`, async () => {
+      const row = this.spanRow(spanId);
+      await expect(row, 'exactly one row for this span').toHaveCount(1);
+      await row.click();
+      await this.page.waitForURL((url) => url.searchParams.get('span') === spanId);
+      const traceId = new URL(this.page.url()).searchParams.get('trace') ?? '';
+      expect(traceId, 'the row click named the trace the span was logged under').not.toBe('');
+      return new TracePanelPage(this.page, traceId);
+    });
+  }
+
+  /**
+   * Every filter chip the bar currently renders, as the `data-testid` suffix of
+   * each trigger, in rendered order.
+   *
+   * The suffix, not the chip id: `chipTestId` maps a snake_case id to a
+   * kebab-case test id (`with_errors` -> `with-errors`) and that mapping has no
+   * unambiguous inverse, so undoing it here would be guesswork. Callers compare
+   * against the kebab spelling.
+   *
+   * The bar has no container test id, so the triggers are gathered by their
+   * shared `filter-chip-` prefix and the non-chip test ids that share it are
+   * removed by name. That list is explicit rather than pattern-matched: a new
+   * one appearing should surface here as an unexpected entry a caller's
+   * exact-set assertion fails on, not be silently swallowed by a looser rule.
+   * The last three only exist while a chip popover is open, which is a state no
+   * caller of this reads in — they are listed so that stays true by accident
+   * rather than by luck.
+   */
+  async readRenderedChipIds(): Promise<string[]> {
+    return test.step('Read the filter chips the bar renders', async () => {
+      const NON_CHIP_TEST_IDS = new Set([
+        'filter-chip-manager-trigger',
+        'filter-chips-clear-all',
+        'filter-chip-popover',
+        'filter-chip-value-input',
+        'filter-chip-key-input',
+      ]);
+      await this.page.getByTestId('filter-chip-manager-trigger').waitFor({ state: 'visible' });
+      const testIds = await this.page
+        .locator('[data-testid^="filter-chip"]')
+        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-testid') ?? ''));
+      return testIds
+        .filter((testId) => testId !== '' && !NON_CHIP_TEST_IDS.has(testId))
+        .map((testId) => testId.replace('filter-chip-', ''));
+    });
+  }
 }
