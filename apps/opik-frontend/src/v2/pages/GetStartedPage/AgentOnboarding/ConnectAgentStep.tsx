@@ -5,7 +5,6 @@ import { useFeatureFlagVariantKey } from "posthog-js/react";
 import { Button } from "@/ui/button";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
-import { Separator } from "@/ui/separator";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/ui/tabs";
 import Slack from "@/icons/slack.svg?react";
 import usePluginsStore from "@/store/PluginsStore";
@@ -247,9 +246,8 @@ const ConnectAgentStep: React.FC = () => {
   return (
     <AgentOnboardingCard
       title={`Set up Opik for ${agentName}`}
-      description="Connect your repo so Opik can help set up tracing, or instrument your code manually."
+      description="Let your coding agent add tracing, or set it up yourself."
       headerAction={<ApiKeyChip />}
-      headerContent={<Separator />}
       showFooterSeparator
       footer={
         primaryReady || !demoDataEnabled ? (
