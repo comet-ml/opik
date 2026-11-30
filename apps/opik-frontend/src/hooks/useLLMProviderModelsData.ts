@@ -4,13 +4,16 @@ import isEmpty from "lodash/isEmpty";
 import some from "lodash/some";
 import {
   COMPOSED_PROVIDER_TYPE,
+  OpenRouterRegion,
   PROVIDER_MODEL_TYPE,
   PROVIDER_TYPE,
   ProviderModelsMap,
 } from "@/types/providers";
+import useAppStore from "@/store/AppStore";
 import useOpenAICompatibleModels from "@/hooks/useOpenAICompatibleModels";
 import useLlmModels, { LlmModelsByProvider } from "@/api/llm/useLlmModels";
 import useLlmModelProfiles from "@/api/llm/useLlmModelProfiles";
+import useOpenRouterRegion from "@/api/provider-keys/useOpenRouterRegion";
 import { ModelParams } from "@/types/modelParams";
 import { parseComposedProviderType } from "@/lib/provider";
 import { PROVIDERS } from "@/constants/providers";
@@ -26,6 +29,11 @@ import {
 } from "@/lib/modelRegistryStore";
 import { getRoutableProviderModelValue } from "@/lib/modelUtils";
 import { DECISION_MODELS } from "@/constants/decisionModels";
+import {
+  getDecisionModelUnavailableReason,
+  getOpenRouterUnavailableReason,
+  isRegionalOpenRouterRegion,
+} from "@/lib/openRouterRegion";
 
 export type ProviderResolver = (
   modelName?: PROVIDER_MODEL_TYPE | "",
@@ -43,6 +51,11 @@ export type DropdownModelCheck = (
   provider: COMPOSED_PROVIDER_TYPE | "",
 ) => boolean;
 
+export type ModelUnavailableReasonCheck = (
+  modelName: PROVIDER_MODEL_TYPE | "",
+  provider?: COMPOSED_PROVIDER_TYPE | "",
+) => string | undefined;
+
 // Re-exported for backwards compatibility with callers that still import
 // PROVIDER_MODELS from this module. Actual location is
 // src/constants/providerModels.ts; moved there to break the hook ↔ store
@@ -56,6 +69,9 @@ export {
   getLatestProviderModelsSnapshot,
   getLatestModelFlags,
 } from "@/lib/modelRegistryStore";
+
+// The region changes only when an admin changes the server's OpenRouter URL or a key's base_url.
+const REGION_STALE_TIME = 5 * 60 * 1000;
 
 const MINIMAL_FALLBACK: ProviderModelsMap = {
   [PROVIDER_TYPE.OPIK_FREE]: [
@@ -79,13 +95,30 @@ const MINIMAL_FALLBACK: ProviderModelsMap = {
 const isDropdownVisible = (m: LlmModelsByProvider[string][number]): boolean =>
   Boolean(m.label);
 
+const isServedInRegion = (
+  provider: string,
+  m: LlmModelsByProvider[string][number],
+  openRouterRegion?: OpenRouterRegion,
+): boolean =>
+  provider !== PROVIDER_TYPE.OPEN_ROUTER ||
+  !getOpenRouterUnavailableReason(m.regions, openRouterRegion);
+
 const transformFetched = (
   fetched: LlmModelsByProvider,
-  { onlyVisible }: { onlyVisible: boolean },
+  {
+    onlyVisible,
+    openRouterRegion,
+  }: { onlyVisible: boolean; openRouterRegion?: OpenRouterRegion },
 ): ProviderModelsMap => {
   const out: ProviderModelsMap = {};
   for (const [provider, models] of Object.entries(fetched)) {
-    const filtered = onlyVisible ? models.filter(isDropdownVisible) : models;
+    const filtered = onlyVisible
+      ? models.filter(
+          (m) =>
+            isDropdownVisible(m) &&
+            isServedInRegion(provider, m, openRouterRegion),
+        )
+      : models;
     out[provider] = filtered.map((m) => ({
       value: getRoutableProviderModelValue(
         provider as COMPOSED_PROVIDER_TYPE,
@@ -145,6 +178,18 @@ export const buildFlagsIndex = (
   return index;
 };
 
+export const buildOpenRouterRegionsIndex = (
+  fetched: LlmModelsByProvider,
+): Map<string, string[]> => {
+  const index = new Map<string, string[]>();
+  for (const m of fetched[PROVIDER_TYPE.OPEN_ROUTER] ?? []) {
+    if (m.regions) {
+      index.set(m.id, m.regions);
+    }
+  }
+  return index;
+};
+
 export const buildParamsIndex = (
   fetched: LlmModelsByProvider,
 ): ModelParamsIndex => {
@@ -184,19 +229,33 @@ const useLLMProviderModelsData = () => {
   } = useLlmModels();
   const { data: profiles } = useLlmModelProfiles();
   const openAICompatibleModels = useOpenAICompatibleModels();
+  const workspaceName = useAppStore((state) => state.activeWorkspaceName);
+  const { data: openRouterRegionInfo, isFetched: isRegionFetched } =
+    useOpenRouterRegion({ workspaceName }, { staleTime: REGION_STALE_TIME });
+  const openRouterRegion = openRouterRegionInfo?.region;
+  const unavailableDecisionModels =
+    openRouterRegionInfo?.unavailable_decision_models;
 
   // Dropdown-facing map: only entries that are flagged as visible (i.e.
   // carry a label) appear here. Stable reference across renders.
   const providerModels = useMemo<ProviderModelsMap>(() => {
     const fromApi = fetched
-      ? transformFetched(fetched, { onlyVisible: true })
+      ? transformFetched(fetched, { onlyVisible: true, openRouterRegion })
       : {};
     return {
       ...MINIMAL_FALLBACK,
       ...fromApi,
       ...openAICompatibleModels,
     } as ProviderModelsMap;
-  }, [fetched, openAICompatibleModels]);
+  }, [fetched, openAICompatibleModels, openRouterRegion]);
+
+  const openRouterRegions = useMemo(
+    () =>
+      fetched
+        ? buildOpenRouterRegionsIndex(fetched)
+        : new Map<string, string[]>(),
+    [fetched],
+  );
 
   // Full registry map (labelled + non-labelled entries) used only for
   // provider resolution, not for dropdowns. Needed because persisted
@@ -347,6 +406,39 @@ const useLLMProviderModelsData = () => {
     [providerModels],
   );
 
+  const getModelUnavailableReason: ModelUnavailableReasonCheck = useCallback(
+    (modelName, provider) => {
+      if (
+        !modelName ||
+        (!isRegionalOpenRouterRegion(openRouterRegion) &&
+          !unavailableDecisionModels?.length)
+      ) {
+        return undefined;
+      }
+      const modelProvider = provider || calculateModelProvider(modelName);
+      if (
+        !modelProvider ||
+        parseComposedProviderType(modelProvider) !== PROVIDER_TYPE.OPEN_ROUTER
+      ) {
+        return undefined;
+      }
+      return (
+        getDecisionModelUnavailableReason(modelName, openRouterRegionInfo) ??
+        getOpenRouterUnavailableReason(
+          openRouterRegions.get(modelName),
+          openRouterRegion,
+        )
+      );
+    },
+    [
+      calculateModelProvider,
+      openRouterRegion,
+      openRouterRegionInfo,
+      openRouterRegions,
+      unavailableDecisionModels,
+    ],
+  );
+
   const calculateDefaultModel: ModelResolver = useCallback(
     (lastPickedModel, setupProviders, preferredProvider?) => {
       const lastPickedModelProvider = calculateModelProvider(
@@ -367,16 +459,25 @@ const useLLMProviderModelsData = () => {
       const providerType = parseComposedProviderType(composedProviderType);
 
       if (composedProviderType && providerType) {
-        if (PROVIDERS[providerType]?.defaultModel) {
-          return PROVIDERS[providerType].defaultModel;
-        } else {
-          return first(providerModels[composedProviderType])?.value ?? "";
-        }
+        const { defaultModel, regionalFallbackModel } =
+          PROVIDERS[providerType] ?? {};
+        const availableDefaultModel = [
+          defaultModel,
+          regionalFallbackModel,
+        ].find(
+          (candidate) =>
+            candidate &&
+            !getModelUnavailableReason(candidate, composedProviderType),
+        );
+        return (
+          availableDefaultModel ||
+          (first(providerModels[composedProviderType])?.value ?? "")
+        );
       }
 
       return "";
     },
-    [calculateModelProvider, providerModels],
+    [calculateModelProvider, getModelUnavailableReason, providerModels],
   );
 
   return {
@@ -385,8 +486,11 @@ const useLLMProviderModelsData = () => {
     calculateModelProvider,
     calculateDefaultModel,
     isDropdownModel,
-    isPending,
-    isFetched,
+    getModelUnavailableReason,
+    openRouterRegion,
+    // Defaults computed before the region arrives could start a prompt on a model the region doesn't serve.
+    isPending: isPending || !isRegionFetched,
+    isFetched: isFetched && isRegionFetched,
     isError,
     error,
     hasRegistryModels: some(
