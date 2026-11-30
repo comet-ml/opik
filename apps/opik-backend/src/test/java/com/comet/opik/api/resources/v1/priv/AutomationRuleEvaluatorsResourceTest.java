@@ -89,6 +89,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
@@ -980,6 +981,43 @@ class AutomationRuleEvaluatorsResourceTest {
                     invalidEvaluator, WORKSPACE_NAME, API_KEY, HttpStatus.SC_BAD_REQUEST)) {
                 assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
                         .contains("Model 'gpt-4o' has no Decisions API");
+            }
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = Operator.class, names = {"IS_EMPTY", "IS_NOT_EMPTY"})
+        @DisplayName("create and update evaluator: when a span rule filters on trace existence, then reject it")
+        void createAndUpdateEvaluator__whenSpanRuleFiltersOnTrace__thenBadRequest(Operator operator) {
+            var projectId = projectResourceClient.createProject(
+                    "project-" + RandomStringUtils.secure().nextAlphanumeric(36), API_KEY, WORKSPACE_NAME);
+            var traceFilters = List.of(SpanFilter.builder()
+                    .field(SpanField.TRACE)
+                    .operator(operator)
+                    .value("")
+                    .build());
+            var expectedError = new ErrorMessage(HttpStatus.SC_BAD_REQUEST,
+                    "Filter is not supported on automation rules, field 'trace'");
+
+            var invalidEvaluator = factory.manufacturePojo(AutomationRuleEvaluatorSpanLlmAsJudge.class).toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .filters(traceFilters)
+                    .build();
+            try (var actualResponse = evaluatorsResourceClient.createEvaluator(
+                    invalidEvaluator, WORKSPACE_NAME, API_KEY, HttpStatus.SC_BAD_REQUEST)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorSpanLlmAsJudge.class).toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .build();
+            var id = evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+            var invalidUpdate = factory.manufacturePojo(AutomationRuleEvaluatorUpdateSpanLlmAsJudge.class).toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .filters(traceFilters)
+                    .build();
+            try (var actualResponse = evaluatorsResourceClient.updateEvaluator(
+                    id, WORKSPACE_NAME, invalidUpdate, API_KEY, HttpStatus.SC_BAD_REQUEST)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
             }
         }
 
