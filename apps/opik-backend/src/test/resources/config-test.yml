@@ -1584,8 +1584,8 @@ webhook:
   # Default: 1s
   # Description: HTTP connection timeout for webhook calls
   connectionTimeout: 1s
-  # Default: relaxed
-  # Description: Outbound destination policy for webhook URLs; tests target local mock servers
+  # Default: strict
+  # Description: Outbound destination policy for webhook URLs; relaxed here because tests target local mock servers
   destinationGuard: "relaxed"
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']

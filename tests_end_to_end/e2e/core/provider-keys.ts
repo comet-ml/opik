@@ -240,15 +240,16 @@ export const backendSelfUrl = process.env.OPIK_BACKEND_SELF_URL || 'http://local
  * `strict` the APPLICATION default, and under it `127.0.0.1`, `localhost` and
  * every RFC 1918 address are refused with a 400 *on save* — so a fixture that
  * seeds a loopback `base_url` does not produce a provider that fails to
- * answer, it produces no provider at all. Both shipped deployment manifests set
- * `relaxed`, because a self-hosted gateway legitimately lives on an internal
- * network; cloud runs `strict`.
+ * answer, it produces no provider at all. Every shipped deployment defaults to
+ * `strict`; the E2E workflows start Docker Compose with `relaxed` so the suites
+ * can point the backend at loopback and runner-hosted mocks.
  *
  * Inferred from the deployment shape rather than probed, so no seed has to be
  * attempted and thrown away to find out: `cloud` is the deployment that runs
- * `strict`. `OPIK_PROVIDER_DESTINATION_GUARD` overrides it for a deployment
- * configured against that grain — a self-hosted stack that has deliberately
- * turned the guard on, or a cloud-shaped target running `relaxed`.
+ * `strict`, and an `oss` or self-hosted target is assumed to run `relaxed`, as
+ * the E2E workflows start it. `OPIK_PROVIDER_DESTINATION_GUARD` overrides it
+ * for a target left on the shipped `strict` default, or a cloud-shaped target
+ * running `relaxed`.
  */
 export function guardRefusesInternalDestinations(): boolean {
   const override = process.env.OPIK_PROVIDER_DESTINATION_GUARD;
