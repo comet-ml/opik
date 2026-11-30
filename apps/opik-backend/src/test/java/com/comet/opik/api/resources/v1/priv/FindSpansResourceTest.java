@@ -7,6 +7,7 @@ import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.SpanSearchStreamRequest;
 import com.comet.opik.api.SpanUpdate;
+import com.comet.opik.api.Trace;
 import com.comet.opik.api.filter.Field;
 import com.comet.opik.api.filter.FieldType;
 import com.comet.opik.api.filter.Operator;
@@ -26,6 +27,7 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.TestWorkspace;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
+import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.resources.utils.spans.SpanAssertions;
 import com.comet.opik.api.resources.utils.spans.SpanPageTestAssertion;
 import com.comet.opik.api.resources.utils.spans.SpanStreamTestAssertion;
@@ -171,6 +173,7 @@ class FindSpansResourceTest {
     private String baseURI;
     private ClientSupport client;
     private SpanResourceClient spanResourceClient;
+    private TraceResourceClient traceResourceClient;
     private IdGenerator idGenerator;
 
     @BeforeAll
@@ -183,6 +186,7 @@ class FindSpansResourceTest {
         mockTargetWorkspace(API_KEY, TEST_WORKSPACE, WORKSPACE_ID);
 
         this.spanResourceClient = new SpanResourceClient(this.client, baseURI);
+        this.traceResourceClient = new TraceResourceClient(this.client, baseURI);
         this.idGenerator = idGenerator;
     }
 
@@ -520,7 +524,7 @@ class FindSpansResourceTest {
                                                         : FilterTestUtils.getKey(filter.getKey()))
                                                 .value(FilterTestUtils.getInvalidValue(filter.getKey()))
                                                 .build());
-                                case ERROR_CONTAINER -> Stream.of();
+                                case ERROR_CONTAINER, EXISTENCE -> Stream.of();
                                 case LIST, ENUM -> {
                                     // For LIST, ENUM fields, skip invalid value tests for NO_VALUE_OPERATORS
                                     // because these operators don't care about the value
@@ -1584,6 +1588,92 @@ class FindSpansResourceTest {
             testAssertion.runTestAndAssert(projectName, null, apiKey, workspaceName, values.expected(),
                     values.unexpected(),
                     values.all(), filters, Map.of());
+        }
+
+        private Stream<Arguments> whenFilterByTraceExistence__thenReturnSpansFiltered() {
+            return getFilterTestArguments()
+                    .flatMap(arguments -> Stream.of(Operator.IS_EMPTY, Operator.IS_NOT_EMPTY)
+                            .flatMap(operator -> Stream.of(true, false)
+                                    .map(withTimeWindow -> Arguments.of(arguments.get()[0], arguments.get()[1],
+                                            operator, withTimeWindow))));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void whenFilterByTraceExistence__thenReturnSpansFiltered(String endpoint, SpanPageTestAssertion testAssertion,
+                Operator operator, boolean withTimeWindow) {
+            String workspaceName = UUID.randomUUID().toString();
+            String workspaceId = UUID.randomUUID().toString();
+            String apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(20);
+            var otherProjectName = RandomStringUtils.secure().nextAlphanumeric(20);
+            var fromTime = Instant.now().minus(1, ChronoUnit.HOURS);
+
+            var traceInProject = podamFactory.manufacturePojo(Trace.class).toBuilder()
+                    .id(generator.generate())
+                    .projectId(null)
+                    .projectName(projectName)
+                    .build();
+            var traceInOtherProject = podamFactory.manufacturePojo(Trace.class).toBuilder()
+                    .id(generator.generate())
+                    .projectId(null)
+                    .projectName(otherProjectName)
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(traceInProject, traceInOtherProject), apiKey,
+                    workspaceName);
+
+            // A trace with the same id in another workspace must not count as this span's trace
+            var otherWorkspaceName = UUID.randomUUID().toString();
+            var otherApiKey = UUID.randomUUID().toString();
+            mockTargetWorkspace(otherApiKey, otherWorkspaceName, UUID.randomUUID().toString());
+            var orphanTraceIds = List.of(generator.generate(), generator.generate(), generator.generate());
+            var traceInOtherWorkspace = podamFactory.manufacturePojo(Trace.class).toBuilder()
+                    .id(orphanTraceIds.getLast())
+                    .projectId(null)
+                    .projectName(projectName)
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(traceInOtherWorkspace), otherApiKey, otherWorkspaceName);
+
+            var spansWithTrace = Stream.of(traceInProject.id(), traceInProject.id(), traceInOtherProject.id())
+                    .map(traceId -> podamFactory.manufacturePojo(Span.class).toBuilder()
+                            .projectId(null)
+                            .projectName(projectName)
+                            .traceId(traceId)
+                            .feedbackScores(null)
+                            .totalEstimatedCost(null)
+                            .build())
+                    .toList();
+            var orphanSpans = orphanTraceIds.stream()
+                    .map(traceId -> podamFactory.manufacturePojo(Span.class).toBuilder()
+                            .projectId(null)
+                            .projectName(projectName)
+                            .traceId(traceId)
+                            .feedbackScores(null)
+                            .totalEstimatedCost(null)
+                            .build())
+                    .toList();
+            var spans = Stream.concat(spansWithTrace.stream(), orphanSpans.stream()).toList();
+            spanResourceClient.batchCreateSpans(spans, apiKey, workspaceName);
+
+            var expectedSpans = (operator == Operator.IS_EMPTY ? orphanSpans : spansWithTrace).reversed();
+            var unexpectedSpans = operator == Operator.IS_EMPTY ? spansWithTrace : orphanSpans;
+            var filters = List.of(SpanFilter.builder()
+                    .field(SpanField.TRACE)
+                    .operator(operator)
+                    .value("")
+                    .build());
+            Map<String, String> queryParams = withTimeWindow
+                    ? Map.of("from_time", fromTime.toString(),
+                            "to_time", Instant.now().plus(1, ChronoUnit.HOURS).toString())
+                    : Map.of();
+
+            var values = testAssertion.transformTestParams(spans, expectedSpans, unexpectedSpans);
+
+            testAssertion.runTestAndAssert(projectName, null, apiKey, workspaceName, values.expected(),
+                    values.unexpected(), values.all(), filters, queryParams);
         }
 
         @ParameterizedTest
