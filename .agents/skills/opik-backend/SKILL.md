@@ -86,6 +86,20 @@ record MyData(UUID id, String name) {}
 public record MyRequest(@NonNull @NotNull UUID id) {}
 ```
 
+### Primitives Over Boxed Types
+
+Use a primitive (`int`, `long`, `boolean`) wherever the value is always present. Keep a boxed type
+only when `null` means something the primitive's default can't express. Use the same type for the
+same kind of value across a model: two counters of one kind shouldn't be `Long` and `Integer`.
+
+```java
+// ✅ GOOD - always present; 0 already means "not retrying"
+record Status(State state, int attempt, int maxAttempts) {}
+
+// ❌ BAD - boxed for no reason, and mismatched types for the same kind of counter
+record Status(State state, Long attempt, Integer maxAttempts) {}
+```
+
 ### Dependency Injection
 
 - Use `@RequiredArgsConstructor(onConstructor_ = @Inject)` instead of manual constructors
@@ -234,6 +248,47 @@ Map.of("key", "value")
 Arrays.asList("A", "B", "C")
 ```
 
+### Generating UUIDs
+
+Generate ids as time-ordered UUIDv7, never `UUID.randomUUID()` (v4). ClickHouse sort keys and the
+UUIDv7 week bounds (see [streaming.md](streaming.md)) depend on ids rising with time.
+
+```java
+// ✅ GOOD - production code: the injected IdGenerator
+UUID id = idGenerator.generateId();
+
+// ✅ GOOD - tests: a v7 generator (PODAM already manufactures v7 UUIDs)
+private final TimeBasedEpochGenerator generator = Generators.timeBasedEpochGenerator();
+UUID id = generator.generate();
+
+// ❌ BAD - random v4
+UUID id = UUID.randomUUID();
+```
+
+### JSON Serialization
+
+Use the `JsonUtils` helpers. They wrap Jackson's checked exceptions in `UncheckedIOException`, so no
+try/catch is needed. `JsonUtils.getMapper()` is legacy; don't add new callers.
+
+```java
+// ✅ GOOD
+String json = JsonUtils.writeValueAsString(status);
+Status status = JsonUtils.readValue(json, Status.class);
+
+// ❌ BAD - legacy mapper access plus hand-written checked-exception handling
+try {
+    return JsonUtils.getMapper().writeValueAsString(status);
+} catch (JsonProcessingException e) {
+    throw new UncheckedIOException(e);
+}
+```
+
+## Comments
+
+Write a method-level comment as Javadoc (`/** ... */`), not `//` above the signature, especially on
+protected extension points, where it documents the contract for overriders. Inline `//` comments
+stay for the *why* of a specific line.
+
 ## API Design
 
 - **Query parameters that accept lists**: Use plural names from the start (e.g., `exclude_category_names` not `exclude_category_name`). Starting with a singular name and later adding a plural variant results in two redundant query params on the same endpoint. Plural names are backward-compatible since they work for both single and multiple values.
@@ -250,9 +305,27 @@ A name longer than its column fails the INSERT with `MysqlDataTruncation` and su
 5. **Service-level guard only for paths that bypass bean validation** (OpenTelemetry, internal callers), counting the same way as those paths.
 6. **Test** create and rename with a `max + 1` name (422) and with exactly `max` (accepted).
 
+## Configuration
+
+- **Consider making tunables configurable.** A timeout, TTL, size or limit that operators may need
+  to tune goes in the module's config class and `config.yml` with an env var and a default, rather
+  than a constant. This matters most when it depends on existing settings, so the two are tuned
+  together instead of drifting apart.
+- **Bound it.** Give each value a lower bound and, where one makes sense, an upper bound:
+  `@Min`/`@Max`, `@MinDuration`/`@MaxDuration`. Size the upper bound to what the setting costs
+  (Redis or DB memory, heap, connections), since it's the most an operator can push it to.
+- **Check upgrades.** A new validation must still pass with the shipped defaults (`java -jar target/opik-backend-*.jar check config.yml`).
+- **Keep `config-test.yml` identical to `config.yml`**, comments included (`# Default:` /
+  `# Description:`). The only differences: literal values instead of `${ENV:-default}`
+  placeholders, and a comment on any value that deliberately differs for tests.
+
 ## Error Handling
 
 ### Use Jakarta Exceptions
+
+Throw a standard exception before creating a custom one. Add a subclass only when no standard type
+carries the meaning, and keep it a subclass of the standard exception so callers see the same
+status and body.
 
 ```java
 throw new BadRequestException("Invalid input");

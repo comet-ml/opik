@@ -23,6 +23,50 @@ void createUser() {
 - `PodamFactoryUtils.manufacturePojoList(factory, Class)` - Generate List
 - `PodamFactoryUtils.manufacturePojoSet(factory, Class)` - Generate Set
 
+## Random Values Over Hand-Picked Ones
+
+Use a random value wherever the test doesn't depend on a specific one. Fixed values hide bugs that
+only pass for that value (a hard-coded `1`, an empty message, a timestamp the code happens to round
+the same way).
+
+- **Entities**: a PODAM instance plus `toBuilder()` for the fields that matter, not a hand-built
+  `Trace.builder()...build()`.
+- **Strings and messages**: `RandomStringUtils.secure().nextAlphanumeric(32)`, including exception
+  messages.
+- **Numbers in a range**: `RandomUtils.secure().randomInt(1, max)`, e.g. attempt counts.
+- **Timestamps**: a random `Instant`, not a fixed literal.
+- **UUIDs**: a v7 generator, see "Generating UUIDs" in [SKILL.md](SKILL.md).
+
+```java
+// ✅ GOOD
+var trace = podamFactory.manufacturePojo(Trace.class).toBuilder().source(EXPERIMENT).build();
+var message = RandomStringUtils.secure().nextAlphanumeric(32);
+var attempt = RandomUtils.secure().randomInt(1, maxAttempts);
+
+// ❌ BAD
+var trace = Trace.builder().id(UUID.randomUUID()).name("trace").build();
+var exception = new RuntimeException("boom");
+```
+
+Then assert the whole object (see "Assertion Patterns"), so the random values are actually checked.
+
+## Mockito: Re-Stubbing a Stubbed Method
+
+`when(mock.method(any()))` *calls* the method while stubbing, so on a mock that's already stubbed it
+runs the previous answer, with `null` arguments. Use `doAnswer(...).when(mock).method(...)`, which
+doesn't call it. Fix this once in the shared helper instead of guarding each answer against `null`.
+
+```java
+// ✅ GOOD - doesn't invoke the existing stub
+doAnswer(answer).when(model).chat(any(ChatRequest.class));
+
+// ❌ BAD - invokes the previous answer with null while re-stubbing
+when(model.chat(any(ChatRequest.class))).thenAnswer(answer);
+```
+
+With deep stubs, fetch the mock first: `doAnswer(...).when(factory.getModel(...))` fails with
+`UnfinishedStubbingException`.
+
 ## Test Naming
 
 ```java
