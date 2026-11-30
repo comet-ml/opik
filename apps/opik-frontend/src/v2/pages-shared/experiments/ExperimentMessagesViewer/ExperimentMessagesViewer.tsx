@@ -16,6 +16,7 @@ type ExperimentMessagesViewerProps = {
   input?: unknown;
   output?: unknown;
   actions?: React.ReactNode;
+  hiddenOutputKeys?: string[];
 };
 
 function renderBlock(descriptor: LLMBlockDescriptor, key: string) {
@@ -27,12 +28,14 @@ function renderBlock(descriptor: LLMBlockDescriptor, key: string) {
 
 type MessagesListProps = LLMMapperResult & {
   actions?: React.ReactNode;
+  hiddenOutputKeys?: string[];
 };
 
 const MessagesList: React.FunctionComponent<MessagesListProps> = ({
   messages,
   usage,
   actions,
+  hiddenOutputKeys,
 }) => {
   const allMessageIds = useMemo(() => messages.map((m) => m.id), [messages]);
 
@@ -94,13 +97,26 @@ const MessagesList: React.FunctionComponent<MessagesListProps> = ({
           <PrettyLLMMessage.Usage usage={usage} />
         </div>
       )}
+
+      {hiddenOutputKeys && hiddenOutputKeys.length > 0 && (
+        <div className="comet-body-xs mt-3 text-light-slate">
+          Also in the output, not shown here:{" "}
+          {hiddenOutputKeys.map((key, idx) => (
+            <React.Fragment key={key}>
+              {idx > 0 && ", "}
+              <code>{key}</code>
+            </React.Fragment>
+          ))}
+          . Use the raw view to see them.
+        </div>
+      )}
     </div>
   );
 };
 
 const ExperimentMessagesViewer: React.FunctionComponent<
   ExperimentMessagesViewerProps
-> = ({ input, output, actions }) => {
+> = ({ input, output, actions, hiddenOutputKeys }) => {
   const { messages, usage } = useMemo(
     () => mapAndCombineMessages(input, output),
     [input, output],
@@ -115,6 +131,7 @@ const ExperimentMessagesViewer: React.FunctionComponent<
       messages={messages}
       usage={usage}
       actions={actions}
+      hiddenOutputKeys={hiddenOutputKeys}
     />
   );
 };
