@@ -1,10 +1,12 @@
 package com.comet.opik.domain;
 
 import com.comet.opik.api.FeedbackScore;
+import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItemThread;
 import com.comet.opik.api.ScoreSource;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
+import com.comet.opik.api.TraceThread;
 import com.comet.opik.api.TraceThreadBatchUpdate;
 import com.comet.opik.api.TraceThreadUpdate;
 import com.comet.opik.api.events.TraceThreadsUpdated;
@@ -290,27 +292,38 @@ class AnnotationQueueRoutingReadsTest {
         assertThat(matched).containsExactly(failedInBatch);
     }
 
+    /**
+     * Routing narrows the threads search to the batch's threads, which reads their traces' aggregates for those
+     * threads only. A score filter runs on that narrowed read too.
+     */
     @Test
     @DisplayName("match: the threads search narrowed to a batch returns the matching threads' model ids")
     void threadSearchNarrowedToTheBatchReturnsModelIds() {
         String projectName = randomName("project");
+        String scoreName = randomName("score");
         String firstPart = randomName("thread");
         String secondPart = randomName("thread");
         // A thread id is free text: one holding a comma must not match the threads named by its parts.
         String inBatch = firstPart + "," + secondPart;
+        String failingInBatch = randomName("thread");
         createTrace(projectName, Source.SDK, inBatch);
         createTrace(projectName, Source.SDK, inBatch);
+        createTrace(projectName, Source.SDK, failingInBatch);
         createTrace(projectName, Source.SDK, firstPart);
         createTrace(projectName, Source.SDK, secondPart);
         UUID projectId = projectIdOf(createTrace(projectName, Source.SDK, null));
+        scoreThreads(projectName, scoreName, Map.of(inBatch, "0.9", failingInBatch, "0.1", firstPart, "0.9",
+                secondPart, "0.9"));
 
-        // Room for the threads named by the parts, so a split id shows up as extra rows.
-        var matched = threadDAO.search(3, TraceSearchCriteria.builder()
+        // Room for every scored thread, so a split id or a failing thread shows up as extra rows.
+        var matched = threadDAO.search(4, TraceSearchCriteria.builder()
                 .projectId(projectId)
                 .filters(List.of(
                         TraceThreadFilter.builder().field(TraceThreadField.NUMBER_OF_MESSAGES)
-                                .operator(Operator.GREATER_THAN_EQUAL).value("1").build()))
-                .threadIds(Set.of(inBatch))
+                                .operator(Operator.GREATER_THAN_EQUAL).value("1").build(),
+                        TraceThreadFilter.builder().field(TraceThreadField.FEEDBACK_SCORES)
+                                .operator(Operator.GREATER_THAN_EQUAL).key(scoreName).value("0.5").build()))
+                .threadIds(Set.of(inBatch, failingInBatch))
                 .build())
                 .contextWrite(this::workspaceContext)
                 .collectList()
@@ -319,6 +332,66 @@ class AnnotationQueueRoutingReadsTest {
         assertThat(matched).singleElement().satisfies(thread -> {
             assertThat(thread.id()).isEqualTo(inBatch);
             assertThat(thread.threadModelId()).isNotNull();
+        });
+    }
+
+    /**
+     * Routing narrows the threads search to the batch, which renders the aggregates it reads from the batch's traces
+     * only. Filters on those aggregates and on scores must select what the threads page selects, within the batch.
+     */
+    @Test
+    @DisplayName("match: the narrowed threads search selects what the threads page selects, for aggregate filters")
+    void threadSearchNarrowedToTheBatchMatchesTheThreadsPage() {
+        String projectName = randomName("project");
+        String scoreName = randomName("score");
+        Instant now = Instant.now();
+        // Three traces over 20s, two over 5s, one of 100ms: two messages per trace.
+        String longThread = randomName("thread");
+        String midThread = randomName("thread");
+        String shortThread = randomName("thread");
+        String outsideBatch = randomName("thread");
+        for (String threadId : List.of(longThread, outsideBatch)) {
+            createTrace(projectName, threadId, now.minusSeconds(20), now.minusSeconds(15));
+            createTrace(projectName, threadId, now.minusSeconds(10), now.minusSeconds(5));
+            createTrace(projectName, threadId, now.minusSeconds(2), now);
+        }
+        createTrace(projectName, midThread, now.minusSeconds(5), now.minusSeconds(3));
+        createTrace(projectName, midThread, now.minusSeconds(1), now);
+        createTrace(projectName, shortThread, now.minusMillis(100), now);
+        UUID projectId = projectIdOf(createTrace(projectName, Source.SDK, null));
+        scoreThreads(projectName, scoreName, Map.of(longThread, "0.9", midThread, "0.6", shortThread, "0.1",
+                outsideBatch, "0.9"));
+        Set<String> batch = Set.of(longThread, midThread, shortThread);
+
+        Map<String, Set<String>> expectedByFilter = Map.of(
+                "feedback score >= 0.5", Set.of(longThread, midThread),
+                "number of messages >= 5", Set.of(longThread),
+                "duration >= 1000 ms", Set.of(longThread, midThread));
+        Map<String, TraceThreadFilter> filters = Map.of(
+                "feedback score >= 0.5", TraceThreadFilter.builder().field(TraceThreadField.FEEDBACK_SCORES)
+                        .operator(Operator.GREATER_THAN_EQUAL).key(scoreName).value("0.5").build(),
+                "number of messages >= 5", TraceThreadFilter.builder().field(TraceThreadField.NUMBER_OF_MESSAGES)
+                        .operator(Operator.GREATER_THAN_EQUAL).value("5").build(),
+                "duration >= 1000 ms", TraceThreadFilter.builder().field(TraceThreadField.DURATION)
+                        .operator(Operator.GREATER_THAN_EQUAL).value("1000").build());
+
+        filters.forEach((name, filter) -> {
+            Set<String> routed = threadDAO.search(batch.size(), TraceSearchCriteria.builder()
+                    .projectId(projectId)
+                    .filters(List.of(filter))
+                    .threadIds(batch)
+                    .build())
+                    .contextWrite(this::workspaceContext)
+                    .map(TraceThread::id)
+                    .collect(Collectors.toSet())
+                    .block();
+            Set<String> onThreadsPage = traceResourceClient.getTraceThreads(projectId, null, API_KEY, WORKSPACE_NAME,
+                    List.of(filter), null, Map.of("size", "100")).content().stream()
+                    .map(TraceThread::id)
+                    .filter(batch::contains)
+                    .collect(Collectors.toSet());
+
+            assertThat(routed).as(name).isEqualTo(onThreadsPage).isEqualTo(expectedByFilter.get(name));
         });
     }
 
@@ -421,6 +494,18 @@ class AnnotationQueueRoutingReadsTest {
                 .build(), WORKSPACE_NAME, API_KEY);
     }
 
+    private void scoreThreads(String projectName, String name, Map<String, String> valueByThread) {
+        traceResourceClient.threadFeedbackScores(valueByThread.entrySet().stream()
+                .map(entry -> FeedbackScoreBatchItemThread.builder()
+                        .threadId(entry.getKey())
+                        .projectName(projectName)
+                        .name(name)
+                        .value(new BigDecimal(entry.getValue()))
+                        .source(ScoreSource.SDK)
+                        .build())
+                .collect(Collectors.toList()), API_KEY, WORKSPACE_NAME);
+    }
+
     private void guardrail(String projectName, UUID traceId, GuardrailResult result) {
         guardrailsResourceClient.addBatch(new GuardrailsGenerator()
                 .generateGuardrailsForTrace(traceId, createSpan(projectName, traceId), projectName).stream()
@@ -445,6 +530,13 @@ class AnnotationQueueRoutingReadsTest {
 
     private UUID createTrace(String projectName, Source source, String threadId) {
         return traceResourceClient.createTrace(traceOf(projectName, source, threadId), API_KEY, WORKSPACE_NAME);
+    }
+
+    private void createTrace(String projectName, String threadId, Instant startTime, Instant endTime) {
+        traceResourceClient.createTrace(traceOf(projectName, Source.SDK, threadId).toBuilder()
+                .startTime(startTime)
+                .endTime(endTime)
+                .build(), API_KEY, WORKSPACE_NAME);
     }
 
     private Trace traceOf(String projectName, Source source, String threadId) {

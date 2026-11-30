@@ -220,6 +220,88 @@ class AnnotationQueueAutomationServiceCacheTest {
                 .isEqualTo(JsonUtils.getJsonNodeFromString("{\"groups\": []}"));
     }
 
+    /**
+     * The previous release writes NULL to the rule's filters on every save, during a rolling deploy or after a
+     * rollback, and keeps the conditions current. Such a router routes on its conditions, and a toggle here stores
+     * them as filters.
+     */
+    @Test
+    void findAndToggle__readFiltersThePreviousReleaseLeftNullFromItsConditions(
+            AnnotationQueueAutomationService service, TransactionTemplate transactionTemplate) {
+
+        var fixture = new Fixture();
+        fixture.save(service, true);
+        saveAsThePreviousRelease(transactionTemplate, fixture,
+                "{\"groups\": [{\"conditions\": [{\"score_name\": \"relevance\", \"operator\": \">\", \"value\": 0.25}]},"
+                        + " {\"conditions\": []}]}");
+
+        var expected = List.of(List.of(AutomationFilter.builder()
+                .field("feedback_scores")
+                .operator(Operator.GREATER_THAN)
+                .key("relevance")
+                .value("0.25")
+                .build()));
+
+        assertThat(service.findByQueueId(fixture.workspaceId, fixture.queueId))
+                .map(AnnotationQueueAutomation::filterGroups)
+                .contains(expected);
+        assertThat(service.findEnabledByProjects(fixture.workspaceId, Set.of(fixture.projectId),
+                AnnotationScope.TRACE))
+                .singleElement()
+                .satisfies(automation -> assertThat(automation.filterGroups()).hasSize(1));
+
+        service.save(fixture.workspaceId, fixture.userName, fixture.queueId, fixture.projectId, AnnotationScope.TRACE,
+                fixture.queueName, AnnotationQueueAutomation.builder().enabled(false).build());
+
+        assertThat(JsonUtils.getJsonNodeFromString(storedFilters(transactionTemplate, fixture)))
+                .isEqualTo(JsonUtils.valueToTree(expected));
+    }
+
+    /** Emptied filters must not be read back from conditions a migrated router still carries. */
+    @Test
+    void save__keepsEmptiedFiltersEmpty(
+            AnnotationQueueAutomationService service, TransactionTemplate transactionTemplate) {
+
+        var fixture = new Fixture();
+        fixture.save(service, true);
+        saveAsThePreviousRelease(transactionTemplate, fixture,
+                "{\"groups\": [{\"conditions\": [{\"score_name\": \"relevance\", \"operator\": \">\", \"value\": 0.25}]}]}");
+
+        service.save(fixture.workspaceId, fixture.userName, fixture.queueId, fixture.projectId, AnnotationScope.TRACE,
+                fixture.queueName, AnnotationQueueAutomation.builder().enabled(false).filterGroups(List.of()).build());
+
+        assertThat(service.findByQueueId(fixture.workspaceId, fixture.queueId))
+                .hasValueSatisfying(automation -> assertThat(automation.filterGroups()).isNull());
+    }
+
+    private static void saveAsThePreviousRelease(TransactionTemplate transactionTemplate, Fixture fixture,
+            String conditions) {
+        transactionTemplate.inTransaction(WRITE, handle -> {
+            handle.createUpdate("""
+                    UPDATE automation_rules rule
+                    JOIN automation_rule_annotation_queue_routers router ON router.id = rule.id
+                    SET rule.filters = NULL, router.conditions = :conditions
+                    WHERE router.queue_id = :queueId
+                    """)
+                    .bind("conditions", conditions)
+                    .bind("queueId", fixture.queueId.toString())
+                    .execute();
+            return null;
+        });
+    }
+
+    private static String storedFilters(TransactionTemplate transactionTemplate, Fixture fixture) {
+        return transactionTemplate.inTransaction(WRITE, handle -> handle.createQuery("""
+                SELECT rule.filters
+                FROM automation_rules rule
+                JOIN automation_rule_annotation_queue_routers router ON router.id = rule.id
+                WHERE router.queue_id = :queueId
+                """)
+                .bind("queueId", fixture.queueId.toString())
+                .mapTo(String.class)
+                .one());
+    }
+
     private static void awaitAnswer(AnnotationQueueAutomationService service, String workspaceId,
             UUID projectId, boolean expected) {
         Awaitility.await()

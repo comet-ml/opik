@@ -125,6 +125,9 @@ an item again whenever something its filters read changes, such as a new score f
 Automation only considers traces and threads logged by your application, from the moment it is turned on. It does
 not backfill older items or re-add items that were previously in the queue; add those manually when needed.
 
+A trace is checked once it has finished. A thread is checked as it grows, so it is added as soon as it matches, even
+mid-conversation, and stays in the queue if it stops matching later.
+
 You can also [add items with the SDK](#manage-queues-with-the-sdk). In the queue's items table, the **Source** column
 shows how each item was added.
 

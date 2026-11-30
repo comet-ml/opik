@@ -1113,6 +1113,7 @@ class TraceDAOImpl implements TraceDAO {
                 WHERE workspace_id = :workspace_id
                 AND project_id = :project_id
                 <if(trace_ids)> AND id IN :trace_ids <endif>
+                <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
                 <if(last_received_id)> AND id \\< :last_received_id
                     AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                         \\<= (toDate32(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC'), 1))) <endif>
@@ -1588,6 +1589,7 @@ class TraceDAOImpl implements TraceDAO {
                 WHERE workspace_id = :workspace_id
                 AND project_id = :project_id
                 <if(trace_ids)> AND id IN :trace_ids <endif>
+                <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
                 <if(uuid_from_time)> AND id >= :uuid_from_time
                     AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                         >= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC'), 1))) <endif>
@@ -5776,12 +5778,18 @@ class TraceDAOImpl implements TraceDAO {
     private Flux<? extends Result> findTraceStream(int limit, @NonNull TraceSearchCriteria criteria,
             Connection connection) {
         // A search narrowed to given traces is automation routing, with up to a whole batch of ids: describe it by
-        // the parts routing sets and count the ids rather than listing them.
-        var loggedCriteria = CollectionUtils.isEmpty(criteria.traceIds())
-                ? criteria.toString()
-                : "projectId=%s, filters=%s, traceIds=[%d ids]".formatted(
-                        criteria.projectId(), criteria.filters(), criteria.traceIds().size());
-        log.info("Searching traces by '{}'", loggedCriteria);
+        // the parts routing sets and count the ids rather than listing them. Routing searches on every batch, so it
+        // logs at debug.
+        boolean routing = CollectionUtils.isNotEmpty(criteria.traceIds());
+        var loggedCriteria = routing
+                ? "projectId=%s, filters=%s, traceIds=[%d ids]".formatted(
+                        criteria.projectId(), criteria.filters(), criteria.traceIds().size())
+                : criteria.toString();
+        if (routing) {
+            log.debug("Searching traces by '{}'", loggedCriteria);
+        } else {
+            log.info("Searching traces by '{}'", loggedCriteria);
+        }
 
         return makeFluxContextAware((userName, workspaceId) -> {
             var logComment = getLogComment("find_trace_stream", workspaceId, userName,
@@ -5793,8 +5801,15 @@ class TraceDAOImpl implements TraceDAO {
 
             bindTemplateExcludeFieldVariables(criteria, template);
 
+            // The given ids' weeks bound the reads keyed on them, see SELECT_TARGET_PROJECTS_FOR_TRACES.
+            var idWeeks = CollectionUtils.isEmpty(criteria.traceIds())
+                    ? Optional.<Long[]>empty()
+                    : idWeeks(criteria.traceIds());
             if (CollectionUtils.isNotEmpty(criteria.traceIds())) {
                 template.add("trace_ids", true);
+            }
+            if (idWeeks.isPresent()) {
+                template.add("id_weeks", true);
             }
 
             // The stream has no custom sorting, so only filters can make aggregates drive page selection.
@@ -5813,12 +5828,17 @@ class TraceDAOImpl implements TraceDAO {
             if (CollectionUtils.isNotEmpty(criteria.traceIds())) {
                 statement.bind("trace_ids", criteria.traceIds().toArray(UUID[]::new));
             }
+            idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
 
             Segment segment = startSegment("traces", "Clickhouse", "findTraceStream");
 
             return Flux.from(statement.execute())
                     .doFinally(signalType -> {
-                        log.info("Closing trace search stream");
+                        if (routing) {
+                            log.debug("Closing trace search stream");
+                        } else {
+                            log.info("Closing trace search stream");
+                        }
                         endSegment(segment);
                     });
         });

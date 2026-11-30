@@ -129,6 +129,10 @@ public class AnnotationQueueRoutingListener {
 
     @Subscribe
     public void onTracesCreated(@NonNull TracesCreated event) {
+        if (!featureFlags.isAnnotationQueueAutomationEnabled()) {
+            return;
+        }
+
         event.traces().stream()
                 .collect(Collectors.groupingBy(Trace::projectId))
                 .forEach((projectId, traces) -> {
@@ -166,6 +170,10 @@ public class AnnotationQueueRoutingListener {
 
     @Subscribe
     public void onSpansCreated(@NonNull SpansCreated event) {
+        if (!featureFlags.isAnnotationQueueAutomationEnabled()) {
+            return;
+        }
+
         event.spans().stream()
                 .collect(Collectors.groupingBy(Span::projectId,
                         Collectors.mapping(Span::traceId, Collectors.toSet())))

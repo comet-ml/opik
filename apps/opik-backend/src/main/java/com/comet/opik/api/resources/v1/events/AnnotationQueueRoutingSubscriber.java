@@ -5,6 +5,9 @@ import com.comet.opik.api.AnnotationQueueItemSource;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.TraceThread;
 import com.comet.opik.api.filter.Filter;
+import com.comet.opik.api.filter.Operator;
+import com.comet.opik.api.filter.TraceField;
+import com.comet.opik.api.filter.TraceFilter;
 import com.comet.opik.domain.AnnotationQueueAutomationService;
 import com.comet.opik.domain.AnnotationQueueRoutingMessage;
 import com.comet.opik.domain.AnnotationQueueRoutingMetrics;
@@ -17,6 +20,7 @@ import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.AnnotationQueueRoutingConfig;
 import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.utils.SentinelTranslation;
 import jakarta.inject.Inject;
 import lombok.Builder;
 import lombok.NonNull;
@@ -25,18 +29,18 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.redisson.api.RedissonReactiveClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Signal;
 import reactor.core.scheduler.Schedulers;
 import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Does the routing work: loads automation config, runs each automation's filters over the entities in the
@@ -64,9 +68,22 @@ public class AnnotationQueueRoutingSubscriber extends BaseRedisSubscriber<Annota
     private static final String METRICS_NAMESPACE = "opik";
     private static final String METRICS_BASE_NAME = "annotation_queue_routing";
 
-    // Only ids come back from the match queries, so the heavy text columns are never read.
-    private static final Set<Trace.TraceField> EXCLUDED_TRACE_FIELDS = Set.of(
-            Trace.TraceField.INPUT, Trace.TraceField.OUTPUT, Trace.TraceField.METADATA);
+    // Only ids come back from the match queries, so neither the heavy text columns nor the enrichments are read.
+    // The filters still compute what they need, whatever is excluded from the result.
+    static final Set<Trace.TraceField> EXCLUDED_TRACE_FIELDS = Set.of(
+            Trace.TraceField.INPUT, Trace.TraceField.OUTPUT, Trace.TraceField.METADATA,
+            Trace.TraceField.FEEDBACK_SCORES, Trace.TraceField.COMMENTS, Trace.TraceField.GUARDRAILS_VALIDATIONS,
+            Trace.TraceField.USAGE, Trace.TraceField.TOTAL_ESTIMATED_COST, Trace.TraceField.SPAN_COUNT,
+            Trace.TraceField.LLM_SPAN_COUNT, Trace.TraceField.HAS_TOOL_SPANS, Trace.TraceField.EXPERIMENT,
+            Trace.TraceField.ANNOTATION_QUEUES);
+
+    // A trace logged when it starts has no end time until its SDK ends it, and that update routes it again: it is
+    // judged once finished, not on its half-written output or cost. Both a NULL end time and the epoch sentinel fail.
+    static final TraceFilter FINISHED_TRACE = TraceFilter.builder()
+            .field(TraceField.END_TIME)
+            .operator(Operator.GREATER_THAN)
+            .value(SentinelTranslation.EPOCH_SENTINEL.toString())
+            .build();
 
     private final AnnotationQueueRoutingConfig config;
     private final FeatureFlags featureFlags;
@@ -250,8 +267,6 @@ public class AnnotationQueueRoutingSubscriber extends BaseRedisSubscriber<Annota
     private Mono<Long> addMatches(List<AnnotationQueueAutomationService.QueueAutomation> automations,
             List<RoutedEntity> entities, AnnotationQueueRoutingMessage message) {
 
-        var failures = new ConcurrentLinkedQueue<Throwable>();
-
         Map<UUID, List<RoutedEntity>> candidatesByProject = entities.stream()
                 .collect(Collectors.groupingBy(RoutedEntity::projectId));
 
@@ -266,33 +281,46 @@ public class AnnotationQueueRoutingSubscriber extends BaseRedisSubscriber<Annota
                         groupSearch.filters(), candidatesByProject.get(groupSearch.projectId())), message)
                         .collect(Collectors.toSet())
                         .map(matches -> Map.entry(groupSearch, matches))
-                        .onErrorResume(error -> {
+                        .doOnError(error -> {
                             log.debug("Failed to search for annotation queue automation matches, projectId '{}'",
                                     groupSearch.projectId(), error);
                             AnnotationQueueRoutingMetrics.SEARCH_FAILURES.add(1);
-                            failures.add(error);
-                            return Mono.empty();
-                        }), config.getSearchConcurrency())
-                .collectMap(Map.Entry::getKey, Map.Entry::getValue)
-                .flatMapMany(matchesBySearch -> Flux.fromIterable(automations)
-                        .concatMap(automation -> addToQueue(automation, matchesBySearch, message, failures)))
-                .reduce(0L, Long::sum)
-                .flatMap(routed -> {
-                    if (failures.isEmpty()) {
-                        return Mono.just(routed);
-                    }
-                    Throwable primary = failures.poll();
-                    failures.forEach(primary::addSuppressed);
-                    return Mono.error(primary);
+                        })
+                        .materialize(), config.getSearchConcurrency())
+                .collectList()
+                .flatMap(searched -> {
+                    Map<GroupSearch, Set<UUID>> matchesBySearch = searched.stream()
+                            .filter(Signal::isOnNext)
+                            .collect(Collectors.toMap(signal -> signal.get().getKey(),
+                                    signal -> signal.get().getValue()));
+
+                    return Flux.fromIterable(automations)
+                            .concatMap(automation -> addToQueue(automation, matchesBySearch, message).materialize())
+                            .collectList()
+                            .flatMap(written -> routedOrFailure(written,
+                                    Stream.<Signal<?>>concat(searched.stream(), written.stream())));
                 });
+    }
+
+    /**
+     * A failure does not stop the rest of the batch, so every queue still gets what its other searches matched;
+     * the batch then fails, and its redelivery retries.
+     */
+    private static Mono<Long> routedOrFailure(List<Signal<Long>> written, Stream<Signal<?>> signals) {
+        List<Throwable> failures = signals.filter(Signal::isOnError).map(Signal::getThrowable).toList();
+        if (failures.isEmpty()) {
+            return Mono.just(written.stream().filter(Signal::isOnNext).mapToLong(Signal::get).sum());
+        }
+        Throwable primary = failures.getFirst();
+        failures.stream().skip(1).forEach(primary::addSuppressed);
+        return Mono.error(primary);
     }
 
     /**
      * Adds what any of the automation's filter groups matched.
      */
     private Mono<Long> addToQueue(AnnotationQueueAutomationService.QueueAutomation automation,
-            Map<GroupSearch, Set<UUID>> matchesBySearch, AnnotationQueueRoutingMessage message,
-            Collection<Throwable> failures) {
+            Map<GroupSearch, Set<UUID>> matchesBySearch, AnnotationQueueRoutingMessage message) {
 
         Set<UUID> matches = automation.filterGroups().stream()
                 .map(filters -> matchesBySearch.getOrDefault(new GroupSearch(automation.projectId(), filters),
@@ -307,12 +335,10 @@ public class AnnotationQueueRoutingSubscriber extends BaseRedisSubscriber<Annota
         return withSystemContext(annotationQueueService.addItems(automation.queueId(), matches,
                 AnnotationQueueItemSource.AUTOMATED), message)
                 .doOnNext(AnnotationQueueRoutingMetrics.ITEMS_ROUTED::add)
-                .onErrorResume(error -> {
+                .doOnError(error -> {
                     log.debug("Failed to route items into annotation queue, queueId '{}'", automation.queueId(),
                             error);
                     AnnotationQueueRoutingMetrics.QUEUE_WRITE_FAILURES.add(1);
-                    failures.add(error);
-                    return Mono.just(0L);
                 });
     }
 
@@ -331,7 +357,7 @@ public class AnnotationQueueRoutingSubscriber extends BaseRedisSubscriber<Annota
 
         return traceDAO.search(candidates.size(), TraceSearchCriteria.builder()
                 .projectId(projectId)
-                .filters(filters)
+                .filters(Stream.<Filter>concat(filters.stream(), Stream.of(FINISHED_TRACE)).toList())
                 .traceIds(candidates.stream().map(RoutedEntity::id).collect(Collectors.toSet()))
                 .exclude(EXCLUDED_TRACE_FIELDS)
                 .build())

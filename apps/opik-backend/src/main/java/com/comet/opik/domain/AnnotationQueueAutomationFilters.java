@@ -54,9 +54,10 @@ public class AnnotationQueueAutomationFilters {
     }
 
     public static List<List<AutomationFilter>> readFilterGroups(String filterGroupsJson) {
-        return StringUtils.isBlank(filterGroupsJson)
+        List<List<AutomationFilter>> groups = StringUtils.isBlank(filterGroupsJson)
                 ? null
                 : JsonUtils.readValue(filterGroupsJson, FILTER_GROUPS);
+        return CollectionUtils.isEmpty(groups) ? null : groups;
     }
 
     private List<Filter> toFilters(AnnotationQueue.AnnotationScope scope, List<AutomationFilter> group) {

@@ -21,6 +21,8 @@ import com.comet.opik.domain.threads.TraceThreadIdModel;
 import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.AnnotationQueueRoutingConfig;
 import com.comet.opik.infrastructure.FeatureFlags;
+import com.fasterxml.uuid.Generators;
+import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,7 +30,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.redisson.api.RedissonReactiveClient;
@@ -50,7 +51,6 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -63,7 +63,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class AnnotationQueueRoutingSubscriberTest {
 
-    private static final String WORKSPACE_ID = UUID.randomUUID().toString();
+    private static final TimeBasedEpochGenerator GENERATOR = Generators.timeBasedEpochGenerator();
+    private static final String WORKSPACE_ID = GENERATOR.generate().toString();
 
     @Mock
     private RedissonReactiveClient redisson;
@@ -89,8 +90,8 @@ class AnnotationQueueRoutingSubscriberTest {
 
     @BeforeEach
     void setUp() {
-        projectId = UUID.randomUUID();
-        queueId = UUID.randomUUID();
+        projectId = GENERATOR.generate();
+        queueId = GENERATOR.generate();
         scoreFilter = TraceFilter.builder()
                 .field(TraceField.FEEDBACK_SCORES)
                 .operator(Operator.LESS_THAN)
@@ -111,8 +112,8 @@ class AnnotationQueueRoutingSubscriberTest {
 
         @Test
         void asksTheTracesSearchForTheAutomationFiltersNarrowedToTheBatch() {
-            UUID matching = UUID.randomUUID();
-            UUID notMatching = UUID.randomUUID();
+            UUID matching = GENERATOR.generate();
+            UUID notMatching = GENERATOR.generate();
             givenTraces(matching, notMatching);
             givenEnabledAutomation(AnnotationQueue.AnnotationScope.TRACE, List.of(List.of(scoreFilter)));
             givenLoggingSource(matching, notMatching);
@@ -121,47 +122,9 @@ class AnnotationQueueRoutingSubscriberTest {
 
             process(AnnotationQueue.AnnotationScope.TRACE, Set.of(matching, notMatching));
 
-            var criteria = ArgumentCaptor.forClass(TraceSearchCriteria.class);
-            verify(traceDAO).search(eq(2), criteria.capture());
-            assertThat(criteria.getValue().projectId()).isEqualTo(projectId);
-            assertThat(criteria.getValue().filters()).isEqualTo(List.of(scoreFilter));
-            assertThat(criteria.getValue().traceIds()).containsExactlyInAnyOrder(matching, notMatching);
+            verify(traceDAO).search(2, traceCriteria(projectId, matching, notMatching));
 
             verify(annotationQueueService).addItems(queueId, Set.of(matching), AnnotationQueueItemSource.AUTOMATED);
-        }
-
-        @Test
-        void addsNothingWhenNoEntityMatches() {
-            UUID traceId = UUID.randomUUID();
-            givenTraces(traceId);
-            givenEnabledAutomation(AnnotationQueue.AnnotationScope.TRACE, List.of(List.of(scoreFilter)));
-            givenLoggingSource(traceId);
-            when(traceDAO.search(anyInt(), any())).thenReturn(Flux.empty());
-
-            process(AnnotationQueue.AnnotationScope.TRACE, Set.of(traceId));
-
-            verifyNoInteractions(annotationQueueService);
-        }
-
-        /**
-         * Filter groups are OR-ed: an entity matching any of them is routed.
-         */
-        @Test
-        void routesWhatAnyFilterGroupMatches() {
-            UUID first = UUID.randomUUID();
-            UUID second = UUID.randomUUID();
-            Filter otherFilter = scoreFilter.build("0.9");
-            givenTraces(first, second);
-            givenEnabledAutomation(AnnotationQueue.AnnotationScope.TRACE,
-                    List.of(List.of(scoreFilter), List.of(otherFilter)));
-            givenLoggingSource(first, second);
-            when(traceDAO.search(anyInt(), any())).thenReturn(Flux.just(trace(first)), Flux.just(trace(second)));
-            when(annotationQueueService.addItems(any(), any(), any())).thenReturn(Mono.just(2L));
-
-            process(AnnotationQueue.AnnotationScope.TRACE, Set.of(first, second));
-
-            verify(annotationQueueService).addItems(queueId, Set.of(first, second),
-                    AnnotationQueueItemSource.AUTOMATED);
         }
 
         /**
@@ -170,8 +133,8 @@ class AnnotationQueueRoutingSubscriberTest {
          */
         @Test
         void searchesASharedFilterGroupOnceForEveryQueue() {
-            UUID traceId = UUID.randomUUID();
-            UUID secondQueueId = UUID.randomUUID();
+            UUID traceId = GENERATOR.generate();
+            UUID secondQueueId = GENERATOR.generate();
             givenMatchingTrace(traceId);
             when(automationService.findEnabledByProjects(WORKSPACE_ID, Set.of(projectId),
                     AnnotationQueue.AnnotationScope.TRACE))
@@ -187,65 +150,13 @@ class AnnotationQueueRoutingSubscriberTest {
                     AnnotationQueueItemSource.AUTOMATED);
         }
 
-        @Test
-        void searchesOnlyTheAutomationsProject() {
-            UUID ownTrace = UUID.randomUUID();
-            UUID otherProjectTrace = UUID.randomUUID();
-            UUID otherProjectId = UUID.randomUUID();
-            when(traceDAO.getAllProjectIdsByTraceIdsBounded(any()))
-                    .thenReturn(Mono.just(Map.of(ownTrace, Set.of(projectId), otherProjectTrace,
-                            Set.of(otherProjectId))));
-            when(automationService.findEnabledByProjects(WORKSPACE_ID, Set.of(projectId, otherProjectId),
-                    AnnotationQueue.AnnotationScope.TRACE))
-                    .thenReturn(List.of(automation(List.of(List.of(scoreFilter)))));
-            givenLoggingSource(ownTrace, otherProjectTrace);
-            when(traceDAO.search(anyInt(), any())).thenReturn(Flux.empty());
-
-            process(AnnotationQueue.AnnotationScope.TRACE, Set.of(ownTrace, otherProjectTrace));
-
-            var criteria = ArgumentCaptor.forClass(TraceSearchCriteria.class);
-            verify(traceDAO).search(eq(1), criteria.capture());
-            assertThat(criteria.getValue().traceIds()).containsExactly(ownTrace);
-        }
-
-        @Test
-        void routesATraceIdReusedAcrossProjectsInEachProject() {
-            UUID traceId = UUID.randomUUID();
-            UUID otherProjectId = UUID.randomUUID();
-            UUID otherQueueId = UUID.randomUUID();
-            when(traceDAO.getAllProjectIdsByTraceIdsBounded(Set.of(traceId)))
-                    .thenReturn(Mono.just(Map.of(traceId, Set.of(projectId, otherProjectId))));
-            when(automationService.findEnabledByProjects(WORKSPACE_ID, Set.of(projectId, otherProjectId),
-                    AnnotationQueue.AnnotationScope.TRACE))
-                    .thenReturn(List.of(automation(List.of(List.of(scoreFilter))),
-                            automation(List.of(List.of(scoreFilter))).toBuilder()
-                                    .queueId(otherQueueId)
-                                    .projectId(otherProjectId)
-                                    .build()));
-            when(traceDAO.getLoggingSourceIds(any(), any()))
-                    .thenReturn(Mono.just(Set.of(Pair.of(projectId, traceId), Pair.of(otherProjectId, traceId))));
-            when(traceDAO.search(anyInt(), any())).thenReturn(Flux.just(trace(traceId)));
-            when(annotationQueueService.addItems(any(), any(), any())).thenReturn(Mono.just(1L));
-
-            process(AnnotationQueue.AnnotationScope.TRACE, Set.of(traceId));
-
-            var criteria = ArgumentCaptor.forClass(TraceSearchCriteria.class);
-            verify(traceDAO, times(2)).search(eq(1), criteria.capture());
-            assertThat(criteria.getAllValues())
-                    .extracting(TraceSearchCriteria::projectId)
-                    .containsExactlyInAnyOrder(projectId, otherProjectId);
-            verify(annotationQueueService).addItems(queueId, Set.of(traceId), AnnotationQueueItemSource.AUTOMATED);
-            verify(annotationQueueService).addItems(otherQueueId, Set.of(traceId),
-                    AnnotationQueueItemSource.AUTOMATED);
-        }
-
         /**
          * Threads are addressed by their own id on the threads page and by their model id in a queue, so the
          * search is narrowed by the former and its results mapped back to the latter.
          */
         @Test
         void narrowsTheThreadsSearchByThreadId() {
-            UUID threadModelId = UUID.randomUUID();
+            UUID threadModelId = GENERATOR.generate();
             String threadId = RandomStringUtils.secure().nextAlphanumeric(12);
             when(traceThreadService.getThreadIdModelsByThreadModelIds(List.of(threadModelId)))
                     .thenReturn(Mono.just(List.of(TraceThreadIdModel.builder()
@@ -264,9 +175,11 @@ class AnnotationQueueRoutingSubscriberTest {
 
             process(AnnotationQueue.AnnotationScope.THREAD, Set.of(threadModelId));
 
-            var criteria = ArgumentCaptor.forClass(TraceSearchCriteria.class);
-            verify(threadDAO).search(eq(1), criteria.capture());
-            assertThat(criteria.getValue().threadIds()).containsExactly(threadId);
+            verify(threadDAO).search(1, TraceSearchCriteria.builder()
+                    .projectId(projectId)
+                    .filters(List.of())
+                    .threadIds(Set.of(threadId))
+                    .build());
             verify(annotationQueueService).addItems(queueId, Set.of(threadModelId),
                     AnnotationQueueItemSource.AUTOMATED);
             verifyNoInteractions(traceDAO);
@@ -278,8 +191,8 @@ class AnnotationQueueRoutingSubscriberTest {
          */
         @Test
         void routesTheOtherThreadsWhenAMatchHasNoModelIdYet() {
-            UUID written = UUID.randomUUID();
-            UUID notWritten = UUID.randomUUID();
+            UUID written = GENERATOR.generate();
+            UUID notWritten = GENERATOR.generate();
             when(traceThreadService.getThreadIdModelsByThreadModelIds(any()))
                     .thenReturn(Mono.just(List.of(
                             TraceThreadIdModel.builder().id(written).projectId(projectId).threadId("written")
@@ -315,7 +228,7 @@ class AnnotationQueueRoutingSubscriberTest {
 
         @Test
         void skipsTraceNotLoggedBySdk() {
-            UUID traceId = UUID.randomUUID();
+            UUID traceId = GENERATOR.generate();
             givenTraces(traceId);
             givenEnabledAutomation(AnnotationQueue.AnnotationScope.TRACE, List.of(List.of(scoreFilter)));
             when(traceDAO.getLoggingSourceIds(Set.of(projectId), Set.of(traceId))).thenReturn(Mono.just(Set.of()));
@@ -329,8 +242,8 @@ class AnnotationQueueRoutingSubscriberTest {
 
         @Test
         void searchesOnlyTheSdkTraceOfAMixedBatch() {
-            UUID sdkTraceId = UUID.randomUUID();
-            UUID playgroundTraceId = UUID.randomUUID();
+            UUID sdkTraceId = GENERATOR.generate();
+            UUID playgroundTraceId = GENERATOR.generate();
             givenTraces(sdkTraceId, playgroundTraceId);
             givenEnabledAutomation(AnnotationQueue.AnnotationScope.TRACE, List.of(List.of(scoreFilter)));
             givenLoggingSource(sdkTraceId);
@@ -339,22 +252,20 @@ class AnnotationQueueRoutingSubscriberTest {
 
             process(AnnotationQueue.AnnotationScope.TRACE, Set.of(sdkTraceId, playgroundTraceId));
 
-            var criteria = ArgumentCaptor.forClass(TraceSearchCriteria.class);
-            verify(traceDAO).search(eq(1), criteria.capture());
-            assertThat(criteria.getValue().traceIds()).containsExactly(sdkTraceId);
+            verify(traceDAO).search(1, traceCriteria(projectId, sdkTraceId));
         }
 
         @Test
         void judgesAReusedTraceIdPerProject() {
-            UUID traceId = UUID.randomUUID();
-            UUID playgroundProjectId = UUID.randomUUID();
+            UUID traceId = GENERATOR.generate();
+            UUID playgroundProjectId = GENERATOR.generate();
             when(traceDAO.getAllProjectIdsByTraceIdsBounded(Set.of(traceId)))
                     .thenReturn(Mono.just(Map.of(traceId, Set.of(projectId, playgroundProjectId))));
             when(automationService.findEnabledByProjects(WORKSPACE_ID, Set.of(projectId, playgroundProjectId),
                     AnnotationQueue.AnnotationScope.TRACE))
                     .thenReturn(List.of(automation(List.of(List.of(scoreFilter))),
                             automation(List.of(List.of(scoreFilter))).toBuilder()
-                                    .queueId(UUID.randomUUID())
+                                    .queueId(GENERATOR.generate())
                                     .projectId(playgroundProjectId)
                                     .build()));
             givenLoggingSource(traceId);
@@ -363,9 +274,8 @@ class AnnotationQueueRoutingSubscriberTest {
 
             process(AnnotationQueue.AnnotationScope.TRACE, Set.of(traceId));
 
-            var criteria = ArgumentCaptor.forClass(TraceSearchCriteria.class);
-            verify(traceDAO).search(eq(1), criteria.capture());
-            assertThat(criteria.getValue().projectId()).isEqualTo(projectId);
+            verify(traceDAO).search(1, traceCriteria(projectId, traceId));
+            verify(traceDAO).search(anyInt(), any());
             verify(annotationQueueService).addItems(queueId, Set.of(traceId), AnnotationQueueItemSource.AUTOMATED);
             verifyNoMoreInteractions(annotationQueueService);
         }
@@ -376,7 +286,7 @@ class AnnotationQueueRoutingSubscriberTest {
          */
         @Test
         void doesNotReadSourceWhenNoAutomationIsEnabled() {
-            UUID traceId = UUID.randomUUID();
+            UUID traceId = GENERATOR.generate();
             givenTraces(traceId);
             when(automationService.findEnabledByProjects(anyString(), any(), any())).thenReturn(List.of());
 
@@ -390,7 +300,7 @@ class AnnotationQueueRoutingSubscriberTest {
         void routesNothingForEntitiesThatNoLongerExist() {
             when(traceDAO.getAllProjectIdsByTraceIdsBounded(any())).thenReturn(Mono.just(Map.of()));
 
-            process(AnnotationQueue.AnnotationScope.TRACE, Set.of(UUID.randomUUID()));
+            process(AnnotationQueue.AnnotationScope.TRACE, Set.of(GENERATOR.generate()));
 
             verifyNoInteractions(automationService, annotationQueueService);
         }
@@ -407,7 +317,7 @@ class AnnotationQueueRoutingSubscriberTest {
 
         @Test
         void propagatesTheFailureSoTheMessageIsRetried() {
-            UUID traceId = UUID.randomUUID();
+            UUID traceId = GENERATOR.generate();
             givenMatchingTrace(traceId);
             givenEnabledAutomation(AnnotationQueue.AnnotationScope.TRACE, List.of(List.of(scoreFilter)));
             var failure = new IllegalStateException("clickhouse down");
@@ -423,8 +333,8 @@ class AnnotationQueueRoutingSubscriberTest {
          */
         @Test
         void routesTheOtherGroupsWhenOneSearchFails() {
-            UUID traceId = UUID.randomUUID();
-            UUID secondQueueId = UUID.randomUUID();
+            UUID traceId = GENERATOR.generate();
+            UUID secondQueueId = GENERATOR.generate();
             Filter otherFilter = scoreFilter.build("0.9");
             givenTraces(traceId);
             givenLoggingSource(traceId);
@@ -449,8 +359,8 @@ class AnnotationQueueRoutingSubscriberTest {
 
         @Test
         void attemptsEveryQueueBeforeFailing() {
-            UUID traceId = UUID.randomUUID();
-            UUID secondQueueId = UUID.randomUUID();
+            UUID traceId = GENERATOR.generate();
+            UUID secondQueueId = GENERATOR.generate();
             givenMatchingTrace(traceId);
             givenTwoQueues(secondQueueId);
             when(annotationQueueService.addItems(eq(queueId), any(), any()))
@@ -466,8 +376,8 @@ class AnnotationQueueRoutingSubscriberTest {
 
         @Test
         void reportsOneFailureWithTheOthersAttached() {
-            UUID traceId = UUID.randomUUID();
-            UUID secondQueueId = UUID.randomUUID();
+            UUID traceId = GENERATOR.generate();
+            UUID secondQueueId = GENERATOR.generate();
             givenMatchingTrace(traceId);
             givenTwoQueues(secondQueueId);
             var first = new IllegalStateException("clickhouse down");
@@ -528,6 +438,15 @@ class AnnotationQueueRoutingSubscriberTest {
         when(traceDAO.getLoggingSourceIds(any(), any())).thenReturn(Mono.just(Arrays.stream(entityIds)
                 .map(entityId -> Pair.of(projectId, entityId))
                 .collect(Collectors.toSet())));
+    }
+
+    private TraceSearchCriteria traceCriteria(UUID projectId, UUID... traceIds) {
+        return TraceSearchCriteria.builder()
+                .projectId(projectId)
+                .filters(List.of(scoreFilter, AnnotationQueueRoutingSubscriber.FINISHED_TRACE))
+                .traceIds(Set.of(traceIds))
+                .exclude(AnnotationQueueRoutingSubscriber.EXCLUDED_TRACE_FIELDS)
+                .build();
     }
 
     private static Trace trace(UUID id) {

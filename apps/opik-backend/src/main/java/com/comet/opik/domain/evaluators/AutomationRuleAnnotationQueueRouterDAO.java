@@ -56,7 +56,7 @@ public interface AutomationRuleAnnotationQueueRouterDAO {
      */
     @SqlQuery("""
             SELECT rule.id, arp.project_id, rule.name, rule.sampling_rate, rule.enabled,
-                   rule.trigger_scope, rule.filters,
+                   rule.trigger_scope, rule.filters, router.conditions,
                    router.queue_id, router.scope, router.max_items_in_queue,
                    router.created_at, router.created_by, router.last_updated_at, router.last_updated_by
             FROM automation_rules rule
@@ -84,7 +84,7 @@ public interface AutomationRuleAnnotationQueueRouterDAO {
      */
     @SqlQuery("""
             SELECT rule.id, arp.project_id, rule.name, rule.sampling_rate, rule.enabled,
-                   rule.trigger_scope, rule.filters,
+                   rule.trigger_scope, rule.filters, router.conditions,
                    router.queue_id, router.scope, router.max_items_in_queue,
                    router.created_at, router.created_by, router.last_updated_at, router.last_updated_by
             FROM automation_rules rule

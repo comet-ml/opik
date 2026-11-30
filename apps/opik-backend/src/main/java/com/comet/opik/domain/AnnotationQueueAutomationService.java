@@ -171,9 +171,7 @@ public class AnnotationQueueAutomationService {
         String filterGroups;
         if (automation.filterGroups() != null) {
             automationFilters.toFilterGroups(scope, automation.filterGroups());
-            filterGroups = automation.filterGroups().isEmpty()
-                    ? null
-                    : JsonUtils.writeValueAsString(automation.filterGroups());
+            filterGroups = JsonUtils.writeValueAsString(automation.filterGroups());
         } else {
             filterGroups = existing.orElseThrow(() -> new BadRequestException(
                     "Annotation queue automation requires filter groups"))

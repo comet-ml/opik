@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -241,9 +241,10 @@ const AddEditAnnotationQueueDialog: React.FunctionComponent<
     initialProjectId,
     initialScope,
   );
-  const storedFirstGroup = splitAutomationFilters(
-    initialDefinitions,
-    defaultQueue?.automation?.filter_groups?.[0],
+  const storedFirstFilterGroup = defaultQueue?.automation?.filter_groups?.[0];
+  const storedFirstGroup = useMemo(
+    () => splitAutomationFilters(initialDefinitions, storedFirstFilterGroup),
+    [initialDefinitions, storedFirstFilterGroup],
   );
 
   const form = useForm<FormInput, unknown, FormData>({
