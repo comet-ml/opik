@@ -191,14 +191,17 @@ export const buildAutomationPayload = ({
 }): AnnotationQueueAutomation | undefined => {
   if (!isFeatureEnabled) return undefined;
 
+  const filter_groups = filterGroups.filter((group) => group.length > 0);
+
   // The cap control is hidden while automation is off, but its state is not, so a save that unticks the
-  // cap and turns automation off at once has to carry the removal too.
+  // cap and turns automation off at once has to carry the removal too. The filters go too: untouched ones
+  // are sent back as stored, and ones edited or removed in the same save are kept as left.
   if (!enabled) {
     if (!hasStoredAutomation) return undefined;
 
     return capEnabled
-      ? { enabled: false }
-      : { enabled: false, clear_max_items_in_queue: true };
+      ? { enabled: false, filter_groups }
+      : { enabled: false, clear_max_items_in_queue: true, filter_groups };
   }
 
   return {
@@ -207,7 +210,7 @@ export const buildAutomationPayload = ({
     ...(capEnabled
       ? { max_items_in_queue: Number(maxItems) }
       : { clear_max_items_in_queue: true }),
-    filter_groups: filterGroups.filter((group) => group.length > 0),
+    filter_groups,
   };
 };
 

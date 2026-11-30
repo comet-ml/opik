@@ -186,10 +186,22 @@ describe("the automation payload", () => {
     expect(build()).toBeUndefined();
   });
 
-  it("turns a stored automation off without touching its filters or ceiling", () => {
+  it("turns a stored automation off keeping its filters and ceiling", () => {
     expect(build({ hasStoredAutomation: true, capEnabled: true })).toEqual({
       enabled: false,
+      filter_groups: [filters],
     });
+  });
+
+  it("keeps the filters as left when they are removed and automation turned off at once", () => {
+    // Without the filters, the API would keep the stored ones and they would be back on reopening.
+    expect(
+      build({
+        hasStoredAutomation: true,
+        capEnabled: true,
+        filterGroups: [[]],
+      }),
+    ).toEqual({ enabled: false, filter_groups: [] });
   });
 
   it("removes the ceiling when the cap is unticked and automation turned off at once", () => {
@@ -198,6 +210,7 @@ describe("the automation payload", () => {
     expect(build({ hasStoredAutomation: true })).toEqual({
       enabled: false,
       clear_max_items_in_queue: true,
+      filter_groups: [filters],
     });
   });
 
