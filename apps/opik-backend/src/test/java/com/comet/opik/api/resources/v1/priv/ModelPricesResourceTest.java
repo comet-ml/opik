@@ -1,7 +1,12 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.modelprice.CustomModelPriceAliasOf;
+import com.comet.opik.api.modelprice.CustomModelPriceChange;
+import com.comet.opik.api.modelprice.CustomModelPriceHistoryEntry;
 import com.comet.opik.api.modelprice.CustomModelPriceHistoryPage;
+import com.comet.opik.api.modelprice.CustomModelPriceLine;
 import com.comet.opik.api.modelprice.CustomModelPriceList;
+import com.comet.opik.api.modelprice.CustomModelPriceMatch;
 import com.comet.opik.api.modelprice.CustomModelPriceProblems;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
@@ -28,6 +33,8 @@ import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.Response;
+import org.apache.commons.lang3.RandomStringUtils;
+import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -39,11 +46,12 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -56,8 +64,11 @@ import static org.assertj.core.api.Assertions.tuple;
 class ModelPricesResourceTest {
 
     private static final String URL_TEMPLATE = "%s/v1/private/model-prices";
-    private static final String[] SERVER_SET_FIELDS = {"id", "createdAt", "createdBy", "lastUpdatedAt",
-            "lastUpdatedBy"};
+    // The server sets these on a saved row, so a test can't know them.
+    private static final RecursiveComparisonConfiguration IGNORING_SERVER_SET_FIELDS = RecursiveComparisonConfiguration
+            .builder()
+            .withIgnoredFieldsMatchingRegexes("(.*\\.)?(id|createdAt|createdBy|lastUpdatedAt|lastUpdatedBy)")
+            .build();
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
@@ -95,6 +106,20 @@ class ModelPricesResourceTest {
         ClientSupportUtils.config(client);
     }
 
+    private static String randomModel() {
+        return RandomStringUtils.secure().nextAlphanumeric(10).toLowerCase(Locale.ROOT);
+    }
+
+    private static List<CustomModelPriceRow> sorted(CustomModelPriceRow... rows) {
+        return List.of(rows).stream()
+                .sorted(Comparator.comparing(CustomModelPriceRow::model).thenComparing(CustomModelPriceRow::provider))
+                .toList();
+    }
+
+    private static List<CustomModelPriceValidator.Problem> warningsOf(List<? extends JsonNode> rows) {
+        return CustomModelPriceValidator.validate(new ArrayList<>(rows)).warnings();
+    }
+
     private static CustomModelPriceRow listedFixed(String model, String provider, String inputPrice,
             String outputPrice) {
         return CustomModelPriceRow.builder()
@@ -112,13 +137,13 @@ class ModelPricesResourceTest {
                 .model(model)
                 .provider(provider)
                 .kind(CustomModelPrice.Kind.ALIAS)
-                .aliasOf(CustomModelPriceRow.AliasOf.builder().model(targetModel).provider(targetProvider).build())
+                .aliasOf(CustomModelPriceAliasOf.builder().model(targetModel).provider(targetProvider).build())
                 .build();
     }
 
-    private static CustomModelPriceHistoryPage.Entry.EntryBuilder historyEntry(long listVersion, UUID rowId,
-            ModelPriceHistoryAction action) {
-        return CustomModelPriceHistoryPage.Entry.builder()
+    private static CustomModelPriceHistoryEntry.CustomModelPriceHistoryEntryBuilder historyEntry(long listVersion,
+            UUID rowId, ModelPriceHistoryAction action) {
+        return CustomModelPriceHistoryEntry.builder()
                 .listVersion(listVersion)
                 .rowId(rowId)
                 .action(action)
@@ -162,6 +187,17 @@ class ModelPricesResourceTest {
                 .put(Entity.json(body));
     }
 
+    private CustomModelPriceHistoryPage history(int page, int size) {
+        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/history")
+                .queryParam("page", page)
+                .queryParam("size", size)
+                .request()
+                .get()) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            return response.readEntity(CustomModelPriceHistoryPage.class);
+        }
+    }
+
     private CustomModelPriceReplaceResult replace(List<? extends JsonNode> rows) {
         try (var response = put(body(rows, find().version()), false)) {
             assertThat(response.getStatus()).isEqualTo(200);
@@ -169,9 +205,8 @@ class ModelPricesResourceTest {
         }
     }
 
-    private static CustomModelPriceResolution.Line line(String name, String ratePerMillion, CostSource source) {
-        return CustomModelPriceResolution.Line.builder().name(name).ratePerMillion(ratePerMillion).source(source)
-                .build();
+    private static CustomModelPriceLine line(String name, String ratePerMillion, CostSource source) {
+        return CustomModelPriceLine.builder().name(name).ratePerMillion(ratePerMillion).source(source).build();
     }
 
     private CustomModelPriceResolution resolve(String model, String provider, Map<String, Integer> usage) {
@@ -187,22 +222,27 @@ class ModelPricesResourceTest {
     void replaceSavesTheRowsUnderTheDefaultOrganizationAndRaisesTheVersion() {
         replace(List.of());
         long before = find().version();
+        String alias = randomModel();
+        String model = randomModel();
+        var rows = List.of(alias(alias, "azure", model, "azure"), fixed(model, "azure", "1.00", "10.00"));
 
-        var result = replace(List.of(alias("aide-gpt-5-mini", "azure", "gpt-5-mini", "azure"),
-                fixed("gpt-5-mini", "azure", "1.00", "10.00")));
+        var result = replace(rows);
 
-        var expectedRows = List.of(listedAlias("aide-gpt-5-mini", "azure", "gpt-5-mini", "azure"),
-                listedFixed("gpt-5-mini", "azure", "1", "10"));
-        assertThat(result.saved()).isTrue();
-        assertThat(result.version()).isEqualTo(before + 1);
-        assertThat(result.created())
-                .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SERVER_SET_FIELDS)
-                .containsExactlyInAnyOrderElementsOf(expectedRows);
+        var expectedRows = sorted(listedAlias(alias, "azure", model, "azure"), listedFixed(model, "azure", "1", "10"));
+        assertThat(result).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                .ignoringCollectionOrder()
+                .isEqualTo(CustomModelPriceReplaceResult.builder()
+                        .version(before + 1)
+                        .saved(true)
+                        .created(expectedRows)
+                        .updated(List.of())
+                        .deleted(List.of())
+                        .unchanged(0)
+                        .warnings(warningsOf(rows))
+                        .build());
         var list = find();
-        assertThat(list.version()).isEqualTo(before + 1);
-        assertThat(list.rows())
-                .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SERVER_SET_FIELDS)
-                .containsExactlyElementsOf(expectedRows);
+        assertThat(list).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                .isEqualTo(CustomModelPriceList.builder().version(before + 1).rows(expectedRows).build());
         assertThat(list.rows()).allSatisfy(row -> {
             assertThat(row.id()).isNotNull();
             assertThat(row.createdAt()).isNotNull();
@@ -211,54 +251,66 @@ class ModelPricesResourceTest {
 
     @Test
     void rowsReadBackCanBeSentBackUnchanged() {
-        replace(List.of(fixed("gpt-4o", "openai", "2.00", "8.00"),
-                alias("aide-gpt-4o", "", "gpt-4o", "openai")));
+        String model = randomModel();
+        replace(List.of(fixed(model, "openai", "2.00", "8.00"), alias(randomModel(), "", model, "openai")));
         var list = find();
 
         List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
         try (var response = put(body(readBack, list.version()), false)) {
-            var result = response.readEntity(CustomModelPriceReplaceResult.class);
-
             assertThat(response.getStatus()).isEqualTo(200);
-            assertThat(result.saved()).isFalse();
-            assertThat(result.version()).isEqualTo(list.version());
-            assertThat(result.unchanged()).isEqualTo(2);
+            assertThat(response.readEntity(CustomModelPriceReplaceResult.class))
+                    .isEqualTo(CustomModelPriceReplaceResult.builder()
+                            .version(list.version())
+                            .saved(false)
+                            .created(List.of())
+                            .updated(List.of())
+                            .deleted(List.of())
+                            .unchanged(2)
+                            .warnings(warningsOf(readBack))
+                            .build());
         }
     }
 
     @Test
     void dryRunReturnsTheDiffAndSavesNothing() {
-        replace(List.of(fixed("gpt-4o", "openai", "2.00", "8.00")));
+        String model = randomModel();
+        String added = randomModel();
+        replace(List.of(fixed(model, "openai", "2.00", "8.00")));
         var before = find();
+        var rows = List.of(fixed(model, "openai", "3.00", "8.00"), fixed(added, "openai", "1.00", "4.00"));
 
-        try (var response = put(body(List.of(fixed("gpt-4o", "openai", "3.00", "8.00"),
-                fixed("gpt-4.1", "openai", "1.00", "4.00")), before.version()), true)) {
-            var result = response.readEntity(CustomModelPriceReplaceResult.class);
-
+        try (var response = put(body(rows, before.version()), true)) {
             assertThat(response.getStatus()).isEqualTo(200);
-            assertThat(result.saved()).isFalse();
-            assertThat(result.created())
-                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SERVER_SET_FIELDS)
-                    .containsExactly(listedFixed("gpt-4.1", "openai", "1", "4"));
-            assertThat(result.updated()).singleElement().satisfies(change -> {
-                assertThat(change.before()).usingRecursiveComparison().ignoringFields(SERVER_SET_FIELDS)
-                        .isEqualTo(listedFixed("gpt-4o", "openai", "2", "8"));
-                assertThat(change.after()).usingRecursiveComparison().ignoringFields(SERVER_SET_FIELDS)
-                        .isEqualTo(listedFixed("gpt-4o", "openai", "3", "8"));
-            });
+            assertThat(response.readEntity(CustomModelPriceReplaceResult.class))
+                    .usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                    .isEqualTo(CustomModelPriceReplaceResult.builder()
+                            .version(before.version())
+                            .saved(false)
+                            .created(List.of(listedFixed(added, "openai", "1", "4")))
+                            .updated(List.of(CustomModelPriceChange.builder()
+                                    .before(listedFixed(model, "openai", "2", "8"))
+                                    .after(listedFixed(model, "openai", "3", "8"))
+                                    .build()))
+                            .deleted(List.of())
+                            .unchanged(0)
+                            .warnings(warningsOf(rows))
+                            .build());
         }
         assertThat(find()).isEqualTo(before);
     }
 
     @Test
     void staleExpectedVersionIsAConflictAndSavesNothing() {
-        replace(List.of(fixed("gpt-4o", "openai", "2.00", "8.00")));
+        String model = randomModel();
+        replace(List.of(fixed(model, "openai", "2.00", "8.00")));
         var before = find();
 
-        try (var response = put(body(List.of(fixed("gpt-4o", "openai", "5.00", "8.00")), before.version() - 1),
+        try (var response = put(body(List.of(fixed(model, "openai", "5.00", "8.00")), before.version() - 1),
                 false)) {
             assertThat(response.getStatus()).isEqualTo(409);
-            assertThat(response.readEntity(ErrorMessage.class).getMessage()).contains("changed since version");
+            assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(new ErrorMessage(409, """
+                    The price list changed since version %d; it is now at version %d. Export it again and retry\
+                    """.formatted(before.version() - 1, before.version())));
         }
         assertThat(find()).isEqualTo(before);
     }
@@ -267,10 +319,10 @@ class ModelPricesResourceTest {
     void invalidRowsListEveryProblemAndSaveNothing() {
         replace(List.of());
         var before = find();
-        var misspelled = JsonUtils.createObjectNode().put("model", "gpt-4o").put("provider", "openai")
+        var misspelled = JsonUtils.createObjectNode().put("model", randomModel()).put("provider", "openai")
                 .put("kind", "fixed").put("input_prise", "1.00");
-        var freeCacheRead = fixed("gpt-4.1", "openai", "1.00", "4.00").put("cache_read_price", "0");
-        var otherOrganization = fixed("gpt-5", "openai", "1.00", "4.00").put("organization_id", "another");
+        var freeCacheRead = fixed(randomModel(), "openai", "1.00", "4.00").put("cache_read_price", "0");
+        var otherOrganization = fixed(randomModel(), "openai", "1.00", "4.00").put("organization_id", "another");
 
         try (var response = put(body(List.of(misspelled, freeCacheRead, otherOrganization), before.version()),
                 false)) {
@@ -288,38 +340,34 @@ class ModelPricesResourceTest {
 
     @Test
     void historyListsEachChangeNewestFirst() {
+        String model = randomModel();
         replace(List.of());
-        replace(List.of(fixed("gpt-4o", "openai", "2.00", "8.00")));
-        long version = replace(List.of(fixed("gpt-4o", "openai", "3.00", "8.00"))).version();
+        replace(List.of(fixed(model, "openai", "2.00", "8.00")));
+        long version = replace(List.of(fixed(model, "openai", "3.00", "8.00"))).version();
         var rowId = find().rows().getFirst().id();
 
-        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/history")
-                .queryParam("size", 2)
-                .request()
-                .get()) {
-            var history = response.readEntity(CustomModelPriceHistoryPage.class);
+        var history = history(1, 2);
 
-            assertThat(response.getStatus()).isEqualTo(200);
-            assertThat(history.total()).isGreaterThanOrEqualTo(2);
-            assertThat(history.content())
-                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields("createdAt")
-                    .containsExactly(
-                            historyEntry(version, rowId, ModelPriceHistoryAction.UPDATED)
-                                    .before(listedFixed("gpt-4o", "openai", "2", "8"))
-                                    .after(listedFixed("gpt-4o", "openai", "3", "8"))
-                                    .build(),
-                            historyEntry(version - 1, rowId, ModelPriceHistoryAction.CREATED)
-                                    .after(listedFixed("gpt-4o", "openai", "2", "8"))
-                                    .build());
-        }
+        assertThat(history.total()).isGreaterThanOrEqualTo(2);
+        assertThat(history.content())
+                .usingRecursiveFieldByFieldElementComparatorIgnoringFields("createdAt")
+                .containsExactly(
+                        historyEntry(version, rowId, ModelPriceHistoryAction.UPDATED)
+                                .before(listedFixed(model, "openai", "2", "8"))
+                                .after(listedFixed(model, "openai", "3", "8"))
+                                .build(),
+                        historyEntry(version - 1, rowId, ModelPriceHistoryAction.CREATED)
+                                .after(listedFixed(model, "openai", "2", "8"))
+                                .build());
     }
 
     @Test
     void historyRowsHaveTheShapeTheListReturns() {
+        String model = randomModel();
         replace(List.of());
         long version = replace(List.of(
-                fixed("gpt-4o", "openai", "0.0000000001", "8.00"),
-                alias("bifrost/gpt-4o", "", "gpt-4o", "openai"))).version();
+                fixed(model, "openai", "0.0000000001", "8.00"),
+                alias("bifrost/" + model, "", model, "openai"))).version();
         var listed = find().rows();
 
         try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/history")
@@ -339,55 +387,52 @@ class ModelPricesResourceTest {
                 expected.remove(List.of("id", "created_at", "created_by", "last_updated_at", "last_updated_by"));
                 assertThat(afterByRowId.get(row.id().toString())).isEqualTo(expected);
             });
-            // The alias was sent as bifrost/gpt-4o under no provider and is saved the way a span with that name
+            // The alias was sent with a bifrost/ prefix under no provider and is saved the way a span with that name
             // looks it up: the prefix becomes the provider.
             assertThat(afterByRowId.values()).containsExactlyInAnyOrder(
                     JsonUtils.getJsonNodeFromString("""
-                            {"model": "gpt-4o", "provider": "openai", "kind": "fixed",
-                             "input_price": "0.0000000001", "output_price": "8"}"""),
+                            {"model": "%s", "provider": "openai", "kind": "fixed",
+                             "input_price": "0.0000000001", "output_price": "8"}""".formatted(model)),
                     JsonUtils.getJsonNodeFromString("""
-                            {"model": "gpt-4o", "provider": "bifrost", "kind": "alias",
-                             "alias_of": {"model": "gpt-4o", "provider": "openai"}}"""));
+                            {"model": "%s", "provider": "bifrost", "kind": "alias",
+                             "alias_of": {"model": "%s", "provider": "openai"}}""".formatted(model, model)));
         }
     }
 
     @Test
     void historyPageFarPastTheEndIsEmpty() {
-        replace(List.of(fixed("gpt-4o", "openai", "2.00", "8.00")));
+        replace(List.of(fixed(randomModel(), "openai", "2.00", "8.00")));
+        long total = history(1, 1).total();
 
-        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/history")
-                .queryParam("page", Integer.MAX_VALUE)
-                .queryParam("size", 1000)
-                .request()
-                .get()) {
-            var history = response.readEntity(CustomModelPriceHistoryPage.class);
-
-            assertThat(response.getStatus()).isEqualTo(200);
-            assertThat(history.page()).isEqualTo(Integer.MAX_VALUE);
-            assertThat(history.content()).isEmpty();
-            assertThat(history.total()).isPositive();
-        }
+        assertThat(history(Integer.MAX_VALUE, 1000)).isEqualTo(CustomModelPriceHistoryPage.builder()
+                .page(Integer.MAX_VALUE)
+                .size(0)
+                .total(total)
+                .content(List.of())
+                .build());
     }
 
+    // gpt-5-mini on azure is a real model, so the built-in cache read price fills the rate its row leaves out.
     @Test
     void resolveExplainsTheOrganizationsPrice() {
-        long version = replace(List.of(alias("aide-gpt-5-mini", "azure", "gpt-5-mini", "azure"),
+        String alias = randomModel();
+        long version = replace(List.of(alias(alias, "azure", "gpt-5-mini", "azure"),
                 fixed("gpt-5-mini", "azure", "1.00", "10.00"))).version();
 
         // 500k*1e-6 + 500k*2.5e-8 (built-in cache read) + 100k*1e-5
-        var resolution = resolve("aide-gpt-5-mini", "azure", Map.of("prompt_tokens", 1_000_000,
+        var resolution = resolve(alias, "azure", Map.of("prompt_tokens", 1_000_000,
                 "prompt_tokens_details.cached_tokens", 500_000, "completion_tokens", 100_000));
 
         assertThat(resolution).isEqualTo(CustomModelPriceResolution.builder()
-                .model("aide-gpt-5-mini")
+                .model(alias)
                 .provider("azure")
                 .cost("1.5125")
                 .costSource(CostSource.ORGANIZATION)
                 .listVersion(version)
-                .match(CustomModelPriceResolution.Match.builder()
+                .match(CustomModelPriceMatch.builder()
                         .provider("azure")
                         .nameForm("exact")
-                        .row(listedAlias("aide-gpt-5-mini", "azure", "gpt-5-mini", "azure"))
+                        .row(listedAlias(alias, "azure", "gpt-5-mini", "azure"))
                         .targetRow(listedFixed("gpt-5-mini", "azure", "1", "10"))
                         .build())
                 .lines(List.of(
@@ -400,13 +445,23 @@ class ModelPricesResourceTest {
 
     @Test
     void resolveWithoutAMatchingRowUsesTheBuiltInPrice() {
-        replace(List.of());
+        long version = replace(List.of()).version();
 
         // 1000*2.5e-7 + 500*2e-6
         var resolution = resolve("gpt-5-mini", "openai", Map.of("prompt_tokens", 1000, "completion_tokens", 500));
 
-        assertThat(new BigDecimal(resolution.cost())).isEqualByComparingTo("0.00125");
-        assertThat(resolution.costSource()).isEqualTo(CostSource.BUILT_IN);
-        assertThat(resolution.match().row()).isNull();
+        assertThat(resolution).isEqualTo(CustomModelPriceResolution.builder()
+                .model("gpt-5-mini")
+                .provider("openai")
+                .cost("0.00125")
+                .costSource(CostSource.BUILT_IN)
+                .listVersion(version)
+                .match(CustomModelPriceMatch.builder().provider("openai").nameForm("exact").build())
+                .lines(List.of(
+                        line("input", "0.25", CostSource.BUILT_IN),
+                        line("output", "2", CostSource.BUILT_IN),
+                        line("cache_read", "0.025", CostSource.BUILT_IN),
+                        line("cache_write", "0", CostSource.NONE)))
+                .build());
     }
 }

@@ -34,6 +34,11 @@ public class FixedOrganizationResolver implements OrganizationResolver {
         return Mono.error(ForbiddenException::new);
     }
 
+    @Override
+    public Mono<String> fetchOrganizationId() {
+        return organizationId();
+    }
+
     public int lookups() {
         return lookups.get();
     }

@@ -22,4 +22,15 @@ public interface OrganizationResolver {
      * Comet there are no roles, so every caller passes and gets the default organization.
      */
     Mono<String> requireOrganizationAdmin();
+
+    /**
+     * Asks Comet for the organization of the current request's workspace, for a read that must not mistake a failed
+     * lookup for "no organization".
+     * <p>
+     * Emits the organization ID, or completes empty when the workspace has none or Comet denies the caller. Errors with
+     * {@link jakarta.ws.rs.ServiceUnavailableException} (503) when Comet can't be asked. A request it can't ask Comet
+     * for (no Comet credentials, the default workspace) gets {@link #organizationId()}. Without Comet it always emits
+     * the default organization.
+     */
+    Mono<String> fetchOrganizationId();
 }

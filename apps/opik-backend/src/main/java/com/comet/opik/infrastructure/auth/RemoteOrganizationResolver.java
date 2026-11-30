@@ -34,6 +34,9 @@ class RemoteOrganizationResolver implements OrganizationResolver {
     static final String ADMIN_CHECK_FAILED = """
             Could not check whether you are an organization admin, please try again\
             """;
+    static final String ORGANIZATION_LOOKUP_FAILED = """
+            Could not find the organization of this workspace, please try again\
+            """;
 
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull WorkspaceOrganizationClient client;
@@ -59,6 +62,31 @@ class RemoteOrganizationResolver implements OrganizationResolver {
                     .map(credentials -> resolve(workspaceId.get(), workspaceName, credentials))
                     .orElseGet(() -> cache.organizationId(workspaceId.get()));
         }).filter(organizationId -> !ProjectService.DEFAULT_ORGANIZATION_ID.equals(organizationId));
+    }
+
+    @Override
+    public Mono<String> fetchOrganizationId() {
+        return Mono.deferContextual(ctx -> {
+            String workspaceId = ctx.getOrDefault(RequestContext.WORKSPACE_ID, null);
+            String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, null);
+            Optional<CometCredentials> credentials = ctx.<CometCredentials>getOrEmpty(RequestContext.COMET_CREDENTIALS)
+                    .filter(present -> organizationIdLookupEnabled
+                            && StringUtils.isNoneBlank(workspaceId, workspaceName)
+                            && !ProjectService.DEFAULT_WORKSPACE_NAME.equalsIgnoreCase(workspaceName));
+            if (credentials.isEmpty()) {
+                return organizationId();
+            }
+            return client.fetch(credentials.get(), workspaceName)
+                    .onErrorMap(error -> {
+                        logCometFailed(ORGANIZATION_LOOKUP, workspaceId, error);
+                        return new ServiceUnavailableException(ORGANIZATION_LOOKUP_FAILED);
+                    })
+                    .flatMap(lookup -> remember(workspaceId, lookup).thenReturn(lookup))
+                    .flatMap(lookup -> lookup instanceof Found found
+                            ? Mono.just(found.organizationId())
+                            : Mono.<String>empty())
+                    .filter(organizationId -> !ProjectService.DEFAULT_ORGANIZATION_ID.equals(organizationId));
+        });
     }
 
     @Override
