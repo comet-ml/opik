@@ -1,0 +1,42 @@
+import { describe, it, expect } from "vitest";
+import { parseModelOutput as parseHallucination } from "@/evaluation/metrics/llmJudges/hallucination/parser";
+import { parseModelOutput as parseAnswerRelevance } from "@/evaluation/metrics/llmJudges/answerRelevance/parser";
+import { parseModelOutput as parseModeration } from "@/evaluation/metrics/llmJudges/moderation/parser";
+import { parseModelOutput as parseUsefulness } from "@/evaluation/metrics/llmJudges/usefulness/parser";
+import { parseModelOutputString as parseGEval } from "@/evaluation/metrics/llmJudges/gEval/parser";
+import { MetricComputationError } from "@/evaluation/metrics/errors";
+
+const parsers = [
+  ["Hallucination", parseHallucination, "score", 1],
+  ["AnswerRelevance", parseAnswerRelevance, "answer_relevance_score", 1],
+  ["Moderation", parseModeration, "score", 1],
+  ["Usefulness", parseUsefulness, "score", 1],
+  ["GEval", parseGEval, "score", 10],
+] as const;
+
+describe.each(parsers)(
+  "%s parser score validation",
+  (_name, parse, key, scale) => {
+    const output = (score: unknown) =>
+      JSON.stringify({ [key]: score, reason: "r" });
+
+    it.each([[""], [" "], ["\n\t"], [[]], [[0.4]], [{}]])(
+      "rejects a non-numeric score %j",
+      (score) => {
+        expect(() => parse(output(score), "metric")).toThrow(
+          MetricComputationError
+        );
+      }
+    );
+
+    it("still accepts a number", () => {
+      expect(parse(output(0.4 * scale), "metric").value).toBeCloseTo(0.4);
+    });
+
+    it("still accepts a numeric string, with surrounding whitespace", () => {
+      expect(parse(output(` ${0.4 * scale} `), "metric").value).toBeCloseTo(
+        0.4
+      );
+    });
+  }
+);

@@ -105,3 +105,25 @@ function parseObjectAt(content: string, start: number): [unknown, number] {
   }
   throw new Error("Unterminated or invalid JSON object found in content");
 }
+
+/**
+ * Converts a judge's raw `score` value to a number.
+ *
+ * Numbers (and booleans) convert as before, and a string must hold a number
+ * (surrounding whitespace is allowed). A blank string, an array or an object
+ * gives `NaN`, so the caller's range check rejects it, as the Python SDK's
+ * `float()` does. Plain `Number()` turns `""`, `" "` and `[]` into `0` and
+ * `[0.4]` into `0.4`, which let a judge with no verdict pass as a valid score.
+ *
+ * @param rawScore - The `score` value from the parsed judge output
+ * @returns The numeric score, or `NaN` when the value is not a number
+ */
+export function toJudgeScore(rawScore: unknown): number {
+  if (typeof rawScore === "number" || typeof rawScore === "boolean") {
+    return Number(rawScore);
+  }
+  if (typeof rawScore === "string" && rawScore.trim() !== "") {
+    return Number(rawScore);
+  }
+  return NaN;
+}
