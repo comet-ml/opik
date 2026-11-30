@@ -16,9 +16,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.function.Supplier;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
@@ -33,9 +31,10 @@ public interface DashboardSavedQueryService {
     DashboardSavedQuery create(DashboardSavedQuery query);
 
     /**
-     * {@link #create}, with the checks run in one of the workspace's concurrent-query slots, as for the public API:
-     * they query ClickHouse as the EXTENDED user, like a run. Ollie's internal save uses {@link #create} and is not
-     * counted, like the rest of its chart authoring.
+     * {@link #create}, with the checks run in one of the workspace's public concurrent-query slots and charged to the
+     * analytics-queries rate limit once they have one, as for a public run: they query ClickHouse as the EXTENDED
+     * user, like a run. Ollie's internal save uses {@link #create} and is not counted, like the rest of its chart
+     * authoring.
      */
     DashboardSavedQuery createInWorkspaceSlot(DashboardSavedQuery query);
 
@@ -55,6 +54,7 @@ class DashboardSavedQueryServiceImpl implements DashboardSavedQueryService {
     private final @NonNull IdGenerator idGenerator;
     private final @NonNull FreeFormSqlQueryService freeFormSqlQueryService;
     private final @NonNull FreeFormSqlConcurrencyLimiter concurrencyLimiter;
+    private final @NonNull DashboardSavedQueryChecker checker;
 
     @Override
     public DashboardSavedQuery create(@NonNull DashboardSavedQuery query) {
@@ -90,12 +90,13 @@ class DashboardSavedQueryServiceImpl implements DashboardSavedQueryService {
      */
     private void validate(String workspaceId, DashboardSavedQuery query, boolean inWorkspaceSlot) {
         String sql = DashboardWidgetQueryServiceImpl.bindWindow(query.sql(), Instant.EPOCH, Instant.EPOCH);
-        Supplier<CompletableFuture<Void>> checks = () -> freeFormSqlQueryService
-                .validate(FreeFormSqlAccount.EXTENDED, workspaceId, query.projectId(), sql);
         try {
             (inWorkspaceSlot
-                    ? concurrencyLimiter.run(workspaceId, FreeFormSqlConcurrencyLimiter.Pool.PUBLIC, checks)
-                    : checks.get()).join();
+                    ? concurrencyLimiter.run(workspaceId, FreeFormSqlConcurrencyLimiter.Pool.PUBLIC,
+                            () -> checker.validate(workspaceId, query.projectId(), sql))
+                    : freeFormSqlQueryService.validate(FreeFormSqlAccount.EXTENDED, workspaceId, query.projectId(),
+                            sql))
+                    .join();
         } catch (CompletionException e) {
             // Unwrap so the mapped WebApplicationException, and its HTTP status, reaches the JAX-RS handling.
             Throwables.throwIfUnchecked(e.getCause());
