@@ -4,7 +4,30 @@ describe("classifySaveError", () => {
   it("maps the statuses the replace endpoint documents", () => {
     expect(classifySaveError(403, {})).toEqual({ kind: "forbidden" });
     expect(classifySaveError(409, {})).toEqual({ kind: "conflict" });
-    expect(classifySaveError(503, {})).toEqual({ kind: "disabled" });
+    expect(
+      classifySaveError(503, {
+        code: 503,
+        message: "Custom model prices are disabled",
+      }),
+    ).toEqual({ kind: "disabled" });
+  });
+
+  it("keeps the message of a 503 that isn't about prices being turned off", () => {
+    expect(
+      classifySaveError(503, {
+        code: 503,
+        message:
+          "Could not check whether you are an organization admin, please try again",
+      }),
+    ).toEqual({
+      kind: "unknown",
+      message:
+        "Could not check whether you are an organization admin, please try again",
+    });
+    expect(classifySaveError(503, "<html>Service Unavailable</html>")).toEqual({
+      kind: "unknown",
+      message: undefined,
+    });
   });
 
   it("keeps the problems of a 422, dropping entries that aren't problems", () => {

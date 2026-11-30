@@ -1558,7 +1558,12 @@ describe("CostCenterTab", () => {
     });
 
     it("says in the drawer, not in a toast over its buttons, why a save failed", async () => {
-      mutateAsync.mockRejectedValue({ response: { status: 503 } });
+      mutateAsync.mockRejectedValue({
+        response: {
+          status: 503,
+          data: { code: 503, message: "Custom model prices are disabled" },
+        },
+      });
       renderTab(ADMIN);
 
       openRow("gpt-4o");
