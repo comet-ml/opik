@@ -8,7 +8,7 @@ import {
   type SortingState,
   type TableState,
 } from "@tanstack/table-core";
-import type { ViewStateApi } from "../src/view";
+import { MAX_VIEW_STATE_KEY_LENGTH, type ViewStateApi } from "../src/view";
 
 type Row = Record<string, unknown>;
 type ColumnType =
@@ -181,10 +181,23 @@ const asNumber = (value: unknown): number | undefined => {
 
 const isNumeric = (value: unknown) => asNumber(value) !== undefined;
 
+const ZONED = /(Z|[+-]\d{2}:?\d{2})$/i;
+const NAIVE_DATETIME =
+  /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(\.\d+)?$/;
+
+const parseDateTime = (value: unknown): number => {
+  if (typeof value === "number") return value;
+  const text = String(value).trim();
+  const naive = ZONED.test(text) ? null : NAIVE_DATETIME.exec(text);
+  if (!naive) return Date.parse(text);
+  const fraction = naive[3] ? naive[3].slice(0, 4) : "";
+  return Date.parse(`${naive[1]}T${naive[2]}${fraction}Z`);
+};
+
 const isDateTime = (value: unknown) =>
   typeof value === "string" &&
   /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(value) &&
-  !Number.isNaN(Date.parse(value));
+  !Number.isNaN(parseDateTime(value));
 
 const isEmpty = (value: unknown) => value == null || value === "";
 
@@ -222,6 +235,14 @@ const TIME = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
 });
 const NUMBER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const SMALL_NUMBER = new Intl.NumberFormat("en-US", {
+  maximumSignificantDigits: 3,
+});
+
+const formatNumber = (value: number) =>
+  value !== 0 && Math.abs(value) < 1
+    ? SMALL_NUMBER.format(value)
+    : NUMBER.format(value);
 const COLLATOR = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: "base",
@@ -235,20 +256,20 @@ const formatDuration = (ms: number) => {
 const formatCost = (usd: number) => {
   if (usd === 0) return "$0.00";
   if (usd < 0.01) return "<$0.01";
-  return `$${Math.round(usd * 100) / 100}`;
+  return `$${Math.floor(Number((usd * 100).toPrecision(12))) / 100}`;
 };
 
 const formatValue = (value: unknown, type: ColumnType): string => {
   if (isEmpty(value)) return EMPTY_VALUE;
   const number = asNumber(value);
-  if (type === "number" && number !== undefined) return NUMBER.format(number);
+  if (type === "number" && number !== undefined) return formatNumber(number);
   if ((type === "cost" || type === "duration") && number === undefined)
     return EMPTY_VALUE;
   if (type === "duration" && number !== undefined)
     return formatDuration(number);
   if (type === "cost" && number !== undefined) return formatCost(number);
   if (type === "datetime") {
-    const date = new Date(value as string | number);
+    const date = new Date(parseDateTime(value));
     return Number.isNaN(date.getTime())
       ? String(value)
       : `${DATE.format(date)}, ${TIME.format(date)}`;
@@ -268,7 +289,7 @@ const sortValue = (value: unknown, type: ColumnType) => {
     const number = asNumber(value);
     if (number !== undefined) return number;
   }
-  if (type === "datetime") return Date.parse(String(value));
+  if (type === "datetime") return parseDateTime(value);
   if (type === "boolean") return value ? 1 : 0;
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 };
@@ -315,6 +336,14 @@ const pathKey = (root: HTMLElement) => {
     parts.unshift(`${node.tagName.toLowerCase()}${siblings.indexOf(node)}`);
   }
   return `table:${parts.join(">")}`;
+};
+
+const fitKey = (key: string) => {
+  if (key.length <= MAX_VIEW_STATE_KEY_LENGTH) return key;
+  let hash = 5381;
+  for (let i = 0; i < key.length; i++)
+    hash = (Math.imul(hash, 33) ^ key.charCodeAt(i)) >>> 0;
+  return `table:~${hash.toString(36)}`;
 };
 
 function opikTable(target: HTMLElement | string, options: Options) {
@@ -373,15 +402,15 @@ function opikTable(target: HTMLElement | string, options: Options) {
     state: {},
     onStateChange: () => {},
     renderFallbackValue: null,
-    globalFilterFn: (row, _id, filter: string) => {
+    globalFilterFn: (row, id, filter: string) => {
       const needle = filter.trim().toLowerCase();
+      const column = byKey.get(id);
       return (
         !needle ||
-        columns.some((column) =>
-          formatValue(row.original[column.key], column.type)
+        (column !== undefined &&
+          formatValue(row.original[id], column.type)
             .toLowerCase()
-            .includes(needle),
-        )
+            .includes(needle))
       );
     },
     getColumnCanGlobalFilter: () => true,
@@ -391,8 +420,9 @@ function opikTable(target: HTMLElement | string, options: Options) {
     getPaginationRowModel: paged ? getPaginationRowModel() : undefined,
   });
 
-  const stateKey =
-    options.stateKey ?? (root.id ? `table:#${root.id}` : pathKey(root));
+  const stateKey = fitKey(
+    options.stateKey ?? (root.id ? `table:#${root.id}` : pathKey(root)),
+  );
   const sortable = new Set(
     columns
       .filter((column) => column.sortable !== false && column.type !== "json")

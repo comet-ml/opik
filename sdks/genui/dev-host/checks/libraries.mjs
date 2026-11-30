@@ -1,7 +1,8 @@
 export async function libraries(h) {
   const {
     page,
-    port,
+    open,
+    loadHash,
     requests,
     expect,
     viewFrame,
@@ -15,11 +16,7 @@ export async function libraries(h) {
     view: { type: "html", engine_version: 99, html: "<p>x</p>", inputs: {} },
     data: {},
   };
-  await page.goto(
-    `http://localhost:${port}/#load=${encodeURIComponent(JSON.stringify(unknown))}`,
-    { waitUntil: "networkidle0" },
-  );
-  await page.reload({ waitUntil: "networkidle0" });
+  await open(loadHash(unknown), { initialized: false });
   const unknownError = await page.evaluate(
     () => document.querySelector(".ov-view .ov-error")?.textContent,
   );
@@ -39,12 +36,7 @@ export async function libraries(h) {
     },
     data: { cost: [{ model: "gpt-4o", usd: 12.4 }] },
   };
-  await page.goto(
-    `http://localhost:${port}/#load=${encodeURIComponent(JSON.stringify(chart))}`,
-    { waitUntil: "networkidle0" },
-  );
-  await page.reload({ waitUntil: "networkidle0" });
-  await waitInitialized();
+  await open(loadHash(chart));
   const drawn = await viewFrame()
     .waitForFunction(
       () => document.querySelector("#chart svg path, #chart svg rect"),
@@ -127,12 +119,7 @@ export async function libraries(h) {
       };
     });
   };
-  await page.goto(
-    `http://localhost:${port}/#load=${encodeURIComponent(JSON.stringify(fitted))}&fill`,
-    { waitUntil: "networkidle0" },
-  );
-  await page.reload({ waitUntil: "networkidle0" });
-  await waitInitialized();
+  await open(`${loadHash(fitted)}&fill`);
   const filled = await chartBox();
   await page.setViewport({ width: 1000, height: 900 });
   const narrower = await chartBox();

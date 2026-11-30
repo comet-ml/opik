@@ -33,6 +33,15 @@ export function createHarness({ page, port, shots }) {
         ) > 0,
       { timeout: 10000 },
     );
+  const loadHash = (example) =>
+    `load=${encodeURIComponent(JSON.stringify(example))}`;
+  const open = async (hash, { initialized = true } = {}) => {
+    await page.goto(`http://localhost:${port}/#${hash}`, {
+      waitUntil: "networkidle0",
+    });
+    await page.reload({ waitUntil: "networkidle0" });
+    if (initialized) await waitInitialized();
+  };
   const inView = (fn) => viewFrame().evaluate(fn);
   const errors = () =>
     page.evaluate(() =>
@@ -66,6 +75,8 @@ export function createHarness({ page, port, shots }) {
     viewFrame,
     initializedCount,
     waitInitialized,
+    loadHash,
+    open,
     inView,
     errors,
     render,

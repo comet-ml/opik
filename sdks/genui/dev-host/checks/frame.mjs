@@ -1,10 +1,6 @@
 export async function frame(h) {
-  const { page, port, expect, viewFrame, waitInitialized, inView, errors } = h;
-  await page.goto(`http://localhost:${port}/#frame`, {
-    waitUntil: "networkidle0",
-  });
-  await page.reload({ waitUntil: "networkidle0" });
-  await waitInitialized();
+  const { page, open, expect, viewFrame, inView, errors } = h;
+  await open("frame");
   const setFrame = (props) => page.evaluate((p) => window.setFrame(p), props);
   const frameText = async (id) => {
     await page.waitForSelector("iframe.ov-frame", { timeout: 5000 });

@@ -1,4 +1,8 @@
-import { MAX_VIEW_STATE_KEY_LENGTH, MAX_VIEW_STATE_LENGTH } from "./view.js";
+import {
+  MAX_VIEW_STATE_KEY_LENGTH,
+  MAX_VIEW_STATE_KEYS,
+  MAX_VIEW_STATE_LENGTH,
+} from "./view.js";
 
 export const PROTOCOL_VERSION = "2026-01-26";
 export const VIEW_CSP =
@@ -30,19 +34,37 @@ function __applyContext(ctx) {
 }
 window.onViewData = function (fn) { __listeners.push(fn); if (__received) __notify([fn], __data); };
 window.onViewTheme = function (fn) { __themeListeners.push(fn); if (__theme) __notify([fn], __theme); };
-var __state = {}, __stateReceived = false, __stateTimer = 0, __stateLogged = false, __stateListeners = [];
+var __state = {}, __stateReceived = false, __stateTimer = 0, __stateLogged = false, __keysLogged = false, __skippedLogged = {}, __stateListeners = [];
 function __own(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
 function __flushState() {
   clearTimeout(__stateTimer);
   __stateTimer = 0;
-  var text;
-  try { text = JSON.stringify(__state); } catch (e) { text = undefined; }
-  if (text === undefined || text.length > ${MAX_VIEW_STATE_LENGTH}) {
+  var saved = {};
+  for (var k in __state) {
+    if (!__own(__state, k)) continue;
+    var item;
+    try { item = JSON.stringify(__state[k]); } catch (e) { item = undefined; }
+    if (item === undefined) {
+      if (!__skippedLogged[k]) __log("The view state value for " + k + " is not JSON and is not saved.");
+      __skippedLogged[k] = true;
+      continue;
+    }
+    saved[k] = JSON.parse(item);
+  }
+  var keys = Object.keys(saved);
+  if (keys.length > ${MAX_VIEW_STATE_KEYS}) {
+    var dropped = keys.slice(0, keys.length - ${MAX_VIEW_STATE_KEYS});
+    dropped.forEach(function (key) { delete saved[key]; });
+    if (!__keysLogged) __log("The view state keeps at most ${MAX_VIEW_STATE_KEYS} keys; the oldest are not saved: " + dropped.join(", "));
+    __keysLogged = true;
+  }
+  var text = JSON.stringify(saved);
+  if (text.length > ${MAX_VIEW_STATE_LENGTH}) {
     if (!__stateLogged) __log("The view state is too large to save.");
     __stateLogged = true;
     return;
   }
-  __send({ method: "opik/notifications/view-state-changed", params: { state: JSON.parse(text) } });
+  __send({ method: "opik/notifications/view-state-changed", params: { state: saved } });
 }
 window.opikViewState = {
   get: function (key) { return __own(__state, key) ? __state[key] : undefined; },

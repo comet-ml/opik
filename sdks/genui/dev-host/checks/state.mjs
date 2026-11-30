@@ -1,7 +1,16 @@
 import { pagedView } from "./fixtures.mjs";
 
 export async function state(h) {
-  const { page, port, expect, viewFrame, waitInitialized, inView, render } = h;
+  const {
+    page,
+    open: openHash,
+    loadHash,
+    expect,
+    viewFrame,
+    waitInitialized,
+    inView,
+    render,
+  } = h;
   const stateTable = {
     view: {
       ...pagedView.view,
@@ -9,14 +18,8 @@ export async function state(h) {
     },
     data: pagedView.data,
   };
-  const open = async (example, saveState) => {
-    await page.goto(
-      `http://localhost:${port}/#load=${encodeURIComponent(JSON.stringify(example))}${saveState ? "&state" : ""}`,
-      { waitUntil: "networkidle0" },
-    );
-    await page.reload({ waitUntil: "networkidle0" });
-    await waitInitialized();
-  };
+  const open = (example, saveState) =>
+    openHash(`${loadHash(example)}${saveState ? "&state" : ""}`);
   const storedState = () =>
     page.evaluate(() => (window.savedViewState ? [window.savedViewState] : []));
   const renderAgain = async () => {
@@ -85,6 +88,30 @@ export async function state(h) {
       emptyFirstTable.sorted === "descending" &&
       emptyFirstTable.first === "3.19",
     { emptyFirstTable },
+  );
+
+  await open(
+    {
+      ...stateTable,
+      view: {
+        ...stateTable.view,
+        html: `<div id="table"></div><script>onViewData(function (d) { opikTable("#table", { rows: d.cost, pageSize: 5, pageSizeMenu: true, stateKey: "table:${"x".repeat(70)}" }); })</script>`,
+      },
+    },
+    true,
+  );
+  await sortAndResize();
+  const savedLongKey = await storedState();
+  await renderAgain();
+  const longKeyTable = await tableLook();
+  const longKeys = Object.keys(savedLongKey[0] ?? {});
+  expect(
+    "a table whose state key is longer than the limit still remembers its sort and rows per page",
+    longKeys.length === 1 &&
+      longKeys[0].length <= 64 &&
+      longKeyTable.rows === 10 &&
+      longKeyTable.sorted === "descending",
+    { longKeys, longKeyTable },
   );
 
   await open(stateTable, false);

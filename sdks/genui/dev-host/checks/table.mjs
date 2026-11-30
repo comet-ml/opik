@@ -1,13 +1,8 @@
 import { tableView, pagedView } from "./fixtures.mjs";
 
 export async function table(h) {
-  const { page, port, expect, viewFrame, waitInitialized, inView, errors } = h;
-  await page.goto(
-    `http://localhost:${port}/#load=${encodeURIComponent(JSON.stringify(tableView))}`,
-    { waitUntil: "networkidle0" },
-  );
-  await page.reload({ waitUntil: "networkidle0" });
-  await waitInitialized();
+  const { page, open, loadHash, expect, viewFrame, inView, errors } = h;
+  await open(loadHash(tableView));
   const tableDrawn = await viewFrame()
     .waitForFunction(
       () => document.querySelectorAll("#table tbody tr").length === 3,
@@ -48,13 +43,28 @@ export async function table(h) {
     sortedUsd.join(",") === "12.4,7,3",
     sortedUsd,
   );
-
-  await page.goto(
-    `http://localhost:${port}/#load=${encodeURIComponent(JSON.stringify(pagedView))}`,
-    { waitUntil: "networkidle0" },
+  const searched = {};
+  for (const term of ["gpt", "12.4", "zzz", ""]) {
+    searched[term || "(empty)"] = await viewFrame().evaluate(async (value) => {
+      const input = document.querySelector(".ov-table-search input");
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 50));
+      return [...document.querySelectorAll("#table tbody tr")]
+        .map((tr) => tr.children[0].textContent)
+        .filter((text) => !text.startsWith("No "));
+    }, term);
+  }
+  expect(
+    "the table search keeps rows where any column matches",
+    JSON.stringify(searched.gpt) === '["gpt-4o"]' &&
+      JSON.stringify(searched["12.4"]) === '["gpt-4o"]' &&
+      searched.zzz.length === 0 &&
+      searched["(empty)"].length === 3,
+    searched,
   );
-  await page.reload({ waitUntil: "networkidle0" });
-  await waitInitialized();
+
+  await open(loadHash(pagedView));
   await viewFrame()
     .waitForFunction(
       () => document.querySelectorAll("#table tbody tr").length === 5,
@@ -67,7 +77,7 @@ export async function table(h) {
       .map((tr) => [tr.children[1].textContent, tr.children[2].textContent]),
   );
   expect(
-    "duration and cost columns format as Opik does, cost rounded to cents",
+    "duration and cost columns format as Opik does, cost rounded down to cents",
     JSON.stringify(formatted) ===
       JSON.stringify([
         ["1.3s", "<$0.01"],
@@ -116,12 +126,7 @@ export async function table(h) {
       view: { ...tableView.view, html },
       data: { cost: rows },
     };
-    await page.goto(
-      `http://localhost:${port}/#load=${encodeURIComponent(JSON.stringify(example))}${hash}`,
-      { waitUntil: "networkidle0" },
-    );
-    await page.reload({ waitUntil: "networkidle0" });
-    await waitInitialized();
+    await open(`${loadHash(example)}${hash}`);
     await viewFrame()
       .waitForFunction(
         () => document.querySelectorAll("#table tbody tr").length > 0,
@@ -193,11 +198,18 @@ export async function table(h) {
   await openTable(plainTable, [
     {
       amount: "8412.5",
+      rate: "0.0042",
       big: "12345678901234567890",
       code: "007",
       link: "see https://example.com/a?b=1, then",
     },
-    { amount: 3, big: "98765432109876543210", code: "012", link: "plain" },
+    {
+      amount: 3,
+      rate: "0.123456",
+      big: "98765432109876543210",
+      code: "012",
+      link: "plain",
+    },
   ]);
   const cells = await inView(() =>
     [...document.querySelectorAll("#table tbody tr")].map((tr) =>
@@ -208,18 +220,51 @@ export async function table(h) {
     () => document.querySelectorAll("#table tbody a").length,
   );
   expect(
-    "numbers are grouped with two decimals, long ids and leading zeros stay text",
+    "numbers are grouped with two decimals, small ones keep three significant digits, long ids and leading zeros stay text",
     cells[0][0] ===
       (8412.5).toLocaleString(undefined, { maximumFractionDigits: 2 }) &&
-      cells[0][1] === "12345678901234567890" &&
-      cells[0][2] === "007" &&
-      cells[1][2] === "012",
+      cells[0][1] === "0.0042" &&
+      cells[1][1] === "0.123" &&
+      cells[0][2] === "12345678901234567890" &&
+      cells[0][3] === "007" &&
+      cells[1][3] === "012",
     cells,
   );
   expect(
     "a URL in a text cell stays plain text",
-    anchors === 0 && cells[0][3] === "see https://example.com/a?b=1, then",
-    { anchors, text: cells[0][3] },
+    anchors === 0 && cells[0][4] === "see https://example.com/a?b=1, then",
+    { anchors, text: cells[0][4] },
+  );
+
+  await openTable(
+    '<div id="table"></div><script>onViewData(function (d) { opikTable("#table", { rows: d.cost }); })</script>',
+    [{ at: "2026-06-05 10:00:00.000000000" }, { at: "2026-06-04 23:30:00" }],
+  );
+  const times = await inView(() => {
+    const date = new Intl.DateTimeFormat("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    const time = new Intl.DateTimeFormat("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    const utc = (text) => {
+      const d = new Date(text);
+      return `${date.format(d)}, ${time.format(d)}`;
+    };
+    return {
+      cells: [...document.querySelectorAll("#table tbody td")].map(
+        (td) => td.textContent,
+      ),
+      expected: [utc("2026-06-05T10:00:00Z"), utc("2026-06-04T23:30:00Z")],
+    };
+  });
+  expect(
+    "a datetime without a zone, as ClickHouse returns it, is read as UTC",
+    JSON.stringify(times.cells) === JSON.stringify(times.expected),
+    times,
   );
 
   await openTable(
@@ -230,6 +275,7 @@ export async function table(h) {
       { usd: "", ms: "" },
       { usd: "n/a", ms: "n/a" },
       { usd: 0.004, ms: 1264.1 },
+      { usd: 0.999, ms: 1 },
     ],
   );
   const zeros = await inView(() =>
@@ -246,6 +292,7 @@ export async function table(h) {
         ["-", "-"],
         ["-", "-"],
         ["<$0.01", "1.3s"],
+        ["$0.99", "0.001s"],
       ]),
     zeros,
   );

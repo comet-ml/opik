@@ -144,7 +144,43 @@ const runBootstrap = () => {
   const ignored = posted.length === before && dataCalls === 0;
   timers[timers.length - 1]?.();
   const sent = posted[posted.length - 1];
+  const sentOnce = posted.length === before + 1;
+  const loop: Record<string, unknown> = {};
+  loop.self = loop;
+  state.set("loop", loop);
+  state.set("c", 3);
+  timers[timers.length - 1]?.();
+  const afterLoop = posted.slice(before + 1);
+  const loopSaved = afterLoop.find(
+    (msg) => msg.method === "opik/notifications/view-state-changed",
+  );
+  const loopLogged = afterLoop.some(
+    (msg) =>
+      msg.method === "notifications/message" &&
+      JSON.stringify(msg.params).includes("loop"),
+  );
+  const beforeMany = posted.length;
+  for (let i = 0; i < 40; i++) state.set(`k${i}`, i);
+  timers[timers.length - 1]?.();
+  const afterMany = posted.slice(beforeMany);
+  const manySaved = afterMany.find(
+    (msg) => msg.method === "opik/notifications/view-state-changed",
+  )?.params as { state?: Record<string, unknown> } | undefined;
+  const manyKeys = Object.keys(manySaved?.state ?? {});
   return {
+    keepsNewestKeys:
+      manyKeys.length === 32 &&
+      manyKeys.includes("k39") &&
+      !manyKeys.includes("a") &&
+      afterMany.some(
+        (msg) =>
+          msg.method === "notifications/message" &&
+          JSON.stringify(msg.params).includes("at most 32 keys"),
+      ),
+    skipsUnsaveable:
+      loopLogged &&
+      JSON.stringify(loopSaved?.params) === '{"state":{"a":1,"b":2,"c":3}}' &&
+      state.get("loop") === loop,
     initialized,
     ignored,
     restored:
@@ -153,7 +189,7 @@ const runBootstrap = () => {
       state.get("b") === 2 &&
       stateCalls === 1,
     saved:
-      posted.length === before + 1 &&
+      sentOnce &&
       sent?.method === "opik/notifications/view-state-changed" &&
       JSON.stringify(sent.params) === '{"state":{"a":1,"b":2}}',
   };
@@ -182,6 +218,14 @@ const checks: [string, boolean][] = [
     bootstrapRun.restored,
   ],
   ["the bootstrap sends a state change to the host", bootstrapRun.saved],
+  [
+    "the bootstrap leaves out a state value that is not JSON, logs it and still saves the rest",
+    bootstrapRun.skipsUnsaveable,
+  ],
+  [
+    "the bootstrap saves the newest keys when the state passes the key limit and logs the rest",
+    bootstrapRun.keepsNewestKeys,
+  ],
   [
     "prompt describes view state",
     prompts.every((p) => p.includes("opikViewState.set(key, value)")),
