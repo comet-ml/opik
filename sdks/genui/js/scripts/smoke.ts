@@ -91,8 +91,11 @@ const decoded = (s: string) =>
 const prompts = AREAS.map(prompt);
 
 const emptyDocument = buildViewDocument(1, "") ?? "";
-const bootstrapV1 =
-  /<script>([\s\S]*?)<\/script>/.exec(emptyDocument)?.[1] ?? "";
+const bootstrapStart = emptyDocument.indexOf("<script>") + "<script>".length;
+const bootstrapV1 = emptyDocument.slice(
+  bootstrapStart,
+  emptyDocument.indexOf("</script>", bootstrapStart),
+);
 
 const runBootstrap = () => {
   const posted: { method?: string; id?: unknown; params?: unknown }[] = [];
