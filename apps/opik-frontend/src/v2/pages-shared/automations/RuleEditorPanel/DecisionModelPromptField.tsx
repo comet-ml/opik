@@ -55,8 +55,6 @@ export const DecisionModelSelect: React.FC<{
   const { data: openRouterRegionInfo } = useOpenRouterRegion({
     workspaceName,
   });
-  const unavailableDecisionModels =
-    openRouterRegionInfo?.unavailable_decision_models;
   const {
     permissions: { canUpdateAIProviders },
   } = usePermissions();
@@ -73,13 +71,13 @@ export const DecisionModelSelect: React.FC<{
   );
   const unavailableReason = getDecisionModelUnavailableReason(
     model,
-    unavailableDecisionModels,
+    openRouterRegionInfo,
   );
   const options = [
     ...DECISION_MODELS.map((decisionModel) => {
       const reason = getDecisionModelUnavailableReason(
         decisionModel.value,
-        unavailableDecisionModels,
+        openRouterRegionInfo,
       );
       return reason
         ? { ...decisionModel, disabled: true, description: reason }

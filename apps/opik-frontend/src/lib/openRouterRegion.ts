@@ -1,4 +1,4 @@
-import { OpenRouterRegion, UnavailableDecisionModel } from "@/types/providers";
+import { OpenRouterRegion, OpenRouterRegionInfo } from "@/types/providers";
 
 const OPENROUTER_REGION_NAMES: Partial<Record<OpenRouterRegion, string>> = {
   global: "Global",
@@ -18,15 +18,20 @@ export const getOpenRouterRegionName = (region?: OpenRouterRegion) =>
 
 export const getDecisionModelUnavailableReason = (
   model: string,
-  unavailableDecisionModels?: UnavailableDecisionModel[],
+  regionInfo?: OpenRouterRegionInfo,
 ): string | undefined => {
-  const unavailable = unavailableDecisionModels?.find(
+  const unavailable = regionInfo?.unavailable_decision_models?.find(
     (decisionModel) => decisionModel.model === model,
   );
   const regional =
     unavailable && REGIONAL_OPENROUTER_REGIONS[unavailable.region];
+  if (!regional) {
+    return undefined;
+  }
 
-  return regional
+  // The server checks its decisions URL before the workspace's region, so a region that differs from the
+  // workspace's can only come from the decisions URL.
+  return unavailable.region === regionInfo?.region
     ? `Not available in OpenRouter's ${regional.shortName} region`
-    : undefined;
+    : `Not available: this server's OpenRouter Decisions endpoint is in the ${regional.shortName} region`;
 };
