@@ -19,6 +19,8 @@ export {
   type VersionedDatasetItemRef,
   type VersionedDatasetItemPage,
   type RawApiResult,
+  type SseCompletionResult,
+  type OnlineScoringStatusRef,
   type LlmCatalogEffortRef,
   type LlmCatalogModelRef,
   type BackendSort,

@@ -162,6 +162,29 @@ export interface TraceEnrichmentOptions {
 /** `SpanEnrichmentOptions` — the same set minus `include_spans`, which a span has no notion of. */
 export type SpanEnrichmentOptions = Omit<TraceEnrichmentOptions, 'includeSpans'>;
 
+/**
+ * A STREAMING `POST /v1/private/chat/completions` answer.
+ *
+ * The streaming branch of that endpoint answers 200 and then puts the outcome —
+ * a completion or an error envelope — inside the event stream, so the HTTP
+ * status says nothing about whether the call succeeded. Both halves are
+ * therefore kept: `status` for the transport, `frames` for what the browser
+ * would have read.
+ */
+export interface SseCompletionResult {
+  /** The HTTP status. 200 whenever the request reached the proxy at all. */
+  status: number;
+  /**
+   * Each `data:` payload, in the order the stream sent it, with `[DONE]` kept as
+   * that literal string.
+   *
+   * Raw text rather than parsed JSON: the FIRST frame is the assertion for an
+   * error — `ChunkedOutputHandlers.handleError` writes one envelope and then
+   * closes — so the order is part of the contract, and `[DONE]` is not JSON.
+   */
+  frames: string[];
+}
+
 /** A raw REST answer, kept as status + message so a negative path can assert both. */
 export interface RawApiResult {
   status: number;
@@ -1206,6 +1229,43 @@ export interface LlmJudgeRuleBodyRef {
 export interface AutomationRuleLogRef {
   level: string;
   message: string;
+  /**
+   * The line's `trace_id` marker — what the `/automation-logs` table renders in
+   * its marker column and what `GET .../logs?trace_id=` filters on.
+   *
+   * `null`, not defaulted to the empty string, because absence is a real answer
+   * the endpoint gives: a thread-scope rule's lines carry `thread_model_id`
+   * instead (`UserLog.THREAD_MODEL_ID`), so a caller partitioning a stream by
+   * trace has to be able to tell "this line is about no trace" from "this line
+   * is about a trace whose id is blank".
+   */
+  traceId: string | null;
+}
+
+/**
+ * Why one rule has not scored a trace, as
+ * `GET /v1/private/automations/evaluators/traces/{trace_id}/scoring-statuses`
+ * reports it (`OnlineScoringStatus`, opik#9386).
+ *
+ * Every field is required. The wire shape makes them all optional, but each one
+ * carries a meaning that a default would silently forge: a missing `state`
+ * defaulted to `failed` is an answer the endpoint never gave, and `attempt`
+ * defaulted to 0 is the value the product uses for "not retrying" — so a read
+ * that lost the field would present as a settled status. `readScoringStatus`
+ * throws instead, which is a fact about the response rather than something for
+ * a spec to code around.
+ */
+export interface OnlineScoringStatusRef {
+  ruleId: string;
+  /** Set for a test suite's assertion judge, whose rule id is not stable. */
+  suiteAssertion: boolean;
+  state: 'retrying' | 'failed' | 'skipped';
+  /** `OnlineScoringStatus.Reason` — `unresolved_arguments`, `not_configured`, … */
+  reason: string;
+  /** The failed delivery while retrying; 0 otherwise. */
+  attempt: number;
+  /** Deliveries before giving up while retrying; 0 otherwise. */
+  maxAttempts: number;
 }
 
 /**
@@ -1599,6 +1659,16 @@ export interface OptimizationPageRef {
 
 /** Backend discriminator for Dataset vs Test Suite (shared DB table). */
 const TEST_SUITE_TYPE = 'evaluation_suite';
+
+/**
+ * The marker key a rule log line carries its trace under — `UserLog.TRACE_ID`,
+ * and the same key `GET .../logs?trace_id=` builds its `markers[]` predicate on.
+ *
+ * Named rather than inlined because the `/automation-logs` table addresses the
+ * same column as `marker_trace_id` (see `AutomationLogsPage.readRows`), so the
+ * API side and the rendered side are reading one contract from two directions.
+ */
+const AUTOMATION_LOG_TRACE_MARKER = 'trace_id';
 
 /**
  * Map one dataset row — from the list or from a detail read, which answer the
@@ -2210,6 +2280,76 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       }
     });
     return filters as Array<Record<string, unknown>>;
+  };
+
+  /**
+   * One rule log line, from either read path below.
+   *
+   * Shared so the SDK-backed read and the `trace_id`-filtered raw read cannot
+   * disagree about how a line is reduced — the whole point of the scoped read is
+   * that its rows are a SUBSET of the unscoped ones, and a spec comparing the
+   * two is comparing these objects.
+   */
+  const readRuleLogItem = (
+    level: unknown,
+    message: unknown,
+    markers: unknown,
+  ): AutomationRuleLogRef => {
+    const marker =
+      typeof markers === 'object' && markers !== null
+        ? (markers as Record<string, unknown>)[AUTOMATION_LOG_TRACE_MARKER]
+        : undefined;
+    return {
+      level: String(level ?? ''),
+      message: String(message ?? ''),
+      traceId: typeof marker === 'string' && marker !== '' ? marker : null,
+    };
+  };
+
+  /**
+   * One `OnlineScoringStatus` entry, with every field required.
+   *
+   * See {@link OnlineScoringStatusRef} for why nothing here is defaulted: each
+   * absent field would present as a specific, legitimate answer the endpoint did
+   * not give, and the states it distinguishes (retrying with an attempt count vs
+   * failed with none) are exactly what a spec here asserts.
+   */
+  const readScoringStatus = (raw: unknown, traceId: string, index: number): OnlineScoringStatusRef => {
+    const where = `getTraceScoringStatuses: trace ${traceId} entry [${index}]`;
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new Error(`${where} is not an object: ${JSON.stringify(raw)}`);
+    }
+    const entry = raw as Record<string, unknown>;
+    const requireString = (key: string): string => {
+      const value = entry[key];
+      if (typeof value !== 'string' || value === '') {
+        throw new Error(`${where} carried no '${key}': ${JSON.stringify(raw)}`);
+      }
+      return value;
+    };
+    const requireNumber = (key: string): number => {
+      const value = entry[key];
+      if (typeof value !== 'number' || Number.isNaN(value)) {
+        throw new Error(`${where} carried no numeric '${key}': ${JSON.stringify(raw)}`);
+      }
+      return value;
+    };
+    const state = requireString('state');
+    if (state !== 'retrying' && state !== 'failed' && state !== 'skipped') {
+      throw new Error(`${where} carried an unknown state '${state}': ${JSON.stringify(raw)}`);
+    }
+    const suiteAssertion = entry['suite_assertion'];
+    if (typeof suiteAssertion !== 'boolean') {
+      throw new Error(`${where} carried no boolean 'suite_assertion': ${JSON.stringify(raw)}`);
+    }
+    return {
+      ruleId: requireString('rule_id'),
+      suiteAssertion,
+      state,
+      reason: requireString('reason'),
+      attempt: requireNumber('attempt'),
+      maxAttempts: requireNumber('max_attempts'),
+    };
   };
 
   // Hoisted so pollTraceForFeedbackScore (a free function) can call it without
@@ -5803,6 +5943,15 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       samplingRate?: number;
       /** Provider model identifier, e.g. `gpt-4o`. */
       model?: string;
+      /**
+       * Which trace sources the judge fires on. Omitted from the request when
+       * not given, which leaves the server's own `production` default — so a
+       * caller that needs a judge on experiment or Playground traces has to say
+       * so, exactly as `createAutomationRule` requires. Not expressible on the
+       * pinned SDK's evaluator shapes at all, which is one of the two reasons
+       * this creator goes through `rawFetch`.
+       */
+      triggerScope?: 'production' | 'experiment' | 'both';
       /** `score()` variable name -> extraction path (e.g. `output.output`). */
       variables?: Record<string, string>;
       /**
@@ -5850,6 +5999,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
             project_ids: [args.projectId],
             sampling_rate: args.samplingRate ?? 1,
             enabled: args.enabled ?? true,
+            ...(args.triggerScope ? { trigger_scope: args.triggerScope } : {}),
             code: {
               model: {
                 name: args.model ?? 'gpt-4o',
@@ -6416,18 +6566,82 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * This is the only place the engine says why it did or did not score a
      * trace: a skipped trace produces a log line and no feedback score, so an
      * absence assertion has nothing else to anchor on.
+     *
+     * `traceId` narrows the stream to the lines about one trace (opik#9386), the
+     * read a Playground metric chip's "logs" link performs. It goes through
+     * `rawFetch` because the pinned SDK's `GetEvaluatorLogsByIdRequest` carries
+     * `size` and nothing else, so the filter cannot be expressed on it at all —
+     * and a parameter the client silently dropped would return the WHOLE stream,
+     * which is exactly the regression a scoped read exists to catch.
      */
     async getAutomationRuleLogs(
       ruleId: string,
-      opts: { size?: number } = {},
+      opts: { size?: number; traceId?: string } = {},
     ): Promise<AutomationRuleLogRef[]> {
-      const page = await opik.api.automationRuleEvaluators.getEvaluatorLogsById(ruleId, {
-        size: opts.size ?? 1000,
+      const size = opts.size ?? 1000;
+      if (opts.traceId === undefined) {
+        const page = await opik.api.automationRuleEvaluators.getEvaluatorLogsById(ruleId, { size });
+        return (page.content ?? []).map((item) =>
+          readRuleLogItem(item.level, item.message, item.markers),
+        );
+      }
+      const query = new URLSearchParams({ size: String(size), trace_id: opts.traceId });
+      const { status, message, json } = await rawFetch(
+        'GET',
+        `/v1/private/automations/evaluators/${ruleId}/logs`,
+        { query },
+      );
+      if (status !== 200) {
+        throw new Error(
+          `getAutomationRuleLogs: expected 200 for rule '${ruleId}' scoped to trace ` +
+            `'${opts.traceId}', got ${status}: ${message}`,
+        );
+      }
+      const content = (json as { content?: unknown } | null)?.content;
+      if (!Array.isArray(content)) {
+        throw new Error(
+          `getAutomationRuleLogs: rule '${ruleId}' scoped to trace '${opts.traceId}' ` +
+            `answered no 'content' array: ${message}`,
+        );
+      }
+      return content.map((raw) => {
+        const item = (raw ?? {}) as Record<string, unknown>;
+        return readRuleLogItem(item['level'], item['message'], item['markers']);
       });
-      return (page.content ?? []).map((item) => ({
-        level: String(item.level ?? ''),
-        message: String(item.message ?? ''),
-      }));
+    },
+
+    /**
+     * Why each rule has not scored one trace —
+     * `GET /v1/private/automations/evaluators/traces/{trace_id}/scoring-statuses`
+     * (opik#9386), the read behind a Playground metric chip and a test-suite
+     * row's assertion cell.
+     *
+     * `rawFetch` because the pinned SDK has no binding for the endpoint at all.
+     *
+     * A rule with NO entry is as load-bearing as one with an entry: a rule that
+     * stored every score it was due has its status cleared, so the list is only
+     * meaningful read by exhaustion against the rules the project holds. The
+     * list is also only written for `source=experiment` traces — a production
+     * trace answers an empty list however many rules scored it — so an empty
+     * answer is never on its own evidence that scoring failed to report.
+     */
+    async getTraceScoringStatuses(traceId: string): Promise<OnlineScoringStatusRef[]> {
+      const { status, message, json } = await rawFetch(
+        'GET',
+        `/v1/private/automations/evaluators/traces/${traceId}/scoring-statuses`,
+      );
+      if (status !== 200) {
+        throw new Error(
+          `getTraceScoringStatuses: expected 200 for trace '${traceId}', got ${status}: ${message}`,
+        );
+      }
+      const content = (json as { content?: unknown } | null)?.content;
+      if (!Array.isArray(content)) {
+        throw new Error(
+          `getTraceScoringStatuses: trace '${traceId}' answered no 'content' array: ${message}`,
+        );
+      }
+      return content.map((raw, index) => readScoringStatus(raw, traceId, index));
     },
 
     /**
@@ -6509,6 +6723,64 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         },
       );
       return { status, message, location };
+    },
+
+    /**
+     * The same call with `stream: true` — a genuinely separate code path, and
+     * the only one the Playground ever takes (`useCompletionProxyStreaming`).
+     *
+     * `ChatCompletionService.getMessageHandler` builds the error envelope on
+     * this branch independently of the one `create()` throws, so the two can
+     * disagree about a provider failure's status; reading the frames is the only
+     * way to see what the streaming half reported.
+     *
+     * Hand-rolled rather than routed through `rawFetch`: that helper calls
+     * `res.text()` on a JSON answer and surfaces one `message`, which would
+     * flatten the stream into a blob with no frame boundaries and no order.
+     *
+     * Only for a call that is expected to END — a failing provider, which
+     * answers one error frame and `[DONE]`. `signal` is an upper bound, not a
+     * wait: a stream that is still producing tokens when it fires aborts, and
+     * the resulting error names this helper rather than looking like a timeout
+     * in the spec.
+     */
+    async postChatCompletionStream(args: {
+      model: string;
+      /** Lowercase roles — this endpoint deserializes langchain4j's own enum. */
+      messages?: Array<{ role: string; content: string }>;
+      timeoutMs?: number;
+    }): Promise<SseCompletionResult> {
+      const headers: Record<string, string> = {
+        Accept: 'text/event-stream',
+        'Content-Type': 'application/json',
+        'Comet-Workspace': env.workspace,
+      };
+      const key = apiKey ?? env.apiKey;
+      if (key) headers['Authorization'] = key;
+
+      const res = await fetch(`${env.apiBaseUrl}/v1/private/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: args.model,
+          messages: args.messages ?? [{ role: 'user', content: 'Reply with the word OK.' }],
+          stream: true,
+        }),
+        signal: AbortSignal.timeout(args.timeoutMs ?? 60_000),
+      });
+      const body = await res.text();
+      // Events are separated by a blank line and each carries one `data:` field
+      // (the resource builds its ChunkedOutput with an explicit "\n\n"
+      // separator). Anything that is not a `data:` line — a comment, a trailing
+      // newline — is dropped rather than reported as an empty frame, so a frame
+      // count is a count of payloads.
+      const frames = body
+        .split(/\r?\n\r?\n/)
+        .flatMap((block) => block.split(/\r?\n/))
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice('data:'.length).trim());
+      return { status: res.status, frames };
     },
 
     async deleteAutomationRule(projectId: string, ruleId: string): Promise<void> {
