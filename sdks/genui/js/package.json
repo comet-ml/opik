@@ -78,7 +78,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/ext-apps": "2.1.0",
-    "@tanstack/table-core": "^8.17.3",
+    "@tanstack/table-core": "^9.0.0",
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
     "react": "^19.3.1",
