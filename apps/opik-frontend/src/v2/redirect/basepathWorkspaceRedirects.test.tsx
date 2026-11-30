@@ -12,7 +12,6 @@ import {
 } from "@tanstack/react-router";
 import { createV1RedirectRoutes } from "@/v2/redirect/v1RedirectConfig";
 import RedirectProjects from "@/v2/redirect/RedirectProjects";
-import AlertNestedRoute from "@/v2/pages/AlertsPage/AddEditAlertPage/AlertNestedRoute";
 
 const ACTIVE_PROJECT_ID = "proj-active";
 const EXPERIMENT_PROJECT_ID = "proj-exp";
@@ -80,7 +79,6 @@ async function navigateFrom(
   const rootRoute = createRootRoute({ component: Outlet });
   const wsRoute = leaf(rootRoute, "/$workspaceName", Outlet);
   const projectRoute = leaf(wsRoute, "/projects/$projectId", Outlet);
-  const alertsRoute = leaf(projectRoute, "/alerts", AlertNestedRoute);
   const redirectRoute = leaf(wsRoute, "/redirect", Outlet);
 
   const routeTree = rootRoute.addChildren([
@@ -90,9 +88,7 @@ async function navigateFrom(
         leaf(projectRoute, "/test-suites/$suiteId/items"),
         leaf(projectRoute, "/experiments/$datasetId/compare"),
         leaf(projectRoute, "/optimizations/$datasetId/compare"),
-        alertsRoute.addChildren([leaf(alertsRoute, "/")]),
       ]),
-      leaf(wsRoute, "/configuration"),
       redirectRoute.addChildren([
         leaf(redirectRoute, "/projects", RedirectProjects),
       ]),
@@ -136,11 +132,6 @@ const CASES = [
     from: "/redirect/projects?id=proj-by-id",
     to: "/projects/proj-by-id/home",
   },
-  {
-    name: "project alerts root",
-    from: `/projects/${ACTIVE_PROJECT_ID}/alerts`,
-    to: "/configuration",
-  },
 ];
 
 const CLOUD = { label: "cloud", basepath: "/opik", prefix: "/opik" };
@@ -180,17 +171,6 @@ describe.each(DEPLOYMENTS)(
         expect(router.state.location.search).toEqual({
           experiments: ["exp-1"],
         }),
-      );
-    });
-
-    it("opens the alerts tab of the configuration page", async () => {
-      const router = await navigateFrom(
-        deployment,
-        `/projects/${ACTIVE_PROJECT_ID}/alerts`,
-      );
-
-      await waitFor(() =>
-        expect(router.state.location.search).toEqual({ tab: "alerts" }),
       );
     });
   },
