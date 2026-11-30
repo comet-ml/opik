@@ -17,7 +17,8 @@ import includes from "lodash/includes";
 import isUndefined from "lodash/isUndefined";
 import { JSONPath } from "jsonpath-plus";
 
-import { TRACE_TYPE_FOR_TREE } from "@/constants/traces";
+import { SPANS_COLORS_MAP, TRACE_TYPE_FOR_TREE } from "@/constants/traces";
+import type { TreeNode } from "@/v2/pages-shared/traces/TraceDetailsPanel/TreeDetailsStore";
 import { Filter, FilterOperator, Filters } from "@/types/filters";
 import {
   COLUMN_FEEDBACK_SCORES_ID,
@@ -458,15 +459,18 @@ export const filterFunction = (
 };
 
 export const constructDataMapAndSearchIds = (
-  trace: Trace,
+  trace: Trace | undefined,
   traceSpans: Span[],
   predicate: (data: Trace | Span) => boolean,
 ): [Map<string, Span | Trace>, Set<string>] => {
-  const dataMap = new Map<string, Span | Trace>([[trace.id, trace]]);
+  const dataMap = new Map<string, Span | Trace>();
   const searchIds = new Set<string>();
 
-  if (predicate(trace)) {
-    searchIds.add(trace.id);
+  if (trace) {
+    dataMap.set(trace.id, trace);
+    if (predicate(trace)) {
+      searchIds.add(trace.id);
+    }
   }
 
   traceSpans.forEach((s) => {
@@ -501,4 +505,111 @@ export const addAllParentIds = (
   });
 
   return parentIds;
+};
+
+export const MISSING_TRACE_NAME = "Missing trace";
+
+/**
+ * Builds the trace tree: the trace as root, its spans nested by parent span id,
+ * and spans whose parent is not loaded hung under the root. Without a trace (it
+ * was never received), a placeholder holding only the trace id is the root, and
+ * the timeline spans the spans' own range.
+ *
+ * The root is keyed on the trace when there is one, so a trace kept as
+ * placeholder data while the next trace id loads still builds a whole tree.
+ */
+export const buildTraceTree = (
+  trace: Trace | undefined,
+  traceId: string,
+  traceSpans: Span[],
+  searchIds: Set<string>,
+): TreeNode[] => {
+  const rootId = trace?.id ?? traceId;
+  const spans = traceSpans
+    .filter((span) => span.trace_id === rootId)
+    .sort((s1, s2) => s1.start_time.localeCompare(s2.start_time));
+
+  const spansStartTime = Math.min(
+    ...spans.map((span) => new Date(span.start_time).getTime()),
+  );
+  const spansEndTime = Math.max(
+    ...spans.map((span) =>
+      new Date(span.end_time || span.start_time).getTime(),
+    ),
+  );
+  const sharedData = trace
+    ? {
+        maxStartTime: new Date(trace.start_time).getTime(),
+        maxEndTime: new Date(trace.end_time).getTime(),
+        maxDuration: trace.duration,
+      }
+    : {
+        maxStartTime: spansStartTime,
+        maxEndTime: spansEndTime,
+        maxDuration: spansEndTime - spansStartTime,
+      };
+
+  const root: TreeNode = trace
+    ? {
+        id: trace.id,
+        name: trace.name,
+        data: {
+          ...trace,
+          ...sharedData,
+          spanColor: SPANS_COLORS_MAP[TRACE_TYPE_FOR_TREE],
+          parent_span_id: "",
+          trace_id: trace.id,
+          type: TRACE_TYPE_FOR_TREE,
+          tokens: trace.usage?.total_tokens,
+          duration: trace.duration,
+          startTimestamp: new Date(trace.start_time).getTime(),
+          name: trace.name,
+          hasError: Boolean(trace.error_info),
+          isInSearch:
+            searchIds.size === 0 ? undefined : searchIds.has(trace.id),
+        },
+        children: [],
+      }
+    : {
+        id: traceId,
+        name: MISSING_TRACE_NAME,
+        data: {
+          ...sharedData,
+          id: traceId,
+          trace_id: traceId,
+          parent_span_id: "",
+          name: MISSING_TRACE_NAME,
+          type: TRACE_TYPE_FOR_TREE,
+          // No duration of its own, so no timeline bar
+          maxDuration: 0,
+          isInSearch: searchIds.size === 0 ? undefined : false,
+        } as TreeNode["data"],
+        children: [],
+      };
+
+  const lookup: Record<string, TreeNode> = { [rootId]: root };
+  spans.forEach((span) => {
+    lookup[span.id] = {
+      id: span.id,
+      name: span.name,
+      data: {
+        ...span,
+        ...sharedData,
+        spanColor: SPANS_COLORS_MAP[span.type],
+        tokens: span.usage?.total_tokens,
+        duration: span.duration,
+        startTimestamp: new Date(span.start_time).getTime(),
+        hasError: Boolean(span.error_info),
+        isInSearch: searchIds.size === 0 ? undefined : searchIds.has(span.id),
+      },
+      children: [],
+    };
+  });
+
+  spans.forEach((span) => {
+    const parent = lookup[span.parent_span_id] ?? root;
+    parent.children?.push(lookup[span.id]);
+  });
+
+  return [root];
 };

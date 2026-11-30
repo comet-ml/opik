@@ -471,8 +471,9 @@ authentication:
   requestRetryMaxBackoff: 1s
   # Default: 10m
   # Description: How long a workspace's organization, as Comet reported it, is reused before Comet is asked again.
-  #   Used for organization settings such as custom model prices. A workspace moved to another organization picks
-  #   up the new one within this time. Between 1m and 60m.
+  #   Used for organization settings such as custom model prices. After this time, requests still get the old
+  #   answer at once while Comet is asked again in the background, so a workspace moved to another organization
+  #   picks up the new one shortly after this time. Between 1m and 60m.
   organizationCacheTTL: 10m
   # Default: 60m
   # Description: How long the last known organization of a workspace is kept, for when Comet can't be reached and
@@ -481,8 +482,10 @@ authentication:
   organizationCacheStaleTTL: 60m
   # Default: 30s
   # Description: While Comet fails, how long the last known organization is served before Comet is asked again.
-  #   Each attempt already retries per requestMaxRetries with backoff, so this is the pause between those rounds:
-  #   shorter notices recovery sooner but sends more calls to a failing Comet. Between 1s and 5m.
+  #   When Comet itself fails (a 5xx, or no answer in time), a workspace with no known organization gets none for
+  #   this time, without asking Comet. Each attempt already retries per requestMaxRetries with backoff, so this is
+  #   the pause between those rounds: shorter notices recovery sooner but sends more calls to a failing Comet.
+  #   Between 1s and 5m; a value above organizationCacheStaleTTL is capped at it.
   organizationCacheRetryAfterFailure: 30s
 
 sharedHttpClientHealthCheck:
@@ -1093,6 +1096,9 @@ inference:
 
 topics:
   # Same values as config.yml's topics block; see it for what each key means.
+  arrival:
+    timeout: 5s
+    minStepTime: 1s
   vectors:
     tickInterval: 1m
     tickBudget: 50s
@@ -1106,9 +1112,14 @@ topics:
     embedConcurrency: 1
     embedTimeout: 10s
     leaseSlack: 5s
+    maxExcludedProjects: 2000
+    maxDiscoveriesPerTick: 5
+    discoveryMinShare: 0.5
+    oneSliceMaxTraces: 250000
     find:
       maxRowsToRead: 30000000
       maxMemoryUsage: 1073741824
+      minNarrowedSpan: 1m
       maxExecutionTime: 30s
       maxThreads: 2
       createdAtSlack: 1d
@@ -1120,7 +1131,7 @@ topics:
     windowDays: 30
     maxVectors: 100000
     llmDeadline: 120s
-    namingDeadline: 30s
+    namingDeadline: 120s
     verifyDeadline: 60s
     readTimeout: 120s
     countTimeout: 60s
@@ -1130,6 +1141,7 @@ topics:
     insertRetries: 3
     insertBackoff: 500ms
     insertSlack: 30s
+    deletedCheckBatchSize: 1000
     read:
       maxRowsToRead: 300000000
       maxMemoryUsage: 1073741824
@@ -1141,6 +1153,11 @@ topics:
     backfillMaxWait: 72h
     timedOutShare: 0.99
     retryDelays: 1h,6h,1d
+  nightly:
+    schedule: "0 0 2 * * ?"
+    budget: 2h
+    pauseFailures: 3
+    pauseNights: 7
   runs:
     streamName: topics-runs
     consumerGroupName: topics-runs-consumers
@@ -1160,9 +1177,14 @@ topics:
     planInterval: 5m
     leaseSlack: 1m
     requeueWait: 5s
+    # Off, unlike config.yml: a test's plans are the ones it makes. A test of the plan after a run turns it on.
+    planAfterRun: false
   filter:
     maxExecutionTime: 30s
     maxMemoryUsage: 4294967296
+    firstPageWindow: 1h
+    maxSpans: 1
+    spanGrowth: 8
   algorithm:
     minGroups: 30
     maxGroups: 50
@@ -1175,6 +1197,7 @@ topics:
     authorMaxExamples: 10
     assignMinCosine: 0.75
     otherGate: 0.95
+    mergeCosine: 0.96
     maxTopics: 10
     provisionalBelow: 1000
     nightlyMinCandidate: 20
@@ -1186,10 +1209,12 @@ topics:
     recentDays: 7
     retireShare: 0.005
     retireNights: 3
-    nightlyMinTightness: 0.80
-    nightlyBigShare: 0.02
+    nightlyMinTightness: 0.77
+    nightlyBigShare: 0.01
     nightlySameMemory: 0.95
     nightlyVerifyTokensPerPair: 25
+    authorTokensPerTopic: 60
+    authorTokensPerGroup: 20
     nightlyTopicExamples: 4
     verifyTopicExamples: 3
     verifyGroupExamples: 5
@@ -1198,7 +1223,7 @@ topics:
     maxMemoryUsage: 1073741824
     maxThreads: 2
     priority: 0
-    maxBlockSize: 8192
+    maxBlockSize: 1024
     budget: 10s
   # Small, so the tests delete over more than one batch.
   storage:
@@ -1559,8 +1584,8 @@ webhook:
   # Default: 1s
   # Description: HTTP connection timeout for webhook calls
   connectionTimeout: 1s
-  # Default: relaxed
-  # Description: Outbound destination policy for webhook URLs; tests target local mock servers
+  # Default: strict
+  # Description: Outbound destination policy for webhook URLs; relaxed here because tests target local mock servers
   destinationGuard: "relaxed"
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']

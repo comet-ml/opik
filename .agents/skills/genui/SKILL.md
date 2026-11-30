@@ -15,11 +15,13 @@ sdks/genui/js/src/HtmlFrame.tsx   the iframe host, MCP Apps message shapes
 sdks/genui/js/src/ViewHost.tsx    the host wrapper: refuses unsupported views, resolves inputs
 sdks/genui/js/src/tokens.ts       --ov- token values for light and dark
 sdks/genui/js/src/guidance.ts     the authoring prompt per area
-sdks/genui/js/src/view.ts         view and input types, areas, libraries, size and height caps
+sdks/genui/js/src/view.ts         view and input types, areas, libraries, size and height caps, view-state limits
+sdks/genui/js/src/authoring.ts    output shape (text and JSON Schema), repair prompt
+sdks/genui/js/src/queries.ts      query contract for a widget input, ClickHouse schema reference
 sdks/genui/js/libraries/          one entry per library a view may declare
 sdks/genui/js/scripts/smoke.ts    the test suite
 sdks/genui/dev-host/check.mjs     the browser check of the sandbox
-sdks/genui/python/                opik-genui: ENGINE_VERSION, AREAS, MAX_HTML_LENGTH, TOKENS, prompt()
+sdks/genui/python/                opik-genui: the same constants and texts, prompt(), repair_prompt()
 ```
 
 ## Critical Gotchas
@@ -42,7 +44,11 @@ Nobody parses or lints the HTML. Safety comes from `sandbox="allow-scripts"`, th
 
 ### One entry point per file
 
-The npm package exports `opik-genui/ViewHost`, `opik-genui/HtmlFrame`, `opik-genui/contract`, `opik-genui/tokens`, `opik-genui/view`, `opik-genui/libraries/vega.js` and `opik-genui/styles.css`; add a new public file to `js/package.json` `exports` and `js/tsup.config.ts`. There is no index file.
+The npm package exports `opik-genui/ViewHost`, `opik-genui/HtmlFrame`, `opik-genui/contract`, `opik-genui/tokens`, `opik-genui/view`, `opik-genui/libraries/vega.js`, `opik-genui/libraries/table.js` and `opik-genui/styles.css`; add a new public file to `js/package.json` `exports` and `js/tsup.config.ts`. There is no index file. `guidance.ts`, `authoring.ts` and `queries.ts` are not entry points: they are texts for authors, emitted into the Python package.
+
+### View state is part of the v1 bootstrap
+
+A view remembers UI settings through `opikViewState` (`get`, `set`, `subscribe`), a global the v1 bootstrap defines next to `onViewData` and `onViewTheme`; the `table` library keeps its sort and column widths there. It was added to v1 without a new contract, because a stored view cannot notice it; `sdks/genui/AGENTS.md` ("The HTML contract") says when an addition is allowed. The view sends `opik/notifications/view-state-changed`, the host sends `opik/notifications/view-state` once per load; the host stores it through its adapter's `loadState`/`saveState` (the dashboard widget config in Opik, memory in the Ollie console). Treat the state as untrusted: sanitised on write and read, capped in size, keys and write rate, never rendered or evaluated by the host.
 
 ## Reference Files
 

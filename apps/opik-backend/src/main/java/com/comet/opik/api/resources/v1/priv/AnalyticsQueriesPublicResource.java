@@ -4,15 +4,12 @@ import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.api.AnalyticsQueryResponse;
 import com.comet.opik.api.ScopedAnalyticsQueryRequest;
 import com.comet.opik.api.error.ErrorMessage;
-import com.comet.opik.domain.FreeFormSqlAccount;
 import com.comet.opik.domain.FreeFormSqlConcurrencyLimiter;
-import com.comet.opik.domain.FreeFormSqlQueryService;
 import com.comet.opik.infrastructure.CustomChartsConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
-import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.infrastructure.redaction.RedactionGuard;
 import com.google.common.base.Throwables;
 import io.swagger.v3.oas.annotations.Operation;
@@ -39,9 +36,10 @@ import java.util.concurrent.CompletionException;
 
 /**
  * Public entry point for Custom Charts free-form SQL, called by the Opik MCP server and by API keys directly. Runs on
- * the EXTENDED account with the same checks as the internal scoped endpoint. Its per-workspace rate limit is its own,
- * but it shares the workspace's concurrent-query slots with the dashboard and Insights Views widget queries
- * ({@link FreeFormSqlConcurrencyLimiter}).
+ * the EXTENDED account with the same checks as the internal scoped endpoint. Its per-workspace rate limit and its
+ * concurrent-query slots ({@link FreeFormSqlConcurrencyLimiter.Pool#PUBLIC}) are its own, apart from the dashboard
+ * and Insights Views widget queries'. The slot is taken first and the rate limit charged only once the query has one
+ * ({@link AnalyticsQueriesPublicRunner}), so a caller waiting for a slot does not spend its rate budget.
  */
 @Path("/v1/private/analytics-queries")
 @Produces(MediaType.APPLICATION_JSON)
@@ -51,7 +49,7 @@ import java.util.concurrent.CompletionException;
 @Tag(name = "Analytics queries", description = "Free-form analytics SQL for Custom Charts")
 public class AnalyticsQueriesPublicResource {
 
-    private final FreeFormSqlQueryService freeFormSqlQueryService;
+    private final AnalyticsQueriesPublicRunner runner;
     private final FreeFormSqlConcurrencyLimiter concurrencyLimiter;
     private final Provider<RequestContext> requestContext;
     private final ServiceTogglesConfig serviceToggles;
@@ -61,12 +59,12 @@ public class AnalyticsQueriesPublicResource {
     // @Config qualifiers and customCharts is injected as an empty default instance (OPIK-8548).
     @Inject
     public AnalyticsQueriesPublicResource(
-            @NonNull FreeFormSqlQueryService freeFormSqlQueryService,
+            @NonNull AnalyticsQueriesPublicRunner runner,
             @NonNull FreeFormSqlConcurrencyLimiter concurrencyLimiter,
             @NonNull Provider<RequestContext> requestContext,
             @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceToggles,
             @NonNull @Config("customCharts") CustomChartsConfig customCharts) {
-        this.freeFormSqlQueryService = freeFormSqlQueryService;
+        this.runner = runner;
         this.concurrencyLimiter = concurrencyLimiter;
         this.requestContext = requestContext;
         this.serviceToggles = serviceToggles;
@@ -81,7 +79,6 @@ public class AnalyticsQueriesPublicResource {
             @ApiResponse(responseCode = "429", description = "Too many queries, or too many running at once in this workspace; retry after the Retry-After delay", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "501", description = "Custom Charts or its public endpoints are not enabled")})
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
-    @RateLimited(value = "analyticsQueries:{workspaceId}", shouldAffectWorkspaceLimit = false, shouldAffectUserGeneralLimit = false)
     public Response runQuery(
             @RequestBody(content = @Content(schema = @Schema(implementation = ScopedAnalyticsQueryRequest.class))) @NotNull @Valid ScopedAnalyticsQueryRequest request) {
 
@@ -98,8 +95,8 @@ public class AnalyticsQueriesPublicResource {
 
         try {
             return Response.ok(concurrencyLimiter
-                    .run(workspaceId, () -> freeFormSqlQueryService.executeQuery(FreeFormSqlAccount.EXTENDED,
-                            workspaceId, request.projectId(), request.query()))
+                    .run(workspaceId, FreeFormSqlConcurrencyLimiter.Pool.PUBLIC,
+                            () -> runner.executeQuery(workspaceId, request.projectId(), request.query()))
                     .join())
                     .build();
         } catch (CompletionException e) {

@@ -81,6 +81,7 @@ import { getJSONPaths } from "@/lib/utils";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import {
   generateSelectColumDef,
+  PAGE_BODY_SELECT_COLUMN_SIZE,
   getVirtualizationConfig,
 } from "@/shared/DataTable/utils";
 import DataTableEmptyContent from "@/shared/DataTableNoData/DataTableEmptyContent";
@@ -474,6 +475,13 @@ const SPAN_CHIP_DEFINITIONS_STATIC: ChipDefinition[] = [
     columnType: COLUMN_TYPE.errors,
   },
   {
+    id: "orphans",
+    field: "trace",
+    label: "Orphans (Missing trace)",
+    kind: "boolean",
+    onOperator: "is_empty",
+  },
+  {
     id: "id",
     field: "id",
     label: "Span ID",
@@ -518,6 +526,7 @@ const SPAN_CHIP_ORDER: string[] = [
   "name",
   "provider",
   "with_errors",
+  "orphans",
   "error_type",
   "type",
   "tags",
@@ -1319,7 +1328,10 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
 
   const columns = useMemo(() => {
     return [
-      generateSelectColumDef<Trace | Span>(),
+      generateSelectColumDef<Trace | Span>(
+        undefined,
+        PAGE_BODY_SELECT_COLUMN_SIZE,
+      ),
       ...convertColumnDataToColumn<BaseTraceData, Span | Trace>(columnData, {
         columnsOrder,
         selectedColumns,

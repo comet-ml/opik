@@ -90,12 +90,12 @@ class DashboardSavedQueryServiceImpl implements DashboardSavedQueryService {
      */
     private void validate(String workspaceId, DashboardSavedQuery query, boolean inWorkspaceSlot) {
         String sql = DashboardWidgetQueryServiceImpl.bindWindow(query.sql(), Instant.EPOCH, Instant.EPOCH);
-        // Takes everything it needs as arguments: in a slot it runs on the thread that granted the slot, outside the
-        // request scope.
         Supplier<CompletableFuture<Void>> checks = () -> freeFormSqlQueryService
                 .validate(FreeFormSqlAccount.EXTENDED, workspaceId, query.projectId(), sql);
         try {
-            (inWorkspaceSlot ? concurrencyLimiter.run(workspaceId, checks) : checks.get()).join();
+            (inWorkspaceSlot
+                    ? concurrencyLimiter.run(workspaceId, FreeFormSqlConcurrencyLimiter.Pool.PUBLIC, checks)
+                    : checks.get()).join();
         } catch (CompletionException e) {
             // Unwrap so the mapped WebApplicationException, and its HTTP status, reaches the JAX-RS handling.
             Throwables.throwIfUnchecked(e.getCause());
