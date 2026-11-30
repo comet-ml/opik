@@ -10,6 +10,7 @@ import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.infrastructure.net.DestinationGuardDnsResolver;
 import com.comet.opik.infrastructure.net.DestinationGuardException;
 import com.comet.opik.infrastructure.net.LoggableUrl;
+import com.comet.opik.infrastructure.net.NonPublicDestinationException;
 import com.comet.opik.utils.RetryUtils;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -192,7 +193,7 @@ public class WebhookHttpClient {
     private void validateDestination(String url) {
         try {
             destinationGuard.validate(url);
-        } catch (DestinationGuardException exception) {
+        } catch (NonPublicDestinationException exception) {
             throw new DestinationGuardException(exception.getMessage() + REFUSED_HINT, exception);
         }
     }

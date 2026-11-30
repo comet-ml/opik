@@ -76,7 +76,7 @@ class DestinationGuardTest {
 
         assertThatThrownBy(() -> dns.lookup("127.0.0.1"))
                 .isExactlyInstanceOf(RefusedHostException.class)
-                .hasCauseExactlyInstanceOf(DestinationGuardException.class);
+                .hasCauseExactlyInstanceOf(NonPublicDestinationException.class);
         assertThatThrownBy(() -> dns.lookup("token-endpoint.invalid")).isExactlyInstanceOf(UnknownHostException.class);
         assertThatCode(() -> new DestinationGuardDns(relaxed).lookup("127.0.0.1")).doesNotThrowAnyException();
     }

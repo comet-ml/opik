@@ -169,6 +169,29 @@ class WebhookSubscriberTest {
         wireMockServer.verify(0, postRequestedFor(urlEqualTo("/webhook")));
     }
 
+    @Test
+    void sendWebhook_whenStrictGuardRefusesTheScheme_shouldNotSuggestRelaxingTheGuard() {
+        var config = createWebhookConfig();
+        config.setDestinationGuard(DestinationGuard.Mode.STRICT);
+        config.setDestinationScheme(DestinationGuard.Scheme.HTTPS_ONLY);
+        WebhookHttpClient webhookHttpClient;
+        try (MockedStatic<UserFacingLoggingFactory> mockedFactory = mockStatic(UserFacingLoggingFactory.class)) {
+            mockedFactory.when(() -> UserFacingLoggingFactory.getLogger(any(Class.class)))
+                    .thenReturn(mock(Logger.class));
+            webhookHttpClient = new WebhookHttpClient(TestHttpClientUtils.client(), config);
+        }
+
+        StepVerifier.create(webhookHttpClient.sendWebhook(
+                createWebhookEvent("http://localhost:" + wireMockServer.port() + "/webhook"))
+                .contextWrite(ctx -> setRequestContext(ctx, USER_NAME, WORKSPACE_ID)))
+                .expectErrorSatisfies(error -> assertThat(error)
+                        .isInstanceOf(DestinationGuardException.class)
+                        .hasMessage("destination was refused, only https URLs are allowed, scheme 'http'"))
+                .verify(Duration.seconds(8).toJavaDuration());
+
+        wireMockServer.verify(0, postRequestedFor(urlEqualTo("/webhook")));
+    }
+
     /**
      * A Slack-style webhook URL carries its token in the path. Neither the server logs, at any level, nor the
      * user-facing ones show it, whether the delivery succeeds or keeps failing.
