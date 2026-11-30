@@ -107,7 +107,11 @@ export function HtmlFrame({
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   const stateRef = useRef(state);
-  stateRef.current = state;
+  const stateProp = useRef(state);
+  if (stateProp.current !== state) {
+    stateProp.current = state;
+    stateRef.current = state;
+  }
   const onStateChangeRef = useRef(onStateChange);
   onStateChangeRef.current = onStateChange;
   const stateWrite = useRef<{
@@ -227,7 +231,9 @@ export function HtmlFrame({
           write.last = Date.now();
           const pending = write.pending;
           write.pending = null;
-          if (pending) onStateChangeRef.current?.(pending);
+          if (!pending) return;
+          stateRef.current = pending;
+          onStateChangeRef.current?.(pending);
         };
         if (wait <= 0) flush();
         else write.timer = window.setTimeout(flush, wait);

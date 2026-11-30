@@ -34,19 +34,21 @@ function __applyContext(ctx) {
 }
 window.onViewData = function (fn) { __listeners.push(fn); if (__received) __notify([fn], __data); };
 window.onViewTheme = function (fn) { __themeListeners.push(fn); if (__theme) __notify([fn], __theme); };
-var __state = {}, __stateReceived = false, __stateTimer = 0, __stateLogged = false, __keysLogged = false, __skippedLogged = {}, __stateListeners = [];
+var __state = {}, __stateReceived = false, __stateTimer = 0, __stateLogged = false, __keysLogged = false, __skippedLogged = false, __stateDirty = false, __stateListeners = [];
 function __own(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
 function __flushState() {
   clearTimeout(__stateTimer);
   __stateTimer = 0;
+  if (!__stateReceived) return;
+  __stateDirty = false;
   var saved = {};
   for (var k in __state) {
     if (!__own(__state, k)) continue;
     var item;
     try { item = JSON.stringify(__state[k]); } catch (e) { item = undefined; }
     if (item === undefined) {
-      if (!__skippedLogged[k]) __log("The view state value for " + k + " is not JSON and is not saved.");
-      __skippedLogged[k] = true;
+      if (!__skippedLogged) __log("The view state value for " + k + " is not JSON and is not saved.");
+      __skippedLogged = true;
       continue;
     }
     saved[k] = JSON.parse(item);
@@ -71,9 +73,10 @@ window.opikViewState = {
   set: function (key, value) {
     if (typeof key !== "string" || key.length > ${MAX_VIEW_STATE_KEY_LENGTH}) return;
     var next = {};
-    for (var k in __state) if (__own(__state, k)) next[k] = __state[k];
-    if (value === undefined) delete next[key]; else next[key] = value;
+    for (var k in __state) if (__own(__state, k) && k !== key) next[k] = __state[k];
+    if (value !== undefined) next[key] = value;
     __state = next;
+    __stateDirty = true;
     clearTimeout(__stateTimer);
     __stateTimer = setTimeout(__flushState, ${STATE_DEBOUNCE_MS});
   },
@@ -101,6 +104,7 @@ addEventListener("message", function (e) {
       __state = merged;
     }
     __notify(__stateListeners.slice(), undefined);
+    if (__stateDirty) __flushState();
     return;
   }
   if (msg.method === "ui/notifications/tool-result") {

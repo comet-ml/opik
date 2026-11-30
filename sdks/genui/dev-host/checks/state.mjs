@@ -10,6 +10,7 @@ export async function state(h) {
     waitInitialized,
     inView,
     render,
+    errors,
   } = h;
   const stateTable = {
     view: {
@@ -235,5 +236,28 @@ export async function state(h) {
     "a view remembers a value through opikViewState and local storage stays closed",
     firstVisit === "none closed" && secondVisit === "cost closed",
     { firstVisit, secondVisit },
+  );
+
+  const openSeeded = async (seed) => {
+    await openHash(
+      `${loadHash(stateView)}&state&saved=${encodeURIComponent(JSON.stringify(seed))}`,
+    );
+    await new Promise((r) => setTimeout(r, 500));
+    return {
+      tab: await inView(() => document.getElementById("tab").textContent),
+      errors: await errors(),
+    };
+  };
+  const validSeed = await openSeeded({ tab: "chart" });
+  const tooMany = { tab: "chart" };
+  for (let i = 0; i < 40; i++) tooMany[`k${i}`] = i;
+  const invalidSeed = await openSeeded(tooMany);
+  expect(
+    "stored state over the limits is not given to the view and is reported",
+    validSeed.tab === "chart closed" &&
+      validSeed.errors.length === 0 &&
+      invalidSeed.tab === "none closed" &&
+      invalidSeed.errors.some((e) => e.includes("not valid")),
+    { validSeed, invalidSeed },
   );
 }

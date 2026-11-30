@@ -132,6 +132,10 @@ const runBootstrap = () => {
   const initialized = posted.length === 2;
   const emptyBefore = state.get("a") === undefined;
   state.set("b", 2);
+  timers[timers.length - 1]?.();
+  const isStateChange = (msg: { method?: string }) =>
+    msg.method === "opik/notifications/view-state-changed";
+  const heldUntilRestored = !posted.some(isStateChange);
   const savedState = (value: unknown) => ({
     jsonrpc: "2.0",
     method: "opik/notifications/view-state",
@@ -139,28 +143,29 @@ const runBootstrap = () => {
   });
   deliver(savedState({ a: 1, b: 1 }));
   deliver(savedState({ a: 9 }));
+  const sentChanges = posted.filter(isStateChange);
+  const sent = sentChanges[0];
+  const sentOnce = sentChanges.length === 1;
   const before = posted.length;
   deliver({ jsonrpc: "2.0", method: "opik/unknown", params: {} });
   const ignored = posted.length === before && dataCalls === 0;
-  timers[timers.length - 1]?.();
-  const sent = posted[posted.length - 1];
-  const sentOnce = posted.length === before + 1;
   const loop: Record<string, unknown> = {};
   loop.self = loop;
-  state.set("loop", loop);
+  state.set("constructor", loop);
   state.set("c", 3);
   timers[timers.length - 1]?.();
-  const afterLoop = posted.slice(before + 1);
+  const afterLoop = posted.slice(before);
   const loopSaved = afterLoop.find(
     (msg) => msg.method === "opik/notifications/view-state-changed",
   );
   const loopLogged = afterLoop.some(
     (msg) =>
       msg.method === "notifications/message" &&
-      JSON.stringify(msg.params).includes("loop"),
+      JSON.stringify(msg.params).includes("constructor"),
   );
   const beforeMany = posted.length;
   for (let i = 0; i < 40; i++) state.set(`k${i}`, i);
+  state.set("k0", 0);
   timers[timers.length - 1]?.();
   const afterMany = posted.slice(beforeMany);
   const manySaved = afterMany.find(
@@ -171,6 +176,8 @@ const runBootstrap = () => {
     keepsNewestKeys:
       manyKeys.length === 32 &&
       manyKeys.includes("k39") &&
+      manyKeys.includes("k0") &&
+      !manyKeys.includes("k8") &&
       !manyKeys.includes("a") &&
       afterMany.some(
         (msg) =>
@@ -180,7 +187,7 @@ const runBootstrap = () => {
     skipsUnsaveable:
       loopLogged &&
       JSON.stringify(loopSaved?.params) === '{"state":{"a":1,"b":2,"c":3}}' &&
-      state.get("loop") === loop,
+      state.get("constructor") === loop,
     initialized,
     ignored,
     restored:
@@ -189,6 +196,7 @@ const runBootstrap = () => {
       state.get("b") === 2 &&
       stateCalls === 1,
     saved:
+      heldUntilRestored &&
       sentOnce &&
       sent?.method === "opik/notifications/view-state-changed" &&
       JSON.stringify(sent.params) === '{"state":{"a":1,"b":2}}',
@@ -217,7 +225,10 @@ const checks: [string, boolean][] = [
     "the bootstrap restores the saved state once, keeping what the view already set",
     bootstrapRun.restored,
   ],
-  ["the bootstrap sends a state change to the host", bootstrapRun.saved],
+  [
+    "the bootstrap sends a state change to the host once the saved state has arrived",
+    bootstrapRun.saved,
+  ],
   [
     "the bootstrap leaves out a state value that is not JSON, logs it and still saves the rest",
     bootstrapRun.skipsUnsaveable,

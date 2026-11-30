@@ -34,7 +34,10 @@ const LIBRARY_URLS: Record<Library, string> = {
 
 const saving = /[#&]state(&|$)/.test(window.location.hash);
 const filling = /[#&]fill(&|$)/.test(window.location.hash);
-let saved: ViewState | null = null;
+const seeded = /[#&]saved=([^&]+)/.exec(window.location.hash);
+let saved: ViewState | null = seeded
+  ? (JSON.parse(decodeURIComponent(seeded[1])) as ViewState)
+  : null;
 const loadState = () => saved;
 const saveState = (state: ViewState) => {
   window.stateWrites = (window.stateWrites ?? 0) + 1;

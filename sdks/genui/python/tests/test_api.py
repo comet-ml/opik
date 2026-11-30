@@ -68,5 +68,6 @@ def test_the_schema_reference_is_its_core_part_followed_by_the_extended_one():
 
     assert opik_genui.CLICKHOUSE_SCHEMA == f"{core}\n\n{extended}"
     assert "## traces" in core and "## Join keys" in core
-    assert "## experiments" not in core
-    assert extended.startswith("## feedback_scores")
+    assert "experiments" not in core and "trace_threads" not in core
+    assert extended.startswith("## Scoping of these tables")
+    assert "## feedback_scores" in extended

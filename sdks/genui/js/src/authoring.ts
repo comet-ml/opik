@@ -65,8 +65,8 @@ export const OUTPUT_SHAPE = [
 export const REPAIR_TEMPLATE = [
   "## Repair",
   "The view below failed when Opik rendered it. Fix the cause and return the whole view again in the same output shape.",
-  "- Change only what the error requires. Keep what the view shows, its layout, its inputs and its size.",
-  "- An error that names an undefined global usually means a library the view uses is not in its libraries list, or a name is misspelt.",
+  "- Change only what the error requires. Keep what the view shows, its layout and its inputs.",
+  "- An error that names an undefined global usually means a name is misspelt or a library is missing: list in libraries every library the html calls.",
   "- An error about a missing property usually means a column the view reads is missing, null or named differently in the data: guard it and show a short message instead of throwing.",
   "",
   "Error:",

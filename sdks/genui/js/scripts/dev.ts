@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { watch } from "node:fs";
 
 const BUILD =
-  "tsup --no-clean && tsc -p tsconfig.build.json && cp src/styles.css dist/styles.css";
+  "tsup --no-clean && tsc -p tsconfig.build.json && cp src/styles.css dist/styles.css && npm run emit";
 
 let running = false;
 let queued = false;

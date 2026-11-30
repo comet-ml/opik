@@ -5,6 +5,7 @@ import { TOKENS, type Theme } from "./tokens.js";
 import {
   INPUT_KINDS,
   LIBRARIES,
+  sanitizeViewState,
   type Library,
   type View,
   type ViewData,
@@ -35,6 +36,7 @@ type Load =
       data: ViewData;
       libraries: string[];
       state: ViewState | null;
+      save?: (state: ViewState) => void;
     }
   | { status: "failed"; error: Error };
 
@@ -74,9 +76,12 @@ export function ViewHost({ view, adapter }: ViewHostProps) {
     onError.current?.(asError(e));
   };
 
-  const saveState = (state: ViewState) => {
+  const saveState = (
+    save: ((state: ViewState) => void) | undefined,
+    state: ViewState,
+  ) => {
     try {
-      stateAdapter.current.saveState?.(state);
+      save?.(state);
     } catch (e) {
       reportStateError(e);
     }
@@ -104,7 +109,12 @@ export function ViewHost({ view, adapter }: ViewHostProps) {
       const { loadState, saveState: save } = stateAdapter.current;
       let state: ViewState | null = null;
       try {
-        if (loadState && save) state = loadState();
+        const loaded = loadState && save ? loadState() : null;
+        state = loaded == null ? null : sanitizeViewState(loaded);
+        if (loaded != null && !state)
+          reportStateError(
+            new Error("The saved view state is not valid and is not used."),
+          );
       } catch (e) {
         reportStateError(e);
       }
@@ -149,6 +159,7 @@ export function ViewHost({ view, adapter }: ViewHostProps) {
             data: Object.fromEntries(pairs),
             libraries,
             state: readState(),
+            save: stateAdapter.current.saveState,
           });
       },
       (e) => fail(asError(e)),
@@ -174,7 +185,9 @@ export function ViewHost({ view, adapter }: ViewHostProps) {
           theme={theme}
           onError={(error) => onError.current?.(error)}
           state={stateful ? load.state : undefined}
-          onStateChange={stateful ? saveState : undefined}
+          onStateChange={
+            stateful ? (state) => saveState(load.save, state) : undefined
+          }
           fill={adapter.fill}
         />
       ) : load.status === "failed" ? (
