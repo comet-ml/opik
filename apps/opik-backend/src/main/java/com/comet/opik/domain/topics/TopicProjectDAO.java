@@ -8,6 +8,7 @@ import com.comet.opik.infrastructure.db.TopicRunModeMapper;
 import com.comet.opik.infrastructure.db.TopicRunStatusMapper;
 import com.comet.opik.infrastructure.db.UUIDArgumentFactory;
 import jakarta.annotation.Nullable;
+import org.jdbi.v3.core.mapper.Nested;
 import org.jdbi.v3.sqlobject.config.RegisterArgumentFactory;
 import org.jdbi.v3.sqlobject.config.RegisterColumnMapper;
 import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
@@ -286,12 +287,14 @@ public interface TopicProjectDAO {
     /**
      * Saves {@code runId}'s list on the project's row: a compare-and-set on {@code list_run_id}, which must still be
      * {@code expectedListRunId}, null for a discovery run. 0 when another run saved the project meanwhile, or the row is
-     * gone. {@code saved_runs} counts every save; {@code first_built_at} keeps the first.
+     * gone. {@code saved_runs} counts every save; {@code first_built_at} keeps the first. The labels fingerprint stays
+     * only when the labels were complete: MySQL sets the columns left to right, so it reads the old flag.
      */
     @SqlUpdate("""
             UPDATE topic_projects
             SET saved_runs = saved_runs + 1, first_built_at = COALESCE(first_built_at, :savedAt),
                 last_success_at = :savedAt, list_run_id = :runId, window_until = :windowUntil,
+                labels_fingerprint = IF(labels_complete, labels_fingerprint, NULL),
                 labels_complete = FALSE, other_vectors = :otherVectors, embed_model = :embedModel
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND list_run_id <=> :expectedListRunId
             """)
@@ -300,14 +303,24 @@ public interface TopicProjectDAO {
             @Bind("savedAt") Instant savedAt, @Bind("windowUntil") Instant windowUntil,
             @Nullable @Bind("otherVectors") PrototypeVectors otherVectors, @Bind("embedModel") String embedModel);
 
+    /** The workspace's next {@code limit} projects with a saved list, by project id after {@code after}. */
+    @SqlQuery("""
+            SELECT workspace_id, project_id FROM topic_projects
+            WHERE workspace_id = :workspaceId AND list_run_id IS NOT NULL AND project_id > :after
+            ORDER BY project_id
+            LIMIT :limit
+            """)
+    List<TopicProjectKey> findLists(@Bind("workspaceId") String workspaceId, @Bind("after") String after,
+            @Bind("limit") int limit);
+
     /**
      * Forgets the project's saved list, so its next discovery run builds a new one. The run and backfill fields stay.
      * 0 when the project has no row, or its run is not in one of {@code ended}: a run in flight keeps the list.
      */
     @SqlUpdate("""
             UPDATE topic_projects
-            SET list_run_id = NULL, window_until = NULL, labels_complete = FALSE, other_vectors = NULL,
-                embed_model = NULL
+            SET list_run_id = NULL, window_until = NULL, labels_complete = FALSE, labels_fingerprint = NULL,
+                other_vectors = NULL, embed_model = NULL
             WHERE workspace_id = :workspaceId AND project_id = :projectId
             AND (run_status IS NULL OR run_status IN (<ended>))
             """)
@@ -321,22 +334,23 @@ public interface TopicProjectDAO {
     @SqlUpdate("""
             UPDATE topic_projects
             SET saved_runs = saved_runs + 1, last_success_at = :savedAt, list_run_id = NULL, window_until = NULL,
-                labels_complete = FALSE, other_vectors = NULL, embed_model = NULL
+                labels_complete = FALSE, labels_fingerprint = NULL, other_vectors = NULL, embed_model = NULL
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND list_run_id <=> :expectedListRunId
             """)
     int clearList(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
             @Bind("expectedListRunId") UUID expectedListRunId, @Bind("savedAt") Instant savedAt);
 
     /**
-     * Marks the labels of the project's saved list complete. Only while the row still names {@code runId}: a pass that
-     * labelled an older run never marks a newer one. 0 when the row names another run or is gone.
+     * Marks the labels of the project's saved list complete, by the labeller of {@code fingerprint}. Only while the row
+     * still names {@code runId}: a pass that labelled an older run never marks a newer one. 0 when the row names
+     * another run or is gone.
      */
     @SqlUpdate("""
-            UPDATE topic_projects SET labels_complete = TRUE
+            UPDATE topic_projects SET labels_complete = TRUE, labels_fingerprint = :fingerprint
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND list_run_id = :runId
             """)
     int markLabelsComplete(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
-            @Bind("runId") UUID runId);
+            @Bind("runId") UUID runId, @Bind("fingerprint") String fingerprint);
 
     @SqlQuery("SELECT * FROM topic_projects WHERE workspace_id = :workspaceId AND project_id IN (<projectIds>)")
     List<TopicProject> findProjects(@Bind("workspaceId") String workspaceId,
@@ -423,15 +437,19 @@ public interface TopicProjectDAO {
      * has not looked at yet and that have no run in flight. The row the queue checks for an update is the source, so a
      * project with topics but no list is not a candidate. A row whose run is an update queued since {@code nightStart}
      * was the night's already, even if its {@code last_night} write failed: a failed one waits for the next night.
+     * Each row says whether its project was deleted: a deleted project keeps its rows until the sweep.
      */
     @SqlQuery("""
-            SELECT * FROM topic_projects
-            WHERE workspace_id IN (<workspaceIds>) AND list_run_id IS NOT NULL
-            AND (last_night IS NULL OR last_night < :night)
-            AND (run_status IS NULL OR run_status IN ('saved', 'failed'))
-            AND NOT COALESCE(run_mode = 'update' AND run_queued_at >= :nightStart, FALSE)
+            SELECT s.*, p.id IS NULL AS project_deleted
+            FROM topic_projects s
+            LEFT JOIN projects p ON p.workspace_id = s.workspace_id AND p.id = s.project_id
+            WHERE s.workspace_id IN (<workspaceIds>) AND s.list_run_id IS NOT NULL
+            AND (s.last_night IS NULL OR s.last_night < :night)
+            AND (s.run_status IS NULL OR s.run_status IN ('saved', 'failed'))
+            AND NOT COALESCE(s.run_mode = 'update' AND s.run_queued_at >= :nightStart, FALSE)
             """)
-    List<TopicProject> findNightDue(@BindList("workspaceIds") Collection<String> workspaceIds,
+    @RegisterConstructorMapper(NightDue.class)
+    List<NightDue> findNightDue(@BindList("workspaceIds") Collection<String> workspaceIds,
             @Bind("night") LocalDate night, @Bind("nightStart") Instant nightStart);
 
     /** The night looked at the projects: updated or skipped them, for any reason. */
@@ -474,6 +492,10 @@ public interface TopicProjectDAO {
             """)
     int markNotReached(@Bind("workspaceId") String workspaceId, @BindList("projectIds") Collection<UUID> projectIds,
             @Bind("night") LocalDate night);
+
+    /** A project the night may look at ({@link #findNightDue}), and whether the project was deleted. */
+    record NightDue(@Nested TopicProject project, boolean projectDeleted) {
+    }
 
     /** How the night on {@code night} ended for the projects of {@code workspaceIds}, for its end log. */
     @SqlQuery("""
