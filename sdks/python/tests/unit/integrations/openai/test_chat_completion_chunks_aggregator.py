@@ -546,9 +546,7 @@ def test_aggregate__call_id_arrives_after_its_arguments__still_reported() -> Non
     ]
 
 
-def test_aggregate__azure_content_filter_chunk_first__keeps_model_id_and_created() -> (
-    None
-):
+def test_aggregate__azure_filter_chunk_first__keeps_model_id_and_created() -> None:
     """Azure OpenAI opens a stream with a prompt-annotation chunk: empty id and
     model, created 0, no choices."""
     azure_filter_chunk = ChatCompletionChunk.model_construct(
@@ -581,9 +579,7 @@ def test_aggregate__azure_content_filter_chunk_first__keeps_model_id_and_created
     assert dumped["usage"]["total_tokens"] == 6
 
 
-def test_aggregate__metadata_fields_arrive_on_different_chunks__first_non_empty_value_of_each_kept() -> (
-    None
-):
+def test_aggregate__metadata_split_across_chunks__first_non_empty_kept() -> None:
     def metadata_chunk(**fields: Any) -> ChatCompletionChunk:
         values: Dict[str, Any] = {
             "id": "",
