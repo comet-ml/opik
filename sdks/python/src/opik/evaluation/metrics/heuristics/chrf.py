@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import numbers
+from collections import abc
 from typing import Any, Callable, Optional, Sequence, Union
 
 from opik.evaluation.metrics.base_metric import BaseMetric
@@ -189,7 +190,7 @@ class ChrF(BaseMetric):
     def score(
         self,
         output: str,
-        reference: Union[str, Sequence[str]],
+        reference: Union[str, abc.Iterable[str]],
         **ignored_kwargs: Any,
     ) -> ScoreResult:
         if not isinstance(output, str):
@@ -202,13 +203,18 @@ class ChrF(BaseMetric):
 
         if isinstance(reference, str):
             references = [reference]
-        elif isinstance(reference, Sequence):
-            references = list(reference)
-        else:
+        elif isinstance(reference, (abc.Mapping, bytes, bytearray)):
             raise MetricComputationError(
-                "ChrF metric requires 'reference' to be a string or a sequence of strings, "
-                f"got {type(reference).__name__}"
+                "ChrF metric 'reference' does not accept mappings or byte strings."
             )
+        else:
+            try:
+                references = list(reference)
+            except TypeError as error:
+                raise MetricComputationError(
+                    "ChrF metric requires 'reference' to be a string or an iterable "
+                    f"of strings, got {type(reference).__name__}"
+                ) from error
         if not references:
             raise MetricComputationError("Reference is empty (chrF metric).")
         for ref in references:

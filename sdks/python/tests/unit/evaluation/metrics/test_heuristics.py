@@ -40,7 +40,7 @@ pytestmark = pytest.mark.filterwarnings(
 
 @pytest.mark.parametrize("metric_type", [ChrF, rouge.ROUGE, CorpusBLEU])
 @pytest.mark.parametrize("invalid", [None, 1, 1.5, {"text": "value"}, ["value"]])
-def test_text_metric_non_string_output_raises_metric_error(metric_type, invalid):
+def test_text_metrics__non_string_output__raises_metric_error(metric_type, invalid):
     metric = metric_type(track=False)
     if metric_type is CorpusBLEU:
         output, reference = [invalid], ["reference"]
@@ -53,7 +53,7 @@ def test_text_metric_non_string_output_raises_metric_error(metric_type, invalid)
 
 @pytest.mark.parametrize("metric_type", [ChrF, rouge.ROUGE, CorpusBLEU])
 @pytest.mark.parametrize("invalid", [None, 1, 1.5, {"text": "value"}, ["value"]])
-def test_text_metric_non_string_reference_item_raises_metric_error(
+def test_text_metrics__non_string_reference_item__raises_metric_error(
     metric_type, invalid
 ):
     metric = metric_type(track=False)
@@ -68,7 +68,7 @@ def test_text_metric_non_string_reference_item_raises_metric_error(
 
 @pytest.mark.parametrize("metric_type", [ChrF, rouge.ROUGE, CorpusBLEU])
 @pytest.mark.parametrize("invalid", [None, 1, 1.5, {"text": "value"}])
-def test_text_metric_invalid_reference_container_raises_metric_error(
+def test_text_metrics__invalid_reference_container__raises_metric_error(
     metric_type, invalid
 ):
     metric = metric_type(track=False)
@@ -83,7 +83,7 @@ def test_text_metric_invalid_reference_container_raises_metric_error(
 
 @pytest.mark.parametrize("argument", ["output", "reference"])
 @pytest.mark.parametrize("invalid", [None, 1, "scalar", b"scalar", {"text": "value"}])
-def test_corpus_bleu_invalid_collection_raises_metric_error(argument, invalid):
+def test_corpus_bleu__invalid_collection__raises_metric_error(argument, invalid):
     metric = CorpusBLEU(track=False)
     payload = {"output": ["candidate"], "reference": ["reference"]}
     payload[argument] = invalid
@@ -94,7 +94,7 @@ def test_corpus_bleu_invalid_collection_raises_metric_error(argument, invalid):
         metric.score(**payload)
 
 
-def test_corpus_bleu_does_not_score_scalar_strings_as_a_corpus():
+def test_corpus_bleu__scalar_strings__raises_metric_error():
     metric = CorpusBLEU(track=False)
 
     with pytest.raises(
@@ -103,12 +103,37 @@ def test_corpus_bleu_does_not_score_scalar_strings_as_a_corpus():
         metric.score(output="same text", reference="same text")
 
 
-def test_corpus_bleu_accepts_tuples_of_strings():
+def test_corpus_bleu__tuple_inputs__scores_successfully():
     metric = CorpusBLEU(track=False)
     candidates = ("one two three", "four five six")
     references = ("one two three", ("four five six", "another reference"))
 
     assert metric.score(output=candidates, reference=references).value == pytest.approx(
+        1.0
+    )
+
+
+class IndexableReferences:
+    def __init__(self, references):
+        self.references = references
+
+    def __getitem__(self, index):
+        return self.references[index]
+
+
+@pytest.mark.parametrize(
+    "make_references",
+    [
+        lambda references: (reference for reference in references),
+        set,
+        lambda references: dict.fromkeys(references).keys(),
+        IndexableReferences,
+    ],
+    ids=["generator", "set", "dict_keys", "indexable"],
+)
+def test_chrf__iterable_references__scores_best_match(make_references):
+    references = make_references(["unrelated response", "one two three"])
+    assert ChrF(track=False).score("one two three", references).value == pytest.approx(
         1.0
     )
 
