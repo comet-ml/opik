@@ -58,9 +58,7 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
             # Keys live at the same level as their values, so they follow the
             # same depth limit: once values are no longer anonymized, keys
             # are left untouched too.
-            anonymize_keys = (
-                self.anonymize_dict_keys and depth + 1 < self.max_depth
-            )
+            anonymize_keys = depth + 1 < self.max_depth and self.anonymize_dict_keys
             result: Dict[Any, Any] = {}
             for key, value in data.items():
                 new_value = self._recursive_anonymize(
