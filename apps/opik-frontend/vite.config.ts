@@ -65,7 +65,6 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
-      sourcemap: true,
       // Lightning CSS (the Vite 8 default) rounds values to 5 digits, which moves
       // Tailwind Typography line-heights (1.3333333 -> 1.33333) off by a pixel.
       cssMinify: "esbuild",
