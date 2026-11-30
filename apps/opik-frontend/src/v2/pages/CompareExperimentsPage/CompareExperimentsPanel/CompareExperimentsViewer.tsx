@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from "react";
 import sortBy from "lodash/sortBy";
 import isFunction from "lodash/isFunction";
-import isEmpty from "lodash/isEmpty";
 import { Braces, FlaskConical, ListTree, MessagesSquare } from "lucide-react";
 
 import SyntaxHighlighter from "@/shared/SyntaxHighlighter/SyntaxHighlighter";
@@ -22,7 +21,7 @@ import { Button } from "@/ui/button";
 import { useToast } from "@/ui/use-toast";
 import { traceExist, traceVisible } from "@/lib/traces";
 import ExperimentCommentsViewer from "./DataTab/ExperimentCommentsViewer";
-import { splitOutputForMessages } from "./splitOutputForMessages";
+import { outputRendersAsMessages } from "@/v2/pages-shared/experiments/ExperimentMessagesViewer/outputRendersAsMessages";
 import { CommentItems } from "@/types/comment";
 
 type CompareExperimentsViewerProps = {
@@ -113,8 +112,10 @@ const CompareExperimentsViewer: React.FunctionComponent<
 
   // Gated on the output alone: mapAndCombineMessages silently drops a side it
   // does not recognise, and this panel is the only place the output is shown.
-  const { rendersAsMessages, remainingOutput } = useMemo(
-    () => splitOutputForMessages(messagesOutput),
+  // Keys the messages view does not render are left to the raw toggle and the
+  // trace view rather than listed under the conversation.
+  const rendersAsMessages = useMemo(
+    () => outputRendersAsMessages(messagesOutput),
     [messagesOutput],
   );
 
@@ -233,13 +234,6 @@ const CompareExperimentsViewer: React.FunctionComponent<
               </>
             }
           />
-          {!isEmpty(remainingOutput) && (
-            <SyntaxHighlighter
-              data={remainingOutput}
-              prettifyConfig={{ fieldType: "output" }}
-              preserveKey={`syntax-highlighter-compare-experiment-output-remaining-${sectionIdx}`}
-            />
-          )}
         </div>
       </MediaProvider>
     );
