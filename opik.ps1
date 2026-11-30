@@ -29,10 +29,6 @@ $OPIK_CONTAINERS = @(
     "opik-frontend-1"
 )
 
-$GUARDRAILS_CONTAINERS = @(
-    "opik-guardrails-backend-1"
-)
-
 $LOCAL_BE_CONTAINERS = @(
     "opik-python-backend-1",
     "opik-frontend-1"
@@ -56,11 +52,6 @@ function Get-Containers {
     } else {
         # Full Opik (default)
         $containers = $INFRA_CONTAINERS + $BACKEND_CONTAINERS + $OPIK_CONTAINERS
-    }
-    
-    # Add guardrails containers if enabled
-    if ($GUARDRAILS_ENABLED) {
-        $containers += $GUARDRAILS_CONTAINERS
     }
     
     return $containers
@@ -113,11 +104,7 @@ function Get-DockerComposeCommand {
         # Full Opik (default) - includes all dependencies
         $dockerArgs += "--profile", "opik"
     }
-    
-    # Always add guardrails profile if enabled
-    if ($GUARDRAILS_ENABLED) {
-        $dockerArgs += "--profile", "guardrails"
-    }
+
     
     return $dockerArgs
 }
@@ -203,7 +190,6 @@ function Show-Usage {
     Write-Host '  --backend         Start only infrastructure + backend services (Backend, Python Backend etc.)'
     Write-Host '  --local-be        Start all services EXCEPT backend (for local backend development)'
     Write-Host '  --local-be-fe     Start only infrastructure + Python backend (for local backend + frontend development)'
-    Write-Host '  --guardrails      Enable guardrails profile (can be combined with other flags)'
     Write-Host '  --help            Show this help message'
     Write-Host ''
     Write-Host 'If no option is passed, the script will start missing containers and then show the system status.'
@@ -622,9 +608,6 @@ function Show-Banner {
     Write-Host '║                                                                 ║'
     Write-Host '╠═════════════════════════════════════════════════════════════════╣'
     Write-Host '║                                                                 ║'
-    if ($GUARDRAILS_ENABLED) {
-        Write-Host '║  ✅ Guardrails services started successfully!                   ║'
-    }
     if ($INFRA) {
         Write-Host '║  ✅ Infrastructure services started successfully!               ║'
         Write-Host '║                                                                 ║'
@@ -693,9 +676,6 @@ function Get-StartCommand {
     } elseif ($LOCAL_BE_FE) {
         $cmd += " --local-be-fe"
     }
-    if ($GUARDRAILS_ENABLED) {
-        $cmd += " --guardrails"
-    }
 
     return $cmd
 }
@@ -712,9 +692,6 @@ function Get-VerifyCommand {
     } elseif ($LOCAL_BE_FE) {
         $cmd += " --local-be-fe"
     }
-    if ($GUARDRAILS_ENABLED) {
-        $cmd += " --guardrails"
-    }
 
     return "$cmd --verify"
 }
@@ -722,7 +699,6 @@ function Get-VerifyCommand {
 $BUILD_MODE = $false
 $DEBUG_MODE = $false
 $PORT_MAPPING = $false
-$GUARDRAILS_ENABLED = $false
 # PowerShell persists environment variables across script runs, so we need to reset them
 $env:OPIK_REVERSE_PROXY_URL = ""
 $env:OPIK_FRONTEND_FLAVOR = "default"
@@ -775,16 +751,6 @@ if ($options -contains '--local-be') {
     $PORT_MAPPING = $true  # Required for local processes to connect to infrastructure
     $env:OPIK_FRONTEND_FLAVOR = "local_be"
     $options = $options | Where-Object { $_ -ne '--local-be' }
-}
-
-if ($options -contains '--guardrails') {
-    $GUARDRAILS_ENABLED = $true
-    # Only override flavor if not already set by local-be
-    if ($env:OPIK_FRONTEND_FLAVOR -eq "default") {
-        $env:OPIK_FRONTEND_FLAVOR = "guardrails"
-    }
-    $env:TOGGLE_GUARDRAILS_ENABLED = "true"
-    $options = $options | Where-Object { $_ -ne '--guardrails' }
 }
 
 # Count active partial profiles

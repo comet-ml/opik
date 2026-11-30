@@ -15,8 +15,7 @@ import lombok.Builder;
 import java.util.List;
 
 /**
- * One text and the checks to run on it. The envelope (a text plus a type and settings per check) matches the v1
- * validations contract of the Python guardrails service; the settings of each type are new.
+ * One text and the checks to run on it: a type and its settings per check.
  */
 @Builder(toBuilder = true)
 @JsonIgnoreProperties(ignoreUnknown = true)

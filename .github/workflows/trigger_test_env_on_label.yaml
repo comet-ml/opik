@@ -108,7 +108,6 @@ jobs:
       version: ""
       is_release: false
       is_adhoc: true
-      build_guardrails: false
       ref: ${{ github.event.pull_request.head.ref }}
 
   trigger-deploy-base-version:

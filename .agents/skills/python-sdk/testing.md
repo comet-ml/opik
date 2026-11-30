@@ -134,7 +134,6 @@ TOGGLE_RUNNERS_ENABLED=true ./opik.sh --backend
 cd sdks/python
 OPIK_URL_OVERRIDE=http://localhost:5173/api/ \
   venv/bin/pytest tests/e2e/ \
-    --ignore=tests/e2e/test_guardrails.py \
     -vv --durations=20
 ```
 
@@ -151,7 +150,6 @@ export TOGGLE_RUNNERS_ENABLED=true
 cd sdks/python
 OPIK_URL_OVERRIDE=http://localhost:8080/ \
   venv/bin/pytest tests/e2e/ \
-    --ignore=tests/e2e/test_guardrails.py \
     -vv --durations=20
 ```
 
@@ -160,7 +158,7 @@ The `AWS_*` values are MinIO's root-user/root-password (from [deployment/docker-
 ### Why the gotchas
 
 - **`TOGGLE_RUNNERS_ENABLED`** defaults to `false` in docker-compose. Without it, 8 tests in `tests/e2e/runner/` error out on setup because the runners feature is disabled in the backend.
-- **`--ignore=tests/e2e/test_guardrails.py`** — the guardrails Python service isn't part of the default compose stack. CI ignores these explicitly ([python_sdk_e2e_tests.yml:90](../../../.github/workflows/python_sdk_e2e_tests.yml#L90)).
+- **`tests/e2e/test_guardrails*.py` skip** unless the backend runs guardrails, which needs an inference service the compose stack doesn't have. See the module docstring of `test_guardrails.py` to run them.
 - **MinIO creds** — only relevant in Option B (dev-runner). Option A's backend container already has them baked in.
 
 ### Debugging a failing e2e test

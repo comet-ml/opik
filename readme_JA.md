@@ -230,10 +230,6 @@ powershell -ExecutionPolicy ByPass -c ".\\opik.ps1"
 # インフラ + バックエンドサービスを起動
 ./opik.sh --backend
 
-# 任意のプロファイルで guardrails を有効化
-./opik.sh --guardrails # Opik スイート全体と guardrails
-./opik.sh --backend --guardrails # インフラ + バックエンドと guardrails
-
 # 起動前にソースからコンテナをビルド
 ./opik.sh --build
 

@@ -13,9 +13,8 @@ Opik supports Docker Compose profiles to start different combinations of service
 
 1. **Infrastructure Services** (always enabled): MySQL, Redis, ClickHouse, ZooKeeper, MinIO etc.
 2. **Backend Services** (`backend`): Infrastructure (automatic) + Backend, Python Backend services etc.
-3. **Opik Services** (`opik`): The full Opik suite including all infrastructure and services, except for Guardrails services
-4. **Guardrails** (`guardrails`): Guardrails services, meant to be combined with other profiles. Guardrails are always optional by default, even for the full Opik suite, unless explicitly enabled
-5. **Opik with OpenTelemetry** (`opik-otel`): The full Opik suite plus Jaeger and OpenTelemetry Collector for observability
+3. **Opik Services** (`opik`): The full Opik suite including all infrastructure and services
+4. **Opik with OpenTelemetry** (`opik-otel`): The full Opik suite plus Jaeger and OpenTelemetry Collector for observability
 
 ### Profile Usage Examples
 
@@ -31,22 +30,10 @@ docker compose up -d
 docker compose --profile backend up -d
 ```
 
-**Start full Opik suite (all infrastructure and services, except guardrails):**
+**Start full Opik suite (all infrastructure and services):**
 
 ```bash
 docker compose --profile opik up -d
-```
-
-**Start backend + guardrails:**
-
-```bash
-docker compose --profile backend --profile guardrails up -d
-```
-
-**Start full Opik suite + guardrails:**
-
-```bash
-docker compose --profile opik --profile guardrails up -d
 ```
 
 **Start full Opik suite + OpenTelemetry:**
@@ -65,7 +52,6 @@ Instead of running `docker compose` directly, you can use the `opik.sh` script (
 | -------------- | --------------------------------------------------------------------------------------- |
 | `--infra`      | Start only the infrastructure services (MySQL, Redis, ClickHouse, ZooKeeper, MinIO etc.) |
 | `--backend`    | Start the infrastructure and backend services                                            |
-| `--guardrails` | Enable guardrails, can be combined with the other start options                          |
 | `--build`      | Build the containers from source before starting                                         |
 | `--verify`     | Check that all containers are healthy                                                    |
 | `--stop`       | Stop all containers                                                                      |

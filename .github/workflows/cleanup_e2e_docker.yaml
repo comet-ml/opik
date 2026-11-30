@@ -28,7 +28,6 @@ env:
   IMAGES: >-
     opik-backend
     opik-python-backend
-    opik-guardrails-backend
 
 jobs:
   cleanup:

@@ -215,8 +215,6 @@ rules:
         label: Backend (Java API / internal)
       - prefix: apps/opik-python-backend/
         label: Python backend
-      - prefix: apps/opik-guardrails-backend/
-        label: Guardrails backend
       - prefix: apps/opik-sandbox-executor-python/
         label: Sandbox executor
       - prefix: deployment/
