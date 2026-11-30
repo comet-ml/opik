@@ -720,6 +720,11 @@ onlineScoring:
   # pending the pre-evaluation dispatch delay (OPIK-7224).
   attachmentFetchMaxRetries: 5
   attachmentFetchRetryDelay: 300ms
+  # Default: 1d
+  # Description: How long the UI can read why a rule has not scored an experiment trace yet; after it the rule's
+  #   logs remain the record. Every status written renews it. 1h-1d, and at least twice every stream's
+  #   pendingMessageDuration, so a retrying status outlasts the wait for the next delivery.
+  scoringStatusTtl: 1d
   ## scorer: options from AutomationRuleEvaluatorType
   ## streamName: the name of the stream in redis
   ## codec: 'json' when there are non-java consumers, 'java' for java consumers only
@@ -1119,6 +1124,7 @@ topics:
     find:
       maxRowsToRead: 30000000
       maxMemoryUsage: 1073741824
+      minNarrowedSpan: 1m
       maxExecutionTime: 30s
       maxThreads: 2
       createdAtSlack: 1d
@@ -1130,7 +1136,7 @@ topics:
     windowDays: 30
     maxVectors: 100000
     llmDeadline: 120s
-    namingDeadline: 30s
+    namingDeadline: 120s
     verifyDeadline: 60s
     readTimeout: 120s
     countTimeout: 60s
@@ -1140,6 +1146,7 @@ topics:
     insertRetries: 3
     insertBackoff: 500ms
     insertSlack: 30s
+    deletedCheckBatchSize: 1000
     read:
       maxRowsToRead: 300000000
       maxMemoryUsage: 1073741824
@@ -1175,9 +1182,14 @@ topics:
     planInterval: 5m
     leaseSlack: 1m
     requeueWait: 5s
+    # Off, unlike config.yml: a test's plans are the ones it makes. A test of the plan after a run turns it on.
+    planAfterRun: false
   filter:
     maxExecutionTime: 30s
     maxMemoryUsage: 4294967296
+    firstPageWindow: 1h
+    maxSpans: 1
+    spanGrowth: 8
   algorithm:
     minGroups: 30
     maxGroups: 50
@@ -1190,6 +1202,7 @@ topics:
     authorMaxExamples: 10
     assignMinCosine: 0.75
     otherGate: 0.95
+    mergeCosine: 0.96
     maxTopics: 10
     provisionalBelow: 1000
     nightlyMinCandidate: 20
@@ -1201,10 +1214,12 @@ topics:
     recentDays: 7
     retireShare: 0.005
     retireNights: 3
-    nightlyMinTightness: 0.80
-    nightlyBigShare: 0.02
+    nightlyMinTightness: 0.77
+    nightlyBigShare: 0.01
     nightlySameMemory: 0.95
     nightlyVerifyTokensPerPair: 25
+    authorTokensPerTopic: 60
+    authorTokensPerGroup: 20
     nightlyTopicExamples: 4
     verifyTopicExamples: 3
     verifyGroupExamples: 5
@@ -1213,7 +1228,7 @@ topics:
     maxMemoryUsage: 1073741824
     maxThreads: 2
     priority: 0
-    maxBlockSize: 8192
+    maxBlockSize: 1024
     budget: 10s
   # Small, so the tests delete over more than one batch.
   storage:
@@ -1574,8 +1589,8 @@ webhook:
   # Default: 1s
   # Description: HTTP connection timeout for webhook calls
   connectionTimeout: 1s
-  # Default: relaxed
-  # Description: Outbound destination policy for webhook URLs; tests target local mock servers
+  # Default: strict
+  # Description: Outbound destination policy for webhook URLs; relaxed here because tests target local mock servers
   destinationGuard: "relaxed"
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
@@ -1680,6 +1695,9 @@ annotationQueueRouting:
   # Description: Maximum number of buffer members read per page when flushing, and therefore the most entities one
   #   stream message can carry (100-5000)
   jobBatchSize: 1000
+  # Default: 4
+  # Description: Automation filter searches one routing message runs at once (1-16)
+  searchConcurrency: 4
   # Default: 1s
   # Description: How often to poll Redis for new routing work. Together with consumerBatchSize and
   #   claimIntervalRatio this sets the throughput ceiling: new messages per second per replica is about

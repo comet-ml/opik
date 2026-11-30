@@ -15,6 +15,7 @@ import com.comet.opik.api.DatasetItemUpdate;
 import com.comet.opik.api.DatasetItemsDelete;
 import com.comet.opik.api.DatasetType;
 import com.comet.opik.api.DatasetVersion;
+import com.comet.opik.api.DatasetVersionDiff;
 import com.comet.opik.api.DatasetVersionSummary;
 import com.comet.opik.api.DatasetVersionTag;
 import com.comet.opik.api.DatasetVersionUpdate;
@@ -47,6 +48,7 @@ import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.sorting.Direction;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.DatasetVersionDAO;
+import com.comet.opik.domain.DatasetVersionDiffStats;
 import com.comet.opik.domain.DatasetVersionService;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.SpanEnrichmentOptions;
@@ -65,6 +67,7 @@ import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import io.r2dbc.spi.Statement;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
 import org.apache.hc.core5.http.HttpStatus;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -423,6 +426,31 @@ class DatasetVersionResourceTest {
                 // Then
                 assertThat(response.getStatusInfo().getStatusCode()).isEqualTo(expectedStatus);
             }
+        }
+    }
+
+    @Nested
+    @DisplayName("Compare Versions:")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class CompareVersions {
+
+        @Test
+        @DisplayName("Success: latest compared with draft reports every item unchanged")
+        void compareVersions__whenLatestWithDraft__thenReturnAllItemsUnchanged() {
+            var datasetId = createDataset(UUID.randomUUID().toString());
+            var itemCount = RandomUtils.secure().randomInt(1, 7);
+            createDatasetItems(datasetId, itemCount);
+
+            var actualDiff = datasetResourceClient.compareVersions(datasetId, null, null, API_KEY, TEST_WORKSPACE);
+
+            var expectedDiff = DatasetVersionDiff.builder()
+                    .fromVersion(DatasetVersionService.LATEST_TAG)
+                    .toVersion("draft")
+                    .statistics(DatasetVersionDiffStats.builder()
+                            .itemsUnchanged(itemCount)
+                            .build())
+                    .build();
+            assertThat(actualDiff).isEqualTo(expectedDiff);
         }
     }
 
