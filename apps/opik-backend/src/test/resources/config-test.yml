@@ -1124,6 +1124,7 @@ topics:
     find:
       maxRowsToRead: 30000000
       maxMemoryUsage: 1073741824
+      minNarrowedSpan: 1m
       maxExecutionTime: 30s
       maxThreads: 2
       createdAtSlack: 1d
@@ -1135,7 +1136,7 @@ topics:
     windowDays: 30
     maxVectors: 100000
     llmDeadline: 120s
-    namingDeadline: 30s
+    namingDeadline: 120s
     verifyDeadline: 60s
     readTimeout: 120s
     countTimeout: 60s
@@ -1145,6 +1146,7 @@ topics:
     insertRetries: 3
     insertBackoff: 500ms
     insertSlack: 30s
+    deletedCheckBatchSize: 1000
     read:
       maxRowsToRead: 300000000
       maxMemoryUsage: 1073741824
@@ -1180,9 +1182,14 @@ topics:
     planInterval: 5m
     leaseSlack: 1m
     requeueWait: 5s
+    # Off, unlike config.yml: a test's plans are the ones it makes. A test of the plan after a run turns it on.
+    planAfterRun: false
   filter:
     maxExecutionTime: 30s
     maxMemoryUsage: 4294967296
+    firstPageWindow: 1h
+    maxSpans: 1
+    spanGrowth: 8
   algorithm:
     minGroups: 30
     maxGroups: 50
@@ -1195,6 +1202,7 @@ topics:
     authorMaxExamples: 10
     assignMinCosine: 0.75
     otherGate: 0.95
+    mergeCosine: 0.96
     maxTopics: 10
     provisionalBelow: 1000
     nightlyMinCandidate: 20
@@ -1206,10 +1214,12 @@ topics:
     recentDays: 7
     retireShare: 0.005
     retireNights: 3
-    nightlyMinTightness: 0.80
-    nightlyBigShare: 0.02
+    nightlyMinTightness: 0.77
+    nightlyBigShare: 0.01
     nightlySameMemory: 0.95
     nightlyVerifyTokensPerPair: 25
+    authorTokensPerTopic: 60
+    authorTokensPerGroup: 20
     nightlyTopicExamples: 4
     verifyTopicExamples: 3
     verifyGroupExamples: 5
@@ -1579,8 +1589,8 @@ webhook:
   # Default: 1s
   # Description: HTTP connection timeout for webhook calls
   connectionTimeout: 1s
-  # Default: relaxed
-  # Description: Outbound destination policy for webhook URLs; tests target local mock servers
+  # Default: strict
+  # Description: Outbound destination policy for webhook URLs; relaxed here because tests target local mock servers
   destinationGuard: "relaxed"
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']

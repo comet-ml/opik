@@ -545,6 +545,26 @@ class TopicsDaoStorageTest {
     }
 
     @Test
+    @DisplayName("the deleted-traces check deletes the just-inserted rows of traces with no vector left, and keeps the "
+            + "rest")
+    void deletedTracesCheckDropsRowsWithoutVectors() {
+        var workspaceId = newId().toString();
+        var projectId = newId();
+        data.seed(workspaceId, projectId, 0, BUILT);
+        var ids = TRACES.traceIds().subList(0, 4);
+        vectorsDAO.deleteByTraceIds(Set.copyOf(ids.subList(0, 2)), projectId)
+                .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)
+                        .put(RequestContext.USER_NAME, RequestContext.SYSTEM_USER))
+                .block();
+        var topicId = newId();
+        var rows = insertRunRows(workspaceId, projectId, newId(), ids, List.of(topicId, topicId, topicId, topicId));
+
+        assertThat(traceTopicsDAO.deleteRowsOfDeletedTraces(rows).block()).isEqualTo(2);
+
+        assertThat(data.traceTopics(workspaceId, projectId)).containsExactlyInAnyOrderElementsOf(rows.subList(2, 4));
+    }
+
+    @Test
     @DisplayName("retention deletes the rows of traces below the cutoff, and keeps experiment-linked, newer and other "
             + "workspaces' traces")
     void retentionDeletesBelowTheCutoff() {
@@ -1095,8 +1115,7 @@ class TopicsDaoStorageTest {
         var updated = template.inTransaction(WRITE, handle -> handle.attach(TopicDAO.class)
                 .updateTopics(List.of(kept)));
         assertThat(updated).containsExactly(1);
-        assertThat(data.topics(projectId)).singleElement()
-                .isEqualTo(kept.toBuilder().name(topic.name()).definition(topic.definition()).build());
+        assertThat(data.topics(projectId)).singleElement().isEqualTo(kept);
 
         var savedAt = NIGHT.plus(Duration.ofDays(1));
         template.inTransaction(WRITE, handle -> {
@@ -1115,18 +1134,20 @@ class TopicsDaoStorageTest {
 
     @Test
     @DisplayName("the night's candidates are the projects with a saved list that the night has not looked at and that "
-            + "have no run in flight, of the given workspaces only")
+            + "have no run in flight, of the given workspaces only, each with whether its project was deleted")
     void nightDue() {
         var workspaceId = newId().toString();
         var due = newId();
+        var deleted = newId();
         var looked = newId();
         var inFlight = newId();
         var listless = newId();
         var elsewhere = newId();
         var night = LocalDate.ofInstant(NIGHT, ZoneOffset.UTC).plusDays(1);
-        for (var projectId : List.of(due, looked, inFlight)) {
+        for (var projectId : List.of(due, deleted, looked, inFlight)) {
             data.savedList(workspaceId, projectId, NIGHT, BUILT);
         }
+        data.project(workspaceId, due);
         data.savedList(newId().toString(), elsewhere, NIGHT, BUILT);
         template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(TopicProjectDAO.class);
@@ -1139,7 +1160,8 @@ class TopicsDaoStorageTest {
         var found = template.inTransaction(READ_ONLY, handle -> handle.attach(TopicProjectDAO.class)
                 .findNightDue(List.of(workspaceId), night, TopicsNight.windowTo(night)));
 
-        assertThat(found).singleElement().isEqualTo(data.topicProject(due));
+        assertThat(found).containsExactlyInAnyOrder(new TopicProjectDAO.NightDue(data.topicProject(due), false),
+                new TopicProjectDAO.NightDue(data.topicProject(deleted), true));
     }
 
     @Test
@@ -1250,7 +1272,8 @@ class TopicsDaoStorageTest {
 
         assertThat(tonight).isEmpty();
         assertThat(notReached).isEmpty();
-        assertThat(nextNight).singleElement().isEqualTo(data.topicProject(projectId));
+        assertThat(nextNight).singleElement().extracting(TopicProjectDAO.NightDue::project)
+                .isEqualTo(data.topicProject(projectId));
     }
 
     /** Whether the night's triage pauses the project, as the night pass reads it. */

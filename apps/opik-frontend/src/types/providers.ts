@@ -14,6 +14,18 @@ export enum PROVIDER_TYPE {
 
 export type COMPOSED_PROVIDER_TYPE = PROVIDER_TYPE | string;
 
+export type OpenRouterRegion = "global" | "eu" | "us" | "unknown";
+
+export type UnavailableDecisionModel = {
+  model: string;
+  region: OpenRouterRegion;
+};
+
+export type OpenRouterRegionInfo = {
+  region: OpenRouterRegion;
+  unavailable_decision_models?: UnavailableDecisionModel[];
+};
+
 export interface ProviderGridOption {
   value: COMPOSED_PROVIDER_TYPE;
   label: string;
@@ -386,6 +398,7 @@ export enum PROVIDER_MODEL_TYPE {
   INCLUSIONAI_LING_3_0_TINY = "inclusionai/ling-3.0-tiny",
   INCLUSIONAI_LING_3_0_TINY_FREE = "inclusionai/ling-3.0-tiny:free",
   INCLUSIONAI_LING_3_1_FLASH = "inclusionai/ling-3.1-flash",
+  INCLUSIONAI_LING_3_2_FLASH = "inclusionai/ling-3.2-flash",
   INCLUSIONAI_LING_3_2_FLASH_FREE = "inclusionai/ling-3.2-flash:free",
   INCLUSIONAI_LINGSANTE_3_1_AIR_VL = "inclusionai/lingsante-3.1-air-vl",
   INCLUSIONAI_RING_2_6_1T = "inclusionai/ring-2.6-1t",

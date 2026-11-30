@@ -6,8 +6,10 @@ import com.comet.opik.api.DatasetItemBatch;
 import com.comet.opik.api.DatasetItemSource;
 import com.comet.opik.api.EvaluatorItem;
 import com.comet.opik.api.EvaluatorType;
+import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.ManualEvaluationEntityType;
 import com.comet.opik.api.ManualEvaluationRequest;
+import com.comet.opik.api.ProviderApiKey;
 import com.comet.opik.api.ReactServiceErrorResponse;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.TestSuiteMetadataKeys;
@@ -57,6 +59,7 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.AutomationRuleEvaluatorResourceClient;
 import com.comet.opik.api.resources.utils.resources.DatasetResourceClient;
+import com.comet.opik.api.resources.utils.resources.LlmProviderApiKeyResourceClient;
 import com.comet.opik.api.resources.utils.resources.ManualEvaluationResourceClient;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
@@ -995,6 +998,43 @@ class AutomationRuleEvaluatorsResourceTest {
                     invalidEvaluator, WORKSPACE_NAME, API_KEY, HttpStatus.SC_BAD_REQUEST)) {
                 assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
                         .contains("Model 'gpt-4o' has no Decisions API");
+            }
+        }
+
+        @Test
+        @DisplayName("create and update evaluator: when the workspace's OpenRouter region doesn't serve Jev, then reject an enabled Jev rule")
+        void createAndUpdateEvaluator__whenOpenRouterRegionDoesNotServeJev__thenBadRequestUnlessDisabled() {
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(20);
+            AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, UUID.randomUUID().toString(),
+                    USER);
+            new LlmProviderApiKeyResourceClient(client).createProviderApiKey(ProviderApiKey.builder()
+                    .provider(LlmProvider.OPEN_ROUTER)
+                    .apiKey(UUID.randomUUID().toString())
+                    .baseUrl("https://eu.openrouter.ai/api/v1")
+                    .build(), apiKey, workspaceName, HttpStatus.SC_CREATED);
+            var jevEvaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .code(jevCode(LlmAsJudgeOutputSchemaType.BOOLEAN))
+                    .enabled(true)
+                    .build();
+
+            try (var actualResponse = evaluatorsResourceClient.createEvaluator(
+                    jevEvaluator, workspaceName, apiKey, HttpStatus.SC_BAD_REQUEST)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
+                        .isEqualTo("TypeSafe Jev is not available in OpenRouter's EU region (OpenRouter serves it"
+                                + " only on openrouter.ai), so this rule needs another model");
+            }
+
+            var id = evaluatorsResourceClient.createEvaluator(
+                    jevEvaluator.toBuilder().enabled(false).build(), workspaceName, apiKey);
+            var enablingUpdate = factory.manufacturePojo(AutomationRuleEvaluatorUpdateLlmAsJudge.class).toBuilder()
+                    .code(jevCode(LlmAsJudgeOutputSchemaType.BOOLEAN))
+                    .enabled(true)
+                    .build();
+            try (var actualResponse = evaluatorsResourceClient.updateEvaluator(
+                    id, workspaceName, enablingUpdate, apiKey, HttpStatus.SC_BAD_REQUEST)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
+                        .contains("OpenRouter's EU region");
             }
         }
 

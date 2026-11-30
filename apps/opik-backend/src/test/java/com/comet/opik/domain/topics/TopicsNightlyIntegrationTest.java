@@ -22,12 +22,14 @@ import com.comet.opik.domain.ailabels.AiLabelWorkspaceDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -60,8 +62,10 @@ import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +75,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
@@ -87,6 +92,12 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
 /**
  * The night pass of the planner and the nightly update as a black box, against real MySQL, ClickHouse and Redis, with
@@ -100,6 +111,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
 class TopicsNightlyIntegrationTest {
+
+    private static final java.time.Duration PLAN_BUDGET = java.time.Duration.ofMinutes(2);
 
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
@@ -321,11 +334,12 @@ class TopicsNightlyIntegrationTest {
         });
         var untouched = Map.of(lookedAt, data.topicProject(lookedAt), running, data.topicProject(running));
         var reader = InMemoryMetricReader.create();
-        var queued = new ArrayList<TopicsRunPlanner.Planned>();
+        var queued = new ArrayList<PlannedRun>();
 
-        assertThat(pass(reader).plan(Instant.now(), 10, capture(queued)).block()).isEqualTo(1);
+        assertThat(pass(reader).plan(Instant.now(), PlanDeadline.after(PLAN_BUDGET), 10, capture(queued)).block())
+                .isEqualTo(1);
 
-        assertThat(queued).containsExactly(new TopicsRunPlanner.Planned(workspaceId, built,
+        assertThat(queued).containsExactly(new PlannedRun(workspaceId, built,
                 TopicProject.RunMode.UPDATE, today(), FIXTURE.size()));
         for (var reason : List.of("deleted", "already_saved", "paused", "small")) {
             assertThat(TopicsMetricsReader.sum(reader, "topics.nightly.decisions", "decision", "skip", "reason",
@@ -345,7 +359,8 @@ class TopicsNightlyIntegrationTest {
         var workspaceId = enabledWorkspace();
         var projectId = discovered(workspaceId);
         plant(workspaceId, projectId);
-        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(aResponse().withStatus(500)));
+        // A failed call no longer fails the night; an answer that breaks the schema still does.
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(schemaViolation()));
         int failures = opikConfig.getTopics().getNightly().getPauseFailures();
         // A failed update saves nothing, so the same night can be asked for again.
         for (int i = 0; i < failures; i++) {
@@ -356,14 +371,15 @@ class TopicsNightlyIntegrationTest {
         }
         var failed = data.topicProject(projectId);
         assertThat(failed.runStatus()).isEqualTo(TopicProject.RunStatus.FAILED);
-        assertThat(failed.runErrorCode()).isEqualTo(TopicProject.RunError.LLM_ERROR);
+        assertThat(failed.runErrorCode()).isEqualTo(TopicProject.RunError.LLM_BAD_ANSWER);
         assertThat(failed.failedRuns()).isEqualTo(failures);
-        var queued = new ArrayList<TopicsRunPlanner.Planned>();
+        var queued = new ArrayList<PlannedRun>();
         int from = logEvents().size();
 
         // Tomorrow's night, within its budget: a failed update queued tonight waits for it.
         var tomorrowNight = todayStart().plusSeconds(86_400 + 2 * 3_600 + 60);
-        pass(InMemoryMetricReader.create()).plan(tomorrowNight, 10, capture(queued)).block();
+        pass(InMemoryMetricReader.create()).plan(tomorrowNight, PlanDeadline.after(PLAN_BUDGET), 10, capture(queued))
+                .block();
 
         assertThat(queued).noneMatch(planned -> planned.projectId().equals(projectId));
         var events = logEvents();
@@ -396,17 +412,21 @@ class TopicsNightlyIntegrationTest {
         data.savedList(workspaceId, older, yesterdayStart().minusSeconds(2 * 86_400), FIXTURE.size());
         var newer = seededList(workspaceId, FIXTURE.size());
         var reader = InMemoryMetricReader.create();
-        var queued = new ArrayList<TopicsRunPlanner.Planned>();
+        var queued = new ArrayList<PlannedRun>();
 
-        assertThat(pass(reader).plan(Instant.now(), 0, capture(queued)).block()).isZero();
+        assertThat(pass(reader).plan(Instant.now(), PlanDeadline.after(PLAN_BUDGET), 0, capture(queued)).block())
+                .isZero();
         assertThat(data.topicProject(gone).lastNight()).isEqualTo(today());
         assertThat(queued).isEmpty();
 
-        assertThat(pass(reader).plan(Instant.now(), 1, planned -> Mono.empty()).block()).isZero();
+        assertThat(
+                pass(reader).plan(Instant.now(), PlanDeadline.after(PLAN_BUDGET), 1, planned -> Mono.empty()).block())
+                .isZero();
         assertThat(data.topicProject(older).lastNight()).isNull();
 
-        assertThat(pass(reader).plan(Instant.now(), 1, capture(queued)).block()).isEqualTo(1);
-        assertThat(queued).extracting(TopicsRunPlanner.Planned::projectId).containsExactly(older);
+        assertThat(pass(reader).plan(Instant.now(), PlanDeadline.after(PLAN_BUDGET), 1, capture(queued)).block())
+                .isEqualTo(1);
+        assertThat(queued).extracting(PlannedRun::projectId).containsExactly(older);
         assertThat(data.topicProject(newer).lastNight()).isNull();
     }
 
@@ -427,16 +447,130 @@ class TopicsNightlyIntegrationTest {
         var notReachedBefore = data.topicProject(notReached);
         var lookedBefore = data.topicProject(looked);
         opikConfig.getTopics().getNightly().setBudget(Duration.milliseconds(1));
+        // Redis is shared with other test classes, whose own plans after the budget may have ended this night already.
+        var night = TopicsNight.current(opikConfig.getTopics().getNightly().getSchedule(), Instant.now()).orElseThrow();
+        lockService.unlockUsingToken(new LockService.Lock("topics:nightly:end:" + night.date())).block();
         var reader = InMemoryMetricReader.create();
         var pass = pass(reader);
 
-        assertThat(pass.plan(Instant.now(), 10, planned -> Mono.empty()).block()).isZero();
-        assertThat(pass.plan(Instant.now(), 10, planned -> Mono.empty()).block()).isZero();
+        assertThat(pass.plan(Instant.now(), PlanDeadline.after(PLAN_BUDGET), 10, planned -> Mono.empty()).block())
+                .isZero();
+        assertThat(pass.plan(Instant.now(), PlanDeadline.after(PLAN_BUDGET), 10, planned -> Mono.empty()).block())
+                .isZero();
 
         assertThat(data.topicProject(notReached))
                 .isEqualTo(notReachedBefore.toBuilder().notReachedNights(1).build());
         assertThat(data.topicProject(looked)).isEqualTo(lookedBefore);
         assertThat(TopicsMetricsReader.sum(reader, "topics.nightly.nights", "outcome", "finished")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("the night queues one workspace at a time in turn, stalest first within each: a workspace with three "
+            + "stale projects does not take both free slots from one with a fresher project")
+    void nightSharesTheSlotsAcrossWorkspaces() {
+        var crowded = enabledWorkspace();
+        var stalest = seededList(crowded, FIXTURE.size(), 5);
+        seededList(crowded, FIXTURE.size(), 4);
+        seededList(crowded, FIXTURE.size(), 3);
+        var other = enabledWorkspace();
+        var fresher = seededList(other, FIXTURE.size(), 1);
+        var queued = new ArrayList<PlannedRun>();
+
+        assertThat(pass(InMemoryMetricReader.create())
+                .plan(Instant.now(), PlanDeadline.after(PLAN_BUDGET), 2, capture(queued)).block()).isEqualTo(2);
+
+        assertThat(queued).extracting(PlannedRun::projectId).containsExactly(stalest, fresher);
+    }
+
+    @Test
+    @DisplayName("the night counts a workspace only when its turn comes: with five workspaces of two projects and two "
+            + "free slots it counts two workspaces, queues one project in each, and records nothing on a project it "
+            + "counted but did not queue")
+    void nightCountsLazily() {
+        var workspaces = IntStream.range(0, 5).mapToObj(i -> enabledWorkspace()).toList();
+        var projects = workspaces.stream()
+                .flatMap(workspaceId -> Stream.of(seededList(workspaceId, FIXTURE.size()),
+                        seededList(workspaceId, FIXTURE.size())))
+                .toList();
+        var queued = new ArrayList<PlannedRun>();
+
+        assertThat(pass(InMemoryMetricReader.create())
+                .plan(Instant.now(), PlanDeadline.after(PLAN_BUDGET), 2, capture(queued)).block()).isEqualTo(2);
+
+        assertThat(queued).extracting(PlannedRun::workspaceId).doesNotHaveDuplicates();
+        assertThat(data.finishedQueries("topics:count_window", workspaces)).isEqualTo(2);
+        var queuedIds = queued.stream().map(PlannedRun::projectId).toList();
+        for (var projectId : projects) {
+            assertThat(data.topicProject(projectId).lastNight()).as(projectId.toString())
+                    .isEqualTo(queuedIds.contains(projectId) ? today() : null);
+        }
+    }
+
+    @Test
+    @DisplayName("the night records a workspace's small projects skipped as small and its projects whose count fails "
+            + "as count_failed, and queues none of them")
+    void nightRecordsSmallAndCountFailed() {
+        var workspaceId = enabledWorkspace();
+        var small = List.of(seededList(workspaceId, SMALL), seededList(workspaceId, SMALL),
+                seededList(workspaceId, SMALL));
+        var failed = Set.of(seededList(workspaceId, FIXTURE.size()), seededList(workspaceId, FIXTURE.size()));
+        // A real count cannot be made to fail on demand: these projects' counts fail as a guard trip makes them.
+        var failing = spy(windowDAO);
+        doAnswer(invocation -> invocation.<Collection<UUID>>getArgument(1).stream().anyMatch(failed::contains)
+                ? Mono.error(new IllegalStateException("count failed"))
+                : invocation.callRealMethod())
+                .when(failing).countByProject(anyString(), anyCollection(), any(), any(), anyLong());
+        var config = opikConfig.getTopics();
+        var reader = InMemoryMetricReader.create();
+        var pass = pass(new TopicsDiscoveryCandidates(config, template, failing, new TopicsBackfillGate(config)),
+                reader);
+        var queued = new ArrayList<PlannedRun>();
+
+        assertThat(pass.plan(Instant.now(), PlanDeadline.after(PLAN_BUDGET), 10, capture(queued)).block()).isZero();
+
+        assertThat(queued).isEmpty();
+        assertThat(TopicsMetricsReader.sum(reader, "topics.nightly.decisions", "decision", "skip", "reason", "small"))
+                .isEqualTo(3);
+        assertThat(TopicsMetricsReader.sum(reader, "topics.nightly.decisions", "decision", "count_failed"))
+                .isEqualTo(2);
+        for (var projectId : Stream.concat(small.stream(), failed.stream()).toList()) {
+            assertThat(data.topicProject(projectId).lastNight()).as(projectId.toString()).isEqualTo(today());
+        }
+    }
+
+    @Test
+    @DisplayName("one deadline covers the night pass and the discovery phase: with counts that take 30 s and a 1 s "
+            + "plan budget, the plan cuts them, ends within 1.8 s and queues nothing")
+    void oneDeadlinePerPlan(@Jit TopicsRunReconciler reconciler, @Jit TopicsRunPublisher publisher) {
+        var workspaceId = enabledWorkspace();
+        var listed = seededList(workspaceId, FIXTURE.size());
+        var listless = ID_GENERATOR.generateId();
+        data.seed(workspaceId, listless, 0, FIXTURE.size(), todayStart());
+        var listedBefore = data.topicProject(listed);
+        // A real count cannot be made slow on demand.
+        var slow = spy(windowDAO);
+        doAnswer(invocation -> Mono.delay(java.time.Duration.ofSeconds(30)).thenReturn(Map.<UUID, Long>of()))
+                .when(slow).countByProject(anyString(), anyCollection(), any(), any(), anyLong());
+        var config = opikConfig.getTopics();
+        var slowCandidates = new TopicsDiscoveryCandidates(config, template, slow, new TopicsBackfillGate(config));
+        var slowPass = pass(slowCandidates, InMemoryMetricReader.create());
+        var slowPlanner = new TopicsRunPlanner(config, template, workspaceService, store, reconciler, slowCandidates,
+                publisher, new TopicsBackfillGate(config), slowPass, lockService);
+        var budget = config.getRuns().getPlanBudget();
+        config.getRuns().setPlanBudget(Duration.seconds(1));
+        try {
+            long started = System.nanoTime();
+
+            assertThat(slowPlanner.plan(Instant.now()).block()).isZero();
+
+            assertThat(java.time.Duration.ofNanos(System.nanoTime() - started))
+                    .isLessThan(java.time.Duration.ofMillis(1_800));
+        } finally {
+            config.getRuns().setPlanBudget(budget);
+        }
+        assertThat(data.topicProject(listed)).isEqualTo(listedBefore);
+        var listlessRow = data.topicProject(listless);
+        assertThat(listlessRow == null ? null : listlessRow.runId()).isNull();
     }
 
     @Test
@@ -628,8 +762,8 @@ class TopicsNightlyIntegrationTest {
     }
 
     @Test
-    @DisplayName("a failing verify call fails the run with llm_error, asks nothing more and leaves the previous "
-            + "night's list")
+    @DisplayName("a failing verify call leaves the groups it checked in Other and the night saves: no second naming "
+            + "call, no new topic, the failure in degraded_calls, and failed_runs does not grow")
     void verifyFails() {
         var workspaceId = enabledWorkspace();
         var projectId = discovered(workspaceId);
@@ -638,40 +772,56 @@ class TopicsNightlyIntegrationTest {
         plant(workspaceId, projectId);
         stubNightly(assignAll(), null);
 
-        var result = runNight(Instant.now());
+        assertThat(runNight(Instant.now()).saved()).isEqualTo(1);
 
-        // Read as "no pair verified", a failed verify would turn the naming's assigns into new topics.
-        assertThat(result.failed()).isEqualTo(1);
         var update = nightlyRun(projectId);
-        // The client may retry the failed call: the night asks nothing after it.
         assertThat(requests()).extracting(request -> request.path("request_id").asText())
-                .startsWith(update.runId() + ":naming", update.runId() + ":verify_naming")
+                .contains(update.runId() + ":naming", update.runId() + ":verify_naming")
                 .doesNotContain(update.runId() + ":naming_new");
-        assertFailedNight(projectId, row, update.runId(), TopicProject.RunError.LLM_ERROR);
-        assertThat(data.topics(projectId)).isEqualTo(topics);
+        assertDegraded(update, "verify_naming", TopicProject.RunError.LLM_ERROR);
+        assertThat(update.stats().path("forced").path("other_failed").asInt()).isPositive();
+        assertThat(data.topics(projectId)).extracting(Topic::id)
+                .containsExactlyElementsOf(topics.stream().map(Topic::id).toList());
+        assertSavedNight(projectId, row, update.runId(), todayStart(), today());
     }
 
     @Test
-    @DisplayName("a failing naming call fails the run and leaves the previous night's list, its prototypes and labels")
+    @DisplayName("a failing naming call leaves the planted groups in Other and the night saves, so failed_runs does "
+            + "not grow; the next night, with the naming back, births the planted theme")
     void namingFails() {
         var workspaceId = enabledWorkspace();
         var projectId = discovered(workspaceId);
         var topics = data.topics(projectId);
         var row = data.topicProject(projectId);
-        var labels = data.traceTopics(workspaceId, projectId);
         plant(workspaceId, projectId);
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(aResponse().withStatus(500)));
 
-        var result = runNight(Instant.now());
+        assertThat(runNight(Instant.now()).saved()).isEqualTo(1);
 
-        assertThat(result.failed()).isEqualTo(1);
-        assertFailedNight(projectId, row, nightlyRun(projectId).runId(), TopicProject.RunError.LLM_ERROR);
-        assertThat(data.topics(projectId)).isEqualTo(topics);
-        assertThat(data.traceTopics(workspaceId, projectId)).containsExactlyInAnyOrderElementsOf(labels);
+        var update = nightlyRun(projectId);
+        assertDegraded(update, "naming", TopicProject.RunError.LLM_ERROR);
+        assertThat(update.stats().path("born").asInt()).isZero();
+        assertThat(data.topics(projectId)).extracting(Topic::id)
+                .containsExactlyElementsOf(topics.stream().map(Topic::id).toList());
+        assertSavedNight(projectId, row, update.runId(), todayStart(), today());
+
+        var tomorrow = today().plusDays(1);
+        var saved = data.topicProject(projectId);
+        stubNightly(NAMED, sameAnswers());
+
+        assertThat(runNight(tomorrow.atStartOfDay(ZoneOffset.UTC).toInstant().plusSeconds(60)).saved()).isEqualTo(1);
+
+        var next = nightlyRun(projectId);
+        assertThat(next.stats().has("degraded_calls")).isFalse();
+        assertThat(data.topics(projectId)).filteredOn(topic -> topic.name().equals(NEW_THEME)).singleElement()
+                .satisfies(topic -> assertThat(topic.born()).isEqualTo(tomorrow));
+        assertSavedNight(projectId, saved, next.runId(), tomorrow.atStartOfDay(ZoneOffset.UTC).toInstant(),
+                tomorrow);
     }
 
     @Test
-    @DisplayName("a naming call past its deadline fails the run with llm_timeout and leaves the previous night's list")
+    @DisplayName("a naming call past its deadline leaves the groups in Other and the night saves with llm_timeout in "
+            + "degraded_calls")
     void namingTimesOut() {
         var workspaceId = enabledWorkspace();
         var projectId = discovered(workspaceId);
@@ -689,9 +839,12 @@ class TopicsNightlyIntegrationTest {
             run.setNamingDeadline(namingDeadline);
         }
 
-        assertThat(result.failed()).isEqualTo(1);
-        assertFailedNight(projectId, row, nightlyRun(projectId).runId(), TopicProject.RunError.LLM_TIMEOUT);
-        assertThat(data.topics(projectId)).isEqualTo(topics);
+        assertThat(result.saved()).isEqualTo(1);
+        var update = nightlyRun(projectId);
+        assertDegraded(update, "naming", TopicProject.RunError.LLM_TIMEOUT);
+        assertThat(data.topics(projectId)).extracting(Topic::id)
+                .containsExactlyElementsOf(topics.stream().map(Topic::id).toList());
+        assertSavedNight(projectId, row, update.runId(), todayStart(), today());
     }
 
     @Test
@@ -954,6 +1107,45 @@ class TopicsNightlyIntegrationTest {
     }
 
     @Test
+    @DisplayName("a nightly update whose window traces are deleted while it names writes no trace_topics row for them")
+    void tracesDeletedDuringTheNight() {
+        var workspaceId = enabledWorkspace();
+        var projectId = discovered(workspaceId);
+        var row = data.topicProject(projectId);
+        plant(workspaceId, projectId);
+        // Traces of the night's window, which starts windowDays before today.
+        var windowFrom = todayStart().minus(opikConfig.getTopics().getRun().getWindowDays(), ChronoUnit.DAYS);
+        var deleted = data.traceTopics(workspaceId, projectId).stream()
+                .filter(label -> !label.traceCreatedAt().isBefore(windowFrom)).map(TraceTopic::traceId).distinct()
+                .limit(20).collect(Collectors.toUnmodifiableSet());
+        assertThat(deleted).hasSize(20);
+        stubAnswer(NAMED, NAMING_PROMPT, 3_000);
+        stubAnswer(sameAnswers(), VERIFY_PROMPT, 0);
+        int generatesBefore = wireMock.findAll(postRequestedFor(urlEqualTo(GENERATE_PATH))).size();
+
+        var queued = plan(Instant.now());
+        assertThat(queued).containsOnlyKeys(projectId);
+        // The night has read its window; while the LLM names the groups, the delete cascade runs for 20 of its traces.
+        Awaitility.await().atMost(30, TimeUnit.SECONDS).untilAsserted(() -> assertThat(
+                wireMock.findAll(postRequestedFor(urlEqualTo(GENERATE_PATH)))).hasSize(generatesBefore + 1));
+        vectorsDAO.deleteByTraceIds(deleted, projectId)
+                .then(traceTopicsDAO.deleteByTraceIds(deleted, projectId))
+                .contextWrite(context -> context.put(RequestContext.WORKSPACE_ID, workspaceId)
+                        .put(RequestContext.USER_NAME, "test"))
+                .block();
+        // The delete ran before the night's labelling pass.
+        assertThat(labels(workspaceId, projectId, queued.get(projectId))).isEmpty();
+        awaitEnded(projectId, queued.get(projectId));
+
+        var update = nightlyRun(projectId);
+        assertThat(update.status()).isEqualTo(TopicProject.RunStatus.SAVED);
+        int windowTraces = update.stats().path("window_traces").asInt();
+        assertSavedNight(projectId, row, update.runId(), todayStart(), today());
+        assertThat(data.traceTopics(workspaceId, projectId)).noneMatch(label -> deleted.contains(label.traceId()));
+        assertThat(windowLabels(workspaceId, projectId)).hasSize(windowTraces - deleted.size());
+    }
+
+    @Test
     @DisplayName("a run that outlasts projectTimeout fails with timeout and keeps the previous list; the night's other "
             + "project still saves")
     void projectTimeout() {
@@ -1041,12 +1233,16 @@ class TopicsNightlyIntegrationTest {
 
     /** A pass of its own, to read its metrics; its queue is the caller's, the night's end key in Redis the app's. */
     private TopicsNightPass pass(InMemoryMetricReader reader) {
+        return pass(candidates, reader);
+    }
+
+    private TopicsNightPass pass(TopicsDiscoveryCandidates candidates, InMemoryMetricReader reader) {
         return new TopicsNightPass(opikConfig.getTopics(), template, workspaceService, candidates,
                 TopicsMetricsReader.metrics(reader), workspaceNames, projectService, lockService);
     }
 
     /** A queue that records what it is given and returns a new run id. */
-    private static Function<TopicsRunPlanner.Planned, Mono<UUID>> capture(List<TopicsRunPlanner.Planned> queued) {
+    private static Function<PlannedRun, Mono<UUID>> capture(List<PlannedRun> queued) {
         return planned -> {
             queued.add(planned);
             return Mono.just(ID_GENERATOR.generateId());
@@ -1055,9 +1251,14 @@ class TopicsNightlyIntegrationTest {
 
     /** A project with {@code traces} vectors in tonight's window and a list saved for the night before. */
     private UUID seededList(String workspaceId, int traces) {
+        return seededList(workspaceId, traces, 1);
+    }
+
+    /** As {@link #seededList(String, int)}, with a list saved {@code nightsAgo} nights before tonight. */
+    private UUID seededList(String workspaceId, int traces, int nightsAgo) {
         var projectId = ID_GENERATOR.generateId();
         data.seed(workspaceId, projectId, 0, traces, todayStart());
-        listedYesterday(workspaceId, projectId);
+        listed(workspaceId, projectId, nightsAgo);
         return projectId;
     }
 
@@ -1112,7 +1313,12 @@ class TopicsNightlyIntegrationTest {
 
     /** A saved list with its window until yesterday's start, its labels complete: no run of its own is due. */
     private void listedYesterday(String workspaceId, UUID projectId) {
-        data.savedList(workspaceId, projectId, yesterdayStart(), FIXTURE.size());
+        listed(workspaceId, projectId, 1);
+    }
+
+    /** A saved list with its window until {@code nightsAgo} nights before tonight's start, its labels complete. */
+    private void listed(String workspaceId, UUID projectId, int nightsAgo) {
+        data.savedList(workspaceId, projectId, todayStart().minusSeconds(86_400L * nightsAgo), FIXTURE.size());
         store.markLabelsComplete(workspaceId, projectId, data.topicProject(projectId).listRunId(), "test").block();
     }
 
@@ -1140,6 +1346,22 @@ class TopicsNightlyIntegrationTest {
                 data.topicProject(projectId)).usingRecursiveComparison().ignoringFields(RUN_FIELDS)
                 .isEqualTo(expected));
         assertThat(data.topicProject(projectId).listRunId()).isEqualTo(runId);
+    }
+
+    /** The night saved with one failed call, {@code call}, and it says so in its stats and its WARN line. */
+    private void assertDegraded(NightlyRun update, String call, TopicProject.RunError code) {
+        assertThat(update.stats().path("degraded_calls")).singleElement().satisfies(entry -> {
+            assertThat(entry.path("call").asText()).isEqualTo(call);
+            assertThat(entry.path("error_code").asText()).isEqualTo(code.getValue());
+        });
+        assertThat(runLog(update.runId())).anyMatch(line -> line.contains("call '" + call + "' failed")
+                && line.contains("error code '" + code.getValue() + "'"));
+    }
+
+    /** opik-inference's answer that breaks the schema: the call fails with {@code llm_bad_answer}. */
+    private static ResponseDefinitionBuilder schemaViolation() {
+        return aResponse().withStatus(500).withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"schema_violation\",\"message\":\"m\",\"retryable\":true}}");
     }
 
     /** The project's row is {@code before} after tonight's nightly update {@code runId} failed with {@code code}. */
