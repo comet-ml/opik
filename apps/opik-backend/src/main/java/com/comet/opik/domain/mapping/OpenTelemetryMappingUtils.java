@@ -2,6 +2,7 @@ package com.comet.opik.domain.mapping;
 
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opentelemetry.proto.common.v1.AnyValue;
 import jakarta.ws.rs.BadRequestException;
@@ -11,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -70,16 +72,39 @@ public class OpenTelemetryMappingUtils {
                     node.put(key, stringValue);
                 }
             }
-            case INT_VALUE -> node.put(key, value.getIntValue());
-            case DOUBLE_VALUE -> node.put(key, value.getDoubleValue());
-            case BOOL_VALUE -> node.put(key, value.getBoolValue());
+            case INT_VALUE, DOUBLE_VALUE, BOOL_VALUE, ARRAY_VALUE, KVLIST_VALUE, BYTES_VALUE ->
+                node.set(key, toJsonNode(value));
+            case STRING_VALUE_STRINDEX, VALUE_NOT_SET -> log.warn("Unsupported attribute: {} -> {}", key, value);
+        }
+    }
+
+    /**
+     * Converts a non-string value as the OTLP JSON encoding does, recursively: an array to a JSON array of any
+     * element type, a key/value list to an object (the last duplicate key wins), bytes to base64, and an unset value to null. Strings
+     * nested inside an array or a key/value list are kept as text. The GenAI semantic conventions send
+     * {@code gen_ai.input.messages} and {@code gen_ai.output.messages} as such structured values.
+     */
+    private static JsonNode toJsonNode(AnyValue value) {
+        return switch (value.getValueCase()) {
+            case STRING_VALUE -> JsonNodeFactory.instance.textNode(value.getStringValue());
+            case INT_VALUE -> JsonNodeFactory.instance.numberNode(value.getIntValue());
+            case DOUBLE_VALUE -> JsonNodeFactory.instance.numberNode(value.getDoubleValue());
+            case BOOL_VALUE -> JsonNodeFactory.instance.booleanNode(value.getBoolValue());
             case ARRAY_VALUE -> {
                 var array = JsonUtils.createArrayNode();
-                value.getArrayValue().getValuesList().forEach(val -> array.add(val.getStringValue()));
-                node.set(key, array);
+                value.getArrayValue().getValuesList().forEach(element -> array.add(toJsonNode(element)));
+                yield array;
             }
-            default -> log.warn("Unsupported attribute: {} -> {}", key, value);
-        }
+            case KVLIST_VALUE -> {
+                var object = JsonUtils.createObjectNode();
+                value.getKvlistValue().getValuesList()
+                        .forEach(entry -> object.set(entry.getKey(), toJsonNode(entry.getValue())));
+                yield object;
+            }
+            case BYTES_VALUE -> JsonNodeFactory.instance
+                    .textNode(Base64.getEncoder().encodeToString(value.getBytesValue().toByteArray()));
+            case STRING_VALUE_STRINDEX, VALUE_NOT_SET -> JsonNodeFactory.instance.nullNode();
+        };
     }
 
     /**

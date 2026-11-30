@@ -39,7 +39,9 @@ import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.common.v1.AnyValue;
+import io.opentelemetry.proto.common.v1.ArrayValue;
 import io.opentelemetry.proto.common.v1.KeyValue;
+import io.opentelemetry.proto.common.v1.KeyValueList;
 import io.opentelemetry.proto.resource.v1.Resource;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
 import io.opentelemetry.proto.trace.v1.ScopeSpans;
@@ -1684,6 +1686,85 @@ class OpenTelemetryResourceTest {
             assertTraceStoredInProject(resourceOpikBeatsSpanDeployment, projectName, workspaceName, resourceOpik);
             assertTraceStoredInProject(resourceLegacySet, projectName, workspaceName, resourceLegacy);
             assertTraceStoredInProject(noneSet, projectName, workspaceName, "");
+        }
+
+        @Test
+        @DisplayName("structured attribute values are stored as JSON: GenAI messages as key/value lists, arrays of any type and bytes")
+        void structuredAttributeValuesAreStoredAsJson() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var question = "question-" + UUID.randomUUID();
+            var answer = "answer-" + UUID.randomUUID();
+            var bytes = UUID.randomUUID().toString().getBytes();
+
+            var span = rootAndChild().getFirst().toBuilder()
+                    .addAttributes(KeyValue.newBuilder()
+                            .setKey("gen_ai.input.messages")
+                            .setValue(array(message("user", question))))
+                    .addAttributes(KeyValue.newBuilder()
+                            .setKey("gen_ai.output.messages")
+                            .setValue(array(message("assistant", answer))))
+                    .addAttributes(KeyValue.newBuilder()
+                            .setKey("opik.metadata.mixed")
+                            .setValue(array(
+                                    AnyValue.newBuilder().setIntValue(7).build(),
+                                    AnyValue.newBuilder().setBoolValue(true).build(),
+                                    AnyValue.newBuilder().setDoubleValue(0.5).build(),
+                                    AnyValue.newBuilder().setStringValue("text").build())))
+                    .addAttributes(KeyValue.newBuilder()
+                            .setKey("opik.metadata.bytes")
+                            .setValue(AnyValue.newBuilder().setBytesValue(ByteString.copyFrom(bytes))))
+                    .build();
+
+            sendBatch(Entity.entity(exportRequest(List.of(span)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedInput = JsonUtils.getJsonNodeFromString("""
+                    {"messages": [{"role": "user", "parts": [{"type": "text", "content": "%s"}]}]}
+                    """.formatted(question));
+            var expectedOutput = JsonUtils.getJsonNodeFromString("""
+                    {"messages": [{"role": "assistant", "parts": [{"type": "text", "content": "%s"}]}]}
+                    """.formatted(answer));
+            var expectedMixed = JsonUtils.getJsonNodeFromString("""
+                    [7, true, 0.5, "text"]
+                    """);
+
+            var actualSpan = spanResourceClient.getByTraceIdAndProject(opikTraceIdOf(span), projectName,
+                    workspaceName, okApikey).content().getFirst();
+            assertThat(actualSpan.input()).isEqualTo(expectedInput);
+            assertThat(actualSpan.output()).isEqualTo(expectedOutput);
+            assertThat(actualSpan.metadata().get("mixed")).isEqualTo(expectedMixed);
+            assertThat(actualSpan.metadata().get("bytes").asText())
+                    .isEqualTo(Base64.getEncoder().encodeToString(bytes));
+        }
+
+        private AnyValue message(String role, String content) {
+            return AnyValue.newBuilder()
+                    .setKvlistValue(KeyValueList.newBuilder()
+                            .addValues(KeyValue.newBuilder()
+                                    .setKey("role")
+                                    .setValue(AnyValue.newBuilder().setStringValue(role)))
+                            .addValues(KeyValue.newBuilder()
+                                    .setKey("parts")
+                                    .setValue(array(AnyValue.newBuilder()
+                                            .setKvlistValue(KeyValueList.newBuilder()
+                                                    .addValues(KeyValue.newBuilder()
+                                                            .setKey("type")
+                                                            .setValue(AnyValue.newBuilder().setStringValue("text")))
+                                                    .addValues(KeyValue.newBuilder()
+                                                            .setKey("content")
+                                                            .setValue(AnyValue.newBuilder()
+                                                                    .setStringValue(content))))
+                                            .build()))))
+                    .build();
+        }
+
+        private AnyValue array(AnyValue... values) {
+            return AnyValue.newBuilder()
+                    .setArrayValue(ArrayValue.newBuilder().addAllValues(List.of(values)))
+                    .build();
         }
 
         private ExportTraceServiceRequest exportRequest(List<Span> spans) {
