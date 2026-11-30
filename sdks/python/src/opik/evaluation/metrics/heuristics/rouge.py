@@ -1,5 +1,5 @@
 import unicodedata
-from typing import Any, List, Optional, Union
+from typing import Any, List, Optional, Sequence, Union
 from opik.exceptions import MetricComputationError
 from opik.evaluation.metrics import base_metric, score_result
 
@@ -151,8 +151,14 @@ class ROUGE(base_metric.BaseMetric):
         Raises:
             MetricComputationError:
                 - If the candidate or any reference is empty.
+                - If the candidate is not a string.
                 - If the reference is not a string or a list of strings.
         """
+        if not isinstance(output, str):
+            raise MetricComputationError(
+                f"ROUGE metric requires a string 'output' argument, "
+                f"got {type(output).__name__}"
+            )
         if not output.strip():
             raise MetricComputationError("Candidate is empty.")
 
@@ -161,7 +167,7 @@ class ROUGE(base_metric.BaseMetric):
                 raise MetricComputationError("Reference is empty.")
 
             reference = [reference]
-        elif isinstance(reference, list):
+        elif isinstance(reference, Sequence):
             if len(reference) == 0:
                 raise MetricComputationError("Reference is empty.")
 
@@ -173,6 +179,10 @@ class ROUGE(base_metric.BaseMetric):
             for ref_str in reference:
                 if not ref_str.strip():
                     raise MetricComputationError("Encountered empty reference.")
+        else:
+            raise MetricComputationError(
+                "Reference must be a string or a list of strings."
+            )
 
         rouge_score_type = self._rouge_type
         if self._rouge is None:

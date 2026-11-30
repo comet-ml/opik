@@ -38,6 +38,81 @@ pytestmark = pytest.mark.filterwarnings(
 )
 
 
+@pytest.mark.parametrize("metric_type", [ChrF, rouge.ROUGE, CorpusBLEU])
+@pytest.mark.parametrize("invalid", [None, 1, 1.5, {"text": "value"}, ["value"]])
+def test_text_metric_non_string_output_raises_metric_error(metric_type, invalid):
+    metric = metric_type(track=False)
+    if metric_type is CorpusBLEU:
+        output, reference = [invalid], ["reference"]
+    else:
+        output, reference = invalid, "reference"
+
+    with pytest.raises(MetricComputationError, match="output"):
+        metric.score(output=output, reference=reference)
+
+
+@pytest.mark.parametrize("metric_type", [ChrF, rouge.ROUGE, CorpusBLEU])
+@pytest.mark.parametrize("invalid", [None, 1, 1.5, {"text": "value"}, ["value"]])
+def test_text_metric_non_string_reference_item_raises_metric_error(
+    metric_type, invalid
+):
+    metric = metric_type(track=False)
+    if metric_type is CorpusBLEU:
+        output, reference = ["candidate"], [["valid", invalid]]
+    else:
+        output, reference = "candidate", ["valid", invalid]
+
+    with pytest.raises(MetricComputationError, match="(?i)reference"):
+        metric.score(output=output, reference=reference)
+
+
+@pytest.mark.parametrize("metric_type", [ChrF, rouge.ROUGE, CorpusBLEU])
+@pytest.mark.parametrize("invalid", [None, 1, 1.5, {"text": "value"}])
+def test_text_metric_invalid_reference_container_raises_metric_error(
+    metric_type, invalid
+):
+    metric = metric_type(track=False)
+    if metric_type is CorpusBLEU:
+        output, reference = ["candidate"], [invalid]
+    else:
+        output, reference = "candidate", invalid
+
+    with pytest.raises(MetricComputationError, match="(?i)reference"):
+        metric.score(output=output, reference=reference)
+
+
+@pytest.mark.parametrize("argument", ["output", "reference"])
+@pytest.mark.parametrize("invalid", [None, 1, "scalar", b"scalar", {"text": "value"}])
+def test_corpus_bleu_invalid_collection_raises_metric_error(argument, invalid):
+    metric = CorpusBLEU(track=False)
+    payload = {"output": ["candidate"], "reference": ["reference"]}
+    payload[argument] = invalid
+
+    with pytest.raises(
+        MetricComputationError, match=rf"requires a sequence.*'{argument}'"
+    ):
+        metric.score(**payload)
+
+
+def test_corpus_bleu_does_not_score_scalar_strings_as_a_corpus():
+    metric = CorpusBLEU(track=False)
+
+    with pytest.raises(
+        MetricComputationError, match="sequence of strings for 'output'"
+    ):
+        metric.score(output="same text", reference="same text")
+
+
+def test_corpus_bleu_accepts_tuples_of_strings():
+    metric = CorpusBLEU(track=False)
+    candidates = ("one two three", "four five six")
+    references = ("one two three", ("four five six", "another reference"))
+
+    assert metric.score(output=candidates, reference=references).value == pytest.approx(
+        1.0
+    )
+
+
 class CustomTokenizer:
     def __init__(self, delimiter=" "):
         self.delimiter = delimiter

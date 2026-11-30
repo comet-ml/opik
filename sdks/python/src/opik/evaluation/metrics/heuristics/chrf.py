@@ -192,14 +192,33 @@ class ChrF(BaseMetric):
         reference: Union[str, Sequence[str]],
         **ignored_kwargs: Any,
     ) -> ScoreResult:
+        if not isinstance(output, str):
+            raise MetricComputationError(
+                f"ChrF metric requires a string 'output' argument, "
+                f"got {type(output).__name__}"
+            )
         if not output.strip():
             raise MetricComputationError("Candidate is empty (chrF metric).")
+
         if isinstance(reference, str):
             references = [reference]
-        else:
+        elif isinstance(reference, Sequence):
             references = list(reference)
-        if not references or any(not ref.strip() for ref in references):
+        else:
+            raise MetricComputationError(
+                "ChrF metric requires 'reference' to be a string or a sequence of strings, "
+                f"got {type(reference).__name__}"
+            )
+        if not references:
             raise MetricComputationError("Reference is empty (chrF metric).")
+        for ref in references:
+            if not isinstance(ref, str):
+                raise MetricComputationError(
+                    "ChrF metric requires string 'reference' items, "
+                    f"got {type(ref).__name__}"
+                )
+            if not ref.strip():
+                raise MetricComputationError("Reference is empty (chrF metric).")
 
         if self._lowercase:
             output_text = output.lower()
