@@ -11,8 +11,8 @@ import { ExperimentItem } from "@/types/datasets";
 import { Thread, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
-import isEmpty from "lodash/isEmpty";
 import { isGenAITextPart } from "@/lib/genai";
+import isEmpty from "lodash/isEmpty";
 import mergeWith from "lodash/mergeWith";
 
 const MESSAGES_DIVIDER = `\n\n  ----------------- \n\n`;
