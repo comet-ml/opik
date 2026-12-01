@@ -34,6 +34,8 @@ BACKEND_PID_FILE="/tmp/${RESOURCE_PREFIX}-backend.pid"
 FRONTEND_PID_FILE="/tmp/${RESOURCE_PREFIX}-frontend.pid"
 BACKEND_LOG_FILE="/tmp/${RESOURCE_PREFIX}-backend.log"
 FRONTEND_LOG_FILE="/tmp/${RESOURCE_PREFIX}-frontend.log"
+GENUI_PID_FILE="/tmp/${RESOURCE_PREFIX}-genui.pid"
+GENUI_LOG_FILE="/tmp/${RESOURCE_PREFIX}-genui.log"
 OLLIE_PID_FILE="/tmp/${RESOURCE_PREFIX}-ollie.pid"
 OLLIE_LOG_FILE="/tmp/${RESOURCE_PREFIX}-ollie.log"
 # Sidecar so --stop can find the ollie repo even without OLLIE_REPO_PATH in scope.
@@ -1030,6 +1032,47 @@ sync_ai_spend_plugin_link() {
     fi
 }
 
+# The frontend pins a released opik-genui. For local work, link this checkout's
+# engine (sdks/genui/js) over the installed package and rebuild it on change, so
+# an engine edit reaches the dev server without a release. GENUI_LINK=false
+# keeps the pinned package.
+start_genui_watch() {
+    local genui_dir="$PROJECT_ROOT/sdks/genui"
+    local link="$FRONTEND_DIR/node_modules/opik-genui"
+
+    stop_genui_watch
+    if [ "${GENUI_LINK:-true}" != "true" ]; then
+        if [ -L "$link" ]; then
+            rm -f "$link"
+            (cd "$FRONTEND_DIR" && npm install) || log_warning "Could not restore the pinned opik-genui package"
+        fi
+        return 0
+    fi
+
+    if [ ! -d "$genui_dir/node_modules" ] || [ "$genui_dir/package-lock.json" -nt "$genui_dir/node_modules/.package-lock.json" ]; then
+        (cd "$genui_dir" && npm ci > "$GENUI_LOG_FILE" 2>&1) || { log_warning "Generative UI engine install failed, keeping the installed package. Logs: $GENUI_LOG_FILE"; return 0; }
+    fi
+    (cd "$genui_dir" && npm run build -w opik-genui > "$GENUI_LOG_FILE" 2>&1) || { log_warning "Generative UI engine build failed, keeping the installed package. Logs: $GENUI_LOG_FILE"; return 0; }
+
+    rm -rf "$link"
+    ln -s "$genui_dir/js" "$link"
+    (cd "$genui_dir" && nohup npm run dev -w opik-genui >> "$GENUI_LOG_FILE" 2>&1 & echo $! > "$GENUI_PID_FILE")
+    log_info "Linked the local generative UI engine, rebuilding on change. Logs: tail -f $GENUI_LOG_FILE"
+}
+
+stop_genui_watch() {
+    [ -f "$GENUI_PID_FILE" ] || return 0
+    local genui_pid descendants
+    genui_pid=$(cat "$GENUI_PID_FILE")
+    case "$genui_pid" in ''|*[!0-9]*|0*) genui_pid="" ;; esac
+    if [ -n "$genui_pid" ] && kill -0 "$genui_pid" 2>/dev/null; then
+        descendants=$(get_descendants "$genui_pid")
+        # shellcheck disable=SC2086
+        kill -TERM "$genui_pid" $descendants 2>/dev/null || true
+    fi
+    rm -f "$GENUI_PID_FILE"
+}
+
 # Function to start frontend
 start_frontend() {
     require_command npm
@@ -1048,6 +1091,8 @@ start_frontend() {
             rm -f "$FRONTEND_PID_FILE"
         fi
     fi
+
+    start_genui_watch
 
     # Set debug logging for frontend if debug mode is enabled
     if [ "$DEBUG_MODE" = "true" ]; then
@@ -1164,6 +1209,7 @@ stop_backend() {
 
 # Function to stop frontend
 stop_frontend() {
+    stop_genui_watch
     if [ -f "$FRONTEND_PID_FILE" ]; then
         FRONTEND_PID=$(cat "$FRONTEND_PID_FILE")
         if kill -0 "$FRONTEND_PID" 2>/dev/null; then
