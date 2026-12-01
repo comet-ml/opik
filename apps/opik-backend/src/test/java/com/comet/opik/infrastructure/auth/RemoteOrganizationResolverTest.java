@@ -508,6 +508,19 @@ class RemoteOrganizationResolverTest {
         }
 
         @Test
+        void cometFailureWithAStaleNoOrganizationServesNone() {
+            stubApiKey(notFound());
+            ask();
+            wireMock.server().resetAll();
+            stubApiKey(serverError());
+            clock.advance(FRESH_FOR);
+
+            StepVerifier.create(askOrError())
+                    .verifyComplete();
+            assertCometCalls(API_KEY_PATH, 1);
+        }
+
+        @Test
         void requestWhoseCacheCannotBeReadIsAnErrorThatOrganizationIdHides() {
             resolver = resolverWhoseCacheCannotBeRead();
 

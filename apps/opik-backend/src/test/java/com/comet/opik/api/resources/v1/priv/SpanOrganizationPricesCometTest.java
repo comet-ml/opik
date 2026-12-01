@@ -8,7 +8,6 @@ import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.SpanCostTestUtils;
-import com.comet.opik.api.resources.utils.SpanCostTestUtils.StoredCost;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -38,13 +37,13 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.ONE_MILLION_IN_100K_OUT;
+import static com.comet.opik.api.resources.utils.SpanCostTestUtils.assertStoredCost;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.fixedPrice;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.randomModelName;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
@@ -153,11 +152,6 @@ class SpanOrganizationPricesCometTest {
         return span.id();
     }
 
-    private void assertStoredCost(UUID spanId, String expectedCost, String expectedVersion) {
-        SpanCostTestUtils.assertStoredCost(templateAsync, spanId,
-                new StoredCost(new BigDecimal(expectedCost), expectedVersion));
-    }
-
     private void renameTable(String from, String to) {
         Jdbi.create(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
                 .useHandle(handle -> handle.execute("RENAME TABLE %s TO %s".formatted(from, to)));
@@ -171,7 +165,7 @@ class SpanOrganizationPricesCometTest {
 
         var spanId = createSpan(workspace, model);
 
-        assertStoredCost(spanId, "2.00", "1.1;o" + version);
+        assertStoredCost(templateAsync, spanId, "2.00", "1.1;o" + version);
     }
 
     @Test
@@ -180,7 +174,7 @@ class SpanOrganizationPricesCometTest {
 
         var spanId = createSpan(workspace, BUILT_IN_MODEL);
 
-        assertStoredCost(spanId, BUILT_IN_COST, BuiltInPricesVersion.VERSION);
+        assertStoredCost(templateAsync, spanId, BUILT_IN_COST, BuiltInPricesVersion.VERSION);
     }
 
     @Test
@@ -189,7 +183,7 @@ class SpanOrganizationPricesCometTest {
 
         var spanId = createSpan(workspace, BUILT_IN_MODEL);
 
-        assertStoredCost(spanId, BUILT_IN_COST, "1.1;fb");
+        assertStoredCost(templateAsync, spanId, BUILT_IN_COST, "1.1;fb");
     }
 
     @Test
@@ -205,6 +199,6 @@ class SpanOrganizationPricesCometTest {
             renameTable("model_prices_unavailable", "model_prices");
         }
 
-        assertStoredCost(spanId, BUILT_IN_COST, "1.1;fb");
+        assertStoredCost(templateAsync, spanId, BUILT_IN_COST, "1.1;fb");
     }
 }

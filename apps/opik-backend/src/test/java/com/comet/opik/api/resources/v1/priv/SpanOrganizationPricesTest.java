@@ -10,7 +10,6 @@ import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.SpanCostTestUtils;
-import com.comet.opik.api.resources.utils.SpanCostTestUtils.StoredCost;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -44,6 +43,7 @@ import java.util.UUID;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.ONE_MILLION_EACH;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.ONE_MILLION_IN_100K_OUT;
+import static com.comet.opik.api.resources.utils.SpanCostTestUtils.assertStoredCost;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.fixedPrice;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.randomModelName;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -121,18 +121,13 @@ class SpanOrganizationPricesTest {
         return SpanCostTestUtils.spanToPrice(podamFactory, model, provider, usage);
     }
 
-    private void assertStoredCost(UUID spanId, String expectedCost, String expectedVersion) {
-        SpanCostTestUtils.assertStoredCost(templateAsync, spanId,
-                new StoredCost(new BigDecimal(expectedCost), expectedVersion));
-    }
-
     @Test
     void batchSpanIsPricedWithTheOrganizationsRow() {
         var span = span(pricedModel, "openai", ONE_MILLION_IN_100K_OUT);
 
         spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
 
-        assertStoredCost(span.id(), "2.00", organizationVersion);
+        assertStoredCost(templateAsync, span.id(), "2.00", organizationVersion);
     }
 
     @Test
@@ -141,7 +136,7 @@ class SpanOrganizationPricesTest {
 
         spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
 
-        assertStoredCost(span.id(), "2.00", organizationVersion);
+        assertStoredCost(templateAsync, span.id(), "2.00", organizationVersion);
     }
 
     @Test
@@ -152,7 +147,7 @@ class SpanOrganizationPricesTest {
 
         spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
 
-        assertStoredCost(span.id(), "0.5", "");
+        assertStoredCost(templateAsync, span.id(), "0.5", "");
     }
 
     @Test
@@ -162,7 +157,7 @@ class SpanOrganizationPricesTest {
         spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
 
         // 1M*2.5e-6 + 100k*1e-5
-        assertStoredCost(span.id(), "3.5", BuiltInPricesVersion.VERSION);
+        assertStoredCost(templateAsync, span.id(), "3.5", BuiltInPricesVersion.VERSION);
     }
 
     @Test
@@ -176,11 +171,11 @@ class SpanOrganizationPricesTest {
                 .provider("openai")
                 .usage(ONE_MILLION_IN_100K_OUT)
                 .build(), API_KEY, WORKSPACE_NAME);
-        assertStoredCost(span.id(), "0", organizationVersion);
+        assertStoredCost(templateAsync, span.id(), "0", organizationVersion);
 
         spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
 
-        assertStoredCost(span.id(), "3.5", BuiltInPricesVersion.VERSION);
+        assertStoredCost(templateAsync, span.id(), "3.5", BuiltInPricesVersion.VERSION);
     }
 
     @Test
@@ -197,7 +192,7 @@ class SpanOrganizationPricesTest {
 
         spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
 
-        assertStoredCost(span.id(), "0", organizationVersion);
+        assertStoredCost(templateAsync, span.id(), "0", organizationVersion);
     }
 
     @Test
@@ -212,7 +207,7 @@ class SpanOrganizationPricesTest {
                 .usage(ONE_MILLION_IN_100K_OUT)
                 .build(), API_KEY, WORKSPACE_NAME);
 
-        assertStoredCost(span.id(), "2.00", organizationVersion);
+        assertStoredCost(templateAsync, span.id(), "2.00", organizationVersion);
     }
 
     @Test
@@ -227,7 +222,7 @@ class SpanOrganizationPricesTest {
                 .usage(ONE_MILLION_IN_100K_OUT)
                 .build(), API_KEY, WORKSPACE_NAME);
 
-        assertStoredCost(spanId, "2.00", organizationVersion);
+        assertStoredCost(templateAsync, spanId, "2.00", organizationVersion);
     }
 
     @Test
@@ -236,7 +231,7 @@ class SpanOrganizationPricesTest {
 
         spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
 
-        assertStoredCost(span.id(), "2.00", organizationVersion);
+        assertStoredCost(templateAsync, span.id(), "2.00", organizationVersion);
     }
 
     @Test
@@ -245,6 +240,6 @@ class SpanOrganizationPricesTest {
 
         spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
 
-        assertStoredCost(span.id(), "0.30", organizationVersion);
+        assertStoredCost(templateAsync, span.id(), "0.30", organizationVersion);
     }
 }

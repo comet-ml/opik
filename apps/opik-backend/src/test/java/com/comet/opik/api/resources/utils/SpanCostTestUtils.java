@@ -24,7 +24,7 @@ public class SpanCostTestUtils {
     public static final Map<String, Integer> ONE_MILLION_EACH = Map.of(
             "prompt_tokens", 1_000_000, "completion_tokens", 1_000_000);
 
-    public record StoredCost(BigDecimal cost, String version) {
+    private record StoredCost(BigDecimal cost, String version) {
     }
 
     public static String randomModelName() {
@@ -55,7 +55,8 @@ public class SpanCostTestUtils {
     }
 
     // total_estimated_cost_version is in no span JSON view, so the API can't return it: read the stored row.
-    public static void assertStoredCost(TransactionTemplateAsync templateAsync, UUID spanId, StoredCost expected) {
+    public static void assertStoredCost(TransactionTemplateAsync templateAsync, UUID spanId, String expectedCost,
+            String expectedVersion) {
         var stored = templateAsync.nonTransaction(connection -> {
             var statement = connection.createStatement("""
                     SELECT total_estimated_cost, total_estimated_cost_version
@@ -74,6 +75,6 @@ public class SpanCostTestUtils {
         assertThat(stored)
                 .usingRecursiveComparison()
                 .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
-                .isEqualTo(expected);
+                .isEqualTo(new StoredCost(new BigDecimal(expectedCost), expectedVersion));
     }
 }
