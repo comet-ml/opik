@@ -1,4 +1,4 @@
-export { test, expect } from './otel-structured-attribute-spans.fixture';
+export { test, expect } from './openrouter-region-models.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -682,3 +682,14 @@ export type {
   OtelStructuredAttributeSpansRef,
   OtelStructuredAttributeSpansFixtures,
 } from './otel-structured-attribute-spans.fixture';
+export type {
+  OpenRouterRegionModelsRef,
+  OpenRouterRegionModelsFixtures,
+} from './openrouter-region-models.fixture';
+export {
+  OPEN_ROUTER_REGION_PROVIDER,
+  REGIONAL_REGION,
+  openRouterGroupLabel,
+  openRouterRegionShortName,
+  openRouterUnavailableReason,
+} from './openrouter-region-models.fixture';
