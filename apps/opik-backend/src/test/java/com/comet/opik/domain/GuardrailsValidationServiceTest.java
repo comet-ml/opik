@@ -12,6 +12,7 @@ import com.comet.opik.infrastructure.inference.Answer;
 import com.comet.opik.infrastructure.inference.DecideRequest;
 import com.comet.opik.infrastructure.inference.DecideResponse;
 import com.comet.opik.infrastructure.inference.InferenceClient;
+import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.inference.Question;
 import com.comet.opik.utils.JsonUtils;
 import io.dropwizard.util.Duration;
@@ -106,10 +107,9 @@ class GuardrailsValidationServiceTest {
         assertThat(response.validations().getFirst().validationDetails().path("score").asDouble()).isEqualTo(0.49);
     }
 
-    // The model is read from the models cache, never MySQL, and only a usable one reaches the check, which fails
-    // closed while opik-inference serves no fine-tuned models.
+    // The model is read from the models cache, never MySQL, and only a usable one reaches the check.
     @Test
-    void modelRuleNeedsAUsableModelOfTheWorkspaceAndFailsClosedUntilServed() {
+    void modelRuleNeedsAUsableModelOfTheWorkspace() {
         var modelId = UUID.randomUUID();
         var request = request(
                 descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId)),
@@ -126,13 +126,68 @@ class GuardrailsValidationServiceTest {
                 .isInstanceOf(BadRequestException.class)
                 .hasMessage("validations[0].config.model_id names a model with no completed training run");
 
+        verifyNoInteractions(inference);
+    }
+
+    // The model rule is the model's prompt as a noul question, answered by its serving run, in the same call as the
+    // other checks, and judged like the prompt rule.
+    @Test
+    void modelRuleAsksTheModelsPromptThroughItsServingRun() {
+        var modelId = UUID.randomUUID();
+        var runId = UUID.randomUUID();
+        when(models.findForCheck(WORKSPACE_ID, modelId))
+                .thenReturn(new GuardrailModelCheck(modelId, "Does the text promise a refund?", runId));
+        when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of(
+                "0.custom", noul(0.8),
+                "1.injection", noul(0.1)))));
+        var request = request(
+                descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId)),
+                descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+
+        var response = validate(request);
+
+        assertThat(response.validationPassed()).isFalse();
+        var custom = response.validations().get(0);
+        assertThat(custom.type()).isEqualTo(GuardrailType.CUSTOM_CLASSIFIER);
+        assertThat(custom.validationPassed()).isFalse();
+        assertThat(custom.validationConfig()).isEqualTo(request.validations().get(0).config());
+        assertThat(custom.validationDetails().path("score").asDouble()).isEqualTo(0.8);
+        assertThat(custom.validationDetails().path("run_id").asText()).isEqualTo(runId.toString());
+        assertThat(response.validations().get(1).validationPassed()).isTrue();
+
+        var captor = ArgumentCaptor.forClass(DecideRequest.class);
+        verify(inference).decide(captor.capture(), any());
+        assertThat(captor.getValue().questions().keySet()).containsExactly("0.custom", "1.injection");
+        assertThat(captor.getValue().questions().get("0.custom"))
+                .isInstanceOfSatisfying(Question.NoulQuestion.class, question -> {
+                    assertThat(question.instructions().asText()).isEqualTo("Does the text promise a refund?");
+                    assertThat(question.criteria()).isNull();
+                    assertThat(question.fineTunedModel())
+                            .isEqualTo(Question.FineTunedModel.builder().runId(runId).build());
+                });
+        assertThat(captor.getValue().questions().get("1.injection"))
+                .isInstanceOfSatisfying(Question.NoulQuestion.class,
+                        question -> assertThat(question.fineTunedModel()).isNull());
+    }
+
+    // A cell that serves no fine-tuned models, or has no model at the run's folder, refuses the question as an
+    // invalid_request naming the field: the request fails closed with that reason, not the generic one.
+    @Test
+    void modelRuleRefusedByTheCellFailsClosedWithTheReason() {
+        var modelId = UUID.randomUUID();
         when(models.findForCheck(WORKSPACE_ID, modelId))
                 .thenReturn(new GuardrailModelCheck(modelId, "Does the text promise a refund?", UUID.randomUUID()));
+        var refusal = Mockito.mock(InferenceException.class);
+        when(refusal.getCode()).thenReturn("invalid_request");
+        when(refusal.getServiceMessage())
+                .thenReturn("questions.0.custom.fine_tuned_model: this cell does not serve fine-tuned models yet");
+        when(inference.decide(any(), any())).thenReturn(Mono.error(refusal));
+        var request = request(descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId)));
+
         assertThatThrownBy(() -> validate(request))
                 .isInstanceOf(ServiceUnavailableException.class)
-                .hasMessage(GuardrailsValidationServiceImpl.MODEL_CHECKS_UNAVAILABLE_MESSAGE);
-
-        verifyNoInteractions(inference);
+                .hasMessage(GuardrailsValidationServiceImpl.MODEL_CHECKS_UNAVAILABLE_MESSAGE)
+                .hasCause(refusal);
     }
 
     static Stream<Arguments> rejectedCustomClassifierConfigs() {

@@ -141,6 +141,14 @@ public final class GuardrailQuestions {
                 .build();
     }
 
+    /** The same question, answered by the fine-tuned model the run trained instead of the decision model. */
+    public static Question custom(@NonNull String prompt, @NonNull Question.FineTunedModel model) {
+        return Question.NoulQuestion.builder()
+                .instructions(TextNode.valueOf(prompt))
+                .fineTunedModel(model)
+                .build();
+    }
+
     /**
      * A custom classifier rule's {@code prompt} or {@code model_id}: exactly one of them, and nothing else. The prompt
      * is trimmed and held to a model prompt's length; the model id has to be a UUID, and whether it names a usable

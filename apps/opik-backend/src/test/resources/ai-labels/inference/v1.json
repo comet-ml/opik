@@ -970,6 +970,22 @@
             "title": "ChoiceQuestion",
             "type": "object"
           },
+          "FineTunedModel": {
+            "additionalProperties": false,
+            "description": "A model the caller fine-tuned through POST /v1/training/runs, named by the run that trained it. Each run is its own model; where its files are is the service's own.",
+            "properties": {
+              "run_id": {
+                "format": "uuid",
+                "title": "Run Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id"
+            ],
+            "title": "FineTunedModel",
+            "type": "object"
+          },
           "JsonValue": {},
           "NoulCriteria": {
             "additionalProperties": false,
@@ -994,6 +1010,17 @@
                 "anyOf": [
                   {
                     "$ref": "#/$defs/NoulCriteria"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "fine_tuned_model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FineTunedModel"
                   },
                   {
                     "type": "null"
@@ -1772,6 +1799,22 @@
             "title": "ChoiceQuestion",
             "type": "object"
           },
+          "FineTunedModel": {
+            "additionalProperties": false,
+            "description": "A model the caller fine-tuned through POST /v1/training/runs, named by the run that trained it. Each run is its own model; where its files are is the service's own.",
+            "properties": {
+              "run_id": {
+                "format": "uuid",
+                "title": "Run Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id"
+            ],
+            "title": "FineTunedModel",
+            "type": "object"
+          },
           "JsonValue": {},
           "Lane": {
             "enum": [
@@ -1804,6 +1847,17 @@
                 "anyOf": [
                   {
                     "$ref": "#/$defs/NoulCriteria"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "fine_tuned_model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FineTunedModel"
                   },
                   {
                     "type": "null"
