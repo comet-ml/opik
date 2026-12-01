@@ -5,6 +5,7 @@ import { parseModelOutput as parseModeration } from "@/evaluation/metrics/llmJud
 import { parseModelOutput as parseUsefulness } from "@/evaluation/metrics/llmJudges/usefulness/parser";
 import { parseModelOutputString as parseGEval } from "@/evaluation/metrics/llmJudges/gEval/parser";
 import { MetricComputationError } from "@/evaluation/metrics/errors";
+import { toJudgeScore } from "@/evaluation/metrics/llmJudges/parsingHelpers";
 
 const parsers = [
   ["Hallucination", parseHallucination, "score", 1],
@@ -66,3 +67,19 @@ describe.each(parsers)(
     });
   }
 );
+
+describe("toJudgeScore", () => {
+  it.each([["1."], [".5"], ["1.5"], ["1.5e-1"], ["1.E1"]])(
+    "accepts the decimal form %j",
+    (score) => {
+      expect(toJudgeScore(score)).toBe(Number(score));
+    }
+  );
+
+  it("rejects a long run of digits with a bad suffix in linear time", () => {
+    const score = "0".repeat(50_000) + "x";
+    const start = performance.now();
+    expect(toJudgeScore(score)).toBeNaN();
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+});

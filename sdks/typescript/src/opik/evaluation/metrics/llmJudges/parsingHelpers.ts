@@ -107,7 +107,7 @@ function parseObjectAt(content: string, start: number): [unknown, number] {
 }
 
 const DECIMAL_OR_SPECIAL =
-  /^[+-]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|inf(?:inity)?|nan)$/i;
+  /^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|inf(?:inity)?|nan)$/i;
 
 /**
  * Converts a judge's raw `score` value to a number.
