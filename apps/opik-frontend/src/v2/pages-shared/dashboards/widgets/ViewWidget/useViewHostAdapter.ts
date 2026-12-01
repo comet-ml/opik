@@ -120,7 +120,7 @@ export default function useViewHostAdapter({
         intervalStart,
         intervalEnd,
         input: name,
-commit push        version,
+        version,
       };
       const isCurrent = () => currentFetchInput.current === fetchCurrentInput;
       setPending((count) => count + 1);
