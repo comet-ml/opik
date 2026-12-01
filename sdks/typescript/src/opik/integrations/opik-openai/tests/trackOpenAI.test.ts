@@ -1,4 +1,4 @@
-import type OpenAI from "openai";
+import OpenAI from "openai";
 import type { Opik } from "opik";
 import { trackOpenAI } from "../src";
 
@@ -193,5 +193,89 @@ describe("trackOpenAI streaming that does not finish", () => {
     expect(trace.update).toHaveBeenCalledWith(
       expect.objectContaining({ output: { message: first } })
     );
+  });
+});
+
+describe("trackOpenAI withResponse", () => {
+  const trackedClient = (body: string, contentType: string) => {
+    const requestId = `req_${crypto.randomUUID()}`;
+    const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
+    const client = { flush: vi.fn(), trace: vi.fn() } as unknown as Opik;
+    const openai = new OpenAI({
+      apiKey: "test",
+      maxRetries: 0,
+      fetch: async () =>
+        new Response(body, {
+          status: 200,
+          headers: { "content-type": contentType, "x-request-id": requestId },
+        }),
+    });
+    const tracked = trackOpenAI(openai, { parent: parent as never, client });
+
+    return { tracked, parent, requestId };
+  };
+
+  it("returns the data and the raw response of a completion", async () => {
+    const answer = crypto.randomUUID();
+    const completion: OpenAI.Chat.Completions.ChatCompletion = {
+      id: "chatcmpl-1",
+      object: "chat.completion",
+      created: 0,
+      model: "gpt-5.5",
+      choices: [
+        {
+          index: 0,
+          finish_reason: "stop",
+          logprobs: null,
+          message: { role: "assistant", content: answer, refusal: null },
+        },
+      ],
+    };
+    const { tracked, parent, requestId } = trackedClient(
+      JSON.stringify(completion),
+      "application/json"
+    );
+
+    const { data, response, request_id } = await tracked.chat.completions
+      .create({ model: "gpt-5.5", messages: [{ role: "user", content: "hi" }] })
+      .withResponse();
+
+    expect(data.choices[0].message.content).toBe(answer);
+    expect(response.headers.get("x-request-id")).toBe(requestId);
+    expect(request_id).toBe(requestId);
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0].output).toMatchObject({
+      content: answer,
+    });
+  });
+
+  it("returns a traced stream with the raw response", async () => {
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    const sse = [chunk({ content: first }), chunk({ content: second })]
+      .map((item) => `data: ${JSON.stringify(item)}\n\n`)
+      .concat("data: [DONE]\n\n")
+      .join("");
+    const { tracked, parent, requestId } = trackedClient(
+      sse,
+      "text/event-stream"
+    );
+
+    const { data, request_id } = await tracked.chat.completions
+      .create({
+        model: "gpt-5.5",
+        messages: [{ role: "user", content: "hi" }],
+        stream: true,
+      })
+      .withResponse();
+    for await (const item of data) {
+      expect(item).toBeDefined();
+    }
+
+    expect(request_id).toBe(requestId);
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0].output).toEqual({
+      message: `${first}${second}`,
+    });
   });
 });
