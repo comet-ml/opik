@@ -909,7 +909,7 @@ class GuardrailModelsResourceTest {
 
         stubSubmit();
         wireMock.server().resetRequests();
-        assertThat(trainingService.poll()).isOne();
+        trainingService.poll();
 
         var submitted = getRun(workspace, id, run.id());
         assertThat(submitted.status()).isEqualTo(QUEUED);
@@ -926,7 +926,7 @@ class GuardrailModelsResourceTest {
         var run = get(workspace, id).latestRun();
 
         stubStatus(view(run.id(), "running", "\"started_at\":\"2026-12-01T10:03:00Z\""));
-        assertThat(trainingService.poll()).isOne();
+        trainingService.poll();
 
         var running = getRun(workspace, id, run.id());
         assertThat(running.status()).isEqualTo(RUNNING);
@@ -939,7 +939,7 @@ class GuardrailModelsResourceTest {
                 + "\"metrics\":{\"rows\":20,\"rows_yes\":10,\"train_loss\":0.12,"
                 + "\"holdout\":{\"rows\":4,\"precision\":1.0,\"recall\":0.5,\"f1\":0.667,\"accuracy\":0.75},"
                 + "\"baseline\":{\"rows\":4,\"accuracy\":0.5}}"));
-        assertThat(trainingService.poll()).isOne();
+        trainingService.poll();
 
         var completed = getRun(workspace, id, run.id());
         assertThat(completed.status()).isEqualTo(COMPLETED);
@@ -953,10 +953,11 @@ class GuardrailModelsResourceTest {
         assertThat(model.servingRun()).isEqualTo(completed);
         assertThat(model.latestRun()).isEqualTo(completed);
 
-        // Ended, so the poll has nothing to ask about it.
+        // Ended, so the poll asks nothing more about it, whatever other tests' runs it still follows.
         wireMock.server().resetRequests();
-        assertThat(trainingService.poll()).isZero();
-        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_STATUS_PATH)));
+        trainingService.poll();
+        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_STATUS_PATH))
+                .withRequestBody(matchingJsonPath("$.run_ids[?(@ == '%s')]".formatted(run.id()))));
     }
 
     @Test
@@ -970,7 +971,7 @@ class GuardrailModelsResourceTest {
                 "\"failure_reason\":\"fake-fail-transient: the machine went away\",\"retryable\":true,"
                         + "\"started_at\":\"2026-12-01T10:03:00Z\",\"finished_at\":\"2026-12-01T10:05:00Z\""));
         wireMock.server().resetRequests();
-        assertThat(trainingService.poll()).isOne();
+        trainingService.poll();
 
         var failed = getRun(workspace, id, first.id());
         assertThat(failed.status()).isEqualTo(FAILED);
@@ -992,7 +993,7 @@ class GuardrailModelsResourceTest {
 
         // The second attempt is the last one: its failure is not trained again.
         stubStatus(view(second.id(), "failed", "\"failure_reason\":\"fake-fail-transient\",\"retryable\":true"));
-        assertThat(trainingService.poll()).isOne();
+        trainingService.poll();
         assertThat(get(workspace, id).latestRun().status()).isEqualTo(FAILED);
         assertThat(getRuns(workspace, id, 1, 10).total()).isEqualTo(2);
     }
@@ -1005,7 +1006,7 @@ class GuardrailModelsResourceTest {
         var run = get(workspace, id).latestRun();
 
         stubStatus(view(run.id(), "failed", "\"failure_reason\":\"fake-fail-data: bad rows\",\"retryable\":false"));
-        assertThat(trainingService.poll()).isOne();
+        trainingService.poll();
 
         var failed = get(workspace, id).latestRun();
         assertThat(failed.id()).isEqualTo(run.id());
@@ -1022,7 +1023,7 @@ class GuardrailModelsResourceTest {
         var run = move(workspace, get(workspace, id).latestRun(), RUNNING);
 
         // The default status stub knows no run.
-        assertThat(trainingService.poll()).isOne();
+        trainingService.poll();
 
         var lost = getRun(workspace, id, run.id());
         assertThat(lost.status()).isEqualTo(FAILED);
@@ -1042,7 +1043,7 @@ class GuardrailModelsResourceTest {
         var run = get(workspace, id).latestRun();
 
         wireMock.server().resetRequests();
-        assertThat(trainingService.poll()).isOne();
+        trainingService.poll();
 
         assertThat(getRun(workspace, id, run.id()).status()).isEqualTo(QUEUED);
         wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
@@ -1092,11 +1093,11 @@ class GuardrailModelsResourceTest {
     void deleteRemovesTheFiles() {
         var workspace = newWorkspace();
         var id = create(workspace, newName());
+        var first = get(workspace, id).latestRun().id();
         cancelLatestRun(workspace, id);
         var second = retrain(workspace, id);
-        assertThat(keys("guardrails/" + workspace.id() + "/")).containsExactlyInAnyOrder(
-                datasetKey(workspace, get(workspace, id).latestRun().id()), datasetKey(workspace, second))
-                .hasSize(2);
+        assertThat(keys("guardrails/" + workspace.id() + "/"))
+                .containsExactlyInAnyOrder(datasetKey(workspace, first), datasetKey(workspace, second));
 
         try (var response = request(workspace, "/" + id).delete()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);

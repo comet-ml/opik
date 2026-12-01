@@ -238,9 +238,14 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     public void submit(@NonNull UUID runId, @NonNull GuardrailModelConfig config) {
         String workspaceId = requestContext.get().getWorkspaceId();
         var run = template.inTransaction(READ_ONLY, handle -> handle.attach(GuardrailTrainingRunDAO.class)
-                .findById(runId, workspaceId))
-                .orElseThrow(() -> new NotFoundException(RUN_NOT_FOUND));
-        submit(run, config, requestContext.get().getUserName());
+                .findById(runId, workspaceId));
+        if (run.isEmpty()) {
+            // The model was deleted between the create and this submit: nothing to train.
+            log.info("Guardrail training run is gone before its submit, nothing sent, runId '{}', workspaceId '{}'",
+                    runId, workspaceId);
+            return;
+        }
+        submit(run.get(), config, requestContext.get().getUserName());
     }
 
     @Override
@@ -378,7 +383,12 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
         var submitted = metadata.toBuilder()
                 .submittedAt(Optional.ofNullable(metadata.submittedAt()).orElse(Instant.now()))
                 .build();
-        apply(run, view, submitted, userName);
+        if (apply(run, view, submitted, userName).isEmpty()) {
+            // The row ended, or its model was deleted, while the submit was in flight: opik-inference now holds a
+            // run nobody follows, so it is told to stop. Checked after the call rather than under the model row's
+            // lock, which no HTTP call may hold.
+            cancelOnInference(run.id(), run.workspaceId());
+        }
         return true;
     }
 
