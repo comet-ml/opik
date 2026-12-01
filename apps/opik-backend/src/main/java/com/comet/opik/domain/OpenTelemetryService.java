@@ -7,6 +7,7 @@ import com.comet.opik.api.Trace;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRuleFactory;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
+import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.WorkspaceUtils;
@@ -18,6 +19,7 @@ import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
+import io.opentelemetry.proto.common.v1.KeyValue;
 import io.opentelemetry.proto.trace.v1.Span;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -76,14 +78,17 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     private final @NonNull ProjectService projectService;
     private final @NonNull RedissonReactiveClient redisson;
     private final @NonNull OpenTelemetryConfig config;
+    private final @NonNull JacksonConfig jacksonConfig;
 
     @Inject
     public OpenTelemetryServiceImpl(@NonNull @Config("openTelemetry") OpenTelemetryConfig config,
+            @NonNull @Config JacksonConfig jacksonConfig,
             @NonNull TraceService traceService,
             @NonNull SpanService spanService,
             @NonNull ProjectService projectService,
             @NonNull RedissonReactiveClient redisson) {
         this.config = config;
+        this.jacksonConfig = jacksonConfig;
         this.traceService = traceService;
         this.spanService = spanService;
         this.projectService = projectService;
@@ -116,12 +121,25 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         Set<String> skippedProjectNames = new LinkedHashSet<>();
         long skippedSpans = 0;
         long skippedEnvironmentSpans = 0;
+        // Resource attributes are sent once but copied onto every span of their resource, so their copies are
+        // bounded by the same limit as a whole JSON document; past it, the spans are stored without them.
+        long maxResourceMetadataBytes = jacksonConfig.getMaxDocumentLength();
+        long resourceMetadataBytes = 0;
+        long skippedResourceMetadataSpans = 0;
         for (var resourceSpans : traceRequest.getResourceSpansList()) {
             var resourceAttributes = resourceSpans.getResource().getAttributesList();
             var resourceProjectName = OpenTelemetryMapper.extractOpikProjectName(resourceAttributes);
             for (var scopeSpans : resourceSpans.getScopeSpansList()) {
                 var metadataAttributes = OpenTelemetryMapper.toMetadataAttributes(resourceAttributes,
                         scopeSpans.getScope());
+                long copiesBytes = (long) metadataAttributes.stream().mapToInt(KeyValue::getSerializedSize).sum()
+                        * scopeSpans.getSpansCount();
+                if (maxResourceMetadataBytes > 0 && resourceMetadataBytes + copiesBytes > maxResourceMetadataBytes) {
+                    skippedResourceMetadataSpans += scopeSpans.getSpansCount();
+                    metadataAttributes = List.of();
+                } else {
+                    resourceMetadataBytes += copiesBytes;
+                }
                 for (var receivedSpan : scopeSpans.getSpansList()) {
                     var otelSpan = OpenTelemetryMapper.withLeadingAttributes(receivedSpan, metadataAttributes);
                     var environments = OpenTelemetryMapper.extractEnvironments(otelSpan.getAttributesList(),
@@ -153,6 +171,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         }
         var skippedSpanCount = skippedSpans;
         var skippedEnvironmentSpanCount = skippedEnvironmentSpans;
+        var skippedResourceMetadataSpanCount = skippedResourceMetadataSpans;
 
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
@@ -161,6 +180,11 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 log.warn("Ignored '{}' on {} in workspaceId '{}' because the value is longer than {} characters: {}",
                         GeneralMappingRules.OPIK_PROJECT_NAME_ATTR, spans(skippedSpanCount), workspaceId,
                         Project.NAME_MAX_LENGTH, describeSkippedProjectNames(skippedProjectNames));
+            }
+            if (skippedResourceMetadataSpanCount > 0) {
+                log.warn(
+                        "Stored spans without their resource attributes, the copies exceed the JSON document limit, maxDocumentLength '{}', spans '{}', workspaceId '{}'",
+                        maxResourceMetadataBytes, skippedResourceMetadataSpanCount, workspaceId);
             }
             if (skippedEnvironmentSpanCount > 0) {
                 log.warn(
