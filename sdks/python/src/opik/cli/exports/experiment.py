@@ -397,8 +397,7 @@ def export_traces_by_ids(
 def close_experiment_manifest(manifest: Optional[ExportManifest]) -> None:
     """Close an experiment manifest, logging a failure instead of raising it.
 
-    A sqlite3 connection is only freed by the cyclic garbage collector, so an
-    unclosed manifest keeps manifest_<id>.db open after the export, which on
+    An unclosed manifest keeps manifest_<id>.db open after the export, which on
     Windows also locks the export directory. A failed close is only logged so
     the caller's own result or exception is kept.
     """
@@ -636,7 +635,9 @@ def export_experiment_by_name(
 ) -> None:
     """Export an experiment by exact name from the given project."""
     # Track manifests per experiment so we can pass the right one to
-    # export_traces_by_ids() (optimisation applies cleanly to single-experiment exports).
+    # export_collected_trace_ids() (optimisation applies cleanly to
+    # single-experiment exports). The dict sits above the try so the finally can
+    # close every manifest.
     experiment_manifests: Dict[str, Optional[ExportManifest]] = {}
     try:
         if debug:

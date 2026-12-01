@@ -410,7 +410,7 @@ def _export_all_experiments(
                     had_errors = True
                 finally:
                     # The batch trace export below does not use the manifest,
-                    # so it is done once its trace IDs are read.
+                    # so it can be closed once its trace IDs are read.
                     close_experiment_manifest(exp_manifest)
                     progress.update(
                         task, advance=1, description=f"Experiment: {exp.name}"
