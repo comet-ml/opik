@@ -1801,7 +1801,6 @@ class OpenTelemetryResourceTest {
             var projectName = "project-" + UUID.randomUUID();
             var serviceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var serviceVersion = RandomStringUtils.secure().nextAlphanumeric(6);
-            var team = RandomStringUtils.secure().nextAlphanumeric(8);
             var hostCount = RandomUtils.secure().randomInt(1, 100);
             var scopeName = RandomStringUtils.secure().nextAlphanumeric(12);
             var scopeVersion = RandomStringUtils.secure().nextAlphanumeric(5);
@@ -1820,7 +1819,12 @@ class OpenTelemetryResourceTest {
                                     .addAttributes(KeyValue.newBuilder()
                                             .setKey("host.count")
                                             .setValue(AnyValue.newBuilder().setIntValue(hostCount)))
-                                    .addAttributes(attribute("opik.metadata.team", team))
+                                    .addAttributes(attribute("opik.metadata.team", UUID.randomUUID().toString()))
+                                    .addAttributes(attribute("opik.metadata.",
+                                            "{\"thread_id\":\"" + UUID.randomUUID() + "\"}"))
+                                    .addAttributes(attribute("cipx", "{\"call\":{}}"))
+                                    .addAttributes(attribute("opik.metadata.cipx", "{\"call\":{}}"))
+                                    .addAttributes(attribute("model", RandomStringUtils.secure().nextAlphanumeric(8)))
                                     .addAttributes(attribute("opik.project_name", projectName))
                                     .addAttributes(attribute("thread_id", UUID.randomUUID().toString()))
                                     .addAttributes(attribute("opik.metadata.thread_id", UUID.randomUUID().toString()))
@@ -1851,7 +1855,6 @@ class OpenTelemetryResourceTest {
                     .put("service.name", serviceName)
                     .put("service.version", serviceVersion)
                     .put("host.count", hostCount)
-                    .put("team", team)
                     .put("otel.scope.name", scopeName)
                     .put("otel.scope.version", scopeVersion);
             assertTraceStoredInProject(trace, projectName, workspaceName, "", expectedResourceMetadata);

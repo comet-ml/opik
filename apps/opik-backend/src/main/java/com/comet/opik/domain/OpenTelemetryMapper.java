@@ -35,7 +35,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.comet.opik.domain.mapping.OpenTelemetryEventsMapper.processEvents;
@@ -159,14 +158,15 @@ public class OpenTelemetryMapper {
     private static final Set<String> RESERVED_METADATA_KEYS = Set.of("thread_id", "integration", "server.address");
 
     /**
-     * Metadata keys Opik acts on, so that a resource attribute, which applies to every span of the service, can't
-     * change how a span is processed or shown: the reserved keys, the agent-run marker that retypes a span, the
-     * stored span events, and the {@code _opik} keys the UI reads (e.g. the agent graph).
+     * Namespaced metadata keys Opik acts on. Resource attributes, which apply to every span of the service, are
+     * copied only when namespaced and not one of these, so that they can't change how a span is processed: the
+     * Google pricing variant, the agent-run marker that retypes a span, and the stored span events. Plain keys
+     * Opik acts on (thread_id, integration, cipx, ...) are excluded by the namespace rule.
      */
-    private static final Set<String> RESOURCE_SKIPPED_METADATA_KEYS = Stream.concat(RESERVED_METADATA_KEYS.stream(),
-            Stream.of("gen_ai.operation.name", OpenTelemetryEventsMapper.METADATA_EVENTS_KEY))
-            .collect(Collectors.toUnmodifiableSet());
-    private static final String OPIK_INTERNAL_METADATA_PREFIX = "_opik";
+    private static final Set<String> RESOURCE_SKIPPED_METADATA_KEYS = Set.of(
+            GeneralMappingRules.SERVER_ADDRESS_ATTR,
+            GenAIMappingRules.OPERATION_NAME_ATTR,
+            OpenTelemetryEventsMapper.METADATA_EVENTS_KEY);
 
     /**
      * Same as {@link #enrichSpanWithAttributes(SpanBuilder, List, String, List)} but with the OTEL
@@ -326,7 +326,7 @@ public class OpenTelemetryMapper {
 
         // Agent-run spans (gen_ai.operation.name=invoke_agent) are not LLM calls. Other attributes
         // on them (e.g. gen_ai.system_instructions) would otherwise type them as llm; force general.
-        if ("invoke_agent".equals(metadata.path("gen_ai.operation.name").asText(null))) {
+        if ("invoke_agent".equals(metadata.path(GenAIMappingRules.OPERATION_NAME_ATTR).asText(null))) {
             spanBuilder.type(SpanType.general);
         }
 
@@ -594,25 +594,18 @@ public class OpenTelemetryMapper {
     /**
      * The resource attributes and the instrumentation scope as {@code opik.metadata.*} attributes, so that
      * {@link #toOpikSpan} stores them in the span metadata under their own keys, e.g. {@code service.name}, and
-     * the scope as {@code otel.scope.name} and {@code otel.scope.version}. {@code opik.*} resource attributes are
-     * instructions to Opik, not data, so they are skipped, except {@code opik.metadata.*}, which is kept as is.
-     * Keys Opik acts on (see {@link #RESOURCE_SKIPPED_METADATA_KEYS}) are skipped too, also when given as
-     * {@code opik.metadata.<key>}, so a resource attribute can't change how a span is processed.
+     * the scope as {@code otel.scope.name} and {@code otel.scope.version}. Only namespaced attributes, as the
+     * OpenTelemetry resource conventions name them (e.g. {@code k8s.pod.name}), are copied: {@code opik.*}
+     * attributes are instructions to Opik, not data, and plain or reserved keys (see
+     * {@link #RESOURCE_SKIPPED_METADATA_KEYS}) would change how a span is processed.
      */
     public static List<KeyValue> toMetadataAttributes(@NonNull List<KeyValue> resourceAttributes,
             @NonNull InstrumentationScope scope) {
         var resource = resourceAttributes.stream()
-                .filter(attribute -> isAllowedResourceMetadataKey(
-                        StringUtils.removeStart(attribute.getKey(), OPIK_METADATA_PREFIX)))
-                .<KeyValue>mapMulti((attribute, downstream) -> {
-                    if (attribute.getKey().startsWith(OPIK_METADATA_PREFIX)) {
-                        downstream.accept(attribute);
-                    } else if (!attribute.getKey().startsWith(OPIK_PREFIX)) {
-                        downstream.accept(attribute.toBuilder()
-                                .setKey(OPIK_METADATA_PREFIX + attribute.getKey())
-                                .build());
-                    }
-                });
+                .filter(attribute -> isCopiedResourceAttribute(attribute.getKey()))
+                .map(attribute -> attribute.toBuilder()
+                        .setKey(OPIK_METADATA_PREFIX + attribute.getKey())
+                        .build());
         var scopeAttributes = Stream.of(
                 Map.entry(OTEL_SCOPE_NAME_ATTR, scope.getName()),
                 Map.entry(OTEL_SCOPE_VERSION_ATTR, scope.getVersion()))
@@ -624,8 +617,8 @@ public class OpenTelemetryMapper {
         return Stream.concat(resource, scopeAttributes).toList();
     }
 
-    private static boolean isAllowedResourceMetadataKey(String key) {
-        return !RESOURCE_SKIPPED_METADATA_KEYS.contains(key) && !key.startsWith(OPIK_INTERNAL_METADATA_PREFIX);
+    private static boolean isCopiedResourceAttribute(String key) {
+        return key.contains(".") && !key.startsWith(OPIK_PREFIX) && !RESOURCE_SKIPPED_METADATA_KEYS.contains(key);
     }
 
     /**

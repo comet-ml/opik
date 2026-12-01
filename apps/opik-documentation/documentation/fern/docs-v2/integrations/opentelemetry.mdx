@@ -247,8 +247,8 @@ metadata of the span under their own names. The root span passes them to the tra
 instrumentation scope are added as `otel.scope.name` and `otel.scope.version`.
 
 - When the span sets the same metadata key, for example with `opik.metadata.service.name`, the span value is kept.
-- `opik.*` resource attributes, such as `opik.project_name`, are instructions to Opik and are not added, except
-  `opik.metadata.<key>`, which adds `<key>` to the metadata of every span of the resource.
+- Only namespaced attributes, whose name contains a dot as in the OpenTelemetry resource conventions, are added.
+  `opik.*` resource attributes, such as `opik.project_name`, are instructions to Opik and are not added.
 - Metadata keys that Opik acts on, such as `thread_id` or `gen_ai.operation.name`, are not added from the resource,
   so a resource attribute doesn't change how Opik processes the spans. Set them on the span instead.
 
