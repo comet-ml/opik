@@ -348,6 +348,38 @@ throw new ConflictException("Already exists");
 throw new InternalServerErrorException("System error", cause);
 ```
 
+### Retries
+
+Retry with Reactor `retryWhen` and a spec from `RetryUtils`. Each spec retries only the errors that can pass on a
+second try, with backoff:
+
+| Source | Spec |
+|--------|------|
+| ClickHouse | `RetryUtils.handleClickHouseErrors(maxAttempts, minBackoff, maxBackoff)` |
+| HTTP client | `RetryUtils.handleHttpErrors(maxAttempts, minBackoff, maxBackoff)` |
+| MySQL deadlock | `RetryUtils.handleOnDeadLocks()` |
+| Dropped connection (`SocketException`, pool shut down) | `RetryUtils.handleConnectionError()` |
+| A call with a deadline and your own retryable predicate | `RetryUtils.untilDeadline(...)` |
+| Any other source | No spec yet: add one to `RetryUtils` with an explicit filter, not at the call site |
+
+Why: a bare `Retry.backoff(...)` has no filter, so it retries permanent errors (bad SQL, a memory limit, a 4xx)
+through every backoff before they surface. A hand-written loop has no jitter and no cap.
+
+Retry a write only when a repeat collapses, for example on a ReplacingMergeTree key. A retried write can land twice
+(see the Javadoc of `handleClickHouseErrors`).
+
+```java
+// ✅ GOOD - retries only transient ClickHouse errors
+return dao.findByIds(workspaceId, ids)
+        .retryWhen(RetryUtils.handleClickHouseErrors(3, Duration.ofMillis(200), Duration.ofSeconds(2)));
+
+// ❌ BAD - retries every error, permanent ones included
+return dao.findByIds(workspaceId, ids).retryWhen(Retry.backoff(3, Duration.ofMillis(500)));
+```
+
+The "Retrying a blocking source" example in the [reactive-threading](../reactive-threading/SKILL.md) skill shows
+where a retry runs, with a bare `Retry.backoff`. In real code, pass a `RetryUtils` spec there.
+
 ### Error Response Classes
 
 - Simple: `io.dropwizard.jersey.errors.ErrorMessage`
@@ -391,6 +423,33 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - Emails, passwords, tokens, API keys
 - PII, personal identifiers
 - Database credentials
+
+## Constants and First Callers
+
+Define each domain value (a limit, a size, a string code, an error string) once, and reference it everywhere else.
+
+- Before adding a domain constant, search for an existing one:
+  `grep -rn '"the-value"\|THE_NAME' apps/opik-backend/src/main/java`.
+- Don't redeclare an existing constant under a new name (`private static final int MAX = Limits.MAX_BATCH_SIZE;`).
+  Use `Limits.MAX_BATCH_SIZE`.
+- Compare against the named constant, not its encoding: `status != Status.NONE` (where `NONE = -1`), not
+  `status >= 0`.
+
+Every method, constant and config key a PR adds has a production caller in that PR. Tests don't count as a caller.
+
+- A `config.yml` key lands with the code that reads it, so config never describes behaviour that isn't there yet.
+- When you delete the last caller of a method, type or query, delete it in the same change.
+
+Why: an alias or a copy drifts when the original changes, and the tests keep passing. Code with no caller can't be
+reviewed, and it stays unused if the PR that was meant to call it changes direction.
+
+Check before you push, for each name you added:
+
+- Method: `grep -rn 'methodName(' apps/opik-backend/src/main/java` shows a caller besides the declaration.
+- Constant: `grep -rn 'CONSTANT_NAME' apps/opik-backend/src/main/java` shows a use besides the declaration.
+- Config key: the getter of its config field has a caller in `src/main/java`.
+- Nested type: `grep -rn 'Host\.Nested' apps/opik-backend/src/main/java` shows no use outside the host class.
+  If another class uses it, move it to its own file.
 
 ## Reference Files
 

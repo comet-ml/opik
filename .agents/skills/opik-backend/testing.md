@@ -439,6 +439,44 @@ assertion. In short: compare whole objects with `isEqualTo`, escalate to
 `usingRecursiveComparison` only for the exceptional cases above, and keep per-field assertions for
 the cases in this list.
 
+## Fixing Time in a Test
+
+Production code reads time from the injected `Clock`, bound in `ConfigurationModule`. A test that needs a fixed time
+overrides that binding; don't add a constructor that takes a `Clock` only for tests. Pass a module through
+`AppContextConfig.builder().modules(...)`, which `TestDropwizardAppExtensionUtils` applies as a module override.
+`SpansResourceTest` shows `.modules(...)` in use.
+
+```java
+// ✅ GOOD - tests run the production wiring with a fixed Clock
+AppContextConfig.builder()
+        // ... the usual container settings
+        .modules(List.of(new AbstractModule() {
+            @Override
+            protected void configure() {
+                bind(Clock.class).toInstance(Clock.fixed(now, ZoneOffset.UTC));
+            }
+        }))
+        .build();
+```
+
+## Constants in Expected Values
+
+Write an expected output that something outside the backend depends on as a literal: a metric attribute value a
+dashboard filters on, an error code a client reads. Never use the production constant as that expected value.
+
+Why: if the constant changes, a test that reads it still passes, and the dashboard or client breaks.
+
+This covers expected outputs only. A constant that sizes an input stays fine, for example
+`Project.NAME_MAX_LENGTH + 1` for an over-long name.
+
+```java
+// ❌ BAD - passes even if someone renames the attribute value
+assertThat(attributes.get(REASON)).isEqualTo(ReportService.SKIP_REASON_TOO_LARGE);
+
+// ✅ GOOD
+assertThat(attributes.get(REASON)).isEqualTo("too_large");
+```
+
 ## Don't Run Two ClickHouse-Migrating Test Classes in One `mvn` Reactor
 
 Each resource test class that touches ClickHouse runs its own Liquibase migration against the
