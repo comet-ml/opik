@@ -13,10 +13,10 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * The files of a guardrail training run in this deployment's storage, at keys derived from the run's workspace and id
- * under {@code guardrailsTraining.storagePrefix}: the dataset this side writes before the submit, and the folder the
- * trainer writes the adapter to, which this side never reads. Both are named to opik-inference as {@code s3://} URIs in
- * {@code s3Config}'s bucket.
+ * The dataset of a guardrail training run in this deployment's storage, at a key derived from the run's workspace and
+ * id under {@code guardrailsTraining.storagePrefix}, written before the submit and named to opik-inference as an
+ * {@code s3://} URI in {@code s3Config}'s bucket. The adapter a run trains is written where opik-inference chooses,
+ * never under a location this side names or reads.
  */
 @Singleton
 @RequiredArgsConstructor(onConstructor_ = @Inject)
@@ -33,16 +33,8 @@ public class GuardrailTrainingStorage {
         return "%s%s/datasets/%s/%s".formatted(config.storagePrefix(), workspaceId, runId, DATASET_FILE);
     }
 
-    public String adapterPrefix(@NonNull String workspaceId, @NonNull UUID runId) {
-        return "%s%s/adapters/%s/".formatted(config.storagePrefix(), workspaceId, runId);
-    }
-
     public String datasetUri(@NonNull String workspaceId, @NonNull UUID runId) {
-        return uri(datasetKey(workspaceId, runId));
-    }
-
-    public String outputUri(@NonNull String workspaceId, @NonNull UUID runId) {
-        return uri(adapterPrefix(workspaceId, runId));
+        return "s3://%s/%s".formatted(s3Config.getS3BucketName(), datasetKey(workspaceId, runId));
     }
 
     public void storeDataset(@NonNull String workspaceId, @NonNull UUID runId, byte @NonNull [] dataset) {
@@ -51,15 +43,5 @@ public class GuardrailTrainingStorage {
 
     public void deleteDataset(@NonNull String workspaceId, @NonNull UUID runId) {
         fileService.deleteObjects(Set.of(datasetKey(workspaceId, runId)));
-    }
-
-    /** The run's dataset and whatever the trainer wrote under its adapter folder. */
-    public void deleteRun(@NonNull String workspaceId, @NonNull UUID runId) {
-        deleteDataset(workspaceId, runId);
-        fileService.deleteByPrefix(adapterPrefix(workspaceId, runId));
-    }
-
-    private String uri(String key) {
-        return "s3://%s/%s".formatted(s3Config.getS3BucketName(), key);
     }
 }

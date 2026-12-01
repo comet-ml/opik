@@ -70,7 +70,6 @@ class InferenceClientTest {
     private static final String TRAINING_RUN_CANCEL_PATH = TRAINING_RUNS_PATH + "/" + RUN_ID + "/cancel";
     private static final String DATASET_URI = "s3://opik-bucket/guardrails/workspace-1/datasets/" + RUN_ID
             + "/train.jsonl";
-    private static final String OUTPUT_URI = "s3://opik-bucket/guardrails/workspace-1/adapters/" + RUN_ID + "/";
     /** config-test.yml's inference.retry.maxRetries (2), plus the first attempt. */
     private static final int ATTEMPTS = 3;
     /** config-test.yml's inference.limits.maxStatusJobIds. */
@@ -187,13 +186,13 @@ class InferenceClientTest {
         assertThat(sent.getHeader("Authorization")).isEqualTo("Bearer " + CREDENTIAL);
         var body = json(sent);
         assertThat(InferenceContract.validateEndpoint(InferenceContract.TRAINING_RUNS, "request", body)).isEmpty();
-        // Only what the backend holds, and no request_id: the run id names the call.
+        // Only what the backend holds, no request_id (the run id names the call) and nothing about where the adapter
+        // goes, which is opik-inference's.
         var expected = NODES.objectNode()
                 .put("org_id", "workspace-1")
                 .put("run_id", RUN_ID.toString())
-                .put("dataset_uri", DATASET_URI)
-                .put("output_uri", OUTPUT_URI);
-        expected.putObject("question").put("type", "noul").put("instructions", "Does the text promise a refund?");
+                .put("dataset_uri", DATASET_URI);
+        expected.putObject("model_config").put("version", 1).put("prompt", "Does the text promise a refund?");
         assertThat(body).isEqualTo(expected);
     }
 
@@ -218,17 +217,12 @@ class InferenceClientTest {
     }
 
     @Test
-    void submitTrainingRunTakesANoulQuestionOnly() {
-        var request = trainingRunRequest().toBuilder()
-                .question(Question.ChoiceQuestion.builder()
-                        .instructions(NODES.textNode("Which topic?"))
-                        .criteria(Map.of("billing", NODES.nullNode()))
-                        .build())
-                .build();
+    void submitTrainingRunTakesAModelConfigObject() {
+        var request = trainingRunRequest().toBuilder().modelConfig(NODES.objectNode()).build();
 
         assertThatThrownBy(() -> client.submitTrainingRun(request, later()))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("noul");
+                .hasMessageContaining("model_config");
         assertThat(server.getAllServeEvents()).isEmpty();
     }
 
@@ -1067,10 +1061,7 @@ class InferenceClientTest {
                 .orgId("workspace-1")
                 .runId(RUN_ID)
                 .datasetUri(DATASET_URI)
-                .outputUri(OUTPUT_URI)
-                .question(Question.NoulQuestion.builder()
-                        .instructions(NODES.textNode("Does the text promise a refund?"))
-                        .build())
+                .modelConfig(NODES.objectNode().put("version", 1).put("prompt", "Does the text promise a refund?"))
                 .build();
     }
 

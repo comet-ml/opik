@@ -2482,57 +2482,8 @@
     },
     "POST /v1/training/runs": {
       "request": {
-        "$defs": {
-          "JsonValue": {},
-          "NoulCriteria": {
-            "additionalProperties": false,
-            "description": "Optional descriptions of what a yes (near 1) and a no (near 0) mean.",
-            "properties": {
-              "false": {
-                "$ref": "#/$defs/JsonValue",
-                "default": null
-              },
-              "true": {
-                "$ref": "#/$defs/JsonValue",
-                "default": null
-              }
-            },
-            "title": "NoulCriteria",
-            "type": "object"
-          },
-          "NoulQuestion": {
-            "additionalProperties": false,
-            "properties": {
-              "criteria": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/NoulCriteria"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "instructions": {
-                "$ref": "#/$defs/JsonValue"
-              },
-              "type": {
-                "const": "noul",
-                "title": "Type",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "instructions"
-            ],
-            "title": "NoulQuestion",
-            "type": "object"
-          }
-        },
         "additionalProperties": false,
-        "description": "Train one adapter on a labelled dataset. Idempotent by run_id: a repeat returns the same run, whatever\nits body. One run is one training: after a failure, training again is a new run with a new run_id.",
+        "description": "Train one adapter on a labelled dataset, at a location of the service's own choosing. Idempotent by run_id: a repeat returns the same run, whatever its body. One run is one training: after a failure, training again is a new run with a new run_id.",
         "properties": {
           "dataset_uri": {
             "maxLength": 1024,
@@ -2540,19 +2491,31 @@
             "title": "Dataset Uri",
             "type": "string"
           },
+          "model_config": {
+            "additionalProperties": true,
+            "description": "The model's config as the calling backend stores it; the trainer renders the adapter's question from its prompt.",
+            "properties": {
+              "prompt": {
+                "maxLength": 10000,
+                "minLength": 1,
+                "title": "Prompt",
+                "type": "string"
+              },
+              "version": {
+                "title": "Version",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "prompt"
+            ],
+            "title": "ModelConfig",
+            "type": "object"
+          },
           "org_id": {
             "minLength": 1,
             "title": "Org Id",
             "type": "string"
-          },
-          "output_uri": {
-            "maxLength": 1024,
-            "minLength": 1,
-            "title": "Output Uri",
-            "type": "string"
-          },
-          "question": {
-            "$ref": "#/$defs/NoulQuestion"
           },
           "run_id": {
             "format": "uuid",
@@ -2564,8 +2527,7 @@
           "org_id",
           "run_id",
           "dataset_uri",
-          "output_uri",
-          "question"
+          "model_config"
         ],
         "title": "TrainingRunRequest",
         "type": "object"

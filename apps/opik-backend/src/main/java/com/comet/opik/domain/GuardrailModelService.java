@@ -128,7 +128,7 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
             throw exception;
         }
         log.info("Created guardrail model, id '{}', name '{}', workspaceId '{}'", id, name, workspaceId);
-        trainingService.submit(runId, config.prompt());
+        trainingService.submit(runId, versioned(config));
         return id;
     }
 
@@ -211,13 +211,13 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
 
         // The dataset first, under the run's key, as on create.
         trainingService.storeDataset(runId, dataset);
-        String prompt;
+        GuardrailModelConfig config;
         try {
             // One run in flight per model is the in-flight check below. The model row's lock only keeps two retrains
             // from racing past that check together: taken first, before any read, it makes a second retrain wait
             // until the first commits, so the second one's check sees the first one's run. Its absence is also the
             // 404.
-            prompt = template.inTransaction(WRITE, handle -> {
+            config = template.inTransaction(WRITE, handle -> {
                 var dao = handle.attach(GuardrailModelDAO.class);
                 if (dao.lock(id, workspaceId).isEmpty()) {
                     throw new NotFoundException(MODEL_NOT_FOUND);
@@ -228,14 +228,14 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
                             .build());
                 }
                 trainingService.create(id, runId);
-                return dao.findById(id, workspaceId).orElseThrow().config().prompt();
+                return dao.findById(id, workspaceId).orElseThrow().config();
             });
         } catch (RuntimeException exception) {
             trainingService.discardDataset(runId);
             throw exception;
         }
         log.info("Retraining guardrail model, id '{}', workspaceId '{}', runId '{}'", id, workspaceId, runId);
-        trainingService.submit(runId, prompt);
+        trainingService.submit(runId, config);
         return runId;
     }
 

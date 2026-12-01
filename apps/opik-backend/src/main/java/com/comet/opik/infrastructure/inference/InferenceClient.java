@@ -288,9 +288,8 @@ public class InferenceClient {
      * {@code quota_exceeded} answer fails at once. No {@code request_id}: the run id names the call.
      */
     public Mono<TrainingRunView> submitTrainingRun(@NonNull TrainingRunRequest request, @NonNull Instant deadline) {
-        Preconditions.checkArgument(request.question() instanceof Question.NoulQuestion,
-                "a training run's question must be a noul question");
-        request.question().validate();
+        Preconditions.checkArgument(request.modelConfig().isObject() && !request.modelConfig().isEmpty(),
+                "a training run's model_config must be a non-empty object");
         var body = InferenceJson.writeBytes(request);
         return execute(Call.<TrainingRunView>builder()
                 .method(HttpMethod.POST)

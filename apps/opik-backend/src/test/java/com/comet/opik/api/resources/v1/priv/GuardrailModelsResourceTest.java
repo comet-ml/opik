@@ -63,12 +63,10 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
-import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
-import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.io.ByteArrayInputStream;
@@ -99,6 +97,7 @@ import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.notMatching;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -239,10 +238,6 @@ class GuardrailModelsResourceTest {
         return "guardrails/%s/datasets/%s/train.jsonl".formatted(workspace.id(), runId);
     }
 
-    private static String adapterPrefix(Workspace workspace, UUID runId) {
-        return "guardrails/%s/adapters/%s/".formatted(workspace.id(), runId);
-    }
-
     private String object(String key) {
         try (var object = s3.getObject(GetObjectRequest.builder().bucket(BUCKET).key(key).build())) {
             return new String(object.readAllBytes(), StandardCharsets.UTF_8);
@@ -256,10 +251,6 @@ class GuardrailModelsResourceTest {
                 .stream()
                 .map(S3Object::key)
                 .toList();
-    }
-
-    private void putObject(String key, String body) {
-        s3.putObject(PutObjectRequest.builder().bucket(BUCKET).key(key).build(), RequestBody.fromString(body));
     }
 
     private record Workspace(String apiKey, String name, String id) {
@@ -898,10 +889,10 @@ class GuardrailModelsResourceTest {
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString())))
                 .withRequestBody(matchingJsonPath("$.dataset_uri",
                         equalTo("s3://" + BUCKET + "/" + datasetKey(workspace, run.id()))))
-                .withRequestBody(matchingJsonPath("$.output_uri",
-                        equalTo("s3://" + BUCKET + "/" + adapterPrefix(workspace, run.id()))))
-                .withRequestBody(matchingJsonPath("$.question.type", equalTo("noul")))
-                .withRequestBody(matchingJsonPath("$.question.instructions", equalTo(configFor(name).prompt()))));
+                .withRequestBody(matchingJsonPath("$.model_config.version", equalTo("1")))
+                .withRequestBody(matchingJsonPath("$.model_config.prompt", equalTo(configFor(name).prompt())))
+                // Where the adapter goes is opik-inference's: nothing about it is sent.
+                .withRequestBody(notMatching(".*output_uri.*")));
     }
 
     @Test
@@ -997,9 +988,7 @@ class GuardrailModelsResourceTest {
         wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(second.id().toString())))
                 .withRequestBody(matchingJsonPath("$.dataset_uri",
-                        equalTo("s3://" + BUCKET + "/" + datasetKey(workspace, first.id()))))
-                .withRequestBody(matchingJsonPath("$.output_uri",
-                        equalTo("s3://" + BUCKET + "/" + adapterPrefix(workspace, second.id())))));
+                        equalTo("s3://" + BUCKET + "/" + datasetKey(workspace, first.id())))));
 
         // The second attempt is the last one: its failure is not trained again.
         stubStatus(view(second.id(), "failed", "\"failure_reason\":\"fake-fail-transient\",\"retryable\":true"));
@@ -1099,14 +1088,15 @@ class GuardrailModelsResourceTest {
     }
 
     @Test
-    @DisplayName("Deleting a model removes its runs' datasets and adapters")
+    @DisplayName("Deleting a model removes its runs' datasets")
     void deleteRemovesTheFiles() {
         var workspace = newWorkspace();
         var id = create(workspace, newName());
-        var run = get(workspace, id).latestRun();
-        putObject(adapterPrefix(workspace, run.id()) + "adapter_model.safetensors", "weights");
-        putObject(adapterPrefix(workspace, run.id()) + "manifest.json", "{}");
-        assertThat(keys("guardrails/" + workspace.id() + "/")).hasSize(3);
+        cancelLatestRun(workspace, id);
+        var second = retrain(workspace, id);
+        assertThat(keys("guardrails/" + workspace.id() + "/")).containsExactlyInAnyOrder(
+                datasetKey(workspace, get(workspace, id).latestRun().id()), datasetKey(workspace, second))
+                .hasSize(2);
 
         try (var response = request(workspace, "/" + id).delete()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
