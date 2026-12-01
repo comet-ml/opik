@@ -197,10 +197,15 @@ describe("trackOpenAI streaming that does not finish", () => {
 });
 
 describe("trackOpenAI withResponse", () => {
+  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+    { role: "user", content: "hi" },
+  ];
+  const usage = { prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 };
+
   const trackedClient = (body: string, contentType: string) => {
     const requestId = `req_${crypto.randomUUID()}`;
     const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
-    const client = { flush: vi.fn(), trace: vi.fn() } as unknown as Opik;
+    const client = { flush: vi.fn(), trace: vi.fn() };
     const openai = new OpenAI({
       apiKey: "test",
       maxRetries: 0,
@@ -210,9 +215,30 @@ describe("trackOpenAI withResponse", () => {
           headers: { "content-type": contentType, "x-request-id": requestId },
         }),
     });
-    const tracked = trackOpenAI(openai, { parent: parent as never, client });
+    const tracked = trackOpenAI(openai, {
+      parent: parent as never,
+      client: client as unknown as Opik,
+    });
 
-    return { tracked, parent, requestId };
+    return { tracked, parent, client, requestId };
+  };
+
+  // the span goes to the given parent, not to a new trace
+  const expectOneChildSpan = (
+    parent: { span: ReturnType<typeof vi.fn> },
+    client: { trace: ReturnType<typeof vi.fn> },
+    output: Record<string, unknown>
+  ) => {
+    expect(client.trace).not.toHaveBeenCalled();
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0]).toMatchObject({
+      name: "OpenAI.chat",
+      provider: "openai",
+      model: "gpt-5.5",
+      input: { messages },
+      output,
+      usage,
+    });
   };
 
   it("returns the data and the raw response of a completion", async () => {
@@ -230,33 +256,34 @@ describe("trackOpenAI withResponse", () => {
           message: { role: "assistant", content: answer, refusal: null },
         },
       ],
+      usage,
     };
-    const { tracked, parent, requestId } = trackedClient(
+    const { tracked, parent, client, requestId } = trackedClient(
       JSON.stringify(completion),
       "application/json"
     );
 
     const { data, response, request_id } = await tracked.chat.completions
-      .create({ model: "gpt-5.5", messages: [{ role: "user", content: "hi" }] })
+      .create({ model: "gpt-5.5", messages })
       .withResponse();
 
     expect(data.choices[0].message.content).toBe(answer);
     expect(response.headers.get("x-request-id")).toBe(requestId);
     expect(request_id).toBe(requestId);
-    expect(parent.span).toHaveBeenCalledTimes(1);
-    expect(parent.span.mock.calls[0][0].output).toMatchObject({
-      content: answer,
-    });
+    expectOneChildSpan(parent, client, { content: answer });
   });
 
   it("returns a traced stream with the raw response", async () => {
     const first = crypto.randomUUID();
     const second = crypto.randomUUID();
+    // with include_usage, the last chunk has no choices and carries the usage
+    const usageChunk = { ...chunk({}), choices: [], usage };
     const sse = [chunk({ content: first }), chunk({ content: second })]
+      .concat(usageChunk)
       .map((item) => `data: ${JSON.stringify(item)}\n\n`)
       .concat("data: [DONE]\n\n")
       .join("");
-    const { tracked, parent, requestId } = trackedClient(
+    const { tracked, parent, client, requestId } = trackedClient(
       sse,
       "text/event-stream"
     );
@@ -264,8 +291,9 @@ describe("trackOpenAI withResponse", () => {
     const { data, request_id } = await tracked.chat.completions
       .create({
         model: "gpt-5.5",
-        messages: [{ role: "user", content: "hi" }],
+        messages,
         stream: true,
+        stream_options: { include_usage: true },
       })
       .withResponse();
     for await (const item of data) {
@@ -273,7 +301,7 @@ describe("trackOpenAI withResponse", () => {
     }
 
     expect(request_id).toBe(requestId);
-    expect(parent.span).toHaveBeenCalledTimes(1);
+    expectOneChildSpan(parent, client, { message: `${first}${second}` });
     expect(parent.span.mock.calls[0][0].output).toEqual({
       message: `${first}${second}`,
     });
