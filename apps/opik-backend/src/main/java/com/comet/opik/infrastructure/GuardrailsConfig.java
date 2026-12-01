@@ -24,4 +24,8 @@ public class GuardrailsConfig {
 
     @JsonProperty
     @DecimalMin("0") @DecimalMax("1") private double promptInjectionThreshold = 0.4;
+
+    /** A custom classifier answers yes/no like the PII questions, so it starts from the same threshold. */
+    @JsonProperty
+    @DecimalMin("0") @DecimalMax("1") private double customClassifierThreshold = 0.5;
 }

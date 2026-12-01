@@ -1,11 +1,11 @@
 package com.comet.opik.api.resources.v1.priv;
 
-import com.comet.opik.api.GuardrailExecutionScope;
 import com.comet.opik.api.GuardrailModel;
 import com.comet.opik.api.GuardrailModel.GuardrailModelPage;
 import com.comet.opik.api.GuardrailModelConfig;
 import com.comet.opik.api.GuardrailModelUpdate;
 import com.comet.opik.api.GuardrailPolicy;
+import com.comet.opik.api.GuardrailPolicyRule;
 import com.comet.opik.api.GuardrailTrainingRun;
 import com.comet.opik.api.GuardrailTrainingRun.GuardrailTrainingRunPage;
 import com.comet.opik.api.GuardrailTrainingRunStatus;
@@ -22,7 +22,6 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.sorting.Direction;
 import com.comet.opik.api.sorting.SortingField;
-import com.comet.opik.domain.GuardrailPolicyDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
@@ -366,20 +365,20 @@ class GuardrailModelsResourceTest {
     }
 
     /** Writes a policy rule that uses the model, in the workspace. */
+    /** A policy rule that names the model, through the policies API: it takes a model with a completed run. */
     private void useInPolicy(Workspace workspace, UUID modelId) {
-        // The policies API does not take custom classifier rules yet, so the rule is written directly.
+        move(workspace, get(workspace, modelId).latestRun(), COMPLETED);
         var policy = GuardrailPolicy.builder()
-                .id(randomUUID())
                 .name(randomUUID().toString())
-                .executionScope(GuardrailExecutionScope.ON_REQUEST)
+                .rules(List.of(GuardrailPolicyRule.builder()
+                        .type(GuardrailType.CUSTOM_CLASSIFIER)
+                        .config(JsonUtils.createObjectNode().put("model_id", modelId.toString()))
+                        .build()))
                 .build();
-        template.inTransaction(WRITE, handle -> {
-            var policies = handle.attach(GuardrailPolicyDAO.class);
-            policies.save(policy, workspace.id(), USER);
-            policies.saveRules(List.of(randomUUID()), policy.id(), List.of(GuardrailType.CUSTOM_CLASSIFIER),
-                    List.of(JsonUtils.createObjectNode().put("model_id", modelId.toString())), USER);
-            return null;
-        });
+        try (var response = request(workspace, client.target(baseURI + "/v1/private/guardrails/policies"))
+                .post(Entity.json(policy))) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_CREATED);
+        }
     }
 
     /** One endpoint, called on a model and a run that may not exist. */

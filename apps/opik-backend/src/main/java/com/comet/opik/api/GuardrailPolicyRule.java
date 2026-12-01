@@ -17,5 +17,5 @@ import lombok.Builder;
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record GuardrailPolicyRule(
         @NotNull GuardrailType type,
-        @Schema(implementation = JsonNode.class, ref = "JsonNode", description = "User settings only: PII entities, or topic allowed_topics and restricted_topics (at least one). Empty for prompt injection. Thresholds are set by the server and rejected here.") @NotNull JsonNode config) {
+        @Schema(implementation = JsonNode.class, ref = "JsonNode", description = "User settings only: PII entities, or topic allowed_topics and restricted_topics (at least one), or a custom classifier's prompt or model_id (exactly one; the model has to be the workspace's and have a completed training run). Empty for prompt injection. Thresholds are set by the server and rejected here.") @NotNull JsonNode config) {
 }

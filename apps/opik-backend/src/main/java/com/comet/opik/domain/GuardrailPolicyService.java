@@ -23,6 +23,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
@@ -61,7 +62,7 @@ public interface GuardrailPolicyService {
 class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
 
     private static final Set<GuardrailType> SUPPORTED_TYPES = EnumSet.of(GuardrailType.PII, GuardrailType.TOPIC,
-            GuardrailType.PROMPT_INJECTION);
+            GuardrailType.PROMPT_INJECTION, GuardrailType.CUSTOM_CLASSIFIER);
     private static final String POLICY_NOT_FOUND = "Guardrail policy not found";
     private static final String POLICY_ALREADY_EXISTS = "Guardrail policy already exists";
 
@@ -81,6 +82,7 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
         String userName = requestContext.get().getUserName();
 
         template.inTransaction(WRITE, handle -> {
+            requireUsableModels(handle, newPolicy, workspaceId);
             var dao = handle.attach(GuardrailPolicyDAO.class);
             try {
                 dao.save(newPolicy, workspaceId, userName);
@@ -140,6 +142,7 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
         String userName = requestContext.get().getUserName();
 
         template.inTransaction(WRITE, handle -> {
+            requireUsableModels(handle, updatedPolicy, workspaceId);
             var dao = handle.attach(GuardrailPolicyDAO.class);
             int updated;
             try {
@@ -170,6 +173,32 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
             return null;
         });
         log.info("Deleted guardrail policy with id '{}' in workspace '{}'", id, workspaceId);
+    }
+
+    /**
+     * A rule names a fine-tuned model only when the model is the workspace's and has a serving run, a completed
+     * training run. Checked under the model row's lock, which the model's delete takes too: a rule committed between
+     * the delete's own check and the model's delete would otherwise name a deleted model. Taken before the policy is
+     * written, so the lock order is always model, then policy.
+     */
+    private static void requireUsableModels(Handle handle, GuardrailPolicy policy, String workspaceId) {
+        var models = handle.attach(GuardrailModelDAO.class);
+        for (int index = 0; index < policy.rules().size(); index++) {
+            var rule = policy.rules().get(index);
+            if (rule.type() != GuardrailType.CUSTOM_CLASSIFIER || !rule.config().has(GuardrailQuestions.MODEL_ID)) {
+                continue;
+            }
+            var modelId = UUID.fromString(rule.config().get(GuardrailQuestions.MODEL_ID).asText());
+            var path = "rules[%d].config.%s".formatted(index, GuardrailQuestions.MODEL_ID);
+            if (models.lock(modelId, workspaceId).isEmpty()) {
+                throw new BadRequestException("%s names no guardrail model of the workspace".formatted(path));
+            }
+            var model = models.findById(modelId, workspaceId).orElseThrow();
+            if (model.servingRunId() == null) {
+                throw new BadRequestException(
+                        "%s names a model with no completed training run, which a rule cannot use yet".formatted(path));
+            }
+        }
     }
 
     private void saveRules(GuardrailPolicyDAO dao, GuardrailPolicy policy, String userName) {
@@ -229,6 +258,14 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
             }
             if (!topics.restricted().isEmpty()) {
                 topics.restricted().forEach(normalized.putArray(GuardrailQuestions.RESTRICTED_TOPICS)::add);
+            }
+        } else if (rule.type() == GuardrailType.CUSTOM_CLASSIFIER) {
+            // A prompt is the whole check; a model is checked against the workspace's models in the transaction.
+            var classifier = GuardrailQuestions.customClassifier(path, config);
+            if (classifier.isModel()) {
+                normalized.put(GuardrailQuestions.MODEL_ID, classifier.modelId().toString());
+            } else {
+                normalized.put(GuardrailQuestions.PROMPT, classifier.prompt());
             }
         }
         return normalized;

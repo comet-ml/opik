@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.GuardrailTrainingRunStatus;
 import com.comet.opik.api.GuardrailType;
 import com.comet.opik.api.GuardrailsValidationRequest;
 import com.comet.opik.api.GuardrailsValidationRequest.ValidationDescriptor;
@@ -43,17 +44,21 @@ import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
+import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
+import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.notMatching;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -124,11 +129,13 @@ class GuardrailsValidationsResourceTest {
     private TraceResourceClient traceResourceClient;
     private ClientSupport client;
     private String baseURI;
+    private TransactionTemplate template;
 
     @BeforeAll
-    void setUpAll(ClientSupport client) {
+    void setUpAll(ClientSupport client, TransactionTemplate template) {
         this.client = client;
         this.baseURI = TestUtils.getBaseUrl(client);
+        this.template = template;
         ClientSupportUtils.config(client);
         this.guardrailsResourceClient = new GuardrailsResourceClient(client, baseURI);
         this.traceResourceClient = new TraceResourceClient(client, baseURI);
@@ -182,6 +189,66 @@ class GuardrailsValidationsResourceTest {
                 .withRequestBody(matchingJsonPath("$.questions['0.pii.EMAIL_ADDRESS'].type", equalTo("noul")))
                 .withRequestBody(matchingJsonPath("$.questions['1.topic.allowed'].type", equalTo("choice")))
                 .withRequestBody(matchingJsonPath("$.questions['2.injection'].type", equalTo("noul"))));
+    }
+
+    @Test
+    @DisplayName("a custom classifier prompt is asked as it is, beside the other checks, and judged by the threshold")
+    void validate__customClassifierPrompt() {
+        wireMock.server().stubFor(post(urlPathEqualTo(DECIDE_PATH)).willReturn(okJson(
+                "{\"request_id\":\"req_3\",\"cache_hit\":false,\"latency_ms\":10,\"result\":{\"answers\":{"
+                        + "\"0.custom\":{\"type\":\"noul\",\"noul\":0.5},"
+                        + "\"1.injection\":{\"type\":\"noul\",\"noul\":0.08}}}}")));
+        var request = request(
+                descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"prompt\":\"Does the text promise a refund?\"}"),
+                descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+
+        try (var response = guardrailsResourceClient.validate(request, API_KEY, TEST_WORKSPACE)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+            var actual = response.readEntity(GuardrailsValidationResponse.class);
+
+            assertThat(actual.validationPassed()).isFalse();
+            var custom = actual.validations().get(0);
+            assertThat(custom.type()).isEqualTo(GuardrailType.CUSTOM_CLASSIFIER);
+            assertThat(custom.validationPassed()).isFalse();
+            assertThat(custom.validationConfig()).isEqualTo(request.validations().get(0).config());
+            assertThat(custom.validationDetails().path("score").asDouble()).isEqualTo(0.5);
+            assertThat(actual.validations().get(1).validationPassed()).isTrue();
+        }
+
+        // The prompt is the question, with nothing else on it: no criteria and no fine-tuned model.
+        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(DECIDE_PATH))
+                .withRequestBody(matchingJsonPath("$.questions['0.custom'].type", equalTo("noul")))
+                .withRequestBody(matchingJsonPath("$.questions['0.custom'].instructions",
+                        equalTo("Does the text promise a refund?")))
+                .withRequestBody(notMatching(".*\"criteria\".*"))
+                .withRequestBody(notMatching(".*fine_tuned_model.*")));
+    }
+
+    @Test
+    @DisplayName("a custom classifier model rule needs a trained model of the workspace, and fails closed until opik-inference serves it")
+    void validate__customClassifierModel() {
+        var queued = model(GuardrailTrainingRunStatus.QUEUED);
+        var completed = model(GuardrailTrainingRunStatus.COMPLETED);
+
+        try (var response = guardrailsResourceClient.validate(request(modelDescriptor(randomUUID())), API_KEY,
+                TEST_WORKSPACE)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+            assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
+                    .isEqualTo("validations[0].config.model_id names no guardrail model of the workspace");
+        }
+        try (var response = guardrailsResourceClient.validate(request(modelDescriptor(queued)), API_KEY,
+                TEST_WORKSPACE)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+            assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
+                    .isEqualTo("validations[0].config.model_id names a model with no completed training run");
+        }
+        try (var response = guardrailsResourceClient.validate(request(modelDescriptor(completed)), API_KEY,
+                TEST_WORKSPACE)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_SERVICE_UNAVAILABLE);
+            assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
+                    .isEqualTo("Checks with a fine-tuned model are not served yet");
+        }
+        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(DECIDE_PATH)));
     }
 
     @Test
@@ -344,5 +411,40 @@ class GuardrailsValidationsResourceTest {
 
     private static ValidationDescriptor descriptor(GuardrailType type, String config) {
         return ValidationDescriptor.builder().type(type).config(JsonUtils.getJsonNodeFromString(config)).build();
+    }
+
+    private static ValidationDescriptor modelDescriptor(UUID modelId) {
+        return descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId));
+    }
+
+    /** A guardrail model of the test workspace with one run in the status, written directly: a check only reads it. */
+    private UUID model(GuardrailTrainingRunStatus status) {
+        var modelId = idGenerator.generateId();
+        var runId = idGenerator.generateId();
+        template.inTransaction(WRITE, handle -> {
+            handle.createUpdate("""
+                    INSERT INTO guardrail_models(id, workspace_id, name, config, created_by, last_updated_by)
+                    VALUES (:id, :workspaceId, :name, :config, :user, :user)
+                    """)
+                    .bind("id", modelId.toString())
+                    .bind("workspaceId", WORKSPACE_ID)
+                    .bind("name", "model-" + modelId)
+                    .bind("config", "{\"version\":1,\"prompt\":\"Does the text promise a refund?\"}")
+                    .bind("user", USER)
+                    .execute();
+            handle.createUpdate("""
+                    INSERT INTO guardrail_training_runs(id, model_id, workspace_id, status, attempt, metadata,
+                        created_by, last_updated_by)
+                    VALUES (:id, :modelId, :workspaceId, :status, 1, '{}', :user, :user)
+                    """)
+                    .bind("id", runId.toString())
+                    .bind("modelId", modelId.toString())
+                    .bind("workspaceId", WORKSPACE_ID)
+                    .bind("status", status.name())
+                    .bind("user", USER)
+                    .execute();
+            return null;
+        });
+        return modelId;
     }
 }
