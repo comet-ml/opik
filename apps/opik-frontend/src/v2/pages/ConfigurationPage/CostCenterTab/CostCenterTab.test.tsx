@@ -1075,6 +1075,34 @@ describe("CostCenterTab", () => {
       );
     });
 
+    it("makes a built-in model free without saving the cache price its box was filled with", async () => {
+      listState.current = {
+        ...LIST,
+        rows: LIST.rows.filter((row) => row.model !== "gpt-4o"),
+      };
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      expect(priceInput("Cache read")).toHaveValue("1.25");
+      fireEvent.change(priceInput("Input"), { target: { value: "0" } });
+      fireEvent.change(priceInput("Output"), { target: { value: "0" } });
+
+      expect(priceInput("Cache read")).toHaveValue("0");
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(sentRows().at(-1)).toEqual({
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "0",
+        output_price: "0",
+      });
+    });
+
     it("prices a new model's empty fields at $0 or the input price", () => {
       renderTab(ADMIN);
 
@@ -1558,7 +1586,12 @@ describe("CostCenterTab", () => {
     });
 
     it("says in the drawer, not in a toast over its buttons, why a save failed", async () => {
-      mutateAsync.mockRejectedValue({ response: { status: 503 } });
+      mutateAsync.mockRejectedValue({
+        response: {
+          status: 503,
+          data: { code: 503, message: "Custom model prices are disabled" },
+        },
+      });
       renderTab(ADMIN);
 
       openRow("gpt-4o");

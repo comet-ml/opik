@@ -54,13 +54,19 @@ const cleanMessage = (message: string | undefined) => {
   return cleaned || undefined;
 };
 
+// Opik also answers 503 when it couldn't ask Comet about the caller's
+// organization, so only this message means prices are turned off.
+const PRICES_DISABLED_MESSAGE = "Custom model prices are disabled";
+
 export const classifySaveError = (
   status: number | undefined,
   body: unknown,
 ): ModelPricesSaveError => {
   if (status === 403) return { kind: "forbidden" };
   if (status === 409) return { kind: "conflict" };
-  if (status === 503) return { kind: "disabled" };
+  if (status === 503 && messageOf(body) === PRICES_DISABLED_MESSAGE) {
+    return { kind: "disabled" };
+  }
   if (status === 422) {
     const problems = problemsOf(body);
     if (problems) return { kind: "invalid", problems };

@@ -12,12 +12,14 @@ import {
   describeBatchProblem,
   describePerToken,
   describeRowLimit,
+  followInheritedCache,
   overrideFields,
   problemsForRow,
   problemsForRows,
   replaceOne,
   upsertMany,
 } from "./single";
+import type { PriceField } from "./types";
 
 const builtIns = [
   {
@@ -30,6 +32,9 @@ const builtIns = [
   },
   { model: "claude-haiku-4-5", provider: "anthropic", input_price: "1" },
 ];
+
+const valuesOf = (lines: { field: PriceField; value: string }[]) =>
+  Object.fromEntries(lines.map((line) => [line.field, line.value]));
 
 const rows = [
   {
@@ -539,6 +544,59 @@ describe("saving one model", () => {
         cache_read_price: "",
       }),
     ).toEqual({ output_price: "8" });
+  });
+
+  it("turns a cache box still holding the built-in price to 0 once input is free", () => {
+    const lines = [
+      { field: "input_price" as const, value: "0", edited: true },
+      { field: "output_price" as const, value: "0", edited: true },
+      { field: "cache_read_price" as const, value: "0.125" },
+    ];
+
+    const followed = followInheritedCache(lines, builtIns[0]);
+
+    expect(followed[2].value).toBe("0");
+    expect(overrideFields(builtIns[0], valuesOf(followed))).toEqual({
+      input_price: "0",
+      output_price: "0",
+    });
+  });
+
+  it("gives the cache box the built-in price back when input stops being free", () => {
+    const lines = [
+      { field: "input_price" as const, value: "2", edited: true },
+      { field: "cache_read_price" as const, value: "0" },
+    ];
+
+    expect(followInheritedCache(lines, builtIns[0])[1].value).toBe("0.125");
+  });
+
+  it("leaves a cache price the user typed, the saved row sets, or an empty box alone", () => {
+    const saved = {
+      model: "gpt-5",
+      provider: "openai",
+      kind: "fixed" as const,
+      input_price: "0",
+      cache_read_price: "0.125",
+    };
+    const typed = [
+      { field: "input_price" as const, value: "0", edited: true },
+      { field: "cache_read_price" as const, value: "0.125", edited: true },
+    ];
+    const fromSaved = [
+      { field: "input_price" as const, value: "0", edited: true },
+      { field: "cache_read_price" as const, value: "0.125" },
+    ];
+    const empty = [
+      { field: "input_price" as const, value: "0", edited: true },
+      { field: "cache_read_price" as const, value: "" },
+    ];
+
+    expect(followInheritedCache(typed, builtIns[0])).toEqual(typed);
+    expect(followInheritedCache(fromSaved, builtIns[0], saved)).toEqual(
+      fromSaved,
+    );
+    expect(followInheritedCache(empty, builtIns[0])).toEqual(empty);
   });
 
   it("upserts uploaded rows by model and provider and says where they landed", () => {
