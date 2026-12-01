@@ -28,7 +28,7 @@ Reviews check the same files.
 |---|---|
 | Any Java code | `SKILL.md` (Java style, SQL construction, logging, workspace isolation) |
 | A service, component or records | `design.md` |
-| Reactive flows, jobs, subscribers, thread pools | `reactive.md` (and `streaming.md` for cursor streams) |
+| Reactive flows, jobs, subscribers, thread pools | `reactive.md`, the `reactive-threading` skill (`.agents/skills/reactive-threading/SKILL.md`), and `streaming.md` for cursor streams |
 | A new table, column, Redis key or S3 prefix | `storage.md`, then `migrations.md` |
 | MySQL queries and transactions | `mysql.md` |
 | ClickHouse queries and schema | `clickhouse.md`, then the `query-performance` skill to measure |

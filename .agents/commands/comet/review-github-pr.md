@@ -130,6 +130,7 @@ Review the diff using Opik domain knowledge from `.agents/skills/` and `.agents/
   `.agents/skills/opik-backend/performance.md`).
 - Code in a suggestion passes the same skill files.
 - The repository is public: no customer names, workspace ids, counts or production details in comments.
+- Reactive threading: apply the "Review" section of `.agents/skills/reactive-threading/SKILL.md`. Every shape in its "Critical" list is a blocker
 
 #### Frontend (`apps/opik-frontend/**`)
 

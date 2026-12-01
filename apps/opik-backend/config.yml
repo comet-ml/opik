@@ -1193,6 +1193,11 @@ onlineScoring:
   # Description: Delay between attachment-lookup retries (see attachmentFetchMaxRetries). Worst-case added
   #   latency ≈ attachmentFetchMaxRetries × this, and only for entities that expect an attachment. 50ms-5s.
   attachmentFetchRetryDelay: ${ONLINE_SCORING_ATTACHMENT_FETCH_RETRY_DELAY:-300ms}
+  # Default: 1d
+  # Description: How long the UI can read why a rule has not scored an experiment trace yet; after it the rule's
+  #   logs remain the record. Every status written renews it. 1h-1d, and at least twice every stream's
+  #   pendingMessageDuration, so a retrying status outlasts the wait for the next delivery.
+  scoringStatusTtl: ${ONLINE_SCORING_STATUS_TTL:-1d}
   ## scorer: options from AutomationRuleEvaluatorType
   ## streamName: the name of the stream in redis
   ## codec: 'json' when there are non-java consumers, 'java' for java consumers only
@@ -1497,6 +1502,11 @@ annotationQueueRouting:
   # Description: Maximum number of buffer members read per page when flushing, and therefore the most entities one
   #   stream message can carry (100-5000)
   jobBatchSize: ${ANNOTATION_QUEUE_ROUTING_JOB_BATCH_SIZE:-1000}
+  # Default: 4
+  # Description: Automation filter searches one routing message runs at once (1-16). Each is a ClickHouse query,
+  #   and up to consumerBatchSize messages are processed at once per replica, so the ceiling on concurrent searches
+  #   per replica is the product of the two.
+  searchConcurrency: ${ANNOTATION_QUEUE_ROUTING_SEARCH_CONCURRENCY:-4}
   # Default: 1s
   # Description: How often to poll Redis for new routing work. Together with consumerBatchSize and
   #   claimIntervalRatio this sets the throughput ceiling: new messages per second per replica is about
@@ -1870,9 +1880,9 @@ cacheManager:
     # Description: Dynamically created caches with their respective time to live in seconds
     automationRules: ${CACHE_MANAGER_AUTOMATION_RULES_DURATION:-PT1S}
     # Default: PT1S
-    # Description: Cache TTL for the annotation queue routing guard, read once per feedback score
-    #   event. Kept short because a stale negative is silent: the events it turns away are dropped
-    #   at the guard and there is no backfill, so this is the floor under the eviction on rule writes.
+    # Description: Cache TTL for the annotation queue routing guard, read on every trace, span, score,
+    #   comment and guardrail event. Kept short because a stale negative is silent: the events it turns away
+    #   are dropped at the guard and there is no backfill, so this is the floor under the eviction on rule writes.
     annotation_queue_automations: ${CACHE_MANAGER_ANNOTATION_QUEUE_AUTOMATIONS_DURATION:-PT1S}
     # Default: PT1H
     # Description: Cache TTL for the per-project size estimate (ScopeMetadata) gating dynamic sorting.

@@ -16,6 +16,7 @@ from ..types.automation_rule_evaluator_public import AutomationRuleEvaluatorPubl
 from ..types.automation_rule_evaluator_update import AutomationRuleEvaluatorUpdate
 from ..types.automation_rule_evaluator_write import AutomationRuleEvaluatorWrite
 from ..types.log_page import LogPage
+from ..types.online_scoring_status_list import OnlineScoringStatusList
 
 # this is used as the default value for optional parameters
 OMIT = typing.cast(typing.Any, ...)
@@ -278,7 +279,12 @@ class RawAutomationRuleEvaluatorsClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     def get_evaluator_logs_by_id(
-        self, id: str, *, size: typing.Optional[int] = None, request_options: typing.Optional[RequestOptions] = None
+        self,
+        id: str,
+        *,
+        size: typing.Optional[int] = None,
+        trace_id: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[LogPage]:
         """
         Get automation rule evaluator logs by id
@@ -288,6 +294,8 @@ class RawAutomationRuleEvaluatorsClient:
         id : str
 
         size : typing.Optional[int]
+
+        trace_id : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -302,6 +310,7 @@ class RawAutomationRuleEvaluatorsClient:
             method="GET",
             params={
                 "size": size,
+                "trace_id": trace_id,
             },
             request_options=request_options,
         )
@@ -311,6 +320,44 @@ class RawAutomationRuleEvaluatorsClient:
                     LogPage,
                     parse_obj_as(
                         type_=LogPage,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def get_online_scoring_statuses(
+        self, trace_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[OnlineScoringStatusList]:
+        """
+        Get, per rule, why an experiment trace has no score from it yet: retrying, failed or skipped. A rule with no entry has scored the trace or not reported on it
+
+        Parameters
+        ----------
+        trace_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[OnlineScoringStatusList]
+            Online scoring statuses
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"v1/private/automations/evaluators/traces/{jsonable_encoder(trace_id)}/scoring-statuses",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    OnlineScoringStatusList,
+                    parse_obj_as(
+                        type_=OnlineScoringStatusList,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -578,7 +625,12 @@ class AsyncRawAutomationRuleEvaluatorsClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     async def get_evaluator_logs_by_id(
-        self, id: str, *, size: typing.Optional[int] = None, request_options: typing.Optional[RequestOptions] = None
+        self,
+        id: str,
+        *,
+        size: typing.Optional[int] = None,
+        trace_id: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[LogPage]:
         """
         Get automation rule evaluator logs by id
@@ -588,6 +640,8 @@ class AsyncRawAutomationRuleEvaluatorsClient:
         id : str
 
         size : typing.Optional[int]
+
+        trace_id : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -602,6 +656,7 @@ class AsyncRawAutomationRuleEvaluatorsClient:
             method="GET",
             params={
                 "size": size,
+                "trace_id": trace_id,
             },
             request_options=request_options,
         )
@@ -611,6 +666,44 @@ class AsyncRawAutomationRuleEvaluatorsClient:
                     LogPage,
                     parse_obj_as(
                         type_=LogPage,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_online_scoring_statuses(
+        self, trace_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[OnlineScoringStatusList]:
+        """
+        Get, per rule, why an experiment trace has no score from it yet: retrying, failed or skipped. A rule with no entry has scored the trace or not reported on it
+
+        Parameters
+        ----------
+        trace_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[OnlineScoringStatusList]
+            Online scoring statuses
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"v1/private/automations/evaluators/traces/{jsonable_encoder(trace_id)}/scoring-statuses",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    OnlineScoringStatusList,
+                    parse_obj_as(
+                        type_=OnlineScoringStatusList,  # type: ignore
                         object_=_response.json(),
                     ),
                 )

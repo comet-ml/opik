@@ -13,25 +13,17 @@ endpoints have their own patterns in [streaming.md](streaming.md).
 
 ## Schedulers and pools
 
+Which thread each step runs on, and how to move it (`Offload.blocking`, `Offload.cpu`, `Offload.blockingEach`,
+`Offload.originalOn` and `resumeOriginal`), is the [reactive-threading](../reactive-threading/SKILL.md) skill. Read it
+for every chain that calls ClickHouse, Redis, MySQL, S3 or an HTTP client.
+
 Entry points own the pools their work runs on: they create, size and dispose them, and stop taking work before the
 pool goes away. This keeps background work off the pools request handling depends on. `BaseRedisSubscriber` and its
 workers scheduler are the precedent.
 
-- Services and components have no lifecycle (`Managed`), hold no executor, never create, size or dispose a scheduler,
-  and take none as a parameter or from the Reactor context.
-- Each unit hops only for itself:
-
-| Work | Pattern |
-|---|---|
-| Blocking call (JDBC, blocking client) | `Mono.fromCallable(call).subscribeOn(Schedulers.boundedElastic())` |
-| CPU-heavy step | `Mono.fromCallable(step).subscribeOn(Schedulers.parallel())` |
-| Non-blocking client (reactive Redis, async ClickHouse) | No hop |
-| External service call | Inside that client's own pool |
-
-- No `publishOn` in the middle of a chain; the next unit's own hop moves the work.
-- Timers (`timeout`, `delay`, retry backoff) may stay on the default pool when only light work (map an error, log,
-  record a metric) follows them; heavy work after them hops.
-- No blocking call on Netty, Reactor `parallel` or shared HTTP client threads.
+- Services and components have no lifecycle (`Managed`), hold no executor, and never create, size or dispose a
+  scheduler or take one as a parameter, so a service never knows which thread calls it. The only scheduler in the
+  Reactor context is the entry point's own, recorded with `Offload.originalOn`.
 - Create pools, clients and `ObjectMapper`s once, never per call. A dedicated pool states why it exists and how it's
   sized, and registers metrics.
 

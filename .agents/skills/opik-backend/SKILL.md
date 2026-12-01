@@ -153,6 +153,11 @@ interface MyService {
 
 ## Critical Gotchas
 
+### Reactive Threading
+
+After any async I/O call (ClickHouse, Redis, an async HTTP or AWS client), code runs on that client's thread. Blocking
+or I/O calls (MySQL, S3 and other AWS services, sync HTTP) and heavy CPU must move off it: follow the [reactive-threading](../reactive-threading/SKILL.md) skill.
+
 ### StringTemplate Memory Leak
 
 ```java
@@ -359,3 +364,4 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - [config.md](config.md) - Tunables in `config.yml`, `*Config` classes, `config-test.yml`
 - [http-clients.md](http-clients.md) - External services: client factory, deadlines, retries, bodies, contracts, LLM prompts
 - [performance.md](performance.md) - Java-side memory, CPU and I/O of heavy methods; libraries; benchmarks
+- [reactive-threading](../reactive-threading/SKILL.md) skill - Which thread each step runs on; `Offload.blocking/cpu/blockingEach` for blocking calls, CPU steps and streams

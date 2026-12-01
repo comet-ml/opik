@@ -20,7 +20,12 @@ import opik.logging_messages as logging_messages
 from opik.api_objects import span, trace
 from opik.types import DistributedTraceHeadersDict, ErrorInfoDict
 
-from . import arguments_helpers, error_info_collector, span_creation_handler
+from . import (
+    arguments_helpers,
+    error_info_collector,
+    opik_args,
+    span_creation_handler,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -53,10 +58,12 @@ class BaseTrackedGenerator(Generic[YieldType]):
         opik_distributed_trace_headers: Optional[DistributedTraceHeadersDict],
         track_options: arguments_helpers.TrackOptions,
         finally_callback: FinishGeneratorCallback,
+        opik_args_data: Optional[opik_args.OpikArgs] = None,
     ):
         self._start_span_arguments = start_span_arguments
         self._opik_distributed_trace_headers = opik_distributed_trace_headers
         self._track_options = track_options
+        self._opik_args_data = opik_args_data
 
         self._created_span_data: Optional[span.SpanData] = None
         self._created_trace_data: Optional[trace.TraceData] = None
@@ -74,8 +81,15 @@ class BaseTrackedGenerator(Generic[YieldType]):
         if self._created_span_data is not None:
             return
 
+        trace_args = self._opik_args_data.trace_args if self._opik_args_data else None
         result = span_creation_handler.create_span_respecting_context(
-            self._start_span_arguments, self._opik_distributed_trace_headers
+            self._start_span_arguments,
+            self._opik_distributed_trace_headers,
+            preset_trace_id=trace_args.id if trace_args else None,
+        )
+        # Same as a tracked function: opik_args only shape a trace created here.
+        opik_args.apply_opik_args_to_trace(
+            opik_args=self._opik_args_data, trace_data=result.trace_data
         )
 
         self._created_trace_data = result.trace_data
@@ -157,12 +171,14 @@ class SyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         opik_distributed_trace_headers: Optional[DistributedTraceHeadersDict],
         track_options: arguments_helpers.TrackOptions,
         finally_callback: FinishGeneratorCallback,
+        opik_args_data: Optional[opik_args.OpikArgs] = None,
     ) -> None:
         super().__init__(
             start_span_arguments=start_span_arguments,
             opik_distributed_trace_headers=opik_distributed_trace_headers,
             track_options=track_options,
             finally_callback=finally_callback,
+            opik_args_data=opik_args_data,
         )
         self._generator = generator
 
@@ -240,12 +256,14 @@ class AsyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         opik_distributed_trace_headers: Optional[DistributedTraceHeadersDict],
         track_options: arguments_helpers.TrackOptions,
         finally_callback: FinishGeneratorCallback,
+        opik_args_data: Optional[opik_args.OpikArgs] = None,
     ) -> None:
         super().__init__(
             start_span_arguments=start_span_arguments,
             opik_distributed_trace_headers=opik_distributed_trace_headers,
             track_options=track_options,
             finally_callback=finally_callback,
+            opik_args_data=opik_args_data,
         )
         self._generator = generator
         self._loop: Optional[asyncio.AbstractEventLoop] = None

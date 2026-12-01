@@ -108,7 +108,7 @@ public Mono<Void> enqueue(List<?> messages, Type type) {
 - The method returns `Mono<Void>` and doesn't subscribe itself. Callers subscribe or compose it.
 - Request-scoped reactive callers compose it (`.then(...)` / `flatMap`) so it inherits the workspace context.
 - Event-driven / synchronous callers fire-and-forget via a single shared helper that subscribes with an explicit `.contextWrite(ctx -> ctx.put(WORKSPACE_ID, id).put(WORKSPACE_NAME, defaultIfBlank(name, id)))` and an error-logging consumer (one helper, not duplicated per caller). Call the helper only from non-reactive callers: inside a reactive chain, compose the `Mono` instead (`.subscribe()` inside a chain's callbacks detaches the work, see `.agents/skills/opik-backend/reactive.md#cancellation`).
-- Blocking lookups (JDBC/`findById`) run via `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`; that hop belongs to the lookup only. Non-blocking reactive I/O (the reactive Redis enqueue above) adds no `subscribeOn` hop: it never blocks the caller's (e.g. EventBus) thread. Where a caller already holds a resolved object, provide an overload that skips the lookup.
+- Blocking lookups (JDBC/`findById`) run in `Offload.blocking(...)`; that hop belongs to the lookup only (`.agents/skills/reactive-threading/SKILL.md`). Non-blocking reactive I/O (the reactive Redis enqueue above) adds no `subscribeOn` hop: it never blocks the caller's (e.g. EventBus) thread. Where a caller already holds a resolved object, provide an overload that skips the lookup.
 
 2.5 Log statements single-quote placeholders (`evaluator='{}' workspaceId='{}'`) per `.agents/skills/opik-backend/SKILL.md`, and enqueue logs should include the batch size.
 
@@ -128,7 +128,7 @@ public Mono<Void> enqueue(List<?> messages, Type type) {
 
 4.2 Source the workspace from the reactive context, not a name-service lookup, where the context carries it (§2.3).
 
-4.3 Blocking work (JDBC lookups) hops to `boundedElastic`, off the caller's thread; non-blocking reactive I/O runs on its client's threads with no extra hop (§2.4, `.agents/skills/opik-backend/reactive.md`).
+4.3 Blocking work (JDBC lookups) runs in `Offload.blocking(...)`, off the caller's thread; non-blocking reactive I/O runs on its client's threads with no extra hop (§2.4, `.agents/skills/reactive-threading/SKILL.md`).
 
 4.4 A backpressure / poll-tick counter (e.g. `backpressure_drops_total`) counts skipped scheduler ticks while a consumer is busy; it is not lost work, so don't alert on it alone. Emit it, but document it as benign for whoever builds the dashboard.
 
