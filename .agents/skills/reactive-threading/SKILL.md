@@ -37,7 +37,7 @@ virtual thread, whatever thread posted the event.
 |---|---|---|
 | Blocking call (JDBI, sync Redisson, S3, sync HTTP, DNS) | `Offload.blocking(() -> ...)` | `boundedElastic` |
 | CPU that grows with the input | `Offload.cpu(() -> ...)` | `parallel` |
-| Per-item blocking in a `Flux`, plus the light work around it | `Offload.blockingEach(flux)` | `boundedElastic`, every item |
+| Per-item blocking in a `Flux`, plus the light work around it | `.transform(Offload::resumeOriginal)` in a resource or an entry point with a pool; `Offload.blockingEach(flux)` elsewhere | the entry point's pool, or `boundedElastic`, every item |
 | Back to the entry point's pool after the last client call | `.transform(Offload::resumeOriginal)` | the pool set with `Offload.originalOn`: a subscriber's workers, `Offload.virtualThreads()` for a resource, or no hop |
 | Light work (map one row, build a DTO, post an event) | nothing | wherever it lands |
 
@@ -61,11 +61,27 @@ return Mono.defer(() -> processEvent(message, messageId))
         .subscribeOn(workersScheduler);
 ```
 
+A resource's pool is `Offload.virtualThreads()`, the request scheduler: a shared `offload-request` virtual-thread
+scheduler whose cap is at least `server.maxThreads`, so a request waiting on its Jetty thread always finds a slot. Every
+resource chain starts there and records it, right before its `contextWrite`:
+
+```java
+// ✅ GOOD - the request's chain starts on the request scheduler; its Jetty thread only waits
+return service.find(id)
+        .transform(Offload::subscribeOnOriginal)
+        .contextWrite(ctx -> setRequestContext(ctx, requestContext))   // records Offload.virtualThreads()
+        .block();
+```
+
+`setRequestContext(ctx, requestContext)` records the request scheduler; a resource that writes its context another way
+starts it with `Offload.originalOn(ctx, Offload.virtualThreads())`. The semgrep rules in
+`.semgrep/java-resource-request-scheduler.yaml` fail a resource chain that doesn't. A stream adds
+`.transform(Offload::resumeOriginal)` before them, so `Streamer` writes each row on the request scheduler.
+
 Where the code stands today:
 
+- **Resources** start and record the request scheduler on every chain, streams and long-polls included.
 - **Redis subscribers** run `processEvent` on their workers (`subscribeOn(workersScheduler)`) but don't record it yet.
-- **Resources** record nothing yet; the chain starts on the Jetty request thread in `block()`. A resource that needs
-  `resumeOriginal` records `Offload.virtualThreads()`, a shared, capped `offload-request` virtual-thread scheduler.
 - **Jobs and event-bus listeners** set nothing.
 
 New entry points follow the practice; existing ones move to it with the flow changes that need it.
@@ -102,8 +118,9 @@ When unsure, open the callee. A name never proves a method is non-blocking.
    n)` or a semaphore), because `parallel` also runs every timer. Never route CPU to a subscriber's workers: that pool
    is sized for waiting.
 4. **Per-item work on a stream moves once.** When each item of a `Flux` triggers a blocking side effect (a response
-   chunk write, an S3 part, a per-item lookup), put one `Offload.blockingEach(...)` directly before that operator.
-   Subscribing on a scheduler does not change where `onNext` runs.
+   chunk write, an S3 part, a per-item lookup), move the items once, right before that operator: `resumeOriginal` when
+   the entry point recorded a pool (a resource's stream), otherwise one `Offload.blockingEach(...)`. Subscribing on a
+   scheduler does not change where `onNext` runs.
 5. **Timers and retries land on `parallel`.** A retry re-subscribes the source on `parallel`, so a source that blocks
    at subscription blocks there on every retry. Make the retried source an `Offload.blocking(...)`, inside the retry.
 6. **Services don't create schedulers.** Pools sized for a purpose (subscriber consumer and workers, inference pools)
@@ -290,7 +307,8 @@ this for every `Offload` method.
 1. A blocking call inside an operator lambda (`map`, `flatMap`, `filter`, `handle`, `doOnNext`, `doOnSuccess`,
    `then(...)`), or inside `Mono.fromCallable` / `fromRunnable` / `fromSupplier` / `Mono.create` with no
    `Offload.blocking` directly on it.
-2. A per-item blocking call or chunk write on a `Flux` from a DAO or Redis with no `Offload.blockingEach` before it.
+2. A per-item blocking call or chunk write on a `Flux` from a DAO or Redis with no `resumeOriginal` or
+   `Offload.blockingEach` before it.
 3. `.block()`, `.toFuture().join()` or `CompletableFuture.get()` / `join()` inside a reactive chain.
 
 Each of these shapes has shipped and held a shared thread in tests: S3 deletes on `ClickHouseWorker`, a MySQL
@@ -301,7 +319,9 @@ transaction and a sync HTTP call on `redisson-netty`, response chunks written on
 1. Which thread emits into each step?
 2. Does any step block? Is it an `Offload.blocking(...)`?
 3. Does any step do CPU that grows with the input? Is it an `Offload.cpu(...)`, with a cap if it runs for seconds?
-4. Does a `Flux` do per-item I/O? Is there an `Offload.blockingEach(...)` right before it?
-5. Does a `timeout`, `delay` or retry precede blocking work?
-6. Is there a `block()` anywhere but at the edge?
-7. Is there a hop that moves only light work? Remove it.
+4. Does a `Flux` do per-item I/O? Is there a `resumeOriginal` or an `Offload.blockingEach(...)` right before it?
+5. In a resource: does the chain start on and record the request scheduler (`subscribeOnOriginal` right before the
+   `contextWrite`)?
+6. Does a `timeout`, `delay` or retry precede blocking work?
+7. Is there a `block()` anywhere but at the edge?
+8. Is there a hop that moves only light work? Remove it.

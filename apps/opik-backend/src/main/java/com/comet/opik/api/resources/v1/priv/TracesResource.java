@@ -49,6 +49,7 @@ import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.infrastructure.usagelimit.UsageLimited;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.jackson.annotation.JsonView;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -155,6 +156,7 @@ public class TracesResource {
         var metadata = workspaceMetadataService
                 .getProjectMetadata(workspaceId, projectId, projectName)
                 // Context is required for resolving project ID
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -186,6 +188,7 @@ public class TracesResource {
                     }
                     return it;
                 })
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -235,13 +238,17 @@ public class TracesResource {
         String userName = requestContext.get().getUserName();
 
         UUID projectId = projectService.resolveProjectIdAndVerifyVisibility(request.projectId(), request.projectName())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
         searchCriteria = searchCriteria.toBuilder().projectId(projectId).build();
 
         Flux<Trace> items = service.search(request.limit(), searchCriteria)
-                .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)
+                .transform(Offload::resumeOriginal)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads())
+                        .put(RequestContext.WORKSPACE_ID, workspaceId)
                         .put(RequestContext.USER_NAME, userName)
                         .put(RequestContext.VISIBILITY, Optional.ofNullable(visibility).orElse(Visibility.PRIVATE)));
 
@@ -264,6 +271,7 @@ public class TracesResource {
                 workspaceId, stripAttachments);
 
         Trace trace = service.get(id, stripAttachments)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -294,6 +302,7 @@ public class TracesResource {
                 trace.id(), trace.projectName(), workspaceId);
 
         var id = service.create(trace)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -317,6 +326,7 @@ public class TracesResource {
         var workspaceId = requestContext.get().getWorkspaceId();
         log.info("Creating traces batch with size '{}' on workspaceId '{}'", traces.traces().size(), workspaceId);
         service.create(traces)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Created traces batch with size '{}' on workspaceId '{}'", traces.traces().size(), workspaceId);
@@ -338,6 +348,7 @@ public class TracesResource {
         log.info("Batch updating '{}' traces on workspaceId '{}'", batchUpdate.ids().size(), workspaceId);
 
         service.batchUpdate(batchUpdate)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -361,6 +372,7 @@ public class TracesResource {
         log.info("Updating trace with id '{}' on workspaceId '{}'", id, workspaceId);
 
         service.update(trace, id)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -379,6 +391,7 @@ public class TracesResource {
         log.info("Deleting trace with id '{}'", id);
 
         service.delete(Set.of(id), null)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -397,6 +410,7 @@ public class TracesResource {
             @RequestBody(content = @Content(schema = @Schema(implementation = BatchDeleteByProject.class))) @NotNull @Valid BatchDeleteByProject request) {
         log.info("Deleting traces, project id '{}' and count '{}'", request.projectId(), request.ids().size());
         service.delete(request.ids(), request.projectId())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Deleted traces, project id '{}' and count '{}'", request.projectId(), request.ids().size());
@@ -437,6 +451,7 @@ public class TracesResource {
         log.info("Get trace stats by '{}' on workspaceId '{}'", searchCriteria, workspaceId);
 
         ProjectStats projectStats = service.getStats(searchCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -471,6 +486,7 @@ public class TracesResource {
                 workspaceId);
 
         boolean exists = service.existsByProjectId(searchCriteria, threadOnly)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -495,6 +511,7 @@ public class TracesResource {
         log.info("Add trace feedback score '{}' for id '{}' on workspaceId '{}'", score.name(), id, workspaceId);
 
         feedbackScoreService.scoreTrace(id, score)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -514,6 +531,7 @@ public class TracesResource {
         log.info("Delete trace feedback score '{}' for id '{}', author '{}' on workspaceId '{}'", score.name(), id,
                 score.author(), workspaceId);
         feedbackScoreService.deleteTraceScore(id, score)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Deleted trace feedback score '{}' for id '{}', author '{}' on workspaceId '{}'", score.name(), id,
@@ -536,6 +554,7 @@ public class TracesResource {
                 workspaceId);
 
         feedbackScoreService.scoreBatchOfTraces(feedbackScoreBatch.scores())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();
@@ -561,6 +580,7 @@ public class TracesResource {
                 projectId, workspaceId);
         FeedbackScoreNames feedbackScoreNames = feedbackScoreService
                 .getTraceFeedbackScoreNames(projectId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found feedback score names '{}' by project_id '{}', on workspaceId '{}'",
@@ -585,6 +605,7 @@ public class TracesResource {
         log.info("Add comment for trace with id '{}' on workspaceId '{}'", id, workspaceId);
 
         var commentId = commentService.create(id, comment, CommentDAO.EntityType.TRACE)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -608,6 +629,7 @@ public class TracesResource {
         log.info("Getting trace comment by id '{}' on workspace_id '{}'", commentId, workspaceId);
 
         Comment comment = commentService.get(traceId, commentId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -630,6 +652,7 @@ public class TracesResource {
         log.info("Update trace comment with id '{}' on workspaceId '{}'", commentId, workspaceId);
 
         commentService.update(commentId, comment)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -652,6 +675,7 @@ public class TracesResource {
         log.info("Delete trace comments with ids '{}' on workspaceId '{}'", batchDelete.ids(), workspaceId);
 
         commentService.delete(batchDelete)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -690,6 +714,7 @@ public class TracesResource {
         var metadata = workspaceMetadataService
                 .getProjectMetadata(workspaceId, projectId, projectName)
                 // Context is required for resolving project ID
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -721,6 +746,7 @@ public class TracesResource {
                     }
                     return it;
                 })
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -765,7 +791,10 @@ public class TracesResource {
                 .build();
 
         Flux<TraceThread> items = traceThreadQueryService.search(request.limit(), searchCriteria)
-                .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)
+                .transform(Offload::resumeOriginal)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads())
+                        .put(RequestContext.WORKSPACE_ID, workspaceId)
                         .put(RequestContext.USER_NAME, userName)
                         .put(RequestContext.VISIBILITY, Optional.ofNullable(visibility).orElse(Visibility.PRIVATE)));
 
@@ -791,6 +820,7 @@ public class TracesResource {
                 identifier.threadId(), projectId, workspaceId, identifier.truncate());
 
         TraceThread thread = traceThreadQueryService.getById(projectId, identifier.threadId(), identifier.truncate())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -813,6 +843,7 @@ public class TracesResource {
                 traceThreads.projectName(), traceThreads.projectId(), workspaceId);
 
         service.deleteTraceThreads(traceThreads)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -835,6 +866,7 @@ public class TracesResource {
                 identifier.threadId(), identifier.projectId(), identifier.projectName(), workspaceId);
 
         traceThreadService.openThread(identifier.projectId(), identifier.projectName(), identifier.threadId())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -864,6 +896,7 @@ public class TracesResource {
                 threadIds, identifier.projectId(), identifier.projectName(), workspaceId);
 
         traceThreadService.closeThreads(identifier.projectId(), identifier.projectName(), threadIds)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -887,6 +920,7 @@ public class TracesResource {
         log.info("Batch updating '{}' threads on workspaceId '{}'", batchUpdate.ids().size(), workspaceId);
 
         traceThreadService.batchUpdate(batchUpdate)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -909,6 +943,7 @@ public class TracesResource {
         log.info("Update thread with thread_model_id: '{}' on workspace_id: '{}'", threadModelId, workspaceId);
 
         traceThreadService.update(threadModelId, threadUpdate)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -948,6 +983,7 @@ public class TracesResource {
         log.info("Get trace thread stats by '{}' on workspaceId '{}'", searchCriteria, workspaceId);
 
         ProjectStats projectStats = traceThreadQueryService.getStats(searchCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -972,6 +1008,7 @@ public class TracesResource {
                 workspaceId);
 
         feedbackScoreService.scoreBatchOfThreads(batch.scores())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();
@@ -998,6 +1035,7 @@ public class TracesResource {
 
         feedbackScoreService.deleteThreadScores(projectName, scores.threadId(), scores.names(), scores.author(),
                 scores.sourceQueueId())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -1024,6 +1062,7 @@ public class TracesResource {
 
         FeedbackScoreNames feedbackScoreNames = feedbackScoreService
                 .getTraceThreadsFeedbackScoreNames(projectId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -1048,6 +1087,7 @@ public class TracesResource {
         log.info("Add comment for thread with id '{}' on workspaceId '{}'", id, workspaceId);
 
         var commentId = commentService.create(id, comment, CommentDAO.EntityType.THREAD)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -1071,6 +1111,7 @@ public class TracesResource {
         log.info("Getting thread comment by id '{}' on workspace_id '{}'", commentId, workspaceId);
 
         Comment comment = commentService.get(threadId, commentId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -1093,6 +1134,7 @@ public class TracesResource {
         log.info("Update thread comment with id '{}' on workspaceId '{}'", commentId, workspaceId);
 
         commentService.update(commentId, comment)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -1115,6 +1157,7 @@ public class TracesResource {
         log.info("Delete thread comments with ids '{}' on workspaceId '{}'", batchDelete.ids(), workspaceId);
 
         commentService.delete(batchDelete)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 

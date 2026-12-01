@@ -13,6 +13,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -239,7 +240,8 @@ public class DatasetVersionsResource {
         log.info("Restoring dataset '{}' to version '{}' on workspace '{}'", datasetId, request.versionRef(),
                 workspaceId);
         DatasetVersion version = versionService.restoreVersion(datasetId, request.versionRef())
-                .contextWrite(ctx -> ctx
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads())
                         .put(RequestContext.WORKSPACE_ID, workspaceId)
                         .put(RequestContext.USER_NAME, userName))
                 .block();

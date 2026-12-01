@@ -44,6 +44,7 @@ import com.comet.opik.infrastructure.web.JsonUploadFormatMessageBodyReader;
 import com.comet.opik.infrastructure.web.LocalDateParamConverter;
 import com.comet.opik.utils.JsonBigDecimalDeserializer;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.OpenAiMessageJsonDeserializer;
 import com.comet.opik.utils.StrictDurationDeserializer;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -55,6 +56,7 @@ import dev.langchain4j.model.openai.internal.chat.Message;
 import io.dropwizard.configuration.EnvironmentVariableSubstitutor;
 import io.dropwizard.configuration.SubstitutingSourceProvider;
 import io.dropwizard.core.Application;
+import io.dropwizard.core.server.AbstractServerFactory;
 import io.dropwizard.core.server.DefaultServerFactory;
 import io.dropwizard.core.setup.Bootstrap;
 import io.dropwizard.core.setup.Environment;
@@ -136,6 +138,7 @@ public class OpikApplication extends Application<OpikConfiguration> {
     @Override
     public void run(OpikConfiguration configuration, Environment environment) {
         EncryptionUtils.setConfig(configuration);
+        configureOffload(configuration);
         disableAdminServerUnlessEnabled(configuration);
 
         // Resources
@@ -180,6 +183,20 @@ public class OpikApplication extends Application<OpikConfiguration> {
         jersey.register(OtelProtobufErrorMessageBodyWriter.class);
         jersey.register(OtelProtobufDropwizardErrorMessageBodyWriter.class);
         jersey.register(OtelProtobufValidationErrorMessageBodyWriter.class);
+    }
+
+    /**
+     * Before the server starts, so the configured request scheduler is the only one started. Its cap follows Jetty's
+     * {@code server.maxThreads}: every resource chain starts on it while its Jetty thread waits.
+     */
+    private static void configureOffload(OpikConfiguration configuration) {
+        if (!(configuration.getServerFactory() instanceof AbstractServerFactory serverFactory)) {
+            throw new IllegalStateException(
+                    "The request scheduler needs a server factory with a thread pool, factory '%s'"
+                            .formatted(configuration.getServerFactory().getClass().getSimpleName()));
+        }
+        var offload = configuration.getOffload();
+        Offload.configure(offload.threadCap(serverFactory.getMaxThreads()), offload.queuedTaskCap());
     }
 
     /**

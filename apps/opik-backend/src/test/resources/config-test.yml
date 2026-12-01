@@ -591,6 +591,17 @@ jacksonConfig:
   #   fall through and are bounded by maxDocumentLength during parsing.
   maxRequestSizeBytes: 52428800
 
+# Request scheduler (Offload.virtualThreads()): every resource chain starts on it and resumes its own logic on it
+# after its last client call, e.g. streamed responses write each row there instead of on the ClickHouse driver thread
+offload:
+  # Default: server.maxThreads
+  # Minimum: server.maxThreads (startup fails below it)
+  # Description: Most virtual threads running request work at once; further tasks queue
+  virtualThreadsCap: # Empty - server.maxThreads applies
+  # Default: 100000 (Reactor's boundedElastic default)
+  # Description: Most tasks queued per thread beyond the cap; once full, new tasks are rejected
+  virtualThreadsQueueSize: # Empty - Reactor boundedElastic default applies
+
 # Configuration for batch operations
 batchOperations:
   datasets:
