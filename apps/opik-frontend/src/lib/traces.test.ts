@@ -28,6 +28,61 @@ describe("prettifyMessage", () => {
     expect(result).toEqual({ message: "Hello there", prettified: true });
   });
 
+  it("returns the last text part of GenAI semantic-convention messages", () => {
+    const input = {
+      messages: [
+        { role: "system", parts: [{ type: "text", content: "Be brief" }] },
+        {
+          role: "user",
+          parts: [
+            {
+              type: "uri",
+              modality: "image",
+              uri: "https://example.com/cat.png",
+            },
+            { type: "text", content: "What is this?" },
+          ],
+        },
+      ],
+    };
+    const output = {
+      messages: [
+        {
+          role: "assistant",
+          parts: [
+            { type: "reasoning", content: "Looks like a cat" },
+            { type: "text", content: "A cat." },
+          ],
+          finish_reason: "stop",
+        },
+      ],
+    };
+
+    expect(prettifyMessage(input, { type: "input" })).toEqual({
+      message: "What is this?",
+      prettified: true,
+    });
+    expect(prettifyMessage(output, { type: "output" })).toEqual({
+      message: "A cat.",
+      prettified: true,
+    });
+  });
+
+  it("returns the last complete text part of a truncated GenAI semantic-convention message", () => {
+    const blob = "A".repeat(200);
+    const input = `{"messages":[{"role":"system","parts":[{"type":"text","content":"Be brief"}]},{"role":"user","parts":[{"type":"text","content":"Say \\"hi\\""},{"type":"blob","modality":"image","mime_type":"image/png","content":"${blob}`;
+    const output = `{"messages":[{"role":"user","parts":[{"type":"text","content":"Hello"}]},{"role":"assistant","parts":[{"content":"Hi!","type":"text"},{"type":"blob","modality":"audio","content":"${blob}`;
+
+    expect(prettifyMessage(input, { type: "input" })).toEqual({
+      message: 'Say "hi"',
+      prettified: true,
+    });
+    expect(prettifyMessage(output, { type: "output" })).toEqual({
+      message: "Hi!",
+      prettified: true,
+    });
+  });
+
   it("returns the content of the last choice if config type is 'output'", () => {
     const message = {
       choices: [
