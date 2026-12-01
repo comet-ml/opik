@@ -120,7 +120,10 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             var resourceAttributes = resourceSpans.getResource().getAttributesList();
             var resourceProjectName = OpenTelemetryMapper.extractOpikProjectName(resourceAttributes);
             for (var scopeSpans : resourceSpans.getScopeSpansList()) {
-                for (var otelSpan : scopeSpans.getSpansList()) {
+                var metadataAttributes = OpenTelemetryMapper.toMetadataAttributes(resourceAttributes,
+                        scopeSpans.getScope());
+                for (var receivedSpan : scopeSpans.getSpansList()) {
+                    var otelSpan = OpenTelemetryMapper.withLeadingAttributes(receivedSpan, metadataAttributes);
                     var environments = OpenTelemetryMapper.extractEnvironments(otelSpan.getAttributesList(),
                             resourceAttributes);
                     if (!environments.isEmpty() && !OpenTelemetryMapper.isValidEnvironment(environments.getFirst())) {

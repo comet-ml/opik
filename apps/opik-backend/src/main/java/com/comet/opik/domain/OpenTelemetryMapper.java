@@ -12,6 +12,7 @@ import com.comet.opik.domain.retention.RetentionUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opentelemetry.proto.common.v1.AnyValue;
+import io.opentelemetry.proto.common.v1.InstrumentationScope;
 import io.opentelemetry.proto.common.v1.KeyValue;
 import io.opentelemetry.proto.trace.v1.Span;
 import io.opentelemetry.proto.trace.v1.Status;
@@ -146,6 +147,11 @@ public class OpenTelemetryMapper {
             GeneralMappingRules.OPIK_ENVIRONMENT_ATTR,
             GeneralMappingRules.DEPLOYMENT_ENVIRONMENT_NAME_ATTR,
             GeneralMappingRules.DEPLOYMENT_ENVIRONMENT_ATTR);
+
+    private static final String OPIK_PREFIX = "opik.";
+    private static final String OPIK_METADATA_PREFIX = "opik.metadata.";
+    private static final String OTEL_SCOPE_NAME_ATTR = "otel.scope.name";
+    private static final String OTEL_SCOPE_VERSION_ATTR = "otel.scope.version";
 
     private static final Set<String> RESERVED_METADATA_KEYS = Set.of("thread_id", "integration", "server.address");
 
@@ -577,6 +583,52 @@ public class OpenTelemetryMapper {
      * reads it. The span is copied only when its own {@code opik.environment} differs, e.g. when the environment
      * comes from the resource or from {@code deployment.environment.name}.
      */
+    /**
+     * The resource attributes and the instrumentation scope as {@code opik.metadata.*} attributes, so that
+     * {@link #toOpikSpan} stores them in the span metadata under their own keys, e.g. {@code service.name}, and
+     * the scope as {@code otel.scope.name} and {@code otel.scope.version}. {@code opik.*} resource attributes are
+     * instructions to Opik, not data, so they are skipped, except {@code opik.metadata.*}, which is kept as is.
+     * Keys Opik sets itself (see {@link #RESERVED_METADATA_KEYS}) are skipped too.
+     */
+    public static List<KeyValue> toMetadataAttributes(List<KeyValue> resourceAttributes,
+            InstrumentationScope scope) {
+        var resource = resourceAttributes.stream()
+                .filter(attribute -> !RESERVED_METADATA_KEYS.contains(attribute.getKey()))
+                .<KeyValue>mapMulti((attribute, downstream) -> {
+                    if (attribute.getKey().startsWith(OPIK_METADATA_PREFIX)) {
+                        downstream.accept(attribute);
+                    } else if (!attribute.getKey().startsWith(OPIK_PREFIX)) {
+                        downstream.accept(attribute.toBuilder()
+                                .setKey(OPIK_METADATA_PREFIX + attribute.getKey())
+                                .build());
+                    }
+                });
+        var scopeAttributes = Stream.of(
+                Map.entry(OTEL_SCOPE_NAME_ATTR, scope.getName()),
+                Map.entry(OTEL_SCOPE_VERSION_ATTR, scope.getVersion()))
+                .filter(entry -> StringUtils.isNotBlank(entry.getValue()))
+                .map(entry -> KeyValue.newBuilder()
+                        .setKey(OPIK_METADATA_PREFIX + entry.getKey())
+                        .setValue(AnyValue.newBuilder().setStringValue(entry.getValue()))
+                        .build());
+        return Stream.concat(resource, scopeAttributes).toList();
+    }
+
+    /**
+     * Returns the span with the given attributes placed before its own, so that a span attribute that writes the
+     * same metadata key comes later and wins.
+     */
+    public static Span withLeadingAttributes(Span otelSpan, List<KeyValue> attributes) {
+        if (attributes.isEmpty()) {
+            return otelSpan;
+        }
+        return otelSpan.toBuilder()
+                .clearAttributes()
+                .addAllAttributes(attributes)
+                .addAllAttributes(otelSpan.getAttributesList())
+                .build();
+    }
+
     public static Span withEnvironment(Span otelSpan, String environment) {
         if (extractOpikEnvironment(otelSpan).filter(environment::equals).isPresent()) {
             return otelSpan;

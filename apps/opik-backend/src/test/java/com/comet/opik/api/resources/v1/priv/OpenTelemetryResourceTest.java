@@ -29,6 +29,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.usagelimit.Quota;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
@@ -41,6 +42,7 @@ import io.dropwizard.jersey.errors.ErrorMessage;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.common.v1.AnyValue;
 import io.opentelemetry.proto.common.v1.ArrayValue;
+import io.opentelemetry.proto.common.v1.InstrumentationScope;
 import io.opentelemetry.proto.common.v1.KeyValue;
 import io.opentelemetry.proto.common.v1.KeyValueList;
 import io.opentelemetry.proto.resource.v1.Resource;
@@ -1680,12 +1682,20 @@ class OpenTelemetryResourceTest {
             sendBatch(Entity.entity(request.toByteArray(), "application/x-protobuf"), "application/x-protobuf",
                     projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
 
-            assertTraceStoredInProject(resourceDeploymentSet, projectName, workspaceName, resourceDeployment);
-            assertTraceStoredInProject(spanOpikSet, projectName, workspaceName, spanOpik);
-            assertTraceStoredInProject(spanDeploymentSet, projectName, workspaceName, spanDeployment);
-            assertTraceStoredInProject(tooLongSpanOpikSet, projectName, workspaceName, resourceDeployment);
-            assertTraceStoredInProject(resourceOpikBeatsSpanDeployment, projectName, workspaceName, resourceOpik);
-            assertTraceStoredInProject(resourceLegacySet, projectName, workspaceName, resourceLegacy);
+            var deploymentMetadata = JsonUtils.createObjectNode().put("deployment.environment.name",
+                    resourceDeployment);
+            var legacyMetadata = JsonUtils.createObjectNode().put("deployment.environment", resourceLegacy);
+            assertTraceStoredInProject(resourceDeploymentSet, projectName, workspaceName, resourceDeployment,
+                    deploymentMetadata);
+            assertTraceStoredInProject(spanOpikSet, projectName, workspaceName, spanOpik, deploymentMetadata);
+            assertTraceStoredInProject(spanDeploymentSet, projectName, workspaceName, spanDeployment,
+                    deploymentMetadata);
+            assertTraceStoredInProject(tooLongSpanOpikSet, projectName, workspaceName, resourceDeployment,
+                    deploymentMetadata);
+            assertTraceStoredInProject(resourceOpikBeatsSpanDeployment, projectName, workspaceName, resourceOpik,
+                    legacyMetadata);
+            assertTraceStoredInProject(resourceLegacySet, projectName, workspaceName, resourceLegacy,
+                    legacyMetadata);
             assertTraceStoredInProject(noneSet, projectName, workspaceName, "");
         }
 
@@ -1782,6 +1792,58 @@ class OpenTelemetryResourceTest {
                     .build();
         }
 
+        @Test
+        @DisplayName("resource attributes and the instrumentation scope are stored flat in the span and trace metadata, span metadata wins")
+        void resourceAndScopeAttributesAreStoredInMetadata() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var serviceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var serviceVersion = RandomStringUtils.secure().nextAlphanumeric(6);
+            var team = RandomStringUtils.secure().nextAlphanumeric(8);
+            var hostCount = RandomUtils.secure().randomInt(1, 100);
+            var scopeName = RandomStringUtils.secure().nextAlphanumeric(12);
+            var scopeVersion = RandomStringUtils.secure().nextAlphanumeric(5);
+            var spanServiceName = RandomStringUtils.secure().nextAlphanumeric(10);
+
+            var spans = rootAndChild();
+            var trace = List.of(spans.getFirst(), spans.getLast().toBuilder()
+                    .addAttributes(attribute("opik.metadata.service.name", spanServiceName))
+                    .build());
+
+            var request = ExportTraceServiceRequest.newBuilder()
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(Resource.newBuilder()
+                                    .addAttributes(attribute("service.name", serviceName))
+                                    .addAttributes(attribute("service.version", serviceVersion))
+                                    .addAttributes(KeyValue.newBuilder()
+                                            .setKey("host.count")
+                                            .setValue(AnyValue.newBuilder().setIntValue(hostCount)))
+                                    .addAttributes(attribute("opik.metadata.team", team))
+                                    .addAttributes(attribute("opik.project_name", projectName))
+                                    .addAttributes(attribute("thread_id", UUID.randomUUID().toString())))
+                            .addScopeSpans(ScopeSpans.newBuilder()
+                                    .setScope(InstrumentationScope.newBuilder()
+                                            .setName(scopeName)
+                                            .setVersion(scopeVersion))
+                                    .addAllSpans(trace)))
+                    .build();
+
+            sendBatch(Entity.entity(request.toByteArray(), "application/x-protobuf"), "application/x-protobuf",
+                    "header-project-" + UUID.randomUUID(), workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedResourceMetadata = JsonUtils.createObjectNode()
+                    .put("integration", scopeName)
+                    .put("service.name", serviceName)
+                    .put("service.version", serviceVersion)
+                    .put("host.count", hostCount)
+                    .put("team", team)
+                    .put("otel.scope.name", scopeName)
+                    .put("otel.scope.version", scopeVersion);
+            assertTraceStoredInProject(trace, projectName, workspaceName, "", expectedResourceMetadata);
+        }
+
         private ExportTraceServiceRequest exportRequest(List<Span> spans) {
             return ExportTraceServiceRequest.newBuilder()
                     .addResourceSpans(ResourceSpans.newBuilder()
@@ -1834,8 +1896,15 @@ class OpenTelemetryResourceTest {
 
         private com.comet.opik.api.Span.SpanPage assertSpansStoredInProject(List<Span> otelSpans, UUID opikTraceId,
                 String projectName, String workspaceName, String environment) {
+            return assertSpansStoredInProject(otelSpans, opikTraceId, projectName, workspaceName, environment, null);
+        }
+
+        private com.comet.opik.api.Span.SpanPage assertSpansStoredInProject(List<Span> otelSpans, UUID opikTraceId,
+                String projectName, String workspaceName, String environment, ObjectNode resourceMetadata) {
             var expectedSpans = otelSpans.stream()
-                    .map(otelSpan -> OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null).toBuilder()
+                    .map(otelSpan -> withResourceMetadata(
+                            OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null), resourceMetadata)
+                            .toBuilder()
                             .environment(environment)
                             .build())
                     .toList();
@@ -1854,16 +1923,36 @@ class OpenTelemetryResourceTest {
             return spans;
         }
 
+        /** The resource attributes come first in the metadata, so the span's own metadata overrides them. */
+        private com.comet.opik.api.Span withResourceMetadata(com.comet.opik.api.Span span,
+                ObjectNode resourceMetadata) {
+            if (resourceMetadata == null) {
+                return span;
+            }
+            var metadata = resourceMetadata.deepCopy();
+            if (span.metadata() != null) {
+                metadata.setAll((ObjectNode) span.metadata());
+            }
+            return span.toBuilder().metadata(metadata).build();
+        }
+
         private void assertTraceStoredInProject(List<Span> otelSpans, String projectName, String workspaceName) {
             assertTraceStoredInProject(otelSpans, projectName, workspaceName, "");
         }
 
         private void assertTraceStoredInProject(List<Span> otelSpans, String projectName, String workspaceName,
                 String environment) {
-            var opikTraceId = opikTraceIdOf(otelSpans.getFirst());
-            var spans = assertSpansStoredInProject(otelSpans, opikTraceId, projectName, workspaceName, environment);
+            assertTraceStoredInProject(otelSpans, projectName, workspaceName, environment, null);
+        }
 
-            var expectedRoot = OpenTelemetryMapper.toOpikSpan(otelSpans.getFirst(), opikTraceId, null);
+        private void assertTraceStoredInProject(List<Span> otelSpans, String projectName, String workspaceName,
+                String environment, ObjectNode resourceMetadata) {
+            var opikTraceId = opikTraceIdOf(otelSpans.getFirst());
+            var spans = assertSpansStoredInProject(otelSpans, opikTraceId, projectName, workspaceName, environment,
+                    resourceMetadata);
+
+            var expectedRoot = withResourceMetadata(
+                    OpenTelemetryMapper.toOpikSpan(otelSpans.getFirst(), opikTraceId, null), resourceMetadata);
             var expectedTrace = Trace.builder()
                     .id(opikTraceId)
                     .name(expectedRoot.name())
