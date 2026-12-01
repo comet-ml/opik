@@ -22,6 +22,8 @@ public final class GenAIMappingRules {
 
     public static final String OPERATION_NAME_ATTR = "gen_ai.operation.name";
 
+    public static final String TIME_TO_FIRST_CHUNK_ATTR = "gen_ai.response.time_to_first_chunk";
+
     // The well-known gen_ai.operation.name values. Agent, workflow and retrieval operations aren't model calls, even
     // when they carry attributes that would type them llm (e.g. gen_ai.system_instructions on invoke_agent).
     private static final Map<String, SpanType> SPAN_TYPE_BY_OPERATION = Map.of(
@@ -60,6 +62,9 @@ public final class GenAIMappingRules {
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.response.model").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.MODEL)
                     .spanType(SpanType.llm).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule(TIME_TO_FIRST_CHUNK_ATTR).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.TTFT)
+                    .build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.response.finish_reasons").source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),

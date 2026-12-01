@@ -196,6 +196,28 @@ public class OpenTelemetryMappingUtils {
         };
     }
 
+    /**
+     * Converts a time to first token reported in seconds, as {@code gen_ai.response.time_to_first_chunk} is, into the
+     * milliseconds the span's ttft holds. A non-numeric, negative or non-finite value is skipped.
+     *
+     * @param value the AnyValue containing the seconds
+     * @return the milliseconds, or empty when the value isn't a valid duration
+     */
+    public static Optional<Double> extractTtftMillis(@NonNull AnyValue value) {
+        Optional<Double> seconds = switch (value.getValueCase()) {
+            case DOUBLE_VALUE -> Optional.of(value.getDoubleValue());
+            case INT_VALUE -> Optional.of((double) value.getIntValue());
+            case STRING_VALUE, BOOL_VALUE, ARRAY_VALUE, KVLIST_VALUE, BYTES_VALUE, STRING_VALUE_STRINDEX,
+                    VALUE_NOT_SET ->
+                Optional.empty();
+        };
+        var millis = seconds.filter(secs -> Double.isFinite(secs) && secs >= 0).map(secs -> secs * 1_000);
+        if (millis.isEmpty()) {
+            log.debug("Skipped an invalid time to first token, valueCase '{}'", value.getValueCase());
+        }
+        return millis;
+    }
+
     private static Optional<BigDecimal> parseCostDouble(double value) {
         // BigDecimal.valueOf throws NumberFormatException for NaN / Infinity. Wider catch keeps
         // cost extraction non-fatal regardless of how the conversion fails in the future.

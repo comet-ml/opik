@@ -155,7 +155,7 @@ smolagents, LiveKit and Langfuse.
 | Opik field | GenAI | OpenInference | Opik general |
 | --- | --- | --- | --- |
 | Input | `gen_ai.prompt`, `gen_ai.input.*`, `gen_ai.system_instructions`, `gen_ai.request.*`, `gen_ai.tool.call.arguments` | `input.value` | `input`, `input.*` |
-| Output | `gen_ai.completion`, `gen_ai.output.*`, `gen_ai.response.*`, `gen_ai.tool.call.result` | `output.value` | `output`, `output.*` |
+| Output | `gen_ai.completion`, `gen_ai.output.*`, `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.tool.call.result` | `output.value` | `output`, `output.*` |
 | Model | `gen_ai.request.model`, `gen_ai.response.model` | `llm.model_name` | |
 | Provider | `gen_ai.system`, `gen_ai.provider.name` | | |
 | Token usage | `gen_ai.usage.*` | `llm.token_count.*` | |
@@ -163,6 +163,7 @@ smolagents, LiveKit and Langfuse.
 | Metadata | `gen_ai.request.temperature`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.operation.name`, `gen_ai.agent.*`, `gen_ai.tool.*`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source` | | `opik.metadata.*` |
 | Tags | | | `opik.tags` |
 | Thread ID | `gen_ai.conversation.id` | | `thread_id` |
+| Time to first token | `gen_ai.response.time_to_first_chunk` (seconds, stored in milliseconds) | | |
 
 Some other rules apply:
 

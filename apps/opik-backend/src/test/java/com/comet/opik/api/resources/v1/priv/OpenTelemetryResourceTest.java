@@ -1978,6 +1978,46 @@ class OpenTelemetryResourceTest {
                     .containsExactly(expectedSpan);
         }
 
+        Stream<Arguments> timeToFirstChunkSetsTtft() {
+            var millis = RandomUtils.secure().randomInt(1, 10_000);
+            var seconds = RandomUtils.secure().randomInt(1, 60);
+            return Stream.of(
+                    arguments("seconds as a double", AnyValue.newBuilder().setDoubleValue(millis / 1_000.0).build(),
+                            millis / 1_000.0 * 1_000),
+                    arguments("seconds as an int", AnyValue.newBuilder().setIntValue(seconds).build(),
+                            seconds * 1_000.0),
+                    arguments("negative", AnyValue.newBuilder().setDoubleValue(-millis / 1_000.0).build(), null),
+                    arguments("not a number", AnyValue.newBuilder()
+                            .setStringValue(RandomStringUtils.secure().nextAlphanumeric(10)).build(), null));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        @DisplayName("gen_ai.response.time_to_first_chunk, in seconds, sets the span ttft in milliseconds and isn't kept in the output")
+        void timeToFirstChunkSetsTtft(String description, AnyValue timeToFirstChunk, Double expectedTtft) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var otelSpan = topLevelSpan(List.of(KeyValue.newBuilder()
+                    .setKey("gen_ai.response.time_to_first_chunk")
+                    .setValue(timeToFirstChunk)
+                    .build()));
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .ttft(expectedTtft)
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
         private Span topLevelSpan(List<KeyValue> attributes) {
             var startTimeMs = System.currentTimeMillis() - 1_000;
             return Span.newBuilder()

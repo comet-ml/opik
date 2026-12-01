@@ -38,6 +38,7 @@ import static com.comet.opik.domain.mapping.OpenTelemetryEventsMapper.processEve
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractCost;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractTags;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractToJsonColumn;
+import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractTtftMillis;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractUsageField;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.storageKey;
 
@@ -262,6 +263,10 @@ public class OpenTelemetryMapper {
                     if (CollectionUtils.isNotEmpty(span_tags)) {
                         tags.addAll(span_tags);
                     }
+                    break;
+
+                case TTFT :
+                    extractTtftMillis(value).ifPresent(spanBuilder::ttft);
                     break;
 
                 case THREAD_ID :
