@@ -19,6 +19,7 @@ import {
 } from "@/types/dashboard";
 import { isTemplateId } from "@/lib/dashboard/utils";
 import { TEMPLATE_LIST } from "@/lib/dashboard/templates";
+import useViewWidgetArtifact from "@/v2/pages-shared/dashboards/widgets/ViewWidget/useViewWidgetArtifact";
 
 interface UseDashboardLifecycleParams {
   dashboardId: string | null;
@@ -110,6 +111,8 @@ export const useDashboardLifecycle = ({
     setWidgetResolver(widgetResolver);
     return () => setWidgetResolver(null);
   }, [setWidgetResolver]);
+
+  useViewWidgetArtifact(enabled && !readOnly && !isTemplate);
 
   if (isTemplate) {
     return {

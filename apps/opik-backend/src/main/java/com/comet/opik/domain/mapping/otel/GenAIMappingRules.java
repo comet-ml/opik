@@ -19,7 +19,6 @@ public final class GenAIMappingRules {
 
     /** Current semantic-convention provider attribute; replaced the deprecated {@code gen_ai.system}. */
     public static final String PROVIDER_NAME_ATTR = "gen_ai.provider.name";
-
     public static final String OPERATION_NAME_ATTR = "gen_ai.operation.name";
 
     public static final String TIME_TO_FIRST_CHUNK_ATTR = "gen_ai.response.time_to_first_chunk";
