@@ -227,3 +227,69 @@ class TestHierarchicalReflectiveOptimizerCounters:
         assert result.details["trials_completed"] == 1
         assert len(result.history) == 1
         assert result.history[0]["trials_completed"] == 1
+
+
+class TestHierarchicalReflectiveOptimizerEarlyStop:
+    @pytest.mark.parametrize(
+        "skip_perfect_score,max_trials,improved_score,finish_reason",
+        [
+            (True, 5, 1.0, "perfect_score"),
+            (False, 1, 0.7, "max_trials"),
+            # A gain below convergence_threshold must not relabel the stop.
+            (False, 1, 0.502, "max_trials"),
+        ],
+    )
+    def test_winning_candidate_ends_run__returns_winning_prompt(
+        self,
+        mock_optimization_context,
+        monkeypatch: pytest.MonkeyPatch,
+        simple_chat_prompt,
+        mock_dataset,
+        sample_dataset_items,
+        sample_metric,
+        skip_perfect_score,
+        max_trials,
+        improved_score,
+        finish_reason,
+    ) -> None:
+        mock_optimization_context()
+        optimizer = HierarchicalReflectiveOptimizer(
+            model="gpt-4o-mini", verbose=0, skip_perfect_score=skip_perfect_score
+        )
+        analysis = HierarchicalRootCauseAnalysis(
+            total_test_cases=1,
+            num_batches=1,
+            unified_failure_modes=[
+                FailureMode(name="Failure", description="desc", root_cause="cause")
+            ],
+            synthesis_notes="Test",
+        )
+        improved = ChatPrompt(name="test-prompt", system="Improved.", user="{question}")
+        monkeypatch.setattr(optimizer, "evaluate_prompt", lambda **kwargs: 0.5)
+        monkeypatch.setattr(
+            optimizer,
+            "_hierarchical_root_cause_analysis",
+            lambda evaluation_result: analysis,
+        )
+        monkeypatch.setattr(
+            optimizer,
+            "_generate_and_evaluate_improvement",
+            lambda **kwargs: (
+                {name: improved for name in kwargs["best_prompts"]},
+                improved_score,
+                _mock_experiment_result(improved_score),
+            ),
+        )
+
+        result = optimizer.optimize_prompt(
+            prompt=simple_chat_prompt,
+            dataset=mock_dataset(sample_dataset_items),
+            metric=sample_metric,
+            max_trials=max_trials,
+        )
+
+        assert isinstance(result.prompt, ChatPrompt)
+        assert result.prompt.system == "Improved."
+        assert result.score == improved_score
+        assert result.history[-1]["best_score"] == improved_score
+        assert result.details["finish_reason"] == finish_reason
