@@ -131,6 +131,9 @@ public class OpikConfiguration extends JobConfiguration {
     private GuardrailsTrainingDatasetConfig guardrailsTrainingDataset = new GuardrailsTrainingDatasetConfig();
 
     @Valid @NotNull @JsonProperty
+    private GuardrailsTrainingConfig guardrailsTraining = GuardrailsTrainingConfig.builder().build();
+
+    @Valid @NotNull @JsonProperty
     private PythonEvaluatorConfig pythonEvaluator = new PythonEvaluatorConfig();
 
     @Valid @NotNull @JsonProperty

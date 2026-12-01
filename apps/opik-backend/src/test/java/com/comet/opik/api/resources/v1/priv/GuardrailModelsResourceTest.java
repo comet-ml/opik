@@ -15,6 +15,7 @@ import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -22,6 +23,7 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.sorting.Direction;
 import com.comet.opik.api.sorting.SortingField;
+import com.comet.opik.domain.GuardrailTrainingService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
@@ -41,6 +43,7 @@ import org.glassfish.jersey.media.multipart.FormDataMultiPart;
 import org.glassfish.jersey.media.multipart.MultiPartFeature;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -56,9 +59,22 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -73,15 +89,19 @@ import static com.comet.opik.api.GuardrailTrainingRunStatus.CANCELLED;
 import static com.comet.opik.api.GuardrailTrainingRunStatus.COMPLETED;
 import static com.comet.opik.api.GuardrailTrainingRunStatus.FAILED;
 import static com.comet.opik.api.GuardrailTrainingRunStatus.QUEUED;
+import static com.comet.opik.api.GuardrailTrainingRunStatus.RUNNING;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static java.util.UUID.randomUUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -93,44 +113,59 @@ class GuardrailModelsResourceTest {
     private static final String RESOURCE_PATH = "%s/v1/private/guardrails/models";
     private static final String USER = randomUUID().toString();
     private static final String VALID_DATASET = dataset(10, 10);
+    private static final String TRAINING_RUNS_PATH = "/v1/training/runs";
+    private static final String TRAINING_RUNS_STATUS_PATH = "/v1/training/runs/status";
+    private static final String BUCKET = MinIOContainerUtils.MINIO_BUCKET;
+    private static final String NOT_FOUND_BODY = "{\"error\":{\"code\":\"not_found\",\"message\":\"no such run\",\"retryable\":false}}";
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL_CONTAINER = MySQLContainerUtils.newMySQLContainer();
     private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer();
     private final ClickHouseContainer CLICK_HOUSE_CONTAINER = ClickHouseContainerUtils
             .newClickHouseContainer(ZOOKEEPER_CONTAINER);
+    private final GenericContainer<?> MINIO = MinIOContainerUtils.newMinIOContainer();
     private final WireMockUtils.WireMockRuntime wireMock;
+    private final String minioUrl;
 
     @RegisterApp
     private final TestDropwizardAppExtension APP;
 
     {
-        Startables.deepStart(REDIS, MYSQL_CONTAINER, CLICK_HOUSE_CONTAINER, ZOOKEEPER_CONTAINER).join();
+        Startables.deepStart(REDIS, MYSQL_CONTAINER, CLICK_HOUSE_CONTAINER, ZOOKEEPER_CONTAINER, MINIO).join();
         wireMock = WireMockUtils.startWireMock();
+        minioUrl = "http://%s:%d".formatted(MINIO.getHost(), MINIO.getMappedPort(9000));
         var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
                 CLICK_HOUSE_CONTAINER, DATABASE_NAME);
         MigrationUtils.runMysqlDbMigration(MYSQL_CONTAINER);
         MigrationUtils.runClickhouseDbMigration(CLICK_HOUSE_CONTAINER);
+        MinIOContainerUtils.setupBucketAndCredentials(minioUrl);
         APP = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 TestDropwizardAppExtensionUtils.AppContextConfig.builder()
                         .jdbcUrl(MYSQL_CONTAINER.getJdbcUrl())
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .runtimeInfo(wireMock.runtimeInfo())
                         .redisUrl(REDIS.getRedisURI())
+                        .minioUrl(minioUrl)
+                        .isMinIO(true)
                         .customConfigs(List.of(
                                 new TestDropwizardAppExtensionUtils.CustomConfig(
                                         "serviceToggles.guardrailsValidationsEnabled", "true"),
                                 new TestDropwizardAppExtensionUtils.CustomConfig(
                                         "serviceToggles.guardrailsTrainingEnabled", "true"),
-                                // Required with the toggles on; the models endpoints never call opik-inference yet.
+                                // opik-inference is WireMock: the training runs calls are stubbed per test.
                                 new TestDropwizardAppExtensionUtils.CustomConfig("inference.url",
                                         wireMock.runtimeInfo().getHttpBaseUrl()),
                                 new TestDropwizardAppExtensionUtils.CustomConfig("inference.credential",
-                                        randomUUID().toString())))
+                                        randomUUID().toString()),
+                                // No grace period, so one poll acts on a run opik-inference does not report.
+                                new TestDropwizardAppExtensionUtils.CustomConfig(
+                                        "guardrailsTraining.lostGracePeriod", "0s")))
                         .build());
     }
 
     private ClientSupport client;
+    private GuardrailTrainingService trainingService;
+    private S3Client s3;
     // The app's client uses the Grizzly connector, which PATCH needs and which mangles multipart Content-Type headers,
     // so uploads go through a client of their own.
     private Client multipartClient;
@@ -138,7 +173,15 @@ class GuardrailModelsResourceTest {
     private TransactionTemplate template;
 
     @BeforeAll
-    void setUpAll(ClientSupport client, TransactionTemplate template) {
+    void setUpAll(ClientSupport client, TransactionTemplate template, GuardrailTrainingService trainingService) {
+        this.trainingService = trainingService;
+        this.s3 = S3Client.builder()
+                .endpointOverride(URI.create(minioUrl))
+                .forcePathStyle(true)
+                .region(Region.US_EAST_1)
+                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials
+                        .create(MinIOContainerUtils.MINIO_USER, MinIOContainerUtils.MINIO_PASSWORD)))
+                .build();
         this.client = client;
         this.baseURI = TestUtils.getBaseUrl(client);
         ClientSupportUtils.config(client);
@@ -151,7 +194,70 @@ class GuardrailModelsResourceTest {
     @AfterAll
     void tearDownAll() {
         multipartClient.close();
+        s3.close();
         wireMock.server().stop();
+    }
+
+    /**
+     * opik-inference as the tests start: a submit accepts any run as queued, the status call knows no run, and a cancel
+     * finds none. A test that needs more stubs it after; a later stub wins.
+     */
+    @BeforeEach
+    void stubOpikInference() {
+        wireMock.server().resetAll();
+        stubSubmit();
+        stubStatus();
+        wireMock.server().stubFor(post(urlPathMatching(TRAINING_RUNS_PATH + "/[^/]+/cancel"))
+                .willReturn(aResponse().withStatus(404)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(NOT_FOUND_BODY)));
+    }
+
+    private void stubSubmit() {
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .willReturn(aResponse().withStatus(202)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"run_id\":\"{{jsonPath request.body '$.run_id'}}\",\"status\":\"queued\","
+                                + "\"detail\":\"waiting in the queue\",\"created_at\":\"2026-12-01T10:00:00Z\"}")
+                        .withTransformers("response-template")));
+    }
+
+    private void stubStatus(String... views) {
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_STATUS_PATH))
+                .willReturn(okJson("{\"runs\":[" + String.join(",", views) + "]}")));
+    }
+
+    /** A run's view, {@code fields} being more JSON fields such as {@code "retryable":true}. */
+    private static String view(UUID runId, String status, String fields) {
+        return "{\"run_id\":\"%s\",\"status\":\"%s\",\"detail\":\"%s\",\"created_at\":\"2026-12-01T10:00:00Z\"%s}"
+                .formatted(runId, status, status, fields.isBlank() ? "" : "," + fields);
+    }
+
+    private static String datasetKey(Workspace workspace, UUID runId) {
+        return "guardrails/%s/datasets/%s/train.jsonl".formatted(workspace.id(), runId);
+    }
+
+    private static String adapterPrefix(Workspace workspace, UUID runId) {
+        return "guardrails/%s/adapters/%s/".formatted(workspace.id(), runId);
+    }
+
+    private String object(String key) {
+        try (var object = s3.getObject(GetObjectRequest.builder().bucket(BUCKET).key(key).build())) {
+            return new String(object.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+    }
+
+    private List<String> keys(String prefix) {
+        return s3.listObjectsV2(ListObjectsV2Request.builder().bucket(BUCKET).prefix(prefix).build()).contents()
+                .stream()
+                .map(S3Object::key)
+                .toList();
+    }
+
+    private void putObject(String key, String body) {
+        s3.putObject(PutObjectRequest.builder().bucket(BUCKET).key(key).build(), RequestBody.fromString(body));
     }
 
     private record Workspace(String apiKey, String name, String id) {
@@ -430,7 +536,7 @@ class GuardrailModelsResourceTest {
         var firstRun = runs.content().getFirst();
         assertThat(firstRun)
                 .usingRecursiveComparison()
-                .ignoringFields("id", "createdAt", "lastUpdatedAt")
+                .ignoringFields("id", "createdAt", "lastUpdatedAt", "metadata")
                 .isEqualTo(queuedRun(id));
         var model = get(workspace, id);
         assertThat(model)
@@ -751,6 +857,244 @@ class GuardrailModelsResourceTest {
     }
 
     @Test
+    @DisplayName("Create stores the dataset under the run and submits the run, whose view the row records")
+    void createStoresTheDatasetAndSubmitsTheRun() {
+        var workspace = newWorkspace();
+        var name = newName();
+
+        var id = create(workspace, name);
+
+        var run = get(workspace, id).latestRun();
+        assertThat(run.status()).isEqualTo(QUEUED);
+        assertThat(run.metadata().path("layout").asInt()).isEqualTo(1);
+        assertThat(run.metadata().path("dataset_run_id").asText()).isEqualTo(run.id().toString());
+        assertThat(run.metadata().path("submitted_at").asText()).isNotBlank();
+        assertThat(run.metadata().path("detail").asText()).isEqualTo("waiting in the queue");
+        // The file as the trainer reads it: the rows, one per line.
+        assertThat(object(datasetKey(workspace, run.id()))).isEqualTo(VALID_DATASET + "\n");
+        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .withRequestBody(matchingJsonPath("$.org_id", equalTo(workspace.id())))
+                .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString())))
+                .withRequestBody(matchingJsonPath("$.dataset_uri",
+                        equalTo("s3://" + BUCKET + "/" + datasetKey(workspace, run.id()))))
+                .withRequestBody(matchingJsonPath("$.output_uri",
+                        equalTo("s3://" + BUCKET + "/" + adapterPrefix(workspace, run.id()))))
+                .withRequestBody(matchingJsonPath("$.question.type", equalTo("noul")))
+                .withRequestBody(matchingJsonPath("$.question.instructions", equalTo(configFor(name).prompt()))));
+    }
+
+    @Test
+    @DisplayName("A submit that fails leaves the run queued, and the poll submits it again under the same run id")
+    void createWhenSubmitFailsThePollSubmitsAgain() {
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_PATH)).willReturn(aResponse().withStatus(503)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"overloaded\",\"message\":\"busy\",\"retryable\":true}}")));
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        assertThat(run.status()).isEqualTo(QUEUED);
+        assertThat(run.metadata().has("submitted_at")).isFalse();
+
+        stubSubmit();
+        wireMock.server().resetRequests();
+        assertThat(trainingService.poll()).isOne();
+
+        var submitted = getRun(workspace, id, run.id());
+        assertThat(submitted.status()).isEqualTo(QUEUED);
+        assertThat(submitted.metadata().path("submitted_at").asText()).isNotBlank();
+        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString()))));
+    }
+
+    @Test
+    @DisplayName("The poll follows a run to its end: running, then completed with its metrics, the model's serving run")
+    void pollFollowsTheRunToCompletion() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+
+        stubStatus(view(run.id(), "running", "\"started_at\":\"2026-12-01T10:03:00Z\""));
+        assertThat(trainingService.poll()).isOne();
+
+        var running = getRun(workspace, id, run.id());
+        assertThat(running.status()).isEqualTo(RUNNING);
+        assertThat(running.finishedAt()).isNull();
+        assertThat(running.metadata().path("started_at").asText()).isEqualTo("2026-12-01T10:03:00Z");
+        assertThat(running.metadata().path("submitted_at").asText()).isNotBlank();
+
+        stubStatus(view(run.id(), "completed", "\"started_at\":\"2026-12-01T10:03:00Z\","
+                + "\"finished_at\":\"2026-12-01T10:20:00Z\",\"epochs_completed\":3,\"partial\":false,"
+                + "\"metrics\":{\"rows\":20,\"rows_yes\":10,\"train_loss\":0.12,"
+                + "\"holdout\":{\"rows\":4,\"precision\":1.0,\"recall\":0.5,\"f1\":0.667,\"accuracy\":0.75},"
+                + "\"baseline\":{\"rows\":4,\"accuracy\":0.5}}"));
+        assertThat(trainingService.poll()).isOne();
+
+        var completed = getRun(workspace, id, run.id());
+        assertThat(completed.status()).isEqualTo(COMPLETED);
+        assertThat(completed.statusMessage()).isNull();
+        assertThat(completed.finishedAt()).isEqualTo(Instant.parse("2026-12-01T10:20:00Z"));
+        assertThat(completed.metadata().path("epochs_completed").asInt()).isEqualTo(3);
+        assertThat(completed.metadata().path("partial").asBoolean()).isFalse();
+        assertThat(completed.metadata().path("metrics").path("holdout").path("f1").asDouble()).isEqualTo(0.667);
+        assertThat(completed.metadata().path("metrics").path("baseline").path("accuracy").asDouble()).isEqualTo(0.5);
+        var model = get(workspace, id);
+        assertThat(model.servingRun()).isEqualTo(completed);
+        assertThat(model.latestRun()).isEqualTo(completed);
+
+        // Ended, so the poll has nothing to ask about it.
+        wireMock.server().resetRequests();
+        assertThat(trainingService.poll()).isZero();
+        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_STATUS_PATH)));
+    }
+
+    @Test
+    @DisplayName("A retryable failure is trained again as attempt 2 on the same dataset; the last attempt's failure stays")
+    void pollRetriesARetryableFailureOnce() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var first = get(workspace, id).latestRun();
+
+        stubStatus(view(first.id(), "failed",
+                "\"failure_reason\":\"fake-fail-transient: the machine went away\",\"retryable\":true,"
+                        + "\"started_at\":\"2026-12-01T10:03:00Z\",\"finished_at\":\"2026-12-01T10:05:00Z\""));
+        wireMock.server().resetRequests();
+        assertThat(trainingService.poll()).isOne();
+
+        var failed = getRun(workspace, id, first.id());
+        assertThat(failed.status()).isEqualTo(FAILED);
+        assertThat(failed.statusMessage()).isEqualTo("fake-fail-transient: the machine went away");
+        assertThat(failed.finishedAt()).isEqualTo(Instant.parse("2026-12-01T10:05:00Z"));
+        assertThat(failed.metadata().path("retryable").asBoolean()).isTrue();
+        var model = get(workspace, id);
+        assertThat(model.servingRun()).isNull();
+        var second = model.latestRun();
+        assertThat(second.id()).isNotEqualTo(first.id());
+        assertThat(second.attempt()).isEqualTo(2);
+        assertThat(second.status()).isEqualTo(QUEUED);
+        assertThat(second.metadata().path("dataset_run_id").asText()).isEqualTo(first.id().toString());
+        assertThat(second.metadata().path("submitted_at").asText()).isNotBlank();
+        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .withRequestBody(matchingJsonPath("$.run_id", equalTo(second.id().toString())))
+                .withRequestBody(matchingJsonPath("$.dataset_uri",
+                        equalTo("s3://" + BUCKET + "/" + datasetKey(workspace, first.id()))))
+                .withRequestBody(matchingJsonPath("$.output_uri",
+                        equalTo("s3://" + BUCKET + "/" + adapterPrefix(workspace, second.id())))));
+
+        // The second attempt is the last one: its failure is not trained again.
+        stubStatus(view(second.id(), "failed", "\"failure_reason\":\"fake-fail-transient\",\"retryable\":true"));
+        assertThat(trainingService.poll()).isOne();
+        assertThat(get(workspace, id).latestRun().status()).isEqualTo(FAILED);
+        assertThat(getRuns(workspace, id, 1, 10).total()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("A failure that is not retryable is not trained again")
+    void pollDoesNotRetryANonRetryableFailure() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+
+        stubStatus(view(run.id(), "failed", "\"failure_reason\":\"fake-fail-data: bad rows\",\"retryable\":false"));
+        assertThat(trainingService.poll()).isOne();
+
+        var failed = get(workspace, id).latestRun();
+        assertThat(failed.id()).isEqualTo(run.id());
+        assertThat(failed.status()).isEqualTo(FAILED);
+        assertThat(failed.statusMessage()).isEqualTo("fake-fail-data: bad rows");
+        assertThat(getRuns(workspace, id, 1, 10).total()).isOne();
+    }
+
+    @Test
+    @DisplayName("A running run opik-inference stops reporting is failed as lost, and trained again")
+    void pollFailsALostRunAndTrainsAgain() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = move(workspace, get(workspace, id).latestRun(), RUNNING);
+
+        // The default status stub knows no run.
+        assertThat(trainingService.poll()).isOne();
+
+        var lost = getRun(workspace, id, run.id());
+        assertThat(lost.status()).isEqualTo(FAILED);
+        assertThat(lost.statusMessage()).isEqualTo("Lost by opik-inference: it stopped reporting the run");
+        assertThat(lost.finishedAt()).isNotNull();
+        assertThat(lost.metadata().path("retryable").asBoolean()).isTrue();
+        var second = get(workspace, id).latestRun();
+        assertThat(second.attempt()).isEqualTo(2);
+        assertThat(second.status()).isEqualTo(QUEUED);
+    }
+
+    @Test
+    @DisplayName("A queued run opik-inference does not know is submitted again")
+    void pollSubmitsAgainAQueuedRunOpikInferenceDoesNotKnow() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+
+        wireMock.server().resetRequests();
+        assertThat(trainingService.poll()).isOne();
+
+        assertThat(getRun(workspace, id, run.id()).status()).isEqualTo(QUEUED);
+        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString()))));
+    }
+
+    @Test
+    @DisplayName("A status call that fails writes nothing")
+    void pollWhenStatusCallFailsWritesNothing() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_STATUS_PATH)).willReturn(aResponse()
+                .withStatus(503)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"overloaded\",\"message\":\"busy\",\"retryable\":true}}")));
+
+        assertThat(trainingService.poll()).isZero();
+
+        assertThat(getRun(workspace, id, run.id())).isEqualTo(run);
+    }
+
+    @Test
+    @DisplayName("A cancel tells opik-inference; a run it never had is cancelled here all the same")
+    void cancelTellsOpikInference() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_PATH + "/" + run.id() + "/cancel"))
+                .willReturn(okJson(view(run.id(), "cancelled", ""))));
+
+        try (var response = cancel(workspace, id, run.id())) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+        }
+
+        assertThat(getRun(workspace, id, run.id()).status()).isEqualTo(CANCELLED);
+        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH + "/" + run.id() + "/cancel")));
+
+        // opik-inference never had this one (the default stub's 404), which changes nothing here.
+        var otherId = create(workspace, newName());
+        cancelLatestRun(workspace, otherId);
+        assertThat(get(workspace, otherId).latestRun().status()).isEqualTo(CANCELLED);
+    }
+
+    @Test
+    @DisplayName("Deleting a model removes its runs' datasets and adapters")
+    void deleteRemovesTheFiles() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        putObject(adapterPrefix(workspace, run.id()) + "adapter_model.safetensors", "weights");
+        putObject(adapterPrefix(workspace, run.id()) + "manifest.json", "{}");
+        assertThat(keys("guardrails/" + workspace.id() + "/")).hasSize(3);
+
+        try (var response = request(workspace, "/" + id).delete()) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+        }
+
+        assertThat(keys("guardrails/" + workspace.id() + "/")).isEmpty();
+    }
+
+    @Test
     @DisplayName("A model is deleted with its runs; deleting it again does nothing")
     void delete() {
         var workspace = newWorkspace();
@@ -799,7 +1143,7 @@ class GuardrailModelsResourceTest {
         var run = getRun(workspace, id, runId);
         assertThat(run)
                 .usingRecursiveComparison()
-                .ignoringFields("id", "createdAt", "lastUpdatedAt")
+                .ignoringFields("id", "createdAt", "lastUpdatedAt", "metadata")
                 .isEqualTo(queuedRun(id));
         var model = get(workspace, id);
         assertThat(model.servingRun()).isEqualTo(completed);

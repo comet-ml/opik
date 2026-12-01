@@ -60,8 +60,9 @@ import java.util.UUID;
  * The guardrail models a workspace trains on its own labelled data, and their training runs. Behind the training
  * toggle and the same organization gate as every guardrails endpoint.
  *
- * <p>Training data arrives as a multipart JSONL file and is validated whole before anything is created. Storing it and
- * training on opik-inference are not wired yet, so a run stays queued until they are.</p>
+ * <p>Training data arrives as a multipart JSONL file and is validated whole before anything is created; then it is
+ * stored, the rows are written and the run is submitted to opik-inference, whose view of the run the poll copies into
+ * the row until the run ends.</p>
  */
 @Path("/v1/private/guardrails/models")
 @Produces(MediaType.APPLICATION_JSON)
@@ -109,10 +110,10 @@ public class GuardrailModelsResource {
             @Context UriInfo uriInfo) {
         checkAccess();
 
-        trainingDataset.validate(file);
+        var dataset = trainingDataset.read(file);
         log.info("Creating guardrail model, name '{}', workspaceId '{}'", name, requestContext.get().getWorkspaceId());
         // A form sends an empty field for an empty input, which means no description.
-        var id = modelService.create(name, StringUtils.isBlank(description) ? null : description, config);
+        var id = modelService.create(name, StringUtils.isBlank(description) ? null : description, config, dataset);
         var uri = uriInfo.getAbsolutePathBuilder().path("/%s".formatted(id)).build();
         return Response.created(uri).build();
     }
@@ -201,9 +202,9 @@ public class GuardrailModelsResource {
             @Context UriInfo uriInfo) {
         checkAccess();
 
-        trainingDataset.validate(file);
+        var dataset = trainingDataset.read(file);
         log.info("Retraining guardrail model, id '{}', workspaceId '{}'", id, requestContext.get().getWorkspaceId());
-        var runId = modelService.retrain(id);
+        var runId = modelService.retrain(id, dataset);
         var uri = uriInfo.getAbsolutePathBuilder().path("/%s".formatted(runId)).build();
         return Response.created(uri).build();
     }

@@ -2700,6 +2700,7 @@ inference:
     #  Default: 1000
     #  Description: Job ids in one batch status call
     maxStatusJobIds: ${OPIK_INFERENCE_MAX_STATUS_JOB_IDS:-1000}
+    maxStatusRunIds: ${OPIK_INFERENCE_MAX_STATUS_RUN_IDS:-1000}
   retry:
     #  Default: 2
     #  Description: Retries after the first attempt, for a retryable failure. A submit or embed answered with
@@ -3374,3 +3375,35 @@ guardrailsTrainingDataset:
   # Default: 12000
   # Description: Longest text of a row, in characters (Unicode code points, as Python's len() counts them); at most 100000
   maxTextLength: ${GUARDRAILS_TRAINING_DATASET_MAX_TEXT_LENGTH:-12000}
+
+# How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsTrainingEnabled
+guardrailsTraining:
+  # Default: guardrails/
+  # Description: The key prefix, in s3Config's bucket, of every file of a training run: the dataset this side writes at
+  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl and the adapter the trainer writes under
+  #   <prefix><workspace_id>/adapters/<run_id>/. opik-inference admits it through this deployment's training_s3_prefixes,
+  #   as s3://<bucket>/<prefix>
+  storagePrefix: ${GUARDRAILS_TRAINING_STORAGE_PREFIX:-guardrails/}
+  # Default: 30s
+  # Description: How often the runs in flight are polled on opik-inference, one replica at a time
+  pollInterval: ${GUARDRAILS_TRAINING_POLL_INTERVAL:-30s}
+  # Default: 30s
+  # Description: How long after startup the first poll runs
+  startupDelay: ${GUARDRAILS_TRAINING_STARTUP_DELAY:-30s}
+  # Default: 25s
+  # Description: How long the poll holds its lock; below pollInterval, so the next poll is never skipped
+  lockDuration: ${GUARDRAILS_TRAINING_LOCK_DURATION:-25s}
+  # Default: 2m
+  # Description: How long a run opik-inference does not report is left alone, counted from the row's last write, before
+  #   a QUEUED one is submitted again and a RUNNING one is failed as lost
+  lostGracePeriod: ${GUARDRAILS_TRAINING_LOST_GRACE_PERIOD:-2m}
+  # Default: 20s
+  # Description: The deadline of each call to opik-inference about a run (submit, status, cancel), retries included
+  callDeadline: ${GUARDRAILS_TRAINING_CALL_DEADLINE:-20s}
+  # Default: 2
+  # Description: How many attempts one training gets: a run that fails with retryable true is trained again as a new
+  #   attempt, on the same dataset, until this many were made
+  maxAttempts: ${GUARDRAILS_TRAINING_MAX_ATTEMPTS:-2}
+  # Default: true
+  # Description: The poll job's kill switch; runs are still submitted on create and retrain
+  pollEnabled: ${GUARDRAILS_TRAINING_POLL_ENABLED:-true}

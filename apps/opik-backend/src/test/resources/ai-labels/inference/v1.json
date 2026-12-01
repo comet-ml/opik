@@ -1,10 +1,4 @@
 {
-  "x-vendored-from": {
-    "repository": "comet-ml/opik-inference",
-    "path": "api/v1.json",
-    "commit": "7809af91115a321af8404b52f434ff43665b97ee",
-    "note": "Copied verbatim except for this key. Refresh it from opik-inference when the v1 contract changes."
-  },
   "auth": {
     "header": "Authorization",
     "scheme": "Bearer"
@@ -2485,6 +2479,923 @@
         "type": "object"
       },
       "status": 200
+    },
+    "POST /v1/training/runs": {
+      "request": {
+        "$defs": {
+          "JsonValue": {},
+          "NoulCriteria": {
+            "additionalProperties": false,
+            "description": "Optional descriptions of what a yes (near 1) and a no (near 0) mean.",
+            "properties": {
+              "false": {
+                "$ref": "#/$defs/JsonValue",
+                "default": null
+              },
+              "true": {
+                "$ref": "#/$defs/JsonValue",
+                "default": null
+              }
+            },
+            "title": "NoulCriteria",
+            "type": "object"
+          },
+          "NoulQuestion": {
+            "additionalProperties": false,
+            "properties": {
+              "criteria": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/NoulCriteria"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "instructions": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": {
+                "const": "noul",
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "instructions"
+            ],
+            "title": "NoulQuestion",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Train one adapter on a labelled dataset. Idempotent by run_id: a repeat returns the same run, whatever\nits body. One run is one training: after a failure, training again is a new run with a new run_id.",
+        "properties": {
+          "dataset_uri": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Dataset Uri",
+            "type": "string"
+          },
+          "org_id": {
+            "minLength": 1,
+            "title": "Org Id",
+            "type": "string"
+          },
+          "output_uri": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Output Uri",
+            "type": "string"
+          },
+          "question": {
+            "$ref": "#/$defs/NoulQuestion"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "org_id",
+          "run_id",
+          "dataset_uri",
+          "output_uri",
+          "question"
+        ],
+        "title": "TrainingRunRequest",
+        "type": "object"
+      },
+      "response": {
+        "$defs": {
+          "ClassifierMetrics": {
+            "properties": {
+              "accuracy": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Accuracy"
+              },
+              "f1": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "F1"
+              },
+              "precision": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Precision"
+              },
+              "recall": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Recall"
+              },
+              "rows": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Rows"
+              }
+            },
+            "title": "ClassifierMetrics",
+            "type": "object"
+          },
+          "TrainingMetrics": {
+            "description": "What the training measured, as the backend reports it. Every field is optional: a backend reports what\nit has, and a later field is an additive change.",
+            "properties": {
+              "baseline": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ClassifierMetrics"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "holdout": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ClassifierMetrics"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "rows": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Rows"
+              },
+              "rows_yes": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Rows Yes"
+              },
+              "train_loss": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Train Loss"
+              }
+            },
+            "title": "TrainingMetrics",
+            "type": "object"
+          },
+          "TrainingRunStatus": {
+            "description": "The values of opik-backend's GuardrailTrainingRunStatus. Fixed: anything finer goes in `detail`.",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "TrainingRunStatus",
+            "type": "string"
+          }
+        },
+        "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter's files are under output_uri.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "epochs_completed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Epochs Completed"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Failure Reason"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Finished At"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TrainingMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "partial": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Partial"
+          },
+          "retryable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Retryable"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/$defs/TrainingRunStatus"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "detail",
+          "created_at"
+        ],
+        "title": "TrainingRunView",
+        "type": "object"
+      },
+      "status": 202
+    },
+    "POST /v1/training/runs/status": {
+      "request": {
+        "additionalProperties": false,
+        "description": "How a caller reads its runs: many in one call, for polling every run in flight. POST because 1,000 ids\ndon't fit in a URL; it has no side effects.",
+        "properties": {
+          "run_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Run Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "run_ids"
+        ],
+        "title": "TrainingRunsStatusRequest",
+        "type": "object"
+      },
+      "response": {
+        "$defs": {
+          "ClassifierMetrics": {
+            "properties": {
+              "accuracy": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Accuracy"
+              },
+              "f1": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "F1"
+              },
+              "precision": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Precision"
+              },
+              "recall": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Recall"
+              },
+              "rows": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Rows"
+              }
+            },
+            "title": "ClassifierMetrics",
+            "type": "object"
+          },
+          "TrainingMetrics": {
+            "description": "What the training measured, as the backend reports it. Every field is optional: a backend reports what\nit has, and a later field is an additive change.",
+            "properties": {
+              "baseline": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ClassifierMetrics"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "holdout": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ClassifierMetrics"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "rows": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Rows"
+              },
+              "rows_yes": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Rows Yes"
+              },
+              "train_loss": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Train Loss"
+              }
+            },
+            "title": "TrainingMetrics",
+            "type": "object"
+          },
+          "TrainingRunStatus": {
+            "description": "The values of opik-backend's GuardrailTrainingRunStatus. Fixed: anything finer goes in `detail`.",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "TrainingRunStatus",
+            "type": "string"
+          },
+          "TrainingRunView": {
+            "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter's files are under output_uri.",
+            "properties": {
+              "created_at": {
+                "format": "date-time",
+                "title": "Created At",
+                "type": "string"
+              },
+              "detail": {
+                "title": "Detail",
+                "type": "string"
+              },
+              "epochs_completed": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Epochs Completed"
+              },
+              "failure_reason": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Failure Reason"
+              },
+              "finished_at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Finished At"
+              },
+              "metrics": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TrainingMetrics"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "partial": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Partial"
+              },
+              "retryable": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Retryable"
+              },
+              "run_id": {
+                "format": "uuid",
+                "title": "Run Id",
+                "type": "string"
+              },
+              "started_at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Started At"
+              },
+              "status": {
+                "$ref": "#/$defs/TrainingRunStatus"
+              }
+            },
+            "required": [
+              "run_id",
+              "status",
+              "detail",
+              "created_at"
+            ],
+            "title": "TrainingRunView",
+            "type": "object"
+          }
+        },
+        "description": "Each visible run once, in no guaranteed order. A run the caller can't see (unknown, expired, deleted,\nor another deployment's) is left out.",
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/$defs/TrainingRunView"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "TrainingRunsStatusResponse",
+        "type": "object"
+      },
+      "status": 200
+    },
+    "POST /v1/training/runs/{run_id}/cancel": {
+      "request": null,
+      "response": {
+        "$defs": {
+          "ClassifierMetrics": {
+            "properties": {
+              "accuracy": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Accuracy"
+              },
+              "f1": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "F1"
+              },
+              "precision": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Precision"
+              },
+              "recall": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Recall"
+              },
+              "rows": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Rows"
+              }
+            },
+            "title": "ClassifierMetrics",
+            "type": "object"
+          },
+          "TrainingMetrics": {
+            "description": "What the training measured, as the backend reports it. Every field is optional: a backend reports what\nit has, and a later field is an additive change.",
+            "properties": {
+              "baseline": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ClassifierMetrics"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "holdout": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ClassifierMetrics"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "rows": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Rows"
+              },
+              "rows_yes": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Rows Yes"
+              },
+              "train_loss": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Train Loss"
+              }
+            },
+            "title": "TrainingMetrics",
+            "type": "object"
+          },
+          "TrainingRunStatus": {
+            "description": "The values of opik-backend's GuardrailTrainingRunStatus. Fixed: anything finer goes in `detail`.",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "TrainingRunStatus",
+            "type": "string"
+          }
+        },
+        "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter's files are under output_uri.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "epochs_completed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Epochs Completed"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Failure Reason"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Finished At"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TrainingMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "partial": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Partial"
+          },
+          "retryable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Retryable"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/$defs/TrainingRunStatus"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "detail",
+          "created_at"
+        ],
+        "title": "TrainingRunView",
+        "type": "object"
+      },
+      "status": 200
     }
   },
   "errors": {
@@ -2632,6 +3543,10 @@
     "max_body_bytes": {
       "kind": "max",
       "value": 8388608
+    },
+    "training_run_ttl_s": {
+      "kind": "max",
+      "value": 86400
     }
   },
   "version": "v1"

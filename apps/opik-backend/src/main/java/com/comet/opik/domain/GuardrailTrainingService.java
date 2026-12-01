@@ -4,21 +4,34 @@ import com.comet.opik.api.GuardrailTrainingRun;
 import com.comet.opik.api.GuardrailTrainingRun.GuardrailTrainingRunPage;
 import com.comet.opik.api.GuardrailTrainingRunStatus;
 import com.comet.opik.api.error.ErrorMessage;
+import com.comet.opik.infrastructure.GuardrailsTrainingConfig;
+import com.comet.opik.infrastructure.InferenceConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.inference.InferenceClient;
+import com.comet.opik.infrastructure.inference.InferenceErrorCode;
+import com.comet.opik.infrastructure.inference.InferenceException;
+import com.comet.opik.infrastructure.inference.TrainingRunRequest;
+import com.comet.opik.infrastructure.inference.TrainingRunView;
+import com.comet.opik.utils.JsonUtils;
+import com.google.common.collect.Lists;
 import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.core.Response;
 import lombok.NonNull;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
+import java.time.Instant;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -26,15 +39,27 @@ import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONL
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 
 /**
- * The training runs of guardrail models: their rows in MySQL, in the request's workspace. Their jobs on opik-inference
- * come with the run worker, once opik-inference serves its training jobs API. Every method joins a transaction its
- * caller has open, so the models service writes a model and its run together.
+ * The training runs of guardrail models, end to end: their rows in MySQL, the dataset each trains on in this
+ * deployment's storage, their submission to opik-inference, and the poll that follows the runs in flight to their end
+ * and records the outcome. The rows are written in the request's workspace; the poll reads runs across workspaces and
+ * takes each run's workspace from its row. The row methods join a transaction their caller has open, so the models
+ * service writes a model and its run together.
+ * <p>
+ * The boundary with opik-inference: this side sends only what its rows hold (the workspace as the tenant, the run id,
+ * the locations of the dataset and of the adapter's folder, the model's prompt as the question) and learns everything
+ * from the run's view, which it copies into the row (the status, the failure reason, the retryable flag, the metrics).
+ * Base model, recipe, time limit, queueing and the training's own retries are opik-inference's; this side never reads
+ * S3 for an adapter or a manifest. One run is one training: training again after a failure is a new row, attempt + 1,
+ * submitted as a new run on the same dataset.
  */
 @ImplementedBy(GuardrailTrainingServiceImpl.class)
 public interface GuardrailTrainingService {
 
-    /** A new training's first attempt, QUEUED. */
-    GuardrailTrainingRun create(UUID modelId);
+    /**
+     * The first attempt of a new training, QUEUED, in the caller's transaction. The run id is the caller's: its
+     * dataset is stored under it before the row exists.
+     */
+    GuardrailTrainingRun create(UUID modelId, UUID runId);
 
     GuardrailTrainingRun get(UUID modelId, UUID runId);
 
@@ -46,34 +71,93 @@ public interface GuardrailTrainingService {
     Optional<GuardrailTrainingRun> findInFlight(UUID modelId);
 
     /**
-     * Cancels a run in flight. Cancelling a cancelled run again does nothing; 404 for a run the model does not have,
-     * 409 for a run that has completed or failed.
+     * Stores the validated training data under the run's dataset key, before the run's row exists, so a row is never
+     * left without its file. 503 when the storage fails, with nothing created.
+     */
+    void storeDataset(UUID runId, byte[] dataset);
+
+    /** Removes the dataset of a run whose row was not created after all; best effort. */
+    void discardDataset(UUID runId);
+
+    /**
+     * Submits the run to opik-inference, with the model's prompt as the question the adapter learns to answer, and
+     * records the run's view. Called once the row and the dataset are in place, outside any transaction. A submit that
+     * fails leaves the run QUEUED: the poll submits it again with the same run id, which opik-inference treats as the
+     * same run, so nothing trains twice.
+     */
+    void submit(UUID runId, String prompt);
+
+    /**
+     * Cancels a run in flight: the row at once, then opik-inference, best effort. Cancelling a cancelled run again
+     * does nothing; 404 for a run the model does not have, 409 for a run that has completed or failed.
      */
     void cancel(UUID modelId, UUID runId);
 
-    void deleteByModel(UUID modelId);
+    /** Deletes the model's runs' rows, in the caller's transaction, and returns them for {@link #deleteFiles}. */
+    List<GuardrailTrainingRun> deleteByModel(UUID modelId);
+
+    /**
+     * Deletes the files of the runs, their datasets and their adapters' folders, and cancels the ones in flight on
+     * opik-inference. Best effort, once the rows are gone: a file left behind is storage to clean, not state.
+     */
+    void deleteFiles(Collection<GuardrailTrainingRun> runs);
+
+    /**
+     * One poll of the runs in flight, by the poll job: reads their views from opik-inference in one status call per
+     * {@code inference.limits.maxStatusRunIds} runs and writes what changed; submits again a QUEUED run opik-inference
+     * does not know, fails as lost a RUNNING one it stopped reporting, both after the grace period; and trains a
+     * retryable failure again as a new attempt. Returns how many runs it wrote.
+     */
+    int poll();
 }
 
 @Slf4j
 @Singleton
-@RequiredArgsConstructor(onConstructor_ = @Inject)
 class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
 
     private static final String RUN_NOT_FOUND = "Guardrail training run not found";
+    static final String STORAGE_UNAVAILABLE_MESSAGE = "Could not store the training data; retry later";
+    static final String LOST_MESSAGE = "Lost by opik-inference: it stopped reporting the run";
+    static final String FAILED_MESSAGE = "Failed on opik-inference";
+    /** Runs in flight read per poll: a bound, not a page, since runs in flight are a handful. */
+    private static final int POLL_LIMIT = 5_000;
 
     private final @NonNull TransactionTemplate template;
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull IdGenerator idGenerator;
+    private final @NonNull InferenceClient inferenceClient;
+    private final @NonNull InferenceConfig inferenceConfig;
+    private final @NonNull GuardrailTrainingStorage storage;
+    private final @NonNull GuardrailsTrainingConfig config;
+    // A provider: the models service depends on this one, and this one evicts the models' check cache.
+    private final @NonNull Provider<GuardrailModelService> modelService;
+
+    @Inject
+    public GuardrailTrainingServiceImpl(@NonNull TransactionTemplate template,
+            @NonNull Provider<RequestContext> requestContext, @NonNull IdGenerator idGenerator,
+            @NonNull InferenceClient inferenceClient, @NonNull @Config("inference") InferenceConfig inferenceConfig,
+            @NonNull GuardrailTrainingStorage storage,
+            @NonNull @Config("guardrailsTraining") GuardrailsTrainingConfig config,
+            @NonNull Provider<GuardrailModelService> modelService) {
+        this.template = template;
+        this.requestContext = requestContext;
+        this.idGenerator = idGenerator;
+        this.inferenceClient = inferenceClient;
+        this.inferenceConfig = inferenceConfig;
+        this.storage = storage;
+        this.config = config;
+        this.modelService = modelService;
+    }
 
     @Override
-    public GuardrailTrainingRun create(@NonNull UUID modelId) {
-        var runId = idGenerator.generateId();
+    public GuardrailTrainingRun create(@NonNull UUID modelId, @NonNull UUID runId) {
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
         var run = template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(GuardrailTrainingRunDAO.class);
-            dao.insert(runId, modelId, workspaceId, 1, userName);
+            dao.insert(runId, modelId, workspaceId, 1,
+                    JsonUtils.valueToTree(GuardrailTrainingRunMetadata.firstAttempt(runId)), userName);
             return dao.findById(runId, workspaceId).orElseThrow();
         });
         log.info("Created guardrail training run, id '{}', modelId '{}', workspaceId '{}'", runId, modelId,
@@ -127,6 +211,38 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     }
 
     @Override
+    public void storeDataset(@NonNull UUID runId, byte @NonNull [] dataset) {
+        String workspaceId = requestContext.get().getWorkspaceId();
+        try {
+            storage.storeDataset(workspaceId, runId, dataset);
+        } catch (RuntimeException exception) {
+            log.error("Storing the training dataset failed, runId '{}', workspaceId '{}'", runId, workspaceId,
+                    exception);
+            throw new ServiceUnavailableException(STORAGE_UNAVAILABLE_MESSAGE, (Long) null, exception);
+        }
+    }
+
+    @Override
+    public void discardDataset(@NonNull UUID runId) {
+        String workspaceId = requestContext.get().getWorkspaceId();
+        try {
+            storage.deleteDataset(workspaceId, runId);
+        } catch (RuntimeException exception) {
+            log.warn("Could not discard the training dataset of a run that was not created, runId '{}', "
+                    + "workspaceId '{}'", runId, workspaceId, exception);
+        }
+    }
+
+    @Override
+    public void submit(@NonNull UUID runId, @NonNull String prompt) {
+        String workspaceId = requestContext.get().getWorkspaceId();
+        var run = template.inTransaction(READ_ONLY, handle -> handle.attach(GuardrailTrainingRunDAO.class)
+                .findById(runId, workspaceId))
+                .orElseThrow(() -> new NotFoundException(RUN_NOT_FOUND));
+        submit(run, prompt, requestContext.get().getUserName());
+    }
+
+    @Override
     public void cancel(@NonNull UUID modelId, @NonNull UUID runId) {
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
@@ -136,6 +252,7 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
         if (cancelled > 0) {
             log.info("Cancelled guardrail training run, id '{}', modelId '{}', workspaceId '{}'", runId, modelId,
                     workspaceId);
+            cancelOnInference(runId, workspaceId);
             return;
         }
         // Nothing written: the read tells a run the model does not have (404) from one already cancelled, which a
@@ -148,12 +265,262 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     }
 
     @Override
-    public void deleteByModel(@NonNull UUID modelId) {
+    public List<GuardrailTrainingRun> deleteByModel(@NonNull UUID modelId) {
         String workspaceId = requestContext.get().getWorkspaceId();
 
-        int deleted = template.inTransaction(WRITE, handle -> handle.attach(GuardrailTrainingRunDAO.class)
-                .deleteByModel(modelId, workspaceId));
+        var runs = template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(GuardrailTrainingRunDAO.class);
+            var found = dao.findAllByModel(modelId, workspaceId);
+            dao.deleteByModel(modelId, workspaceId);
+            return found;
+        });
         log.info("Deleted guardrail training runs, modelId '{}', workspaceId '{}', count '{}'", modelId, workspaceId,
-                deleted);
+                runs.size());
+        return runs;
+    }
+
+    @Override
+    public void deleteFiles(@NonNull Collection<GuardrailTrainingRun> runs) {
+        for (var run : runs) {
+            if (!run.status().isFinal()) {
+                cancelOnInference(run.id(), run.workspaceId());
+            }
+            try {
+                storage.deleteRun(run.workspaceId(), run.id());
+            } catch (RuntimeException exception) {
+                log.warn("Could not delete the files of guardrail training run, runId '{}', workspaceId '{}'",
+                        run.id(), run.workspaceId(), exception);
+            }
+        }
+    }
+
+    @Override
+    public int poll() {
+        var runs = template.inTransaction(READ_ONLY,
+                handle -> handle.attach(GuardrailTrainingRunDAO.class).findInFlight(POLL_LIMIT));
+        if (runs.isEmpty()) {
+            return 0;
+        }
+        Map<UUID, TrainingRunView> views = new HashMap<>();
+        try {
+            for (var group : Lists.partition(runs.stream().map(GuardrailTrainingRun::id).toList(),
+                    inferenceConfig.getLimits().getMaxStatusRunIds())) {
+                inferenceClient.getTrainingRuns(group, deadline()).block()
+                        .forEach(view -> views.put(view.runId(), view));
+            }
+        } catch (InferenceException exception) {
+            log.warn("Guardrail training runs status call failed, nothing written this poll, runs '{}', code '{}'",
+                    runs.size(), exception.getCode(), exception);
+            return 0;
+        }
+        var seenSince = Instant.now().minus(config.lostGracePeriod().toJavaDuration());
+        int written = 0;
+        for (var run : runs) {
+            try {
+                var view = views.get(run.id());
+                if (view != null) {
+                    var status = apply(run, view, metadata(run), RequestContext.SYSTEM_USER);
+                    if (status.isPresent()) {
+                        written++;
+                    }
+                    if (status.filter(GuardrailTrainingRunStatus.FAILED::equals).isPresent()
+                            && Boolean.TRUE.equals(view.retryable())) {
+                        retry(run);
+                    }
+                } else if (run.lastUpdatedAt().isAfter(seenSince)) {
+                    // Written within the grace period: a submit may be under way, or just failed and is tried again
+                    // once the period has passed.
+                    log.debug("Guardrail training run not reported yet, runId '{}'", run.id());
+                } else if (run.status() == GuardrailTrainingRunStatus.QUEUED) {
+                    if (resubmit(run)) {
+                        written++;
+                    }
+                } else if (markLost(run)) {
+                    written++;
+                    retry(run);
+                }
+            } catch (RuntimeException exception) {
+                log.error("Guardrail training runs poll failed on a run, runId '{}', workspaceId '{}'", run.id(),
+                        run.workspaceId(), exception);
+            }
+        }
+        return written;
+    }
+
+    /** One submit of a QUEUED run, with its view recorded; whether opik-inference accepted it. */
+    private boolean submit(GuardrailTrainingRun run, String prompt, String userName) {
+        if (run.status() != GuardrailTrainingRunStatus.QUEUED) {
+            return false;
+        }
+        var metadata = metadata(run);
+        var request = TrainingRunRequest.builder()
+                .orgId(run.workspaceId())
+                .runId(run.id())
+                .datasetUri(storage.datasetUri(run.workspaceId(), datasetRunId(run, metadata)))
+                .outputUri(storage.outputUri(run.workspaceId(), run.id()))
+                .question(GuardrailQuestions.custom(prompt))
+                .build();
+        TrainingRunView view;
+        try {
+            view = inferenceClient.submitTrainingRun(request, deadline()).block();
+        } catch (InferenceException exception) {
+            log.warn("Submitting guardrail training run failed, it stays queued for the poll, runId '{}', "
+                    + "workspaceId '{}', code '{}'", run.id(), run.workspaceId(), exception.getCode(), exception);
+            return false;
+        }
+        if (view == null || !run.id().equals(view.runId())) {
+            log.error("opik-inference answered a submit with another run, runId '{}', answered '{}'", run.id(),
+                    view == null ? null : view.runId());
+            return false;
+        }
+        log.info("Submitted guardrail training run, runId '{}', workspaceId '{}', attempt '{}', status '{}'", run.id(),
+                run.workspaceId(), run.attempt(), view.status());
+        var submitted = metadata.toBuilder()
+                .submittedAt(Optional.ofNullable(metadata.submittedAt()).orElse(Instant.now()))
+                .build();
+        apply(run, view, submitted, userName);
+        return true;
+    }
+
+    /**
+     * Writes what the view says onto the run's row, from in flight only: the status it reached, the failure reason as
+     * its message, and the rest of the view in the metadata. Empty when the row had already ended here, cancelled for
+     * one, and was left as it was.
+     */
+    private Optional<GuardrailTrainingRunStatus> apply(GuardrailTrainingRun run, TrainingRunView view,
+            GuardrailTrainingRunMetadata metadata, String userName) {
+        var status = GuardrailTrainingRunStatus.valueOf(view.status().name());
+        var updated = metadata.toBuilder()
+                .detail(view.detail())
+                .retryable(view.retryable())
+                .startedAt(view.startedAt())
+                .epochsCompleted(view.epochsCompleted())
+                .partial(view.partial())
+                .metrics(view.metrics())
+                .build();
+        String statusMessage = switch (status) {
+            case FAILED -> Optional.ofNullable(view.failureReason()).orElse(FAILED_MESSAGE);
+            case CANCELLED -> Optional.ofNullable(view.detail()).orElse("Cancelled on opik-inference");
+            default -> null;
+        };
+        int written = template.inTransaction(WRITE, handle -> handle.attach(GuardrailTrainingRunDAO.class)
+                .updateInFlight(run.id(), run.workspaceId(), status, statusMessage, JsonUtils.valueToTree(updated),
+                        status.isFinal(), view.finishedAt(), userName));
+        if (written == 0) {
+            log.info("Guardrail training run had already ended here, its view is ignored, runId '{}', view '{}'",
+                    run.id(), view.status());
+            return Optional.empty();
+        }
+        if (status == GuardrailTrainingRunStatus.COMPLETED) {
+            // The model's serving run changed: the next check with the model reads it anew.
+            modelService.get().evictCheck(run.workspaceId(), run.modelId());
+            log.info("Guardrail training run completed, runId '{}', modelId '{}', workspaceId '{}'", run.id(),
+                    run.modelId(), run.workspaceId());
+        } else if (status.isFinal()) {
+            log.info("Guardrail training run ended, runId '{}', modelId '{}', workspaceId '{}', status '{}', "
+                    + "message '{}'", run.id(), run.modelId(), run.workspaceId(), status, statusMessage);
+        }
+        return Optional.of(status);
+    }
+
+    /** A QUEUED run opik-inference does not know, submitted again under the same run id. */
+    private boolean resubmit(GuardrailTrainingRun run) {
+        var prompt = template.inTransaction(READ_ONLY, handle -> handle.attach(GuardrailModelDAO.class)
+                .findById(run.modelId(), run.workspaceId()))
+                .map(model -> model.config().prompt());
+        if (prompt.isEmpty()) {
+            log.warn("Guardrail training run queued for a model that is gone, left as it is, runId '{}', modelId '{}'",
+                    run.id(), run.modelId());
+            return false;
+        }
+        log.info("Submitting guardrail training run again, runId '{}', workspaceId '{}'", run.id(), run.workspaceId());
+        return submit(run, prompt.get(), RequestContext.SYSTEM_USER);
+    }
+
+    /** A RUNNING run opik-inference stopped reporting past the grace period: failed as lost, which a retry may redo. */
+    private boolean markLost(GuardrailTrainingRun run) {
+        var metadata = metadata(run).toBuilder().retryable(true).build();
+        int written = template.inTransaction(WRITE, handle -> handle.attach(GuardrailTrainingRunDAO.class)
+                .updateInFlight(run.id(), run.workspaceId(), GuardrailTrainingRunStatus.FAILED, LOST_MESSAGE,
+                        JsonUtils.valueToTree(metadata), true, null, RequestContext.SYSTEM_USER));
+        if (written > 0) {
+            log.warn(
+                    "Guardrail training run lost by opik-inference, failed, runId '{}', modelId '{}', workspaceId '{}'",
+                    run.id(), run.modelId(), run.workspaceId());
+        }
+        return written > 0;
+    }
+
+    /**
+     * Trains again as a new attempt on the failed run's dataset, while attempts are left and the model exists with no
+     * run in flight. Under the model row's lock, as a retrain, so one run is in flight per model.
+     */
+    private void retry(GuardrailTrainingRun failed) {
+        if (failed.attempt() >= config.maxAttempts()) {
+            log.info("Guardrail training run failed with no attempt left, runId '{}', attempt '{}', maxAttempts '{}'",
+                    failed.id(), failed.attempt(), config.maxAttempts());
+            return;
+        }
+        var runId = idGenerator.generateId();
+        var metadata = GuardrailTrainingRunMetadata.builder()
+                .layout(GuardrailTrainingRunMetadata.LAYOUT)
+                .datasetRunId(datasetRunId(failed, metadata(failed)))
+                .build();
+        var next = template.inTransaction(WRITE, handle -> {
+            var models = handle.attach(GuardrailModelDAO.class);
+            if (models.lock(failed.modelId(), failed.workspaceId()).isEmpty()) {
+                return null;
+            }
+            var dao = handle.attach(GuardrailTrainingRunDAO.class);
+            if (dao.findInFlight(failed.modelId(), failed.workspaceId()).isPresent()) {
+                return null;
+            }
+            dao.insert(runId, failed.modelId(), failed.workspaceId(), failed.attempt() + 1,
+                    JsonUtils.valueToTree(metadata), RequestContext.SYSTEM_USER);
+            var prompt = models.findById(failed.modelId(), failed.workspaceId()).orElseThrow().config().prompt();
+            return new Attempt(dao.findById(runId, failed.workspaceId()).orElseThrow(), prompt);
+        });
+        if (next == null) {
+            log.info("Guardrail training run not retried: the model is gone or has a run in flight, runId '{}', "
+                    + "modelId '{}'", failed.id(), failed.modelId());
+            return;
+        }
+        log.info("Retrying guardrail training, failed runId '{}', new runId '{}', attempt '{}', modelId '{}', "
+                + "workspaceId '{}'", failed.id(), runId, failed.attempt() + 1, failed.modelId(),
+                failed.workspaceId());
+        submit(next.run(), next.prompt(), RequestContext.SYSTEM_USER);
+    }
+
+    /** Tells opik-inference, best effort: a run it never had, or let expire, is a 404 and nothing more to do. */
+    private void cancelOnInference(UUID runId, String workspaceId) {
+        try {
+            inferenceClient.cancelTrainingRun(runId, deadline()).block();
+        } catch (InferenceException exception) {
+            if (InferenceErrorCode.NOT_FOUND.getValue().equals(exception.getCode())) {
+                log.debug("opik-inference does not have the cancelled guardrail training run, runId '{}'", runId);
+                return;
+            }
+            // The row is cancelled and stays so whatever the view says later; opik-inference trains on for nothing.
+            log.warn("Cancelling guardrail training run on opik-inference failed, runId '{}', workspaceId '{}', "
+                    + "code '{}'", runId, workspaceId, exception.getCode(), exception);
+        }
+    }
+
+    private Instant deadline() {
+        return Instant.now().plus(config.callDeadline().toJavaDuration());
+    }
+
+    private static GuardrailTrainingRunMetadata metadata(GuardrailTrainingRun run) {
+        return run.metadata() == null || run.metadata().isNull()
+                ? GuardrailTrainingRunMetadata.builder().build()
+                : JsonUtils.treeToValue(run.metadata(), GuardrailTrainingRunMetadata.class);
+    }
+
+    /** The run whose dataset key the run trains on: a row written before the metadata named one trains on its own. */
+    private static UUID datasetRunId(GuardrailTrainingRun run, GuardrailTrainingRunMetadata metadata) {
+        return Optional.ofNullable(metadata.datasetRunId()).orElse(run.id());
+    }
+
+    private record Attempt(GuardrailTrainingRun run, String prompt) {
     }
 }

@@ -1091,6 +1091,7 @@ inference:
     maxGenerateBatchDeadline: 300s
     maxBatchItems: 10000
     maxStatusJobIds: 1000
+    maxStatusRunIds: 1000
   retry:
     maxRetries: 2
     baseBackoff: 100ms
@@ -1732,3 +1733,14 @@ guardrailsTrainingDataset:
   maxRows: 50000
   minRowsPerLabel: 5
   maxTextLength: 12000
+
+guardrailsTraining:
+  storagePrefix: guardrails/
+  pollInterval: 30s
+  startupDelay: 0s
+  lockDuration: 25s
+  lostGracePeriod: 2m
+  callDeadline: 20s
+  maxAttempts: 2
+  # Tests poll through the service; the job is not scheduled.
+  pollEnabled: false

@@ -25,6 +25,7 @@ import software.amazon.awssdk.services.s3.model.Delete;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
@@ -35,6 +36,7 @@ import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -56,6 +58,9 @@ public interface FileService {
     InputStream download(String key);
 
     void deleteObjects(Set<String> keys);
+
+    /** Deletes every object under the prefix, whatever the trainer wrote there; nothing under it is not an error. */
+    void deleteByPrefix(String prefix);
 }
 
 @Slf4j
@@ -220,6 +225,20 @@ class FileServiceImpl implements FileService {
             DeleteObjectsResponse response = s3Client.deleteObjects(deleteRequest);
             response.errors()
                     .forEach(error -> log.error("Failed to delete: {}, error: {}", error.key(), error.message()));
+        }
+    }
+
+    @Override
+    @WithSpan
+    public void deleteByPrefix(@NonNull String prefix) {
+        var request = ListObjectsV2Request.builder()
+                .bucket(s3Config.getS3BucketName())
+                .prefix(prefix)
+                .build();
+        Set<String> keys = new HashSet<>();
+        s3Client.listObjectsV2Paginator(request).contents().forEach(object -> keys.add(object.key()));
+        if (!keys.isEmpty()) {
+            deleteObjects(keys);
         }
     }
 }

@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.cfg.JsonNodeFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
@@ -23,6 +24,9 @@ import java.io.UncheckedIOException;
 public class InferenceJson {
 
     public static final ObjectMapper MAPPER = JsonMapper.builder()
+            // Times on the wire are ISO 8601 in UTC, as the training run views carry them.
+            .addModule(new JavaTimeModule())
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
             .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
             .serializationInclusion(JsonInclude.Include.NON_NULL)
             .configure(JsonNodeFeature.WRITE_PROPERTIES_SORTED, true)

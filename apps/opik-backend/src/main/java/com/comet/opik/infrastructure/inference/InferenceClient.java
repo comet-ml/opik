@@ -46,8 +46,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * Client for the opik-inference v1 API: the batch endpoints, {@code /v1/embed}, {@code /v1/generate}, and the
- * synchronous {@link #decide} that guardrail checks use. Its retries mirror the Python client's: up to
+ * Client for the opik-inference v1 API: the batch endpoints, {@code /v1/embed}, {@code /v1/generate}, the
+ * synchronous {@link #decide} that guardrail checks use, and the training runs calls that guardrail models train by. Its retries mirror the Python client's: up to
  * {@code inference.retry.maxRetries}, backing off {@code baseBackoff} doubled per retry and jittered, or honoring
  * {@code Retry-After},
  * except that a submit, embed or generate answered with {@code quota_exceeded} fails at once, so the caller can back
@@ -89,6 +89,9 @@ public class InferenceClient {
     private static final String JOBS_STATUS_PATH = "v1/batch/jobs/status";
     private static final String EMBED_PATH = "v1/embed";
     private static final String GENERATE_PATH = "v1/generate";
+    private static final String TRAINING_RUNS_PATH = "v1/training/runs";
+    private static final String TRAINING_RUNS_STATUS_PATH = "v1/training/runs/status";
+    private static final String TRAINING_RUN_CANCEL_PATH_TEMPLATE = "v1/training/runs/{run_id}/cancel";
 
     /**
      * A relaxed guard checks no address or scheme: opik-inference is an internal service. It is set on every request
@@ -277,6 +280,66 @@ public class InferenceClient {
                     .pool(decidePool)
                     .build());
         });
+    }
+
+    /**
+     * Submits a training run: 202 with the run as it stands. Idempotent by run id, so a retry of this call, or a later
+     * submit of the same run, returns the run as it is rather than training it again. Retried like a submit: a
+     * {@code quota_exceeded} answer fails at once. No {@code request_id}: the run id names the call.
+     */
+    public Mono<TrainingRunView> submitTrainingRun(@NonNull TrainingRunRequest request, @NonNull Instant deadline) {
+        Preconditions.checkArgument(request.question() instanceof Question.NoulQuestion,
+                "a training run's question must be a noul question");
+        request.question().validate();
+        var body = InferenceJson.writeBytes(request);
+        return execute(Call.<TrainingRunView>builder()
+                .method(HttpMethod.POST)
+                .path(TRAINING_RUNS_PATH)
+                .target(base -> base.path(TRAINING_RUNS_PATH))
+                .body(body)
+                .readTimeout(config.getReadTimeout().toJavaDuration())
+                .deadline(deadline)
+                .type(TrainingRunView.class)
+                .failFastOnQuotaExceeded(true)
+                .build());
+    }
+
+    /**
+     * The views of up to {@code inference.limits.maxStatusRunIds} training runs in one call, how the poll follows every
+     * run in flight. A run the service doesn't know (unknown, expired, or another deployment's) is left out. A read
+     * with no side effects, so it is retried like a GET.
+     */
+    public Mono<List<TrainingRunView>> getTrainingRuns(@NonNull List<UUID> runIds, @NonNull Instant deadline) {
+        var max = config.getLimits().getMaxStatusRunIds();
+        Preconditions.checkArgument(!runIds.isEmpty() && runIds.size() <= max,
+                "a training runs status call takes 1 to '%s' run ids, runIds '%s'", max, runIds.size());
+        var body = InferenceJson.writeBytes(TrainingRunsStatusRequest.builder().runIds(runIds).build());
+        return execute(Call.<TrainingRunsStatusResponse>builder()
+                .method(HttpMethod.POST)
+                .path(TRAINING_RUNS_STATUS_PATH)
+                .target(base -> base.path(TRAINING_RUNS_STATUS_PATH))
+                .body(body)
+                .readTimeout(config.getReadTimeout().toJavaDuration())
+                .deadline(deadline)
+                .type(TrainingRunsStatusResponse.class)
+                .build())
+                .map(TrainingRunsStatusResponse::runs);
+    }
+
+    /**
+     * Cancels a training run: cancelled at once when no trainer took it, otherwise its trainer stops the training.
+     * 200 with the run as it stands, and {@code not_found} for a run the service never had or let expire. Cancelling
+     * a run that ended changes nothing, so it is retried like a GET.
+     */
+    public Mono<TrainingRunView> cancelTrainingRun(@NonNull UUID runId, @NonNull Instant deadline) {
+        return execute(Call.<TrainingRunView>builder()
+                .method(HttpMethod.POST)
+                .path(TRAINING_RUN_CANCEL_PATH_TEMPLATE)
+                .target(base -> base.path(TRAINING_RUN_CANCEL_PATH_TEMPLATE).resolveTemplate("run_id", runId))
+                .readTimeout(config.getReadTimeout().toJavaDuration())
+                .deadline(deadline)
+                .type(TrainingRunView.class)
+                .build());
     }
 
     private Mono<BatchSubmitResponse> submit(String path, Object request, int items, Instant deadline) {
