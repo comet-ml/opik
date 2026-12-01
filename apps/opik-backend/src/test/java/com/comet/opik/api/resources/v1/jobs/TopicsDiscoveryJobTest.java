@@ -95,6 +95,9 @@ class TopicsDiscoveryJobTest {
 
     private static final TopicsFixture FIXTURE = TopicsFixture.load();
     private static final Duration WAIT = Duration.ofSeconds(90);
+    private static final String IN_FLIGHT_RUNS_FAILED = """
+            UPDATE topic_projects SET run_status = 'failed' WHERE run_status IN ('queued', 'running', 'cancelling')
+            """;
     private static final Lock PLAN_LOCK = new Lock("topics:discovery:plan");
 
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
@@ -183,8 +186,7 @@ class TopicsDiscoveryJobTest {
         // Each test opts in its own workspaces. Topics takes a workspace only while it is listed here too, so clearing
         // the list keeps the earlier tests' workspaces from being planned again. Their runs still in flight would take
         // the slots of topics.runs.maxInFlight, so a job fire would take the plan lock and queue nothing for an hour.
-        template.inTransaction(WRITE, handle -> handle.execute("UPDATE topic_projects SET run_status = 'failed' "
-                + "WHERE run_status IN ('queued', 'running', 'cancelling')"));
+        template.inTransaction(WRITE, handle -> handle.execute(IN_FLIGHT_RUNS_FAILED));
         opikConfig.getTopics().setEnabledWorkspaces("");
         wireMock.resetAll();
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer(),
@@ -233,12 +235,7 @@ class TopicsDiscoveryJobTest {
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         lockService.unlockUsingToken(PLAN_LOCK).block();
 
-        // A fire can skip while the startup fire still holds the leader lock: fire until one plans.
-        Awaitility.await().atMost(WAIT).untilAsserted(() -> {
-            job.doJob(null);
-            assertThat(data.topicProject(projectId)).isNotNull()
-                    .satisfies(project -> assertThat(project.runId()).isNotNull());
-        });
+        fireUntilPlanned(projectId);
         var savedRun = awaitSaved(projectId);
 
         var other = TopicsTestData.newId();
@@ -325,8 +322,7 @@ class TopicsDiscoveryJobTest {
 
         var inFlight = TopicsTestData.newId();
         data.savedList(workspaceId, inFlight, tomorrowStart(), FIXTURE.size());
-        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).queue(workspaceId, inFlight,
-                TopicsTestData.newId(), TopicProject.RunMode.UPDATE, Instant.now()));
+        queueInFlightUpdate(workspaceId, inFlight);
         var listRun = data.topicProject(inFlight).listRunId();
         try (var response = resetProject(workspaceId, inFlight)) {
             assertThat(response.getStatus()).isEqualTo(409);
@@ -352,8 +348,7 @@ class TopicsDiscoveryJobTest {
         for (var projectId : List.of(first, second, inFlight)) {
             data.savedList(workspaceId, projectId, tomorrowStart(), FIXTURE.size());
         }
-        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).queue(workspaceId, inFlight,
-                TopicsTestData.newId(), TopicProject.RunMode.UPDATE, Instant.now()));
+        queueInFlightUpdate(workspaceId, inFlight);
         var otherWorkspace = enabledWorkspace();
         var otherProject = TopicsTestData.newId();
         data.savedList(otherWorkspace, otherProject, tomorrowStart(), FIXTURE.size());
@@ -445,11 +440,7 @@ class TopicsDiscoveryJobTest {
         drainedBackfill(atBuild);
         lockService.unlockUsingToken(PLAN_LOCK).block();
 
-        Awaitility.await().atMost(WAIT).untilAsserted(() -> {
-            job.doJob(null);
-            assertThat(data.topicProject(planned)).isNotNull()
-                    .satisfies(project -> assertThat(project.runId()).isNotNull());
-        });
+        fireUntilPlanned(planned);
         awaitSaved(planned);
         assertNoRun(skipped);
         try (var response = runProject(vectorsOnly, skipped, tomorrow().toString())) {
@@ -479,6 +470,21 @@ class TopicsDiscoveryJobTest {
         } catch (SchedulerException exception) {
             throw new IllegalStateException(exception);
         }
+    }
+
+    /** Fires the job until a fire plans the project: one can skip while the startup fire holds the leader lock. */
+    private void fireUntilPlanned(UUID projectId) {
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> {
+            job.doJob(null);
+            assertThat(data.topicProject(projectId)).isNotNull()
+                    .satisfies(project -> assertThat(project.runId()).isNotNull());
+        });
+    }
+
+    /** Queues a nightly update of the project, so its run is in flight. */
+    private void queueInFlightUpdate(String workspaceId, UUID projectId) {
+        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).queue(workspaceId, projectId,
+                TopicsTestData.newId(), TopicProject.RunMode.UPDATE, Instant.now()));
     }
 
     /** Waits until the project's discovery run is saved and returns its run id. */
