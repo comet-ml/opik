@@ -95,11 +95,12 @@ const useFilterChips = ({
       setPinnedIds((prev = defaultPinned) =>
         uniq([...prev, ...newDefaultPinned]),
       );
-      return;
     }
-    // Marked seen only once they are saved, so an interrupted merge is retried.
-    if (!isEqual(seenDefaultPinned, defaultPinned)) {
-      setSeenDefaultPinned(defaultPinned);
+    // A union, so a default that drops out for a while (a permission still
+    // loading) is not treated as new when it comes back.
+    const unseen = difference(defaultPinned, seenDefaultPinned ?? []);
+    if (unseen.length > 0) {
+      setSeenDefaultPinned((prev = []) => uniq([...prev, ...unseen]));
     }
   }, [
     newDefaultPinned,

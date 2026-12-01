@@ -6,9 +6,11 @@ import { Filter } from "@/types/filters";
 import { COLUMN_TYPE } from "@/types/shared";
 
 const setRawFilters = vi.fn();
-const setPinnedIds = vi.fn();
 let mockRawFilters: Filter[] | undefined;
 let mockPinnedIds: string[] | undefined;
+const setPinnedIds = vi.fn((update: (prev?: string[]) => string[]) => {
+  mockPinnedIds = update(mockPinnedIds);
+});
 
 vi.mock("use-query-params", () => ({
   JsonParam: {},
@@ -27,7 +29,9 @@ vi.mock("use-local-storage-state", async (importOriginal) => {
   };
 });
 
-import useFilterChips from "./useFilterChips";
+import useFilterChips, {
+  getSeenDefaultPinnedChipsStorageKey,
+} from "./useFilterChips";
 
 const booleanDef: ChipDefinition = {
   id: "with_errors",
@@ -348,7 +352,7 @@ describe("useFilterChips", () => {
   });
 
   describe("defaults added after the pins were saved", () => {
-    const SEEN_KEY = "chips:seenDefaultPinned:test";
+    const SEEN_KEY = getSeenDefaultPinnedChipsStorageKey("test");
 
     const seen = (ids: string[]) =>
       localStorage.setItem(SEEN_KEY, JSON.stringify(ids));
@@ -383,7 +387,7 @@ describe("useFilterChips", () => {
         "with_errors",
         "type",
       ]);
-      expect(readSeen()).toEqual(["with_errors"]);
+      expect(readSeen()).toEqual(["with_errors", "type"]);
     });
 
     it("keeps a seen default unpinned", () => {
@@ -398,14 +402,14 @@ describe("useFilterChips", () => {
       expect(setPinnedIds).not.toHaveBeenCalled();
     });
 
-    it("marks the defaults seen once the saved pins hold them", () => {
-      seen(["with_errors"]);
+    it("keeps defaults seen earlier in the seen list", () => {
+      seen(["duration"]);
       setup({
         pinned: ["with_errors", "type"],
         defaultPinned: ["with_errors", "type"],
       });
       expect(setPinnedIds).not.toHaveBeenCalled();
-      expect(readSeen()).toEqual(["with_errors", "type"]);
+      expect(readSeen()).toEqual(["duration", "with_errors", "type"]);
     });
 
     it("pins every missing default once for pins saved before seen defaults were recorded", () => {
@@ -424,7 +428,7 @@ describe("useFilterChips", () => {
         "with_errors",
         "type",
       ]);
-      expect(readSeen()).toBeNull();
+      expect(readSeen()).toEqual(["with_errors", "type"]);
     });
   });
 
@@ -748,9 +752,7 @@ describe("useFilterChips", () => {
       expect(setRawFilters).toHaveBeenCalledOnce();
       expect(setRawFilters.mock.calls[0][0](undefined)).toHaveLength(1);
       expect(readRemembered()).toBeUndefined();
-      expect(Object.keys(localStorage)).toEqual([
-        "chips:seenDefaultPinned:test",
-      ]);
+      expect(localStorage.length).toBe(0);
     });
   });
 
