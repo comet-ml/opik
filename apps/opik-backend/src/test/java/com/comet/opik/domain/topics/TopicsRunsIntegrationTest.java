@@ -210,13 +210,13 @@ class TopicsRunsIntegrationTest {
             + "the window, one of another workspace and a deleted one get no run; the next plan queues nothing")
     void plansAndRunsADiscovery() {
         var workspaceId = enabledWorkspace();
-        var built = UUID.randomUUID();
-        var withList = UUID.randomUUID();
-        var small = UUID.randomUUID();
+        var built = TopicsTestData.newId();
+        var withList = TopicsTestData.newId();
+        var small = TopicsTestData.newId();
         // Created through the API with no trace written: its vectors are in the window, its last trace time is not.
         var quiet = createProject(workspaceId);
-        var notOptedIn = UUID.randomUUID();
-        var deleted = UUID.randomUUID();
+        var notOptedIn = TopicsTestData.newId();
+        var deleted = TopicsTestData.newId();
         for (var projectId : List.of(built, withList, deleted)) {
             data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
@@ -263,7 +263,7 @@ class TopicsRunsIntegrationTest {
             + "rest once slots are free")
     void capsTheRunsInFlight() {
         var workspaceId = enabledWorkspace();
-        var projects = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId(), TopicsTestData.newId());
         for (var projectId : projects) {
             data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
@@ -288,7 +288,7 @@ class TopicsRunsIntegrationTest {
         var projects = new HashMap<UUID, String>();
         for (var workspaceId : workspaces) {
             for (int i = 0; i < 2; i++) {
-                var projectId = UUID.randomUUID();
+                var projectId = TopicsTestData.newId();
                 data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
                 projects.put(projectId, workspaceId);
             }
@@ -313,7 +313,7 @@ class TopicsRunsIntegrationTest {
         opikConfig.getTopics().getRuns().setMaxInFlight(1);
         opikConfig.getTopics().getRuns().setPlanAfterRun(true);
         var workspaceId = enabledWorkspace();
-        var projects = List.of(UUID.randomUUID(), UUID.randomUUID());
+        var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId());
         for (var projectId : projects) {
             data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
@@ -340,7 +340,7 @@ class TopicsRunsIntegrationTest {
                 InferenceJson.MAPPER.getNodeFactory().textNode("Here are the topics: " + marker),
                 offSchema);
         for (var answer : answers) {
-            var projectId = UUID.randomUUID();
+            var projectId = TopicsTestData.newId();
             data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
             wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(answer, 0)));
 
@@ -366,7 +366,7 @@ class TopicsRunsIntegrationTest {
     @DisplayName("an LLM call the service refuses fails the run by hand with llm_error and saves nothing")
     void refusedCallFailsTheRun() {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(aResponse().withStatus(429)
                 .withHeader("Content-Type", "application/json")
@@ -385,7 +385,7 @@ class TopicsRunsIntegrationTest {
             + "leaves that list as it was")
     void listSavedDuringTheRunIsAConflict() {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer,
                 0).withFixedDelay(CALL_HELD_MILLIS)));
@@ -449,8 +449,8 @@ class TopicsRunsIntegrationTest {
     @DisplayName("a failed discovery run waits 1 h before the next plan queues it again; a run by hand does not wait")
     void retriesAfterAFailure() {
         var workspaceId = enabledWorkspace();
-        var failedRecently = UUID.randomUUID();
-        var failedAnHourAgo = UUID.randomUUID();
+        var failedRecently = TopicsTestData.newId();
+        var failedAnHourAgo = TopicsTestData.newId();
         for (var projectId : List.of(failedRecently, failedAnHourAgo)) {
             data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
@@ -479,7 +479,7 @@ class TopicsRunsIntegrationTest {
             @Jit TopicWorkspaceService workspaceService, @Jit TopicsRunReconciler reconciler,
             @Jit TopicsDiscoveryCandidates candidates) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         // The stream took the run and a pod claimed it, then that pod stopped, before the publish call failed.
         var planner = plannerWithFailingPublish(redisson, workspaceService, reconciler, candidates,
@@ -499,7 +499,7 @@ class TopicsRunsIntegrationTest {
     void runByHandUnpublishedIsDropped(RedissonReactiveClient redisson, @Jit TopicWorkspaceService workspaceService,
             @Jit TopicsRunReconciler reconciler, @Jit TopicsDiscoveryCandidates candidates) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         var planner = plannerWithFailingPublish(redisson, workspaceService, reconciler, candidates,
                 message -> Mono.empty());
@@ -519,7 +519,7 @@ class TopicsRunsIntegrationTest {
             @Jit TopicWorkspaceService workspaceService, @Jit TopicsRunReconciler reconciler,
             @Jit TopicsDiscoveryCandidates candidates) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         // The planner of another pod dropped the queued run, its project deleted, before the publish call failed.
         var planner = plannerWithFailingPublish(redisson, workspaceService, reconciler, candidates,
@@ -556,9 +556,9 @@ class TopicsRunsIntegrationTest {
             + "workspace, or with a run in flight is refused")
     void backfillGateAndRunsByHand() {
         var workspaceId = enabledWorkspace();
-        var waiting = UUID.randomUUID();
-        var drained = UUID.randomUUID();
-        var small = UUID.randomUUID();
+        var waiting = TopicsTestData.newId();
+        var drained = TopicsTestData.newId();
+        var small = TopicsTestData.newId();
         data.seed(workspaceId, waiting, 0, FIXTURE.size(), tomorrowStart());
         data.seed(workspaceId, drained, 0, FIXTURE.size(), tomorrowStart());
         data.seed(workspaceId, small, 0, SMALL, tomorrowStart());
@@ -591,7 +591,7 @@ class TopicsRunsIntegrationTest {
             + "its heartbeat: the plans meanwhile do not record it abandoned, and it saves once the threads are free")
     void heartbeatWhileTheCpuThreadsAreBusy() throws InterruptedException {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         var abandonGrace = opikConfig.getTopics().getRuns().getAbandonGrace().toJavaDuration();
         var release = new CountDownLatch(1);
@@ -635,10 +635,10 @@ class TopicsRunsIntegrationTest {
             + "run queued long ago is published again and runs")
     void settlesTheRunsInFlight() {
         var workspaceId = enabledWorkspace();
-        var stale = UUID.randomUUID();
-        var late = UUID.randomUUID();
-        var deleted = UUID.randomUUID();
-        var lost = UUID.randomUUID();
+        var stale = TopicsTestData.newId();
+        var late = TopicsTestData.newId();
+        var deleted = TopicsTestData.newId();
+        var lost = TopicsTestData.newId();
         for (var projectId : List.of(stale, late, lost)) {
             data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
@@ -682,11 +682,11 @@ class TopicsRunsIntegrationTest {
             + "and marks the labels complete; a workspace not opted in is left as it is")
     void resumesAnUnfinishedPass() {
         var workspaceId = enabledWorkspace();
-        var unfinished = UUID.randomUUID();
+        var unfinished = TopicsTestData.newId();
         data.seed(workspaceId, unfinished, 0, FIXTURE.size(), tomorrowStart());
         data.savedList(workspaceId, unfinished, tomorrowStart(), FIXTURE.size());
         var notOptedInWorkspace = aiLabelsOnlyWorkspace();
-        var notOptedIn = UUID.randomUUID();
+        var notOptedIn = TopicsTestData.newId();
         data.seed(notOptedInWorkspace, notOptedIn, 0, FIXTURE.size(), tomorrowStart());
         data.savedList(notOptedInWorkspace, notOptedIn, tomorrowStart(), FIXTURE.size());
         var runId = data.topicProject(unfinished).listRunId();
@@ -708,7 +708,7 @@ class TopicsRunsIntegrationTest {
             + "update")
     void runsANightlyUpdate(@Jit TopicsRunPublisher publisher) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         // A list of the night before the update's: a pod skips an update whose night the list already covers.
         planner.runByHand(workspaceId, projectId, tomorrow().minusDays(1), false).block();
@@ -736,7 +736,7 @@ class TopicsRunsIntegrationTest {
             + "traces' last rows and queues no labelling pass; the next plan queues a discovery run")
     void nightlyUpdateClearsAnEmptyList(@Jit TopicsRunPublisher publisher) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         // One topic whose only vector is far from every trace: no trace tonight, so it retires.
         // A list of the night before the update's: a pod skips an update whose night the list already covers.
@@ -764,7 +764,7 @@ class TopicsRunsIntegrationTest {
     @DisplayName("a stale queued nightly update on a day the schedule did not fire is dropped, not published again")
     void staleNightlyUpdateWithNoCurrentNightIsDropped(@Jit TopicsRunReconciler reconciler) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         data.savedList(workspaceId, projectId, tomorrowStart().minus(Duration.ofDays(1)), FIXTURE.size());
         var runId = store.queue(workspaceId, projectId, TopicProject.RunMode.UPDATE).block();
@@ -946,7 +946,7 @@ class TopicsRunsIntegrationTest {
         var listed = new TreeSet<>(topics.enabledWorkspaceIds());
         listed.add(workspaceId);
         topics.setEnabledWorkspaces(String.join(",", listed));
-        backfill(workspaceId, UUID.randomUUID(), true);
+        backfill(workspaceId, TopicsTestData.newId(), true);
         return workspaceId;
     }
 
@@ -981,8 +981,8 @@ class TopicsRunsIntegrationTest {
             + "labels run after the save are not cut off; a cancelled run's heartbeat stops it")
     void heartbeatAfterTheSave() {
         var workspaceId = enabledWorkspace();
-        var saved = UUID.randomUUID();
-        var cancelled = UUID.randomUUID();
+        var saved = TopicsTestData.newId();
+        var cancelled = TopicsTestData.newId();
         var savedRun = TopicsTestData.newId();
         var cancelledRun = TopicsTestData.newId();
         var now = Instant.now();
@@ -1005,7 +1005,7 @@ class TopicsRunsIntegrationTest {
     void stopMidRunRequeues(RedissonReactiveClient redisson, @Jit TopicsRunService runService,
             @Jit TopicWindowLabelService labelService) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         // The model answers after the stop: the run is mid-call when its pod stops.
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer,

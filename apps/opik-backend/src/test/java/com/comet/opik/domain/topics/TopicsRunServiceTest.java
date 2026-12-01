@@ -57,6 +57,7 @@ import static com.comet.opik.domain.topics.TopicsMetricsReader.points;
 import static com.comet.opik.domain.topics.TopicsMetricsReader.sum;
 import static com.comet.opik.domain.topics.TopicsTestData.GENERATE_PATH;
 import static com.comet.opik.domain.topics.TopicsTestData.answer;
+import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -234,6 +235,26 @@ class TopicsRunServiceTest {
         } finally {
             read.setMaxRowsToRead(maxRows);
         }
+    }
+
+    @Test
+    @DisplayName("a run whose project was deleted after its last heartbeat and before its commit keeps no topics and "
+            + "inserts no trace_topics")
+    void projectDeletedBeforeTheCommit() {
+        stubAnswer(FIXTURE.discoveryAnswer);
+        var runId = start();
+        // Through the API the heartbeat stops the run first: only a delete between the last beat and the commit
+        // reaches the save's own check, so the test deletes the row itself.
+        template.inTransaction(WRITE, handle -> handle.execute("DELETE FROM projects WHERE id = ?",
+                projectId.toString()));
+
+        var outcome = service.discover(runId, projectId, NIGHT, FIXTURE.size())
+                .contextWrite(TopicsTestData.context(workspace())).block();
+
+        assertThat(outcome.status()).isEqualTo(TopicProject.RunStatus.SAVED);
+        assertThat(data.topics(projectId)).isEmpty();
+        assertThat(data.traceTopics(workspaceId, projectId)).isEmpty();
+        assertThat(sum(metricReader, "topics.trace_topics.inserts", "result", "success")).isZero();
     }
 
     @Test
