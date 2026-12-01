@@ -11001,6 +11001,56 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     },
 
     /**
+     * The `environment` a TRACE or a SPAN was stored under, read straight off
+     * `GET /v1/private/{traces,spans}/{id}`.
+     *
+     * Three answers, and the whole point of this read is that they are three
+     * rather than two:
+     *
+     *  - **a non-empty string** — the environment resolved and was stored;
+     *  - **`''`** — the field is PRESENT and empty, which is how the backend
+     *    records "I saw an environment attribute and refused it". A value over
+     *    150 characters lands here (`OpenTelemetryMapper` skips it rather than
+     *    truncating), and so would a future refusal for any other reason;
+     *  - **`null`** — the response carried NO `environment` field at all.
+     *
+     * Collapsing the last two would make the over-long case unassertable:
+     * "unset" and "the field went away" are the same thing to a `?? null`, and
+     * a build that silently stopped returning the field would read as a correct
+     * refusal. The distinction also survives the opposite regression — a
+     * truncated 150-character value is a non-empty string and so fails an
+     * assertion that expects `''`, which a `toBeFalsy()` would not catch.
+     *
+     * Not folded into `getTracePayload`/`getSpanPayload`: both are built from
+     * the pinned SDK's own response types, which do not carry `environment` at
+     * all, and widening their interfaces would make every existing construction
+     * of them state a field none of their callers read.
+     */
+    async readEntityEnvironment(args: {
+      kind: 'trace' | 'span';
+      id: string;
+    }): Promise<string | null> {
+      const path = args.kind === 'trace' ? 'traces' : 'spans';
+      const { status, message, json } = await rawFetch('GET', `/v1/private/${path}/${args.id}`);
+      if (status !== 200) {
+        throw new Error(
+          `readEntityEnvironment(${args.kind} ${args.id}): expected 200, got ${status}: ${message}`,
+        );
+      }
+      const body = (json ?? {}) as Record<string, unknown>;
+      if (!('environment' in body)) return null;
+      const value = body.environment;
+      if (typeof value !== 'string') {
+        throw new Error(
+          `readEntityEnvironment(${args.kind} ${args.id}): 'environment' was present but not a ` +
+            `string (${JSON.stringify(value)}) — the empty-string refusal and a missing field are ` +
+            'the two answers this read exists to separate, and a third shape means neither.',
+        );
+      }
+      return value;
+    },
+
+    /**
      * The workspace's environment registry — `GET /v1/private/environments`,
      * the list the Logs tabs' environment dropdown is built from.
      *

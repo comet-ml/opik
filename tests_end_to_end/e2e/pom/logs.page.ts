@@ -1596,6 +1596,80 @@ export class LogsPage {
   }
 
   /**
+   * Clear the environment selection by picking "All environments", resolving
+   * once the `environment` param is GONE.
+   *
+   * Its own method rather than an argument to {@link selectEnvironment}, for
+   * the reason that method gives: "All environments" maps to an ABSENT param
+   * rather than to a value, so the post-condition is a different wait, and
+   * folding two post-conditions behind one argument is how a helper quietly
+   * stops waiting for the right thing.
+   *
+   * Needed because the selection is sticky. It lives in a per-project
+   * localStorage memory as well as in the URL, so re-navigating to the tab
+   * restores it — clearing is the only way back to the unfiltered table, and a
+   * spec that expected a fresh `goto` to do it would be asserting against
+   * behaviour the page does not have.
+   */
+  async clearEnvironment(currentLabel: string): Promise<void> {
+    return test.step('Clear the Logs environment filter', async () => {
+      const trigger = this.environmentFilterTrigger(currentLabel);
+      await expect(
+        trigger,
+        `exactly one environment filter control reading "${currentLabel}"`,
+      ).toHaveCount(1);
+      await trigger.click();
+      const item = this.page.getByRole('menuitem', { name: 'All environments', exact: true });
+      await expect(item, 'exactly one "All environments" item in the dropdown').toHaveCount(1);
+      await item.click();
+      await this.page.waitForURL((url) => url.searchParams.get('environment') === null);
+    });
+  }
+
+  /**
+   * Every environment name the dropdown OFFERS, read with it open and left
+   * closed again.
+   *
+   * Separate from {@link selectEnvironment} because "the selector lists it" and
+   * "filtering by it narrows the table" are two different failures: a value
+   * that resolved on the backend but never reaches this list is a filter nobody
+   * can reach from the UI at all, and a spec that only ever selected by name
+   * would pass over it — `selectEnvironment` asserts the item it is about to
+   * click exists, which says nothing about the one that does not.
+   *
+   * Returns the names only. "All environments" and "Untagged" are dropped:
+   * they are the control's own two constants rather than registry entries, so a
+   * caller comparing against the environments it registered would have to
+   * subtract them every time. The list is workspace-scoped and shared, so a
+   * caller asserts its own names are present (and the names it expects refused
+   * are absent) rather than comparing the whole set — another run's environment
+   * appearing here is not this spec's failure.
+   *
+   * Closed with Escape rather than by clicking the trigger again: the trigger's
+   * accessible name is the label, which is exactly what a selection changes, so
+   * re-finding it after the menu opened is the one handle that may have moved.
+   */
+  async readOfferedEnvironments(currentLabel: string): Promise<string[]> {
+    return test.step('Read the environments the dropdown offers', async () => {
+      const trigger = this.environmentFilterTrigger(currentLabel);
+      await expect(
+        trigger,
+        `exactly one environment filter control reading "${currentLabel}"`,
+      ).toHaveCount(1);
+      await trigger.click();
+      const items = this.page.getByRole('menuitem');
+      await expect(
+        items.first(),
+        'the environment dropdown must render at least one item once open',
+      ).toBeVisible();
+      const names = (await items.allInnerTexts()).map((t) => t.trim()).filter((t) => t !== '');
+      await this.page.keyboard.press('Escape');
+      await expect(items.first(), 'the environment dropdown must close again').toBeHidden();
+      return names.filter((n) => n !== 'All environments' && n !== 'Untagged');
+    });
+  }
+
+  /**
    * The `environment` query param as the page currently has it, or null when it
    * carries none.
    *
