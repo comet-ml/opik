@@ -464,8 +464,21 @@ const DataTable = <TData, TValue>({
 
     if (cell.getIsAggregated()) {
       if (aggregationMap) {
+        // The overlay cell keeps its class so the last data column still
+        // reserves the row-actions gutter on group rows.
+        const isOverlay = cell.column.columnDef.meta?.overlay;
         return (
-          <TableCell key={cell.id} data-cell-id={cell.id}>
+          <TableCell
+            key={cell.id}
+            data-cell-id={cell.id}
+            {...(isOverlay && {
+              style: pinningStyles,
+              className: getCommonPinningClasses({
+                column: cell.column,
+                lastLeftPinnedColumnId,
+              }),
+            })}
+          >
             {flexRender(
               cell.column.columnDef.aggregatedCell,
               cell.getContext(),
