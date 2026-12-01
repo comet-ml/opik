@@ -18,6 +18,21 @@ def _tokenize(text: str) -> List[str]:
     return re.findall(r"\b\w+\b", text.lower())
 
 
+# Apostrophes that models write in place of "'" (right and left single quotes,
+# modifier letter apostrophe, fullwidth apostrophe). "I\u2019m sorry" is the
+# same fallback reply as "I'm sorry".
+_APOSTROPHES = str.maketrans(
+    {"\u2019": "'", "\u2018": "'", "\u02bc": "'", "\uff07": "'"}
+)
+
+
+def _normalize_for_phrase_match(text: str) -> str:
+    """Fold case, apostrophe variants and whitespace runs (line breaks, double
+    spaces, non-breaking spaces) so a fallback phrase matches however it is
+    typeset."""
+    return " ".join(text.translate(_APOSTROPHES).casefold().split())
+
+
 def _ngram_counts(tokens: List[str], n: int) -> Counter:
     if len(tokens) < n:
         return Counter()
@@ -86,7 +101,14 @@ class ConversationDegenerationMetric(ConversationThreadMetric):
             if fallback_phrases is not None
             else DEFAULT_FALLBACK_PHRASES
         )
-        self._fallback_phrases = [phrase.lower() for phrase in phrases]
+        # A phrase that is empty once normalized would match every turn.
+        self._fallback_phrases = [
+            normalized
+            for normalized in (
+                _normalize_for_phrase_match(phrase) for phrase in phrases
+            )
+            if normalized
+        ]
 
     def score(
         self,
@@ -189,5 +211,5 @@ class ConversationDegenerationMetric(ConversationThreadMetric):
         return intersection / union
 
     def _contains_fallback_phrase(self, content: str) -> bool:
-        lowered = content.lower()
-        return any(phrase in lowered for phrase in self._fallback_phrases)
+        normalized = _normalize_for_phrase_match(content)
+        return any(phrase in normalized for phrase in self._fallback_phrases)
