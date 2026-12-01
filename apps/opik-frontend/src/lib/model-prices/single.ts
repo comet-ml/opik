@@ -189,6 +189,40 @@ export const describePerToken = (
   return fallback ? `= ${fallback} / tok (${inheritedFrom})` : "= no price";
 };
 
+type DrawerLine = { field: PriceField; value: string; edited?: boolean };
+
+const CACHE_FIELDS: PriceField[] = ["cache_read_price", "cache_write_price"];
+
+// A cache box filled from the built-in price, and not edited since, keeps
+// showing what the row inherits: 0 once input is free. Otherwise typing a free
+// input left the built-in cache price in the box, and the save sent it as the
+// row's own price.
+export const followInheritedCache = <Line extends DrawerLine>(
+  lines: Line[],
+  builtIn: BuiltInPrice | undefined,
+  saved?: ModelPriceRow,
+): Line[] => {
+  const input = lines.find((line) => line.field === "input_price")?.value;
+  return lines.map((line) => {
+    if (
+      line.edited ||
+      !line.value.trim() ||
+      !CACHE_FIELDS.includes(line.field) ||
+      canonicalPrice(saved?.[line.field])
+    ) {
+      return line;
+    }
+    const inherited = inheritedPrice(
+      builtIn,
+      { input_price: input },
+      line.field,
+    );
+    return inherited && inherited !== line.value
+      ? { ...line, value: inherited }
+      : line;
+  });
+};
+
 // A price is left out when it equals what the row would inherit anyway (the
 // built-in price, or 0 for a cache price when input is free), unless the
 // saved row already sets it to that value.

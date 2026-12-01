@@ -47,6 +47,7 @@ import {
   describeRemoval,
   drawerValuesOf,
   findBuiltIn,
+  followInheritedCache,
   identityOf,
   inheritedPrice,
   isInformational,
@@ -75,7 +76,13 @@ export type DrawerTarget = {
   entry?: CatalogEntry;
 };
 
-type Line = { id: number; field: PriceField; value: string; locked: boolean };
+type Line = {
+  id: number;
+  field: PriceField;
+  value: string;
+  locked: boolean;
+  edited?: boolean;
+};
 
 const KeyName: React.FC<{ name: string }> = ({ name }) => (
   <>
@@ -372,7 +379,13 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const updateLine = (id: number, changes: Partial<Line>) => {
     resetFeedback();
     setLines((current) =>
-      current.map((line) => (line.id === id ? { ...line, ...changes } : line)),
+      followInheritedCache(
+        current.map((line) =>
+          line.id === id ? { ...line, ...changes, edited: true } : line,
+        ),
+        builtIn,
+        loaded.row,
+      ),
     );
   };
 
@@ -391,7 +404,13 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
 
   const removeLine = (id: number) => {
     resetFeedback();
-    setLines((current) => current.filter((line) => line.id !== id));
+    setLines((current) =>
+      followInheritedCache(
+        current.filter((line) => line.id !== id),
+        builtIn,
+        loaded.row,
+      ),
+    );
   };
 
   const duplicate = isNew
