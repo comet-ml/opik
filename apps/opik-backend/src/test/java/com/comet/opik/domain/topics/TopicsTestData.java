@@ -130,7 +130,7 @@ public final class TopicsTestData {
     }
 
     /** As {@link #seed(String, UUID, int, int, Instant)}, the vectors only: the project row is left as it is. */
-    void seedVectors(String workspaceId, UUID projectId, int from, int count, Instant night) {
+    public void seedVectors(String workspaceId, UUID projectId, int from, int count, Instant night) {
         var shift = Duration.between(traces.night(), night);
         int dimensions = TopicEmbedding.DIMENSIONS;
         var rows = new ArrayList<TopicVector>(count);
@@ -197,7 +197,7 @@ public final class TopicsTestData {
      * Puts {@code runId} on the project's row, running since {@code at} with a deadline an hour later, as the
      * planner's queue and a pod's claim do. The project must have no run in flight.
      */
-    static void startRun(TopicProjectDAO projectDAO, String workspaceId, UUID projectId, UUID runId,
+    public static void startRun(TopicProjectDAO projectDAO, String workspaceId, UUID projectId, UUID runId,
             TopicProject.RunMode mode, Instant at) {
         projectDAO.ensureRow(workspaceId, projectId);
         if (projectDAO.queue(workspaceId, projectId, runId, mode, at) != 1
@@ -232,7 +232,7 @@ public final class TopicsTestData {
     static final UUID RUN_ID = newId();
 
     /** A unit vector along {@code axis}. */
-    static float[] unit(int axis) {
+    public static float[] unit(int axis) {
         var vector = new float[TopicEmbedding.DIMENSIONS];
         vector[axis] = 1;
         return vector;
@@ -270,7 +270,7 @@ public final class TopicsTestData {
      * {@code trace_topics}, whichever run wrote it: a labelling pass writes only the topics that change. Call it once
      * the labels are complete. {@code night} is the end of the run's window.
      */
-    void assertArrivalEqualsTheLabels(TopicWindowDAO windowDAO, TopicAlgorithm algorithm, String workspaceId,
+    public void assertArrivalEqualsTheLabels(TopicWindowDAO windowDAO, TopicAlgorithm algorithm, String workspaceId,
             UUID projectId, Instant night) {
         var labels = traceTopics(workspaceId, projectId).stream()
                 .collect(Collectors.toMap(TraceTopic::traceId, TraceTopic::topicId));
@@ -294,7 +294,7 @@ public final class TopicsTestData {
      * The latest row of every trace of the project, unless that row is a tombstone: the read shape every
      * {@code trace_topics} reader uses, a run row winning a tie with an arrival row.
      */
-    List<TraceTopic> traceTopics(String workspaceId, UUID projectId) {
+    public List<TraceTopic> traceTopics(String workspaceId, UUID projectId) {
         return clickHouseTemplate.nonTransaction(connection -> Flux.from(connection.createStatement("""
                 SELECT workspace_id, project_id, trace_id, trace_created_at, topic_id, source, run_id
                 FROM (
@@ -473,7 +473,7 @@ public final class TopicsTestData {
     }
 
     /** How many {@code queryName} queries of the workspaces finished, from {@code system.query_log}. */
-    long finishedQueries(String queryName, Collection<String> workspaceIds) {
+    public long finishedQueries(String queryName, Collection<String> workspaceIds) {
         return clickHouseTemplate.nonTransaction(connection -> Mono
                 .from(connection.createStatement("SYSTEM FLUSH LOGS").execute())
                 .flatMap(result -> Mono.from(result.getRowsUpdated()))
