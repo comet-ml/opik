@@ -10,13 +10,18 @@ import {
 export const formatTopicDate = (day: string) =>
   formatDate(day, { format: "MMM DD" });
 
+const MINUTES_PER_HOUR = 60;
+const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
+
 // The design's short form, which getTimeFromNow ("1 hour ago") does not give.
 export const formatUpdatedAgo = (time: string, now = Date.now()) => {
   const minutes = Math.max(0, dayjs(now).diff(time, "minute"));
   if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`;
-  return `${Math.floor(minutes / (24 * 60))}d ago`;
+  if (minutes < MINUTES_PER_HOUR) return `${minutes}m ago`;
+  if (minutes < MINUTES_PER_DAY) {
+    return `${Math.floor(minutes / MINUTES_PER_HOUR)}h ago`;
+  }
+  return `${Math.floor(minutes / MINUTES_PER_DAY)}d ago`;
 };
 
 export const formatShareChip = (share: number) => {

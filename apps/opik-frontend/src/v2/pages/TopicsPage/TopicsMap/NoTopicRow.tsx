@@ -31,18 +31,19 @@ const NoTopicRow: React.FC<NoTopicRowProps> = ({
 
   if (!projectId || count <= 0 || totalTraces <= 0) return null;
 
+  const isSingle = count === 1;
+  const share = formatShareChip(count / totalTraces);
+  const topicsText =
+    topicCount === 1 ? "the topic" : `any of the ${topicCount} topics`;
+
   return (
     <div className="flex h-7 items-center justify-between gap-2 rounded border border-dashed border-border bg-soft-background px-2">
       <p className="comet-body-xs min-w-0 truncate text-muted-slate">
-        <span>{count === 1 ? "There is " : "There are "}</span>
+        <span>{isSingle ? "There is " : "There are "}</span>
         <span className="text-foreground">
-          {`${formatTraces(count)} (${formatShareChip(
-            count / totalTraces,
-          )} share)`}
+          {`${formatTraces(count)} (${share} share)`}
         </span>
-        <span>{` that ${count === 1 ? "doesn’t" : "don’t"} fit ${
-          topicCount === 1 ? "the topic" : `any of the ${topicCount} topics`
-        }.`}</span>
+        <span>{` that ${isSingle ? "doesn’t" : "don’t"} fit ${topicsText}.`}</span>
       </p>
       <Link
         to="/$workspaceName/projects/$projectId/logs"

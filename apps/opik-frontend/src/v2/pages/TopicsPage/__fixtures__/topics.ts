@@ -43,7 +43,7 @@ export const makeProjectTopics = (
   overrides: Partial<ProjectTopics> = {},
 ): ProjectTopics => ({
   status: PROJECT_TOPICS_STATUS.ready,
-  today: "2026-11-04",
+  today: TODAY,
   window_from: "2026-10-06",
   last_run_at: "2026-11-04T02:00:00Z",
   total_traces: 400,

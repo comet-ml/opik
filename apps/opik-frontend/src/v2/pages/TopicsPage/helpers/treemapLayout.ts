@@ -77,13 +77,22 @@ const placeStrip = (areas: number[], strip: Strip, box: TreemapRect) => {
 // cells where a two-line name would push the chips past the bottom edge, then how far the cells are from square, weighted by area.
 type Cost = { content: number; aspect: number };
 
+// Float noise in the cost sums, so equal costs compare as equal.
+const EPSILON = 1e-9;
+
+// A cell that shows everything but has no room for a two-line name.
 const CROWDED = 0.01;
+
+const CONTENT_COST: Record<CELL_CONTENT, number> = {
+  [CELL_CONTENT.full]: 0,
+  [CELL_CONTENT.name]: 1,
+  [CELL_CONTENT.badge]: 100,
+};
 
 const contentCost = (width: number, height: number) => {
   const content = getCellContent({ width, height });
-  if (content === CELL_CONTENT.full)
-    return height >= ROOMY_HEIGHT ? 0 : CROWDED;
-  return content === CELL_CONTENT.name ? 1 : 100;
+  if (content === CELL_CONTENT.full && height < ROOMY_HEIGHT) return CROWDED;
+  return CONTENT_COST[content];
 };
 
 const addStripCost = (
@@ -106,7 +115,9 @@ const addStripCost = (
 };
 
 const isLower = (a: Cost, b: Cost) =>
-  a.content !== b.content ? a.content < b.content : a.aspect < b.aspect - 1e-9;
+  a.content !== b.content
+    ? a.content < b.content
+    : a.aspect < b.aspect - EPSILON;
 
 // A strip holds at most this many cells; the map shows up to 10 topics, so the search below stays small.
 const MAX_STRIP = 4;
@@ -122,7 +133,7 @@ const searchStrips = (areas: number[], box: TreemapRect, gap: number) => {
   const strips: Strip[] = [];
 
   const visit = (start: number, rest: TreemapRect, cost: Cost) => {
-    if (best && best.cost.content < cost.content - 1e-9) return;
+    if (best && best.cost.content < cost.content - EPSILON) return;
     if (start === areas.length) {
       if (!best || isLower(cost, best.cost))
         best = { strips: [...strips], cost };
