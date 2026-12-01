@@ -347,6 +347,87 @@ describe("useFilterChips", () => {
     });
   });
 
+  describe("defaults added after the pins were saved", () => {
+    const SEEN_KEY = "chips:seenDefaultPinned:test";
+
+    const seen = (ids: string[]) =>
+      localStorage.setItem(SEEN_KEY, JSON.stringify(ids));
+
+    const readSeen = () => JSON.parse(localStorage.getItem(SEEN_KEY) ?? "null");
+
+    it("records the defaults as seen and keeps them when nothing is saved", () => {
+      const { result } = setup({ defaultPinned: ["with_errors", "type"] });
+      expect(result.current.chipsPinned.map((d) => d.id)).toEqual([
+        "with_errors",
+        "type",
+      ]);
+      expect(setPinnedIds).not.toHaveBeenCalled();
+      expect(readSeen()).toEqual(["with_errors", "type"]);
+    });
+
+    it("pins a new default once after the saved pins", () => {
+      seen(["with_errors"]);
+      const { result } = setup({
+        pinned: ["duration", "with_errors"],
+        defaultPinned: ["with_errors", "type"],
+      });
+      expect(result.current.chipsPinned.map((d) => d.id)).toEqual([
+        "duration",
+        "with_errors",
+        "type",
+      ]);
+      expect(setPinnedIds).toHaveBeenCalledOnce();
+      const updater = setPinnedIds.mock.calls[0][0];
+      expect(updater(["duration", "with_errors"])).toEqual([
+        "duration",
+        "with_errors",
+        "type",
+      ]);
+      expect(readSeen()).toEqual(["with_errors"]);
+    });
+
+    it("keeps a seen default unpinned", () => {
+      seen(["with_errors", "type"]);
+      const { result } = setup({
+        pinned: ["with_errors"],
+        defaultPinned: ["with_errors", "type"],
+      });
+      expect(result.current.chipsPinned.map((d) => d.id)).toEqual([
+        "with_errors",
+      ]);
+      expect(setPinnedIds).not.toHaveBeenCalled();
+    });
+
+    it("marks the defaults seen once the saved pins hold them", () => {
+      seen(["with_errors"]);
+      setup({
+        pinned: ["with_errors", "type"],
+        defaultPinned: ["with_errors", "type"],
+      });
+      expect(setPinnedIds).not.toHaveBeenCalled();
+      expect(readSeen()).toEqual(["with_errors", "type"]);
+    });
+
+    it("pins every missing default once for pins saved before seen defaults were recorded", () => {
+      const { result } = setup({
+        pinned: ["duration"],
+        defaultPinned: ["with_errors", "type"],
+      });
+      expect(result.current.chipsPinned.map((d) => d.id)).toEqual([
+        "duration",
+        "with_errors",
+        "type",
+      ]);
+      const updater = setPinnedIds.mock.calls[0][0];
+      expect(updater(["duration"])).toEqual([
+        "duration",
+        "with_errors",
+        "type",
+      ]);
+      expect(readSeen()).toBeNull();
+    });
+  });
+
   describe("unpinChip", () => {
     it("removes the id from pinnedIds", () => {
       const { result } = setup();
@@ -667,7 +748,9 @@ describe("useFilterChips", () => {
       expect(setRawFilters).toHaveBeenCalledOnce();
       expect(setRawFilters.mock.calls[0][0](undefined)).toHaveLength(1);
       expect(readRemembered()).toBeUndefined();
-      expect(localStorage.length).toBe(0);
+      expect(Object.keys(localStorage)).toEqual([
+        "chips:seenDefaultPinned:test",
+      ]);
     });
   });
 

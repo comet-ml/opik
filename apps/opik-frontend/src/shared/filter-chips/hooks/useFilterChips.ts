@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import compact from "lodash/compact";
+import difference from "lodash/difference";
 import isEqual from "lodash/isEqual";
 import keyBy from "lodash/keyBy";
 import omit from "lodash/omit";
@@ -54,6 +55,9 @@ interface UseFilterChipsResult {
 export const getPinnedChipsStorageKey = (tableId: string) =>
   `chips:pinnedConfig:${tableId}`;
 
+export const getSeenDefaultPinnedChipsStorageKey = (tableId: string) =>
+  `chips:seenDefaultPinned:${tableId}`;
+
 const EMPTY_VALUES: ChipValueMap = {};
 const EMPTY_FILTERS: Filter[] = [];
 const NON_PERSISTING_STORAGE_KEY = "filter-chips:unused-persist-key";
@@ -66,9 +70,44 @@ const useFilterChips = ({
   onChange,
   persistKey,
 }: UseFilterChipsArgs): UseFilterChipsResult => {
-  const [pinnedIds = defaultPinned, setPinnedIds] = useLocalStorageState<
+  const [storedPinnedIds = defaultPinned, setPinnedIds] = useLocalStorageState<
     string[]
   >(getPinnedChipsStorageKey(tableId), { defaultValue: defaultPinned });
+  const [seenDefaultPinned, setSeenDefaultPinned] = useLocalStorageState<
+    string[]
+  >(getSeenDefaultPinnedChipsStorageKey(tableId));
+
+  // A saved pin list replaces the defaults, so a default added after it was saved
+  // is pinned once. Lists saved before the seen defaults were recorded get every
+  // missing default once; a default unpinned after that stays unpinned.
+  const newDefaultPinned = useMemo(
+    () => difference(defaultPinned, seenDefaultPinned ?? [], storedPinnedIds),
+    [storedPinnedIds, seenDefaultPinned, defaultPinned],
+  );
+
+  const pinnedIds = useMemo(
+    () => [...storedPinnedIds, ...newDefaultPinned],
+    [storedPinnedIds, newDefaultPinned],
+  );
+
+  useEffect(() => {
+    if (newDefaultPinned.length > 0) {
+      setPinnedIds((prev = defaultPinned) =>
+        uniq([...prev, ...newDefaultPinned]),
+      );
+      return;
+    }
+    // Marked seen only once they are saved, so an interrupted merge is retried.
+    if (!isEqual(seenDefaultPinned, defaultPinned)) {
+      setSeenDefaultPinned(defaultPinned);
+    }
+  }, [
+    newDefaultPinned,
+    seenDefaultPinned,
+    defaultPinned,
+    setPinnedIds,
+    setSeenDefaultPinned,
+  ]);
 
   const [rawFilters, setRawFilters] = useQueryParam<Filter[] | undefined>(
     urlKey,
