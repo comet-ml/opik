@@ -4,6 +4,7 @@ import com.comet.opik.api.ErrorInfo;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Span.SpanBuilder;
+import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRuleFactory;
 import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
@@ -12,9 +13,11 @@ import com.comet.opik.domain.retention.RetentionUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opentelemetry.proto.common.v1.AnyValue;
+import io.opentelemetry.proto.common.v1.InstrumentationScope;
 import io.opentelemetry.proto.common.v1.KeyValue;
 import io.opentelemetry.proto.trace.v1.Span;
 import io.opentelemetry.proto.trace.v1.Status;
+import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
@@ -139,7 +142,6 @@ public class OpenTelemetryMapper {
     private static final String CLAUDE_CODE_LLM_SPAN = "claude_code.llm_request";
     private static final String NEW_CONTEXT_ATTR = "new_context";
 
-    // Reserved metadata keys that must not be overwritten by user-supplied JSON merged from opik.metadata.
     /** The API limit on {@code environment} for traces and spans. */
     public static final int ENVIRONMENT_MAX_LENGTH = 150;
     private static final List<String> ENVIRONMENT_ATTRS = List.of(
@@ -147,7 +149,24 @@ public class OpenTelemetryMapper {
             GeneralMappingRules.DEPLOYMENT_ENVIRONMENT_NAME_ATTR,
             GeneralMappingRules.DEPLOYMENT_ENVIRONMENT_ATTR);
 
+    private static final String OPIK_PREFIX = "opik.";
+    private static final String OPIK_METADATA_PREFIX = "opik.metadata.";
+    private static final String OTEL_SCOPE_NAME_ATTR = "otel.scope.name";
+    private static final String OTEL_SCOPE_VERSION_ATTR = "otel.scope.version";
+
+    // Reserved metadata keys that must not be overwritten by user-supplied JSON merged from opik.metadata.
     private static final Set<String> RESERVED_METADATA_KEYS = Set.of("thread_id", "integration", "server.address");
+
+    /**
+     * Namespaced metadata keys Opik acts on. Resource attributes, which apply to every span of the service, are
+     * copied only when namespaced and not one of these, so that they can't change how a span is processed: the
+     * Google pricing variant, the agent-run marker that retypes a span, and the stored span events. Plain keys
+     * Opik acts on (thread_id, integration, cipx, ...) are excluded by the namespace rule.
+     */
+    private static final Set<String> RESOURCE_SKIPPED_METADATA_KEYS = Set.of(
+            GeneralMappingRules.SERVER_ADDRESS_ATTR,
+            GenAIMappingRules.OPERATION_NAME_ATTR,
+            OpenTelemetryEventsMapper.METADATA_EVENTS_KEY);
 
     /**
      * Same as {@link #enrichSpanWithAttributes(SpanBuilder, List, String, List)} but with the OTEL
@@ -307,7 +326,7 @@ public class OpenTelemetryMapper {
 
         // Agent-run spans (gen_ai.operation.name=invoke_agent) are not LLM calls. Other attributes
         // on them (e.g. gen_ai.system_instructions) would otherwise type them as llm; force general.
-        if ("invoke_agent".equals(metadata.path("gen_ai.operation.name").asText(null))) {
+        if ("invoke_agent".equals(metadata.path(GenAIMappingRules.OPERATION_NAME_ATTR).asText(null))) {
             spanBuilder.type(SpanType.general);
         }
 
@@ -577,6 +596,51 @@ public class OpenTelemetryMapper {
                         .flatMap(attributes -> extractStringAttribute(attributes, key).stream()))
                 .map(String::strip)
                 .toList();
+    }
+
+    /**
+     * The resource attributes and the instrumentation scope as {@code opik.metadata.*} attributes, so that
+     * {@link #toOpikSpan} stores them in the span metadata under their own keys, e.g. {@code service.name}, and
+     * the scope as {@code otel.scope.name} and {@code otel.scope.version}. Only namespaced attributes, as the
+     * OpenTelemetry resource conventions name them (e.g. {@code k8s.pod.name}), are copied: {@code opik.*}
+     * attributes are instructions to Opik, not data, and plain or reserved keys (see
+     * {@link #RESOURCE_SKIPPED_METADATA_KEYS}) would change how a span is processed.
+     */
+    public static List<KeyValue> toMetadataAttributes(@NonNull List<KeyValue> resourceAttributes,
+            @NonNull InstrumentationScope scope) {
+        var resource = resourceAttributes.stream()
+                .filter(attribute -> isCopiedResourceAttribute(attribute.getKey()))
+                .map(attribute -> attribute.toBuilder()
+                        .setKey(OPIK_METADATA_PREFIX + attribute.getKey())
+                        .build());
+        var scopeAttributes = Stream.of(
+                Map.entry(OTEL_SCOPE_NAME_ATTR, scope.getName()),
+                Map.entry(OTEL_SCOPE_VERSION_ATTR, scope.getVersion()))
+                .filter(entry -> StringUtils.isNotBlank(entry.getValue()))
+                .map(entry -> KeyValue.newBuilder()
+                        .setKey(OPIK_METADATA_PREFIX + entry.getKey())
+                        .setValue(AnyValue.newBuilder().setStringValue(entry.getValue()))
+                        .build());
+        return Stream.concat(resource, scopeAttributes).toList();
+    }
+
+    private static boolean isCopiedResourceAttribute(String key) {
+        return key.contains(".") && !key.startsWith(OPIK_PREFIX) && !RESOURCE_SKIPPED_METADATA_KEYS.contains(key);
+    }
+
+    /**
+     * Returns the span with the given attributes placed before its own, so that a span attribute that writes the
+     * same metadata key comes later and wins.
+     */
+    public static Span withLeadingAttributes(@NonNull Span otelSpan, @NonNull List<KeyValue> attributes) {
+        if (attributes.isEmpty()) {
+            return otelSpan;
+        }
+        return otelSpan.toBuilder()
+                .clearAttributes()
+                .addAllAttributes(attributes)
+                .addAllAttributes(otelSpan.getAttributesList())
+                .build();
     }
 
     /**

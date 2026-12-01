@@ -3,11 +3,16 @@ package com.comet.opik.domain;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.SpanBatch;
 import com.comet.opik.api.Trace;
+import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.comet.opik.utils.JsonUtils;
 import com.google.protobuf.ByteString;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
+import io.opentelemetry.proto.common.v1.AnyValue;
+import io.opentelemetry.proto.common.v1.KeyValue;
+import io.opentelemetry.proto.resource.v1.Resource;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
 import io.opentelemetry.proto.trace.v1.ScopeSpans;
 import io.opentelemetry.proto.trace.v1.Span;
@@ -27,7 +32,10 @@ import uk.co.jemos.podam.api.PodamFactory;
 
 import java.time.Duration;
 import java.util.Base64;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -46,6 +54,7 @@ import static org.mockito.Mockito.when;
 class OpenTelemetryServiceUnitTest {
 
     private static final Duration TTL = Duration.ofMinutes(5);
+    private static final long MAX_DOCUMENT_LENGTH = 1_048_576;
 
     private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
     private final IdGenerator idGenerator = TestIdGeneratorFactory.create();
@@ -78,7 +87,10 @@ class OpenTelemetryServiceUnitTest {
                 Base64.getEncoder().encodeToString(otelTraceId));
 
         var config = OpenTelemetryConfig.builder().ttl(io.dropwizard.util.Duration.minutes(5)).build();
-        service = new OpenTelemetryServiceImpl(config, traceService, spanService, projectService, redisson);
+        var jacksonConfig = new JacksonConfig();
+        jacksonConfig.setMaxDocumentLength(MAX_DOCUMENT_LENGTH);
+        service = new OpenTelemetryServiceImpl(config, jacksonConfig, traceService, spanService, projectService,
+                redisson);
 
         when(projectService.getOrCreate(projectName)).thenReturn(Mono.just(podamFactory.manufacturePojo(Project.class)
                 .toBuilder().id(projectId).name(projectName).build()));
@@ -123,6 +135,64 @@ class OpenTelemetryServiceUnitTest {
                 .verifyError(IllegalStateException.class);
 
         verify(spanService, never()).create(any(SpanBatch.class));
+    }
+
+    @Test
+    void skipsResourceAttributeCopiesBeyondTheJsonDocumentLimit() {
+        when(bucket.getAndExpire(TTL)).thenReturn(Mono.empty());
+        when(bucket.set(any(String.class), any(Duration.class))).thenReturn(Mono.empty());
+        var startNanos = (System.currentTimeMillis() - 1_000) * 1_000_000L;
+        var smallService = RandomStringUtils.randomAlphanumeric(10);
+        var largeService = RandomStringUtils.randomAlphanumeric(10);
+        // four copies of this attribute exceed the limit, one copy of the small resource doesn't
+        var commandLine = RandomStringUtils.randomAlphanumeric((int) (MAX_DOCUMENT_LENGTH / 3));
+
+        var smallResourceSpan = span(startNanos, null);
+        var largeResourceRoot = span(startNanos, null);
+        var largeResourceSpans = List.of(largeResourceRoot, span(startNanos, largeResourceRoot),
+                span(startNanos, largeResourceRoot), span(startNanos, largeResourceRoot));
+        var request = ExportTraceServiceRequest.newBuilder()
+                .addResourceSpans(ResourceSpans.newBuilder()
+                        .setResource(Resource.newBuilder().addAttributes(stringAttribute("service.name", smallService)))
+                        .addScopeSpans(ScopeSpans.newBuilder().addSpans(smallResourceSpan)))
+                .addResourceSpans(ResourceSpans.newBuilder()
+                        .setResource(Resource.newBuilder()
+                                .addAttributes(stringAttribute("service.name", largeService))
+                                .addAttributes(stringAttribute("process.command_line", commandLine)))
+                        .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(largeResourceSpans)))
+                .build();
+
+        StepVerifier.create(service.parseAndStoreSpans(request, projectName)
+                .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)))
+                .expectNext(5L)
+                .verifyComplete();
+
+        var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
+        verify(spanService).create(batchCaptor.capture());
+        var metadataBySpanName = batchCaptor.getValue().spans().stream()
+                .collect(Collectors.toMap(span -> span.name(),
+                        span -> Optional.ofNullable(span.metadata()).orElseGet(JsonUtils::createObjectNode)));
+        assertThat(metadataBySpanName.get(smallResourceSpan.getName()))
+                .isEqualTo(JsonUtils.createObjectNode().put("service.name", smallService));
+        largeResourceSpans.forEach(largeResourceSpan -> assertThat(metadataBySpanName.get(largeResourceSpan.getName()))
+                .isEqualTo(JsonUtils.createObjectNode()));
+    }
+
+    private Span span(long startNanos, Span parent) {
+        var builder = Span.newBuilder()
+                .setName(RandomStringUtils.randomAlphanumeric(10))
+                .setTraceId(ByteString.copyFrom(otelTraceId))
+                .setSpanId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                .setStartTimeUnixNano(startNanos)
+                .setEndTimeUnixNano(startNanos + 1_000_000L);
+        if (parent != null) {
+            builder.setParentSpanId(parent.getSpanId());
+        }
+        return builder.build();
+    }
+
+    private KeyValue stringAttribute(String key, String value) {
+        return KeyValue.newBuilder().setKey(key).setValue(AnyValue.newBuilder().setStringValue(value)).build();
     }
 
     /**
