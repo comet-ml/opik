@@ -889,9 +889,9 @@ class GuardrailModelsResourceTest {
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString())))
                 .withRequestBody(matchingJsonPath("$.dataset_uri",
                         equalTo("s3://" + BUCKET + "/" + datasetKey(workspace, run.id()))))
-                .withRequestBody(matchingJsonPath("$.model_config.version", equalTo("1")))
-                .withRequestBody(matchingJsonPath("$.model_config.prompt", equalTo(configFor(name).prompt())))
-                // Where the adapter goes is opik-inference's: nothing about it is sent.
+                .withRequestBody(matchingJsonPath("$.config.version", equalTo("1")))
+                .withRequestBody(matchingJsonPath("$.config.prompt", equalTo(configFor(name).prompt())))
+                // Where the model is kept is opik-inference's: nothing about it is sent.
                 .withRequestBody(notMatching(".*output_uri.*")));
     }
 

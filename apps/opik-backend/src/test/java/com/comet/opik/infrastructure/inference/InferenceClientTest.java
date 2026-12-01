@@ -192,7 +192,7 @@ class InferenceClientTest {
                 .put("org_id", "workspace-1")
                 .put("run_id", RUN_ID.toString())
                 .put("dataset_uri", DATASET_URI);
-        expected.putObject("model_config").put("version", 1).put("prompt", "Does the text promise a refund?");
+        expected.putObject("config").put("version", 1).put("prompt", "Does the text promise a refund?");
         assertThat(body).isEqualTo(expected);
     }
 
@@ -217,12 +217,12 @@ class InferenceClientTest {
     }
 
     @Test
-    void submitTrainingRunTakesAModelConfigObject() {
-        var request = trainingRunRequest().toBuilder().modelConfig(NODES.objectNode()).build();
+    void submitTrainingRunTakesAConfigObject() {
+        var request = trainingRunRequest().toBuilder().config(NODES.objectNode()).build();
 
         assertThatThrownBy(() -> client.submitTrainingRun(request, later()))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("model_config");
+                .hasMessageContaining("config");
         assertThat(server.getAllServeEvents()).isEmpty();
     }
 
@@ -1061,7 +1061,7 @@ class InferenceClientTest {
                 .orgId("workspace-1")
                 .runId(RUN_ID)
                 .datasetUri(DATASET_URI)
-                .modelConfig(NODES.objectNode().put("version", 1).put("prompt", "Does the text promise a refund?"))
+                .config(NODES.objectNode().put("version", 1).put("prompt", "Does the text promise a refund?"))
                 .build();
     }
 

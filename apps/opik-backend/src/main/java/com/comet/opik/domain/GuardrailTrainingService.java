@@ -358,7 +358,7 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
                 .orgId(run.workspaceId())
                 .runId(run.id())
                 .datasetUri(storage.datasetUri(run.workspaceId(), datasetRunId(run, metadata)))
-                .modelConfig(JsonUtils.valueToTree(config))
+                .config(JsonUtils.valueToTree(config))
                 .build();
         TrainingRunView view;
         try {
