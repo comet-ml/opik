@@ -267,12 +267,12 @@ class GuardrailPoliciesResourceTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("writes")
-    @DisplayName("writing a policy needs the workspace settings permission")
-    void writeWithoutWorkspaceSettingsPermissionIsForbidden(String endpoint, String path,
+    @DisplayName("writing a policy needs the guardrail policy update permission")
+    void writeWithoutGuardrailPolicyUpdatePermissionIsForbidden(String endpoint, String path,
             Function<Invocation.Builder, Response> call) {
         var workspace = new Workspace(randomUUID().toString(), randomUUID().toString());
         AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), workspace.apiKey(), workspace.name(),
-                WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE.getValue());
+                WorkspaceUserPermission.GUARDRAIL_POLICY_UPDATE.getValue());
 
         try (var response = call.apply(request(workspace, path))) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
