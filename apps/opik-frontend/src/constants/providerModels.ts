@@ -426,20 +426,12 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "fireworks/ember-1",
     },
     {
-      value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_FLASH,
-      label: "google/gemini-2.5-flash",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_FLASH_IMAGE,
       label: "google/gemini-2.5-flash-image",
     },
     {
       value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_FLASH_LITE,
       label: "google/gemini-2.5-flash-lite",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_PRO,
-      label: "google/gemini-2.5-pro",
     },
     {
       value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_PRO_PREVIEW,
@@ -582,12 +574,12 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "inclusionai/ling-3.0-flash-vl",
     },
     {
-      value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_0_TINY,
-      label: "inclusionai/ling-3.0-tiny",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_1_FLASH,
       label: "inclusionai/ling-3.1-flash",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_2_AIR,
+      label: "inclusionai/ling-3.2-air",
     },
     {
       value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_2_FLASH,
@@ -782,14 +774,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "mistralai/voxtral-small-24b-2507",
     },
     {
-      value: PROVIDER_MODEL_TYPE.MOONDREAM_MOONDREAM3_PREVIEW,
-      label: "moondream/moondream3-preview",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.MOONDREAM_MOONDREAM3_1_9B_A2B,
-      label: "moondream/moondream3.1-9b-a2b",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_K2_0905,
       label: "moonshotai/kimi-k2-0905",
     },
@@ -824,18 +808,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.MOTIF_TECHNOLOGIES_MOTIF_3,
       label: "motif-technologies/motif-3",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.NEX_AGI_NEX_N2_5_MINI,
-      label: "nex-agi/nex-n2.5-mini",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.NEX_AGI_NEX_N2_5_PRO,
-      label: "nex-agi/nex-n2.5-pro",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.NEX_AGI_NEX_N2_6,
-      label: "nex-agi/nex-n2.6",
     },
     {
       value: PROVIDER_MODEL_TYPE.NOUSRESEARCH_HERMES_4_405B,
@@ -1399,6 +1371,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "stepfun/step-3.7-flash",
     },
     {
+      value: PROVIDER_MODEL_TYPE.STEPFUN_STEP_5,
+      label: "stepfun/step-5",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.STEPFUN_STEP_5_PREVIEW,
       label: "stepfun/step-5-preview",
     },
@@ -1627,8 +1603,20 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "~deepseek/deepseek-v4-flash-latest",
     },
     {
+      value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_CARBON_LATEST,
+      label: "~google/gemini-carbon-latest",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_FLASH_LATEST,
       label: "~google/gemini-flash-latest",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_HYDROGEN_LATEST,
+      label: "~google/gemini-hydrogen-latest",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_NEON_LATEST,
+      label: "~google/gemini-neon-latest",
     },
     {
       value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_PRO_LATEST,
@@ -1637,6 +1625,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_LATEST,
       label: "~moonshotai/kimi-latest",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_PRO_LATEST,
+      label: "~moonshotai/kimi-pro-latest",
     },
     {
       value: PROVIDER_MODEL_TYPE.OPENAI_GPT_ASTRA_LATEST,

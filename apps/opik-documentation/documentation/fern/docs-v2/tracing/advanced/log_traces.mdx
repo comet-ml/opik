@@ -862,6 +862,8 @@ If you are using the low-level SDKs, you can use the context managers to log tra
 
 ### Logging to a specific project
 
+A project represents a division of your Opik and agent data across use cases. Each project should have a one-to-one relationship with an application or LLM project you are working on. A project should span the entire lifecycle of that application, from development to staging to production. To separate data from different environments within one project, use [environment tags](#logging-to-a-specific-environment).
+
 By default, traces are logged to the `Default Project` project. You can change the project you want
 the trace to be logged to in a couple of ways:
 
