@@ -10,9 +10,9 @@ import {
 } from "@/ui/dropdown-menu";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import CellWrapper from "@/shared/DataTableCells/CellWrapper";
-import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { WorkspaceMember } from "@/plugins/comet/types";
 import { useRemoveFromTeamMutation } from "@/plugins/comet/api/useRemoveFromTeamMutation";
+import { useCancelInviteMutation } from "@/plugins/comet/api/useCancelInviteMutation";
 import useWorkspace from "@/plugins/comet/useWorkspace";
 
 const WorkspaceMemberActionsCell = (
@@ -24,18 +24,30 @@ const WorkspaceMemberActionsCell = (
 
   const workspace = useWorkspace();
   const { mutate: removeFromTeam } = useRemoveFromTeamMutation();
+  const { mutate: cancelInvite } = useCancelInviteMutation();
 
   const userName = row.userName || row.email;
   const isInvitedByEmail = !row.isMember;
 
   const deleteUserHandler = useCallback(() => {
-    if (workspace?.workspaceId && userName) {
+    if (!workspace?.workspaceId || !userName) {
+      return;
+    }
+    if (isInvitedByEmail) {
+      cancelInvite({ workspaceId: workspace.workspaceId, email: userName });
+    } else {
       removeFromTeam({
         teamId: workspace.workspaceId,
         userName,
       });
     }
-  }, [workspace?.workspaceId, userName, removeFromTeam]);
+  }, [
+    workspace?.workspaceId,
+    userName,
+    isInvitedByEmail,
+    cancelInvite,
+    removeFromTeam,
+  ]);
 
   const handleDeleteClick = useCallback(() => {
     setOpen(true);
@@ -52,13 +64,9 @@ const WorkspaceMemberActionsCell = (
   );
 
   const deleteMenuItem = (
-    <DropdownMenuItem
-      onClick={handleDeleteClick}
-      disabled={isInvitedByEmail}
-      variant="destructive"
-    >
+    <DropdownMenuItem onClick={handleDeleteClick} variant="destructive">
       <Trash className="mr-2 size-4" />
-      Delete
+      {isInvitedByEmail ? "Cancel invite" : "Delete"}
     </DropdownMenuItem>
   );
 
@@ -74,21 +82,21 @@ const WorkspaceMemberActionsCell = (
         open={open}
         setOpen={setOpen}
         onConfirm={deleteUserHandler}
-        title="Remove user from workspace"
-        description={`Are you sure you want to remove ${displayName} from this workspace?`}
-        confirmText="Remove user"
+        title={
+          isInvitedByEmail ? "Cancel invite" : "Remove user from workspace"
+        }
+        description={
+          isInvitedByEmail
+            ? `Are you sure you want to cancel the invite for ${displayName}?`
+            : `Are you sure you want to remove ${displayName} from this workspace?`
+        }
+        confirmText={isInvitedByEmail ? "Cancel invite" : "Remove user"}
         confirmButtonVariant="destructive"
       />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>{menuButton}</DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
-          {isInvitedByEmail ? (
-            <TooltipWrapper content="Cannot remove users invited by email">
-              <div className="w-full">{deleteMenuItem}</div>
-            </TooltipWrapper>
-          ) : (
-            deleteMenuItem
-          )}
+          {deleteMenuItem}
         </DropdownMenuContent>
       </DropdownMenu>
     </CellWrapper>
