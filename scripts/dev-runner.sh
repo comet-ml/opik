@@ -1064,9 +1064,12 @@ stop_genui_watch() {
     [ -f "$GENUI_PID_FILE" ] || return 0
     local genui_pid descendants
     genui_pid=$(cat "$GENUI_PID_FILE")
-    descendants=$(get_descendants "$genui_pid")
-    # shellcheck disable=SC2086
-    kill -TERM "$genui_pid" $descendants 2>/dev/null || true
+    case "$genui_pid" in ''|*[!0-9]*) genui_pid="" ;; esac
+    if [ -n "$genui_pid" ] && kill -0 "$genui_pid" 2>/dev/null; then
+        descendants=$(get_descendants "$genui_pid")
+        # shellcheck disable=SC2086
+        kill -TERM "$genui_pid" $descendants 2>/dev/null || true
+    fi
     rm -f "$GENUI_PID_FILE"
 }
 

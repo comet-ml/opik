@@ -106,10 +106,11 @@ export default function useViewHostAdapter({
   const [pendingLibraries, setPendingLibraries] = useState(0);
   const [inputError, setInputError] = useState<ViewInputError | null>(null);
   const loadedData = useRef<ViewData>({});
+  const currentFetchInput = useRef<HostAdapter["fetchInput"] | null>(null);
   const getLoadedData = useCallback(() => loadedData.current, []);
 
-  const fetchInput = useCallback(
-    async (name: string) => {
+  const fetchInput = useMemo(() => {
+    const fetchCurrentInput = async (name: string) => {
       if (!dashboardId || !widgetId)
         throw new Error("Save the dashboard to load this view's data");
       const params = {
@@ -120,6 +121,7 @@ export default function useViewHostAdapter({
         intervalEnd,
         input: name,
       };
+      const isCurrent = () => currentFetchInput.current === fetchCurrentInput;
       setPending((count) => count + 1);
       loadedData.current = omit(loadedData.current, name);
       try {
@@ -132,30 +134,33 @@ export default function useViewHostAdapter({
           retry: dashboardWidgetQueryRetry(retryNotFound),
           retryDelay: dashboardWidgetQueryRetryDelay,
         });
-        setComputedAt(Date.now());
-        loadedData.current = { ...loadedData.current, [name]: rows };
+        if (isCurrent()) {
+          setComputedAt(Date.now());
+          loadedData.current = { ...loadedData.current, [name]: rows };
+        }
         return rows;
       } catch (error) {
         const inputError = toInputError(error);
-        setInputError(inputError);
+        if (isCurrent()) setInputError(inputError);
         throw inputError;
       } finally {
         setPending((count) => count - 1);
       }
-    },
-    [
-      queryClient,
-      dashboardId,
-      scope,
-      widgetId,
-      viewId,
-      version,
-      intervalStart,
-      intervalEnd,
-      retryNotFound,
-      refreshKey,
-    ],
-  );
+    };
+    return fetchCurrentInput;
+  }, [
+    queryClient,
+    dashboardId,
+    scope,
+    widgetId,
+    viewId,
+    version,
+    intervalStart,
+    intervalEnd,
+    retryNotFound,
+    refreshKey,
+  ]);
+  currentFetchInput.current = fetchInput;
 
   const loadLibrary = useCallback(async (name: Library) => {
     setPendingLibraries((count) => count + 1);

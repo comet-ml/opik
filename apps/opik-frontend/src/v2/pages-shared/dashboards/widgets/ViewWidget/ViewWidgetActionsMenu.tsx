@@ -60,7 +60,6 @@ const ViewWidgetActionsMenu: React.FunctionComponent<
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const duplicateWidget = useDashboardStore(selectDuplicateWidget);
   const deleteWidget = useDashboardStore(selectDeleteWidget);
-  const runtimeConfig = useDashboardStore(selectRuntimeConfig);
   const sections = useDashboardStore(useShallow(selectSections));
   const moveWidget = useDashboardStore(selectMoveWidget);
   const otherSections = sections.filter((s) => s.id !== sectionId);
@@ -72,6 +71,7 @@ const ViewWidgetActionsMenu: React.FunctionComponent<
   });
 
   const handleRemove = () => {
+    const runtimeConfig = selectRuntimeConfig(useDashboardStore.getState());
     trackEvent(OpikEvent.DASHBOARD_VIEW_WIDGET_REMOVED, {
       dashboard_id: runtimeConfig.dashboardId,
       dashboard_scope: runtimeConfig.dashboardScope,

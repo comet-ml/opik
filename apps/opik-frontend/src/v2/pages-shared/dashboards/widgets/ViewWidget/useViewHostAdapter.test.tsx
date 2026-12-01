@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AxiosError, AxiosResponse } from "axios";
 
@@ -60,6 +60,46 @@ describe("useViewHostAdapter", () => {
   beforeEach(() => {
     post.mockReset();
     themeMode.current = "light";
+  });
+
+  it("ignores a request for a date range the widget has moved away from", async () => {
+    let failOld: (error: unknown) => void = () => {};
+    post.mockImplementationOnce(
+      () => new Promise((_, reject) => (failOld = reject)),
+    );
+    post.mockResolvedValueOnce({ data: { results: [{ n: 2 }] } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result, rerender } = renderHook(
+      ({ intervalStart }: { intervalStart: string }) =>
+        useViewHostAdapter({
+          dashboardId: "d1",
+          scope: DASHBOARD_SCOPE.WORKSPACE,
+          widgetId: "w1",
+          viewId: "v1",
+          version: 2,
+          intervalStart,
+          intervalEnd: "2026-11-30T00:00:00Z",
+          retryNotFound: false,
+          refreshKey: 0,
+        }),
+      { wrapper, initialProps: { intervalStart: "2026-11-01T00:00:00Z" } },
+    );
+    const input = { kind: "query", query_id: "q1" } as never;
+
+    const oldRequest = result.current.adapter.fetchInput("rows", input);
+    rerender({ intervalStart: "2026-11-23T00:00:00Z" });
+    await result.current.adapter.fetchInput("rows", input);
+    failOld(httpError(500));
+    await expect(oldRequest).rejects.toThrow();
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+
+    expect(result.current.inputError).toBeNull();
+    expect(result.current.getLoadedData()).toEqual({ rows: [{ n: 2 }] });
   });
 
   it("keeps the rows it loaded, by input name", async () => {

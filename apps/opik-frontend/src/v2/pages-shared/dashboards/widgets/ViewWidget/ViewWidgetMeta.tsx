@@ -31,7 +31,10 @@ export const ComputedAgo: React.FC<ComputedAgoProps> = ({
   }, []);
   return (
     <>
-      <span className="comet-body-xs whitespace-nowrap text-light-slate">
+      <span
+        translate="no"
+        className="comet-body-xs whitespace-nowrap text-light-slate"
+      >
         computed {getTimeFromNow(new Date(timestamp).toISOString())}
       </span>
       <TooltipWrapper content="Refresh">
