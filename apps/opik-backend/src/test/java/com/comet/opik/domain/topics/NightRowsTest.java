@@ -10,14 +10,13 @@ import org.junit.jupiter.api.Test;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
+import static com.comet.opik.domain.topics.TopicsTestData.assertRecursively;
 import static com.comet.opik.domain.topics.TopicsTestData.newId;
 import static com.comet.opik.domain.topics.TopicsTestData.unit;
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("night rows")
@@ -37,7 +36,7 @@ class NightRowsTest {
             .retiredReason(NightState.RetiredReason.LOW_SHARE).build();
     private final NightTopic born = topic(night, 2).size(1).build();
     private final UUID listRunId = newId();
-    private final int stat = RandomUtils.secure().randomInt();
+    private final int algorithmStat = RandomUtils.secure().randomInt();
 
     @Test
     @DisplayName("a stored live topic is updated, a topic born tonight inserted and a stored retired one deleted; the "
@@ -66,7 +65,7 @@ class NightRowsTest {
                 .churn(churn)
                 .stats(stats(1, 2, 2, 0.25, 1, churn))
                 .build();
-        assertRows(rows, expected);
+        assertRecursively(rows, expected);
     }
 
     @Test
@@ -97,7 +96,7 @@ class NightRowsTest {
                 .churn(churn)
                 .stats(stats(0, 0, 2, 1.0, 2, churn))
                 .build();
-        assertRows(rows, expected);
+        assertRecursively(rows, expected);
     }
 
     @Test
@@ -108,12 +107,6 @@ class NightRowsTest {
 
         assertThatThrownBy(() -> NightRows.of(run, traces, list, 2, update(new int[]{0}, new int[]{0})))
                 .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    private static void assertRows(NightRows actual, NightRows expected) {
-        assertThat(actual).usingRecursiveComparison()
-                .withEqualsForType(Objects::equals, ObjectNode.class)
-                .isEqualTo(expected);
     }
 
     private static NightTopic.NightTopicBuilder topic(LocalDate born, int axis) {
@@ -149,14 +142,14 @@ class NightRowsTest {
 
     private TopicUpdate update(int[] before, int[] labels) {
         var stats = JsonUtils.createObjectNode();
-        stats.put("algorithm_stat", stat);
+        stats.put("algorithm_stat", algorithmStat);
         return new TopicUpdate(before, labels, stats);
     }
 
     private ObjectNode stats(int born, int topics, int topicsBefore, double otherShare, int lowShare,
             TopicChurn.Churn churn) {
         var stats = JsonUtils.createObjectNode();
-        stats.put("algorithm_stat", stat);
+        stats.put("algorithm_stat", algorithmStat);
         stats.put("saved_runs_before", 1);
         stats.put("topics_before", topicsBefore);
         stats.set("retired", JsonUtils.createObjectNode().put("low_share", lowShare));

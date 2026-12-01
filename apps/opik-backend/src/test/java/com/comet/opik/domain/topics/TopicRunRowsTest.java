@@ -12,15 +12,14 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
+import static com.comet.opik.domain.topics.TopicsTestData.assertRecursively;
 import static com.comet.opik.domain.topics.TopicsTestData.newId;
 import static com.comet.opik.domain.topics.TopicsTestData.unit;
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("topic run rows")
@@ -40,7 +39,7 @@ class TopicRunRowsTest {
                     .build())
             .toList();
     private final List<UUID> topicIds = List.of(newId(), newId());
-    private final int stat = RandomUtils.secure().randomInt();
+    private final int algorithmStat = RandomUtils.secure().randomInt();
 
     @Test
     @DisplayName("each topic gets an id, its size and its vectors; each trace a row with its topic or Other; the stats "
@@ -57,7 +56,7 @@ class TopicRunRowsTest {
                 .otherShare(0.25)
                 .stats(stats(2, 0.25, 3))
                 .build();
-        assertRows(rows, expected);
+        assertRecursively(rows, expected);
     }
 
     @Test
@@ -73,8 +72,8 @@ class TopicRunRowsTest {
                 .otherShare(0)
                 .stats(stats(2, 0, 2))
                 .build();
-        assertRows(rows, expected);
-        assertRows(rows.discarded(), expected.toBuilder().traceTopics(List.of()).build());
+        assertRecursively(rows, expected);
+        assertRecursively(rows.discarded(), expected.toBuilder().traceTopics(List.of()).build());
     }
 
     @Test
@@ -84,15 +83,9 @@ class TopicRunRowsTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
-    private static void assertRows(TopicRunRows actual, TopicRunRows expected) {
-        assertThat(actual).usingRecursiveComparison()
-                .withEqualsForType(Objects::equals, ObjectNode.class)
-                .isEqualTo(expected);
-    }
-
     private DiscoveredTopics built(int[] labels, List<float[]> otherPrototypes) {
         var stats = JsonUtils.createObjectNode();
-        stats.put("algorithm_stat", stat);
+        stats.put("algorithm_stat", algorithmStat);
         return DiscoveredTopics.builder()
                 .topics(newTopics)
                 .labels(labels)
@@ -135,7 +128,7 @@ class TopicRunRowsTest {
 
     private ObjectNode stats(int topics, double otherShare, int prototypes) {
         var stats = JsonUtils.createObjectNode();
-        stats.put("algorithm_stat", stat);
+        stats.put("algorithm_stat", algorithmStat);
         stats.put("topics", topics);
         stats.put("other_share", otherShare);
         stats.put("prototypes", prototypes);
