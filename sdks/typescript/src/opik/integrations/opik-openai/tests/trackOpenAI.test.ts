@@ -206,7 +206,7 @@ describe("trackOpenAI non-streaming", () => {
       id: "chatcmpl-1",
       object: "chat.completion",
       created: 0,
-      model: "gpt-5.5",
+      model: "gpt-5.5-2026-01-01",
       choices: [
         {
           index: 0,
@@ -234,7 +234,23 @@ describe("trackOpenAI non-streaming", () => {
     });
 
     expect(parent.span).toHaveBeenCalledTimes(1);
-    expect(parent.span.mock.calls[0][0].type).toBe("llm");
+    const span = parent.span.mock.calls[0][0];
+    expect(span.type).toBe("llm");
+    expect(span.model).toBe("gpt-5.5-2026-01-01");
+    expect(span.input).toEqual({ messages: [{ role: "user", content: "hi" }] });
+    expect(span.output).toEqual({
+      role: "assistant",
+      content: answer,
+      refusal: null,
+    });
+    expect(span.usage).toEqual({
+      prompt_tokens: 1,
+      completion_tokens: 2,
+      total_tokens: 3,
+      "original_usage.prompt_tokens": 1,
+      "original_usage.completion_tokens": 2,
+      "original_usage.total_tokens": 3,
+    });
   });
 });
 
