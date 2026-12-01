@@ -64,6 +64,9 @@ def test_result_is_reproducible():
         (["a"], [["a", "a"], ["b", "b"]]),
         (["a"], [["a"]]),
         (["a", "b"], [["a", "b"], ["b", "a"]]),
+        (None, [["a", "a"]]),
+        (["a"], None),
+        (["a", "b"], [["a", "a"], None]),
     ],
 )
 def test_invalid_inputs_raise(judge, humans):

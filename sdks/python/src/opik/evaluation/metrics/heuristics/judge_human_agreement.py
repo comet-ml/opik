@@ -96,6 +96,14 @@ class JudgeHumanAgreement(BaseMetric):
             judge_labels: The judge's label for each item.
             human_labels: For each item, the labels given by two or more humans.
         """
+        if judge_labels is None or human_labels is None:
+            raise MetricComputationError(
+                "judge_labels and human_labels are both required."
+            )
+        if any(labels is None for labels in human_labels):
+            raise MetricComputationError(
+                "Every item needs at least two human labels to measure human agreement."
+            )
         if len(judge_labels) != len(human_labels):
             raise MetricComputationError(
                 "judge_labels and human_labels must have one entry per item."
