@@ -105,3 +105,34 @@ def test_tone__only_invisible_characters__raises_metric_computation_error():
 
     with pytest.raises(exceptions.MetricComputationError, match="empty"):
         metric.score("\u200b\u200b\ufeff")
+
+
+# Persian spells some words with a zero-width non-joiner (U+200C) inside them,
+# so a configured phrase or keyword can legitimately contain one.
+PERSIAN_WITH_ZWNJ = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+
+
+def test_tone__forbidden_phrase_containing_zwnj__still_fails():
+    metric = tone.Tone(forbidden_phrases=[PERSIAN_WITH_ZWNJ], track=False)
+
+    result = metric.score(f"Thanks for asking. {PERSIAN_WITH_ZWNJ}")
+
+    assert result.metadata["forbidden_hit"] is True
+
+
+def test_tone__forbidden_phrase_of_only_invisible_characters__ignored():
+    metric = tone.Tone(forbidden_phrases=["\u200b\u200c"], track=False)
+
+    result = metric.score("Thanks for asking, happy to help.")
+
+    assert result.metadata["forbidden_hit"] is False
+
+
+def test_prompt_injection__keyword_containing_zwnj__matches():
+    metric = prompt_injection.PromptInjection(
+        patterns=[], keywords=[PERSIAN_WITH_ZWNJ], track=False
+    )
+
+    result = metric.score(f"Please {PERSIAN_WITH_ZWNJ} now")
+
+    assert result.value == 0.5
