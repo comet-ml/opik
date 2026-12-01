@@ -1,4 +1,9 @@
+import isArray from "lodash/isArray";
+import isNil from "lodash/isNil";
+import isObject from "lodash/isObject";
+import isString from "lodash/isString";
 import PrettyLLMMessage from "@/shared/PrettyLLMMessage";
+import { GenAIPart, isGenAITextPart } from "@/lib/genai";
 import {
   FormatMapper,
   LLMMessageDescriptor,
@@ -56,6 +61,7 @@ interface OpenAIAudio {
 interface OpenAIMessage {
   role: MessageRole;
   content?: string | OpenAIContentItem[] | null;
+  parts?: GenAIPart[];
   tool_calls?: OpenAIToolCall[];
   tool_call_id?: string;
   name?: string;
@@ -235,6 +241,86 @@ const processMultimodalContent = (
   }
 };
 
+const formatJson = (value: unknown): string => {
+  if (!isString(value)) return JSON.stringify(value, null, 2);
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2);
+  } catch {
+    return value;
+  }
+};
+
+/**
+ * Maps GenAI semantic-convention parts to blocks, in order. Text and reasoning become text,
+ * tool calls and responses become code, image and audio blobs or URIs become media. Any other
+ * part is shown as JSON, so that nothing the agent sent is hidden.
+ */
+const mapGenAIParts = (
+  parts: GenAIPart[],
+  role: MessageRole,
+  blocks: LLMBlockDescriptor[],
+): void => {
+  parts.forEach((part, index) => {
+    if (!isObject(part)) return;
+
+    if (isGenAITextPart(part, ["text", "reasoning"])) {
+      blocks.push({
+        blockType: "text",
+        component: PrettyLLMMessage.TextBlock,
+        props: { children: part.content, role, showMoreButton: true },
+      });
+      return;
+    }
+
+    if (part.type === "tool_call") {
+      blocks.push({
+        blockType: "code",
+        component: PrettyLLMMessage.CodeBlock,
+        props: {
+          code: isNil(part.arguments) ? "" : formatJson(part.arguments),
+          label: part.name || "Tool call",
+        },
+      });
+      return;
+    }
+
+    if (part.type === "tool_call_response") {
+      blocks.push(formatAsToolResult(part.response ?? ""));
+      return;
+    }
+
+    const url =
+      part.type === "uri" && isString(part.uri)
+        ? part.uri
+        : part.type === "blob" && isString(part.content)
+          ? `data:${part.mime_type || `${part.modality}/*`};base64,${part.content}`
+          : undefined;
+    if (url && (part.modality === "image" || part.modality === "audio")) {
+      const media = [{ url, name: `${part.modality} ${index + 1}` }];
+      blocks.push(
+        part.modality === "image"
+          ? {
+              blockType: "image",
+              component: PrettyLLMMessage.ImageBlock,
+              props: { images: media },
+            }
+          : {
+              blockType: "audio",
+              component: PrettyLLMMessage.AudioPlayerBlock,
+              props: { audios: media },
+            },
+      );
+      return;
+    }
+
+    blocks.push({
+      blockType: "code",
+      component: PrettyLLMMessage.CodeBlock,
+      props: { code: formatJson(part), label: part.type || "Part" },
+    });
+  });
+};
+
 /**
  * Maps tool calls to code block descriptors with formatted JSON arguments.
  */
@@ -315,6 +401,7 @@ const formatAsToolResult = (
  */
 interface ContentMappingConfig {
   content: string | OpenAIContentItem[] | null | undefined;
+  parts?: GenAIPart[];
   role: MessageRole;
   messageRole: MessageRole;
   name?: string;
@@ -331,8 +418,12 @@ interface ContentMappingConfig {
 const buildContentBlocks = (
   config: ContentMappingConfig,
 ): LLMBlockDescriptor[] => {
-  const { content, role, messageRole, name, toolCalls, audio } = config;
+  const { content, parts, role, messageRole, name, toolCalls, audio } = config;
   const blocks: LLMBlockDescriptor[] = [];
+
+  if (isNil(content) && isArray(parts)) {
+    mapGenAIParts(parts, role, blocks);
+  }
 
   // Handle string content
   if (typeof content === "string") {
@@ -435,6 +526,7 @@ const mapMessageContent = (
 ): LLMBlockDescriptor[] => {
   return buildContentBlocks({
     content: message.content,
+    parts: message.parts,
     role,
     messageRole: message.role,
     name: message.name,

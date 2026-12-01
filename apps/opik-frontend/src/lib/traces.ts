@@ -5,14 +5,15 @@ import isArray from "lodash/isArray";
 import isNumber from "lodash/isNumber";
 import isObject from "lodash/isObject";
 import isString from "lodash/isString";
+import isEmpty from "lodash/isEmpty";
+import mergeWith from "lodash/mergeWith";
 import { TAG_VARIANTS } from "@/ui/tag";
 import { labelHash } from "@/lib/labelHash";
 import { ExperimentItem } from "@/types/datasets";
 import { Thread, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
-import isEmpty from "lodash/isEmpty";
-import mergeWith from "lodash/mergeWith";
+import { isGenAITextPart } from "@/lib/genai";
 
 const MESSAGES_DIVIDER = `\n\n  ----------------- \n\n`;
 
@@ -88,6 +89,18 @@ const extractLastHumanMessageContent = (
     : undefined;
 };
 
+// OpenTelemetry GenAI semantic-convention messages carry `parts` instead of `content`
+const extractLastTextPart = (message: unknown): string | undefined => {
+  if (!isObject(message) || !("parts" in message) || !isArray(message.parts)) {
+    return undefined;
+  }
+  const textPart = findLast(
+    message.parts,
+    (part) => isGenAITextPart(part) && part.content.length > 0,
+  );
+  return isGenAITextPart(textPart) ? textPart.content : undefined;
+};
+
 const prettifyOpenAIMessageLogic = (
   message: object | string | undefined,
   config: PrettifyMessageConfig,
@@ -100,9 +113,17 @@ const prettifyOpenAIMessageLogic = (
   ) {
     // Filter for user messages only, then get the last one
     const userMessages = message.messages.filter(
-      (m) => isObject(m) && "role" in m && m.role === "user" && "content" in m,
+      (m) =>
+        isObject(m) &&
+        "role" in m &&
+        m.role === "user" &&
+        ("content" in m || "parts" in m),
     );
     const lastMessage = last(userMessages);
+    const lastPartText = extractLastTextPart(lastMessage);
+    if (lastPartText) {
+      return lastPartText;
+    }
     if (lastMessage && isObject(lastMessage) && "content" in lastMessage) {
       if (isString(lastMessage.content) && lastMessage.content.length > 0) {
         return lastMessage.content;
@@ -151,6 +172,10 @@ const prettifyOpenAIMessageLogic = (
       message.messages,
       (m) => isObject(m) && "role" in m && m.role === "assistant",
     );
+    const lastPartText = extractLastTextPart(lastAssistantMessage);
+    if (lastPartText) {
+      return lastPartText;
+    }
     if (
       lastAssistantMessage &&
       isObject(lastAssistantMessage) &&
