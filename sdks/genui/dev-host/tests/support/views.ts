@@ -28,3 +28,14 @@ export const pagedView = {
     })),
   },
 };
+
+export const plainTable =
+  '<div id="table"></div><script>onViewData(function (d) { opikTable("#table", { rows: d.cost }); })</script>';
+
+export const tableExample = (html: string, rows: unknown[]) => ({
+  view: { ...tableView.view, html },
+  data: { cost: rows },
+});
+
+export const many = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({ id: `row-${i}`, n: i }));
