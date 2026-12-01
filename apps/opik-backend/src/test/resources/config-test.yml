@@ -823,6 +823,9 @@ datasetExport:
 # Dynamic token auth for custom LLM providers: tests hit localhost token endpoints over http
 llmProviderTokenAuth:
   destinationGuard: "relaxed"
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that custom-provider token URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
 
 # LLM providers client configuration
 llmProviderClient:
@@ -849,6 +852,9 @@ llmProviderClient:
   # Description: Destination policy for user-configured LLM provider base URLs
   # Tests point providers at local mock servers
   destinationGuard: relaxed
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that LLM provider base URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https, as self-hosted model servers commonly run without TLS
@@ -863,6 +869,9 @@ llmProviderClient:
   #   detects the MIME type of an extensionless video URL, and the download of the image, audio, video and PDF URLs
   #   that Gemini and Vertex AI receive as inline data
   videoUrlDestinationGuard: strict
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that media URLs may still reach in strict mode
+  videoUrlDestinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https
@@ -1592,6 +1601,9 @@ webhook:
   # Default: strict
   # Description: Outbound destination policy for webhook URLs; relaxed here because tests target local mock servers
   destinationGuard: "relaxed"
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that webhook URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https

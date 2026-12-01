@@ -39,11 +39,11 @@ class DestinationGuardAllowedCidrsConfigTest {
     void variableSetsOnlyItsOwnGuard(String variable) throws Exception {
         var config = ShippedConfig.load(Map.of(variable, "10.20.30.40/32, 10.20.31.0/24"));
 
-        GUARDS.forEach((name, allowedCidrs) -> {
-            if (name.equals(variable)) {
-                assertThat(allowedCidrs.apply(config)).hasToString("10.20.30.40/32,10.20.31.0/24");
+        GUARDS.forEach((envVariable, readAllowedCidrs) -> {
+            if (envVariable.equals(variable)) {
+                assertThat(readAllowedCidrs.apply(config)).hasToString("10.20.30.40/32,10.20.31.0/24");
             } else {
-                assertThat(allowedCidrs.apply(config)).as(name).isSameAs(AllowedCidrs.NONE);
+                assertThat(readAllowedCidrs.apply(config)).as(envVariable).isSameAs(AllowedCidrs.NONE);
             }
         });
     }
