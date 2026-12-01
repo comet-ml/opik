@@ -50,6 +50,7 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -199,7 +200,7 @@ class TopicsDiscoveryJobIntegrationTest {
         var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         lockService.unlockUsingToken(PLAN_LOCK).block();
-        var stopped = new TopicsDiscoveryJob(opikConfig.getTopics(), planner, lockService);
+        var stopped = new TopicsDiscoveryJob(opikConfig.getTopics(), planner, lockService, Clock.systemUTC());
 
         stopped.interrupt();
         stopped.doJob(null);

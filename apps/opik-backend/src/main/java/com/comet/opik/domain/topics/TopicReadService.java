@@ -72,13 +72,6 @@ public class TopicReadService {
     @Inject
     public TopicReadService(@NonNull @Config("topics") TopicsConfig config, @NonNull TransactionTemplate template,
             @NonNull TopicWorkspaceService workspaces, @NonNull ProjectService projectService,
-            @NonNull TopicWindowDAO windowDAO, @NonNull TraceTopicsDAO traceTopicsDAO,
-            @NonNull TopicsMetrics metrics) {
-        this(config, template, workspaces, projectService, windowDAO, traceTopicsDAO, metrics, Clock.systemUTC());
-    }
-
-    TopicReadService(@NonNull TopicsConfig config, @NonNull TransactionTemplate template,
-            @NonNull TopicWorkspaceService workspaces, @NonNull ProjectService projectService,
             @NonNull TopicWindowDAO windowDAO, @NonNull TraceTopicsDAO traceTopicsDAO, @NonNull TopicsMetrics metrics,
             @NonNull Clock clock) {
         this.config = config;
