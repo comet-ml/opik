@@ -53,9 +53,25 @@ interface OpenAIAudio {
   transcript?: string;
 }
 
+/**
+ * A message part of the OpenTelemetry GenAI semantic conventions
+ * (gen_ai.input.messages / gen_ai.output.messages), which carry `parts` instead of `content`.
+ */
+interface GenAIPart {
+  type?: string;
+  content?: unknown;
+  name?: string;
+  arguments?: unknown;
+  response?: unknown;
+  modality?: string;
+  mime_type?: string;
+  uri?: string;
+}
+
 interface OpenAIMessage {
   role: MessageRole;
   content?: string | OpenAIContentItem[] | null;
+  parts?: GenAIPart[];
   tool_calls?: OpenAIToolCall[];
   tool_call_id?: string;
   name?: string;
@@ -235,6 +251,89 @@ const processMultimodalContent = (
   }
 };
 
+const formatJson = (value: unknown): string => {
+  if (typeof value !== "string") return JSON.stringify(value, null, 2);
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2);
+  } catch {
+    return value;
+  }
+};
+
+/**
+ * Maps GenAI semantic-convention parts to blocks, in order. Text and reasoning become text,
+ * tool calls and responses become code, image and audio blobs or URIs become media. Any other
+ * part is shown as JSON, so that nothing the agent sent is hidden.
+ */
+const mapGenAIParts = (
+  parts: GenAIPart[],
+  role: MessageRole,
+  blocks: LLMBlockDescriptor[],
+): void => {
+  parts.forEach((part, index) => {
+    if (!part || typeof part !== "object") return;
+
+    if (
+      (part.type === "text" || part.type === "reasoning") &&
+      typeof part.content === "string"
+    ) {
+      blocks.push({
+        blockType: "text",
+        component: PrettyLLMMessage.TextBlock,
+        props: { children: part.content, role, showMoreButton: true },
+      });
+      return;
+    }
+
+    if (part.type === "tool_call") {
+      blocks.push({
+        blockType: "code",
+        component: PrettyLLMMessage.CodeBlock,
+        props: {
+          code: part.arguments === undefined ? "" : formatJson(part.arguments),
+          label: part.name || "Tool call",
+        },
+      });
+      return;
+    }
+
+    if (part.type === "tool_call_response") {
+      blocks.push(formatAsToolResult(part.response ?? ""));
+      return;
+    }
+
+    const url =
+      part.type === "uri" && typeof part.uri === "string"
+        ? part.uri
+        : part.type === "blob" && typeof part.content === "string"
+          ? `data:${part.mime_type || `${part.modality}/*`};base64,${part.content}`
+          : undefined;
+    if (url && (part.modality === "image" || part.modality === "audio")) {
+      const media = [{ url, name: `${part.modality} ${index + 1}` }];
+      blocks.push(
+        part.modality === "image"
+          ? {
+              blockType: "image",
+              component: PrettyLLMMessage.ImageBlock,
+              props: { images: media },
+            }
+          : {
+              blockType: "audio",
+              component: PrettyLLMMessage.AudioPlayerBlock,
+              props: { audios: media },
+            },
+      );
+      return;
+    }
+
+    blocks.push({
+      blockType: "code",
+      component: PrettyLLMMessage.CodeBlock,
+      props: { code: formatJson(part), label: part.type || "Part" },
+    });
+  });
+};
+
 /**
  * Maps tool calls to code block descriptors with formatted JSON arguments.
  */
@@ -315,6 +414,7 @@ const formatAsToolResult = (
  */
 interface ContentMappingConfig {
   content: string | OpenAIContentItem[] | null | undefined;
+  parts?: GenAIPart[];
   role: MessageRole;
   messageRole: MessageRole;
   name?: string;
@@ -331,8 +431,12 @@ interface ContentMappingConfig {
 const buildContentBlocks = (
   config: ContentMappingConfig,
 ): LLMBlockDescriptor[] => {
-  const { content, role, messageRole, name, toolCalls, audio } = config;
+  const { content, parts, role, messageRole, name, toolCalls, audio } = config;
   const blocks: LLMBlockDescriptor[] = [];
+
+  if (content == null && Array.isArray(parts)) {
+    mapGenAIParts(parts, role, blocks);
+  }
 
   // Handle string content
   if (typeof content === "string") {
@@ -435,6 +539,7 @@ const mapMessageContent = (
 ): LLMBlockDescriptor[] => {
   return buildContentBlocks({
     content: message.content,
+    parts: message.parts,
     role,
     messageRole: message.role,
     name: message.name,
