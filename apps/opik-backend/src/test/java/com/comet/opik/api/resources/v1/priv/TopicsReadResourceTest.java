@@ -458,9 +458,9 @@ class TopicsReadResourceTest {
     void latestRowWins() {
         var caller = topics.caller();
         var live = liveProject(caller, 3);
-        var arrivalTopic = live.topics().get(0);
+        var arrivalTopic = live.topics().getFirst();
         var runTopic = live.topics().get(1);
-        var laterTopic = live.topics().get(2);
+        var laterTopic = live.topics().getLast();
         var arrivalThenRun = ID_GENERATOR.generateId();
         var runThenArrival = ID_GENERATOR.generateId();
         var relabelled = ID_GENERATOR.generateId();
@@ -485,8 +485,8 @@ class TopicsReadResourceTest {
                 .toList();
         assertThat(topics.get(caller, live.projectId())).isEqualTo(readyBody(live.savedAt(), total, today(), Map.of(),
                 stats(runTopic, 1, total, false, Map.of(today(), 2L)),
-                stats(sameCount.get(0), 2, total, false, Map.of(today(), 1L)),
-                stats(sameCount.get(1), 3, total, false, Map.of(today(), 1L))));
+                stats(sameCount.getFirst(), 2, total, false, Map.of(today(), 1L)),
+                stats(sameCount.getLast(), 3, total, false, Map.of(today(), 1L))));
     }
 
     @Test
@@ -518,8 +518,8 @@ class TopicsReadResourceTest {
     void runRowWinsATie() {
         var caller = topics.caller();
         var live = liveProject(caller, 2);
-        var runTopic = live.topics().get(0);
-        var arrivalTopic = live.topics().get(1);
+        var runTopic = live.topics().getFirst();
+        var arrivalTopic = live.topics().getLast();
         var traceId = ID_GENERATOR.generateId();
         var noon = noon(today());
         var stamped = Instant.now().truncatedTo(ChronoUnit.MICROS);
@@ -556,8 +556,8 @@ class TopicsReadResourceTest {
         for (var kind : kinds) {
             var row = arrival(caller.workspaceId(), live.projectId(), ID_GENERATOR.generateId(), noon, topic.id());
             rows.add(row);
-            traces.add(new TraceRow(caller.workspaceId(), live.projectId(), row.traceId(), noon, kind.get(0),
-                    kind.get(1)));
+            traces.add(new TraceRow(caller.workspaceId(), live.projectId(), row.traceId(), noon, kind.getFirst(),
+                    kind.getLast()));
         }
         traceTopicsDAO.insert(rows).block();
         PostCutoverTraces.insertTraces(connectionFactory, traces);
