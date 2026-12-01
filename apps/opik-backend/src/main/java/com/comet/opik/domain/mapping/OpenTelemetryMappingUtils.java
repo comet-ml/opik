@@ -211,7 +211,9 @@ public class OpenTelemetryMappingUtils {
                     VALUE_NOT_SET ->
                 Optional.empty();
         };
-        var millis = seconds.filter(secs -> Double.isFinite(secs) && secs >= 0).map(secs -> secs * 1_000);
+        var millis = seconds.filter(secs -> secs >= 0)
+                .map(secs -> secs * 1_000)
+                .filter(Double::isFinite);
         if (millis.isEmpty()) {
             log.debug("Skipped an invalid time to first token, valueCase '{}'", value.getValueCase());
         }

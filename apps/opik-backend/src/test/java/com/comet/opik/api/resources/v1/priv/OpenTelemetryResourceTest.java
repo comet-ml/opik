@@ -853,19 +853,16 @@ class OpenTelemetryResourceTest {
             var sonnetCacheRead = new BigDecimal("3e-7");
             var sonnetCacheWrite = new BigDecimal("3.75e-6");
             var sonnetOutput = new BigDecimal("1.5e-5");
+            CostFormula sonnetCost = (input, cacheRead, cacheWrite, output, reasoning) -> sonnetInput
+                    .multiply(BigDecimal.valueOf(input - cacheRead - cacheWrite))
+                    .add(sonnetCacheRead.multiply(BigDecimal.valueOf(cacheRead)))
+                    .add(sonnetCacheWrite.multiply(BigDecimal.valueOf(cacheWrite)))
+                    .add(sonnetOutput.multiply(BigDecimal.valueOf(output)));
             return Stream.of(
                     arguments("anthropic", "claude-sonnet-4-5", "anthropic", true,
-                            (CostFormula) (input, cacheRead, cacheWrite, output, reasoning) -> sonnetInput
-                                    .multiply(BigDecimal.valueOf(input - cacheRead - cacheWrite))
-                                    .add(sonnetCacheRead.multiply(BigDecimal.valueOf(cacheRead)))
-                                    .add(sonnetCacheWrite.multiply(BigDecimal.valueOf(cacheWrite)))
-                                    .add(sonnetOutput.multiply(BigDecimal.valueOf(output)))),
+                            sonnetCost),
                     arguments("aws.bedrock", "anthropic.claude-3-5-sonnet-20241022-v2:0", "bedrock", true,
-                            (CostFormula) (input, cacheRead, cacheWrite, output, reasoning) -> sonnetInput
-                                    .multiply(BigDecimal.valueOf(input - cacheRead - cacheWrite))
-                                    .add(sonnetCacheRead.multiply(BigDecimal.valueOf(cacheRead)))
-                                    .add(sonnetCacheWrite.multiply(BigDecimal.valueOf(cacheWrite)))
-                                    .add(sonnetOutput.multiply(BigDecimal.valueOf(output)))),
+                            sonnetCost),
                     // No cache-write or reasoning price: written tokens bill as input, reasoning as output.
                     arguments("openai", "gpt-4o", "openai", true,
                             (CostFormula) (input, cacheRead, cacheWrite, output, reasoning) -> new BigDecimal("2.5e-6")
@@ -1987,6 +1984,11 @@ class OpenTelemetryResourceTest {
                     arguments("seconds as an int", AnyValue.newBuilder().setIntValue(seconds).build(),
                             seconds * 1_000.0),
                     arguments("negative", AnyValue.newBuilder().setDoubleValue(-millis / 1_000.0).build(), null),
+                    arguments("NaN", AnyValue.newBuilder().setDoubleValue(Double.NaN).build(), null),
+                    arguments("infinite", AnyValue.newBuilder().setDoubleValue(Double.POSITIVE_INFINITY).build(),
+                            null),
+                    arguments("overflowing once in milliseconds",
+                            AnyValue.newBuilder().setDoubleValue(Double.MAX_VALUE).build(), null),
                     arguments("not a number", AnyValue.newBuilder()
                             .setStringValue(RandomStringUtils.secure().nextAlphanumeric(10)).build(), null));
         }
@@ -2019,13 +2021,8 @@ class OpenTelemetryResourceTest {
         }
 
         private Span topLevelSpan(List<KeyValue> attributes) {
-            var startTimeMs = System.currentTimeMillis() - 1_000;
-            return Span.newBuilder()
-                    .setName(RandomStringUtils.secure().nextAlphanumeric(10))
-                    .setTraceId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
-                    .setSpanId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
-                    .setStartTimeUnixNano(startTimeMs * 1_000_000L)
-                    .setEndTimeUnixNano((startTimeMs + 1_000) * 1_000_000L)
+            return topLevelSpan(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()),
+                    System.currentTimeMillis() - 1_000).toBuilder()
                     .addAllAttributes(attributes)
                     .build();
         }
