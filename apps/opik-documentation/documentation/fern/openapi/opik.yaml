@@ -1886,7 +1886,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
         "429":
-          description: Too many queries; retry after the Retry-After delay
+          description: "Too many queries, or too many running at once in this workspace;\
+            \ retry after the Retry-After delay"
           content:
             application/json:
               schema:
@@ -2730,6 +2731,12 @@ paths:
           type: integer
           format: int32
           default: 1000
+      - name: trace_id
+        in: query
+        schema:
+          type: string
+          description: Only the logs about this trace
+          format: uuid
       responses:
         "200":
           description: Automation rule evaluator logs resource
@@ -2737,6 +2744,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LogPage"
+  /v1/private/automations/evaluators/traces/{trace_id}/scoring-statuses:
+    get:
+      tags:
+      - Automation rule evaluators
+      summary: Get why rules have not scored a trace
+      description: "Get, per rule, why an experiment trace has no score from it yet:\
+        \ retrying, failed or skipped. A rule with no entry has scored the trace or\
+        \ not reported on it"
+      operationId: getOnlineScoringStatuses
+      parameters:
+      - name: trace_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: Online scoring statuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnlineScoringStatusList"
   /v1/private/chat/completions:
     post:
       tags:
@@ -6179,6 +6209,22 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/llm-provider-key/openrouter/region:
+    get:
+      tags:
+      - LlmProviderKey
+      summary: Get the workspace's OpenRouter region
+      description: "Get the OpenRouter region the workspace's OpenRouter requests\
+        \ go to, from its OpenRouter provider's base_url or the server's default OpenRouter\
+        \ URL"
+      operationId: getOpenRouterRegion
+      responses:
+        "200":
+          description: OpenRouter region
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenRouterRegionResponse"
   /v1/private/llm-provider-key/auth-config/test:
     post:
       tags:
@@ -13216,8 +13262,20 @@ components:
       properties:
         enabled:
           type: boolean
-        conditions:
-          $ref: "#/components/schemas/Conditions"
+        filter_groups:
+          maxItems: 5
+          minItems: 0
+          type: array
+          description: Items matching every filter of any one group are added. Filters
+            are those of the traces and threads endpoints
+          items:
+            maxItems: 50
+            minItems: 0
+            type: array
+            description: Items matching every filter of any one group are added. Filters
+              are those of the traces and threads endpoints
+            items:
+              $ref: "#/components/schemas/AutomationFilter"
         max_items_in_queue:
           type: integer
           format: int32
@@ -13234,28 +13292,40 @@ components:
           type: integer
           format: int64
       readOnly: true
-    ConditionGroup:
+    AutomationFilter:
       required:
-      - conditions
+      - field
+      - operator
       type: object
       properties:
-        conditions:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ScoreCondition"
-    Conditions:
-      required:
-      - groups
-      type: object
-      properties:
-        groups:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ConditionGroup"
+        field:
+          minLength: 1
+          type: string
+          description: "A trace field for trace queues, a thread field for thread\
+            \ queues, as accepted by the traces and threads filters"
+        operator:
+          type: string
+          enum:
+          - contains
+          - not_contains
+          - starts_with
+          - ends_with
+          - =
+          - '!='
+          - '>'
+          - '>='
+          - <
+          - <=
+          - is_empty
+          - is_not_empty
+          - in
+          - not_in
+        key:
+          type: string
+        value:
+          type: string
+      description: Items matching every filter of any one group are added. Filters
+        are those of the traces and threads endpoints
     FeedbackScoreAverage:
       required:
       - name
@@ -13267,26 +13337,6 @@ components:
           type: string
         value:
           type: number
-    ScoreCondition:
-      required:
-      - operator
-      - score_name
-      - value
-      type: object
-      properties:
-        score_name:
-          maxLength: 255
-          minLength: 0
-          type: string
-        operator:
-          type: string
-          enum:
-          - '>'
-          - <
-          - =
-        value:
-          type: number
-          format: double
     AnnotationQueueAnnotatorView_Write:
       type: object
       properties:
@@ -13312,8 +13362,20 @@ components:
       properties:
         enabled:
           type: boolean
-        conditions:
-          $ref: "#/components/schemas/Conditions_Write"
+        filter_groups:
+          maxItems: 5
+          minItems: 0
+          type: array
+          description: Items matching every filter of any one group are added. Filters
+            are those of the traces and threads endpoints
+          items:
+            maxItems: 50
+            minItems: 0
+            type: array
+            description: Items matching every filter of any one group are added. Filters
+              are those of the traces and threads endpoints
+            items:
+              $ref: "#/components/schemas/AutomationFilter_Write"
         max_items_in_queue:
           type: integer
           format: int32
@@ -13367,48 +13429,40 @@ components:
         annotator_view:
           $ref: "#/components/schemas/AnnotationQueueAnnotatorView_Write"
       description: List of annotation queues to create
-    ConditionGroup_Write:
+    AutomationFilter_Write:
       required:
-      - conditions
-      type: object
-      properties:
-        conditions:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ScoreCondition_Write"
-    Conditions_Write:
-      required:
-      - groups
-      type: object
-      properties:
-        groups:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ConditionGroup_Write"
-    ScoreCondition_Write:
-      required:
+      - field
       - operator
-      - score_name
-      - value
       type: object
       properties:
-        score_name:
-          maxLength: 255
-          minLength: 0
+        field:
+          minLength: 1
           type: string
+          description: "A trace field for trace queues, a thread field for thread\
+            \ queues, as accepted by the traces and threads filters"
         operator:
           type: string
           enum:
-          - '>'
-          - <
+          - contains
+          - not_contains
+          - starts_with
+          - ends_with
           - =
+          - '!='
+          - '>'
+          - '>='
+          - <
+          - <=
+          - is_empty
+          - is_not_empty
+          - in
+          - not_in
+        key:
+          type: string
         value:
-          type: number
-          format: double
+          type: string
+      description: Items matching every filter of any one group are added. Filters
+        are those of the traces and threads endpoints
     AnnotationQueueBatch:
       required:
       - annotation_queues
@@ -13462,8 +13516,20 @@ components:
       properties:
         enabled:
           type: boolean
-        conditions:
-          $ref: "#/components/schemas/Conditions_Public"
+        filter_groups:
+          maxItems: 5
+          minItems: 0
+          type: array
+          description: Items matching every filter of any one group are added. Filters
+            are those of the traces and threads endpoints
+          items:
+            maxItems: 50
+            minItems: 0
+            type: array
+            description: Items matching every filter of any one group are added. Filters
+              are those of the traces and threads endpoints
+            items:
+              $ref: "#/components/schemas/AutomationFilter_Public"
         max_items_in_queue:
           type: integer
           format: int32
@@ -13572,28 +13638,40 @@ components:
         last_updated_by:
           type: string
           readOnly: true
-    ConditionGroup_Public:
+    AutomationFilter_Public:
       required:
-      - conditions
+      - field
+      - operator
       type: object
       properties:
-        conditions:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ScoreCondition_Public"
-    Conditions_Public:
-      required:
-      - groups
-      type: object
-      properties:
-        groups:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ConditionGroup_Public"
+        field:
+          minLength: 1
+          type: string
+          description: "A trace field for trace queues, a thread field for thread\
+            \ queues, as accepted by the traces and threads filters"
+        operator:
+          type: string
+          enum:
+          - contains
+          - not_contains
+          - starts_with
+          - ends_with
+          - =
+          - '!='
+          - '>'
+          - '>='
+          - <
+          - <=
+          - is_empty
+          - is_not_empty
+          - in
+          - not_in
+        key:
+          type: string
+        value:
+          type: string
+      description: Items matching every filter of any one group are added. Filters
+        are those of the traces and threads endpoints
     FeedbackScoreAverage_Public:
       required:
       - name
@@ -13606,26 +13684,6 @@ components:
         value:
           type: number
       readOnly: true
-    ScoreCondition_Public:
-      required:
-      - operator
-      - score_name
-      - value
-      type: object
-      properties:
-        score_name:
-          maxLength: 255
-          minLength: 0
-          type: string
-        operator:
-          type: string
-          enum:
-          - '>'
-          - <
-          - =
-        value:
-          type: number
-          format: double
     ItemLockInfo:
       type: object
       properties:
@@ -15516,6 +15574,62 @@ components:
         total:
           type: integer
           format: int64
+    OnlineScoringStatus:
+      type: object
+      properties:
+        rule_id:
+          type: string
+          format: uuid
+          readOnly: true
+        suite_assertion:
+          type: boolean
+          description: "Set for a test suite's assertion judge, whose rule id is not\
+            \ stable"
+          readOnly: true
+        state:
+          type: string
+          readOnly: true
+          enum:
+          - retrying
+          - failed
+          - skipped
+        reason:
+          type: string
+          readOnly: true
+          enum:
+          - not_configured
+          - authentication
+          - not_found
+          - rejected
+          - refused
+          - rate_limited
+          - timeout
+          - unreachable
+          - server_error
+          - no_score
+          - unresolved_arguments
+          - other
+        attempt:
+          type: integer
+          description: The failed delivery while retrying; 0 otherwise
+          format: int32
+          readOnly: true
+        max_attempts:
+          type: integer
+          description: Deliveries before giving up while retrying; 0 otherwise
+          format: int32
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    OnlineScoringStatusList:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnlineScoringStatus"
     AutomationRuleEvaluatorUpdate:
       required:
       - action
@@ -21450,6 +21564,42 @@ components:
         \ bearer from the configured auth service instead of using a static api_key.\
         \ Only supported for custom providers. Secret credential values read back\
         \ masked."
+    OpenRouterRegionResponse:
+      type: object
+      properties:
+        region:
+          type: string
+          description: "Where the workspace's OpenRouter requests go: the host of\
+            \ its OpenRouter provider's base_url, or of the server's default OpenRouter\
+            \ URL when it has none. unknown for a host other than openrouter.ai, eu.openrouter.ai\
+            \ or us.openrouter.ai"
+          enum:
+          - global
+          - eu
+          - us
+          - unknown
+        unavailable_decision_models:
+          type: array
+          description: "Decision models the server refuses for this workspace, each\
+            \ with the region that doesn't serve it: the server's decisions URL region\
+            \ or the workspace's region"
+          items:
+            $ref: "#/components/schemas/UnavailableDecisionModel"
+    UnavailableDecisionModel:
+      type: object
+      properties:
+        model:
+          type: string
+        region:
+          type: string
+          enum:
+          - global
+          - eu
+          - us
+          - unknown
+      description: "Decision models the server refuses for this workspace, each with\
+        \ the region that doesn't serve it: the server's decisions URL region or the\
+        \ workspace's region"
     Credential:
       required:
       - key
