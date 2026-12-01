@@ -62,6 +62,9 @@ jobs:
     timeout-minutes: 90
     needs: trigger-release
     if: ${{ always() }}
+    # The agent accepts the completion call only with an OIDC token from this workflow.
+    permissions:
+      id-token: write
     steps:
       - name: Determine release status
         id: status
@@ -76,6 +79,7 @@ jobs:
           
       - name: Notify Release-n-Deploy-Agent
         if: ${{ inputs.resumeUrl != '' }}
+        shell: bash
         env:
           RESUME_URL: ${{ inputs.resumeUrl }}
           RELEASE_VERSION: ${{ needs.trigger-release.outputs.version }}
@@ -91,6 +95,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           ACTOR: ${{ github.actor }}
         run: |
+          set -euo pipefail
           echo "📦 Release completed with version: ${RELEASE_VERSION}"
           echo "Status: ${RELEASE_STATUS}, Conclusion: ${RELEASE_CONCLUSION}"
 
@@ -121,7 +126,12 @@ jobs:
               sender: { login: $login }
             }')
 
-          curl -X POST \
+          # Header values go through a file descriptor so the tokens never reach a command line.
+          OIDC_TOKEN=$(curl -sSf -H @<(printf 'Authorization: Bearer %s' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=release-n-deploy-agent" | jq -r .value)
+
+          curl -sS --fail-with-body -X POST \
             -H "Content-Type: application/json" \
-            -d "$PAYLOAD" \
+            -H @<(printf 'Authorization: Bearer %s' "$OIDC_TOKEN") \
+            --data-binary "$PAYLOAD" \
             "${RESUME_URL}"
