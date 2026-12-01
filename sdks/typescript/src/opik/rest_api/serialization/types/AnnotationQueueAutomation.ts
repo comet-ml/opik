@@ -3,14 +3,17 @@
 import type * as OpikApi from "../../api/index.js";
 import * as core from "../../core/index.js";
 import type * as serializers from "../index.js";
-import { Conditions } from "./Conditions.js";
+import { AutomationFilter } from "./AutomationFilter.js";
 
 export const AnnotationQueueAutomation: core.serialization.ObjectSchema<
     serializers.AnnotationQueueAutomation.Raw,
     OpikApi.AnnotationQueueAutomation
 > = core.serialization.object({
     enabled: core.serialization.boolean().optional(),
-    conditions: Conditions.optional(),
+    filterGroups: core.serialization.property(
+        "filter_groups",
+        core.serialization.list(core.serialization.list(AutomationFilter)).optional(),
+    ),
     maxItemsInQueue: core.serialization.property("max_items_in_queue", core.serialization.number().optional()),
     clearMaxItemsInQueue: core.serialization.property(
         "clear_max_items_in_queue",
@@ -21,7 +24,7 @@ export const AnnotationQueueAutomation: core.serialization.ObjectSchema<
 export declare namespace AnnotationQueueAutomation {
     export interface Raw {
         enabled?: boolean | null;
-        conditions?: Conditions.Raw | null;
+        filter_groups?: AutomationFilter.Raw[][] | null;
         max_items_in_queue?: number | null;
         clear_max_items_in_queue?: boolean | null;
     }

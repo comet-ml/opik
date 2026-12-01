@@ -10,6 +10,7 @@ const PROJECT_A = "project-a";
 const PROJECT_B = "project-b";
 
 const app = vi.hoisted(() => ({ activeProjectId: "" }));
+const pending = vi.hoisted(() => ({ providerKeys: false, models: false }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/store/AppStore", () => ({
@@ -23,10 +24,11 @@ vi.mock("@/hooks/useLLMProviderModelsData", () => ({
     calculateModelProvider: () => "",
     calculateDefaultModel: () => "",
     isDropdownModel: () => false,
+    isPending: pending.models,
   }),
 }));
 vi.mock("@/api/provider-keys/useProviderKeys", () => ({
-  default: () => ({ data: undefined, isPending: false }),
+  default: () => ({ data: undefined, isPending: pending.providerKeys }),
 }));
 
 const PROJECT_A_SESSION = {
@@ -80,6 +82,8 @@ const loadedContents = () => {
 };
 
 beforeEach(() => {
+  pending.providerKeys = false;
+  pending.models = false;
   localStorage.clear();
   localStorage.setItem(
     PLAYGROUND_SELECTED_DATASET_VERSION_KEY,
@@ -114,4 +118,20 @@ describe("useLoadPlayground", () => {
     expect(session()).toEqual(PROJECT_A_SESSION);
     expect(storedDatasetKey()).toBe("dataset-a::version-a");
   });
+
+  it.each([
+    { providerKeys: false, models: false, expected: false },
+    { providerKeys: true, models: false, expected: true },
+    { providerKeys: false, models: true, expected: true },
+  ])(
+    "is pending while the provider keys or the models and region load (%j)",
+    ({ providerKeys, models, expected }) => {
+      pending.providerKeys = providerKeys;
+      pending.models = models;
+
+      const { result } = renderHook(() => useLoadPlayground());
+
+      expect(result.current.isPending).toBe(expected);
+    },
+  );
 });

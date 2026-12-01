@@ -37,7 +37,8 @@ describe("V1CompatRedirect", () => {
   it("redirects /$ws/experiments to project-scoped /experiments", () => {
     render(<V1CompatRedirect toPath="/experiments" />);
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/default/projects/proj-123/experiments",
+      to: "/$workspaceName/projects/$projectId/experiments",
+      params: { workspaceName: "default", projectId: "proj-123" },
       search: {},
       replace: true,
     });
@@ -47,7 +48,8 @@ describe("V1CompatRedirect", () => {
     mockSplat = "abc123";
     render(<V1CompatRedirect toPath="/prompts" />);
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/default/projects/proj-123/prompts/abc123",
+      to: "/$workspaceName/projects/$projectId/prompts/abc123",
+      params: { workspaceName: "default", projectId: "proj-123" },
       search: {},
       replace: true,
     });
@@ -74,7 +76,8 @@ describe("V1CompatRedirect", () => {
     mockSplat = "suite-id/items";
     render(<V1CompatRedirect toPath="/test-suites" />);
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/default/projects/proj-123/test-suites/suite-id/items",
+      to: "/$workspaceName/projects/$projectId/test-suites/suite-id/items",
+      params: { workspaceName: "default", projectId: "proj-123" },
       search: {},
       replace: true,
     });
@@ -86,7 +89,8 @@ describe("V1CompatRedirect", () => {
     mockLocationSearch = { foo: "bar", baz: "123" };
     render(<V1CompatRedirect toPath="/experiments" />);
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/default/projects/proj-123/experiments",
+      to: "/$workspaceName/projects/$projectId/experiments",
+      params: { workspaceName: "default", projectId: "proj-123" },
       search: { foo: "bar", baz: "123" },
       replace: true,
     });
@@ -99,7 +103,8 @@ describe("V1CompatRedirect", () => {
     mockSplat = "dataset-123/compare";
     render(<V1CompatRedirect toPath="/experiments" />);
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/default/projects/proj-123/experiments/dataset-123/compare",
+      to: "/$workspaceName/projects/$projectId/experiments/dataset-123/compare",
+      params: { workspaceName: "default", projectId: "proj-123" },
       search: { experiments: ["exp-1", "exp-2"] },
       replace: true,
     });
@@ -109,7 +114,8 @@ describe("V1CompatRedirect", () => {
     mockSplat = "dataset-123/compare";
     render(<V1CompatRedirect toPath="/experiments" projectId="proj-other" />);
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/default/projects/proj-other/experiments/dataset-123/compare",
+      to: "/$workspaceName/projects/$projectId/experiments/dataset-123/compare",
+      params: { workspaceName: "default", projectId: "proj-other" },
       search: {},
       replace: true,
     });

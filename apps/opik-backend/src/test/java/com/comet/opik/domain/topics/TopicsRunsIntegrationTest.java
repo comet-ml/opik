@@ -130,6 +130,8 @@ class TopicsRunsIntegrationTest {
                         new CustomConfig("topics.runs.poolingInterval", "200ms"),
                         new CustomConfig("topics.runs.longPollingDuration", "200ms"),
                         new CustomConfig("topics.runs.heartbeatInterval", "1s"),
+                        new CustomConfig("topics.arrival.timeout", "1s"),
+                        new CustomConfig("topics.arrival.minStepTime", "100ms"),
                         new CustomConfig("topics.runs.abandonGrace", "5s")))
                 .build());
     }
