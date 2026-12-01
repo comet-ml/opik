@@ -846,6 +846,96 @@ class OpenTelemetryResourceTest {
             assertThat(persistedSpan.totalEstimatedCost()).isEqualByComparingTo(reportedCost);
         }
 
+        Stream<Arguments> semconvCacheAndReasoningTokensArePricedOnce() {
+            // Prices per token from the built-in price file. Each counts the cache inside the input tokens and the
+            // reasoning inside the output tokens, as the semantic conventions define them.
+            var sonnetInput = new BigDecimal("3e-6");
+            var sonnetCacheRead = new BigDecimal("3e-7");
+            var sonnetCacheWrite = new BigDecimal("3.75e-6");
+            var sonnetOutput = new BigDecimal("1.5e-5");
+            return Stream.of(
+                    arguments("anthropic", "claude-sonnet-4-5", "anthropic", true,
+                            (CostFormula) (input, cacheRead, cacheWrite, output, reasoning) -> sonnetInput
+                                    .multiply(BigDecimal.valueOf(input - cacheRead - cacheWrite))
+                                    .add(sonnetCacheRead.multiply(BigDecimal.valueOf(cacheRead)))
+                                    .add(sonnetCacheWrite.multiply(BigDecimal.valueOf(cacheWrite)))
+                                    .add(sonnetOutput.multiply(BigDecimal.valueOf(output)))),
+                    arguments("aws.bedrock", "anthropic.claude-3-5-sonnet-20241022-v2:0", "bedrock", true,
+                            (CostFormula) (input, cacheRead, cacheWrite, output, reasoning) -> sonnetInput
+                                    .multiply(BigDecimal.valueOf(input - cacheRead - cacheWrite))
+                                    .add(sonnetCacheRead.multiply(BigDecimal.valueOf(cacheRead)))
+                                    .add(sonnetCacheWrite.multiply(BigDecimal.valueOf(cacheWrite)))
+                                    .add(sonnetOutput.multiply(BigDecimal.valueOf(output)))),
+                    // No cache-write or reasoning price: written tokens bill as input, reasoning as output.
+                    arguments("openai", "gpt-4o", "openai", true,
+                            (CostFormula) (input, cacheRead, cacheWrite, output, reasoning) -> new BigDecimal("2.5e-6")
+                                    .multiply(BigDecimal.valueOf(input - cacheRead))
+                                    .add(new BigDecimal("1.25e-6").multiply(BigDecimal.valueOf(cacheRead)))
+                                    .add(new BigDecimal("1e-5").multiply(BigDecimal.valueOf(output)))),
+                    // Reasoning has a price of its own, below the output one.
+                    arguments("perplexity", "perplexity/sonar-deep-research", "perplexity", false,
+                            (CostFormula) (input, cacheRead, cacheWrite, output, reasoning) -> new BigDecimal("2e-6")
+                                    .multiply(BigDecimal.valueOf(input))
+                                    .add(new BigDecimal("8e-6").multiply(BigDecimal.valueOf(output - reasoning)))
+                                    .add(new BigDecimal("3e-6").multiply(BigDecimal.valueOf(reasoning)))));
+        }
+
+        @FunctionalInterface
+        interface CostFormula {
+            BigDecimal cost(int input, int cacheRead, int cacheWrite, int output, int reasoning);
+        }
+
+        @ParameterizedTest(name = "{0} {1}")
+        @MethodSource
+        @DisplayName("semconv cache and reasoning tokens, counted inside the input and output tokens, are priced once")
+        void semconvCacheAndReasoningTokensArePricedOnce(String reportedProvider, String model,
+                String expectedProvider, boolean withCache, CostFormula expectedCost) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var cacheRead = withCache ? RandomUtils.secure().randomInt(1_000, 5_000) : 0;
+            var cacheWrite = withCache ? RandomUtils.secure().randomInt(1_000, 5_000) : 0;
+            var input = cacheRead + cacheWrite + RandomUtils.secure().randomInt(1_000, 5_000);
+            var reasoning = RandomUtils.secure().randomInt(100, 1_000);
+            var output = reasoning + RandomUtils.secure().randomInt(100, 1_000);
+
+            var attributes = new ArrayList<>(List.of(
+                    stringAttribute("gen_ai.system", reportedProvider),
+                    stringAttribute("gen_ai.request.model", model),
+                    intAttribute("gen_ai.usage.input_tokens", input),
+                    intAttribute("gen_ai.usage.output_tokens", output),
+                    intAttribute("gen_ai.usage.reasoning.output_tokens", reasoning)));
+            var expectedUsage = new HashMap<>(Map.of("prompt_tokens", input, "completion_tokens", output,
+                    "total_tokens", input + output, "reasoning.output_tokens", reasoning));
+            if (withCache) {
+                attributes.add(intAttribute("gen_ai.usage.cache_read.input_tokens", cacheRead));
+                attributes.add(intAttribute("gen_ai.usage.cache_creation.input_tokens", cacheWrite));
+                expectedUsage.put("cache_read.input_tokens", cacheRead);
+                expectedUsage.put("cache_creation.input_tokens", cacheWrite);
+            }
+            var otelSpan = topLevelSpan(attributes);
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .type(SpanType.llm)
+                    .model(model)
+                    .provider(expectedProvider)
+                    .usage(expectedUsage)
+                    .metadata(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+            assertThat(actualSpans.getFirst().totalEstimatedCost())
+                    .isEqualByComparingTo(expectedCost.cost(input, cacheRead, cacheWrite, output, reasoning));
+        }
+
         private KeyValue stringAttribute(String key, String value) {
             return KeyValue.newBuilder().setKey(key)
                     .setValue(AnyValue.newBuilder().setStringValue(value)).build();
