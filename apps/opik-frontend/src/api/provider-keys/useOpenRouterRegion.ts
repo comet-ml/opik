@@ -26,6 +26,8 @@ export default function useOpenRouterRegion(
   return useQuery({
     queryKey: [OPENROUTER_REGION_KEY, params],
     queryFn: (context) => getOpenRouterRegion(context),
+    // The region changes only when an admin changes the server's OpenRouter URL or a key's base_url.
+    staleTime: 5 * 60 * 1000,
     ...options,
   });
 }
