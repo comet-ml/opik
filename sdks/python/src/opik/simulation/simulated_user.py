@@ -21,7 +21,6 @@ class SimulatedUser:
         model: Optional[str] = None,
         fixed_responses: Optional[List[str]] = None,
         track: bool = True,
-        fallback_on_error: bool = True,
     ):
         """
         Initialize a simulated user.
@@ -33,14 +32,11 @@ class SimulatedUser:
                 (override with `OPIK_DEFAULT_LLM`).
             fixed_responses: Optional list of predefined responses to cycle through
             track: Whether to log the simulated user's LLM calls as spans.
-            fallback_on_error: Whether to return a fallback message when the LLM
-                call fails. If False, the error is raised.
         """
         self.persona = persona
         self.model = model or get_default_model_name()
         self.fixed_responses = fixed_responses or []
         self._response_index = 0
-        self._fallback_on_error = fallback_on_error
 
         # Initialize LLM backend using models_factory for consistency
         self._llm = get_model(model_name=self.model, track=track)
@@ -89,8 +85,7 @@ Generate a single user message that fits your persona and the conversation conte
             response = self._llm.generate_string(input=conversation_text)
             return response
         except Exception as e:
-            if not self._fallback_on_error:
-                raise
+            # Fallback response if LLM fails
             return f"I'm having trouble responding right now. ({str(e)})"
 
     def _format_messages_as_text(self, messages: List[Dict[str, str]]) -> str:

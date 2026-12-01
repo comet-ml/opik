@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import opik
+from opik.simulation import SimulatedUser
 
 import commerce_agent
 
@@ -16,14 +17,26 @@ def test_conversations(simulated_world):
     )
     suite.sync(HERE / "conversations.yaml")
 
-    def conversation_turn(data: dict, messages: list[dict], thread_id: str) -> str:
-        if thread_id not in commerce_agent.sessions:
-            commerce_agent.sessions.start(thread_id, history=messages[:-1])
-        return commerce_agent.commerce_agent(messages[-1]["content"], thread_id)
+    def conversation(data: dict, thread_id: str) -> None:
+        history = data.get("history", [])
+        commerce_agent.sessions.start(thread_id, history=history)
+        user = SimulatedUser(persona=data["persona"], track=False)
+
+        messages = list(history)
+        for turn in range(data.get("max_turns", 5)):
+            if turn == 0 and "first_message" in data:
+                message = data["first_message"]
+            else:
+                message = user.generate_response(messages)
+            reply = commerce_agent.commerce_agent(message, thread_id)
+            messages += [
+                {"role": "user", "content": message},
+                {"role": "assistant", "content": reply},
+            ]
 
     result = opik.run_multi_turn_tests(
         test_suite=suite,
-        task=conversation_turn,
+        task=conversation,
         scoring_tool_strategy="always",
         verbose=1,
     )

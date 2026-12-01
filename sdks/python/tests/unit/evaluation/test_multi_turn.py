@@ -1,48 +1,91 @@
+import unittest.mock as mock
+
 import opik
+from opik import url_helpers
+from opik.api_objects import opik_client
+from opik.api_objects.dataset import dataset_item
+from opik.api_objects.dataset.test_suite import test_suite
 from opik.evaluation import multi_turn
 
-HISTORY = [
-    {"role": "user", "content": "earlier"},
-    {"role": "assistant", "content": "reply to earlier"},
-]
-DATA = {"history": HISTORY, "user_turns": ["hi", "bye"]}
 
+def _run_multi_turn_tests(items, task, emulator):
+    dataset = mock.MagicMock()
+    dataset.name = "conversations"
+    dataset.project_name = None
+    dataset.get_evaluators.return_value = []
+    dataset.get_execution_policy.return_value = {
+        "runs_per_item": 1,
+        "pass_threshold": 1,
+    }
+    dataset.__internal_api__stream_items_as_dataclasses__ = mock.MagicMock(
+        return_value=iter(items)
+    )
+    dataset.client = None
+    suite = test_suite.TestSuite(name=dataset.name, dataset_=dataset, client=None)
 
-def test_run_conversation__user_ends_early__task_gets_each_turn(fake_backend):
-    task_calls = []
+    experiment = mock.Mock(prompts=None, id="experiment-id")
+    experiment.name = "conversations-experiment"
 
-    def scripted_user(data, messages):
-        sent = len(messages[len(data["history"]) :]) // 2
-        return data["user_turns"][sent] if sent < len(data["user_turns"]) else None
-
-    @opik.track
-    def task(data, messages, thread_id):
-        task_calls.append((data, [m["content"] for m in messages], thread_id))
-        return f"reply to {messages[-1]['content']}"
-
-    @opik.track
-    def conversation():
-        return multi_turn.run_conversation(
-            task=task, user=scripted_user, data=DATA, max_turns=5
+    with (
+        mock.patch.object(
+            opik_client.Opik, "create_experiment", mock.Mock(return_value=experiment)
+        ),
+        mock.patch.object(url_helpers, "get_experiment_url_by_id", mock.Mock()),
+        mock.patch.object(
+            multi_turn.message_processors_chain,
+            "get_local_emulator_message_processor",
+            mock.Mock(return_value=emulator),
+        ),
+    ):
+        multi_turn.run_multi_turn_tests(
+            test_suite=suite, task=task, verbose=0, worker_threads=1
         )
 
-    messages = conversation()
+
+def test_run_multi_turn_tests__agent_calls_in_task__logged_as_turns_of_one_thread(
+    fake_backend,
+):
+    @opik.track
+    def search(query):
+        return ["penne"]
+
+    @opik.track
+    def agent(message, thread_id):
+        search(message)
+        return f"reply to {message}"
+
+    thread_ids = []
+
+    def conversation(data, thread_id):
+        thread_ids.append(thread_id)
+        for message in data["user_turns"]:
+            agent(message, thread_id=thread_id)
+
+    _run_multi_turn_tests(
+        items=[dataset_item.DatasetItem(id="item-1", user_turns=["hi", "bye"])],
+        task=conversation,
+        emulator=fake_backend,
+    )
     opik.flush_tracker()
 
-    assert messages == HISTORY + [
-        {"role": "user", "content": "hi"},
-        {"role": "assistant", "content": "reply to hi"},
-        {"role": "user", "content": "bye"},
-        {"role": "assistant", "content": "reply to bye"},
-    ]
-    (first_data, first_messages, first_thread), (_, second_messages, second_thread) = (
-        task_calls
-    )
-    assert first_data == DATA
-    assert first_messages == ["earlier", "reply to earlier", "hi"]
-    assert second_messages[-3:] == ["hi", "reply to hi", "bye"]
-    assert first_thread == second_thread
+    (trace,) = fake_backend.trace_trees
+    assert trace.name == "multi_turn_conversation"
+    assert trace.thread_id == thread_ids[0]
+    assert trace.output == {
+        "input": {
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "reply to hi"},
+                {"role": "user", "content": "bye"},
+            ]
+        },
+        "output": {"messages": [{"role": "assistant", "content": "reply to bye"}]},
+    }
 
-    turn_spans = fake_backend.trace_trees[0].spans[0].spans
-    assert [span.name for span in turn_spans] == ["turn_1", "turn_2"]
-    assert all(len(span.spans) == 1 for span in turn_spans)
+    conversation_span = trace.spans[0]
+    assert conversation_span.id == thread_ids[0]
+    assert [turn.name for turn in conversation_span.spans] == ["agent", "agent"]
+    assert [turn.spans[0].name for turn in conversation_span.spans] == [
+        "search",
+        "search",
+    ]

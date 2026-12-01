@@ -1,47 +1,57 @@
 ---
 headline: Evaluate multi-turn agents
-og:description: Test chatbots and multi-turn agents with test suites, where a
-  simulated user talks to your agent and assertions judge the whole conversation.
+og:description: Test chatbots and multi-turn agents with test suites, where each
+  test case is a conversation and assertions judge the whole conversation.
 og:site_name: Opik Documentation
 og:title: Evaluate Multi-Turn Agents - Opik
-subtitle: Test conversations with a simulated user and test suite assertions
+subtitle: Test whole conversations with test suite assertions
 title: Evaluate multi-turn agents
 ---
 
 A chatbot or multi-turn agent is hard to test with single questions, because its behavior depends on
 how the conversation goes. With `opik.run_multi_turn_tests`, each test case of a
-[test suite](/evaluation/advanced/building-test-suites) becomes a conversation: a user talks to your
-agent for several turns, and the suite assertions judge the whole conversation, tool calls included.
+[test suite](/evaluation/advanced/building-test-suites) becomes a conversation with your agent, and the
+suite assertions judge the whole conversation, tool calls included.
 
 <Note>
   `run_multi_turn_tests` is available in the Python SDK.
 </Note>
 
+## What you need to do
+
+1. Define the test cases of a test suite.
+2. Write a `task` function that runs one conversation with your agent.
+3. Call `opik.run_multi_turn_tests(test_suite=suite, task=conversation)`.
+
+The `task` function gets the test case `data` and a `thread_id`. It sends each user message to your
+agent with that `thread_id`. You choose where the user messages come from: the Opik simulated user, a
+script, or your own code.
+
 ## How it works
 
-For each test case, Opik runs a conversation:
+For each test case, Opik:
 
-1. The user sends a message. By default, an LLM plays the `persona` of the test case.
-2. Your `task` function sends the conversation to your agent and returns its reply.
-3. These two steps repeat until the user ends the conversation or `max_turns` is reached.
-4. The LLM judge checks the suite and test case assertions against the conversation and the spans your
-   agent logged.
+1. Creates a `thread_id` and calls your `task` with the test case data and the `thread_id`.
+2. Logs everything the `task` logs in one trace, under a `conversation` span. The trace is part of the
+   thread `thread_id`.
+3. Reads the conversation from the calls to your agent. Each top-level call is one turn: its input is
+   the user message and its output is the agent's reply.
+4. Checks the suite and test case assertions against the conversation and the spans of your agent.
 
-Each conversation is logged as one experiment trace, with a `turn_<n>` span for each turn. The spans of
-your agent and its tools appear under each turn.
+Your agent must be tracked, for example with `@opik.track` or an [integration](/integrations/overview),
+so that each call to it is logged. If you track your agent for production, each call is already one
+trace, and in a test each call becomes one turn.
+
+<Tip>
+  When the input or output of a turn is a dict, Opik leaves out `thread_id` and uses the one value that
+  is left as the message. For example, the call `my_agent(message, thread_id)` gives the turn input
+  `{"message": ..., "thread_id": ...}`, and the user message is the value of `message`.
+</Tip>
 
 ## Define the test cases
 
-A test case describes the user in its `data`:
-
-| Key | Required | Description |
-| --- | --- | --- |
-| `persona` | Yes, for the default user | Who the simulated user is and what they want. |
-| `first_message` | No | A fixed first user message. The simulated user writes the next ones. |
-| `history` | No | Earlier messages, in the OpenAI message format. The conversation continues from them. |
-| `max_turns` | No | The maximum number of user messages for this test case. |
-
-Any other key is passed to your `task`, for example to set up the data your agent's tools return.
+A test case describes the conversation in its `data`. You choose the keys, because your `task` reads
+them. For example, a `persona` for a simulated user, or the `user_turns` of a scripted user.
 
 You can keep the test cases in a file next to your agent code and sync it into the suite before each
 run. `suite.sync` adds, updates and removes test cases so the suite matches the file:
@@ -54,21 +64,17 @@ items:
   - description: The agent asks which pasta to add before it adds it.
     data:
       persona: A busy parent who wants pasta for dinner and answers in short messages.
-      first_message: Add pasta to my basket.
       max_turns: 4
     assertions:
       - The agent asks which pasta the user wants before it calls add_to_basket.
 
-  - description: The agent only suggests gluten-free products.
+  - description: The agent offers an alternative when the user's pick is out of stock.
     data:
-      persona: A customer with coeliac disease who only accepts gluten-free products.
-      history:
-        - role: user
-          content: I need pasta.
-        - role: assistant
-          content: Sure. Which pasta are you looking for?
+      user_turns:
+        - I want spaghetti.
+        - What else do you have?
     assertions:
-      - The agent only suggests gluten-free products.
+      - The agent suggests a pasta that is in stock.
 ```
 
 ```python title="Sync the suite" wordWrap
@@ -85,77 +91,117 @@ suite.sync("conversations.yaml")
   the file format and how changes are matched.
 </Tip>
 
-## Run the tests
+## Write the conversation task
 
-Write a `task` that sends one turn to your agent and returns its reply. It receives:
-
-- `data`: the test case data.
-- `messages`: the conversation so far, in the OpenAI message format, ending with the new user message.
-- `thread_id`: one value for each conversation, for agents that keep their own memory.
+The `task` runs the whole conversation. Send each user message to your agent with the `thread_id`, so
+that an agent with memory keeps the conversation:
 
 <CodeBlocks>
-```python title="Agent with memory" maxLines=1000 wordWrap
-def conversation_turn(data, messages, thread_id):
-    if thread_id not in my_agent.sessions:
-        my_agent.sessions.start(thread_id, history=messages[:-1])
-    return my_agent.chat(messages[-1]["content"], session_id=thread_id)
+```python title="Use the Opik simulated user" maxLines=1000 wordWrap
+import opik
+from opik.simulation import SimulatedUser
+
+
+@opik.track
+def my_agent(message: str, thread_id: str) -> str:
+    ...
+
+
+def conversation(data: dict, thread_id: str) -> None:
+    user = SimulatedUser(persona=data["persona"], track=False)
+    messages = []
+    for _ in range(data.get("max_turns", 5)):
+        message = user.generate_response(messages)
+        reply = my_agent(message, thread_id=thread_id)
+        messages += [
+            {"role": "user", "content": message},
+            {"role": "assistant", "content": reply},
+        ]
+
 
 result = opik.run_multi_turn_tests(
     test_suite=suite,
-    task=conversation_turn,
+    task=conversation,
     scoring_tool_strategy="always",
 )
 print(f"Pass rate: {result.pass_rate:.0%}")
 ```
-```python title="Agent without memory" maxLines=1000 wordWrap
-def conversation_turn(data, messages, thread_id):
-    return my_agent.reply(messages)
+```python title="Write your own user" maxLines=1000 wordWrap
+import opik
+
+
+@opik.track
+def my_agent(message: str, thread_id: str) -> str:
+    ...
+
+
+def conversation(data: dict, thread_id: str) -> None:
+    for message in data["user_turns"]:
+        my_agent(message, thread_id=thread_id)
+
 
 result = opik.run_multi_turn_tests(
     test_suite=suite,
-    task=conversation_turn,
+    task=conversation,
     scoring_tool_strategy="always",
 )
 print(f"Pass rate: {result.pass_rate:.0%}")
 ```
 </CodeBlocks>
 
-An agent with memory only sees the new message, so the task starts its session from `messages[:-1]` on
-the first turn. This is how a test case with a `history` continues an existing conversation.
+The simulated user plays the `persona` with an LLM, and writes each message from the conversation so
+far. Create it with `track=False`, so that its LLM calls are not logged as turns of the conversation.
 
-`run_multi_turn_tests` takes the same options as `opik.run_tests`, plus:
+With your own user, the `task` can use any logic: a fixed script, a user simulator you already have, or
+a loop that stops when a goal is reached. A scripted user makes a test repeatable, because every run
+sends the same messages.
 
-- `user`: your own user, see [Use your own user](#use-your-own-user).
-- `max_turns`: the maximum number of user messages per conversation (default 5).
-- `user_model`: the model of the default simulated user.
-
+`run_multi_turn_tests` takes the same options as [`opik.run_tests`](/evaluation/advanced/building-test-suites).
 Set `scoring_tool_strategy="always"` when your assertions are about tool calls. The judge then reads the
 spans of the conversation, not only its messages. See
 [How assertions are judged](/evaluation/advanced/building-test-suites#how-assertions-are-judged).
 
-## Use your own user
+### Start from an existing conversation
 
-Pass a `user` function to replace the simulated user. It receives the test case `data` and the
-conversation so far, and returns the next user message, or `None` to end the conversation.
+To test how your agent continues a conversation, put the earlier messages in the test case data and load
+them into the agent's memory before the first turn:
 
-A scripted user makes a test repeatable, because every run sends the same messages:
-
-```python title="Scripted user" maxLines=1000 wordWrap
-def scripted_user(data, messages):
-    sent = sum(message["role"] == "user" for message in messages)
-    turns = data["user_turns"]
-    return turns[sent] if sent < len(turns) else None
-
-result = opik.run_multi_turn_tests(
-    test_suite=suite,
-    task=conversation_turn,
-    user=scripted_user,
-)
+```python title="Continue a conversation" maxLines=1000 wordWrap
+def conversation(data: dict, thread_id: str) -> None:
+    agent_memory.save(thread_id, messages=data.get("history", []))
+    for message in data["user_turns"]:
+        my_agent(message, thread_id=thread_id)
 ```
 
-Use the same hook to plug in a user simulator you already have, to stop a conversation when a goal is
-reached, or to send messages with images by returning an OpenAI message such as
-`{"role": "user", "content": [...]}`.
+The earlier messages are not calls to your agent, so they are not turns of the logged conversation.
+
+### Agents that run in another thread
+
+Everything that the `task` logs goes into the conversation trace. If your agent runs in another thread,
+give it the trace context with distributed headers:
+
+```python title="Agent in another thread" maxLines=1000 wordWrap
+from concurrent.futures import ThreadPoolExecutor
+
+from opik import opik_context
+
+
+def conversation(data: dict, thread_id: str) -> None:
+    headers = opik_context.get_distributed_trace_headers()
+    with ThreadPoolExecutor() as pool:
+        for message in data["user_turns"]:
+            pool.submit(
+                my_agent,
+                message,
+                thread_id=thread_id,
+                opik_distributed_trace_headers=headers,
+            ).result()
+```
+
+<Note>
+  Opik reads the conversation from the spans logged in the process that runs the tests. An agent that
+  runs in another service is not supported yet.
+</Note>
 
 ## Test your agent with its real code
 
@@ -183,11 +229,11 @@ class FakeCatalog:
 
 
 with mock.patch.object(shop_tools, "catalog", FakeCatalog()):
-    opik.run_multi_turn_tests(test_suite=suite, task=conversation_turn)
+    opik.run_multi_turn_tests(test_suite=suite, task=conversation)
 ```
 
-Each conversation is one trace whose input holds the test case data, so a test double can read it with
-`opik_context.get_current_trace_data().input`, also when conversations run in parallel.
+While a conversation runs, the input of its trace holds the test case data. A test double can read it
+with `opik_context.get_current_trace_data().input`, also when conversations run in parallel.
 
 ## Next steps
 

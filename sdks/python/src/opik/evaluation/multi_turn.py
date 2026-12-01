@@ -1,40 +1,40 @@
-"""Multi-turn test suites: a user and the agent under test talk for several turns,
-and the suite assertions judge the whole conversation."""
+"""Multi-turn test suites: the task runs a whole conversation with the agent
+under test, and the suite assertions judge it."""
 
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
+import json
+import logging
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
 
-import opik
-from opik import id_helpers, opik_context
+from opik import context_storage, id_helpers, opik_context
+from opik.api_objects import opik_client, span, trace
 from opik.api_objects.dataset.test_suite import test_suite as test_suite_module
 from opik.api_objects.prompt import base_prompt
+from opik.decorator import error_info_collector
 from opik.evaluation import evaluator
 from opik.evaluation.suite_evaluators.llm_judge import (
     strategy_selector as suite_evaluators_strategy,
 )
-from opik.simulation import SimulatedUser
+from opik.message_processing.emulation import models
+from opik.message_processing.processors import message_processors_chain
 
 if TYPE_CHECKING:
     from opik.api_objects.dataset.test_suite import types as suite_types
 
+LOGGER = logging.getLogger(__name__)
+
 Message = Dict[str, Any]
 
-ConversationTask = Callable[[Dict[str, Any], List[Message], str], Union[str, Message]]
-"""`task(data, messages, thread_id)` returns the agent's reply to `messages[-1]`."""
-
-ConversationUser = Callable[[Dict[str, Any], List[Message]], Union[str, Message, None]]
-"""`user(data, messages)` returns the next user message, or None to end the
-conversation."""
+ConversationTask = Callable[[Dict[str, Any], str], object]
+"""`task(data, thread_id)` runs one conversation with the agent under test."""
 
 CONVERSATION_TRACE_NAME = "multi_turn_conversation"
+CONVERSATION_SPAN_NAME = "conversation"
 
 
 def run_multi_turn_tests(
     test_suite: Union[test_suite_module.TestSuite, test_suite_module.TestSuiteVersion],
     task: ConversationTask,
     *,
-    user: Optional[ConversationUser] = None,
-    max_turns: int = 5,
-    user_model: Optional[str] = None,
     experiment_name: Optional[str] = None,
     experiment_name_prefix: Optional[str] = None,
     experiment_config: Optional[Dict[str, Any]] = None,
@@ -53,30 +53,21 @@ def run_multi_turn_tests(
     """
     Run a test suite where each test case is a conversation of several turns.
 
-    Each turn, ``user`` gives the next user message and ``task`` gives the
-    agent's reply. The suite assertions then judge the whole conversation,
-    which is logged as one trace with a ``turn_<n>`` span for each turn.
+    ``task(data, thread_id)`` gets the test case data and one ``thread_id``
+    for the conversation. It runs the whole conversation: it gets each user
+    message, for example from a ``SimulatedUser``, and sends it to the agent
+    under test with the ``thread_id``.
 
-    ``task(data, messages, thread_id)`` gets the test case data, the
-    conversation so far in the OpenAI message format (ending with the new
-    user message), and one ``thread_id`` per conversation. It returns the
-    reply as text or as an assistant message.
-
-    ``user(data, messages)`` returns the next user message as text or as a
-    message, or ``None`` to end the conversation. By default, an LLM plays
-    the test case's ``persona``, and sends its ``first_message`` first.
-
-    The runner reads two more keys of the test case data: ``history``, the
-    messages the conversation starts from, and ``max_turns``, which overrides
-    the argument. All other keys are free-form and passed to ``task`` and
-    ``user``.
+    Each conversation is logged as one trace, with a ``conversation`` span
+    whose id is the ``thread_id``. Everything the task logs goes under that
+    span. Each top-level call under it, for example a call to an agent
+    decorated with ``@opik.track``, is one turn: its input is the user
+    message and its output is the agent's reply. The suite assertions then
+    judge the conversation and the spans.
 
     Args:
         test_suite: The test suite or test suite version to run.
-        task: Calls the agent under test for one turn.
-        user: Gives the next user message. Defaults to a simulated user.
-        max_turns: The most user messages in one conversation.
-        user_model: The model of the default simulated user.
+        task: Runs one conversation with the agent under test.
         experiment_name: Optional explicit name for the experiment.
         experiment_name_prefix: Optional prefix for auto-generated name.
         experiment_config: Optional configuration dict for the experiment.
@@ -95,24 +86,43 @@ def run_multi_turn_tests(
         TestSuiteResult with pass/fail status based on execution policy.
 
     Example:
-        >>> def conversation_turn(data, messages, thread_id):
-        ...     return my_agent(messages[-1]["content"], thread_id=thread_id)
-        >>> result = opik.run_multi_turn_tests(suite, task=conversation_turn)
+        >>> from opik.simulation import SimulatedUser
+        >>> def conversation(data, thread_id):
+        ...     user = SimulatedUser(persona=data["persona"], track=False)
+        ...     messages = []
+        ...     for _ in range(5):
+        ...         message = user.generate_response(messages)
+        ...         reply = my_agent(message, thread_id=thread_id)
+        ...         messages += [
+        ...             {"role": "user", "content": message},
+        ...             {"role": "assistant", "content": reply},
+        ...         ]
+        >>> result = opik.run_multi_turn_tests(suite, task=conversation)
     """
 
-    def conversation(data: Dict[str, Any]) -> Dict[str, Any]:
-        messages = run_conversation(
-            task=task,
-            user=user or _simulated_user(data, user_model),
-            data=data,
-            max_turns=int(data.get("max_turns") or max_turns),
+    def multi_turn_conversation(data: Dict[str, Any]) -> Dict[str, Any]:
+        trace_data = _current_trace()
+        thread_id = id_helpers.generate_id()
+        _run_in_conversation_span(task, data, trace_data, thread_id)
+
+        before_reply, reply = _split_last_reply(
+            _conversation_messages(trace_data.id, thread_id)
         )
-        opik_context.update_current_trace(name=CONVERSATION_TRACE_NAME)
-        return {"input": data, "output": {"messages": messages}}
+        conversation_input = {"messages": before_reply}
+        opik_context.update_current_trace(
+            name=CONVERSATION_TRACE_NAME,
+            thread_id=thread_id,
+            input=conversation_input,
+        )
+        return {"input": conversation_input, "output": {"messages": reply}}
+
+    # The conversation span is the parent of everything the task logs, so the
+    # engine must not add a span of its own around the task.
+    multi_turn_conversation.opik_tracked = True  # type: ignore[attr-defined]
 
     return evaluator.run_tests(
         test_suite=test_suite,
-        task=conversation,
+        task=multi_turn_conversation,
         experiment_name=experiment_name,
         experiment_name_prefix=experiment_name_prefix,
         experiment_config=experiment_config,
@@ -128,60 +138,94 @@ def run_multi_turn_tests(
     )
 
 
-def run_conversation(
+def _current_trace() -> trace.TraceData:
+    trace_data = context_storage.get_current_context_instance().get_trace_data()
+    if trace_data is None:
+        raise RuntimeError("The test suite engine did not open a trace for the task.")
+    return trace_data
+
+
+def _run_in_conversation_span(
     task: ConversationTask,
-    user: ConversationUser,
     data: Dict[str, Any],
-    max_turns: int,
-) -> List[Message]:
-    thread_id = id_helpers.generate_id()
-    messages: List[Message] = list(data.get("history") or [])
-
-    for turn in range(1, max_turns + 1):
-        user_message = user(data, list(messages))
-        if user_message is None:
-            break
-        messages.append(_message("user", user_message))
-
-        with opik.start_as_current_span(
-            name=f"turn_{turn}",
-            input={"messages": messages[-1:]},
-            metadata={"thread_id": thread_id},
-        ) as turn_span:
-            messages.append(
-                _message("assistant", task(data, list(messages), thread_id))
-            )
-            turn_span.update(output={"messages": messages[-1:]})
-
-    return messages
-
-
-def _simulated_user(data: Dict[str, Any], model: Optional[str]) -> ConversationUser:
-    persona = data.get("persona")
-    if not persona:
-        raise ValueError(
-            "The test case data needs a 'persona' for the simulated user, "
-            "unless run_multi_turn_tests gets a `user`."
+    trace_data: trace.TraceData,
+    thread_id: str,
+) -> None:
+    storage = context_storage.get_current_context_instance()
+    conversation_span = span.SpanData(
+        id=thread_id,
+        trace_id=trace_data.id,
+        name=CONVERSATION_SPAN_NAME,
+        input={"data": data, "thread_id": thread_id},
+        project_name=trace_data.project_name,
+        source=trace_data.source,
+        environment=trace_data.environment,
+    )
+    storage.add_span_data(conversation_span)
+    try:
+        result = task(data, thread_id)
+    except Exception as exception:
+        conversation_span.update(error_info=error_info_collector.collect(exception))
+        raise
+    finally:
+        storage.pop_span_data(ensure_id=thread_id)
+        conversation_span.init_end_time()
+        opik_client.get_global_client().__internal_api__span__(
+            **conversation_span.as_parameters
         )
-    simulator = SimulatedUser(
-        persona=persona, model=model, track=False, fallback_on_error=False
+
+    if result is not None:
+        LOGGER.warning(
+            "The run_multi_turn_tests task returned a value, which is not used. "
+            "The conversation is read from the calls the task logs."
+        )
+
+
+def _conversation_messages(trace_id: str, thread_id: str) -> List[Message]:
+    """One user and one assistant message for each top-level call in the conversation."""
+    client = opik_client.get_global_client()
+    emulator = message_processors_chain.get_local_emulator_message_processor(
+        client.__internal_api__message_processor__
     )
-    history_length = len(data.get("history") or [])
+    if emulator is None or not emulator.is_active():
+        return []
 
-    def next_message(data: Dict[str, Any], messages: List[Message]) -> str:
-        if len(messages) == history_length and data.get("first_message"):
-            return data["first_message"]
-        return simulator.generate_response(messages)
+    client.__internal_api__drain_to_processors__()
+    _ = emulator.trace_trees
+    parents = emulator.parent_span_ids_for_trace(trace_id)
+    turns = [
+        turn
+        for turn in emulator.spans_for_trace(trace_id)
+        if parents.get(turn.id) == thread_id
+    ]
+    if not turns:
+        LOGGER.warning(
+            "The conversation has no turns. Decorate the agent that the "
+            "run_multi_turn_tests task calls with @opik.track."
+        )
+    return [message for turn in turns for message in _turn_messages(turn)]
 
-    return next_message
+
+def _turn_messages(turn: models.SpanModel) -> List[Message]:
+    return [
+        {"role": "user", "content": _text(turn.input)},
+        {"role": "assistant", "content": _text(turn.output)},
+    ]
 
 
-def _message(role: str, value: Union[str, Message]) -> Message:
+def _text(value: Any) -> str:
+    if isinstance(value, dict):
+        value = {key: item for key, item in value.items() if key != "thread_id"}
+        if len(value) == 1:
+            value = next(iter(value.values()))
     if isinstance(value, str):
-        return {"role": role, "content": value}
-    if isinstance(value, dict) and "content" in value:
-        return {**value, "role": role}
-    raise TypeError(
-        f"A {role} message must be text or a dict with 'content', "
-        f"got {type(value).__name__}."
-    )
+        return value
+    return json.dumps(value, default=str)
+
+
+def _split_last_reply(
+    messages: List[Message],
+) -> Tuple[List[Message], List[Message]]:
+    if messages and messages[-1]["role"] == "assistant":
+        return messages[:-1], messages[-1:]
+    return messages, []
