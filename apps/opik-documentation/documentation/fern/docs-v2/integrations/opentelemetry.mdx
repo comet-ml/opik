@@ -175,6 +175,9 @@ Some other rules apply:
   has no `total_tokens`, Opik calculates it.
 - Opik sets the span type to `llm` when the span has a GenAI or OpenInference model or token usage attribute. Opik sets
   the span type to `tool` when the span has `gen_ai.tool.call.arguments` or `gen_ai.tool.call.result`.
+- A well-known `gen_ai.operation.name` takes precedence over that: `chat`, `text_completion`, `generate_content` and
+  `embeddings` set the span type to `llm`, `execute_tool` sets it to `tool`, and `invoke_agent`, `create_agent`,
+  `invoke_workflow` and `retrieval` set it to `general`. Other values keep the inferred type.
 - When the value of `input`, `output` or `opik.metadata` is a JSON object in a string, Opik adds the keys of the object
   to the field.
 - Opik adds the span events to the metadata of the span. An `exception` event, or a span status of `ERROR`, becomes the

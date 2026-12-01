@@ -90,6 +90,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -1828,6 +1829,90 @@ class OpenTelemetryResourceTest {
                         .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
                         .containsExactly(expectedSpan);
             });
+        }
+
+        Stream<Arguments> genAiOperationNameSetsSpanType() {
+            var toolName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var instructions = RandomStringUtils.secure().nextAlphanumeric(20);
+            var model = RandomStringUtils.secure().nextAlphanumeric(10);
+            var customOperation = RandomStringUtils.secure().nextAlphanumeric(10);
+            return Stream.of(
+                    arguments("chat", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    arguments("text_completion", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    arguments("generate_content", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    arguments("embeddings", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    // Content capture off: only the tool name, which alone used to leave the span general.
+                    arguments("execute_tool", List.of(attribute("gen_ai.tool.name", toolName)), SpanType.tool,
+                            Map.of("name", toolName), Map.of(), null),
+                    // The system instructions would type the span llm.
+                    arguments("invoke_agent", List.of(attribute("gen_ai.system_instructions", instructions)),
+                            SpanType.general, Map.of(), Map.of("gen_ai.system_instructions", instructions), null),
+                    arguments("create_agent", List.of(), SpanType.general, Map.of(), Map.of(), null),
+                    arguments("invoke_workflow", List.of(), SpanType.general, Map.of(), Map.of(), null),
+                    arguments("retrieval", List.of(), SpanType.general, Map.of(), Map.of(), null),
+                    arguments(customOperation, List.of(attribute("gen_ai.request.model", model)), SpanType.llm,
+                            Map.of(), Map.of(), model),
+                    arguments(customOperation, List.of(), SpanType.general, Map.of(), Map.of(), null),
+                    arguments("execute_tool", List.of(attribute("opik.span_type", "guardrail")), SpanType.guardrail,
+                            Map.of(), Map.of(), null));
+        }
+
+        @ParameterizedTest(name = "gen_ai.operation.name {0} types the span")
+        @MethodSource
+        @DisplayName("a well-known gen_ai.operation.name sets the span type, a custom one keeps the inferred type, opik.span_type wins")
+        void genAiOperationNameSetsSpanType(String operationName, List<KeyValue> attributes, SpanType expectedType,
+                Map<String, String> expectedMetadata, Map<String, String> expectedInput, String expectedModel) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var otelSpan = topLevelSpan(Stream.concat(
+                    Stream.of(attribute("gen_ai.operation.name", operationName)), attributes.stream()).toList());
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var metadata = new HashMap<>(expectedMetadata);
+            metadata.put("gen_ai.operation.name", operationName);
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .type(expectedType)
+                    .model(expectedModel)
+                    .metadata(JsonUtils.getMapper().valueToTree(metadata))
+                    .input(expectedInput.isEmpty() ? null : JsonUtils.getMapper().valueToTree(expectedInput))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        private Span topLevelSpan(List<KeyValue> attributes) {
+            var startTimeMs = System.currentTimeMillis() - 1_000;
+            return Span.newBuilder()
+                    .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .setTraceId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                    .setSpanId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                    .setStartTimeUnixNano(startTimeMs * 1_000_000L)
+                    .setEndTimeUnixNano((startTimeMs + 1_000) * 1_000_000L)
+                    .addAllAttributes(attributes)
+                    .build();
+        }
+
+        private com.comet.opik.api.Span expectedTopLevelSpan(Span otelSpan, UUID opikTraceId) {
+            var startTime = Instant.ofEpochMilli(Duration.ofNanos(otelSpan.getStartTimeUnixNano()).toMillis());
+            return com.comet.opik.api.Span.builder()
+                    .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(otelSpan.getSpanId().toByteArray(),
+                            startTime.toEpochMilli()))
+                    .traceId(opikTraceId)
+                    .name(otelSpan.getName())
+                    .type(SpanType.general)
+                    .source(Source.SDK)
+                    .startTime(startTime)
+                    .endTime(Instant.ofEpochMilli(Duration.ofNanos(otelSpan.getEndTimeUnixNano()).toMillis()))
+                    .environment("")
+                    .build();
         }
 
         private ExportTraceServiceRequest exportRequest(List<Span> spans) {
