@@ -607,10 +607,37 @@ describe("Opik - Vercel AI SDK integration", () => {
     );
     expect(totalTokens).toBe(70 + 3000 + 11);
 
-    // The sub-agent's wrapper span is orchestration, not a model call.
+    // The sub-agent's wrapper span is orchestration, not a model call, and
+    // stays under the tool span.
+    const toolSpan = spans.find((span) => span.name === "ai.toolCall");
+    expect(toolSpan).toMatchObject({ type: "tool" });
     const wrapper = spans.find((span) => span.name === "ai.generateText");
-    expect(wrapper).toMatchObject({ type: "general" });
+    expect(wrapper).toMatchObject({
+      type: "general",
+      parentSpanId: toolSpan!.id,
+      input: { prompt: "otel" },
+      output: { text: "notes on otel" },
+    });
     expect(wrapper!.usage).toBeUndefined();
+
+    // The sub-agent's model call is the llm span, under its wrapper.
+    const subAgentCall = llmSpans.find(
+      (span) => span.parentSpanId === wrapper!.id,
+    );
+    expect(subAgentCall).toMatchObject({
+      name: "ai.generateText.doGenerate",
+      model: "mock-model-id",
+      provider: "mock-provider",
+      input: {
+        messages: [{ role: "user", content: [{ type: "text", text: "otel" }] }],
+      },
+      output: { text: "notes on otel" },
+      usage: {
+        prompt_tokens: 1000,
+        completion_tokens: 2000,
+        total_tokens: 3000,
+      },
+    });
   });
 
   it("generateObject", async () => {
