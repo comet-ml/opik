@@ -80,6 +80,14 @@ long_budget=0.15
 failures=0
 fail() { echo "FAIL [$format] $*"; failures=$((failures + 1)); }
 
+# nginx can't share a pattern between maps, so every masking rule repeats the secret-name list: they must all match.
+format=config
+secret_names='api[_-]?key|token|secret|passw(?:or)?d'
+conf=$(docker run --rm --entrypoint cat "$image" /etc/nginx/log-masking.conf)
+rules=$(grep -c '"~\*' <<< "$conf" || true)
+[[ $rules -gt 0 && $(grep -cF "$secret_names" <<< "$conf" || true) -eq $rules ]] ||
+    fail "not every rule in log-masking.conf uses the secret-name list '$secret_names'"
+
 for format in logger-json main; do
     container=$(docker run -d -p "127.0.0.1::$port" -e NGINX_PORT=$port -e NGINX_ACCESS_LOG_FORMAT="$format" \
         -v "$workdir/default.conf.template:/etc/nginx/templates/default.conf.template:ro" "$image")
