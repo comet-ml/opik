@@ -46,9 +46,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code /v1/generate} answer.
  */
 @RequiredArgsConstructor
-final class TopicsTestData {
+public final class TopicsTestData {
 
-    static final String GENERATE_PATH = "/v1/generate";
+    public static final String GENERATE_PATH = "/v1/generate";
 
     private final @NonNull TransactionTemplate template;
     private final @NonNull TransactionTemplateAsync clickHouseTemplate;
@@ -61,7 +61,7 @@ final class TopicsTestData {
      * the {@code i}-th {@link TopicAlgorithm#DIMENSIONS} floats of {@code vectors}. {@code night} is the
      * start of the day after the last trace, so the traces are the window of that night.
      */
-    record Traces(List<UUID> traceIds, List<Instant> createdAt, String[] texts, float[] vectors, Instant night) {
+    public record Traces(List<UUID> traceIds, List<Instant> createdAt, String[] texts, float[] vectors, Instant night) {
 
         /** {@code count} traces of random unit vectors, ten minutes apart, the last one ten minutes before night. */
         static Traces synthetic(int count, Instant night, long seed) {
@@ -111,7 +111,7 @@ final class TopicsTestData {
      * The traces {@code [from, from + count)} as the project's vectors, and the project itself in MySQL, with its
      * {@code last_updated_trace_at} at its latest seeded trace, as the trace writes keep it.
      */
-    void seed(String workspaceId, UUID projectId, int from, int count) {
+    public void seed(String workspaceId, UUID projectId, int from, int count) {
         seed(workspaceId, projectId, from, count, traces.night());
     }
 
@@ -119,7 +119,7 @@ final class TopicsTestData {
      * As {@link #seed(String, UUID, int, int)}, with each trace's time moved from the traces' night to {@code night},
      * so the window keeps the same traces.
      */
-    void seed(String workspaceId, UUID projectId, int from, int count, Instant night) {
+    public void seed(String workspaceId, UUID projectId, int from, int count, Instant night) {
         var shift = Duration.between(traces.night(), night);
         var lastTrace = traces.createdAt().get(from + count - 1).plus(shift);
         template.inTransaction(WRITE, handle -> handle.execute("""
@@ -153,7 +153,7 @@ final class TopicsTestData {
     }
 
     /** The project's row in MySQL, with no trace written yet; kept as it is when it exists. */
-    void project(String workspaceId, UUID projectId) {
+    public void project(String workspaceId, UUID projectId) {
         template.inTransaction(WRITE, handle -> handle.execute(
                 "INSERT IGNORE INTO projects (id, name, workspace_id) VALUES (?, ?, ?)",
                 projectId.toString(), "topics-" + projectId, workspaceId));
@@ -164,7 +164,7 @@ final class TopicsTestData {
      * {@code night} or a minute ago, whichever is earlier, and a topic of {@code size} traces. The labels are not
      * complete yet.
      */
-    void savedList(String workspaceId, UUID projectId, Instant night, int size) {
+    public void savedList(String workspaceId, UUID projectId, Instant night, int size) {
         var runId = newId();
         // Never in the future: a labelling pass waits topics.arrival.timeout past its list's save.
         var later = night.plus(Duration.ofHours(2));
@@ -218,13 +218,13 @@ final class TopicsTestData {
     }
 
     /** Asserts {@code actual} equals {@code expected} field by field, comparing a JSON stats node by its value. */
-    static <T> void assertRecursively(T actual, T expected) {
+    public static <T> void assertRecursively(T actual, T expected) {
         assertThat(actual).usingRecursiveComparison()
                 .withEqualsForType(Objects::equals, ObjectNode.class)
                 .isEqualTo(expected);
     }
 
-    static UUID newId() {
+    public static UUID newId() {
         return Generators.timeBasedEpochGenerator().generate();
     }
 
@@ -238,13 +238,13 @@ final class TopicsTestData {
         return vector;
     }
 
-    List<Topic> topics(UUID projectId) {
+    public List<Topic> topics(UUID projectId) {
         return template.inTransaction(READ_ONLY, handle -> workspacesOf(handle, "topics", projectId).stream()
                 .flatMap(workspaceId -> handle.attach(TopicDAO.class).findByProject(workspaceId, projectId).stream())
                 .toList());
     }
 
-    TopicProject topicProject(UUID projectId) {
+    public TopicProject topicProject(UUID projectId) {
         var rows = template.inTransaction(READ_ONLY,
                 handle -> workspacesOf(handle, "topic_projects", projectId).stream()
                         .flatMap(workspaceId -> handle.attach(TopicProjectDAO.class)
@@ -492,7 +492,7 @@ final class TopicsTestData {
     }
 
     /** opik-inference's {@code /v1/generate} response with {@code output} as its result. */
-    static ResponseDefinitionBuilder answer(JsonNode output, int delayMillis) {
+    public static ResponseDefinitionBuilder answer(JsonNode output, int delayMillis) {
         ObjectNode body = InferenceJson.MAPPER.createObjectNode();
         body.put("request_id", "r-1");
         body.putObject("usage").put("input_tokens", 1_000).put("output_tokens", 200);

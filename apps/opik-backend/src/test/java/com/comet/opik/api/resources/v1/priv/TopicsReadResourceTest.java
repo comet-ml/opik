@@ -52,6 +52,7 @@ import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.util.Duration;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.Result;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -71,6 +72,8 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
@@ -263,6 +266,7 @@ class TopicsReadResourceTest {
                 stats(first, 2, total, false, Map.of(today.minusDays(25), 1L, today.minusDays(1), 3L, today, 2L)),
                 stats(newborn, 3, total, true, Map.of(today, 5L))));
         assertThat(durationStatuses()).containsExactly("ready");
+        assertThat(topicsCounts(caller.workspaceId())).isPositive();
     }
 
     @ParameterizedTest
@@ -279,6 +283,7 @@ class TopicsReadResourceTest {
 
         assertThat(body).isEqualTo(window(expectedToday).status(ProjectTopics.Status.DISABLED).build());
         assertThat(durationStatuses()).containsExactly("disabled");
+        assertThat(topicsCounts(caller.workspaceId())).isZero();
     }
 
     @Test
@@ -373,6 +378,7 @@ class TopicsReadResourceTest {
                 Instant.now().truncatedTo(ChronoUnit.MICROS));
 
         assertBody(caller, projectId, window(today()).status(ProjectTopics.Status.DISABLED).build());
+        assertThat(topicsCounts(caller.workspaceId())).isZero();
         topics.optIn(caller.workspaceId());
         assertBody(caller, projectId, readyBody(savedAt, 0, null, Map.of(), stats(live, 1, 0, false, Map.of())));
     }
@@ -619,7 +625,7 @@ class TopicsReadResourceTest {
     }
 
     @Test
-    @DisplayName("404 for a project of another workspace, with no read and no duration")
+    @DisplayName("404 for a project of another workspace, with no ClickHouse read and no duration")
     void otherWorkspacesProject() {
         var caller = topics.caller();
         var projectId = topics.project(topics.caller());
@@ -628,6 +634,7 @@ class TopicsReadResourceTest {
             assertThat(response.getStatus()).isEqualTo(404);
         }
         assertThat(durationStatuses()).isEmpty();
+        assertThat(topicsCounts(caller.workspaceId())).isZero();
     }
 
     @Test
@@ -856,6 +863,21 @@ class TopicsReadResourceTest {
         return TopicsMetricsReader.points(metricReader, API_DURATION).stream()
                 .map(point -> point.get("status"))
                 .toList();
+    }
+
+    /** The Topics count queries ClickHouse finished for the workspace, read from its query log. */
+    private long topicsCounts(String workspaceId) {
+        return Mono.from(connectionFactory.create())
+                .flatMapMany(connection -> Flux.from(connection.createStatement("SYSTEM FLUSH LOGS").execute())
+                        .flatMap(Result::getRowsUpdated)
+                        .thenMany(Flux.from(connection.createStatement("""
+                                SELECT count() AS reads FROM system.query_log
+                                WHERE type = 'QueryFinish' AND is_initial_query
+                                AND log_comment LIKE '%topics:count%'
+                                AND position(log_comment, :workspace_id) > 0
+                                """).bind("workspace_id", workspaceId).execute()))
+                        .flatMap(result -> result.map((row, metadata) -> row.get("reads", Long.class))))
+                .blockLast();
     }
 
     /** The cache put is asynchronous: waits until the entry is readable, before the test changes what it caches. */

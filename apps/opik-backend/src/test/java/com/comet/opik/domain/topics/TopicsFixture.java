@@ -18,25 +18,25 @@ import java.util.UUID;
  * for it, the expected output of each step of the discovery run. {@code generate.py} there regenerates the expected
  * outputs; its docstring lists the inputs.
  */
-final class TopicsFixture {
+public final class TopicsFixture {
 
     static final int DIMENSIONS = TopicEmbedding.DIMENSIONS;
     private static final String DIR = "/topics/fixture/";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    final Instant night;
-    final List<UUID> traceIds = new ArrayList<>();
-    final List<Instant> createdAt = new ArrayList<>();
-    final String[] intents;
-    final float[] vectors;
+    public final Instant night;
+    public final List<UUID> traceIds = new ArrayList<>();
+    public final List<Instant> createdAt = new ArrayList<>();
+    public final String[] intents;
+    public final float[] vectors;
     final float[] centres;
     /** The unit centres of the backend's grouping ({@code java_kmeans.json}). */
     final float[] discoveryCentres;
-    final JsonNode expected;
+    public final JsonNode expected;
     /** The recorded author answer on scikit-learn's grouping, in the per-cluster form the service reads. */
     final JsonNode answer;
     /** The same answer on the backend's grouping, in the per-cluster form. */
-    final JsonNode discoveryAnswer;
+    public final JsonNode discoveryAnswer;
     /** The backend's k-means grouping of the window, per unique text, that {@code expected.json} was built on. */
     final int[] javaGroups;
 
@@ -59,7 +59,7 @@ final class TopicsFixture {
         javaGroups = ints(json("java_kmeans.json").get("groups"));
     }
 
-    static TopicsFixture load() {
+    public static TopicsFixture load() {
         return new TopicsFixture();
     }
 
@@ -86,7 +86,7 @@ final class TopicsFixture {
         return out;
     }
 
-    int size() {
+    public int size() {
         return intents.length;
     }
 
