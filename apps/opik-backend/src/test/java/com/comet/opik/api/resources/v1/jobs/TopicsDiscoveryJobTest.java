@@ -166,8 +166,7 @@ class TopicsDiscoveryJobTest {
         this.planner = planner;
         this.lockService = lockService;
         this.projectClient = new ProjectResourceClient(client, baseUrl, PodamFactoryUtils.newPodamFactory());
-        this.data = new TopicsTestData(template, clickHouseTemplate, vectorsDAO, new TopicsTestData.Traces(
-                FIXTURE.traceIds, FIXTURE.createdAt, FIXTURE.intents, FIXTURE.vectors, FIXTURE.night));
+        this.data = new TopicsTestData(template, clickHouseTemplate, vectorsDAO, FIXTURE.traces());
     }
 
     @AfterAll
@@ -188,7 +187,7 @@ class TopicsDiscoveryJobTest {
                 + "WHERE run_status IN ('queued', 'running', 'cancelling')"));
         opikConfig.getTopics().setEnabledWorkspaces("");
         wireMock.resetAll();
-        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer,
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer(),
                 0)));
     }
 

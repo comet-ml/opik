@@ -24,21 +24,31 @@ public final class TopicsFixture {
     private static final String DIR = "/topics/fixture/";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    public final Instant night;
-    public final List<UUID> traceIds = new ArrayList<>();
-    public final List<Instant> createdAt = new ArrayList<>();
-    public final String[] intents;
-    public final float[] vectors;
+    final Instant night;
+    final List<UUID> traceIds = new ArrayList<>();
+    final List<Instant> createdAt = new ArrayList<>();
+    final String[] intents;
+    final float[] vectors;
     final float[] centres;
     /** The unit centres of the backend's grouping ({@code java_kmeans.json}). */
     final float[] discoveryCentres;
-    public final JsonNode expected;
+    final JsonNode expected;
     /** The recorded author answer on scikit-learn's grouping, in the per-cluster form the service reads. */
     final JsonNode answer;
     /** The same answer on the backend's grouping, in the per-cluster form. */
-    public final JsonNode discoveryAnswer;
+    final JsonNode discoveryAnswer;
     /** The backend's k-means grouping of the window, per unique text, that {@code expected.json} was built on. */
     final int[] javaGroups;
+
+    /** The fixture's traces, for a test outside this package to seed its projects with. */
+    public TopicsTestData.Traces traces() {
+        return new TopicsTestData.Traces(traceIds, createdAt, intents, vectors, night);
+    }
+
+    /** The recorded discovery answer, for a test outside this package to stub opik-inference with. */
+    public JsonNode discoveryAnswer() {
+        return discoveryAnswer;
+    }
 
     private TopicsFixture() {
         var window = json("window.json");
