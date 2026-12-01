@@ -5,6 +5,7 @@ import { Button } from "@/ui/button";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { useUserApiKey } from "@/store/AppStore";
 import { maskAPIKey } from "@/lib/utils";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 
 const CopyApiKeyButton: React.FC = () => {
   const apiKey = useUserApiKey();
@@ -14,6 +15,7 @@ const CopyApiKeyButton: React.FC = () => {
 
   const handleCopy = () => {
     copy(apiKey);
+    trackEvent(OpikEvent.ONBOARDING_API_KEY_COPIED);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };

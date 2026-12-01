@@ -92,10 +92,18 @@ const ConnectAgentStep: React.FC = () => {
   const primaryReady = isOllieTab ? connected : traceReceived;
 
   const handleViewTraces = () => {
+    trackEvent(OpikEvent.ONBOARDING_EXPLORE_CLICKED, {
+      trace_received: traceReceived,
+    });
     goToStep(AGENT_ONBOARDING_STEPS.DONE, {
       agentName,
       traceId: firstTraceId,
     });
+  };
+
+  const handleBack = () => {
+    trackEvent(OpikEvent.ONBOARDING_BACK_CLICKED);
+    goToStep(AGENT_ONBOARDING_STEPS.AGENT_NAME, { agentName });
   };
 
   const selectedIntegration = selectedIntegrationId
@@ -103,6 +111,7 @@ const ConnectAgentStep: React.FC = () => {
     : undefined;
 
   const handleTabChange = (value: string) => {
+    trackEvent(OpikEvent.ONBOARDING_TAB_CHANGED, { tab: value });
     setActiveTab(value);
     setSelectedIntegrationId(null);
   };
@@ -234,9 +243,7 @@ const ConnectAgentStep: React.FC = () => {
           <Button
             variant="outline"
             className="mr-auto gap-1.5"
-            onClick={() =>
-              goToStep(AGENT_ONBOARDING_STEPS.AGENT_NAME, { agentName })
-            }
+            onClick={handleBack}
             id="onboarding-step2-back"
             data-fs-element="onboarding-step2-back"
           >

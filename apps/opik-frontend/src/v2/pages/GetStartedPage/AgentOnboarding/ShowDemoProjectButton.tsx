@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "@/ui/button";
 import { useActiveWorkspaceName } from "@/store/AppStore";
 import useDemoProject from "@/api/projects/useDemoProject";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 
 const ShowDemoProjectButton: React.FC = () => {
   const workspaceName = useActiveWorkspaceName();
@@ -45,6 +46,7 @@ const ShowDemoProjectButton: React.FC = () => {
           workspaceName,
           projectId: demoProject.id,
         }}
+        onClick={() => trackEvent(OpikEvent.ONBOARDING_DEMO_PROJECT_CLICKED)}
       >
         Show me a demo project
         <ChevronsRight className="size-3.5" />

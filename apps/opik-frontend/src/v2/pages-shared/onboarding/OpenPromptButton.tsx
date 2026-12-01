@@ -85,7 +85,7 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({
   const handleCopy = () => {
     copy(prompt);
     onAction?.();
-    trackEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action: "copy" });
+    trackEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action: "copy_menu" });
     toast({ description: "Prompt copied to clipboard" });
   };
 
