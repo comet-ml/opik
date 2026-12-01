@@ -7,16 +7,15 @@ export const getSparklinePaths = (
   width: number,
   height: number,
 ): SparklinePaths => {
-  const days = values.filter((value) => value !== null);
-  if (!days.length) return { line: "", area: "" };
+  const counts = values.filter((value) => value !== null);
+  if (!counts.length) return { line: "", area: "" };
 
-  const max = Math.max(1, ...days);
-  const points = (days.length > 1 ? days : [days[0], days[0]]).map(
-    (value, i, all) => [
-      (i * width) / (all.length - 1),
-      height - (value / max) * height,
-    ],
-  );
+  const max = Math.max(1, ...counts);
+  const spread = counts.length > 1 ? counts : [counts[0], counts[0]];
+  const points = spread.map((value, i) => [
+    (i * width) / (spread.length - 1),
+    height - (value / max) * height,
+  ]);
   const line = points.map(([x, y], i) => `${i ? "L" : "M"}${x} ${y}`).join(" ");
   return { line, area: `${line} L${width} ${height} L0 ${height} Z` };
 };

@@ -1,3 +1,4 @@
+import compact from "lodash/compact";
 import sum from "lodash/sum";
 import { ProjectTopics, TopicDayCount } from "@/types/topics";
 
@@ -5,12 +6,14 @@ import { ProjectTopics, TopicDayCount } from "@/types/topics";
 // today last (the read API's contract), so both weeks are positions from its end. Today is still filling in, so it is
 // in neither.
 const TREND_DAYS = 7;
+// Both weeks and today.
+const WINDOW_DAYS = 2 * TREND_DAYS + 1;
 // Under this many traces in the two weeks together, a change in points says little.
 const MIN_TRACES_TO_COMPARE = 20;
 
 const lastWeek = <T>(items: T[]) => items.slice(-(TREND_DAYS + 1), -1);
 const weekBefore = <T>(items: T[]) =>
-  items.slice(-(2 * TREND_DAYS + 1), -(TREND_DAYS + 1));
+  items.slice(-WINDOW_DAYS, -(TREND_DAYS + 1));
 
 // Why a topic shows no weekly change. The panel says it instead of a value.
 export enum NO_CHANGE_REASON {
@@ -40,16 +43,15 @@ export type ProjectTrendWindow = {
 
 const getDayTotals = (
   data: Pick<ProjectTopics, "topics" | "other">,
-): number[] =>
-  [...data.topics, ...(data.other ? [data.other] : [])].reduce<number[]>(
-    (acc, { series }) => {
-      series.forEach(({ count }, i) => {
-        acc[i] = (acc[i] ?? 0) + count;
-      });
-      return acc;
-    },
-    [],
-  );
+): number[] => {
+  const totals: number[] = [];
+  for (const { series } of compact([...data.topics, data.other])) {
+    series.forEach(({ count }, i) => {
+      totals[i] = (totals[i] ?? 0) + count;
+    });
+  }
+  return totals;
+};
 
 type ProjectTrendWindowParams = {
   days: string[];
@@ -58,24 +60,40 @@ type ProjectTrendWindowParams = {
   labelledFrom?: string;
 };
 
+const getProjectNoChange = ({
+  beforeFrom,
+  labelledFrom,
+  total,
+  totalBefore,
+}: Omit<ProjectTrendWindow, "noChange"> & {
+  labelledFrom?: string;
+}): NO_CHANGE_REASON | null => {
+  if (beforeFrom === null || totalBefore === 0) {
+    return NO_CHANGE_REASON.tooYoung;
+  }
+  // Labelling started inside the earlier week, so it is not a full week.
+  if (labelledFrom && labelledFrom > beforeFrom) {
+    return NO_CHANGE_REASON.tooYoung;
+  }
+  if (total === 0) return NO_CHANGE_REASON.noRecentTraces;
+  return null;
+};
+
 export const getProjectTrendWindow = ({
   days,
   dayTotals,
   labelledFrom,
 }: ProjectTrendWindowParams): ProjectTrendWindow => {
-  // The read API may send a shorter window: with fewer than 15 days there is no earlier week.
-  const beforeFrom =
-    days.length >= 2 * TREND_DAYS + 1 ? days.at(-(2 * TREND_DAYS + 1))! : null;
+  // The read API may send a shorter window: with fewer than WINDOW_DAYS days there is no earlier week.
+  const beforeFrom = days.length >= WINDOW_DAYS ? days.at(-WINDOW_DAYS)! : null;
   const total = sum(lastWeek(dayTotals));
   const totalBefore = sum(weekBefore(dayTotals));
-  const noChange =
-    beforeFrom === null ||
-    (labelledFrom && labelledFrom > beforeFrom) ||
-    totalBefore === 0
-      ? NO_CHANGE_REASON.tooYoung
-      : total === 0
-        ? NO_CHANGE_REASON.noRecentTraces
-        : null;
+  const noChange = getProjectNoChange({
+    beforeFrom,
+    labelledFrom,
+    total,
+    totalBefore,
+  });
   return { beforeFrom, total, totalBefore, noChange };
 };
 
