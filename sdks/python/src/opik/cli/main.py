@@ -1,7 +1,6 @@
 """Main CLI entry point for Opik."""
 
 import sys
-
 from importlib import metadata
 from typing import Optional
 
