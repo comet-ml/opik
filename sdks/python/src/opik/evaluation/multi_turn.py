@@ -2,7 +2,6 @@
 under test, and the suite assertions judge it."""
 
 import json
-import logging
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
 
 from opik import context_storage, id_helpers, opik_context
@@ -19,8 +18,6 @@ from opik.message_processing.processors import message_processors_chain
 
 if TYPE_CHECKING:
     from opik.api_objects.dataset.test_suite import types as suite_types
-
-LOGGER = logging.getLogger(__name__)
 
 Message = Dict[str, Any]
 
@@ -176,7 +173,7 @@ def _run_in_conversation_span(
 
 
 def _conversation_messages(trace_id: str, thread_id: str) -> List[Message]:
-    """One user and one assistant message for each top-level call in the conversation."""
+    """One user and one assistant message for each top-level call."""
     client = opik_client.get_global_client()
     emulator = message_processors_chain.get_local_emulator_message_processor(
         client.__internal_api__message_processor__
@@ -193,7 +190,7 @@ def _conversation_messages(trace_id: str, thread_id: str) -> List[Message]:
         if parents.get(turn.id) == thread_id
     ]
     if not turns:
-        LOGGER.warning(
+        raise ValueError(
             "The conversation has no turns. Decorate the agent that the "
             "run_multi_turn_tests task calls with @opik.track."
         )
@@ -208,6 +205,8 @@ def _turn_messages(turn: models.SpanModel) -> List[Message]:
 
 
 def _text(value: Any) -> str:
+    if value is None:
+        return ""
     if isinstance(value, dict):
         value = {key: item for key, item in value.items() if key != "thread_id"}
         if len(value) == 1:

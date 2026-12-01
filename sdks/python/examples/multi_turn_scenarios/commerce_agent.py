@@ -78,7 +78,9 @@ def commerce_agent(message: str, thread_id: str) -> str:
         messages.append({"role": "assistant", "content": response.content})
 
         if response.stop_reason != "tool_use":
-            return "".join(b.text for b in response.content if b.type == "text")
+            return "".join(
+                block.text for block in response.content if block.type == "text"
+            )
 
         messages.append(
             {
