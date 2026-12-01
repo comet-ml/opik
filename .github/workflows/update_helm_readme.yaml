@@ -59,7 +59,9 @@ jobs:
         if git push --force-with-lease="refs/heads/$HEAD_REF:$HEAD_SHA" origin "HEAD:refs/heads/$HEAD_REF"; then
           exit 0
         fi
-        tip=$(git ls-remote origin "refs/heads/$HEAD_REF" | cut -f1)
+        # No pipe: the default `bash -e` shell has no pipefail, so a failed lookup must abort here
+        tip=$(git ls-remote origin "refs/heads/$HEAD_REF")
+        tip=${tip%%[[:space:]]*}
         if [ "$tip" != "$HEAD_SHA" ]; then
           echo "::notice::Branch '$HEAD_REF' was deleted or moved since this event; skipping. A newer run regenerates docs if needed."
           exit 0
