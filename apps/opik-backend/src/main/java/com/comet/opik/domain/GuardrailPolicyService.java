@@ -30,6 +30,7 @@ import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -74,7 +75,8 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
 
     @Override
     public UUID create(@NonNull GuardrailPolicy policy) {
-        var newPolicy = withValidRules(policy).toBuilder()
+        var valid = withValidRules(policy);
+        var newPolicy = valid.policy().toBuilder()
                 .id(policy.id() == null ? idGenerator.generateId() : policy.id())
                 .build();
         IdGenerator.validateVersion(newPolicy.id(), "guardrail policy");
@@ -82,7 +84,7 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
         String userName = requestContext.get().getUserName();
 
         template.inTransaction(WRITE, handle -> {
-            requireUsableModels(handle, newPolicy, workspaceId);
+            requireUsableModels(handle, valid.modelRules(), workspaceId);
             var dao = handle.attach(GuardrailPolicyDAO.class);
             try {
                 dao.save(newPolicy, workspaceId, userName);
@@ -137,12 +139,13 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
 
     @Override
     public void update(@NonNull UUID id, @NonNull GuardrailPolicy policy) {
-        var updatedPolicy = withValidRules(policy).toBuilder().id(id).build();
+        var valid = withValidRules(policy);
+        var updatedPolicy = valid.policy().toBuilder().id(id).build();
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
         template.inTransaction(WRITE, handle -> {
-            requireUsableModels(handle, updatedPolicy, workspaceId);
+            requireUsableModels(handle, valid.modelRules(), workspaceId);
             var dao = handle.attach(GuardrailPolicyDAO.class);
             int updated;
             try {
@@ -176,29 +179,23 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
     }
 
     /**
-     * A rule names a fine-tuned model only when the model is the workspace's and has a serving run, a completed
-     * training run. Checked under the model row's lock, which the model's delete takes too: a rule committed between
-     * the delete's own check and the model's delete would otherwise name a deleted model. Taken before the policy is
-     * written, so the lock order is always model, then policy.
+     * A rule names a fine-tuned model only when the model is the workspace's and has a serving run, the rule of
+     * {@link GuardrailModelRules}. Checked under the model row's lock, which the model's delete takes too: a rule
+     * committed between the delete's own check and the model's delete would otherwise name a deleted model. Taken
+     * before the policy is written, so the lock order is always model, then policy.
+     *
+     * @param modelRules the model each custom classifier rule names, by the rule's index
      */
-    private static void requireUsableModels(Handle handle, GuardrailPolicy policy, String workspaceId) {
+    private static void requireUsableModels(Handle handle, Map<Integer, UUID> modelRules, String workspaceId) {
         var models = handle.attach(GuardrailModelDAO.class);
-        for (int index = 0; index < policy.rules().size(); index++) {
-            var rule = policy.rules().get(index);
-            if (rule.type() != GuardrailType.CUSTOM_CLASSIFIER || !rule.config().has(GuardrailQuestions.MODEL_ID)) {
-                continue;
-            }
-            var modelId = UUID.fromString(rule.config().get(GuardrailQuestions.MODEL_ID).asText());
+        modelRules.forEach((index, modelId) -> {
             var path = "rules[%d].config.%s".formatted(index, GuardrailQuestions.MODEL_ID);
             if (models.lock(modelId, workspaceId).isEmpty()) {
-                throw new BadRequestException("%s names no guardrail model of the workspace".formatted(path));
+                throw GuardrailModelRules.notFound(path);
             }
             var model = models.findById(modelId, workspaceId).orElseThrow();
-            if (model.servingRunId() == null) {
-                throw new BadRequestException(
-                        "%s names a model with no completed training run, which a rule cannot use yet".formatted(path));
-            }
-        }
+            GuardrailModelRules.requireServingRun(model.servingRunId(), path);
+        });
     }
 
     private void saveRules(GuardrailPolicyDAO dao, GuardrailPolicy policy, String userName) {
@@ -215,10 +212,15 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
         return exception;
     }
 
+    /** A policy with its rules checked and normalized, and the model each custom classifier rule names, by index. */
+    private record ValidPolicy(GuardrailPolicy policy, Map<Integer, UUID> modelRules) {
+    }
+
     /** Checks every rule and keeps only the settings its type uses, so stored configs hold nothing else. */
-    private static GuardrailPolicy withValidRules(GuardrailPolicy policy) {
+    private static ValidPolicy withValidRules(GuardrailPolicy policy) {
         var types = EnumSet.noneOf(GuardrailType.class);
         var rules = new ArrayList<GuardrailPolicyRule>(policy.rules().size());
+        var modelRules = new LinkedHashMap<Integer, UUID>();
         for (int index = 0; index < policy.rules().size(); index++) {
             var rule = policy.rules().get(index);
             if (!types.add(rule.type())) {
@@ -226,12 +228,16 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
                         "rules[%d].type '%s' is repeated: a policy holds at most one rule per type"
                                 .formatted(index, rule.type()));
             }
-            rules.add(rule.toBuilder().config(config(index, rule)).build());
+            var config = config(index, rule);
+            if (config.has(GuardrailQuestions.MODEL_ID)) {
+                modelRules.put(index, UUID.fromString(config.get(GuardrailQuestions.MODEL_ID).asText()));
+            }
+            rules.add(rule.toBuilder().config(config).build());
         }
-        return policy.toBuilder()
+        return new ValidPolicy(policy.toBuilder()
                 .executionScope(Optional.ofNullable(policy.executionScope()).orElse(GuardrailExecutionScope.ON_REQUEST))
                 .rules(rules)
-                .build();
+                .build(), modelRules);
     }
 
     private static JsonNode config(int index, GuardrailPolicyRule rule) {

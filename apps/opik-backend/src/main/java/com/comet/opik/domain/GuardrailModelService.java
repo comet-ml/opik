@@ -242,7 +242,11 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
     public GuardrailModelCheck findForCheck(@NonNull String workspaceId, @NonNull UUID id) {
         return template.inTransaction(READ_ONLY, handle -> handle.attach(GuardrailModelDAO.class)
                 .findById(id, workspaceId))
-                .map(model -> new GuardrailModelCheck(model.id(), model.config().prompt(), model.servingRunId()))
+                .map(model -> GuardrailModelCheck.builder()
+                        .id(model.id())
+                        .prompt(model.config().prompt())
+                        .servingRunId(model.servingRunId())
+                        .build())
                 .orElse(null);
     }
 
