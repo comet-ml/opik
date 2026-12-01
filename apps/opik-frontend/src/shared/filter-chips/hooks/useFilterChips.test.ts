@@ -412,6 +412,15 @@ describe("useFilterChips", () => {
       expect(readSeen()).toEqual(["duration", "with_errors", "type"]);
     });
 
+    it("replaces a malformed seen list", () => {
+      localStorage.setItem(SEEN_KEY, JSON.stringify("type"));
+      setup({
+        pinned: ["with_errors", "type"],
+        defaultPinned: ["with_errors", "type"],
+      });
+      expect(readSeen()).toEqual(["with_errors", "type"]);
+    });
+
     it("pins every missing default once for pins saved before seen defaults were recorded", () => {
       const { result } = setup({
         pinned: ["duration"],

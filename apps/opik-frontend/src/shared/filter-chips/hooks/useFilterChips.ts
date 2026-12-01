@@ -76,13 +76,17 @@ const useFilterChips = ({
   const [seenDefaultPinned, setSeenDefaultPinned] = useLocalStorageState<
     string[]
   >(getSeenDefaultPinnedChipsStorageKey(tableId));
+  const seenDefaults = useMemo(
+    () => (Array.isArray(seenDefaultPinned) ? seenDefaultPinned : []),
+    [seenDefaultPinned],
+  );
 
   // A saved pin list replaces the defaults, so a default added after it was saved
   // is pinned once. Lists saved before the seen defaults were recorded get every
   // missing default once; a default unpinned after that stays unpinned.
   const newDefaultPinned = useMemo(
-    () => difference(defaultPinned, seenDefaultPinned ?? [], storedPinnedIds),
-    [storedPinnedIds, seenDefaultPinned, defaultPinned],
+    () => difference(defaultPinned, seenDefaults, storedPinnedIds),
+    [storedPinnedIds, seenDefaults, defaultPinned],
   );
 
   const pinnedIds = useMemo(
@@ -98,13 +102,13 @@ const useFilterChips = ({
     }
     // A union, so a default that drops out for a while (a permission still
     // loading) is not treated as new when it comes back.
-    const unseen = difference(defaultPinned, seenDefaultPinned ?? []);
+    const unseen = difference(defaultPinned, seenDefaults);
     if (unseen.length > 0) {
-      setSeenDefaultPinned((prev = []) => uniq([...prev, ...unseen]));
+      setSeenDefaultPinned(uniq([...seenDefaults, ...unseen]));
     }
   }, [
     newDefaultPinned,
-    seenDefaultPinned,
+    seenDefaults,
     defaultPinned,
     setPinnedIds,
     setSeenDefaultPinned,
