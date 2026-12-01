@@ -5,10 +5,12 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "@/ui/button";
 import { useActiveWorkspaceName } from "@/store/AppStore";
 import useDemoProject from "@/api/projects/useDemoProject";
-import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
+import { OpikEvent } from "@/lib/analytics/tracking";
+import { useTrackOnboardingEvent } from "./AgentOnboardingContext";
 
 const ShowDemoProjectButton: React.FC = () => {
   const workspaceName = useActiveWorkspaceName();
+  const trackOnboardingEvent = useTrackOnboardingEvent();
   const { data: demoProject, pollExpired } = useDemoProject({
     workspaceName,
     poll: true,
@@ -46,7 +48,9 @@ const ShowDemoProjectButton: React.FC = () => {
           workspaceName,
           projectId: demoProject.id,
         }}
-        onClick={() => trackEvent(OpikEvent.ONBOARDING_DEMO_PROJECT_CLICKED)}
+        onClick={() =>
+          trackOnboardingEvent(OpikEvent.ONBOARDING_DEMO_PROJECT_CLICKED)
+        }
       >
         Show me a demo project
         <ChevronsRight className="size-3.5" />

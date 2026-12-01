@@ -87,7 +87,7 @@ const SetupProgressSteps: React.FC<SetupProgressStepsProps> = ({
   const statuses = getStatuses(rows, isSetupStarted(progress));
 
   return (
-    <>
+    <div role="status" aria-live="polite">
       {rows.map((row, index) => {
         const status = statuses[index];
         const isActive = status === "active";
@@ -113,7 +113,7 @@ const SetupProgressSteps: React.FC<SetupProgressStepsProps> = ({
           </TimelineStep>
         );
       })}
-    </>
+    </div>
   );
 };
 

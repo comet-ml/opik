@@ -7,12 +7,13 @@ import { useTheme } from "@/contexts/theme-provider";
 import { THEME_MODE } from "@/constants/theme";
 import useProjectCreateMutation from "@/api/projects/useProjectCreateMutation";
 import { PROJECT_NAME_MAX_LENGTH } from "@/types/projects";
-import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
+import { OpikEvent } from "@/lib/analytics/tracking";
 import {
   useAgentOnboarding,
   AGENT_ONBOARDING_STEPS,
   OPIK_SKILLS_ONBOARDING_FLOW,
   useOnboardingFlow,
+  useTrackOnboardingEvent,
 } from "./AgentOnboardingContext";
 import onboardingImageLightUrl from "/images/onboarding_image_light.svg";
 import onboardingImageDarkUrl from "/images/onboarding_image_dark.svg";
@@ -26,6 +27,7 @@ const AgentNameStep: React.FC = () => {
   const [error, setError] = useState("");
   const agentCreatesProject =
     useOnboardingFlow() === OPIK_SKILLS_ONBOARDING_FLOW;
+  const trackOnboardingEvent = useTrackOnboardingEvent();
 
   const { mutateAsync: createProject, isPending } = useProjectCreateMutation({
     showErrorToast: false,
@@ -43,7 +45,7 @@ const AgentNameStep: React.FC = () => {
         await createProject({ project: { name: trimmedName } });
       }
 
-      trackEvent(OpikEvent.ONBOARDING_AGENT_NAME_SUBMITTED, {
+      trackOnboardingEvent(OpikEvent.ONBOARDING_AGENT_NAME_SUBMITTED, {
         agent_name: trimmedName,
       });
 

@@ -12,12 +12,14 @@ const AgentOnboardingSteps: React.FC = () => {
   const { currentStep } = useAgentOnboarding();
 
   switch (currentStep) {
+    case AGENT_ONBOARDING_STEPS.AGENT_NAME:
+      return <AgentNameStep />;
     case AGENT_ONBOARDING_STEPS.CONNECT_AGENT:
       return <ConnectAgentStep />;
     case AGENT_ONBOARDING_STEPS.DEMO_LOADING:
       return <DemoLoadingStep />;
     default:
-      return <AgentNameStep />;
+      return null;
   }
 };
 

@@ -12,7 +12,8 @@ import {
   ButtonWithDropdownTrigger,
 } from "@/ui/button-with-dropdown";
 import { useToast } from "@/ui/use-toast";
-import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
+import { OpikEvent } from "@/lib/analytics/tracking";
+import { useTrackOnboardingEvent } from "@/v2/pages/GetStartedPage/AgentOnboarding/AgentOnboardingContext";
 
 type AgentDeeplink = {
   action: string;
@@ -67,13 +68,14 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({
   onAction,
 }) => {
   const { toast } = useToast();
+  const trackOnboardingEvent = useTrackOnboardingEvent();
 
   // An app link fails silently when the app is not installed or has not
   // registered its handler yet, so the prompt always lands on the clipboard too.
   const handleOpen = ({ action, agent, href }: AgentDeeplink) => {
     copy(prompt);
     onAction?.();
-    trackEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action });
+    trackOnboardingEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action });
     toast({
       title: `Opening ${agent}…`,
       description:
@@ -85,7 +87,9 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({
   const handleCopy = () => {
     copy(prompt);
     onAction?.();
-    trackEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action: "copy_menu" });
+    trackOnboardingEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, {
+      action: "copy_menu",
+    });
     toast({ description: "Prompt copied to clipboard" });
   };
 

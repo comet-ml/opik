@@ -10,12 +10,13 @@ import usePluginsStore from "@/store/PluginsStore";
 import { useUserApiKey } from "@/store/AppStore";
 import useSandboxConnectionStatus from "@/api/agent-sandbox/useSandboxConnectionStatus";
 import { RunnerConnectionStatus } from "@/types/agent-sandbox";
-import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
+import { OpikEvent } from "@/lib/analytics/tracking";
 import {
   useAgentOnboarding,
   AGENT_ONBOARDING_STEPS,
   OPIK_SKILLS_ONBOARDING_FLOW,
   useOnboardingFlow,
+  useTrackOnboardingEvent,
 } from "./AgentOnboardingContext";
 import useAgentSetupProgress from "./useAgentSetupProgress";
 import AgentOnboardingCard from "./AgentOnboardingCard";
@@ -24,7 +25,7 @@ import InstallWithAITab from "@/v2/pages-shared/onboarding/InstallWithAITab";
 import ManualIntegrationList from "./ManualIntegrationList";
 import ManualIntegrationDetail from "./ManualIntegrationDetail";
 import ShowDemoProjectButton from "./ShowDemoProjectButton";
-import CopyApiKeyButton from "@/v2/pages-shared/onboarding/CopyApiKeyButton";
+import CopyApiKeyButton from "./CopyApiKeyButton";
 import { INTEGRATIONS } from "@/constants/integrations";
 import { SLACK_LINK } from "@/v2/pages-shared/onboarding/IntegrationExplorer/components/HelpLinks";
 
@@ -41,6 +42,7 @@ const ConnectAgentStep: React.FC = () => {
   // Variants: "control" = AI-assisted tab shows "Install with AI" (Opik skills prompt); "connect-to-ollie" = AI-assisted tab shows "Connect to Ollie"; "manual" = bypasses this modal entirely and renders the full integrations page (handled in NewQuickstart). Undefined falls back to "connect-to-ollie".
   const aiAssistedUsesOpikSkills =
     useOnboardingFlow() === OPIK_SKILLS_ONBOARDING_FLOW;
+  const trackOnboardingEvent = useTrackOnboardingEvent();
   const showOllieTab = !!apiKey && !aiAssistedUsesOpikSkills;
 
   const [activeTab, setActiveTab] = useState(
@@ -54,7 +56,11 @@ const ConnectAgentStep: React.FC = () => {
 
   const [promptSent, setPromptSent] = useState(false);
   const { projectId, firstTraceId, traceReceived, progress } =
-    useAgentSetupProgress({ agentName, promptSent });
+    useAgentSetupProgress({
+      agentName,
+      promptSent,
+      trackProgress: aiAssistedUsesOpikSkills,
+    });
 
   const [trackedTraceId, setTrackedTraceId] = useLocalStorageState<
     string | null
@@ -74,13 +80,19 @@ const ConnectAgentStep: React.FC = () => {
 
   useEffect(() => {
     if (firstTraceId && firstTraceId !== trackedTraceId) {
-      trackEvent(OpikEvent.ONBOARDING_FIRST_TRACE_RECEIVED, {
+      trackOnboardingEvent(OpikEvent.ONBOARDING_FIRST_TRACE_RECEIVED, {
         agent_name: agentName,
         trace_id: firstTraceId,
       });
       setTrackedTraceId(firstTraceId);
     }
-  }, [firstTraceId, trackedTraceId, agentName, setTrackedTraceId]);
+  }, [
+    firstTraceId,
+    trackedTraceId,
+    agentName,
+    setTrackedTraceId,
+    trackOnboardingEvent,
+  ]);
 
   const { data: runner } = useSandboxConnectionStatus(
     { projectId: projectId ?? "", runnerType: "connect" },
@@ -92,7 +104,7 @@ const ConnectAgentStep: React.FC = () => {
   const primaryReady = isOllieTab ? connected : traceReceived;
 
   const handleViewTraces = () => {
-    trackEvent(OpikEvent.ONBOARDING_EXPLORE_CLICKED, {
+    trackOnboardingEvent(OpikEvent.ONBOARDING_EXPLORE_CLICKED, {
       trace_received: traceReceived,
     });
     goToStep(AGENT_ONBOARDING_STEPS.DONE, {
@@ -102,7 +114,7 @@ const ConnectAgentStep: React.FC = () => {
   };
 
   const handleBack = () => {
-    trackEvent(OpikEvent.ONBOARDING_BACK_CLICKED);
+    trackOnboardingEvent(OpikEvent.ONBOARDING_BACK_CLICKED);
     goToStep(AGENT_ONBOARDING_STEPS.AGENT_NAME, { agentName });
   };
 
@@ -111,7 +123,7 @@ const ConnectAgentStep: React.FC = () => {
     : undefined;
 
   const handleTabChange = (value: string) => {
-    trackEvent(OpikEvent.ONBOARDING_TAB_CHANGED, { tab: value });
+    trackOnboardingEvent(OpikEvent.ONBOARDING_TAB_CHANGED, { tab: value });
     setActiveTab(value);
     setSelectedIntegrationId(null);
   };
@@ -178,7 +190,7 @@ const ConnectAgentStep: React.FC = () => {
               <Undo2 className="mr-1 size-3" />
               Back to integrations
             </Button>
-            <CopyApiKeyButton />
+            <CopyApiKeyButton location="integration" />
           </div>
         }
         showFooterSeparator
@@ -236,7 +248,7 @@ const ConnectAgentStep: React.FC = () => {
     <AgentOnboardingCard
       title={`Set up Opik for ${agentName}`}
       description="Let your coding agent add tracing, or set it up yourself."
-      headerAction={<CopyApiKeyButton />}
+      headerAction={<CopyApiKeyButton location="header" />}
       showFooterSeparator
       footer={
         <>

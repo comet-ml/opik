@@ -5,7 +5,8 @@ import TimelineStep from "@/shared/TimelineStep/TimelineStep";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
 import { BASE_API_URL } from "@/api/api";
 import { maskAPIKey } from "@/lib/utils";
-import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
+import { OpikEvent } from "@/lib/analytics/tracking";
+import { useTrackOnboardingEvent } from "@/v2/pages/GetStartedPage/AgentOnboarding/AgentOnboardingContext";
 import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
 import SetupProgressSteps, {
   SetupProgress,
@@ -58,6 +59,7 @@ const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
 }) => {
   const apiKey = useUserApiKey();
   const workspaceName = useActiveWorkspaceName();
+  const trackOnboardingEvent = useTrackOnboardingEvent();
 
   const prompt = buildInstrumentPrompt({
     workspaceName,
@@ -65,7 +67,9 @@ const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
     apiKey,
   });
   const handleSnippetCopy = () => {
-    trackEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action: "copy_snippet" });
+    trackOnboardingEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, {
+      action: "copy_snippet",
+    });
     onPromptAction?.();
   };
 

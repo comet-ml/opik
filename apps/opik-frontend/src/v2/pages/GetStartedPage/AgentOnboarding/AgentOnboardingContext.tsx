@@ -10,6 +10,7 @@ import posthog from "posthog-js";
 import { useFeatureFlagVariantKey } from "posthog-js/react";
 import useSubmitOnboardingAnswerMutation from "@/api/feedback/useSubmitOnboardingAnswerMutation";
 import { useActiveWorkspaceName } from "@/store/AppStore";
+import { OpikEventName, trackEvent } from "@/lib/analytics/tracking";
 
 export const AGENT_ONBOARDING_KEY = "agent-onboarding";
 export const MANUAL_ONBOARDING_KEY = "manual-onboarding";
@@ -24,6 +25,15 @@ export const OPIK_SKILLS_ONBOARDING_FLOW = "control";
 export const useOnboardingFlow = () =>
   useFeatureFlagVariantKey(AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY) ??
   DEFAULT_ONBOARDING_FLOW;
+
+export const useTrackOnboardingEvent = () => {
+  const flow = useOnboardingFlow();
+  return useCallback(
+    (event: OpikEventName, properties?: Record<string, unknown>) =>
+      trackEvent(event, { ...properties, flow }),
+    [flow],
+  );
+};
 
 // Guided mobile onboarding A/B test (OPIK-7476 / PostHog experiment 387337).
 // On phones, "test" (Group B) gets the guided MobileOnboarding flow that steers
@@ -113,7 +123,6 @@ const AgentOnboardingProvider: React.FC<AgentOnboardingProviderProps> = ({
 
   useEffect(() => {
     if (
-      !currentStep ||
       currentStep === AGENT_ONBOARDING_STEPS.DONE ||
       currentStep === AGENT_ONBOARDING_STEPS.DEMO_LOADING
     )
@@ -145,7 +154,9 @@ const AgentOnboardingProvider: React.FC<AgentOnboardingProviderProps> = ({
           ? currentStep
           : "unknown";
 
-      submitAnswer.mutate({ answer: data.agentName, step: stepKey });
+      if (nextStep !== AGENT_ONBOARDING_STEPS.AGENT_NAME) {
+        submitAnswer.mutate({ answer: data.agentName, step: stepKey });
+      }
 
       if (nextStep === AGENT_ONBOARDING_STEPS.DEMO_LOADING) {
         setTransientStep(nextStep);
