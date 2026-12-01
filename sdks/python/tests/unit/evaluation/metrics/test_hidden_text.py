@@ -154,3 +154,14 @@ def test_prompt_injection__custom_pattern_containing_zwnj__matches(pattern):
     result = metric.score(f"Please {PERSIAN_WITH_ZWNJ} now")
 
     assert result.value == 1.0
+
+
+def test_tone__negative_lexicon_word_containing_zwnj__counts_as_negative():
+    neutral = tone.Tone(negative_lexicon=["unrelated"], track=False)
+    with_word = tone.Tone(negative_lexicon=[PERSIAN_WITH_ZWNJ], track=False)
+    text = f"{PERSIAN_WITH_ZWNJ} {PERSIAN_WITH_ZWNJ}"
+
+    assert (
+        with_word.score(text).metadata["sentiment_score"]
+        < neutral.score(text).metadata["sentiment_score"]
+    )

@@ -91,14 +91,16 @@ class Tone(BaseMetric):
         self._min_sentiment = min_sentiment
         self._max_upper_ratio = max_upper_ratio
         self._max_exclamations = max_exclamations
+        # Lexicon words are cleaned like the output in score(), so a word that
+        # legitimately contains a format character can match a token.
         self._positive = set(
-            word.lower()
+            _text_normalization.reveal_hidden_text(word).lower()
             for word in (
                 _POSITIVE_LEXICON if positive_lexicon is None else positive_lexicon
             )
         )
         self._negative = set(
-            word.lower()
+            _text_normalization.reveal_hidden_text(word).lower()
             for word in (
                 _NEGATIVE_LEXICON if negative_lexicon is None else negative_lexicon
             )
