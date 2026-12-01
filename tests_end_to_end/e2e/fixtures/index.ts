@@ -1,4 +1,4 @@
-export { test, expect } from './suite-sidebar-conversation.fixture';
+export { test, expect } from './otel-structured-attribute-spans.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -676,3 +676,9 @@ export {
   TWO_RUN_TASK_INPUT,
   TWO_RUN_TASK_RESULTS,
 } from './suite-sidebar-conversation.fixture';
+export type {
+  OtelStructuredMessage,
+  OtelStructuredPayload,
+  OtelStructuredAttributeSpansRef,
+  OtelStructuredAttributeSpansFixtures,
+} from './otel-structured-attribute-spans.fixture';

@@ -649,6 +649,68 @@ export interface OtelSpanSeed {
    * `extractUsageField` only reads `hasIntValue()`.
    */
   attributes: Record<string, string | number>;
+  /**
+   * Attributes whose OTLP `AnyValue` is stated in FULL, for the spans whose
+   * subject is the encoding itself.
+   *
+   * A second map rather than a widening of `attributes`, which exists precisely
+   * so a caller never spells the wire format. Both reasons the doc comment above
+   * gives for hiding it still hold for every ordinary seed — and neither can
+   * hold for a seed that is ABOUT the wire format: `{ arrayValue: { values: [
+   * { intValue: '7' }, { boolValue: true } ] } }` and the JSON string `'[7,
+   * true]'` are two different exports that must store the same value, and no
+   * scalar vocabulary can express the first at all. Keeping them apart means
+   * `attributes` stays unambiguous (a `number` is an `intValue`, always) instead
+   * of becoming a union a reader has to disambiguate at every call site.
+   *
+   * Merged into one attribute list on the wire, so a key stated in both maps
+   * would be exported twice and silently resolved by whichever the mapper read
+   * last. `postOtelSpans` refuses that rather than letting it decide an
+   * assertion.
+   */
+  anyValueAttributes?: Record<string, OtelAnyValue>;
+}
+
+/**
+ * One OTLP `AnyValue` as proto3 JSON, every case the encoding has.
+ *
+ * Only the ingestion endpoint's own callers need this; see
+ * `anyValueAttributes`. The three structured cases are the ones with no scalar
+ * spelling, and the ones the backend's `toJsonNode` recurses through:
+ *
+ *  - `arrayValue` — a JSON array of ANY element type. Before opik#9911 every
+ *    element was read with `getStringValue()`, so a typed array flattened to
+ *    `[""]` per element rather than being rejected.
+ *  - `kvlistValue` — a JSON object, last duplicate key winning. The shape the
+ *    GenAI semantic conventions send `gen_ai.input.messages` and
+ *    `gen_ai.output.messages` as.
+ *  - `bytesValue` — base64 on the wire (proto3 JSON encodes `bytes` that way,
+ *    the same reason `postOtelSpans` converts its ids), and base64 in storage.
+ *
+ * `intValue` carries a STRING for the reason `toOtelAnyValue` gives: proto3 JSON
+ * represents int64 as a string, and a large count sent as a bare number
+ * overflows silently. `doubleValue` is a real JSON number — it is a
+ * proto3 `double`, which proto3 JSON does encode as a number.
+ *
+ * `VALUE_NOT_SET` is deliberately absent. It is a real case of the proto
+ * (`{ key, value: {} }`, which the backend logs and skips), but an empty object
+ * is assignable to far too much to be a useful member of this union — a caller
+ * who means it should send `{}` cast at the call site, where the intent is
+ * visible, rather than have every other member silently accept a typo.
+ */
+export type OtelAnyValue =
+  | { stringValue: string }
+  | { intValue: string }
+  | { doubleValue: number }
+  | { boolValue: boolean }
+  | { bytesValue: string }
+  | { arrayValue: { values: OtelAnyValue[] } }
+  | { kvlistValue: { values: OtelKeyValue[] } };
+
+/** One entry of an OTLP `kvlistValue`, or of a span's own attribute list. */
+export interface OtelKeyValue {
+  key: string;
+  value: OtelAnyValue;
 }
 
 /**
@@ -7195,6 +7257,21 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       if (args.spans.length === 0) {
         throw new Error('postOtelSpans: an export with no spans is a no-op the backend answers 200 for');
       }
+      // A key in both maps would go on the wire twice, and the mapper would
+      // resolve it to whichever copy it read last — so an assertion about the
+      // structured encoding could silently be reading the scalar one. Refused
+      // here, where the seed is still legible, rather than at the assertion.
+      for (const span of args.spans) {
+        const collisions = Object.keys(span.anyValueAttributes ?? {}).filter(
+          (key) => key in span.attributes,
+        );
+        if (collisions.length > 0) {
+          throw new Error(
+            `postOtelSpans: span '${span.name}' states ${collisions.join(', ')} in both ` +
+              '`attributes` and `anyValueAttributes`; one attribute key must have one value',
+          );
+        }
+      }
       // One OTLP trace id for the batch and one span id each. These are the
       // ids the PROTOCOL needs; what the spans are actually stored under is
       // decided by `opik.trace_id` above and by `convertOtelIdToUUIDv7`.
@@ -7232,6 +7309,11 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
                         key,
                         value: toAnyValue(value),
                       })),
+                      // Stated `AnyValue`s, passed through untouched — the
+                      // whole point of the second map. Collision-checked above.
+                      ...Object.entries(span.anyValueAttributes ?? {}).map(
+                        ([key, value]) => ({ key, value }),
+                      ),
                     ],
                   })),
                 },

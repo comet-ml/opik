@@ -53,6 +53,8 @@ export {
   type LogsReadPage,
   type SpanBatchSeed,
   type OtelSpanSeed,
+  type OtelAnyValue,
+  type OtelKeyValue,
   type OtelExportSpanSeed,
   type ProjectSpanRef,
   type TraceBatchSeed,

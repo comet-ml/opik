@@ -485,6 +485,33 @@ export class TracePanelPage {
   }
 
   /**
+   * Every line a `CodeBlock` has RENDERED, in order, indentation kept.
+   *
+   * For a section whose whole payload is the subject — not one attribute of it.
+   * `attributeLine` below addresses a single leaf by key, which is the right
+   * handle for "this attribute is filterable"; it cannot say that a section
+   * rendered its own values AND nothing else, which is what a payload landing
+   * in the wrong field, or arriving empty, actually looks like.
+   *
+   * Leading whitespace is preserved because it carries the nesting in the
+   * default YAML mode: `content: x` at depth 4 and at depth 0 are different
+   * claims about the payload. Trailing whitespace is trimmed, and the blank
+   * lines CodeMirror pads its viewport with are dropped — neither is something
+   * a reader sees, and `innerText` reports them inconsistently.
+   *
+   * CodeMirror only keeps the lines near the viewport in the DOM, so this is
+   * the whole payload only for one short enough to render at once. A caller
+   * asserting an exhaustive list must keep its seed small for that reason; a
+   * large one wants `attributeLine`.
+   */
+  async codeBlockLines(title: string): Promise<string[]> {
+    return test.step(`Read the rendered lines of the ${title} section`, async () => {
+      const lines = await this.codeBlock(title).locator('.cm-line').allInnerTexts();
+      return lines.map((line) => line.replace(/\s+$/, '')).filter((line) => line !== '');
+    });
+  }
+
+  /**
    * One rendered attribute line inside a `CodeBlock`.
    *
    * Metadata renders as YAML (no `prettifyConfig`, so the mode defaults to
@@ -1052,6 +1079,60 @@ export class TracePanelPage {
         );
       }
       return reached;
+    });
+  }
+
+  // --- Details tab ---
+
+  /**
+   * The Details tab trigger.
+   *
+   * Unlike {@link messagesTab}, this one is unconditional — `TraceDataViewer`
+   * renders it for every node — so its presence asserts nothing. What it is for
+   * is reaching the tab when it is NOT the default: `detectLLMMessages` claiming
+   * a node makes Messages the default, and Details is then one click away.
+   */
+  get detailsTab(): Locator {
+    return this.root.getByRole('tab', { name: 'Details' });
+  }
+
+  /**
+   * The Details tab's panel.
+   *
+   * Scoped for the reason {@link messagesTabPanel} is: Radix mounts only the
+   * selected tab's content, and the two tabs render the same `input`/`output`
+   * fields, so an unscoped text assertion cannot say which one drew it.
+   */
+  get detailsTabPanel(): Locator {
+    return this.root.getByRole('tabpanel', { name: 'Details' });
+  }
+
+  /**
+   * Switch to the Details tab, and wait for a section of it to be on screen.
+   *
+   * Idempotent: clicking the trigger of the already-selected tab is a no-op in
+   * Radix, so a caller does not have to know which tab the panel opened on.
+   *
+   * Gated on the Input section being ENABLED, not merely present. For a span
+   * whose input and output arrive on a second request
+   * (`isSpanInputOutputLoading`), `DetailsTab` renders a placeholder
+   * `CollapsibleSection` with the same title and a spinner for a body — so a
+   * wait for the header's visibility resolves on the skeleton, and the caller's
+   * first content assertion races the real `CodeBlock`. The placeholder is the
+   * one that carries `aria-disabled`, which is therefore the handle on "the
+   * payload has landed".
+   */
+  async openDetailsTab(): Promise<void> {
+    return test.step('Open the Details tab', async () => {
+      await this.detailsTab.click();
+      await expect(this.detailsTab, 'the Details tab is selected').toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      await expect(
+        this.sectionHeader('Input'),
+        "the Details tab's Input section is past its loading placeholder",
+      ).not.toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
     });
   }
 
