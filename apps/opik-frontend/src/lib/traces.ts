@@ -5,14 +5,16 @@ import isArray from "lodash/isArray";
 import isNumber from "lodash/isNumber";
 import isObject from "lodash/isObject";
 import isString from "lodash/isString";
+import isEmpty from "lodash/isEmpty";
+import isUndefined from "lodash/isUndefined";
+import mergeWith from "lodash/mergeWith";
 import { TAG_VARIANTS } from "@/ui/tag";
 import { labelHash } from "@/lib/labelHash";
 import { ExperimentItem } from "@/types/datasets";
 import { Thread, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
-import isEmpty from "lodash/isEmpty";
-import mergeWith from "lodash/mergeWith";
+import { isGenAITextPart } from "@/lib/genai";
 
 const MESSAGES_DIVIDER = `\n\n  ----------------- \n\n`;
 
@@ -88,6 +90,18 @@ const extractLastHumanMessageContent = (
     : undefined;
 };
 
+// OpenTelemetry GenAI semantic-convention messages carry `parts` instead of `content`
+const extractLastTextPart = (message: unknown): string | undefined => {
+  if (!isObject(message) || !("parts" in message) || !isArray(message.parts)) {
+    return undefined;
+  }
+  const textPart = findLast(
+    message.parts,
+    (part) => isGenAITextPart(part) && part.content.length > 0,
+  );
+  return isGenAITextPart(textPart) ? textPart.content : undefined;
+};
+
 const prettifyOpenAIMessageLogic = (
   message: object | string | undefined,
   config: PrettifyMessageConfig,
@@ -100,9 +114,17 @@ const prettifyOpenAIMessageLogic = (
   ) {
     // Filter for user messages only, then get the last one
     const userMessages = message.messages.filter(
-      (m) => isObject(m) && "role" in m && m.role === "user" && "content" in m,
+      (m) =>
+        isObject(m) &&
+        "role" in m &&
+        m.role === "user" &&
+        ("content" in m || "parts" in m),
     );
     const lastMessage = last(userMessages);
+    const lastPartText = extractLastTextPart(lastMessage);
+    if (lastPartText) {
+      return lastPartText;
+    }
     if (lastMessage && isObject(lastMessage) && "content" in lastMessage) {
       if (isString(lastMessage.content) && lastMessage.content.length > 0) {
         return lastMessage.content;
@@ -151,6 +173,10 @@ const prettifyOpenAIMessageLogic = (
       message.messages,
       (m) => isObject(m) && "role" in m && m.role === "assistant",
     );
+    const lastPartText = extractLastTextPart(lastAssistantMessage);
+    if (lastPartText) {
+      return lastPartText;
+    }
     if (
       lastAssistantMessage &&
       isObject(lastAssistantMessage) &&
@@ -627,6 +653,53 @@ const extractTextFieldFromTruncatedJson = (
   return undefined;
 };
 
+const JSON_STRING_VALUE = String.raw`"((?:[^"\\]|\\.)*)"`;
+const TEXT_PART_PATTERNS = [
+  new RegExp(String.raw`"type":"text","content":` + JSON_STRING_VALUE, "g"),
+  new RegExp(
+    String.raw`"content":` + JSON_STRING_VALUE + String.raw`,"type":"text"`,
+    "g",
+  ),
+];
+
+/**
+ * GenAI semantic-convention messages in a truncated JSON string: returns the last complete text part
+ * of the last user message (input) or assistant message (output). A large inline blob part gets the
+ * payload truncated, so the string can't be parsed and the generic field scan would pick the first
+ * text it finds, usually the system prompt. Returns null when that message has no complete text part
+ * (e.g. an image-only turn), so the caller skips the generic scan, and undefined when the string
+ * holds no such message.
+ */
+const extractLastTextPartFromTruncatedJson = (
+  jsonString: string,
+  config: PrettifyMessageConfig,
+): string | null | undefined => {
+  if (!jsonString.includes('"parts":')) return undefined;
+
+  const role = config.type === "input" ? "user" : "assistant";
+  const start = jsonString.lastIndexOf(`"role":"${role}"`);
+  if (start === -1) return undefined;
+  const end = jsonString.indexOf('"role":', start + 1);
+  const message = jsonString.slice(start, end === -1 ? undefined : end);
+
+  const texts = TEXT_PART_PATTERNS.flatMap((pattern) =>
+    [...message.matchAll(pattern)].map((match) => ({
+      index: match.index,
+      value: match[1],
+    })),
+  ).sort((a, b) => a.index - b.index);
+
+  for (const text of texts.reverse()) {
+    try {
+      const value = JSON.parse(`"${text.value}"`);
+      if (isString(value) && !isEmpty(value)) return value;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+};
+
 export const prettifyMessage = (
   message: object | string | undefined,
   config: PrettifyMessageConfig = {
@@ -634,7 +707,10 @@ export const prettifyMessage = (
   },
 ): PrettifyMessageResponse => {
   if (isString(message)) {
-    const extracted = extractTextFieldFromTruncatedJson(message, config);
+    const genAIText = extractLastTextPartFromTruncatedJson(message, config);
+    const extracted = isUndefined(genAIText)
+      ? extractTextFieldFromTruncatedJson(message, config)
+      : genAIText;
     return {
       message: extracted || message,
       prettified: true,

@@ -235,6 +235,168 @@ describe("mapOpenAIMessages", () => {
     });
   });
 
+  describe("GenAI semantic-convention parts", () => {
+    it("should map text parts of input and output messages", () => {
+      const input = {
+        messages: [
+          { role: "system", parts: [{ type: "text", content: "Be brief" }] },
+          {
+            role: "user",
+            parts: [{ type: "text", content: "Capital of France?" }],
+          },
+        ],
+      };
+      const output = {
+        messages: [
+          {
+            role: "assistant",
+            parts: [{ type: "text", content: "Paris." }],
+            finish_reason: "stop",
+          },
+        ],
+      };
+
+      const inputResult = mapOpenAIMessages(input, { fieldType: "input" });
+      const outputResult = mapOpenAIMessages(output, { fieldType: "output" });
+
+      expect(
+        inputResult.messages.map((message) => [
+          message.role,
+          message.blocks.map((block) => block.props),
+        ]),
+      ).toEqual([
+        [
+          "system",
+          [{ children: "Be brief", role: "system", showMoreButton: true }],
+        ],
+        [
+          "user",
+          [
+            {
+              children: "Capital of France?",
+              role: "user",
+              showMoreButton: true,
+            },
+          ],
+        ],
+      ]);
+      expect(outputResult.messages).toHaveLength(1);
+      expect(
+        outputResult.messages[0].blocks.map((block) => block.props),
+      ).toEqual([
+        { children: "Paris.", role: "assistant", showMoreButton: true },
+      ]);
+    });
+
+    it("should map tool calls, tool responses, reasoning and media in order", () => {
+      const data = {
+        messages: [
+          {
+            role: "assistant",
+            parts: [
+              { type: "reasoning", content: "Need the weather" },
+              {
+                type: "tool_call",
+                id: "call_1",
+                name: "get_weather",
+                arguments: { city: "Paris" },
+              },
+            ],
+          },
+          {
+            role: "tool",
+            parts: [
+              {
+                type: "tool_call_response",
+                id: "call_1",
+                response: { temperature: 21 },
+              },
+            ],
+          },
+          {
+            role: "user",
+            parts: [
+              {
+                type: "uri",
+                modality: "image",
+                uri: "https://example.com/cat.png",
+              },
+              {
+                type: "blob",
+                modality: "audio",
+                mime_type: "audio/wav",
+                content: "UklGRg==",
+              },
+              { type: "file", modality: "video", file_id: "file_1" },
+            ],
+          },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(
+        result.messages.map((message) =>
+          message.blocks.map((block) => [block.blockType, block.props]),
+        ),
+      ).toEqual([
+        [
+          [
+            "text",
+            {
+              children: "Need the weather",
+              role: "assistant",
+              showMoreButton: true,
+            },
+          ],
+          [
+            "code",
+            {
+              code: JSON.stringify({ city: "Paris" }, null, 2),
+              label: "get_weather",
+            },
+          ],
+        ],
+        [
+          [
+            "code",
+            {
+              code: JSON.stringify({ temperature: 21 }, null, 2),
+              label: "Tool result",
+            },
+          ],
+        ],
+        [
+          [
+            "image",
+            {
+              images: [{ url: "https://example.com/cat.png", name: "image 1" }],
+            },
+          ],
+          [
+            "audio",
+            {
+              audios: [
+                { url: "data:audio/wav;base64,UklGRg==", name: "audio 2" },
+              ],
+            },
+          ],
+          [
+            "code",
+            {
+              code: JSON.stringify(
+                { type: "file", modality: "video", file_id: "file_1" },
+                null,
+                2,
+              ),
+              label: "file",
+            },
+          ],
+        ],
+      ]);
+    });
+  });
+
   describe("Edge cases", () => {
     it("should return empty result for null data", () => {
       expect(mapOpenAIMessages(null, { fieldType: "input" })).toEqual({
