@@ -11,10 +11,13 @@ Sources (in priority order):
   - Anthropic: https://api.anthropic.com/v1/models (needs ANTHROPIC_API_KEY)
   - Gemini: https://generativelanguage.googleapis.com/v1beta/models (needs GEMINI_API_KEY)
   - Fallback: model_prices_and_context_window.json (already in repo, no key needed)
+  - OpenRouter regions: the same list from openrouter.ai, eu.openrouter.ai and us.openrouter.ai (public, no key
+    needed), written as each OpenRouter model's `regions` in llm-models-default.yaml
 
 Usage:
   python scripts/sync_provider_models.py             # Apply changes
   python scripts/sync_provider_models.py --dry-run    # Preview without writing
+  python scripts/sync_provider_models.py --regions-only  # Refresh only the OpenRouter regions, nothing else
 
   # With provider API keys for better coverage:
   OPENAI_API_KEY=sk-... ANTHROPIC_API_KEY=sk-... GEMINI_API_KEY=... python scripts/sync_provider_models.py --dry-run
@@ -37,7 +40,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from pathlib import Path
 from typing import NamedTuple
@@ -61,6 +64,11 @@ OPENROUTER_MODEL_PRICES_JSON = Path("apps/opik-backend/src/main/resources/model_
 LLM_MODELS_YAML = Path("apps/opik-backend/src/main/resources/llm-models-default.yaml")
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/models"
+OPENROUTER_REGION_URLS = {
+    "global": OPENROUTER_API_URL,
+    "eu": "https://eu.openrouter.ai/api/v1/models",
+    "us": "https://us.openrouter.ai/api/v1/models",
+}
 
 # Models from the JSON to exclude per provider
 OPENAI_EXCLUDE_PATTERNS = [
@@ -527,6 +535,43 @@ def fetch_openrouter_models() -> dict[str, OpenRouterCapabilities]:
     if not chat_models:
         raise ValueError("the model list has no chat models")
     return dict(sorted(chat_models.items()))
+
+
+def fetch_openrouter_regions() -> dict[str, set[str]]:
+    served_by_region = {}
+    alias_targets = {}
+    for region, url in OPENROUTER_REGION_URLS.items():
+        resp = requests.get(url, timeout=30)
+        resp.raise_for_status()
+        models = [m for m in resp.json()["data"] if isinstance(m, dict) and isinstance(m.get("id"), str)]
+        served_by_region[region] = {m["id"] for m in models}
+        # Same outage rule as the model list: taken at its word, an empty list would mark every model as not served.
+        if not served_by_region[region]:
+            raise ValueError(f"the {region} model list is empty")
+        if region == "global":
+            alias_targets = {
+                m["id"]: (m.get("alias_target") or {}).get("slug") for m in models if m["id"].startswith("~")
+            }
+    return with_aliases_served_like_their_targets(served_by_region, alias_targets)
+
+
+def with_aliases_served_like_their_targets(
+    served_by_region: dict[str, set[str]], alias_targets: dict[str, str | None]
+) -> dict[str, set[str]]:
+    # The regional lists never include a `~` alias, even where the model it points to is served, so a regional host
+    # counts an alias as served when it serves the target. An alias that names no target stays visible everywhere.
+    for region, served in served_by_region.items():
+        if region == "global":
+            continue
+        served.update(alias for alias, target in alias_targets.items() if target is None or target in served)
+    return served_by_region
+
+
+def openrouter_regions(model_ids: Iterable[str], served_by_region: dict[str, set[str]]) -> dict[str, list[str]]:
+    return {
+        model_id: [region for region, served in served_by_region.items() if model_id in served]
+        for model_id in model_ids
+    }
 
 
 # OpenRouter answers 404 for an id it no longer lists, so the picker shows only the ids it serves today.
@@ -1660,6 +1705,31 @@ def regenerate_llm_models_yaml(
     return "\n".join(lines) + "\n"
 
 
+# A model missing from regions_by_id gets no regions line at all, never an empty one: no line means the lists were
+# never checked for it, and the frontend hides a model only when its line says the workspace's region doesn't serve it.
+def apply_openrouter_regions(yaml_content: str, regions_by_id: dict[str, list[str]]) -> str:
+    lines: list[str] = []
+    in_openrouter = False
+    pending: str | None = None
+    for line in yaml_content.splitlines():
+        if pending is not None and (not line.startswith("    ") or line.startswith("    params: ")):
+            lines.append(pending)
+            pending = None
+        section_match = re.match(r'^(\S[^:]+):\s*$', line)
+        if section_match:
+            in_openrouter = section_match.group(1) == _PROVIDER_TO_YAML_KEY["openrouter"]
+        elif in_openrouter:
+            id_match = re.match(r'^\s+- id:\s+"([^"]+)"', line)
+            if id_match and id_match.group(1) in regions_by_id:
+                pending = f"    regions: {_yaml_flow_sequence(regions_by_id[id_match.group(1)])}"
+            elif re.match(r'^\s+regions:', line):
+                continue
+        lines.append(line)
+    if pending is not None:
+        lines.append(pending)
+    return "\n".join(lines) + "\n"
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Main
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1792,6 +1862,38 @@ def _changed_openrouter_capability_ids(existing_yaml_content: str, regenerated_y
     return sorted(model_id for model_id in before.keys() & after.keys() if before[model_id] != after[model_id])
 
 
+def _parse_yaml_openrouter_regions(yaml_content: str) -> dict[str, list[str]]:
+    regions: dict[str, list[str]] = {}
+    current_id: str | None = None
+    for line in _yaml_sections(yaml_content).get(_PROVIDER_TO_YAML_KEY["openrouter"], []):
+        id_match = re.match(r'^\s+- id:\s+"([^"]+)"', line)
+        if id_match:
+            current_id = id_match.group(1)
+            continue
+        regions_match = re.match(r'^\s+regions:\s*\[(.*)\]\s*$', line)
+        if current_id and regions_match:
+            regions[current_id] = [
+                item.strip().strip('"') for item in regions_match.group(1).split(",") if item.strip()
+            ]
+    return regions
+
+
+def _changed_openrouter_regions(
+    existing_yaml_content: str, regenerated_yaml_content: str,
+) -> list[tuple[str, list[str] | None, list[str] | None]]:
+    before = _parse_yaml_openrouter_regions(existing_yaml_content)
+    after = _parse_yaml_openrouter_regions(regenerated_yaml_content)
+    return [
+        (model_id, before.get(model_id), after.get(model_id))
+        for model_id in sorted(before.keys() | after.keys())
+        if before.get(model_id) != after.get(model_id)
+    ]
+
+
+def _regions_text(regions: list[str] | None) -> str:
+    return "none" if regions is None else _yaml_flow_sequence(regions)
+
+
 def _should_write_files(
     total_added: int,
     seeded_reasoning_ids: list[str],
@@ -1800,6 +1902,7 @@ def _should_write_files(
     capability_changed_ids: list[str],
     force_regen: bool,
     changed_params: dict[str, tuple[int, int, int]] | None = None,
+    changed_regions: list | None = None,
 ) -> bool:
     if force_regen:
         return True
@@ -1810,14 +1913,69 @@ def _should_write_files(
         or bool(picker_changed_ids)
         or bool(capability_changed_ids)
         or bool(changed_params)
+        or bool(changed_regions)
     )
+
+
+def _print_regions_summary(
+    served_by_region: dict[str, set[str]] | None,
+    regions_by_id: dict[str, list[str]],
+    changed_regions: list[tuple[str, list[str] | None, list[str] | None]],
+) -> None:
+    if served_by_region is None and not changed_regions:
+        return
+    print("### OpenRouter regions")
+    if served_by_region is not None:
+        counts = ", ".join(
+            f"{region} {sum(1 for regions in regions_by_id.values() if region in regions)}"
+            for region in served_by_region
+        )
+        print(f"- Registry models served per host: {counts} (of {len(regions_by_id)})")
+    for model_id, before, after in changed_regions:
+        print(f"  ~ openrouter {model_id} (regions {_regions_text(before)} -> {_regions_text(after)})")
+    print()
+
+
+def sync_openrouter_regions_only(dry_run: bool) -> int:
+    print("## OpenRouter Regions Sync\n")
+    yaml_content = read_file(LLM_MODELS_YAML)
+    print("Fetching the OpenRouter model lists of every region...", file=sys.stderr)
+    try:
+        served_by_region = fetch_openrouter_regions()
+    except Exception as e:
+        print(f"::error::OpenRouter region lists fetch failed, nothing written: {e}", file=sys.stderr)
+        return 4
+    model_ids = _yaml_model_ids(yaml_content).get(_PROVIDER_TO_YAML_KEY["openrouter"], set())
+    regions_by_id = openrouter_regions(model_ids, served_by_region)
+    new_yaml_content = apply_openrouter_regions(yaml_content, regions_by_id)
+    changed_regions = _changed_openrouter_regions(yaml_content, new_yaml_content)
+    _print_regions_summary(served_by_region, regions_by_id, changed_regions)
+
+    if not changed_regions:
+        print("No changes found.")
+        return 1
+    if dry_run:
+        print(f"**Dry run**: {len(changed_regions)} model(s) change regions. No files written.")
+        return 0
+    write_file(LLM_MODELS_YAML, new_yaml_content)
+    print(f"\nWrote {len(changed_regions)} region change(s) to {LLM_MODELS_YAML}.", file=sys.stderr)
+    return 0
 
 
 def main():
     parser = argparse.ArgumentParser(description="Sync LLM provider model definitions")
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
-    parser.add_argument("--force-regen", action="store_true", help="Regenerate and write files even when no new models were found")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--force-regen", action="store_true", help="Regenerate and write files even when no new models were found")
+    mode.add_argument(
+        "--regions-only",
+        action="store_true",
+        help="Only refresh which OpenRouter regions serve each model in llm-models-default.yaml",
+    )
     args = parser.parse_args()
+
+    if args.regions_only:
+        sys.exit(sync_openrouter_regions_only(args.dry_run))
 
     print("## Provider Model Sync\n")
 
@@ -1849,6 +2007,15 @@ def main():
         except Exception as e:
             print(f"::error::OpenRouter params fetch failed, kept its current models and params: {e}", file=sys.stderr)
             failed_providers.add("openrouter")
+
+    openrouter_served_by_region: dict[str, set[str]] | None = None
+    regions_failed = False
+    if "openrouter" not in failed_providers:
+        try:
+            openrouter_served_by_region = fetch_openrouter_regions()
+        except Exception as e:
+            print(f"::error::OpenRouter region lists fetch failed, kept the current regions: {e}", file=sys.stderr)
+            regions_failed = True
 
     # OpenAI
     if openai_key:
@@ -1986,6 +2153,13 @@ def main():
         kept_providers=kept_providers,
         params_lines=params_lines,
     )
+    regions_by_id = (
+        openrouter_regions((e.value for e in models_by_provider["openrouter"]), openrouter_served_by_region)
+        if openrouter_served_by_region is not None and "openrouter" not in kept_providers
+        else _parse_yaml_openrouter_regions(llm_models_yaml_content)
+    )
+    new_llm_models_yaml = apply_openrouter_regions(new_llm_models_yaml, regions_by_id)
+    changed_regions = _changed_openrouter_regions(llm_models_yaml_content, new_llm_models_yaml)
     changed_params = params_changes(
         llm_models_yaml_content, params_lines, {_PROVIDER_TO_YAML_KEY[p] for p in kept_providers},
     )
@@ -2059,6 +2233,10 @@ def main():
             print(f"- {yaml_key}: {gained} model(s) gain params, {changed} change, {lost} lose them")
         print()
 
+    _print_regions_summary(
+        None if "openrouter" in kept_providers else openrouter_served_by_region, regions_by_id, changed_regions,
+    )
+
     drift_agree, drift_disagree, drift_arrived = curated_drift(
         curated_catalog, generated_params, _yaml_model_ids(new_llm_models_yaml),
     )
@@ -2099,12 +2277,13 @@ def main():
         capability_changed_ids,
         args.force_regen,
         changed_params,
+        changed_regions,
     ):
         if total_stale > 0:
             print(f"No new models found. {total_stale} stale model(s) flagged for manual review.")
         else:
             print("No changes found.")
-        sys.exit(4 if failed_providers else 1)
+        sys.exit(4 if failed_providers or regions_failed else 1)
 
     if total_added == 0 and args.force_regen:
         print("No new models found, but --force-regen set: regenerating files anyway.")
@@ -2115,7 +2294,7 @@ def main():
             print(f"{total_stale} stale model(s) flagged for manual review.")
         if total_deprecated > 0:
             print(f"{total_deprecated} deprecated model(s) excluded from dropdown.")
-        sys.exit(3 if failed_providers else 0)
+        sys.exit(3 if failed_providers or regions_failed else 0)
 
     # 6. Write files
     new_java_by_provider = {
@@ -2136,7 +2315,7 @@ def main():
         write_file(path, content)
 
     print(f"\nWrote changes ({total_added} added) across {len(files_to_write)} files.", file=sys.stderr)
-    sys.exit(3 if failed_providers else 0)
+    sys.exit(3 if failed_providers or regions_failed else 0)
 
 
 if __name__ == "__main__":
