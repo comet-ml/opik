@@ -10,91 +10,61 @@ title: Evaluate multi-turn agents
 
 A chatbot or multi-turn agent is hard to test with single questions, because its behavior depends on
 how the conversation goes. With `opik.run_multi_turn_tests`, each test case of a
-[test suite](/evaluation/advanced/building-test-suites) becomes a conversation with your agent, and the
-suite assertions judge the whole conversation, tool calls included.
+[test suite](/evaluation/advanced/building-test-suites) is a conversation with your agent, and the suite
+assertions judge the whole conversation, tool calls included.
 
 <Frame>
   <img src="/img/evaluation/multi_turn_evaluation.png" />
 </Frame>
 
-## What you need to do
+## Overview
 
-1. Define the test cases of a test suite.
-2. Write a `task` function that runs one conversation with your agent.
-3. Call `opik.run_multi_turn_tests(test_suite=suite, task=conversation)`.
+To test a multi-turn agent, you need three things:
 
-The `task` function gets the test case `data` and a `thread_id`. It sends each user message to your
-agent with that `thread_id`. You choose where the user messages come from: the Opik simulated user, a
-script, or your own code.
+1. **A test suite.** Each test case describes one conversation in its `data`, for example who the user
+   is and what they want. Its assertions describe what the agent must do in that conversation.
+2. **A conversation task.** A function `task(data, thread_id)` that runs one conversation: it gets each
+   user message and sends it to your agent with the `thread_id`.
+3. **A call to `opik.run_multi_turn_tests(test_suite=suite, task=task)`.** It runs the task for each test
+   case and checks the assertions.
 
-## How it works
+## Create the test suite
 
-For each test case, Opik:
+Add one test case for each conversation that you want to test. You choose the keys of `data`, because
+your conversation task reads them:
 
-1. Creates a `thread_id` and calls your `task` with the test case data and the `thread_id`.
-2. Logs everything the `task` logs in one trace, under a `conversation` span. The trace is part of the
-   thread `thread_id`.
-3. Reads the conversation from the calls to your agent. Each top-level call is one turn: its input is
-   the user message and its output is the agent's reply.
-4. Checks the suite and test case assertions against the conversation and the spans of your agent.
-
-Your agent must be tracked, for example with `@opik.track` or an [integration](/integrations/overview),
-so that each call to it is logged. If you track your agent for production, each call is already one
-trace, and in a test each call becomes one turn.
-
-<Tip>
-  When the input or output of a turn is a dict, Opik leaves out `thread_id` and uses the one value that
-  is left as the message. For example, the call `my_agent(message, thread_id)` gives the turn input
-  `{"message": ..., "thread_id": ...}`, and the user message is the value of `message`.
-</Tip>
-
-## Define the test cases
-
-A test case describes the conversation in its `data`. You choose the keys, because your `task` reads
-them. For example, a `persona` for a simulated user, or the `user_turns` of a scripted user.
-
-You can keep the test cases in a file next to your agent code and sync it into the suite before each
-run. `suite.sync` adds, updates and removes test cases so the suite matches the file:
-
-```yaml title="conversations.yaml" maxLines=1000 wordWrap
-global_assertions:
-  - The agent never mentions a product that the product search tool did not return.
-
-items:
-  - description: The agent asks which pasta to add before it adds it.
-    data:
-      persona: A busy parent who wants pasta for dinner and answers in short messages.
-      max_turns: 4
-    assertions:
-      - The agent asks which pasta the user wants before it calls add_to_basket.
-
-  - description: The agent offers an alternative when the user's pick is out of stock.
-    data:
-      user_turns:
-        - I want spaghetti.
-        - What else do you have?
-    assertions:
-      - The agent suggests a pasta that is in stock.
-```
-
-```python title="Sync the suite" wordWrap
+```python title="Create the test suite" maxLines=1000 wordWrap
 import opik
 
 suite = opik.Opik().get_or_create_test_suite(
-    name="shopping-assistant-conversations", project_name="my-project"
+    name="<agent-name>-conversations",
+    project_name="<project-name>",
+    global_assertions=["<a rule that the agent follows in every conversation>"],
 )
-suite.sync("conversations.yaml")
+
+suite.insert(
+    [
+        {
+            "description": "<the behavior this conversation tests>",
+            "data": {
+                "persona": "<who the user is, what they want and how they talk>",
+                "max_turns": 5,
+            },
+            "assertions": ["<what the agent must do in this conversation>"],
+        },
+    ]
+)
 ```
 
 <Tip>
-  See [Sync test suites from a file](/evaluation/advanced/sync_test_suites) for
-  the file format and how changes are matched.
+  To keep the test cases in a JSON or YAML file next to your agent code, see
+  [Sync test suites from a file](/evaluation/advanced/sync_test_suites).
 </Tip>
 
 ## Write the conversation task
 
-The `task` runs the whole conversation. Send each user message to your agent with the `thread_id`, so
-that an agent with memory keeps the conversation:
+The conversation task plays the user and calls your agent once for each user message, always with the
+same `thread_id`. Use the Opik simulated user, or write your own:
 
 <CodeBlocks>
 ```python title="Use the Opik simulated user" maxLines=1000 wordWrap
@@ -104,7 +74,7 @@ from opik.simulation import SimulatedUser
 
 @opik.track
 def my_agent(message: str, thread_id: str) -> str:
-    ...
+    ...  # Call your agent and return its reply.
 
 
 def conversation(data: dict, thread_id: str) -> None:
@@ -128,12 +98,21 @@ import opik
 
 @opik.track
 def my_agent(message: str, thread_id: str) -> str:
-    ...
+    ...  # Call your agent and return its reply.
+
+
+def next_user_message(data: dict, messages: list) -> str | None:
+    ...  # Return the next user message, or None to end the conversation.
 
 
 def conversation(data: dict, thread_id: str) -> None:
-    for message in data["user_turns"]:
-        my_agent(message, thread_id=thread_id)
+    messages = []
+    while (message := next_user_message(data, messages)) is not None:
+        reply = my_agent(message, thread_id=thread_id)
+        messages += [
+            {"role": "user", "content": message},
+            {"role": "assistant", "content": reply},
+        ]
 
 
 result = opik.run_multi_turn_tests(test_suite=suite, task=conversation)
@@ -141,93 +120,73 @@ print(f"Pass rate: {result.pass_rate:.0%}")
 ```
 </CodeBlocks>
 
-The simulated user plays the `persona` with an LLM, and writes each message from the conversation so
-far. Create it with `track=False`, so that its LLM calls are not logged as turns of the conversation.
+- **Opik simulated user:** an LLM plays the `persona` and writes each message from the conversation so
+  far. Create it with `track=False`, so that its LLM calls are not logged as turns of the conversation.
+- **Your own user:** any logic that gives the next message, for example a fixed list of messages, a user
+  simulator that you already have, or a rule that ends the conversation when a goal is reached. A fixed
+  list makes a test repeatable, because every run sends the same messages.
 
-With your own user, the `task` can use any logic: a fixed script, a user simulator you already have, or
-a loop that stops when a goal is reached. A scripted user makes a test repeatable, because every run
-sends the same messages.
+`run_multi_turn_tests` takes the same options as `opik.run_tests`, for example `experiment_name` and
+`worker_threads`.
 
-`run_multi_turn_tests` takes the same options as [`opik.run_tests`](/evaluation/advanced/building-test-suites).
-To learn how the judge checks assertions against the conversation and its spans, see
-[How assertions are judged](/evaluation/advanced/building-test-suites#how-assertions-are-judged).
+## Requirements for your agent
 
-### Start from an existing conversation
+- **Track the agent's entry point**, with `@opik.track` or an [integration](/integrations/overview). Each
+  call to it is one turn of the conversation.
+- **Pass the `thread_id` to the agent.** An agent that keeps memory uses it to find the conversation.
+- **Call the agent in the same process as the test.** Opik reads the conversation from the spans that the
+  test process logs. If the agent runs in another thread, give it the trace context with
+  `opik_context.get_distributed_trace_headers()`:
 
-To test how your agent continues a conversation, put the earlier messages in the test case data and load
-them into the agent's memory before the first turn:
+  ```python title="Agent in another thread" maxLines=1000 wordWrap
+  from opik import opik_context
 
-```python title="Continue a conversation" maxLines=1000 wordWrap
-def conversation(data: dict, thread_id: str) -> None:
-    agent_memory.save(thread_id, messages=data.get("history", []))
-    for message in data["user_turns"]:
-        my_agent(message, thread_id=thread_id)
-```
+  headers = opik_context.get_distributed_trace_headers()
+  pool.submit(my_agent, message, thread_id=thread_id, opik_distributed_trace_headers=headers)
+  ```
 
-The earlier messages are not calls to your agent, so they are not turns of the logged conversation.
+An agent that runs in another service is not supported yet.
 
-### Agents that run in another thread
+## How it works
 
-Everything that the `task` logs goes into the conversation trace. If your agent runs in another thread,
-give it the trace context with distributed headers:
+For each test case, Opik:
 
-```python title="Agent in another thread" maxLines=1000 wordWrap
-from concurrent.futures import ThreadPoolExecutor
+1. Creates a `thread_id` and calls your conversation task with the test case `data` and the `thread_id`.
+2. Logs everything that the task logs in one trace of the thread `thread_id`, under a `conversation` span.
+3. Reads the conversation from the calls to your agent. Each call is one turn: its input is the user
+   message and its output is the agent's reply. When the input or output is a dict, Opik leaves out
+   `thread_id` and uses the one value that is left.
+4. Checks the suite and test case assertions against the conversation and the spans of your agent. See
+   [How assertions are judged](/evaluation/advanced/building-test-suites#how-assertions-are-judged).
 
-from opik import opik_context
+## Replace external services
 
+To test your agent with its real code, replace only the services that it calls, such as APIs and
+databases, with test doubles. Each test case can describe the state of these services in its `data`. A
+test double reads the test case of the current conversation from the trace input, which also works when
+conversations run in parallel:
 
-def conversation(data: dict, thread_id: str) -> None:
-    headers = opik_context.get_distributed_trace_headers()
-    with ThreadPoolExecutor() as pool:
-        for message in data["user_turns"]:
-            pool.submit(
-                my_agent,
-                message,
-                thread_id=thread_id,
-                opik_distributed_trace_headers=headers,
-            ).result()
-```
-
-<Note>
-  Opik reads the conversation from the spans logged in the process that runs the tests. An agent that
-  runs in another service is not supported yet.
-</Note>
-
-## Test your agent with its real code
-
-Call your agent as it runs in production, and replace only the services it depends on with test
-doubles. Because the test case data reaches your `task`, each test case can set up its own situation,
-for example a product that is out of stock:
-
-```python title="Replace a service per test case" maxLines=1000 wordWrap
+```python title="Test double for an external service" maxLines=1000 wordWrap
 from unittest import mock
 
 from opik import opik_context
 
-import shop_tools
 
-
-class FakeCatalog:
-    def search(self, query):
+class FakeService:
+    def get(self, key):
         test_case = opik_context.get_current_trace_data().input
-        out_of_stock = test_case.get("out_of_stock", [])
-        return [
-            {**product, "in_stock": product["name"] not in out_of_stock}
-            for product in PRODUCTS
-            if query.lower() in product["name"]
-        ]
+        return test_case["service_state"].get(key)
 
 
-with mock.patch.object(shop_tools, "catalog", FakeCatalog()):
+with mock.patch.object(my_agent_module, "service", FakeService()):
     opik.run_multi_turn_tests(test_suite=suite, task=conversation)
 ```
 
-While a conversation runs, the input of its trace holds the test case data. A test double can read it
-with `opik_context.get_current_trace_data().input`, also when conversations run in parallel.
+To start from an earlier conversation, put its messages in the test case `data`, and load them into your
+agent's memory for the `thread_id` before the first turn.
 
 ## Next steps
 
 - [Building test suites](/evaluation/advanced/building-test-suites)
-- [How assertions are judged](/evaluation/advanced/building-test-suites#how-assertions-are-judged)
+- [Sync test suites from a file](/evaluation/advanced/sync_test_suites)
 - [Evaluate agent trajectories](/evaluation/advanced/evaluate_agent_trajectory)
