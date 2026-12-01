@@ -544,3 +544,72 @@ def test_aggregate__call_id_arrives_after_its_arguments__still_reported() -> Non
             "type": "function",
         }
     ]
+
+
+def test_aggregate__azure_filter_chunk_first__keeps_model_id_and_created() -> None:
+    """Azure OpenAI opens a stream with a prompt-annotation chunk: empty id and
+    model, created 0, no choices."""
+    azure_filter_chunk = ChatCompletionChunk.model_construct(
+        id="",
+        model="",
+        object="",
+        created=0,
+        choices=[],
+        system_fingerprint=None,
+        usage=None,
+    )
+    stream = [
+        azure_filter_chunk,
+        _chunk([(0, None, _delta(role="assistant", content="Hello"))]),
+        _chunk([(0, "stop", _delta())]),
+        _chunk(
+            [],
+            usage={"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
+        ),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    dumped = aggregated.model_dump()
+    assert dumped["model"] == MODEL
+    assert dumped["id"] == CHUNK_ID
+    assert dumped["created"] == CREATED
+    assert _message(aggregated) == {"role": "assistant", "content": "Hello"}
+    assert dumped["usage"]["total_tokens"] == 6
+
+
+def test_aggregate__metadata_split_across_chunks__first_non_empty_kept() -> None:
+    def metadata_chunk(**fields: Any) -> ChatCompletionChunk:
+        values: Dict[str, Any] = {
+            "id": "",
+            "model": "",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "choices": [],
+            "system_fingerprint": None,
+            "usage": None,
+        }
+        values.update(fields)
+        return ChatCompletionChunk.model_construct(**values)
+
+    stream = [
+        metadata_chunk(model=MODEL),
+        metadata_chunk(id=CHUNK_ID, created=CREATED),
+        metadata_chunk(
+            id="chatcmpl-later",
+            model="later-model",
+            created=CREATED + 1,
+            system_fingerprint="fp_first",
+        ),
+        metadata_chunk(system_fingerprint="fp_later"),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    dumped = aggregated.model_dump()
+    assert dumped["model"] == MODEL
+    assert dumped["id"] == CHUNK_ID
+    assert dumped["created"] == CREATED
+    assert dumped["system_fingerprint"] == "fp_first"

@@ -64,6 +64,15 @@ def aggregate(
         tool_calls_by_index: Dict[int, Dict[str, Any]] = {}
 
         for chunk in items:
+            # With content filtering (on by default), an Azure OpenAI stream
+            # starts with a prompt-annotation chunk whose id and model are empty
+            # and created is 0, so take each of these from the first chunk that
+            # carries it.
+            for key in ("id", "model", "created", "system_fingerprint"):
+                value = getattr(chunk, key, None)
+                if value and not aggregated_response[key]:
+                    aggregated_response[key] = value
+
             if chunk.choices and chunk.choices[0].delta:
                 delta = chunk.choices[0].delta
 

@@ -343,15 +343,10 @@ def ensure_google_api_configured():
 def ensure_aws_bedrock_configured():
     import boto3
 
-    session = boto3.Session()
-
-    bedrock_client = session.client(service_name="bedrock")
     try:
-        available_models = bedrock_client.list_foundation_models()["modelSummaries"]
-        if not available_models:
-            raise Exception("AWS Bedrock not configured! No models available")
+        boto3.client("sts").get_caller_identity()
     except Exception as e:
-        raise Exception(f"AWS Bedrock not configured! {e}")
+        raise Exception(f"AWS credentials not configured! {e}")
 
 
 @pytest.fixture(scope="session")

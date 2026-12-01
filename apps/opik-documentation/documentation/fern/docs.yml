@@ -955,6 +955,9 @@ navigation:
               - page: Kong AI Gateway
                 path: ./docs-v2/integrations/kong-ai-gateway.mdx
                 slug: kong-ai-gateway
+              - page: agentgateway
+                path: ./docs-v2/integrations/agentgateway.mdx
+                slug: agentgateway
               - page: AISuite
                 path: ./docs-v2/integrations/aisuite.mdx
                 slug: aisuite
@@ -970,6 +973,9 @@ navigation:
               - page: Portkey
                 path: ./docs-v2/integrations/portkey.mdx
                 slug: portkey
+              - page: Straitly
+                path: ./docs-v2/integrations/straitly.mdx
+                slug: straitly
               - page: TrueFoundry
                 path: ./docs-v2/integrations/truefoundry.mdx
                 slug: truefoundry
