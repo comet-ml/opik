@@ -1,6 +1,12 @@
+import { createEnumParam, withDefault } from "use-query-params";
 import { TopicStats } from "@/types/topics";
 import { TOPICS_SORT } from "@/v2/pages/TopicsPage/constants";
 import { TopicTrend } from "@/v2/pages/TopicsPage/helpers/trend";
+
+export const TOPICS_SORT_PARAM = withDefault(
+  createEnumParam(Object.values(TOPICS_SORT)),
+  TOPICS_SORT.volume,
+);
 
 type Trends = Record<string, TopicTrend>;
 type Comparator = (a: TopicStats, b: TopicStats, trends: Trends) => number;

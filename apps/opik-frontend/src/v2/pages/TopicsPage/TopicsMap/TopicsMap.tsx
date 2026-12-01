@@ -27,7 +27,8 @@ type TopicsMapProps = {
   onSortChange: (sort: TOPICS_SORT) => void;
   selectedId?: string;
   onSelect: (topicId: string) => void;
-  panelId: string;
+  // The side panel's id; without one a tile opens the panel as a dialog.
+  panelId?: string;
   totalTraces: number;
   otherCount: number;
   lastRunAt?: string;
@@ -35,6 +36,7 @@ type TopicsMapProps = {
   labelledFrom?: string;
   quietSince?: string | null;
   today: string;
+  height?: number;
 };
 
 const TopicsMap: React.FC<TopicsMapProps> = ({
@@ -51,6 +53,7 @@ const TopicsMap: React.FC<TopicsMapProps> = ({
   labelledFrom,
   quietSince,
   today,
+  height = MAP_HEIGHT,
 }) => {
   const [width, setWidth] = useState(0);
   const { ref } = useObserveResizeNode<HTMLUListElement>(
@@ -65,12 +68,12 @@ const TopicsMap: React.FC<TopicsMapProps> = ({
         topics.map((topic) => topic.count),
         {
           width,
-          height: MAP_HEIGHT,
+          height,
           gap: MAP_GAP,
           minArea: MIN_CELL_AREA,
         },
       ),
-    [topics, width],
+    [topics, width, height],
   );
 
   return (
@@ -90,7 +93,7 @@ const TopicsMap: React.FC<TopicsMapProps> = ({
         ref={ref}
         aria-label="Topics"
         className="relative w-full"
-        style={{ height: MAP_HEIGHT }}
+        style={{ height }}
         // The card closes when the pointer or focus leaves the map, not a tile, so the gaps between tiles keep it open.
         onPointerMove={(event) => {
           if (event.pointerType === "mouse")

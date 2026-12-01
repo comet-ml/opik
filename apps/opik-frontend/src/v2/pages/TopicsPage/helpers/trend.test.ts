@@ -5,6 +5,7 @@ import {
   makeTopic,
 } from "@/v2/pages/TopicsPage/__fixtures__/topics";
 import {
+  getQuietSince,
   getProjectTrendWindow,
   getTopicTrend,
   getTopicTrends,
@@ -152,5 +153,32 @@ describe("getTopicTrends", () => {
     const trends = getTopicTrends(data);
     expect(Object.keys(trends)).toEqual(["a"]);
     expect(trends.a.sharePoints).toBeCloseTo(20);
+  });
+});
+
+describe("getQuietSince", () => {
+  const days = makeSeries([]).map(({ day }) => day);
+
+  it("is the last day with traces when the last 7 days and today have none", () => {
+    const totals = [
+      ...Array<number>(20).fill(5),
+      3,
+      ...Array<number>(9).fill(0),
+    ];
+    expect(getQuietSince(totals, days)).toBe(days[20]);
+  });
+
+  it("is null with a trace today or in the last 7 days", () => {
+    expect(getQuietSince([...Array<number>(29).fill(0), 1], days)).toBeNull();
+    expect(
+      getQuietSince(
+        [...Array<number>(23).fill(0), 1, ...Array<number>(6).fill(0)],
+        days,
+      ),
+    ).toBeNull();
+  });
+
+  it("is null with no traces in the window", () => {
+    expect(getQuietSince(Array<number>(30).fill(0), days)).toBeNull();
   });
 });

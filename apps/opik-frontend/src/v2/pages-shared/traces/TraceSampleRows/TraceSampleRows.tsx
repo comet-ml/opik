@@ -3,12 +3,18 @@ import { Trace } from "@/types/traces";
 import useTraceThreadPanelsState from "@/v2/pages-shared/traces/useTraceThreadPanelsState";
 import { Skeleton } from "@/ui/skeleton";
 import TraceSampleRow from "@/v2/pages-shared/traces/TraceSampleRows/TraceSampleRow";
+import {
+  TraceSampleRowsVariant,
+  traceSampleListVariants,
+  traceSampleSkeletonVariants,
+} from "@/v2/pages-shared/traces/TraceSampleRows/styles";
 
 type TraceSampleRowsProps = {
   traces: Trace[];
   projectId: string;
   isPending?: boolean;
   pendingRows?: number;
+  variant?: TraceSampleRowsVariant;
 };
 
 const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
@@ -16,6 +22,7 @@ const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
   projectId,
   isPending = false,
   pendingRows = 3,
+  variant = "default",
 }) => {
   const { handleRowClick, activeRowId, panels } = useTraceThreadPanelsState({
     rows: traces,
@@ -25,9 +32,12 @@ const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
 
   if (isPending) {
     return (
-      <div className="flex flex-col gap-1.5">
+      <div className={traceSampleListVariants({ variant })}>
         {Array.from({ length: pendingRows }, (_, i) => (
-          <Skeleton key={i} className="h-9 w-full rounded-md" />
+          <Skeleton
+            key={i}
+            className={traceSampleSkeletonVariants({ variant })}
+          />
         ))}
       </div>
     );
@@ -41,12 +51,13 @@ const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
 
   return (
     <>
-      <div className="flex flex-col gap-1.5">
+      <div className={traceSampleListVariants({ variant })}>
         {traces.map((trace) => (
           <TraceSampleRow
             key={trace.id}
             trace={trace}
             isActive={activeRowId === trace.id}
+            variant={variant}
             onClick={handleRowClick}
           />
         ))}

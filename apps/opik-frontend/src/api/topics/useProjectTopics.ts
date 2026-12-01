@@ -1,4 +1,4 @@
-import { QueryFunctionContext, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { AxiosError } from "axios";
 import api, {
   PROJECT_TOPICS_KEY,
@@ -6,6 +6,7 @@ import api, {
   TOPICS_REST_ENDPOINT,
 } from "@/api/api";
 import { ProjectTopics } from "@/types/topics";
+import { TOPICS_STALE_TIME } from "@/constants/topics";
 
 type UseProjectTopicsParams = {
   projectId: string;
@@ -37,12 +38,10 @@ export const getProjectTopicsRetryDelay = (
     : DEFAULT_RETRY_DELAY_MS;
 };
 
-const getProjectTopics = async (
-  { signal }: QueryFunctionContext,
-  { projectId }: UseProjectTopicsParams,
-) => {
+// No abort signal: on a page load with the sidebar badge active, the first read was seen aborted 20-30 ms after it
+// started and sent again (net::ERR_ABORTED, then a second GET). The server cannot cancel the query anyway.
+const getProjectTopics = async ({ projectId }: UseProjectTopicsParams) => {
   const { data } = await api.get<ProjectTopics>(TOPICS_REST_ENDPOINT, {
-    signal,
     params: { project_id: projectId },
   });
 
@@ -55,8 +54,8 @@ export default function useProjectTopics(
 ) {
   return useQuery({
     queryKey: [PROJECT_TOPICS_KEY, params],
-    queryFn: (context) => getProjectTopics(context, params),
-    staleTime: 5 * 60 * 1000,
+    queryFn: () => getProjectTopics(params),
+    staleTime: TOPICS_STALE_TIME,
     refetchOnWindowFocus: false,
     retry: shouldRetryProjectTopics,
     retryDelay: getProjectTopicsRetryDelay,

@@ -1,0 +1,39 @@
+import React from "react";
+import { useActiveProjectId } from "@/store/AppStore";
+import useProjectTopics from "@/api/topics/useProjectTopics";
+import useTopicsSeen from "@/hooks/useTopicsSeen";
+import { Tag } from "@/ui/tag";
+import { hasTopicsMap } from "@/v2/pages/TopicsPage/helpers/pageState";
+
+type TopicsNavBadgeProps = {
+  collapsed: boolean;
+};
+
+// "Ready" on the Topics item once the page shows the project's map, until the user opens it. A dot on the collapsed
+// rail. Once the map is seen the badge reads nothing.
+const TopicsNavBadge: React.FC<TopicsNavBadgeProps> = ({ collapsed }) => {
+  const projectId = useActiveProjectId() ?? "";
+  const seen = useTopicsSeen(projectId);
+  // As the Diagnostics badge: re-check when the user comes back to the tab, no timer. Only this observer does it.
+  const { data } = useProjectTopics(
+    { projectId },
+    { enabled: !seen, refetchOnWindowFocus: true },
+  );
+
+  if (seen || !hasTopicsMap(data)) return null;
+
+  return collapsed ? (
+    <span className="absolute right-0.5 top-0.5 flex items-center justify-center">
+      <span className="size-1.5 rounded-full bg-primary" />
+      <span className="sr-only">Ready</span>
+    </span>
+  ) : (
+    <span className="ml-auto flex shrink-0 items-center justify-center pl-1">
+      <Tag size="sm" className="h-5 px-1.5 leading-[18px] text-foreground">
+        Ready
+      </Tag>
+    </span>
+  );
+};
+
+export default TopicsNavBadge;
