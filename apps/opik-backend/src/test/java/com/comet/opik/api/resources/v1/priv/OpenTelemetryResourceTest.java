@@ -28,6 +28,7 @@ import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.usagelimit.Quota;
 import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
@@ -1695,11 +1696,16 @@ class OpenTelemetryResourceTest {
             mockTargetWorkspace(okApikey, workspaceName);
 
             var projectName = "project-" + UUID.randomUUID();
-            var question = "question-" + UUID.randomUUID();
-            var answer = "answer-" + UUID.randomUUID();
-            var bytes = UUID.randomUUID().toString().getBytes();
+            var question = RandomStringUtils.secure().nextAlphanumeric(20);
+            var answer = RandomStringUtils.secure().nextAlphanumeric(20);
+            var number = RandomUtils.secure().randomInt();
+            var flag = RandomUtils.secure().randomBoolean();
+            var ratio = RandomUtils.secure().randomDouble();
+            var text = RandomStringUtils.secure().nextAlphanumeric(10);
+            var bytes = RandomUtils.secure().randomBytes(32);
 
-            var span = rootAndChild().getFirst().toBuilder()
+            var rootSpan = rootAndChild().getFirst();
+            var span = rootSpan.toBuilder()
                     .addAttributes(KeyValue.newBuilder()
                             .setKey("gen_ai.input.messages")
                             .setValue(array(message("user", question))))
@@ -1709,10 +1715,10 @@ class OpenTelemetryResourceTest {
                     .addAttributes(KeyValue.newBuilder()
                             .setKey("opik.metadata.mixed")
                             .setValue(array(
-                                    AnyValue.newBuilder().setIntValue(7).build(),
-                                    AnyValue.newBuilder().setBoolValue(true).build(),
-                                    AnyValue.newBuilder().setDoubleValue(0.5).build(),
-                                    AnyValue.newBuilder().setStringValue("text").build())))
+                                    AnyValue.newBuilder().setIntValue(number).build(),
+                                    AnyValue.newBuilder().setBoolValue(flag).build(),
+                                    AnyValue.newBuilder().setDoubleValue(ratio).build(),
+                                    AnyValue.newBuilder().setStringValue(text).build())))
                     .addAttributes(KeyValue.newBuilder()
                             .setKey("opik.metadata.bytes")
                             .setValue(AnyValue.newBuilder().setBytesValue(ByteString.copyFrom(bytes))))
@@ -1721,23 +1727,32 @@ class OpenTelemetryResourceTest {
             sendBatch(Entity.entity(exportRequest(List.of(span)).toByteArray(), "application/x-protobuf"),
                     "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
 
-            var expectedInput = JsonUtils.getJsonNodeFromString("""
-                    {"messages": [{"role": "user", "parts": [{"type": "text", "content": "%s"}]}]}
-                    """.formatted(question));
-            var expectedOutput = JsonUtils.getJsonNodeFromString("""
-                    {"messages": [{"role": "assistant", "parts": [{"type": "text", "content": "%s"}]}]}
-                    """.formatted(answer));
-            var expectedMixed = JsonUtils.getJsonNodeFromString("""
-                    [7, true, 0.5, "text"]
-                    """);
+            var expectedMetadata = JsonUtils.createObjectNode();
+            expectedMetadata.set("mixed", JsonUtils.createArrayNode().add(number).add(flag).add(ratio).add(text));
+            expectedMetadata.put("bytes", Base64.getEncoder().encodeToString(bytes));
+            var opikTraceId = opikTraceIdOf(span);
+            var expectedSpan = OpenTelemetryMapper.toOpikSpan(rootSpan, opikTraceId, null).toBuilder()
+                    .type(SpanType.llm)
+                    .input(expectedMessages("user", question))
+                    .output(expectedMessages("assistant", answer))
+                    .metadata(expectedMetadata)
+                    .environment("")
+                    .build();
 
-            var actualSpan = spanResourceClient.getByTraceIdAndProject(opikTraceIdOf(span), projectName,
-                    workspaceName, okApikey).content().getFirst();
-            assertThat(actualSpan.input()).isEqualTo(expectedInput);
-            assertThat(actualSpan.output()).isEqualTo(expectedOutput);
-            assertThat(actualSpan.metadata().get("mixed")).isEqualTo(expectedMixed);
-            assertThat(actualSpan.metadata().get("bytes").asText())
-                    .isEqualTo(Base64.getEncoder().encodeToString(bytes));
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        private JsonNode expectedMessages(String role, String content) {
+            var part = JsonUtils.createObjectNode().put("type", "text").put("content", content);
+            var message = JsonUtils.createObjectNode().put("role", role);
+            message.set("parts", JsonUtils.createArrayNode().add(part));
+            var messages = JsonUtils.createObjectNode();
+            messages.set("messages", JsonUtils.createArrayNode().add(message));
+            return messages;
         }
 
         private AnyValue message(String role, String content) {
