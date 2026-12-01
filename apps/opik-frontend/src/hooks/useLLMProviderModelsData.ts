@@ -70,9 +70,6 @@ export {
   getLatestModelFlags,
 } from "@/lib/modelRegistryStore";
 
-// The region changes only when an admin changes the server's OpenRouter URL or a key's base_url.
-const REGION_STALE_TIME = 5 * 60 * 1000;
-
 const MINIMAL_FALLBACK: ProviderModelsMap = {
   [PROVIDER_TYPE.OPIK_FREE]: [
     {
@@ -231,7 +228,7 @@ const useLLMProviderModelsData = () => {
   const openAICompatibleModels = useOpenAICompatibleModels();
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   const { data: openRouterRegionInfo, isFetched: isRegionFetched } =
-    useOpenRouterRegion({ workspaceName }, { staleTime: REGION_STALE_TIME });
+    useOpenRouterRegion({ workspaceName });
   const openRouterRegion = openRouterRegionInfo?.region;
   const unavailableDecisionModels =
     openRouterRegionInfo?.unavailable_decision_models;
