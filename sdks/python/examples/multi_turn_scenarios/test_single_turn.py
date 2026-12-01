@@ -25,7 +25,6 @@ def test_single_turn(simulated_world):
     result = opik.run_tests(
         test_suite=suite,
         task=single_turn,
-        scoring_tool_strategy="always",
         verbose=1,
     )
 

@@ -27,7 +27,6 @@ def test_scripted_conversations(simulated_world):
     result = opik.run_multi_turn_tests(
         test_suite=suite,
         task=conversation,
-        scoring_tool_strategy="always",
         verbose=1,
     )
 

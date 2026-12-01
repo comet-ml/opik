@@ -119,11 +119,7 @@ def conversation(data: dict, thread_id: str) -> None:
         ]
 
 
-result = opik.run_multi_turn_tests(
-    test_suite=suite,
-    task=conversation,
-    scoring_tool_strategy="always",
-)
+result = opik.run_multi_turn_tests(test_suite=suite, task=conversation)
 print(f"Pass rate: {result.pass_rate:.0%}")
 ```
 ```python title="Write your own user" maxLines=1000 wordWrap
@@ -140,11 +136,7 @@ def conversation(data: dict, thread_id: str) -> None:
         my_agent(message, thread_id=thread_id)
 
 
-result = opik.run_multi_turn_tests(
-    test_suite=suite,
-    task=conversation,
-    scoring_tool_strategy="always",
-)
+result = opik.run_multi_turn_tests(test_suite=suite, task=conversation)
 print(f"Pass rate: {result.pass_rate:.0%}")
 ```
 </CodeBlocks>
@@ -157,8 +149,7 @@ a loop that stops when a goal is reached. A scripted user makes a test repeatabl
 sends the same messages.
 
 `run_multi_turn_tests` takes the same options as [`opik.run_tests`](/evaluation/advanced/building-test-suites).
-Set `scoring_tool_strategy="always"` when your assertions are about tool calls. The judge then reads the
-spans of the conversation, not only its messages. See
+To learn how the judge checks assertions against the conversation and its spans, see
 [How assertions are judged](/evaluation/advanced/building-test-suites#how-assertions-are-judged).
 
 ### Start from an existing conversation
