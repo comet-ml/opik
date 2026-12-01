@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
@@ -214,6 +215,13 @@ final class TopicsTestData {
 
     static Context context(String workspaceId) {
         return context(new TopicsMetrics.Workspace(workspaceId, workspaceId));
+    }
+
+    /** Asserts {@code actual} equals {@code expected} field by field, comparing a JSON stats node by its value. */
+    static <T> void assertRecursively(T actual, T expected) {
+        assertThat(actual).usingRecursiveComparison()
+                .withEqualsForType(Objects::equals, ObjectNode.class)
+                .isEqualTo(expected);
     }
 
     static UUID newId() {

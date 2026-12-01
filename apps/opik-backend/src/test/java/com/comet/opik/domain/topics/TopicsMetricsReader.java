@@ -1,5 +1,7 @@
 package com.comet.opik.domain.topics;
 
+import com.google.inject.AbstractModule;
+import com.google.inject.name.Names;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.Meter;
@@ -30,7 +32,18 @@ final class TopicsMetricsReader {
 
     /** A meter that records into {@code reader}. */
     static Meter meter(InMemoryMetricReader reader) {
-        return SdkMeterProvider.builder().registerMetricReader(reader).build().get("opik.topics");
+        return SdkMeterProvider.builder().registerMetricReader(reader).build().get(TopicsMetrics.METER);
+    }
+
+    /** Overrides the app's Topics meter, so every Topics instrument of the app records into {@code reader}. */
+    static AbstractModule module(InMemoryMetricReader reader) {
+        var meter = meter(reader);
+        return new AbstractModule() {
+            @Override
+            protected void configure() {
+                bind(Meter.class).annotatedWith(Names.named(TopicsMetrics.METER)).toInstance(meter);
+            }
+        };
     }
 
     static List<Point> points(InMemoryMetricReader reader, String name) {
