@@ -51,9 +51,6 @@ class SessionStore:
     def __init__(self):
         self._sessions: dict[str, list] = {}
 
-    def __contains__(self, thread_id: str) -> bool:
-        return thread_id in self._sessions
-
     def start(self, thread_id: str, history: list) -> None:
         self._sessions[thread_id] = list(history)
 

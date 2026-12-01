@@ -24,7 +24,7 @@ LOGGER = logging.getLogger(__name__)
 
 Message = Dict[str, Any]
 
-ConversationTask = Callable[[Dict[str, Any], str], object]
+ConversationTask = Callable[[Dict[str, Any], str], None]
 """`task(data, thread_id)` runs one conversation with the agent under test."""
 
 CONVERSATION_TRACE_NAME = "multi_turn_conversation"
@@ -163,7 +163,7 @@ def _run_in_conversation_span(
     )
     storage.add_span_data(conversation_span)
     try:
-        result = task(data, thread_id)
+        task(data, thread_id)
     except Exception as exception:
         conversation_span.update(error_info=error_info_collector.collect(exception))
         raise
@@ -172,12 +172,6 @@ def _run_in_conversation_span(
         conversation_span.init_end_time()
         opik_client.get_global_client().__internal_api__span__(
             **conversation_span.as_parameters
-        )
-
-    if result is not None:
-        LOGGER.warning(
-            "The run_multi_turn_tests task returned a value, which is not used. "
-            "The conversation is read from the calls the task logs."
         )
 
 
