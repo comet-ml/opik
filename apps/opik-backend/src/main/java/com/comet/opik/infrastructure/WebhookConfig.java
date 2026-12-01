@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure;
 
+import com.comet.opik.infrastructure.net.AllowedCidrs;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.infrastructure.redis.RedisStreamCodec;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -22,6 +23,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.redisson.client.codec.Codec;
 
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 @Data
@@ -82,6 +84,9 @@ public class WebhookConfig implements StreamConfiguration {
     @Builder.Default
     @NotNull private DestinationGuard.Mode destinationGuard = DestinationGuard.Mode.RELAXED;
 
+    @JsonProperty
+    private AllowedCidrs destinationGuardAllowedCidrs;
+
     /** Schemes allowed for webhook URLs, checked in strict mode only. */
     @Valid @JsonProperty
     @NotNull private DestinationGuard.Scheme destinationScheme;
@@ -115,6 +120,12 @@ public class WebhookConfig implements StreamConfiguration {
 
     @JsonProperty
     @Min(0) @Max(10_000) private int streamTrimLimit = 100;
+
+    // unset when a config file or a builder leaves it out: Jackson builds this class through Lombok's no-args
+    // constructor, which skips @Builder.Default values
+    public AllowedCidrs getDestinationGuardAllowedCidrs() {
+        return Objects.requireNonNullElse(destinationGuardAllowedCidrs, AllowedCidrs.NONE);
+    }
 
     // lazy codec creation to ensure it picks up the configured JsonUtils mapper
     @Override
