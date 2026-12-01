@@ -74,7 +74,11 @@ const PROVIDER = 'openrouter';
  *
  * opik#9834 regenerated `model_prices_openrouter.json` and **two rows lost
  * `cache_read_input_token_cost` outright** — `openrouter/google/gemma-3-4b-it`
- * and `openrouter/moonshotai/kimi-k2.5`. That removal is a routing change, not
+ * and `openrouter/moonshotai/kimi-k2.5`. (`gemma-3-4b-it` regained one in
+ * 2.4.0, which is why the gemma vector now sits on `gemma-3-12b-it`; see "The
+ * gemma vector moved" below. The BEHAVIOUR under test is unchanged — it just
+ * needs a row that still publishes no rate to be observable on.) That removal
+ * is a routing change, not
  * a rate change: `SpanCostCalculator.openAiCost` prices cached prompt tokens at
  * `orInputPrice(cacheReadPrice, inputPrice)`, so a row with no cache rate bills
  * every cached token at the **full input rate** and a span reporting cache hits
@@ -84,20 +88,36 @@ const PROVIDER = 'openrouter';
  * reads its usage through the OpenAI format and the OpenAI branch is the one
  * that prices it.
  *
- * As 2.3.7 ships the file:
+ * As 2.4.0 ships the file:
  *
- *   openrouter/google/gemma-3-4b-it        $0.05/M in,  $0.10/M out, NO cache rate
+ *   openrouter/google/gemma-3-12b-it       $0.05/M in,  $0.15/M out, NO cache rate
  *   openrouter/moonshotai/kimi-k2.5        $0.60/M in,  $3.00/M out, NO cache rate
  *   openrouter/minimax/minimax-m3.1-flash  $0.075/M in, $0.30/M out, $0.0075/M cache read
  *
  * At 1M prompt + 1M completion with 500k of the prompt cached:
  *
- *   gemma cached    1M x 0.05/M (cache billed as input) + 1M x 0.10/M  -> $0.15
- *   gemma plain     1M x 0.05/M + 1M x 0.10/M                          -> $0.15   (identical)
+ *   gemma cached    1M x 0.05/M (cache billed as input) + 1M x 0.15/M  -> $0.20
+ *   gemma plain     1M x 0.05/M + 1M x 0.15/M                          -> $0.20   (identical)
  *   kimi cached     1M x 0.60/M (cache billed as input) + 1M x 3.00/M  -> $3.60
  *   kimi plain      1M x 0.60/M + 1M x 3.00/M                          -> $3.60   (identical)
  *   minimax cached  500k x 0.075/M + 500k x 0.0075/M + 1M x 0.30/M     -> $0.34125
  *   minimax plain   1M x 0.075/M + 1M x 0.30/M                         -> $0.375
+ *
+ * ## The gemma vector moved for 2.4.0, exactly as the warning below says to
+ *
+ * It was `openrouter/google/gemma-3-4b-it` ($0.05/M in, $0.10/M out, no cache
+ * rate, $0.15 a half) up to 2.3.9. In the file 2.4.0 ships that row has REGAINED
+ * a `cache_read_input_token_cost` of $0.02/M and been re-priced to $0.04/M in /
+ * $0.05/M out — so its cached half now bills 500k x 0.04 + 500k x 0.02 + 1M x
+ * 0.05 = $0.08 against a plain half of $0.09, and the pair's equality is
+ * correctly false. The backend was found RIGHT: $0.08 is what the shipped row
+ * prices, to the cent.
+ *
+ * A row that regains a cache rate stops being able to make this spec's point,
+ * so per the protocol below the vector moved to `gemma-3-12b-it` — same vendor
+ * and family, still publishing no cache rate — rather than the pin being relaxed
+ * or the pair deleted. The comparison, which is the durable behaviour, is
+ * unchanged.
  *
  * `minimax-m3.1-flash` is the control, and it is what makes the two equalities
  * a statement about the price table rather than about the seed: it still
@@ -108,7 +128,7 @@ const PROVIDER = 'openrouter';
  *
  * `droppedCachedCost` closes the same gap from the other side. If the removal
  * had made the backend drop cached tokens instead of billing them as input,
- * gemma's cached half would be $0.125 and kimi's $3.30 — both perfectly
+ * gemma's cached half would be $0.175 and kimi's $3.30 — both perfectly
  * ordinary-looking amounts. The spec asserts those do NOT appear.
  *
  * **These amounts track a GENERATED artifact and are expected to need
@@ -126,20 +146,20 @@ const PROVIDER = 'openrouter';
 const SPAN_SEEDS: Array<Omit<OpenRouterCacheRateSpanSeed, 'name'>> = [
   {
     key: 'gemma-no-cache-rate-cached',
-    model: 'openrouter/google/gemma-3-4b-it',
+    model: 'openrouter/google/gemma-3-12b-it',
     cachedTokens: CACHED_TOKENS,
-    expectedCost: 0.15,
-    droppedCachedCost: 0.125,
+    expectedCost: 0.2,
+    droppedCachedCost: 0.175,
     workings:
       '500k x $0.05/M in + 500k cached x $0.05/M (no cache rate, so billed as input) + ' +
-      '1.0M x $0.10/M out',
+      '1.0M x $0.15/M out',
   },
   {
     key: 'gemma-no-cache-rate-plain',
-    model: 'openrouter/google/gemma-3-4b-it',
+    model: 'openrouter/google/gemma-3-12b-it',
     cachedTokens: 0,
-    expectedCost: 0.15,
-    workings: '1.0M x $0.05/M in + 1.0M x $0.10/M out',
+    expectedCost: 0.2,
+    workings: '1.0M x $0.05/M in + 1.0M x $0.15/M out',
   },
   {
     key: 'kimi-no-cache-rate-cached',
@@ -181,7 +201,7 @@ export const NO_CACHE_RATE_PAIRS: Array<{ cached: string; plain: string; model: 
   {
     cached: 'gemma-no-cache-rate-cached',
     plain: 'gemma-no-cache-rate-plain',
-    model: 'openrouter/google/gemma-3-4b-it',
+    model: 'openrouter/google/gemma-3-12b-it',
   },
   {
     cached: 'kimi-no-cache-rate-cached',

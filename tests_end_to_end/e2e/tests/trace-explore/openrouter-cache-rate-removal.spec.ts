@@ -11,6 +11,9 @@ import type { BackendClient, SpanCostRef } from '@e2e/core/backend';
  * The release regenerated `model_prices_openrouter.json`; 11 existing rows were
  * repriced and **two lost `cache_read_input_token_cost` outright** —
  * `openrouter/google/gemma-3-4b-it` and `openrouter/moonshotai/kimi-k2.5`.
+ * (`gemma-3-4b-it` regained one in 2.4.0 and the gemma vector moved to
+ * `gemma-3-12b-it`, which still publishes none — the fixture header records the
+ * move and why relaxing the pin would have been the wrong answer.)
  * Dropping a cache rate is a routing change rather than a rate change:
  * `SpanCostCalculator.openAiCost` prices cached prompt tokens at
  * `orInputPrice(cacheReadPrice, inputPrice)`, so with no cache rate published
@@ -183,7 +186,7 @@ test.describe(
           // The other way the equality above could come about: a backend that
           // subtracted the cached count and charged for nothing in its place
           // would ALSO make both halves agree — on a lower number. Both
-          // candidates are ordinary-looking amounts ($0.125 and $3.30), so each
+          // candidates are ordinary-looking amounts ($0.175 and $3.30), so each
           // is asserted away by name rather than left to the absolute check to
           // catch incidentally.
           for (const pair of NO_CACHE_RATE_PAIRS) {

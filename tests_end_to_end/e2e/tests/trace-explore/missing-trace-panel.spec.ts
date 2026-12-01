@@ -214,6 +214,15 @@ test.describe(
         });
 
         await test.step('The arrow keys walk its tree the same way', async () => {
+          // Select the root first, which the sibling test gets for free: it
+          // reaches its panel by CLICKING a row, so the document already has
+          // focus inside the panel, while this control reaches it by URL and a
+          // fresh navigation leaves focus on `<body>`. The arrow hotkey is
+          // registered by `ResizableSidePanel`, so a press with focus outside it
+          // changes nothing and the wait for a new `span` param times out.
+          // Clicking the root is also what a user does before walking the tree,
+          // and it starts the walk from the same place the sibling does.
+          await panel.selectTraceRoot(seed.tracedTraceName);
           expect(
             await panel.pressTreeArrow('down'),
             'ArrowDown moves from the trace to its first span',
