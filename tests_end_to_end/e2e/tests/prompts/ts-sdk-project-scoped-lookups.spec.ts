@@ -72,7 +72,7 @@ test.describe(
         // behaviour asserted below is what opik#9485 shipped and what the
         // release pass verified by hand against a TypeScript SDK built from
         // `sdks/typescript`. What fails here is the ESTATE: `tests_end_to_end/
-        // e2e/package-lock.json` pins `opik` at 2.2.131, thirteen versions
+        // e2e/package-lock.json` pins `opik` at 2.2.133, eleven versions
         // before the fix, so these calls run the pre-9485 client that lists the
         // whole workspace. Bumping that dependency is a cross-cutting change to
         // the suite's shared REST client (`core/backend/client.ts` is built on
@@ -155,7 +155,7 @@ test.describe(
       // does not count as prompt coverage.
       async ({ projectScopedTsClients, backendClient, testNamespace }) => {
         // QA: failing on staging for 2.2.144 for the same reason as the test
-        // above — the estate's pinned `opik` is 2.2.131, which predates
+        // above — the estate's pinned `opik` is 2.2.133, which predates
         // opik#9485 and falls back to listing the whole workspace when the
         // project lookup fails. The assertion is the shipped behaviour.
         // Remove test.fail() once the estate's `opik` is >= 2.2.144.
