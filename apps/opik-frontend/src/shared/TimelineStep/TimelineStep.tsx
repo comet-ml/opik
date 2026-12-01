@@ -1,12 +1,11 @@
 import React from "react";
-import { Check, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Check, LoaderCircle } from "lucide-react";
 
 type TimelineStepProps = {
   number?: number;
   isLast?: boolean;
   completed?: boolean;
   pending?: boolean;
-  warning?: boolean;
   compact?: boolean;
   children: React.ReactNode;
 };
@@ -15,20 +14,11 @@ const renderMarker = ({
   number,
   completed,
   pending,
-  warning,
 }: Omit<TimelineStepProps, "children" | "isLast" | "compact">) => {
   if (completed) {
     return (
       <div className="flex size-4 shrink-0 items-center justify-center rounded-full bg-primary">
         <Check className="size-2.5 text-primary-foreground" />
-      </div>
-    );
-  }
-
-  if (warning) {
-    return (
-      <div className="flex size-4 shrink-0 items-center justify-center">
-        <TriangleAlert className="size-3.5 text-amber-500" />
       </div>
     );
   }
