@@ -21,6 +21,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.swagger.v3.oas.annotations.Operation;
@@ -97,6 +98,7 @@ public class AnnotationQueuesResource {
 
         log.info("Finding annotation queues by '{}', page '{}', size '{}'", searchCriteria, page, size);
         var annotationQueues = annotationQueueService.find(page, size, searchCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found annotation queues by '{}', count '{}', page '{}', size '{}'",
@@ -119,6 +121,7 @@ public class AnnotationQueuesResource {
         log.info("Finding annotation queue by id '{}' on workspaceId '{}'", id, workspaceId);
 
         var annotationQueue = annotationQueueService.findById(id)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -145,6 +148,7 @@ public class AnnotationQueuesResource {
                 batch.annotationQueues().size(), workspaceId);
 
         var items = annotationQueueService.createBatch(batch)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -172,6 +176,7 @@ public class AnnotationQueuesResource {
                 request.id(), workspaceId);
 
         var id = annotationQueueService.create(request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -200,6 +205,7 @@ public class AnnotationQueuesResource {
         log.info("Updating annotation queue with id '{}' on workspaceId '{}'", id, workspaceId);
 
         annotationQueueService.update(id, request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -223,6 +229,7 @@ public class AnnotationQueuesResource {
                 batch.ids().size(), workspaceId);
 
         var deletedCount = annotationQueueService.deleteBatch(batch.ids())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -251,6 +258,7 @@ public class AnnotationQueuesResource {
                 request.ids().size(), queueId, workspaceId);
 
         annotationQueueService.addItems(queueId, request.ids(), AnnotationQueueItemSource.MANUAL)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -278,6 +286,7 @@ public class AnnotationQueuesResource {
         log.info("Finding items of annotation queue, itemCount '{}', queueId '{}'", request.ids().size(), queueId);
 
         var items = annotationQueueService.findItemsByIds(queueId, request.ids())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -301,6 +310,7 @@ public class AnnotationQueuesResource {
                 request.ids().size(), queueId, workspaceId);
 
         annotationQueueService.removeItems(queueId, request.ids())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -323,6 +333,7 @@ public class AnnotationQueuesResource {
             @PathParam("itemId") UUID itemId) {
 
         var result = annotationQueueService.tryLockItem(queueId, itemId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -340,6 +351,8 @@ public class AnnotationQueuesResource {
         String workspaceId = requestContext.get().getWorkspaceId();
 
         var locks = lockService.getLocksForQueue(workspaceId, queueId)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
 
         return Response.ok()

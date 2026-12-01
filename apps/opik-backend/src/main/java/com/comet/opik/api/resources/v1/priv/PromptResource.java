@@ -26,6 +26,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.ValidationUtils;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.swagger.v3.oas.annotations.Operation;
@@ -310,7 +311,10 @@ public class PromptResource {
         log.info("Creating prompt version commit '{}' on workspace_id '{}'", promptVersion.version().commit(),
                 workspaceId);
 
-        var createdVersion = promptService.createPromptVersion(promptVersion).block();
+        var createdVersion = promptService.createPromptVersion(promptVersion)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .block();
 
         log.info("Created prompt version commit '{}'  with id '{}' on workspace_id '{}'",
                 promptVersion.version().commit(), createdVersion.id(), workspaceId);
