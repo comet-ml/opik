@@ -4,6 +4,7 @@ import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.infrastructure.FeatureFlags;
+import com.comet.opik.infrastructure.ModelPricesConfig;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.cache.CacheEvict;
@@ -21,6 +22,7 @@ import org.apache.commons.lang3.StringUtils;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.context.ContextView;
+import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.time.Duration;
@@ -48,7 +50,8 @@ public interface ModelPriceService {
 
     /**
      * The price layers the current workspace's spans are priced with: its organization's rows, or built-in only.
-     * Never fails: prices that can't be loaded in time give {@link PriceLayers#LOAD_FAILED}.
+     * Never fails: an organization lookup that failed, or prices that can't be loaded in time, give
+     * {@link PriceLayers#LOAD_FAILED}.
      */
     Mono<PriceLayers> layersFor();
 
@@ -59,29 +62,31 @@ public interface ModelPriceService {
 @Slf4j
 class ModelPriceServiceImpl implements ModelPriceService {
 
-    static final Duration LOAD_TIMEOUT = Duration.ofSeconds(2);
     private static final Duration LOAD_FAILURE_LOG_INTERVAL = Duration.ofMinutes(1);
     private static final LongCounter LOAD_FAILURES = GlobalOpenTelemetry.get().getMeter("opik.cost")
             .counterBuilder("opik.cost.model_prices.load_failures")
             .setDescription("""
                     Model price lookups (span writes and LLM-as-judge spend limits) that used built-in prices \
-                    because the organization's prices failed to load""")
+                    because the organization, or its prices, failed to load""")
             .build();
 
     private final TransactionTemplate transactionTemplate;
     private final OrganizationResolver organizationResolver;
     private final FeatureFlags featureFlags;
     private final ModelPriceStore store;
+    private final Duration loadTimeout;
     private final AtomicLong lastLoadFailureLoggedAt = new AtomicLong();
 
     @Inject
     ModelPriceServiceImpl(@NonNull TransactionTemplate transactionTemplate, @NonNull IdGenerator idGenerator,
             @NonNull OrganizationResolver organizationResolver,
-            @NonNull FeatureFlags featureFlags) {
+            @NonNull FeatureFlags featureFlags,
+            @NonNull @Config("modelPrices") ModelPricesConfig config) {
         this.transactionTemplate = transactionTemplate;
         this.organizationResolver = organizationResolver;
         this.featureFlags = featureFlags;
         this.store = new ModelPriceStore(idGenerator::generateId);
+        this.loadTimeout = config.getLoadTimeout().toJavaDuration();
     }
 
     // Returning a value even for an organization with no rows matters: the cache never stores an empty Mono, and most
@@ -147,10 +152,10 @@ class ModelPriceServiceImpl implements ModelPriceService {
         if (!featureFlags.isModelPricesEnabled()) {
             return Mono.just(PriceLayers.BUILT_IN_ONLY);
         }
-        return organizationResolver.organizationId()
+        return organizationResolver.organizationIdOrError()
                 .flatMap(organizationId -> findOrganizationList(organizationId).map(ModelPriceList::toLayers))
                 .defaultIfEmpty(PriceLayers.NO_ORGANIZATION)
-                .timeout(LOAD_TIMEOUT)
+                .timeout(loadTimeout)
                 .onErrorResume(error -> Mono.deferContextual(ctx -> builtInAfterLoadFailure(error, ctx)));
     }
 
