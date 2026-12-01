@@ -20,7 +20,6 @@ import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.matching.StringValuePattern;
 import com.redis.testcontainers.RedisContainer;
 import io.opentelemetry.api.common.Attributes;
@@ -46,13 +45,11 @@ import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.domain.topics.TopicsMetricsReader.metrics;
@@ -60,7 +57,6 @@ import static com.comet.opik.domain.topics.TopicsMetricsReader.points;
 import static com.comet.opik.domain.topics.TopicsMetricsReader.sum;
 import static com.comet.opik.domain.topics.TopicsTestData.GENERATE_PATH;
 import static com.comet.opik.domain.topics.TopicsTestData.answer;
-import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -218,41 +214,6 @@ class TopicsRunServiceTest {
     }
 
     @Test
-    @DisplayName("an answer that cannot be read fails the run with llm_bad_answer and writes no topic and no label")
-    void unreadableAnswer() {
-        stubAnswer(InferenceJson.MAPPER.getNodeFactory().textNode("Sorry, I cannot name these clusters."));
-        var runId = start();
-
-        var outcome = service.discover(runId, projectId, NIGHT, FIXTURE.size())
-                .contextWrite(TopicsTestData.context(workspace())).block();
-
-        assertThat(outcome.errorCode()).isEqualTo("llm_bad_answer");
-        assertFailedWithNothingSaved(runId, TopicProject.RunError.LLM_BAD_ANSWER);
-        assertThat(points(metricReader, "topics.llm.calls")).singleElement().satisfies(point -> {
-            assertThat(point.get("call")).isEqualTo("author");
-            assertThat(point.get("outcome")).isEqualTo("bad_answer");
-        });
-        assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "llm_bad_answer"))
-                .isEqualTo(1);
-    }
-
-    @Test
-    @DisplayName("an LLM call the service refuses fails the run with llm_error and writes nothing")
-    void refusedCall() {
-        wireMock.server().stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(aResponse().withStatus(429)
-                .withHeader("Content-Type", "application/json")
-                .withBody("{\"error\":{\"code\":\"quota_exceeded\",\"message\":\"over quota\",\"retryable\":true}}")));
-        var runId = start();
-
-        var outcome = service.discover(runId, projectId, NIGHT, FIXTURE.size())
-                .contextWrite(TopicsTestData.context(workspace())).block();
-
-        assertThat(outcome.errorCode()).isEqualTo("llm_error");
-        assertFailedWithNothingSaved(runId, TopicProject.RunError.LLM_ERROR);
-        assertThat(sum(metricReader, "topics.llm.calls", "outcome", "error")).isEqualTo(1);
-    }
-
-    @Test
     @DisplayName("a window read that trips the ClickHouse row guard fails the run with window_read, before the LLM "
             + "call and the save")
     void windowReadGuardHit() {
@@ -273,49 +234,6 @@ class TopicsRunServiceTest {
         } finally {
             read.setMaxRowsToRead(maxRows);
         }
-    }
-
-    @Test
-    @DisplayName("a discovery run whose project got a list while it ran fails its save with save, and leaves the "
-            + "list as it was")
-    void secondSaveIsConflict() {
-        stubAnswer(FIXTURE.discoveryAnswer);
-        var runId = start();
-        // The queue refuses a discovery run on a project with a list: here the list came after the claim.
-        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).saveList(workspaceId, projectId,
-                null, TopicsTestData.newId(), Instant.now(), FIXTURE.night,
-                new PrototypeVectors(List.of(TopicsTestData.unit(1))), TopicEmbedding.MODEL));
-        var before = data.topics(projectId);
-
-        var outcome = service.discover(runId, projectId, NIGHT, FIXTURE.size())
-                .contextWrite(TopicsTestData.context(workspace())).block();
-
-        assertThat(outcome.errorCode()).isEqualTo("save");
-        assertThat(data.topics(projectId)).usingRecursiveFieldByFieldElementComparator()
-                .containsExactlyElementsOf(before);
-        assertThat(data.topicProject(projectId)).satisfies(project -> {
-            assertThat(project.runId()).isEqualTo(runId);
-            assertThat(project.runErrorCode()).isEqualTo(TopicProject.RunError.SAVE);
-        });
-        assertThat(data.traceTopics(workspaceId, projectId)).isEmpty();
-        assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "save")).isEqualTo(1);
-    }
-
-    @Test
-    @DisplayName("a run whose project was deleted before its commit keeps no topics and inserts no trace_topics")
-    void projectDeletedDuringTheRun() {
-        stubAnswer(FIXTURE.discoveryAnswer);
-        var runId = start();
-        template.inTransaction(WRITE, handle -> handle.execute("DELETE FROM projects WHERE id = ?",
-                projectId.toString()));
-
-        var outcome = service.discover(runId, projectId, NIGHT, FIXTURE.size())
-                .contextWrite(TopicsTestData.context(workspace())).block();
-
-        assertThat(outcome.status()).isEqualTo(TopicProject.RunStatus.SAVED);
-        assertThat(data.topics(projectId)).isEmpty();
-        assertThat(data.traceTopics(workspaceId, projectId)).isEmpty();
-        assertThat(sum(metricReader, "topics.trace_topics.inserts", "result", "success")).isZero();
     }
 
     @Test
@@ -513,207 +431,10 @@ class TopicsRunServiceTest {
      * names the topic for the group of {@code alpha}: {@code beta} and {@code gamma} are Other groups within 0.95 of it
      * (gated), {@code delta} is an Other group far from it (kept).
      */
-    @Test
-    @DisplayName("the gated Other prototypes are not saved, and the saved rows assign as the run did")
-    void gatedOtherIsNotSaved() {
-        int d = TopicEmbedding.DIMENSIONS;
-        var alpha = unit(d, 0, 1, 0, 0);
-        var gated = List.of(unit(d, 0, 0.97, 1, Math.sqrt(1 - 0.97 * 0.97)),
-                unit(d, 0, 0.96, 2, Math.sqrt(1 - 0.96 * 0.96)));
-        var delta = unit(d, 3, 1, 0, 0);
-        var groupTexts = List.of("alpha request", "beta request", "gamma request", "delta request");
-        var groupVectors = List.of(alpha, gated.getFirst(), gated.get(1), delta);
-        int count = 12;
-        var traceIds = new ArrayList<UUID>(count);
-        var createdAt = new ArrayList<Instant>(count);
-        var texts = new String[count];
-        var vectors = new float[count * d];
-        for (int i = 0; i < count; i++) {
-            createdAt.add(FIXTURE.night.minusSeconds(3_600L * (count - i)));
-            traceIds.add(TopicsTestData.newId());
-            texts[i] = groupTexts.get(i % 4);
-            System.arraycopy(groupVectors.get(i % 4), 0, vectors, i * d, d);
-        }
-        workspaceId = idGenerator.generateId().toString();
-        projectId = idGenerator.generateId();
-        new TopicsTestData(template, clickHouseTemplate, vectorsDAO,
-                new TopicsTestData.Traces(traceIds, createdAt, texts, vectors, FIXTURE.night))
-                .seed(workspaceId, projectId, 0, count);
-        // The groups' numbers in the prompt are the algorithm's: each stub answers for one number.
-        for (int group = 0; group <= groupTexts.size(); group++) {
-            var output = InferenceJson.MAPPER.createObjectNode();
-            output.putArray("topics").addObject().put("name", "Alpha Requests").put("definition", "d");
-            output.putArray("assignment").addObject().put("cluster", group).put("topic", "Alpha Requests");
-            wireMock.server().stubFor(post(urlEqualTo(GENERATE_PATH))
-                    .withRequestBody(matching("(?s).*cluster " + group
-                            + ": \\d+% of traffic\\\\n    - alpha request.*"))
-                    .willReturn(answer(output, 0)));
-        }
-        var runId = start();
-
-        var outcome = serviceWith(TopicsTestAlgorithm.algorithm())
-                .discover(runId, projectId, NIGHT, count).contextWrite(TopicsTestData.context(workspace())).block();
-
-        assertThat(outcome.status()).isEqualTo(TopicProject.RunStatus.SAVED);
-        assertThat(outcome.stats().get("other_groups").asInt()).isEqualTo(3);
-        assertThat(outcome.stats().get("gated_other").asInt()).isEqualTo(2);
-        var topicRows = data.topics(projectId).stream().flatMap(topic -> topic.vectors().vectors().stream())
-                .toList();
-        var otherRows = data.topicProject(projectId).otherVectors().vectors();
-        assertThat(topicRows).hasSize(1);
-        assertThat(otherRows).singleElement().satisfies(other -> assertThat(other).containsExactly(delta));
-        var algorithmConfig = TopicsTestAlgorithm.config();
-        for (var other : otherRows) {
-            for (var topic : topicRows) {
-                assertThat(dot(other, topic)).isLessThan(algorithmConfig.getOtherGate());
-            }
-        }
-
-        // The saved rows, with or without the gated twins, give the labels the run saved.
-        var topicIdByTrace = data.traceTopics(workspaceId, projectId).stream()
-                .collect(Collectors.toMap(TraceTopic::traceId, TraceTopic::topicId));
-        var savedLabels = traceIds.stream()
-                .mapToInt(traceId -> TraceTopic.OTHER.equals(topicIdByTrace.get(traceId)) ? TopicAlgorithm.OTHER : 0)
-                .toArray();
-        var withoutGated = new PrototypeAssigner(topicRows, List.of(0), otherRows, d,
-                algorithmConfig.getAssignMinCosine(), algorithmConfig.getOtherGate());
-        var withGated = new PrototypeAssigner(topicRows, List.of(0),
-                Stream.concat(otherRows.stream(), gated.stream()).toList(), d,
-                algorithmConfig.getAssignMinCosine(), algorithmConfig.getOtherGate());
-        assertThat(withoutGated.assign(vectors)).containsExactly(savedLabels);
-        assertThat(withGated.assign(vectors)).containsExactly(savedLabels);
-        assertThat(savedLabels).containsExactly(0, 0, 0, TopicAlgorithm.OTHER, 0, 0, 0, TopicAlgorithm.OTHER, 0,
-                0, 0, TopicAlgorithm.OTHER);
-    }
-
-    @Test
-    @DisplayName("the service saves what the bound algorithm returns: its topics with their prototypes, labels and "
-            + "stats")
-    void savesWhatTheAlgorithmReturns() {
-        int d = TopicEmbedding.DIMENSIONS;
-        var first = unit(d, 0, 1, 1, 0);
-        var second = unit(d, 1, 1, 0, 0);
-        var other = unit(d, 2, 1, 0, 0);
-        var stub = new TopicAlgorithm() {
-            @Override
-            public Clustering cluster(TopicWindow window, int maxTopics) {
-                var stats = InferenceJson.MAPPER.createObjectNode().put("stub_stat", maxTopics);
-                var author = LlmRequest.builder().call(LlmCall.AUTHOR).prompt("name these")
-                        .schema(InferenceJson.MAPPER.createObjectNode()).maxTokens(10).build();
-                return new Clustering() {
-                    @Override
-                    public LlmRequest author() {
-                        return author;
-                    }
-
-                    @Override
-                    public ObjectNode stats() {
-                        return stats;
-                    }
-
-                    @Override
-                    public NightStep<DiscoveredTopics> finish(AuthorAnswer answer) {
-                        var labels = new int[window.size()];
-                        for (int i = 0; i < labels.length; i++) {
-                            labels[i] = i % 3 == 2 ? OTHER : i % 3;
-                        }
-                        return NightStep.done(DiscoveredTopics.builder()
-                                .topics(List.of(
-                                        NewTopic.builder().name("First").definition("one")
-                                                .prototypes(List.of(first)).build(),
-                                        NewTopic.builder().name("Second").definition("two")
-                                                .prototypes(List.of(second)).build()))
-                                .labels(labels)
-                                .otherPrototypes(List.of(other))
-                                .stats(InferenceJson.MAPPER.createObjectNode())
-                                .build());
-                    }
-                };
-            }
-
-            @Override
-            public NightStep<TopicUpdate> update(NightState state, NightWindow window, int maxTopics) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public TopicLabeller labeller(List<Topic> topics, PrototypeVectors otherVectors) {
-                return vectors -> new UUID[vectors.size()];
-            }
-
-            @Override
-            public String labellerFingerprint(List<Topic> topics, PrototypeVectors otherVectors) {
-                return "stub";
-            }
-        };
-        stubAnswer(FIXTURE.discoveryAnswer);
-        var runId = start();
-
-        var outcome = serviceWith(stub).discover(runId, projectId, NIGHT, FIXTURE.size())
-                .contextWrite(TopicsTestData.context(workspace()))
-                .block();
-
-        assertThat(outcome.status()).isEqualTo(TopicProject.RunStatus.SAVED);
-        var saved = data.topics(projectId);
-        assertThat(saved).usingRecursiveFieldByFieldElementComparatorIgnoringFields("id").containsExactlyInAnyOrder(
-                topic("First", "one", first, 0), topic("Second", "two", second, 1));
-        assertThat(data.topicProject(projectId).otherVectors()).isEqualTo(new PrototypeVectors(List.of(other)));
-        var idByName = saved.stream().collect(Collectors.toMap(Topic::name, Topic::id));
-        var topicIds = List.of(idByName.get("First"), idByName.get("Second"), TraceTopic.OTHER);
-        assertThat(data.traceTopics(workspaceId, projectId))
-                .containsExactlyInAnyOrderElementsOf(IntStream.range(0, FIXTURE.size())
-                        .mapToObj(i -> TraceTopic.builder()
-                                .workspaceId(workspaceId)
-                                .projectId(projectId)
-                                .traceId(FIXTURE.traceIds.get(i))
-                                .traceCreatedAt(FIXTURE.createdAt.get(i))
-                                .topicId(topicIds.get(i % 3))
-                                .source(TraceTopic.Source.RUN)
-                                .runId(runId)
-                                .build())
-                        .toList());
-        var json = outcome.stats();
-        assertThat(json.get("stub_stat").asInt()).isEqualTo(config.getAlgorithm().getMaxTopics());
-        assertThat(json.get("topics").asInt()).isEqualTo(2);
-        assertThat(json.get("other_share").asDouble())
-                .isEqualTo((double) IntStream.range(0, FIXTURE.size()).filter(i -> i % 3 == 2).count()
-                        / FIXTURE.size());
-    }
-
     private TopicsRunService serviceWith(TopicAlgorithm algorithm) {
         return new TopicsRunService(config, new TopicWindowReader(config, windowDAO),
                 new TopicsLlm(config, client, metrics), store, new TopicRunOutcomes(store), idGenerator, metrics,
                 algorithm);
-    }
-
-    /** A topic born on the run's night, with the traces whose index is {@code label} mod 3, and one prototype. */
-    private Topic topic(String name, String definition, float[] prototype, int label) {
-        return Topic.builder()
-                .id(TraceTopic.OTHER)
-                .workspaceId(workspaceId)
-                .projectId(projectId)
-                .name(name)
-                .definition(definition)
-                .born(NIGHT)
-                .size((int) IntStream.range(0, FIXTURE.size()).filter(i -> i % 3 == label).count())
-                .vectors(new PrototypeVectors(List.of(prototype)))
-                .build();
-    }
-
-    /** A unit vector of {@code d} values: {@code a} at index {@code i}, {@code b} at index {@code j}. */
-    private static float[] unit(int d, int i, double a, int j, double b) {
-        var out = new float[d];
-        out[i] = (float) a;
-        out[j] += (float) b;
-        return out;
-    }
-
-    private static double dot(float[] a, float[] b) {
-        double s = 0;
-        for (int t = 0; t < a.length; t++) {
-            s += (double) a[t] * b[t];
-        }
-        return s;
     }
 
     /** Queues and claims a discovery run, as the planner and a pod's subscriber do. */
