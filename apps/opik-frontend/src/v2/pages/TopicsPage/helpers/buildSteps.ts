@@ -13,7 +13,7 @@ const STEP_STARTS_MS = [
 export const getBuildStep = (elapsedMs: number) => {
   const step = Math.max(
     0,
-    STEP_STARTS_MS.filter((start) => elapsedMs >= start).length - 1,
+    STEP_STARTS_MS.findLastIndex((start) => elapsedMs >= start),
   );
   const next = STEP_STARTS_MS[step + 1];
   return { step, msToNext: next === undefined ? undefined : next - elapsedMs };

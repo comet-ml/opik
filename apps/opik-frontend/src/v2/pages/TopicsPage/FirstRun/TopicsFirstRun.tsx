@@ -17,6 +17,11 @@ const CONTENT: Record<FirstRunState, React.FC<FirstRunContentProps>> = {
   [FIRST_BUILD.noTopics]: FirstRunNoTopics,
 };
 
+const getFrameLabel = (state: FirstRunState, lastRunAt?: string) => {
+  if (state === FIRST_BUILD.building) return "First run in progress";
+  return lastRunAt && `Updated ${formatUpdatedAgo(lastRunAt)}`;
+};
+
 // Stands in for the map while a collecting project's first topics build, after a failed build, and after a run that
 // saved no topics.
 const TopicsFirstRun: React.FC<FirstRunContentProps> = ({
@@ -28,13 +33,7 @@ const TopicsFirstRun: React.FC<FirstRunContentProps> = ({
   const Content = CONTENT[state];
 
   return (
-    <FirstRunFrame
-      label={
-        state === FIRST_BUILD.building
-          ? "First run in progress"
-          : data.last_run_at && `Updated ${formatUpdatedAgo(data.last_run_at)}`
-      }
-    >
+    <FirstRunFrame label={getFrameLabel(state, data.last_run_at)}>
       <Content data={data} buildStartedAt={buildStartedAt} />
     </FirstRunFrame>
   );

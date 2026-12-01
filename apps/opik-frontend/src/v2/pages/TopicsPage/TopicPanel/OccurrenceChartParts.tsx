@@ -10,6 +10,12 @@ type XTickProps = {
   payload?: { value: string };
 };
 
+const getTickAnchor = (index: number, count: number) => {
+  if (index === 0) return "start";
+  if (index === count - 1) return "end";
+  return "middle";
+};
+
 // The first label starts at the chart's left edge and the last ends at its right edge, so neither is cut.
 export const renderOccurrenceXTick = ({
   x,
@@ -22,9 +28,7 @@ export const renderOccurrenceXTick = ({
     x={x}
     y={y}
     dy="0.71em"
-    textAnchor={
-      index === 0 ? "start" : index === visibleTicksCount - 1 ? "end" : "middle"
-    }
+    textAnchor={getTickAnchor(index, visibleTicksCount)}
     fill="hsl(var(--muted-slate))"
     fontSize={10}
     fontWeight={300}

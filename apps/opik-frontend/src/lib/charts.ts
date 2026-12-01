@@ -41,12 +41,15 @@ export const extractChartValues = (
   );
 };
 
+// Round steps within one power of ten: 1, 2, 2.5 or 5 times it, else the next power.
+const ROUND_STEP_MULTIPLIERS = [1, 2, 2.5, 5];
+
 // Without a visible axis, the grid has a fixed number of evenly spaced lines, from 0 to a round step above the data.
 export const getEvenTicks = (max: number, count: number) => {
   const roughStep = Math.max(max, 1) / (count - 1);
   const magnitude = 10 ** Math.floor(Math.log10(roughStep));
   const multiplier =
-    [1, 2, 2.5, 5].find((m) => m * magnitude >= roughStep) ?? 10;
+    ROUND_STEP_MULTIPLIERS.find((m) => m * magnitude >= roughStep) ?? 10;
   return Array.from({ length: count }, (_, i) =>
     parseFloat((i * multiplier * magnitude).toFixed(10)),
   );
