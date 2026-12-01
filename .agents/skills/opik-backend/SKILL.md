@@ -5,11 +5,37 @@ description: Java backend patterns for Opik. Use when working in apps/opik-backe
 
 # Opik Backend
 
+## Rules Reviewers Flag Most
+
+Reviewers ask for these in almost every large backend PR. Check each one against your diff before you push.
+Each link has the why and a good/bad example.
+
+1. Give each type the narrowest visibility. A type used outside its host class goes in its own file. See
+   [code-structure.md](code-structure.md#narrowest-visibility).
+2. Define each constant, limit and helper once. Reference it; never copy its literal or alias it. See
+   [code-structure.md](code-structure.md#one-definition-per-value).
+3. Add code, config keys and constants in the same PR as their first production caller. See
+   [code-structure.md](code-structure.md#code-ships-with-its-first-caller).
+4. One DAO owns every statement on a table ([mysql.md](mysql.md#one-dao-per-table)). Never lock another domain's
+   rows ([mysql.md](mysql.md#dont-lock-another-domains-rows)).
+5. In a `Mono`/`Flux` chain, pass values down the chain. No state created before the chain, filled in one step and
+   read in another, and no `.subscribe()` inside a chain. See
+   [reactive-threading](../reactive-threading/SKILL.md#data-flows-down-the-chain).
+6. Retry with `retryWhen` and a `RetryUtils` spec; if none fits the source, add one there. See [Retries](#retries).
+7. Test services, jobs and DAOs that touch storage black box on real storage. Don't mock `TransactionTemplate`,
+   `Handle` or DAOs there. See [testing.md](testing.md#test-behaviour-black-box).
+8. Add nothing to production code for tests: no test-only constructors, overloads or wider visibility. See
+   [testing.md](testing.md#no-test-seams-in-production-code).
+9. In tests, write expected contract outputs (metric attribute values, error codes) as literals, never as the
+   production constant. See [testing.md](testing.md#contract-values-are-literals).
+10. Don't test config bean-validation annotations. See [testing.md](testing.md#dont-test-config-annotations).
+
 ## Architecture
 
 - **Layered**: Resource → Service → DAO (never skip layers)
 - **DI**: Guice modules, constructor injection with `@Inject`
 - **Databases**: MySQL (metadata, transactional) + ClickHouse (analytics, append-only)
+- **Structure**: visibility, shared definitions and when code may land: [code-structure.md](code-structure.md)
 
 ## Naming Conventions
 
@@ -348,6 +374,45 @@ throw new ConflictException("Already exists");
 throw new InternalServerErrorException("System error", cause);
 ```
 
+### Retries
+
+Retry with Reactor `retryWhen` and a spec from `RetryUtils`. Each spec retries only the errors that can pass on a
+second try, with backoff:
+
+| Source | Spec |
+|--------|------|
+| ClickHouse | `RetryUtils.handleClickHouseErrors(maxAttempts, minBackoff, maxBackoff)` |
+| HTTP client | `RetryUtils.handleHttpErrors(maxAttempts, minBackoff, maxBackoff)` |
+| MySQL deadlock | `RetryUtils.handleOnDeadLocks()` |
+| Dropped connection (`SocketException`, pool shut down) | `RetryUtils.handleConnectionError()` |
+| A call with a deadline and your own retryable predicate | `RetryUtils.untilDeadline(...)` |
+| Any other source | No spec yet: add one to `RetryUtils` with an explicit filter, not at the call site |
+
+Why: a bare `Retry.backoff(...)` has no filter, so it retries permanent errors (bad SQL, a memory limit, a 4xx)
+through every backoff before they surface. A hand-written loop has no jitter and no cap.
+
+Retry a write only when a repeat collapses, for example on a ReplacingMergeTree key. A retried write can land twice
+(see the Javadoc of `handleClickHouseErrors`).
+
+```java
+// ✅ GOOD - retries only transient ClickHouse errors
+return dao.findByIds(workspaceId, ids)
+        .retryWhen(RetryUtils.handleClickHouseErrors(3, Duration.ofMillis(200), Duration.ofSeconds(2)));
+
+// ❌ BAD - retries every error, permanent ones included
+return dao.findByIds(workspaceId, ids).retryWhen(Retry.backoff(3, Duration.ofMillis(500)));
+
+// ❌ BAD - hand-written retry loop
+private Flux<Row> find(Set<UUID> ids, int attempt) {
+    return dao.findByIds(workspaceId, ids).onErrorResume(e -> attempt < 3
+            ? Mono.delay(Duration.ofMillis(500)).thenMany(find(ids, attempt + 1))
+            : Flux.error(e));
+}
+```
+
+The "Retrying a blocking source" example in the [reactive-threading](../reactive-threading/SKILL.md) skill shows
+where a retry runs, with a bare `Retry.backoff`. In real code, pass a `RetryUtils` spec there.
+
 ### Error Response Classes
 
 - Simple: `io.dropwizard.jersey.errors.ErrorMessage`
@@ -394,6 +459,7 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 
 ## Reference Files
 
+- [code-structure.md](code-structure.md) - Type visibility, one definition per value, code ships with its caller
 - [clickhouse.md](clickhouse.md) - ClickHouse query patterns
 - [mysql.md](mysql.md) - TransactionTemplate patterns
 - [testing.md](testing.md) - PODAM, naming, assertion patterns

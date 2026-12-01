@@ -16,3 +16,6 @@ its "Validate" steps.
 - An entry point (resource, job, subscriber, listener) runs its chain on its own scheduler and records it with
   `Offload.originalOn`.
 - Light work gets no hop.
+- Values travel down the chain: no state created before the chain (`Atomic*`, builder, map, list), filled in one step
+  and read in another. Metric instruments are fine.
+- No `.subscribe()` inside a chain; chain the side effect with `flatMap` or `then`.

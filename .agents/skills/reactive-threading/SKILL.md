@@ -110,6 +110,47 @@ When unsure, open the callee. A name never proves a method is non-blocking.
    live in infrastructure, are bounded and named. Only the code that writes the context picks a pool, through `Offload.originalOn`: a subscriber's workers, or
    `Offload.virtualThreads()` for a resource. Never `publishOn` mid-chain to move one step: it moves every step after it.
 
+## Data Flows Down the Chain
+
+A step's result travels to the next step as the signal's value, never through shared state.
+
+1. **No side channels.** Don't create state before the chain (an `AtomicBoolean`, `AtomicLong`, `AtomicReference`,
+   builder, map, list or stats object), fill it in `doOnNext`, `map` or a closure, and read it in a later step such as
+   `then`, `onErrorResume` or `doFinally`. Return the value instead. Fold a stream with `reduce` or `collect`, and page
+   with `expand`. Not covered: a local value built inside one step, state created per subscription inside
+   `Mono.defer`, and metric instruments.
+2. **No `.subscribe()` inside a chain.** A detached subscription is not awaited, not cancelled with the chain, not
+   bounded by its timeout, and its error goes nowhere. Chain the side effect with `flatMap`, `then` or `concatWith`.
+   Only an edge (a resource, a job's entry point, a listener) subscribes.
+3. **Time limits in a chain are `.timeout(...)`.** Put a `timeout` on the step or the whole run. It cancels the
+   subscription, so the chain stops waiting and releases its resources. In a chain, never use `Future.get(timeout)`,
+   `cancel(true)` or a thread interrupt.
+
+Why: threads change between steps (see above), so shared mutable state is read on another thread at an undefined time.
+A retry or resubscription runs the chain again on the same holder, and the result depends on how far the first run
+got.
+
+```java
+// ❌ BAD - a counter created before the chain, filled in doOnNext and read in then
+var written = new AtomicLong();
+return rows.doOnNext(row -> written.incrementAndGet())
+        .then(Mono.fromCallable(() -> RunStats.builder().written(written.get()).build()));
+
+// ✅ GOOD - the count is the stream's result
+return rows.count()
+        .map(written -> RunStats.builder().written(written).build());
+```
+
+```java
+// ❌ BAD - the failure mark runs on its own, unobserved subscription
+return run(job)
+        .doOnError(e -> store.markFailed(job.id()).subscribe());
+
+// ✅ GOOD - the failure mark is part of the chain, then the error goes on
+return run(job)
+        .onErrorResume(e -> store.markFailed(job.id()).then(Mono.error(e)));
+```
+
 ## How to Apply
 
 For each chain you write or change:
@@ -305,3 +346,6 @@ transaction and a sync HTTP call on `redisson-netty`, response chunks written on
 5. Does a `timeout`, `delay` or retry precede blocking work?
 6. Is there a `block()` anywhere but at the edge?
 7. Is there a hop that moves only light work? Remove it.
+8. Is any state shared between steps (an `Atomic*`, builder, map or list filled in one step and read in another)?
+   Return it down the chain instead.
+9. Is there a `.subscribe()` inside the chain? Chain it with `flatMap` or `then`.
