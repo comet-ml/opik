@@ -122,7 +122,9 @@ class TopicsDiscoveryJobIntegrationTest {
                         new CustomConfig("topics.vectors.tickInterval", "1h"),
                         new CustomConfig("topics.runs.planInterval", "1h"),
                         new CustomConfig("topics.runs.poolingInterval", "200ms"),
-                        new CustomConfig("topics.runs.longPollingDuration", "200ms")))
+                        new CustomConfig("topics.runs.longPollingDuration", "200ms"),
+                        new CustomConfig("topics.arrival.timeout", "1s"),
+                        new CustomConfig("topics.arrival.minStepTime", "100ms")))
                 .build());
     }
 
@@ -170,7 +172,10 @@ class TopicsDiscoveryJobIntegrationTest {
     @BeforeEach
     void setUp() {
         // Each test opts in its own workspaces. Topics takes a workspace only while it is listed here too, so clearing
-        // the list keeps the earlier tests' workspaces from being planned again.
+        // the list keeps the earlier tests' workspaces from being planned again. Their runs still in flight would take
+        // the slots of topics.runs.maxInFlight, so a job fire would take the plan lock and queue nothing for an hour.
+        template.inTransaction(WRITE, handle -> handle.execute("UPDATE topic_projects SET run_status = 'failed' "
+                + "WHERE run_status IN ('queued', 'running', 'cancelling')"));
         opikConfig.getTopics().setEnabledWorkspaces("");
         wireMock.resetAll();
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer,
