@@ -195,6 +195,7 @@ the standard OpenTelemetry API on any span.
 | --- | --- |
 | `opik.project_name` | Sends the span to this project instead of the project in the `projectName` header. Set it as a resource attribute, so that every span has it. See [Routing spans to a project](#routing-spans-to-a-project). |
 | `opik.environment` | Sets the environment of the span, and of the trace on its root span. Opik also reads the standard `deployment.environment.name` attribute. See [Setting the environment](#setting-the-environment). |
+| `opik.span_type` | Sets the span type: `general`, `llm`, `tool` or `guardrail`. It takes precedence over the type Opik infers from the other attributes. Opik ignores any other value. |
 | `opik.tags` | Adds tags to the span. On the root span, Opik also adds the tags to the trace, so you can filter your traces by tag. |
 | `opik.metadata.<key>` | Adds `<key>` to the metadata of the span. The metadata of the root span also becomes the metadata of the trace. |
 | `thread_id` | Groups traces into one conversational thread. See [Multi-turn conversations](/evaluation/evaluate_threads). |
