@@ -1,6 +1,6 @@
 package com.comet.opik.domain.topics;
 
-import com.comet.opik.api.events.ProjectsDeleted;
+import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
@@ -10,7 +10,7 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
-import com.comet.opik.api.resources.v1.events.TopicProjectsDeletedListener;
+import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.v1.jobs.TopicsDiscoveryJob;
 import com.comet.opik.api.resources.v1.jobs.TopicsSweepJob;
 import com.comet.opik.domain.ailabels.AiLabelWorkspaceDAO;
@@ -20,6 +20,7 @@ import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.infrastructure.lock.LockService.Lock;
+import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -29,6 +30,7 @@ import io.dropwizard.jobs.GuiceJobManager;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -50,6 +52,7 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -62,6 +65,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.domain.topics.TopicsTestData.GENERATE_PATH;
@@ -122,7 +126,9 @@ class TopicsDiscoveryJobIntegrationTest {
                         new CustomConfig("topics.vectors.tickInterval", "1h"),
                         new CustomConfig("topics.runs.planInterval", "1h"),
                         new CustomConfig("topics.runs.poolingInterval", "200ms"),
-                        new CustomConfig("topics.runs.longPollingDuration", "200ms")))
+                        new CustomConfig("topics.runs.longPollingDuration", "200ms"),
+                        new CustomConfig("topics.arrival.timeout", "1s"),
+                        new CustomConfig("topics.arrival.minStepTime", "100ms")))
                 .build());
     }
 
@@ -134,7 +140,7 @@ class TopicsDiscoveryJobIntegrationTest {
     private TopicsSweepJob sweepJob;
     private TopicsRunPlanner planner;
     private LockService lockService;
-    private TopicProjectsDeletedListener projectDeletedListener;
+    private ProjectResourceClient projectClient;
     private ClientSupport client;
     private String baseUrl;
 
@@ -142,7 +148,6 @@ class TopicsDiscoveryJobIntegrationTest {
     void beforeAll(ClientSupport client, OpikConfiguration opikConfig, TransactionTemplate template,
             TransactionTemplateAsync clickHouseTemplate, GuiceJobManager jobManager, LockService lockService,
             @Jit TopicsDiscoveryJob job, @Jit TopicsSweepJob sweepJob, @Jit TopicsRunPlanner planner,
-            @Jit TopicProjectsDeletedListener projectDeletedListener,
             @Jit TopicVectorsDAO vectorsDAO) {
         this.client = client;
         this.baseUrl = TestUtils.getBaseUrl(client);
@@ -153,7 +158,7 @@ class TopicsDiscoveryJobIntegrationTest {
         this.sweepJob = sweepJob;
         this.planner = planner;
         this.lockService = lockService;
-        this.projectDeletedListener = projectDeletedListener;
+        this.projectClient = new ProjectResourceClient(client, baseUrl, PodamFactoryUtils.newPodamFactory());
         this.data = new TopicsTestData(template, clickHouseTemplate, vectorsDAO, new TopicsTestData.Traces(
                 FIXTURE.traceIds, FIXTURE.createdAt, FIXTURE.intents, FIXTURE.vectors, FIXTURE.night));
     }
@@ -170,7 +175,10 @@ class TopicsDiscoveryJobIntegrationTest {
     @BeforeEach
     void setUp() {
         // Each test opts in its own workspaces. Topics takes a workspace only while it is listed here too, so clearing
-        // the list keeps the earlier tests' workspaces from being planned again.
+        // the list keeps the earlier tests' workspaces from being planned again. Their runs still in flight would take
+        // the slots of topics.runs.maxInFlight, so a job fire would take the plan lock and queue nothing for an hour.
+        template.inTransaction(WRITE, handle -> handle.execute("UPDATE topic_projects SET run_status = 'failed' "
+                + "WHERE run_status IN ('queued', 'running', 'cancelling')"));
         opikConfig.getTopics().setEnabledWorkspaces("");
         wireMock.resetAll();
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer,
@@ -194,7 +202,7 @@ class TopicsDiscoveryJobIntegrationTest {
         var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         lockService.unlockUsingToken(PLAN_LOCK).block();
-        var stopped = new TopicsDiscoveryJob(opikConfig.getTopics(), planner, lockService);
+        var stopped = new TopicsDiscoveryJob(opikConfig.getTopics(), planner, lockService, Clock.systemUTC());
 
         stopped.interrupt();
         stopped.doJob(null);
@@ -389,18 +397,24 @@ class TopicsDiscoveryJobIntegrationTest {
             + "project's")
     void projectDeleteDeletesItsTopics() {
         var workspaceId = enabledWorkspace();
+        var apiKey = RandomStringUtils.secure().nextAlphanumeric(32);
+        var workspaceName = RandomStringUtils.secure().nextAlphanumeric(20);
+        AuthTestUtils.mockTargetWorkspace(wireMock, apiKey, workspaceName, workspaceId,
+                RandomStringUtils.secure().nextAlphanumeric(20));
         // More than topics.storage.deleteBatchSize (2 in the tests), so the listener deletes in two transactions.
-        var deleted = List.of(TopicsTestData.newId(), TopicsTestData.newId(), TopicsTestData.newId());
-        var kept = TopicsTestData.newId();
+        var deleted = Stream.generate(() -> projectClient.createProject(
+                RandomStringUtils.secure().nextAlphanumeric(20), apiKey, workspaceName)).limit(3).toList();
+        var kept = projectClient.createProject(RandomStringUtils.secure().nextAlphanumeric(20), apiKey,
+                workspaceName);
         deleted.forEach(projectId -> data.savedList(workspaceId, projectId, tomorrowStart(), FIXTURE.size()));
         data.savedList(workspaceId, kept, tomorrowStart(), FIXTURE.size());
+        var keptTopics = data.topics(kept);
 
-        projectDeletedListener.onProjectsDeleted(new ProjectsDeleted(Set.copyOf(deleted), workspaceId, "test"));
+        projectClient.deleteProjectsBatch(Set.copyOf(deleted), apiKey, workspaceName);
 
         Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(deleted)
                 .allSatisfy(projectId -> assertThat(data.topics(projectId)).isEmpty()));
-        assertThat(data.topics(kept)).singleElement()
-                .satisfies(topic -> assertThat(topic.vectors().vectors()).hasSize(1));
+        TopicsTestData.assertRecursively(data.topics(kept), keptTopics);
     }
 
     @Test

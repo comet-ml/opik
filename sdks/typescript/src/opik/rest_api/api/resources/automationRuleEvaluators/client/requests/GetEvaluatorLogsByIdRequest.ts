@@ -6,4 +6,5 @@
  */
 export interface GetEvaluatorLogsByIdRequest {
     size?: number;
+    traceId?: string;
 }

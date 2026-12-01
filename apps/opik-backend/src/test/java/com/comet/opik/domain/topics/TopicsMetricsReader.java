@@ -1,5 +1,7 @@
 package com.comet.opik.domain.topics;
 
+import com.google.inject.AbstractModule;
+import com.google.inject.name.Names;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.Meter;
@@ -10,12 +12,12 @@ import java.util.List;
 import java.util.stream.IntStream;
 
 /** The topics metrics a test recorded, read from an in-memory OTel reader. */
-final class TopicsMetricsReader {
+public final class TopicsMetricsReader {
 
     /** One point of a metric: a counter's sum or a histogram's sum, for one set of attributes. */
-    record Point(double value, Attributes attributes) {
+    public record Point(double value, Attributes attributes) {
 
-        String get(String key) {
+        public String get(String key) {
             return attributes.get(AttributeKey.stringKey(key));
         }
     }
@@ -30,10 +32,21 @@ final class TopicsMetricsReader {
 
     /** A meter that records into {@code reader}. */
     static Meter meter(InMemoryMetricReader reader) {
-        return SdkMeterProvider.builder().registerMetricReader(reader).build().get("opik.topics");
+        return SdkMeterProvider.builder().registerMetricReader(reader).build().get(TopicsMetrics.METER);
     }
 
-    static List<Point> points(InMemoryMetricReader reader, String name) {
+    /** Overrides the app's Topics meter, so every Topics instrument of the app records into {@code reader}. */
+    public static AbstractModule module(InMemoryMetricReader reader) {
+        var meter = meter(reader);
+        return new AbstractModule() {
+            @Override
+            protected void configure() {
+                bind(Meter.class).annotatedWith(Names.named(TopicsMetrics.METER)).toInstance(meter);
+            }
+        };
+    }
+
+    public static List<Point> points(InMemoryMetricReader reader, String name) {
         return reader.collectAllMetrics().stream()
                 .filter(metric -> metric.getName().equals(name))
                 .flatMap(metric -> switch (metric.getType()) {
