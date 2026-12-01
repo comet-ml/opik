@@ -5,9 +5,10 @@ import { CheckedState } from "@radix-ui/react-checkbox";
 import { Checkbox } from "@/ui/checkbox";
 import { Description } from "@/ui/description";
 import { Label } from "@/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/ui/radio-group";
 import { Switch } from "@/ui/switch";
 import { Tag } from "@/ui/tag";
-import { TEXT_AREA_CLASSES } from "@/ui/textarea";
+import { TEXT_AREA_CLASSES, Textarea } from "@/ui/textarea";
 import { FormErrorSkeleton } from "@/ui/form";
 import { cn } from "@/lib/utils";
 import { GuardrailPolicyRuleType } from "@/types/guardrails";
@@ -18,6 +19,9 @@ import {
   PIIEntitiesLabelMap,
   POLICY_PII_ENTITIES,
 } from "@/constants/guardrails";
+import { GUARDRAIL_MODEL_PROMPT_MAX_LENGTH } from "@/constants/guardrail-models";
+import ClassifierModelSelect from "@/v2/pages-shared/guardrails/RuleConfig/ClassifierModelSelect";
+import { CUSTOM_CLASSIFIER_MODE } from "@/v2/pages-shared/guardrails/GuardrailPolicyPanel/rulesState";
 
 /** The border treatment the rest of the app puts on a field in error. */
 const ERROR_FIELD_CLASS =
@@ -194,9 +198,121 @@ const TopicsList: React.FC<TopicsListProps> = ({
   );
 };
 
+type CustomClassifierProps = {
+  mode: CUSTOM_CLASSIFIER_MODE;
+  prompt: string;
+  modelId: string;
+  promptError?: string;
+  modelError?: string;
+  /** Whether the deployment fine-tunes models; without it the rule is a prompt and nothing else. */
+  fineTuningEnabled: boolean;
+  onModeChange: (mode: CUSTOM_CLASSIFIER_MODE) => void;
+  onPromptChange: (prompt: string) => void;
+  onModelChange: (modelId: string) => void;
+};
+
+const JUDGES: {
+  value: CUSTOM_CLASSIFIER_MODE;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: CUSTOM_CLASSIFIER_MODE.PROMPT,
+    label: "Opik's model",
+    description:
+      "Asks your prompt as a yes/no question, with no training. Ready as soon as the policy is saved.",
+  },
+  {
+    value: CUSTOM_CLASSIFIER_MODE.MODEL,
+    label: "A fine-tuned model",
+    description:
+      "A model fine-tuned on your own labelled examples, asked with its prompt. Pick one, or fine-tune one on the Models tab.",
+  },
+];
+
+/**
+ * The custom classifier rule: what the check should flag, and which model judges it. The rule
+ * holds exactly one of a prompt and a model id, so the fields swap with the choice, but what was
+ * typed for the other is kept until the policy is saved.
+ */
+const CustomClassifier: React.FC<CustomClassifierProps> = ({
+  mode,
+  prompt,
+  modelId,
+  promptError,
+  modelError,
+  fineTuningEnabled,
+  onModeChange,
+  onPromptChange,
+  onModelChange,
+}) => {
+  const isModel = fineTuningEnabled && mode === CUSTOM_CLASSIFIER_MODE.MODEL;
+
+  return (
+    <>
+      {fineTuningEnabled && (
+        <div className="grid w-full gap-1.5">
+          <Label>Judged by</Label>
+          {/* Radios rather than a segmented control: each choice carries what it costs, and both
+              being visible at once is what makes the choice obvious. */}
+          <RadioGroup
+            value={mode}
+            onValueChange={(value) =>
+              onModeChange(value as CUSTOM_CLASSIFIER_MODE)
+            }
+          >
+            {JUDGES.map(({ value, label, description }) => (
+              <Label
+                key={value}
+                className="flex cursor-pointer items-start gap-2 font-normal"
+              >
+                <RadioGroupItem value={value} className="mt-0.5" />
+                <div>
+                  <div className="comet-body-s-accented text-foreground">
+                    {label}
+                  </div>
+                  <Description>{description}</Description>
+                </div>
+              </Label>
+            ))}
+          </RadioGroup>
+        </div>
+      )}
+      {isModel ? (
+        <ClassifierModelSelect
+          value={modelId}
+          error={modelError}
+          onChange={onModelChange}
+        />
+      ) : (
+        <div className="grid w-full gap-1">
+          <Label htmlFor="custom-classifier-prompt">What to flag</Label>
+          <Textarea
+            id="custom-classifier-prompt"
+            value={prompt}
+            placeholder="e.g. Does the text promise a refund or a discount the company does not offer?"
+            className={cn("min-h-20 text-sm", promptError && ERROR_FIELD_CLASS)}
+            maxLength={GUARDRAIL_MODEL_PROMPT_MAX_LENGTH}
+            onChange={(event) => onPromptChange(event.target.value)}
+          />
+          {promptError ? (
+            <FormErrorSkeleton>{promptError}</FormErrorSkeleton>
+          ) : (
+            <Description>
+              Asked as a yes/no question about the text; yes fails the check.
+              Examples are welcome.
+            </Description>
+          )}
+        </div>
+      )}
+    </>
+  );
+};
+
 type RuleConfigComponents = {
   PIIEntities: typeof PIIEntities;
   TopicsList: typeof TopicsList;
+  CustomClassifier: typeof CustomClassifier;
 };
 
 type RuleConfigProps = {
@@ -242,5 +358,6 @@ const RuleConfig: RuleConfigComponents & React.FC<RuleConfigProps> = ({
 
 RuleConfig.PIIEntities = PIIEntities;
 RuleConfig.TopicsList = TopicsList;
+RuleConfig.CustomClassifier = CustomClassifier;
 
 export default RuleConfig;

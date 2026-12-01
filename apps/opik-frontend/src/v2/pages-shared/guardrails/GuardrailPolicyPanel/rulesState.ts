@@ -5,8 +5,17 @@ import {
   TopicRuleConfig,
 } from "@/types/guardrails";
 import { GUARDRAIL_RULE_TYPES_ORDER } from "@/constants/guardrails";
+import { GUARDRAIL_MODEL_PROMPT_MAX_LENGTH } from "@/constants/guardrail-models";
 
 export const MAX_TOPIC_LENGTH = 256;
+/** The backend's limit on a prompt, a rule's or a model's. */
+export const MAX_PROMPT_LENGTH = GUARDRAIL_MODEL_PROMPT_MAX_LENGTH;
+
+/** How a custom classifier rule is judged: by Opik's model from the prompt, or by a fine-tuned model. */
+export enum CUSTOM_CLASSIFIER_MODE {
+  PROMPT = "prompt",
+  MODEL = "model",
+}
 /** The backend's limit: a list plus its "none of these" option fills one choice question. */
 export const MAX_TOPICS = 254;
 
@@ -25,10 +34,22 @@ type PromptInjectionRuleState = {
   enabled: boolean;
 };
 
+/**
+ * Both the prompt and the model are kept while the rule is edited, whichever mode is on, so
+ * switching between them loses nothing typed; only the active mode's field is sent.
+ */
+type CustomClassifierRuleState = {
+  enabled: boolean;
+  mode: CUSTOM_CLASSIFIER_MODE;
+  prompt: string;
+  modelId: string;
+};
+
 export type RulesState = {
   [GuardrailTypes.PII]: PiiRuleState;
   [GuardrailTypes.TOPIC]: TopicRuleState;
   [GuardrailTypes.PROMPT_INJECTION]: PromptInjectionRuleState;
+  [GuardrailTypes.CUSTOM_CLASSIFIER]: CustomClassifierRuleState;
 };
 
 export const DEFAULT_RULES_STATE: RulesState = {
@@ -47,6 +68,12 @@ export const DEFAULT_RULES_STATE: RulesState = {
   [GuardrailTypes.PROMPT_INJECTION]: {
     enabled: false,
   },
+  [GuardrailTypes.CUSTOM_CLASSIFIER]: {
+    enabled: false,
+    mode: CUSTOM_CLASSIFIER_MODE.PROMPT,
+    prompt: "",
+    modelId: "",
+  },
 };
 
 const trimList = (list: string[]) =>
@@ -62,6 +89,9 @@ export const toRulesState = (rules: GuardrailPolicyRule[]): RulesState => {
     [GuardrailTypes.TOPIC]: { ...DEFAULT_RULES_STATE[GuardrailTypes.TOPIC] },
     [GuardrailTypes.PROMPT_INJECTION]: {
       ...DEFAULT_RULES_STATE[GuardrailTypes.PROMPT_INJECTION],
+    },
+    [GuardrailTypes.CUSTOM_CLASSIFIER]: {
+      ...DEFAULT_RULES_STATE[GuardrailTypes.CUSTOM_CLASSIFIER],
     },
   };
 
@@ -82,6 +112,16 @@ export const toRulesState = (rules: GuardrailPolicyRule[]): RulesState => {
         break;
       case GuardrailTypes.PROMPT_INJECTION:
         state[GuardrailTypes.PROMPT_INJECTION] = { enabled: true };
+        break;
+      case GuardrailTypes.CUSTOM_CLASSIFIER:
+        state[GuardrailTypes.CUSTOM_CLASSIFIER] = {
+          enabled: true,
+          mode: rule.config.model_id
+            ? CUSTOM_CLASSIFIER_MODE.MODEL
+            : CUSTOM_CLASSIFIER_MODE.PROMPT,
+          prompt: rule.config.prompt ?? "",
+          modelId: rule.config.model_id ?? "",
+        };
         break;
     }
   });
@@ -115,6 +155,18 @@ export const toRulesPayload = (state: RulesState): GuardrailPolicyRule[] =>
       case GuardrailTypes.PROMPT_INJECTION:
         acc.push({ type, config: {} });
         break;
+      case GuardrailTypes.CUSTOM_CLASSIFIER: {
+        const { mode, prompt, modelId } = state[type];
+        // Exactly one of the two, as the backend takes the config.
+        acc.push({
+          type,
+          config:
+            mode === CUSTOM_CLASSIFIER_MODE.MODEL
+              ? { model_id: modelId }
+              : { prompt: prompt.trim() },
+        });
+        break;
+      }
     }
 
     return acc;
@@ -123,7 +175,11 @@ export const toRulesPayload = (state: RulesState): GuardrailPolicyRule[] =>
 /**
  * Keyed per field rather than per rule, so a message renders against the control it is about.
  */
-export type RuleFieldKey = "pii.entities" | "topic.topics";
+export type RuleFieldKey =
+  | "pii.entities"
+  | "topic.topics"
+  | "customClassifier.prompt"
+  | "customClassifier.modelId";
 
 export type RuleErrors = Partial<Record<RuleFieldKey, string>>;
 
@@ -175,6 +231,20 @@ export const validateRules = (state: RulesState): RuleErrors => {
       allowed.some((item) => restrictedLowerCase.has(item.toLowerCase()))
     ) {
       errors["topic.topics"] = "A topic cannot be both restricted and allowed";
+    }
+  }
+
+  const custom = state[GuardrailTypes.CUSTOM_CLASSIFIER];
+  if (custom.enabled) {
+    if (custom.mode === CUSTOM_CLASSIFIER_MODE.MODEL) {
+      if (!custom.modelId) {
+        errors["customClassifier.modelId"] = "Select a fine-tuned model";
+      }
+    } else if (custom.prompt.trim() === "") {
+      errors["customClassifier.prompt"] = "Describe what the check should flag";
+    } else if (custom.prompt.trim().length > MAX_PROMPT_LENGTH) {
+      errors["customClassifier.prompt"] =
+        `A prompt can be at most ${MAX_PROMPT_LENGTH.toLocaleString()} characters`;
     }
   }
 

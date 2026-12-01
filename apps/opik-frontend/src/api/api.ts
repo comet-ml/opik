@@ -79,6 +79,7 @@ export const AI_SPEND_REST_ENDPOINT = "/v1/private/ai-spend/";
 export const AGENT_INSIGHTS_REST_ENDPOINT = "/v1/private/agent-insights/";
 export const GUARDRAIL_POLICIES_REST_ENDPOINT =
   "/v1/private/guardrails/policies/";
+export const GUARDRAIL_MODELS_REST_ENDPOINT = "/v1/private/guardrails/models/";
 // OAuth endpoints are public (no /v1/private prefix); served by opik-backend's MCP OAuth AS.
 export const OAUTH_REST_ENDPOINT = "/oauth/";
 export const OAUTH_AUTHORIZE_CONTEXT_KEY = "oauth-authorize-context";
@@ -92,6 +93,9 @@ export const THREADS_KEY = "threads";
 export const PROVIDERS_KEYS_KEY = "provider-keys";
 export const OPENROUTER_REGION_KEY = "openrouter-region";
 export const ALERTS_KEY = "alerts";
+export const GUARDRAIL_MODELS_KEY = "guardrail-models";
+export const GUARDRAIL_MODEL_KEY = "guardrail-model";
+export const GUARDRAIL_TRAINING_RUNS_KEY = "guardrail-training-runs";
 export const AUTOMATIONS_KEY = "automations";
 export const PROJECTS_KEY = "projects";
 export const PROJECT_KEY = "project";

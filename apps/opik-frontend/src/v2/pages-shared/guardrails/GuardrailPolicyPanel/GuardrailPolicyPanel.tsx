@@ -20,6 +20,8 @@ import {
 } from "@/ui/form";
 import { cn } from "@/lib/utils";
 import { usePermissions } from "@/contexts/PermissionsContext";
+import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
+import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { formatDate } from "@/lib/date";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import ResizableSidePanel from "@/shared/ResizableSidePanel/ResizableSidePanel";
@@ -91,6 +93,10 @@ const GuardrailPolicyPanel: React.FunctionComponent<
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
   // One per panel: a closed panel stays in the page, and a shared id would let Save submit its form.
   const formId = useId();
+  // Without fine-tuning on the deployment a custom classifier rule is a prompt and nothing else.
+  const isFineTuningEnabled = useIsFeatureEnabled(
+    FeatureToggleKeys.GUARDRAILS_FINE_TUNING_ENABLED,
+  );
 
   const policyName = form.watch("name");
 
@@ -312,6 +318,54 @@ const GuardrailPolicyPanel: React.FunctionComponent<
                     enabled={field.value}
                     toggleEnabled={() => field.onChange(!field.value)}
                   />
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.enabled`}
+                render={({ field }) => (
+                  <RuleConfig
+                    type={GuardrailTypes.CUSTOM_CLASSIFIER}
+                    enabled={field.value}
+                    toggleEnabled={() => field.onChange(!field.value)}
+                  >
+                    <FormField
+                      control={form.control}
+                      name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.mode`}
+                      render={({ field: mode }) => (
+                        <FormField
+                          control={form.control}
+                          name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.prompt`}
+                          render={({
+                            field: prompt,
+                            fieldState: promptState,
+                          }) => (
+                            <FormField
+                              control={form.control}
+                              name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.modelId`}
+                              render={({
+                                field: model,
+                                fieldState: modelState,
+                              }) => (
+                                <RuleConfig.CustomClassifier
+                                  mode={mode.value}
+                                  prompt={prompt.value}
+                                  modelId={model.value}
+                                  promptError={promptState.error?.message}
+                                  modelError={modelState.error?.message}
+                                  fineTuningEnabled={isFineTuningEnabled}
+                                  onModeChange={mode.onChange}
+                                  onPromptChange={prompt.onChange}
+                                  onModelChange={model.onChange}
+                                />
+                              )}
+                            />
+                          )}
+                        />
+                      )}
+                    />
+                  </RuleConfig>
                 )}
               />
             </fieldset>

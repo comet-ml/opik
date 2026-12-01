@@ -99,6 +99,14 @@ export type TopicRuleConfig = {
 export type PromptInjectionRuleConfig = Record<string, never>;
 
 /**
+ * Exactly one of the two: a prompt, asked as one yes/no question by Opik's own model, or the id of
+ * a model the workspace fine-tuned, asked with that model's prompt.
+ */
+export type CustomClassifierRuleConfig =
+  | { prompt: string; model_id?: never }
+  | { model_id: string; prompt?: never };
+
+/**
  * One check of a policy. `type` discriminates the shape of `config`, and a policy holds at most
  * one rule per type, which is what makes the form a toggle per type.
  */
@@ -108,6 +116,10 @@ export type GuardrailPolicyRule =
   | {
       type: GuardrailTypes.PROMPT_INJECTION;
       config: PromptInjectionRuleConfig;
+    }
+  | {
+      type: GuardrailTypes.CUSTOM_CLASSIFIER;
+      config: CustomClassifierRuleConfig;
     };
 
 export type GuardrailPolicyRuleType = GuardrailPolicyRule["type"];
@@ -118,6 +130,79 @@ export type GuardrailPolicy = {
   description?: string;
   execution_scope: GUARDRAIL_EXECUTION_SCOPE;
   rules: GuardrailPolicyRule[];
+  created_at: string;
+  created_by: string;
+  last_updated_at: string;
+  last_updated_by: string;
+};
+
+export enum GUARDRAIL_TRAINING_RUN_STATUS {
+  QUEUED = "queued",
+  RUNNING = "running",
+  COMPLETED = "completed",
+  FAILED = "failed",
+  CANCELLED = "cancelled",
+}
+
+/** What the backend recorded and opik-inference reported about a run; every field is optional. */
+export type GuardrailTrainingRunMetadata = {
+  layout?: number;
+  /** The run whose dataset this attempt trains on, for an attempt after the first. */
+  dataset_run_id?: string;
+  submitted_at?: string;
+  detail?: string;
+  retryable?: boolean;
+  started_at?: string;
+  epochs_completed?: number;
+  partial?: boolean;
+  metrics?: {
+    rows?: number;
+    rows_yes?: number;
+    train_loss?: number;
+    holdout?: {
+      rows?: number;
+      precision?: number;
+      recall?: number;
+      f1?: number;
+      accuracy?: number;
+    };
+    baseline?: { rows?: number; accuracy?: number };
+  };
+};
+
+export type GuardrailTrainingRun = {
+  id: string;
+  model_id: string;
+  status: GUARDRAIL_TRAINING_RUN_STATUS;
+  /** Why the run ended failed or cancelled. */
+  status_message?: string;
+  /** Which attempt of one training this run is, 1 for the first. */
+  attempt: number;
+  metadata?: GuardrailTrainingRunMetadata;
+  finished_at?: string;
+  created_at: string;
+  created_by: string;
+  last_updated_at: string;
+  last_updated_by: string;
+};
+
+/** The task the classifier judges with, asked as a yes/no question; the server sets the version. */
+export type GuardrailModelConfig = {
+  version?: number;
+  prompt: string;
+};
+
+/**
+ * A model the workspace fine-tuned. It has no status of its own: `latest_run` says what is
+ * happening to it, and `serving_run`, its latest completed run, is what a rule can use.
+ */
+export type GuardrailModel = {
+  id: string;
+  name: string;
+  description?: string;
+  config: GuardrailModelConfig;
+  serving_run?: GuardrailTrainingRun | null;
+  latest_run?: GuardrailTrainingRun | null;
   created_at: string;
   created_by: string;
   last_updated_at: string;
