@@ -598,13 +598,14 @@ jacksonConfig:
 # Request scheduler (Offload.virtualThreads()): every resource chain starts on it and resumes its own logic on it
 # after its last client call, e.g. streamed responses write each row there instead of on the ClickHouse driver thread
 offload:
-  # Default: server.maxThreads
-  # Minimum: server.maxThreads (startup fails below it)
+  # Default: server.maxThreads, resolved at startup since only the server factory knows it
+  # Minimum: server.maxThreads (startup fails below it). Maximum: 100000
   # Description: Most virtual threads running request work at once; further tasks queue
   virtualThreadsCap: # Empty - server.maxThreads applies
   # Default: 100000 (Reactor's boundedElastic default)
-  # Description: Most tasks queued per thread beyond the cap; once full, new tasks are rejected
-  virtualThreadsQueueSize: # Empty - Reactor boundedElastic default applies
+  # Description: Most tasks queued per thread beyond the cap; once full, new tasks are rejected. Between 1 and
+  #   1000000
+  virtualThreadsQueueSize: 100000
 
 # Configuration for batch operations
 batchOperations:

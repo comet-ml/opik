@@ -10,12 +10,12 @@ class OffloadConfigTest {
     private static final int SERVER_MAX_THREADS = 1024;
 
     @Test
-    void anUnsetCapFollowsServerMaxThreads() {
+    void threadCapUnsetFollowsServerMaxThreads() {
         assertThat(new OffloadConfig().threadCap(SERVER_MAX_THREADS)).isEqualTo(SERVER_MAX_THREADS);
     }
 
     @Test
-    void aCapAboveServerMaxThreadsIsKept() {
+    void threadCapAboveServerMaxThreadsIsKept() {
         var config = new OffloadConfig();
         config.setVirtualThreadsCap(SERVER_MAX_THREADS * 2);
 
@@ -23,7 +23,7 @@ class OffloadConfigTest {
     }
 
     @Test
-    void aCapBelowServerMaxThreadsFailsStartup() {
+    void threadCapBelowServerMaxThreadsFailsStartup() {
         var config = new OffloadConfig();
         config.setVirtualThreadsCap(SERVER_MAX_THREADS - 1);
 

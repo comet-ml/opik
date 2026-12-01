@@ -1,25 +1,30 @@
 package com.comet.opik.infrastructure;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import lombok.Data;
-import reactor.core.scheduler.Schedulers;
 
 import java.util.Objects;
 
 /**
  * Bounds of {@link com.comet.opik.utils.Offload#virtualThreads()}, the request scheduler every resource chain starts
- * on. The thread cap defaults to Jetty's {@code server.maxThreads} and can't be lower, so a request blocked on its
- * Jetty thread always finds a slot; the queue defaults to {@link Schedulers#boundedElastic()}'s.
+ * on.
  */
 @Data
 public class OffloadConfig {
 
+    /**
+     * Unset by default because its default is {@code server.maxThreads}, which only the server factory knows: the
+     * cap can't be lower, so a request blocked on its Jetty thread always finds a slot. Capped well above any Jetty
+     * pool to catch a typo; virtual threads cost little memory each.
+     */
     @JsonProperty
-    private @Min(1) Integer virtualThreadsCap;
+    private @Min(1) @Max(100_000) Integer virtualThreadsCap;
 
+    /** Tasks queued per thread beyond the cap; once full, new tasks are rejected. */
     @JsonProperty
-    private @Min(1) Integer virtualThreadsQueueSize;
+    private @Min(1) @Max(1_000_000) int virtualThreadsQueueSize;
 
     public int threadCap(int serverMaxThreads) {
         var threadCap = Objects.requireNonNullElse(virtualThreadsCap, serverMaxThreads);
@@ -29,9 +34,5 @@ public class OffloadConfig {
                             .formatted(threadCap, serverMaxThreads));
         }
         return threadCap;
-    }
-
-    public int queuedTaskCap() {
-        return Objects.requireNonNullElse(virtualThreadsQueueSize, Schedulers.DEFAULT_BOUNDED_ELASTIC_QUEUESIZE);
     }
 }
