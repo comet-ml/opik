@@ -6,6 +6,7 @@ import isNumber from "lodash/isNumber";
 import isObject from "lodash/isObject";
 import isString from "lodash/isString";
 import isEmpty from "lodash/isEmpty";
+import isUndefined from "lodash/isUndefined";
 import mergeWith from "lodash/mergeWith";
 import { TAG_VARIANTS } from "@/ui/tag";
 import { labelHash } from "@/lib/labelHash";
@@ -665,12 +666,14 @@ const TEXT_PART_PATTERNS = [
  * GenAI semantic-convention messages in a truncated JSON string: returns the last complete text part
  * of the last user message (input) or assistant message (output). A large inline blob part gets the
  * payload truncated, so the string can't be parsed and the generic field scan would pick the first
- * text it finds, usually the system prompt.
+ * text it finds, usually the system prompt. Returns null when that message has no complete text part
+ * (e.g. an image-only turn), so the caller skips the generic scan, and undefined when the string
+ * holds no such message.
  */
 const extractLastTextPartFromTruncatedJson = (
   jsonString: string,
   config: PrettifyMessageConfig,
-): string | undefined => {
+): string | null | undefined => {
   if (!jsonString.includes('"parts":')) return undefined;
 
   const role = config.type === "input" ? "user" : "assistant";
@@ -689,12 +692,12 @@ const extractLastTextPartFromTruncatedJson = (
   for (const text of texts.reverse()) {
     try {
       const value = JSON.parse(`"${text.value}"`);
-      if (isString(value) && value.length > 0) return value;
+      if (isString(value) && !isEmpty(value)) return value;
     } catch {
       continue;
     }
   }
-  return undefined;
+  return null;
 };
 
 export const prettifyMessage = (
@@ -704,9 +707,10 @@ export const prettifyMessage = (
   },
 ): PrettifyMessageResponse => {
   if (isString(message)) {
-    const extracted =
-      extractLastTextPartFromTruncatedJson(message, config) ??
-      extractTextFieldFromTruncatedJson(message, config);
+    const genAIText = extractLastTextPartFromTruncatedJson(message, config);
+    const extracted = isUndefined(genAIText)
+      ? extractTextFieldFromTruncatedJson(message, config)
+      : genAIText;
     return {
       message: extracted || message,
       prettified: true,

@@ -83,6 +83,16 @@ describe("prettifyMessage", () => {
     });
   });
 
+  it("keeps a truncated GenAI message whose last user turn has no complete text part", () => {
+    const blob = "A".repeat(200);
+    const input = `{"messages":[{"role":"system","parts":[{"type":"text","content":"Be brief"}]},{"role":"user","parts":[{"type":"blob","modality":"image","mime_type":"image/png","content":"${blob}`;
+
+    expect(prettifyMessage(input, { type: "input" })).toEqual({
+      message: input,
+      prettified: true,
+    });
+  });
+
   it("returns the content of the last choice if config type is 'output'", () => {
     const message = {
       choices: [
