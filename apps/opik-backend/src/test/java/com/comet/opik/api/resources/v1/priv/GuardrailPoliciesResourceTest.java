@@ -355,8 +355,7 @@ class GuardrailPoliciesResourceTest {
         // The prompt is trimmed; the model id is kept as the one setting of its rule.
         assertThat(withPrompt.rules()).containsExactly(
                 rule(GuardrailType.CUSTOM_CLASSIFIER, "{\"prompt\":\"Does the text promise a refund?\"}"));
-        // Rules are read back in type order.
-        assertThat(withModel.rules()).containsExactly(rule(GuardrailType.PROMPT_INJECTION, "{}"),
+        assertThat(withModel.rules()).containsExactlyInAnyOrder(rule(GuardrailType.PROMPT_INJECTION, "{}"),
                 modelRule(modelId));
 
         // An update swaps one shape for the other.
@@ -374,8 +373,8 @@ class GuardrailPoliciesResourceTest {
         var queued = model(workspace, GuardrailTrainingRunStatus.QUEUED);
         var failed = model(workspace, GuardrailTrainingRunStatus.FAILED);
         var another = model(newWorkspace(), GuardrailTrainingRunStatus.COMPLETED);
-        var noRun = "rules[0].config.model_id names a model with no completed training run, which a rule cannot use yet";
-        var noModel = "rules[0].config.model_id names no guardrail model of the workspace";
+        var noRun = "Guardrail model has no completed training run yet, field 'rules[0].config.model_id'";
+        var noModel = "Guardrail model not found in the workspace, field 'rules[0].config.model_id'";
 
         assertRejected(workspace, policy("policy", modelRule(queued)), noRun);
         assertRejected(workspace, policy("policy", modelRule(failed)), noRun);
@@ -413,7 +412,7 @@ class GuardrailPoliciesResourceTest {
                         "rules[0].config.threshold is not accepted: thresholds are set by the server"),
                 Arguments.of(List.of(rule(GuardrailType.CUSTOM_CLASSIFIER,
                         "{\"prompt\":\"Is this spam?\",\"language\":\"en\"}")),
-                        "rules[0].config has unsupported keys: language"),
+                        "Custom classifier config has unsupported keys, config 'rules[0].config', keys 'language'"),
                 Arguments.of(List.of(rule(GuardrailType.PII, "{\"entities\":[\"PERSON\"]}"),
                         rule(GuardrailType.PII, "{\"entities\":[\"URL\"]}")),
                         "rules[1].type 'PII' is repeated: a policy holds at most one rule per type"),

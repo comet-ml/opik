@@ -26,6 +26,8 @@ import com.comet.opik.api.sorting.Direction;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.GuardrailPolicyDAO;
 import com.comet.opik.domain.GuardrailTrainingService;
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
@@ -118,6 +120,7 @@ class GuardrailModelsResourceTest {
     private static final String TRAINING_RUNS_STATUS_PATH = "/v1/training/runs/status";
     private static final String BUCKET = MinIOContainerUtils.MINIO_BUCKET;
     private static final String NOT_FOUND_BODY = "{\"error\":{\"code\":\"not_found\",\"message\":\"no such run\",\"retryable\":false}}";
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL_CONTAINER = MySQLContainerUtils.newMySQLContainer();
@@ -470,14 +473,15 @@ class GuardrailModelsResourceTest {
      */
     private void useInPolicyDirectly(Workspace workspace, UUID modelId) {
         var policy = GuardrailPolicy.builder()
-                .id(randomUUID())
+                .id(ID_GENERATOR.generateId())
                 .name(randomUUID().toString())
                 .executionScope(GuardrailExecutionScope.ON_REQUEST)
                 .build();
         template.inTransaction(WRITE, handle -> {
             var policies = handle.attach(GuardrailPolicyDAO.class);
             policies.save(policy, workspace.id(), USER);
-            policies.saveRules(List.of(randomUUID()), policy.id(), List.of(GuardrailType.CUSTOM_CLASSIFIER),
+            policies.saveRules(List.of(ID_GENERATOR.generateId()), policy.id(),
+                    List.of(GuardrailType.CUSTOM_CLASSIFIER),
                     List.of(JsonUtils.createObjectNode().put("model_id", modelId.toString())), USER);
             return null;
         });

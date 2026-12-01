@@ -234,13 +234,14 @@ class GuardrailsValidationsResourceTest {
                 TEST_WORKSPACE)) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
             assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
-                    .isEqualTo("validations[0].config.model_id names no guardrail model of the workspace");
+                    .isEqualTo("Guardrail model not found in the workspace, field 'validations[0].config.model_id'");
         }
         try (var response = guardrailsResourceClient.validate(request(modelDescriptor(queued)), API_KEY,
                 TEST_WORKSPACE)) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
             assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
-                    .isEqualTo("validations[0].config.model_id names a model with no completed training run");
+                    .isEqualTo(
+                            "Guardrail model has no completed training run yet, field 'validations[0].config.model_id'");
         }
         try (var response = guardrailsResourceClient.validate(request(modelDescriptor(completed)), API_KEY,
                 TEST_WORKSPACE)) {
