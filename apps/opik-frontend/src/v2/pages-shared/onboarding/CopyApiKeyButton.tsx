@@ -31,7 +31,7 @@ const CopyApiKeyButton: React.FC = () => {
         ) : (
           <Key className="mr-1.5 size-3.5 shrink-0 text-amber-500" />
         )}
-        {maskAPIKey(apiKey)}
+        <span>{maskAPIKey(apiKey)}</span>
       </Button>
     </TooltipWrapper>
   );

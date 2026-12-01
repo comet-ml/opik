@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import useLocalStorageState from "use-local-storage-state";
 import { ArrowLeft, ArrowRight, BookOpen, Undo2 } from "lucide-react";
-import { useFeatureFlagVariantKey } from "posthog-js/react";
 import { Button } from "@/ui/button";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
@@ -15,8 +14,8 @@ import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import {
   useAgentOnboarding,
   AGENT_ONBOARDING_STEPS,
-  AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY,
-  DEFAULT_ONBOARDING_FLOW,
+  OPIK_SKILLS_ONBOARDING_FLOW,
+  useOnboardingFlow,
 } from "./AgentOnboardingContext";
 import useAgentSetupProgress from "./useAgentSetupProgress";
 import AgentOnboardingCard from "./AgentOnboardingCard";
@@ -40,11 +39,8 @@ const ConnectAgentStep: React.FC = () => {
   );
 
   // Variants: "control" = AI-assisted tab shows "Install with AI" (Opik skills prompt); "connect-to-ollie" = AI-assisted tab shows "Connect to Ollie"; "manual" = bypasses this modal entirely and renders the full integrations page (handled in NewQuickstart). Undefined falls back to "connect-to-ollie".
-  const variant =
-    useFeatureFlagVariantKey(AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY) ??
-    DEFAULT_ONBOARDING_FLOW;
-
-  const aiAssistedUsesOpikSkills = variant === "control";
+  const aiAssistedUsesOpikSkills =
+    useOnboardingFlow() === OPIK_SKILLS_ONBOARDING_FLOW;
   const showOllieTab = !!apiKey && !aiAssistedUsesOpikSkills;
 
   const [activeTab, setActiveTab] = useState(

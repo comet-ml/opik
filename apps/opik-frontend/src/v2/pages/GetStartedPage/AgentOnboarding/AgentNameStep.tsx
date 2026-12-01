@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import { AxiosError, HttpStatusCode } from "axios";
-import { useFeatureFlagVariantKey } from "posthog-js/react";
 import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
 import { Label } from "@/ui/label";
@@ -12,8 +11,8 @@ import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import {
   useAgentOnboarding,
   AGENT_ONBOARDING_STEPS,
-  AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY,
-  DEFAULT_ONBOARDING_FLOW,
+  OPIK_SKILLS_ONBOARDING_FLOW,
+  useOnboardingFlow,
 } from "./AgentOnboardingContext";
 import onboardingImageLightUrl from "/images/onboarding_image_light.svg";
 import onboardingImageDarkUrl from "/images/onboarding_image_dark.svg";
@@ -26,8 +25,7 @@ const AgentNameStep: React.FC = () => {
   const [name, setName] = useState(agentName);
   const [error, setError] = useState("");
   const agentCreatesProject =
-    (useFeatureFlagVariantKey(AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY) ??
-      DEFAULT_ONBOARDING_FLOW) === "control";
+    useOnboardingFlow() === OPIK_SKILLS_ONBOARDING_FLOW;
 
   const { mutateAsync: createProject, isPending } = useProjectCreateMutation({
     showErrorToast: false,

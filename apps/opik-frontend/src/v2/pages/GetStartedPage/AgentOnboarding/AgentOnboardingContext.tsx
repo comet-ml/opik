@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import useLocalStorageState from "use-local-storage-state";
 import posthog from "posthog-js";
+import { useFeatureFlagVariantKey } from "posthog-js/react";
 import useSubmitOnboardingAnswerMutation from "@/api/feedback/useSubmitOnboardingAnswerMutation";
 import { useActiveWorkspaceName } from "@/store/AppStore";
 
@@ -17,6 +18,12 @@ export const AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY =
   "onboarding-integrations-3-options";
 
 export const DEFAULT_ONBOARDING_FLOW = "manual";
+
+export const OPIK_SKILLS_ONBOARDING_FLOW = "control";
+
+export const useOnboardingFlow = () =>
+  useFeatureFlagVariantKey(AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY) ??
+  DEFAULT_ONBOARDING_FLOW;
 
 // Guided mobile onboarding A/B test (OPIK-7476 / PostHog experiment 387337).
 // On phones, "test" (Group B) gets the guided MobileOnboarding flow that steers
