@@ -36,21 +36,25 @@ class CostVersionTest {
 
     @Test
     void builtInCostNamesThePriceFiles() {
-        var version = CostVersion.of(priced("0.45", CostSource.BUILT_IN), PriceLayers.NO_ORGANIZATION, USAGE);
-
-        assertThat(version).isEqualTo("1.1;b" + ModelPriceTable.pricesFingerprint());
-        assertThat(version).matches("1\\.1;b[0-9a-f]{8}");
+        assertThat(CostVersion.of(priced("0.45", CostSource.BUILT_IN), PriceLayers.NO_ORGANIZATION, USAGE))
+                .isEqualTo(BuiltInPricesVersion.VERSION);
     }
 
     @Test
     void builtInCostOfAnOrganizationWithoutAMatchingRowNamesThePriceFiles() {
         assertThat(CostVersion.of(priced("0.45", CostSource.BUILT_IN), ORGANIZATION, USAGE))
-                .isEqualTo("1.1;b" + ModelPriceTable.pricesFingerprint());
+                .isEqualTo(BuiltInPricesVersion.VERSION);
     }
 
     @Test
     void builtInCostWithCustomPricesSwitchedOffKeepsThePlainVersion() {
         assertThat(CostVersion.of(priced("0.45", CostSource.BUILT_IN), PriceLayers.BUILT_IN_ONLY, USAGE))
+                .isEqualTo("1.1");
+    }
+
+    @Test
+    void builtInCostWithNothingLookedUpKeepsThePlainVersion() {
+        assertThat(CostVersion.of(priced("0.45", CostSource.BUILT_IN), PriceLayers.NOT_NEEDED, USAGE))
                 .isEqualTo("1.1");
     }
 
@@ -103,11 +107,6 @@ class CostVersionTest {
     void zeroCostIsBlank() {
         assertThat(CostVersion.of(priced("0", CostSource.NONE), PriceLayers.NO_ORGANIZATION, USAGE)).isEmpty();
         assertThat(CostVersion.of(priced("0", CostSource.NONE), PriceLayers.BUILT_IN_ONLY, USAGE)).isEmpty();
-    }
-
-    @Test
-    void priceFilesFingerprintIsStable() {
-        assertThat(ModelPriceTable.pricesFingerprint()).matches("[0-9a-f]{8}")
-                .isEqualTo(ModelPriceTable.pricesFingerprint());
+        assertThat(CostVersion.of(priced("0", CostSource.NONE), PriceLayers.NOT_NEEDED, USAGE)).isEmpty();
     }
 }

@@ -45,6 +45,11 @@ class RemoteOrganizationResolver implements OrganizationResolver {
 
     @Override
     public Mono<String> organizationId() {
+        return organizationIdOrError().onErrorResume(alreadyLogged -> Mono.empty());
+    }
+
+    @Override
+    public Mono<String> organizationIdOrError() {
         return Mono.deferContextual(ctx -> {
             Optional<String> carried = ctx.getOrEmpty(RequestContext.ORGANIZATION_ID);
             if (carried.isPresent()) {
@@ -117,15 +122,13 @@ class RemoteOrganizationResolver implements OrganizationResolver {
 
     private Mono<String> resolve(String workspaceId, String workspaceName, CometCredentials credentials) {
         return cache.find(workspaceId)
+                .doOnError(error -> log.warn("Could not read the cached organization, workspace '{}'", workspaceId,
+                        error))
                 .map(Optional::of)
                 .defaultIfEmpty(Optional.empty())
                 .flatMap(cached -> cached.filter(entry -> entry.isFresh(cache.now())).isPresent()
                         ? Mono.justOrEmpty(cached.map(WorkspaceOrganizationCache.Entry::organizationId))
-                        : ask(workspaceId, workspaceName, credentials, cached))
-                .onErrorResume(error -> {
-                    log.warn("Could not resolve the organization, workspace '{}'", workspaceId, error);
-                    return Mono.empty();
-                });
+                        : ask(workspaceId, workspaceName, credentials, cached));
     }
 
     private Mono<String> ask(String workspaceId, String workspaceName, CometCredentials credentials,
@@ -139,7 +142,9 @@ class RemoteOrganizationResolver implements OrganizationResolver {
                 }))
                 .onErrorResume(cometFailed -> {
                     logCometFailed(ORGANIZATION_LOOKUP, workspaceId, cometFailed);
-                    return cached.isPresent() ? retryLater(workspaceId).then(cachedOrganization) : Mono.empty();
+                    return cached.isPresent()
+                            ? retryLater(workspaceId).then(cachedOrganization)
+                            : Mono.error(cometFailed);
                 });
     }
 

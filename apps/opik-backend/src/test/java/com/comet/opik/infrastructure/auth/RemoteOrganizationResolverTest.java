@@ -16,7 +16,9 @@ import com.github.tomakehurst.wiremock.http.Fault;
 import com.google.inject.OutOfScopeException;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.ForbiddenException;
+import jakarta.ws.rs.ProcessingException;
 import jakarta.ws.rs.ServiceUnavailableException;
+import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.HttpHeaders;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterAll;
@@ -433,6 +435,97 @@ class RemoteOrganizationResolverTest {
             StepVerifier.create(resolver.organizationId().contextWrite(context.of(RemoteOrganizationResolverTest.this)))
                     .verifyComplete();
             assertThat(wireMock.server().getAllServeEvents()).isEmpty();
+        }
+    }
+
+    @Nested
+    class OrganizationIdOrError {
+
+        private Mono<String> askOrError() {
+            return resolver.organizationIdOrError()
+                    .contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, requestContext));
+        }
+
+        private RemoteOrganizationResolver resolverWhoseCacheCannotBeRead() {
+            var failingCache = spy(cache);
+            doReturn(Mono.error(new RedisException("Redis is down"))).when(failingCache).find(workspaceId);
+            return new RemoteOrganizationResolver(() -> requestContext, client, failingCache, true);
+        }
+
+        @Test
+        void foundOrganizationIsReturned() {
+            stubApiKey(organization(organizationId, false));
+
+            StepVerifier.create(askOrError())
+                    .expectNext(organizationId)
+                    .verifyComplete();
+        }
+
+        static Stream<Arguments> answersWithoutAnOrganization() {
+            return Stream.of(
+                    arguments("a workspace without an organization", given(test -> notFound())),
+                    arguments("a caller Comet denies", given(test -> forbidden())));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("answersWithoutAnOrganization")
+        void answerWithoutAnOrganizationIsEmpty(String name, Given<ResponseDefinitionBuilder> answer) {
+            stubApiKey(answer.of(RemoteOrganizationResolverTest.this));
+
+            StepVerifier.create(askOrError())
+                    .verifyComplete();
+        }
+
+        static Stream<Arguments> cometFailures() {
+            return Stream.of(
+                    arguments("a server error", serverError(), WebApplicationException.class),
+                    arguments("a connection failure", aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER),
+                            ProcessingException.class));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("cometFailures")
+        void cometFailureWithNothingCachedIsAnError(String name, ResponseDefinitionBuilder failure,
+                Class<? extends Throwable> expected) {
+            stubApiKey(failure);
+
+            StepVerifier.create(askOrError())
+                    .expectError(expected)
+                    .verify();
+        }
+
+        @Test
+        void cometFailureWithAStaleOrganizationServesIt() {
+            stubApiKey(organization(organizationId, false));
+            ask();
+            wireMock.server().resetAll();
+            stubApiKey(serverError());
+            clock.advance(FRESH_FOR);
+
+            StepVerifier.create(askOrError())
+                    .expectNext(organizationId)
+                    .verifyComplete();
+        }
+
+        @Test
+        void requestWhoseCacheCannotBeReadIsAnErrorThatOrganizationIdHides() {
+            resolver = resolverWhoseCacheCannotBeRead();
+
+            StepVerifier.create(askOrError())
+                    .expectErrorMessage("Redis is down")
+                    .verify();
+            assertThat(ask()).isNull();
+        }
+
+        @Test
+        void jobWhoseCacheCannotBeReadIsAnErrorThatOrganizationIdHides() {
+            resolver = resolverWhoseCacheCannotBeRead();
+
+            StepVerifier.create(resolver.organizationIdOrError().contextWrite(job(null)))
+                    .expectErrorMessage("Redis is down")
+                    .verify();
+            StepVerifier.create(resolver.organizationId().contextWrite(job(null)))
+                    .verifyComplete();
         }
     }
 

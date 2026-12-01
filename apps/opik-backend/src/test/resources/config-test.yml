@@ -488,6 +488,9 @@ authentication:
 sharedHttpClientHealthCheck:
   timeout: 1s
 
+modelPrices:
+  loadTimeout: 2s
+
 # OAuth 2.1 Authorization Server for hosted/local Opik MCP
 mcpOAuth:
   # Default: false

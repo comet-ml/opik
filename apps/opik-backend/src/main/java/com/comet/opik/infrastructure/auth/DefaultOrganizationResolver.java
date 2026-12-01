@@ -11,6 +11,11 @@ class DefaultOrganizationResolver implements OrganizationResolver {
     }
 
     @Override
+    public Mono<String> organizationIdOrError() {
+        return organizationId();
+    }
+
+    @Override
     public Mono<String> requireOrganizationAdmin() {
         return organizationId();
     }

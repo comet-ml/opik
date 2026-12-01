@@ -14,6 +14,13 @@ public interface OrganizationResolver {
     Mono<String> organizationId();
 
     /**
+     * Like {@link #organizationId()}, from the same cache, but errors when the organization couldn't be found out:
+     * Comet failed with nothing cached, or the cache couldn't be read. For a caller that must not mistake a failed
+     * lookup for "no organization" but can't ask Comet on every call, such as span pricing.
+     */
+    Mono<String> organizationIdOrError();
+
+    /**
      * Checks that the caller of the current request is an admin of its workspace's organization, and emits that
      * organization's ID, so a write can be scoped to the organization it was authorized for.
      * <p>
