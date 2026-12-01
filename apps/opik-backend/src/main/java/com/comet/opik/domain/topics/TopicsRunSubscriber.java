@@ -8,9 +8,12 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import jakarta.inject.Inject;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.redisson.api.RedissonReactiveClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
@@ -39,6 +42,12 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
     private final TopicWindowLabelService labelService;
     private final TopicsRunPlanner planner;
     private final TopicsRunPublisher publisher;
+    /**
+     * The heartbeats' own timer, apart from {@code parallel()}: a run's CPU steps there cannot hold back a beat, so a
+     * healthy run is never recorded abandoned. Created with the subscriber, so it is there for any run, and disposed on
+     * stop; its thread starts with the first beat.
+     */
+    private final Scheduler heartbeats = Schedulers.newSingle("topics-heartbeat", true);
 
     @Inject
     TopicsRunSubscriber(@NonNull @Config("topics") TopicsConfig config, @NonNull RedissonReactiveClient redisson,
@@ -67,13 +76,14 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
         if (config.isEnabled()) {
             super.stop();
         }
+        heartbeats.dispose();
     }
 
     @Override
     protected Mono<Void> processEvent(@NonNull TopicsRunMessage message) {
         var limit = runLimit(message.mode());
         var deadline = Instant.now().plus(limit);
-        return store.claim(message, deadline)
+        return claim(message, deadline)
                 .flatMap(claimed -> {
                     if (!claimed) {
                         log.info("Topics run '{}' not claimed, project '{}': another pod has it, or it ended",
@@ -86,7 +96,8 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
                             .flatMap(workspace -> run(message, deadline)
                                     .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspace.id())
                                             .put(RequestContext.WORKSPACE_NAME, workspace.name())
-                                            .put(RequestContext.USER_NAME, RUN_USER)))
+                                            .put(RequestContext.USER_NAME, RUN_USER))
+                                    .onErrorResume(error -> failUnexpected(message, workspace, error)))
                             .takeUntilOther(stopped(message))
                             // A backstop: the run ends itself by its deadline, and the planner cancels it after.
                             .timeout(limit.plus(config.getRuns().getAbandonGrace().toJavaDuration()),
@@ -96,14 +107,39 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
                             .doOnNext(code -> log.info("Topics run '{}' stopped, project '{}', code '{}'",
                                     message.runId(), message.projectId(), code.getValue()))
                             // Only the pod's stop cancels a run from outside: give it back to the queue.
-                            .doOnCancel(() -> requeueOnStop(message));
+                            .doOnCancel(() -> requeueOnStop(message))
+                            // Its slot is free: fill it now rather than at the next interval.
+                            .then(Mono.defer(planner::planAfterRun));
                 })
                 .onErrorResume(error -> {
                     log.error("Topics run '{}' ended with an error, project '{}'; the planner settles its row",
                             message.runId(), message.projectId(), error);
                     return Mono.empty();
                 })
+                .then()
+                // The stream's onErrorContinue would otherwise reach up into the run: an error thrown in a map drops
+                // the element, the run completes empty and its row stays running until the planner abandons it.
+                .onErrorStop();
+    }
+
+    /**
+     * An error the run did not record itself (a discovery run or nightly update records its own): ends the row
+     * {@code internal} at once. Logs the error's types only, as a message can quote trace text.
+     */
+    private Mono<Void> failUnexpected(TopicsRunMessage message, TopicsMetrics.Workspace workspace, Throwable error) {
+        return store.fail(message.runId(), workspace, message.projectId(), RunError.INTERNAL)
+                .doOnNext(marked -> log.warn("Topics run '{}' failed, project '{}', mode '{}', code '{}', marked '{}', "
+                        + "errors '{}'", message.runId(), message.projectId(), message.mode().getValue(),
+                        RunError.INTERNAL.getValue(), marked,
+                        ExceptionUtils.getThrowableList(error).stream().map(TopicsErrors::formatError).toList()))
                 .then();
+    }
+
+    /** A nightly update's claim also re-checks that its night is still to do ({@link TopicRunStore#claimUpdate}). */
+    private Mono<Boolean> claim(TopicsRunMessage message, Instant deadline) {
+        return message.mode() == RunMode.UPDATE
+                ? store.claimUpdate(message, deadline).map(claim -> claim == NightClaim.CLAIMED)
+                : store.claim(message, deadline);
     }
 
     /**
@@ -159,7 +195,7 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
                 // A run saved after its project was deleted is discarded: nothing is left to label. When the check
                 // fails, the labelling run is queued, and the planner cancels it if the project is gone.
                 .filterWhen(outcome -> store.projectExists(message.projectId()).onErrorReturn(true))
-                .flatMap(outcome -> planner.queueOne(TopicsRunPlanner.Planned.builder()
+                .flatMap(outcome -> planner.queueOne(PlannedRun.builder()
                         .workspaceId(message.workspaceId()).projectId(message.projectId()).mode(RunMode.LABELS)
                         .build()))
                 .then();
@@ -196,7 +232,8 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
     private Mono<Beat> stopped(TopicsRunMessage message) {
         var interval = config.getRuns().getHeartbeatInterval().toJavaDuration();
         var abandonGrace = config.getRuns().getAbandonGrace().toJavaDuration();
-        return Flux.interval(interval, interval)
+        // On its own timer, never behind the CPU steps on parallel(): a beat held back would get the run abandoned.
+        return Flux.interval(interval, interval, heartbeats)
                 .onBackpressureDrop()
                 .concatMap(tick -> store.heartbeat(message)
                         .map(alive -> new Beat(alive, Instant.now()))

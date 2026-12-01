@@ -21,7 +21,7 @@ import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
+import com.github.tomakehurst.wiremock.matching.StringValuePattern;
 import com.redis.testcontainers.RedisContainer;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
@@ -31,7 +31,6 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,9 +43,6 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -66,14 +62,11 @@ import static com.comet.opik.domain.topics.TopicsTestData.GENERATE_PATH;
 import static com.comet.opik.domain.topics.TopicsTestData.answer;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
-import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
-import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.Mockito.mock;
@@ -95,6 +88,10 @@ class TopicsRunServiceTest {
     private static final TopicAlgorithm FIXTURE_ALGORITHM = TopicsTestAlgorithm.algorithm(
             TopicsTestAlgorithm.fixedGroups(15));
     private static final LocalDate NIGHT = LocalDate.ofInstant(FIXTURE.night, ZoneOffset.UTC);
+    /** A rename call's request body: its request id ends with the merge tag. */
+    private static final StringValuePattern RENAME_CALL = matching("(?s).*:" + TopicTasks.MERGE + "\".*");
+    private static final String MERGED_NAME = "Everything Asked";
+    private static final String MERGED_DEFINITION = "Every request of the window.";
 
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer(false);
@@ -385,6 +382,81 @@ class TopicsRunServiceTest {
                 .containsExactly(new TopicsMetricsReader.Point(0.1, attributes));
     }
 
+    @Test
+    @DisplayName("a nightly update that merges its topics keeps the larger one's id and birth with the rename call's "
+            + "name, deletes the others as merged, and counts every non-Other trace of the window for the kept one")
+    void nightMerges() {
+        var workspace = new TopicsMetrics.Workspace(workspaceId, RandomStringUtils.secure().nextAlphanumeric(10));
+        discovered(workspace);
+        var before = data.topics(projectId);
+        stubRename(renamed());
+
+        var outcome = serviceWith(merging()).nightlyUpdate(start(TopicProject.RunMode.UPDATE), projectId, NIGHT,
+                FIXTURE.size()).contextWrite(TopicsTestData.context(workspace)).block();
+
+        assertThat(outcome.status()).isEqualTo(TopicProject.RunStatus.SAVED);
+        var kept = data.topics(projectId);
+        assertThat(kept).singleElement().satisfies(topic -> {
+            var was = before.stream().filter(old -> old.id().equals(topic.id())).findFirst().orElseThrow();
+            assertThat(topic.born()).isEqualTo(was.born());
+            assertThat(topic.name()).isEqualTo(MERGED_NAME);
+            assertThat(topic.definition()).isEqualTo(MERGED_DEFINITION);
+            assertThat(topic.size()).isEqualTo((int) Math.round(
+                    (1 - outcome.stats().get("other_share").asDouble()) * FIXTURE.size()));
+        });
+        double merged = sum(metricReader, "topics.topics.retired", "reason", "merged");
+        assertThat(merged).isPositive();
+        assertThat(merged + sum(metricReader, "topics.topics.retired", "reason", "low_share"))
+                .isEqualTo(before.size() - 1);
+        assertThat(renameCalls()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a discovery run that merges its topics saves one topic with the rename call's name and gives it "
+            + "every trace that is not Other")
+    void discoveryMerges() {
+        stubAnswer(FIXTURE.discoveryAnswer);
+        stubRename(renamed());
+        var runId = start();
+
+        var outcome = serviceWith(merging()).discover(runId, projectId, NIGHT, FIXTURE.size())
+                .contextWrite(TopicsTestData.context(workspace())).block();
+
+        assertThat(outcome.status()).isEqualTo(TopicProject.RunStatus.SAVED);
+        assertThat(outcome.stats().get("merged").asInt()).isPositive();
+        var kept = data.topics(projectId);
+        assertThat(kept).singleElement().satisfies(topic -> {
+            assertThat(topic.name()).isEqualTo(MERGED_NAME);
+            assertThat(topic.definition()).isEqualTo(MERGED_DEFINITION);
+        });
+        var labels = data.traceTopics(workspaceId, projectId);
+        assertThat(labels).hasSize(FIXTURE.size()).allSatisfy(label -> assertThat(label.topicId())
+                .isIn(kept.getFirst().id(), TraceTopic.OTHER));
+        assertThat(labels.stream().filter(label -> label.topicId().equals(kept.getFirst().id())))
+                .hasSize(kept.getFirst().size());
+        assertThat(renameCalls()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a rename call that fails does not fail the run: the merged topic keeps the larger topic's name")
+    void failedRenameKeepsTheName() {
+        stubAnswer(FIXTURE.discoveryAnswer);
+        wireMock.server().stubFor(post(urlEqualTo(GENERATE_PATH)).atPriority(1)
+                .withRequestBody(RENAME_CALL)
+                .willReturn(aResponse().withStatus(500).withHeader("Content-Type", "application/json")
+                        .withBody("{\"error\":{\"code\":\"internal\",\"message\":\"down\",\"retryable\":false}}")));
+        var runId = start();
+
+        var outcome = serviceWith(merging()).discover(runId, projectId, NIGHT, FIXTURE.size())
+                .contextWrite(TopicsTestData.context(workspace())).block();
+
+        assertThat(outcome.status()).isEqualTo(TopicProject.RunStatus.SAVED);
+        assertThat(data.topics(projectId)).singleElement()
+                .satisfies(topic -> assertThat(expectedTopics(FIXTURE.expected.get("discovery")))
+                        .contains(tuple(topic.name(), topic.definition())));
+        assertThat(renameCalls()).isEqualTo(1);
+    }
+
     /** The project's discovery run, saved; then every naming answer changes nothing. Returns its run id. */
     private UUID discovered(TopicsMetrics.Workspace workspace) {
         stubAnswer(FIXTURE.discoveryAnswer);
@@ -394,6 +466,32 @@ class TopicsRunServiceTest {
                 .isEqualTo(TopicProject.RunStatus.SAVED);
         stubAnswer(emptyNaming());
         return runId;
+    }
+
+    /** The fixture's algorithm with every pair of topics merging. */
+    private static TopicAlgorithm merging() {
+        var config = TopicsTestAlgorithm.fixedGroups(15);
+        config.setMergeCosine(-1);
+        return TopicsTestAlgorithm.algorithm(config);
+    }
+
+    private void stubRename(JsonNode output) {
+        wireMock.server().stubFor(post(urlEqualTo(GENERATE_PATH)).atPriority(1)
+                .withRequestBody(RENAME_CALL)
+                .willReturn(answer(output, 0)));
+    }
+
+    private int renameCalls() {
+        return wireMock.server().findAll(postRequestedFor(urlEqualTo(GENERATE_PATH))
+                .withRequestBody(RENAME_CALL)).size();
+    }
+
+    /** A rename answer for the one merged topic. */
+    private static JsonNode renamed() {
+        var answer = InferenceJson.MAPPER.createObjectNode();
+        answer.putArray("topics").addObject().put("id", 0).put("name", MERGED_NAME)
+                .put("definition", MERGED_DEFINITION);
+        return answer;
     }
 
     private static Attributes workspaceAttributes(TopicsMetrics.Workspace workspace) {
@@ -445,7 +543,7 @@ class TopicsRunServiceTest {
         for (int group = 0; group <= groupTexts.size(); group++) {
             var output = InferenceJson.MAPPER.createObjectNode();
             output.putArray("topics").addObject().put("name", "Alpha Requests").put("definition", "d");
-            output.putArray("assignment").addObject().put("cluster", group).put("topic", 0);
+            output.putArray("assignment").addObject().put("cluster", group).put("topic", "Alpha Requests");
             wireMock.server().stubFor(post(urlEqualTo(GENERATE_PATH))
                     .withRequestBody(matching("(?s).*cluster " + group
                             + ": \\d+% of traffic\\\\n    - alpha request.*"))
@@ -514,12 +612,12 @@ class TopicsRunServiceTest {
                     }
 
                     @Override
-                    public DiscoveredTopics finish(AuthorAnswer answer) {
+                    public NightStep<DiscoveredTopics> finish(AuthorAnswer answer) {
                         var labels = new int[window.size()];
                         for (int i = 0; i < labels.length; i++) {
                             labels[i] = i % 3 == 2 ? OTHER : i % 3;
                         }
-                        return DiscoveredTopics.builder()
+                        return NightStep.done(DiscoveredTopics.builder()
                                 .topics(List.of(
                                         NewTopic.builder().name("First").definition("one")
                                                 .prototypes(List.of(first)).build(),
@@ -528,7 +626,7 @@ class TopicsRunServiceTest {
                                 .labels(labels)
                                 .otherPrototypes(List.of(other))
                                 .stats(InferenceJson.MAPPER.createObjectNode())
-                                .build();
+                                .build());
                     }
                 };
             }
@@ -541,6 +639,11 @@ class TopicsRunServiceTest {
             @Override
             public TopicLabeller labeller(List<Topic> topics, PrototypeVectors otherVectors) {
                 return vectors -> new UUID[vectors.size()];
+            }
+
+            @Override
+            public String labellerFingerprint(List<Topic> topics, PrototypeVectors otherVectors) {
+                return "stub";
             }
         };
         stubAnswer(FIXTURE.discoveryAnswer);
@@ -671,172 +774,5 @@ class TopicsRunServiceTest {
                         .runId(runId)
                         .build())
                 .toList();
-    }
-
-    /**
-     * A nightly update driven by the service, with the k-means algorithm and opik-inference in WireMock: two live
-     * topics, two tight groups no topic took, and a naming that assigns both to one topic. It makes the naming call,
-     * the verify of the two assigns and the second naming of the groups the verify rejected.
-     */
-    @Nested
-    @DisplayName("nightly update")
-    class Night {
-
-        private static final float[] EAST = {1, 0};
-        private static final float[] NORTH = {0, 1};
-        private static final String NAMING = "{\"assign\": [{\"cluster\": 0, \"topic\": 2}, "
-                + "{\"cluster\": 1, \"topic\": 2}], \"new\": [], \"other\": []}";
-        private static final String NAMING_NEW = "{\"assign\": [], \"new\": [{\"name\": \"north\", "
-                + "\"definition\": \"N.\", \"clusters\": [0, 1]}], \"other\": []}";
-
-        private UUID runId;
-        private TopicRun run;
-
-        @BeforeEach
-        void setUpRun() {
-            runId = idGenerator.generateId();
-            run = TopicRun.of(runId, workspaceId, workspaceId, projectId, NIGHT, config.getRun().getWindowDays());
-            service = serviceWith(TopicsTestAlgorithm.algorithm());
-        }
-
-        @Test
-        @DisplayName("each call is made in turn with its kind's deadline and its tag in the request id; an answer that "
-                + "is not an object reaches the algorithm as null and counts bad_answer")
-        void callsInTurn() {
-            stubCall("naming", answer(json(NAMING), 0));
-            stubCall("verify_naming", answer(InferenceJson.MAPPER.getNodeFactory().textNode("not an object"), 0));
-            stubCall("naming_new", answer(json(NAMING_NEW), 0));
-            var state = state();
-            var started = Instant.now();
-
-            var update = service.update(run, state, window()).block();
-            var elapsed = Duration.between(started, Instant.now());
-
-            var requests = requests();
-            assertThat(requests).extracting(request -> request.get("request_id").asText())
-                    .containsExactly(runId + ":naming", runId + ":verify_naming", runId + ":naming_new");
-            assertThat(requests).extracting(request -> request.get("max_tokens").asInt())
-                    .containsExactly(2_500, 110, 2_500);
-            var naming = config.getRun().getNamingDeadline().toJavaDuration();
-            var verify = config.getRun().getVerifyDeadline().toJavaDuration();
-            deadline(requests.get(0), naming, elapsed);
-            deadline(requests.get(1), verify, elapsed);
-            deadline(requests.get(2), naming, elapsed);
-            // The verify answer verified no pair; the second naming names both after a live topic: known Other.
-            assertThat(update.stats().get("forced").get("other_name").asInt()).isEqualTo(2);
-            var tasks = new TopicTasks();
-            assertThat(update.stats().get("naming_task_version").asInt()).isEqualTo(tasks.naming().version());
-            assertThat(update.stats().get("naming_new_task_version").asInt()).isEqualTo(tasks.namingNew().version());
-            assertThat(update.stats().get("verify_task_version").asInt()).isEqualTo(tasks.verify().version());
-            assertThat(update.stats().get("llm_calls").asInt()).isEqualTo(3);
-            assertThat(update.stats().get("llm_input_tokens").asInt()).isEqualTo(3_000);
-            assertThat(state.getTopics()).hasSize(2);
-            assertThat(sum(metricReader, "topics.llm.calls", "call", "naming", "outcome", "ok")).isEqualTo(2);
-            assertThat(sum(metricReader, "topics.llm.calls", "call", "verify", "outcome", "bad_answer")).isEqualTo(1);
-            assertThat(points(metricReader, "topics.run.duration_seconds"))
-                    .anyMatch(point -> "llm".equals(point.get("phase")));
-        }
-
-        @Test
-        @DisplayName("a failed call errors with llm_error and the night asks nothing more")
-        void failedCall() {
-            stubCall("naming", answer(json(NAMING), 0));
-            stubCall("verify_naming", aResponse().withStatus(429).withHeader("Content-Type", "application/json")
-                    .withBody("{\"error\":{\"code\":\"quota_exceeded\",\"message\":\"over quota\","
-                            + "\"retryable\":true}}"));
-
-            assertThatThrownBy(() -> service.update(run, state(), window()).block())
-                    .isInstanceOfSatisfying(TopicsRunException.class,
-                            exception -> assertThat(exception.getCode()).isEqualTo(TopicProject.RunError.LLM_ERROR));
-            assertThat(requests()).extracting(request -> request.get("request_id").asText())
-                    .doesNotContain(runId + ":naming_new");
-            assertThat(sum(metricReader, "topics.llm.calls", "call", "verify", "outcome", "error")).isEqualTo(1);
-        }
-
-        @Test
-        @DisplayName("a call past its deadline fails with llm_timeout")
-        void timedOutCall() {
-            var deadline = config.getRun().getNamingDeadline();
-            config.getRun().setNamingDeadline(io.dropwizard.util.Duration.seconds(1));
-            try {
-                stubCall("naming", answer(json(NAMING), 3_000));
-
-                assertThatThrownBy(() -> service.update(run, state(), window()).block())
-                        .isInstanceOfSatisfying(TopicsRunException.class, exception -> assertThat(
-                                exception.getCode()).isEqualTo(TopicProject.RunError.LLM_TIMEOUT));
-                assertThat(sum(metricReader, "topics.llm.calls", "call", "naming", "outcome", "timeout"))
-                        .isEqualTo(1);
-            } finally {
-                config.getRun().setNamingDeadline(deadline);
-            }
-        }
-
-        private void stubCall(String tag, ResponseDefinitionBuilder response) {
-            wireMock.server().stubFor(post(urlEqualTo(GENERATE_PATH))
-                    .withRequestBody(matchingJsonPath("$.request_id", equalTo(runId + ":" + tag)))
-                    .willReturn(response));
-        }
-
-        /** The generate requests WireMock got, in the order it got them. */
-        private List<JsonNode> requests() {
-            return wireMock.server().findAll(postRequestedFor(urlEqualTo(GENERATE_PATH))).stream()
-                    .map(request -> json(request.getBodyAsString()))
-                    .toList();
-        }
-
-        /** The request's deadline is its kind's, less at most the time the night took. */
-        private static void deadline(JsonNode request, Duration expected, Duration elapsed) {
-            assertThat(request.get("deadline_ms").asLong())
-                    .isBetween(expected.minus(elapsed).toMillis(), expected.toMillis());
-        }
-
-        private static NightState state() {
-            return NightState.builder()
-                    .topics(List.of(topic("East", EAST), topic("North", NORTH)))
-                    .otherPrototypes(List.of())
-                    .rebuilds(1)
-                    .night(NIGHT)
-                    .ids(UUID::randomUUID)
-                    .build();
-        }
-
-        private static NightTopic topic(String name, float[] prototype) {
-            return NightTopic.builder()
-                    .id(UUID.nameUUIDFromBytes(name.getBytes()))
-                    .name(name)
-                    .definition(name + " def")
-                    .born(NIGHT.minusDays(20))
-                    .prototypes(List.of(prototype))
-                    .build();
-        }
-
-        /**
-         * 1000 traces on each topic, then two small groups no topic takes: 35 near North, below the assign cosine,
-         * and 30 opposite East.
-         */
-        private static NightWindow window() {
-            var near = new float[]{0.68f, 0.7332f};
-            var south = new float[]{0, -1};
-            int n = 2_065;
-            var texts = new String[n];
-            var rows = new float[n * 2];
-            var createdAt = new Instant[n];
-            var night = NIGHT.atStartOfDay(ZoneOffset.UTC).toInstant();
-            for (int i = 0; i < n; i++) {
-                texts[i] = "t" + i;
-                createdAt[i] = night.minus(Duration.ofDays(5));
-                System.arraycopy(i < 1_000 ? EAST : i < 2_000 ? NORTH : i < 2_035 ? near : south, 0, rows, i * 2, 2);
-            }
-            return NightWindow.builder().texts(texts).vectors(rows).createdAt(createdAt)
-                    .from(night.minus(Duration.ofDays(30))).night(night).dimensions(2).build();
-        }
-
-        private static JsonNode json(String text) {
-            try {
-                return InferenceJson.MAPPER.readTree(text);
-            } catch (IOException exception) {
-                throw new UncheckedIOException(exception);
-            }
-        }
     }
 }

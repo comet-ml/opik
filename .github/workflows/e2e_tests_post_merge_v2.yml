@@ -135,6 +135,9 @@ jobs:
         run: |
           echo "::group::Building Opik from branch: ${REF_NAME}"
           cd ${{ github.workspace }}
+          # The suites point the backend at mocks on loopback and the runner, which the strict default refuses
+          export LLM_PROVIDER_DESTINATION_GUARD=relaxed LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD=relaxed \
+            LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD=relaxed WEBHOOK_DESTINATION_GUARD=relaxed
           TOGGLE_WELCOME_WIZARD_ENABLED="false" ./opik.sh --build
           echo "::endgroup::"
           echo "✅ Opik build complete"

@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static com.comet.opik.domain.mapping.OpenTelemetryEventsMapper.processEvents;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractCost;
@@ -110,7 +111,8 @@ public class OpenTelemetryMapper {
                 .type(SpanType.general)
                 .source(Source.SDK)
                 .startTime(Instant.ofEpochMilli(startTimeMs))
-                .endTime(Instant.ofEpochMilli(endTimeMs));
+                .endTime(Instant.ofEpochMilli(endTimeMs))
+                .environment(extractOpikEnvironment(otelSpan).orElse(null));
 
         List<Span.Event> events = otelSpan.getEventsList();
         enrichSpanWithAttributes(spanBuilder, otelSpan.getAttributesList(), integrationName, events,
@@ -138,6 +140,13 @@ public class OpenTelemetryMapper {
     private static final String NEW_CONTEXT_ATTR = "new_context";
 
     // Reserved metadata keys that must not be overwritten by user-supplied JSON merged from opik.metadata.
+    /** The API limit on {@code environment} for traces and spans. */
+    public static final int ENVIRONMENT_MAX_LENGTH = 150;
+    private static final List<String> ENVIRONMENT_ATTRS = List.of(
+            GeneralMappingRules.OPIK_ENVIRONMENT_ATTR,
+            GeneralMappingRules.DEPLOYMENT_ENVIRONMENT_NAME_ATTR,
+            GeneralMappingRules.DEPLOYMENT_ENVIRONMENT_ATTR);
+
     private static final Set<String> RESERVED_METADATA_KEYS = Set.of("thread_id", "integration", "server.address");
 
     /**
@@ -548,6 +557,50 @@ public class OpenTelemetryMapper {
 
     public static Optional<String> extractOpikProjectName(List<KeyValue> attributes) {
         return extractStringAttribute(attributes, GeneralMappingRules.OPIK_PROJECT_NAME_ATTR);
+    }
+
+    /**
+     * The environment values set on a span, in precedence order: {@code opik.environment}, then the semantic
+     * convention {@code deployment.environment.name} and its deprecated {@code deployment.environment}. For each
+     * key, the span attribute comes before the resource attribute.
+     */
+    public static List<String> extractEnvironments(List<KeyValue> spanAttributes, List<KeyValue> resourceAttributes) {
+        return ENVIRONMENT_ATTRS.stream()
+                .flatMap(key -> Stream.of(spanAttributes, resourceAttributes)
+                        .flatMap(attributes -> extractStringAttribute(attributes, key).stream()))
+                .map(String::strip)
+                .toList();
+    }
+
+    /**
+     * Returns the span with {@code opik.environment} set to the given environment, so that {@link #toOpikSpan}
+     * reads it. The span is copied only when its own {@code opik.environment} differs, e.g. when the environment
+     * comes from the resource or from {@code deployment.environment.name}.
+     */
+    public static Span withEnvironment(Span otelSpan, String environment) {
+        if (extractOpikEnvironment(otelSpan).filter(environment::equals).isPresent()) {
+            return otelSpan;
+        }
+        var attributes = otelSpan.getAttributesList().stream()
+                .filter(attribute -> !GeneralMappingRules.OPIK_ENVIRONMENT_ATTR.equals(attribute.getKey()))
+                .toList();
+        return otelSpan.toBuilder()
+                .clearAttributes()
+                .addAllAttributes(attributes)
+                .addAttributes(KeyValue.newBuilder()
+                        .setKey(GeneralMappingRules.OPIK_ENVIRONMENT_ATTR)
+                        .setValue(AnyValue.newBuilder().setStringValue(environment)))
+                .build();
+    }
+
+    private static Optional<String> extractOpikEnvironment(Span otelSpan) {
+        return extractStringAttribute(otelSpan, GeneralMappingRules.OPIK_ENVIRONMENT_ATTR)
+                .map(String::strip)
+                .filter(OpenTelemetryMapper::isValidEnvironment);
+    }
+
+    public static boolean isValidEnvironment(String environment) {
+        return environment.length() <= ENVIRONMENT_MAX_LENGTH;
     }
 
     public static boolean isValidProjectName(String projectName) {
