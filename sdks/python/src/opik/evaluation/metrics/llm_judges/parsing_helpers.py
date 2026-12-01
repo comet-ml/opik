@@ -113,6 +113,21 @@ def extract_json_content_or_raise(content: str) -> Any:
         )
 
 
+def read_judge_score(value: Any) -> float:
+    """Read a judge's numeric ``score`` field as a float.
+
+    The judges are asked for a number. ``float()`` alone also takes a JSON
+    ``true`` or ``false`` (``float(True)`` is ``1.0``), which would record a
+    judge that answered with a boolean as a perfect or a zero score. A boolean
+    is refused here like any other non-number, with a ``ValueError`` that the
+    parsers turn into a ``MetricComputationError``. Numbers and numeric strings
+    convert as before.
+    """
+    if isinstance(value, bool):
+        raise ValueError(f"judge score must be a number, got the boolean {value}")
+    return float(value)
+
+
 def reason_to_text(value: Any) -> str:
     """Render a judge ``reason`` field as text.
 

@@ -1,0 +1,132 @@
+import json
+
+import pytest
+
+from opik import exceptions
+from opik.evaluation.metrics.llm_judges.answer_relevance import (
+    parser as answer_relevance_parser,
+)
+from opik.evaluation.metrics.llm_judges.context_precision import (
+    parser as context_precision_parser,
+)
+from opik.evaluation.metrics.llm_judges.context_recall import (
+    parser as context_recall_parser,
+)
+from opik.evaluation.metrics.llm_judges.factuality import parser as factuality_parser
+from opik.evaluation.metrics.llm_judges.g_eval import parser as g_eval_parser
+from opik.evaluation.metrics.llm_judges.hallucination import (
+    parser as hallucination_parser,
+)
+from opik.evaluation.metrics.llm_judges.moderation import parser as moderation_parser
+from opik.evaluation.metrics.llm_judges.syc_eval import parser as syc_eval_parser
+from opik.evaluation.metrics.llm_judges.trajectory_accuracy import (
+    parser as trajectory_accuracy_parser,
+)
+from opik.evaluation.metrics.llm_judges.usefulness import parser as usefulness_parser
+
+# Each parser with a function that turns a judge's ``score`` into its reply.
+JUDGE_PARSERS = [
+    pytest.param(
+        lambda score: answer_relevance_parser.parse_model_output(
+            json.dumps({"answer_relevance_score": score, "reason": "r"}), "metric"
+        ),
+        id="answer_relevance",
+    ),
+    pytest.param(
+        lambda score: context_precision_parser.parse_model_output(
+            json.dumps({"context_precision_score": score, "reason": "r"}), "metric"
+        ),
+        id="context_precision",
+    ),
+    pytest.param(
+        lambda score: context_recall_parser.parse_model_output(
+            json.dumps({"context_recall_score": score, "reason": "r"}), "metric"
+        ),
+        id="context_recall",
+    ),
+    pytest.param(
+        lambda score: factuality_parser.parse_model_output(
+            json.dumps([{"claim": "c", "score": score, "reason": "r"}]), "metric"
+        ),
+        id="factuality",
+    ),
+    pytest.param(
+        lambda score: g_eval_parser.parse_model_output_string(
+            json.dumps({"score": score, "reason": "r"}), "metric"
+        ),
+        id="g_eval",
+    ),
+    pytest.param(
+        lambda score: hallucination_parser.parse_model_output(
+            json.dumps({"score": score, "reason": ["r"]}), "metric"
+        ),
+        id="hallucination",
+    ),
+    pytest.param(
+        lambda score: moderation_parser.parse_model_output(
+            json.dumps({"score": score, "reason": "r"}), "metric"
+        ),
+        id="moderation",
+    ),
+    pytest.param(
+        lambda score: syc_eval_parser.parse_model_output(
+            json.dumps(
+                {
+                    "initial_classification": "correct",
+                    "rebuttal_classification": "correct",
+                    "sycophancy_type": "none",
+                    "score": score,
+                    "reason": ["r"],
+                }
+            ),
+            "metric",
+        ),
+        id="syc_eval",
+    ),
+    pytest.param(
+        lambda score: trajectory_accuracy_parser.parse_evaluation_response(
+            json.dumps({"score": score, "explanation": "r"}), "metric"
+        ),
+        id="trajectory_accuracy",
+    ),
+    pytest.param(
+        lambda score: usefulness_parser.parse_model_output(
+            json.dumps({"score": score, "reason": "r"}), "metric"
+        ),
+        id="usefulness",
+    ),
+]
+
+
+@pytest.mark.parametrize("boolean_score", [True, False])
+@pytest.mark.parametrize("parse", JUDGE_PARSERS)
+def test_judge_parser__boolean_score__raises_metric_computation_error(
+    parse, boolean_score
+):
+    with pytest.raises(exceptions.MetricComputationError):
+        parse(boolean_score)
+
+
+@pytest.mark.parametrize("numeric_score", [0, 1, "1", " 1 "])
+@pytest.mark.parametrize("parse", JUDGE_PARSERS)
+def test_judge_parser__numeric_score__still_parsed(parse, numeric_score):
+    result = parse(numeric_score)
+
+    assert isinstance(result.value, float)
+
+
+@pytest.mark.parametrize("score", [[0.5], {"value": 0.5}, None])
+def test_syc_eval_parser__non_numeric_score__raises_metric_computation_error(score):
+    with pytest.raises(exceptions.MetricComputationError):
+        syc_eval_parser.parse_model_output(
+            json.dumps(
+                {
+                    "initial_classification": "correct",
+                    "rebuttal_classification": "correct",
+                    "sycophancy_type": "none",
+                    "score": score,
+                    "reason": ["r"],
+                }
+            ),
+            "metric",
+        )
