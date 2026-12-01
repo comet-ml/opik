@@ -666,9 +666,9 @@ const TEXT_PART_PATTERNS = [
  * GenAI semantic-convention messages in a truncated JSON string: returns the last complete text part
  * of the last user message (input) or assistant message (output). A large inline blob part gets the
  * payload truncated, so the string can't be parsed and the generic field scan would pick the first
- * text it finds, usually the system prompt. Returns null when that message has no complete text part
- * (e.g. an image-only turn), so the caller skips the generic scan, and undefined when the string
- * holds no such message.
+ * text it finds, usually the system prompt. Returns null when that message has typed parts but no
+ * complete text part (e.g. an image-only turn), so the caller skips the generic scan, and undefined
+ * when the string holds no such message, so other formats keep the generic scan.
  */
 const extractLastTextPartFromTruncatedJson = (
   jsonString: string,
@@ -681,6 +681,9 @@ const extractLastTextPartFromTruncatedJson = (
   if (start === -1) return undefined;
   const end = jsonString.indexOf('"role":', start + 1);
   const message = jsonString.slice(start, end === -1 ? undefined : end);
+  // GenAI semantic-convention parts carry a type; other formats such as Gemini's
+  // `parts: [{ text }]` are left to the generic field scan
+  if (!message.includes('"type":"')) return undefined;
 
   const texts = TEXT_PART_PATTERNS.flatMap((pattern) =>
     [...message.matchAll(pattern)].map((match) => ({

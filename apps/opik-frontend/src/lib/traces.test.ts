@@ -93,6 +93,15 @@ describe("prettifyMessage", () => {
     });
   });
 
+  it("keeps the generic text scan for a truncated Gemini-style message whose parts carry no type", () => {
+    const input = `{"contents":[{"role":"user","parts":[{"text":"Summarise this"},{"inline_data":{"mime_type":"image/png","data":"${"A".repeat(200)}`;
+
+    expect(prettifyMessage(input, { type: "input" })).toEqual({
+      message: "Summarise this",
+      prettified: true,
+    });
+  });
+
   it("returns the content of the last choice if config type is 'output'", () => {
     const message = {
       choices: [
