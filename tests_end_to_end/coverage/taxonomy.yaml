@@ -641,6 +641,68 @@ areas:
       # together.
       trace-by-id-project-scope: { covered: false, note: "GET /v1/private/traces/{id} for a trace id present in MORE THAN ONE project reports only the returned project's aggregates (opik#9643 / issue-7473). A trace id is client-minted, so a replayed job with OPIK_PROJECT_NAME changed, a reconfigured OTel collector or a copied notebook produces this state and nothing refuses the second write; SELECT_BY_IDS resolves the trace ROW to the highest project_id but grouped its nine joined subqueries on the trace id alone, so cost, usage, span_count, llm_span_count, has_tool_spans and providers summed across every project sharing the id, and comments, feedback scores, span feedback scores and guardrails joined on the id alone (comments and guardrails also deduped LIMIT 1 BY id BEFORE grouping, so one project's row could displace the other's outright). Silent by construction: a cross-project roll-up renders as a perfectly ordinary number. trace-by-id-project-scope.spec.ts seeds the DECOY project with the LARGER numbers — more spans, a higher cost, more usage, two providers the other lacks and the only tool span — so a leak inflates a total, adds a span, adds a provider or flips has_tool_spans, rather than hiding behind the bigger number being right; one trace-score name and one span-score name are written at different values in BOTH projects, which matters because span_feedback_scores is an average per score name and a leaked span score therefore surfaces as the MEAN rather than as an extra row. Asserted as the whole aggregate object (not field by field, which stops at the first wrong one and hides how far the leak reached), plus the trace scores, the span scores, the one comment and the one guardrail validation; then each project's own project-scoped listing is asserted to report its OWN aggregates and scores, which is what separates correct scoping from a join that had stopped aggregating altogether. A UI leg opens the id from the RETURNED project's Logs page and asserts the header's trace name, the span tree read as an exhaustive depth map, the Spans (n) label, the rolled-up cost in the stats row with the decoy's amount and the summed amount both asserted absent, and the Annotate panel's scores and comment. The fixture proves it can discriminate before any read: it polls each project's own listing to its own expected aggregates, and labels the two projects by comparing their ids rather than by creation order (two projects created in the same UUIDv7 millisecond sort randomly, so an asserted creation order would fail at random). NOT covered: the SCORE DELETE and COMMENT UPDATE halves of the same PR under a duplicated id (score delete is covered single-project by manual-feedback-score; the cross-project delete was verified by hand on staging for 2.3.4 but is not pinned); the annotation-queue join, which needs a queue per project; the redirect endpoint's project resolution (RedirectResourceTest); and the panel opened from the DECOY project, which renders that project's spans under the returned project's header and total — the documented consequence of by-id resolving one project, reported in the 2.3.4 exploration as a disagreement nobody has decided the panel should have, and so deliberately not pinned in either direction." }
       sdk-redirect-link:      { covered: false, note: "GET /v1/session/redirect/projects — the link `opik.Opik` prints after every run ('Started logging traces to the ... project at .../v1/session/redirect/projects?trace_id=...&path=...'), and the workspace it resolves (opik#9742 / OPIK-9217). 9742 moved the no-`workspace_name` lookup onto the configured `reactService.url`, so the regression it can cause is not a 500 but a well-formed URL whose workspace segment belongs to somebody else — which nobody notices until they follow it. Nothing in the estate read this endpoint before. sdk-redirect-link-workspace.spec.ts covers: 303 with the WHOLE Location asserted as a string (a segment-wise or toContain assertion passes on exactly the failure 9742 could introduce); the same answer with `workspace_name` supplied; a deliberately wrong `workspace_name` echoed verbatim, which is the differential that makes the no-param answer a derived lookup rather than a copy of the request, asserted both as the echoed string and as NOT the correct one; 404 on an unknown trace id and 400 on the omitted-but-required `path` param, both with no Location; and 403 for a caller holding a valid Opik API key but no browser session, which is what pins the resolved workspace to the SESSION's. A second test follows the Location in a browser as given — nothing rebuilds it, which is the only way the link itself being wrong is observable — and asserts the trace's own panel open on it by name, the Logs row underneath, and the breadcrumb project. NOT covered, deliberately: the `datasets`, `experiments` and `optimizations` endpoints. Their Location is correct here too, but following it lands on 'This is a private project' on this workspace — TanStack's `removeBasepath` does an unbounded `pathname.replace(basepath, \"\")`, so under the `/opik` basepath a workspace named `opik-testing` is mangled to `-testing`. That is a known, documented hazard in the frontend's own tests (RecentActivitySection.test.tsx names it; parseExperimentReturnHref.ts works around it for other link surfaces), it is pre-existing rather than a 2.3.2 regression (this release ships zero frontend files), it reproduces on the plain /{ws}/datasets route, and per the frontend's own tests it only bites a workspace whose name STARTS WITH `opik`. Pinning those three to today's behaviour would pin a bug; asserting the correct behaviour would fail forever on this workspace. Reported as a finding instead." }
+      # New for 2.4.0, applied from coverage/pending/9865.yaml by the release job.
+      #
+      # #9865 adds a span filter FIELD (`trace`, is_empty / is_not_empty, backed by the
+      # new `FieldType.EXISTENCE`), pins an "Orphans (Missing trace)" chip in front of
+      # it on the Spans tab, and teaches the trace panel to render a placeholder root
+      # for a trace that was never received. Two keys rather than one, because the two
+      # are reached by different surfaces and fail independently: the filter can be
+      # right while the panel renders an empty shell, which is exactly the pre-change
+      # state of the panel half.
+      #
+      # Neither folds under an existing key.
+      #
+      # `traces.filter-traces` is what the exploration's candidate reached for, and it
+      # is the wrong claim twice over. Its three specs (trace-filters,
+      # trace-source-merge, span-quick-filter-routing) build `traces_filters` entries
+      # over ordinary value columns; none of them can reach a span-only EXISTENCE
+      # field, nor the chip pinned by default on the Spans bar. And it already reads
+      # `covered: true`, so folding this under it would record no coverage at all
+      # while making the new filter read as tested for good.
+      #
+      # `traces.toggle-spans-view` — the other near miss — names the Spans toggle, the
+      # table it pages and the KPI cards above it. Not the filter bar in front of them.
+      #
+      # `traces.orphan-span-at-trace-root` is the closest-sounding key of all, and
+      # deliberately NOT reused. Its note is explicit that it is about a span whose
+      # `parent_span_id` names an id that was never written, INSIDE a trace that
+      # exists — opik#8797's question. A trace that was never received at all is a
+      # different branch (`isTraceMissing`, a synthesised root, a trimmed toolbar), and
+      # that key is still `covered: false`, so taking it over would retire opik#8797's
+      # question while answering a different one.
+      orphan-span-filter: { covered: false, note: "The span `trace` existence filter and the \"Orphans (Missing trace)\" chip in front of it. Asserted as an exact id partition of a six-span project rather than as counts — three spans whose trace id was never written, two under a trace in the same project, and one whose trace was logged to ANOTHER project, which is the discriminator: `SPAN_HAS_TRACE_DB` resolves the trace by workspace while bounding only its inner lookup to the queried project, so a build that bounded the outer lookup too would call that span an orphan and still pass every single-project assertion. Both sides of the filter are pinned on the offset listing, on the `/spans/search` cursor stream and on `/spans/stats`, which are three different queries; the two halves are also asserted to partition the project, so a dropped row fails even when neither set looks wrong alone. `=` on the field must answer 400 — a 200 would mean the filter was silently dropped. The UI half pins the chip's own wire shape (`type` is the EMPTY STRING, since the chip definition carries no columnType), that the chip is pinned by default on the Spans bar and offered nowhere on the Traces bar, that `traces_filters` stays ABSENT when it is toggled, and that the rendered rows and the footer population match the API id-for-id. UI and API also drive different branches of the same SQL: the page's read carries a past7days window, the API reads carry none, and `bindSpanTraceWindow` turns each bound off when the request lacks it (orphan-span-filter.spec.ts). Not covered: the KPI cards and the project-metrics series under the chip (asserted at the API by this PR's own KpiCardsResourceTest / ProjectMetricsResourceTest), and the automation-rule and workspace-span-metric rejections of the field" }
+      # New for 2.4.0, applied from coverage/pending/9865.yaml by the release job.
+      #
+      # #9865 adds a span filter FIELD (`trace`, is_empty / is_not_empty, backed by the
+      # new `FieldType.EXISTENCE`), pins an "Orphans (Missing trace)" chip in front of
+      # it on the Spans tab, and teaches the trace panel to render a placeholder root
+      # for a trace that was never received. Two keys rather than one, because the two
+      # are reached by different surfaces and fail independently: the filter can be
+      # right while the panel renders an empty shell, which is exactly the pre-change
+      # state of the panel half.
+      #
+      # Neither folds under an existing key.
+      #
+      # `traces.filter-traces` is what the exploration's candidate reached for, and it
+      # is the wrong claim twice over. Its three specs (trace-filters,
+      # trace-source-merge, span-quick-filter-routing) build `traces_filters` entries
+      # over ordinary value columns; none of them can reach a span-only EXISTENCE
+      # field, nor the chip pinned by default on the Spans bar. And it already reads
+      # `covered: true`, so folding this under it would record no coverage at all
+      # while making the new filter read as tested for good.
+      #
+      # `traces.toggle-spans-view` — the other near miss — names the Spans toggle, the
+      # table it pages and the KPI cards above it. Not the filter bar in front of them.
+      #
+      # `traces.orphan-span-at-trace-root` is the closest-sounding key of all, and
+      # deliberately NOT reused. Its note is explicit that it is about a span whose
+      # `parent_span_id` names an id that was never written, INSIDE a trace that
+      # exists — opik#8797's question. A trace that was never received at all is a
+      # different branch (`isTraceMissing`, a synthesised root, a trimmed toolbar), and
+      # that key is still `covered: false`, so taking it over would retire opik#8797's
+      # question while answering a different one.
+      missing-trace-panel: { covered: false, note: "The trace panel opened on a span whose trace was never received: a \"Missing trace\" placeholder stands in as the tree root, the spans logged under that trace id hang off it, and the trace-level actions are withheld. Asserted as a depth map over the whole tree so three failures separate — a span missing (the pre-change regression, where the tree builder required a trace and rendered nothing), a tree flattened to its root, and a real child wrongly re-parented. Every absence is paired with the SAME control asserted PRESENT on an ordinary trace in the same project, which is what makes it a fact about this build rather than about a panel that renders nothing for anybody: the placeholder-selected pane explains itself instead of showing a skeleton or \"No Data\" and offers no actions menu at all, while a span selected under the same missing trace still exports as CSV/JSON and still has no \"Delete trace\" — and the ordinary trace has all three. Reached by clicking a row in the orphan-filtered Spans table, so the trace the panel opens on is the page's own answer rather than a URL the spec wrote. Arrow-key navigation is walked from the placeholder into its first span and back, the placeholder being spelled as an empty `span` param. Not covered: the OpikAssist suppression, which sits behind the `opik_aienabled` toggle and so renders for nobody on an OSS install — its absence cannot be paired with a present control there; and a missing trace id with no spans behind it either, which degrades to a bare \"No Data\" (missing-trace-panel.spec.ts)" }
 
     # ---- visual dimension (opt-in; page/state-shaped) ----
     visual:
@@ -1845,6 +1907,36 @@ areas:
       # or not the sandbox is applied. `covered:` is left false here — nightly
       # reconcile.py derives it from the tags the spec carries.
       python-executor-isolation: { covered: false, note: "A python metric's own runtime is sandboxed: it reaches nothing over the network, and a refusal it does not expect surfaces as an ERROR row naming its own frame rather than as a silently missing score. Asserted on the property both executor strategies must have — nothing was reached — never on the errno or exception type, which differ between the seccomp filter the process strategy installs and the network_disabled container the docker strategy creates (online-evaluation-python-executor-network-isolation.spec.ts)" }
+      # New for 2.4.0, applied from coverage/pending/9386.yaml by the release job.
+      #
+      # #9386 adds a per-trace, per-rule record of WHY a rule has no score yet —
+      # `OnlineScoringStatus` (retrying / failed / skipped, with a reason, an attempt
+      # count and a suite_assertion flag), kept in Redis and served on the new
+      # GET /v1/private/automations/evaluators/traces/{trace_id}/scoring-statuses.
+      # It is what a Playground metric chip and a test-suite row's assertion cell
+      # render instead of spinning forever, and it is written for `source=experiment`
+      # traces only.
+      #
+      # One new key, because nothing in `online-evaluation` names this and the three
+      # nearest are each the wrong claim:
+      #
+      # `automation-logs` is the rule's LOG STREAM — the lines `/automation-logs`
+      # renders. It is the right home for this PR's other half (the `trace_id` filter
+      # on that stream, covered by online-evaluation-rule-logs-trace-scope.spec.ts
+      # under that existing key), and it is the wrong home for the statuses: the
+      # statuses are a separate endpoint over a separate store with a closed
+      # state/reason vocabulary, they are cleared when a rule finally scores, and they
+      # exist for exactly the traces the log stream treats no differently from any
+      # other. A rule can log an ERROR and have no status, and vice versa.
+      #
+      # `python-rule-scores` — what the exploration's candidate reached for — is about
+      # which scores a python metric's run STORED. The statuses are about the absence
+      # of a score and are written for the LLM-judge path too; folding this under it
+      # would also record no coverage at all, since it already reads `covered: true`.
+      #
+      # `scores-in-trace-panel` is the trace panel's feedback-score rows. The statuses
+      # never appear there; they surface in the Playground grid and the suite rows.
+      rule-scoring-statuses: { covered: false, note: "Per rule, why an experiment trace has no score from it yet. Asserted by EXHAUSTION over a project whose three enabled trigger_scope=experiment rules at samplingRate=1 are each engineered to land in a different outcome on ONE seeded trace — a python rule whose declared paths cannot resolve (skipped/unresolved_arguments), an llm_as_judge pointed at a namespaced custom-llm provider the workspace holds no key for (failed/not_configured, this PR's own LlmProviderKeyNotConfiguredException), and a constant-score control. The control's ABSENCE from the list is the half a per-rule lookup would miss: a rule that stored every score it was due has its status CLEARED, so 'no entry' has to mean 'scored' rather than 'never ran', and the trace is asserted to carry exactly that rule's score to prove which one it was. The judge's provider is namespaced rather than a built-in model so the reason cannot be decided by whatever keys the workspace happens to hold. A second test pins the Source.EXPERIMENT gate, which is invisible until it breaks — nothing fails, the install just grows a Redis key per production trace: two trigger_scope=both rules, then two traces with IDENTICAL bodies differing only in `source`, and the sdk trace's list must stay empty through a quiet period AFTER the experiment trace's entries have settled, while BOTH traces carry the control rule's score — so 'empty' means 'not watched' and not 'not scored'. Not covered: the `retrying` state and its attempt bounds, reachable only through a test-suite assertion judge (measured at ~3s to the first status but ~21.5 minutes to the retrying→failed transition, and with a reason decided by the workspace's own provider keys); skipped/no_score, which looks unreachable for a python rule at all since the evaluator answers 400 rather than a 200 with no usable score; and the Playground metric chip and suite assertion cell that RENDER these statuses, both of which draw only in a grid cell with no error and so are out of reach on a deployment with no working provider key (online-evaluation-scoring-statuses.spec.ts)" }
 
     visual:
       online-evaluation-empty: { covered: true,  state: empty,   spec: "empty-states.spec.ts E11" }
@@ -2014,6 +2106,19 @@ areas:
       members-list:             { covered: false, cloud_only: true }
       members-invite:           { covered: false, cloud_only: true }
       members-change-role:      { covered: false, cloud_only: true }
+      # New for 2.4.0, applied from coverage/pending/9857.yaml by the release job.
+      #
+      # #9857 adds a read-only line to the AI-provider form naming the OpenRouter
+      # region the workspace's requests go to (`OpenRouterRegionHint`, read off
+      # GET /v1/private/llm-provider-key/openrouter/region). No existing
+      # configuration capability names it, and the two nearest are both the wrong
+      # claim: ai-provider-add and ai-provider-edit are about STORING a provider key,
+      # and the spec that covers this deliberately stores nothing — the OpenRouter
+      # key is one row per workspace, so saving it would overwrite a credential every
+      # parallel spec shares. Both of those keys also already read `covered: true`, so
+      # folding this under either would record no coverage at all while making the
+      # region line read as tested for good.
+      ai-provider-openrouter-region: { covered: false, note: "The AI-provider form names the OpenRouter region the workspace's requests go to, in both the add and the edit dialog, and no other provider's form claims one. Asserted against GET /v1/private/llm-provider-key/openrouter/region rather than a hard-coded region, so it holds on a Global install and on a regional deployment; an OpenRouter host the server does not recognise correctly renders no line at all. Read-only: the region follows the workspace's single OpenRouter key, which the spec must not move (provider-openrouter-region.spec.ts)" }
 
     visual:
       config-feedback-definitions: { covered: true,  state: default }
