@@ -426,6 +426,9 @@ navigation:
               - page: Manage datasets
                 path: ./docs-v2/evaluation/advanced/manage_datasets.mdx
                 slug: manage_datasets
+              - page: Sync test suites from a file
+                path: ./docs-v2/evaluation/advanced/sync_test_suites.mdx
+                slug: sync_test_suites
               - page: Evaluate agent trajectories
                 path: ./docs-v2/evaluation/advanced/evaluate_agent_trajectory.mdx
                 slug: evaluate_agent_trajectory
