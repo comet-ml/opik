@@ -4,6 +4,7 @@ import com.comet.opik.api.ErrorInfo;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Span.SpanBuilder;
+import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRuleFactory;
 import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
@@ -34,6 +35,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.comet.opik.domain.mapping.OpenTelemetryEventsMapper.processEvents;
@@ -141,7 +143,6 @@ public class OpenTelemetryMapper {
     private static final String CLAUDE_CODE_LLM_SPAN = "claude_code.llm_request";
     private static final String NEW_CONTEXT_ATTR = "new_context";
 
-    // Reserved metadata keys that must not be overwritten by user-supplied JSON merged from opik.metadata.
     /** The API limit on {@code environment} for traces and spans. */
     public static final int ENVIRONMENT_MAX_LENGTH = 150;
     private static final List<String> ENVIRONMENT_ATTRS = List.of(
@@ -154,7 +155,18 @@ public class OpenTelemetryMapper {
     private static final String OTEL_SCOPE_NAME_ATTR = "otel.scope.name";
     private static final String OTEL_SCOPE_VERSION_ATTR = "otel.scope.version";
 
+    // Reserved metadata keys that must not be overwritten by user-supplied JSON merged from opik.metadata.
     private static final Set<String> RESERVED_METADATA_KEYS = Set.of("thread_id", "integration", "server.address");
+
+    /**
+     * Metadata keys Opik acts on, so that a resource attribute, which applies to every span of the service, can't
+     * change how a span is processed or shown: the reserved keys, the agent-run marker that retypes a span, the
+     * stored span events, and the {@code _opik} keys the UI reads (e.g. the agent graph).
+     */
+    private static final Set<String> RESOURCE_SKIPPED_METADATA_KEYS = Stream.concat(RESERVED_METADATA_KEYS.stream(),
+            Stream.of("gen_ai.operation.name", OpenTelemetryEventsMapper.METADATA_EVENTS_KEY))
+            .collect(Collectors.toUnmodifiableSet());
+    private static final String OPIK_INTERNAL_METADATA_PREFIX = "_opik";
 
     /**
      * Same as {@link #enrichSpanWithAttributes(SpanBuilder, List, String, List)} but with the OTEL
@@ -580,23 +592,18 @@ public class OpenTelemetryMapper {
     }
 
     /**
-     * Returns the span with {@code opik.environment} set to the given environment, so that {@link #toOpikSpan}
-     * reads it. The span is copied only when its own {@code opik.environment} differs, e.g. when the environment
-     * comes from the resource or from {@code deployment.environment.name}.
-     */
-    /**
      * The resource attributes and the instrumentation scope as {@code opik.metadata.*} attributes, so that
      * {@link #toOpikSpan} stores them in the span metadata under their own keys, e.g. {@code service.name}, and
      * the scope as {@code otel.scope.name} and {@code otel.scope.version}. {@code opik.*} resource attributes are
      * instructions to Opik, not data, so they are skipped, except {@code opik.metadata.*}, which is kept as is.
-     * Keys Opik sets itself (see {@link #RESERVED_METADATA_KEYS}) are skipped too, also when given as
-     * {@code opik.metadata.<key>}, so a resource attribute can't group spans into a thread.
+     * Keys Opik acts on (see {@link #RESOURCE_SKIPPED_METADATA_KEYS}) are skipped too, also when given as
+     * {@code opik.metadata.<key>}, so a resource attribute can't change how a span is processed.
      */
     public static List<KeyValue> toMetadataAttributes(@NonNull List<KeyValue> resourceAttributes,
             @NonNull InstrumentationScope scope) {
         var resource = resourceAttributes.stream()
-                .filter(attribute -> !RESERVED_METADATA_KEYS
-                        .contains(StringUtils.removeStart(attribute.getKey(), OPIK_METADATA_PREFIX)))
+                .filter(attribute -> isAllowedResourceMetadataKey(
+                        StringUtils.removeStart(attribute.getKey(), OPIK_METADATA_PREFIX)))
                 .<KeyValue>mapMulti((attribute, downstream) -> {
                     if (attribute.getKey().startsWith(OPIK_METADATA_PREFIX)) {
                         downstream.accept(attribute);
@@ -617,6 +624,10 @@ public class OpenTelemetryMapper {
         return Stream.concat(resource, scopeAttributes).toList();
     }
 
+    private static boolean isAllowedResourceMetadataKey(String key) {
+        return !RESOURCE_SKIPPED_METADATA_KEYS.contains(key) && !key.startsWith(OPIK_INTERNAL_METADATA_PREFIX);
+    }
+
     /**
      * Returns the span with the given attributes placed before its own, so that a span attribute that writes the
      * same metadata key comes later and wins.
@@ -632,6 +643,11 @@ public class OpenTelemetryMapper {
                 .build();
     }
 
+    /**
+     * Returns the span with {@code opik.environment} set to the given environment, so that {@link #toOpikSpan}
+     * reads it. The span is copied only when its own {@code opik.environment} differs, e.g. when the environment
+     * comes from the resource or from {@code deployment.environment.name}.
+     */
     public static Span withEnvironment(Span otelSpan, String environment) {
         if (extractOpikEnvironment(otelSpan).filter(environment::equals).isPresent()) {
             return otelSpan;

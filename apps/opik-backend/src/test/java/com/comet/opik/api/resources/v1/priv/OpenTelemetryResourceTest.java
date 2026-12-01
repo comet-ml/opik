@@ -1824,6 +1824,10 @@ class OpenTelemetryResourceTest {
                                     .addAttributes(attribute("opik.project_name", projectName))
                                     .addAttributes(attribute("thread_id", UUID.randomUUID().toString()))
                                     .addAttributes(attribute("opik.metadata.thread_id", UUID.randomUUID().toString()))
+                                    .addAttributes(attribute("gen_ai.operation.name", "invoke_agent"))
+                                    .addAttributes(attribute("opik.metadata.opentelemetry.events", "[]"))
+                                    .addAttributes(attribute("_opik_graph_definition", "{}"))
+                                    .addAttributes(attribute("opik.metadata._opik", "{}"))
                                     .addAttributes(
                                             attribute("integration", RandomStringUtils.secure().nextAlphanumeric(8)))
                                     .addAttributes(attribute("opik.metadata.integration",
