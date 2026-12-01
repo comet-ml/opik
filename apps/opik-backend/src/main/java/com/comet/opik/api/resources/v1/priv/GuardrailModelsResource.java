@@ -73,8 +73,8 @@ import java.util.UUID;
 @Tag(name = "Guardrail models", description = "Guardrail models a workspace trains on its own labelled data")
 public class GuardrailModelsResource {
 
-    private static final String FORBIDDEN = "The caller lacks the workspace settings permission, or guardrail model training is not enabled for this deployment, or guardrails are not enabled for the workspace's organization";
-    private static final String FORBIDDEN_READ = "Guardrail model training is not enabled for this deployment, or guardrails are not enabled for the workspace's organization";
+    private static final String FORBIDDEN = "The caller lacks the workspace settings permission, or guardrail fine-tuning is not enabled for this deployment, or guardrails are not enabled for the workspace's organization";
+    private static final String FORBIDDEN_READ = "Guardrail fine-tuning is not enabled for this deployment, or guardrails are not enabled for the workspace's organization";
     private static final String UNAVAILABLE = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later";
     // An annotation needs a constant, so the description gives the defaults; guardrailsTrainingDataset in config.yml sets
     // the limits that apply.
@@ -255,9 +255,9 @@ public class GuardrailModelsResource {
         return Response.noContent().build();
     }
 
-    /** The deployment trains guardrail models, and the workspace's organization has guardrails. */
+    /** The deployment fine-tunes guardrail models, and the workspace's organization has guardrails. */
     private void checkAccess() {
-        featureFlags.checkGuardrailsTrainingEnabled();
+        featureFlags.checkGuardrailsFineTuningEnabled();
         guardrailsAccess.check();
     }
 }

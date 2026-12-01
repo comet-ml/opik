@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * How guardrail models are trained on opik-inference: where their datasets and adapters live, how the runs in flight
- * are followed, and how many attempts one training gets. Behind {@code serviceToggles.guardrailsTrainingEnabled}.
+ * are followed, and how many attempts one training gets. Behind {@code serviceToggles.guardrailsFineTuningEnabled}.
  *
  * @param storagePrefix the key prefix, in {@code s3Config}'s bucket, of a training run's dataset:
  *                      {@code <prefix><workspace_id>/datasets/<run_id>/train.jsonl}. opik-inference admits it through
