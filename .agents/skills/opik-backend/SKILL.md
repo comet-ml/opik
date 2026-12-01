@@ -250,19 +250,26 @@ Arrays.asList("A", "B", "C")
 
 ### Generating UUIDs
 
-Generate ids as time-ordered UUIDv7, never `UUID.randomUUID()` (v4). ClickHouse sort keys and the
-UUIDv7 week bounds (see [streaming.md](streaming.md)) depend on ids rising with time.
+Generate each id with the type its field expects, through `IdGenerator`, not a raw generator. Opik
+entity ids (traces, spans, experiments, datasets, ...) are time-ordered UUIDv7: ClickHouse sort keys
+and the UUIDv7 week bounds (see [streaming.md](streaming.md)) depend on ids rising with time.
+
+Known v4 exceptions: workspace ids, which the auth service issues, and opaque random values that no
+table sorts on (OAuth tokens and client ids, correlation and query ids).
 
 ```java
 // ✅ GOOD - production code: the injected IdGenerator
 UUID id = idGenerator.generateId();
 
-// ✅ GOOD - tests: a v7 generator (PODAM already manufactures v7 UUIDs)
-private final TimeBasedEpochGenerator generator = Generators.timeBasedEpochGenerator();
-UUID id = generator.generate();
+// ✅ GOOD - tests: the same interface, from the test factory instead of injection
+private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
+UUID id = ID_GENERATOR.generateId();
 
-// ❌ BAD - random v4
+// ❌ BAD - random v4 for an entity id
 UUID id = UUID.randomUUID();
+
+// ❌ BAD - raw generator instead of IdGenerator
+UUID id = Generators.timeBasedEpochGenerator().generate();
 ```
 
 ### JSON Serialization
@@ -311,6 +318,8 @@ A name longer than its column fails the INSERT with `MysqlDataTruncation` and su
   to tune goes in the module's config class and `config.yml` with an env var and a default, rather
   than a constant. This matters most when it depends on existing settings, so the two are tuned
   together instead of drifting apart.
+- **Require it.** Mark object fields `@NotNull`; a primitive field can't be null, so it needs
+  nothing. Add `@Valid` on nested config objects so their constraints run too.
 - **Bound it.** Give each value a lower bound and, where one makes sense, an upper bound:
   `@Min`/`@Max`, `@MinDuration`/`@MaxDuration`. Size the upper bound to what the setting costs
   (Redis or DB memory, heap, connections), since it's the most an operator can push it to.

@@ -35,7 +35,8 @@ the same way).
   messages.
 - **Numbers in a range**: `RandomUtils.secure().randomInt(1, max)`, e.g. attempt counts.
 - **Timestamps**: a random `Instant`, not a fixed literal.
-- **UUIDs**: a v7 generator, see "Generating UUIDs" in [SKILL.md](SKILL.md).
+- **UUIDs**: `TestIdGeneratorFactory.create().generateId()`, see "Generating UUIDs" in
+  [SKILL.md](SKILL.md).
 
 ```java
 // ✅ GOOD
@@ -49,6 +50,22 @@ var exception = new RuntimeException("boom");
 ```
 
 Then assert the whole object (see "Assertion Patterns"), so the random values are actually checked.
+
+## Mockito: Match Exact Arguments
+
+Stub and verify with the exact values the test expects, not `any()`, `anyString()` or similar
+matchers. A matcher passes even when the code sends the wrong value. Keep `any()` for arguments the
+test genuinely doesn't care about.
+
+```java
+// ✅ GOOD
+when(dao.find(workspaceId, traceId)).thenReturn(Mono.just(trace));
+verify(dao).save(expectedTrace);
+
+// ❌ BAD - passes even with the wrong workspace or trace
+when(dao.find(anyString(), any())).thenReturn(Mono.just(trace));
+verify(dao).save(any());
+```
 
 ## Mockito: Re-Stubbing a Stubbed Method
 
