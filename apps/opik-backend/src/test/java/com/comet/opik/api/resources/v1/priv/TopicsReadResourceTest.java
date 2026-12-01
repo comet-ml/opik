@@ -658,9 +658,11 @@ class TopicsReadResourceTest {
     @ParameterizedTest
     @CsvSource({
             "true, unstaged, true", "true, vectors, false", "true, nightly, false", "true, unlisted, false",
-            "false, unstaged, false", "false, vectors, false", "false, unlisted, false"})
+            "true, ai-labels-off, false", "false, unstaged, false", "false, vectors, false",
+            "false, unlisted, false"})
     @DisplayName("the toggles' topics_enabled is topics.enabled and the caller's workspace eligible at the ui stage, "
-            + "which a workspace listed without a stage is; when false, the API answers 501 or status disabled")
+            + "which a workspace listed without a stage is, while it is enabled for ai-labels; when false, the API "
+            + "answers 501 or status disabled")
     void togglesTopicsEnabled(boolean enabled, String listed, boolean expected) {
         var caller = topics.caller();
         var projectId = topics.project(caller);
@@ -668,6 +670,13 @@ class TopicsReadResourceTest {
             case "unlisted" -> {
             }
             case "unstaged" -> topics.optIn(caller.workspaceId());
+            case "ai-labels-off" -> {
+                topics.optIn(caller.workspaceId());
+                template.inTransaction(WRITE, handle -> {
+                    handle.attach(AiLabelWorkspaceDAO.class).upsert(caller.workspaceId(), false, "test");
+                    return null;
+                });
+            }
             default -> topics.optIn(caller.workspaceId(), TopicsStage.fromConfigName(listed).orElseThrow());
         }
         opikConfig.getTopics().setEnabled(enabled);
