@@ -15,6 +15,7 @@ export type DashboardWidgetQueryParams = {
   intervalEnd?: string;
   queryId?: string;
   input?: string;
+  version?: number;
 };
 
 type AnalyticsQueryResponse = {
@@ -51,6 +52,7 @@ export const getDashboardWidgetQuery = async (
     intervalStart,
     intervalEnd,
     input,
+    version,
   }: DashboardWidgetQueryParams,
 ) => {
   const base =
@@ -65,6 +67,7 @@ export const getDashboardWidgetQuery = async (
         interval_start: intervalStart ?? null,
         interval_end: intervalEnd ?? null,
         ...(input ? { input } : {}),
+        ...(version ? { version } : {}),
       },
       { signal },
     );

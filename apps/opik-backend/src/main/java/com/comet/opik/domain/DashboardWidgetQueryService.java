@@ -113,7 +113,7 @@ class DashboardWidgetQueryServiceImpl implements DashboardWidgetQueryService {
         var config = dashboardService.findById(dashboardId, scope).config();
         var savedQuery = OllieChartWidgets.findQueryId(config, widgetId)
                 .or(() -> ViewWidgets.findRef(config, widgetId)
-                        .map(ref -> viewInputQueryId(ref, request.input())))
+                        .map(ref -> viewInputQueryId(requestedVersion(ref, request.version()), request.input())))
                 .flatMap(dashboardSavedQueryService::findById)
                 .orElseThrow(
                         () -> new NotFoundException(
@@ -134,6 +134,10 @@ class DashboardWidgetQueryServiceImpl implements DashboardWidgetQueryService {
             Throwables.throwIfUnchecked(e.getCause());
             throw e;
         }
+    }
+
+    private static ViewWidgets.ViewRef requestedVersion(ViewWidgets.ViewRef ref, Integer version) {
+        return version == null ? ref : new ViewWidgets.ViewRef(ref.viewId(), version);
     }
 
     private UUID viewInputQueryId(ViewWidgets.ViewRef ref, String input) {

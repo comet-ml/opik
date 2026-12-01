@@ -129,7 +129,7 @@ describe("useViewHostAdapter", () => {
     expect(result.current.getLoadedData()).toEqual({});
   });
 
-  it("runs the widget query for the input with the dashboard window", async () => {
+  it("runs the widget query for the input and the pinned version with the dashboard window", async () => {
     post.mockResolvedValue({ data: { results: [{ n: 1 }] } });
 
     const rows = await renderAdapter().fetchInput("rows", {
@@ -144,6 +144,7 @@ describe("useViewHostAdapter", () => {
         interval_start: "2026-11-01T00:00:00Z",
         interval_end: "2026-11-02T00:00:00Z",
         input: "rows",
+        version: 2,
       },
       expect.anything(),
     );

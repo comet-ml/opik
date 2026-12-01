@@ -120,16 +120,14 @@ export default function useViewHostAdapter({
         intervalStart,
         intervalEnd,
         input: name,
+commit push        version,
       };
       const isCurrent = () => currentFetchInput.current === fetchCurrentInput;
       setPending((count) => count + 1);
       loadedData.current = omit(loadedData.current, name);
       try {
         const rows = await queryClient.fetchQuery({
-          queryKey: [
-            VIEW_WIDGET_INPUT_KEY,
-            { ...params, viewId, version, refreshKey },
-          ],
+          queryKey: [VIEW_WIDGET_INPUT_KEY, { ...params, viewId, refreshKey }],
           queryFn: ({ signal }) => getDashboardWidgetQuery({ signal }, params),
           retry: dashboardWidgetQueryRetry(retryNotFound),
           retryDelay: dashboardWidgetQueryRetryDelay,

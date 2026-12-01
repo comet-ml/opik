@@ -532,6 +532,29 @@ class DashboardWidgetQueryResourceTest {
     }
 
     @Test
+    @DisplayName("a view widget runs the input query of the version the request names, which must be a version of its view")
+    void runWidgetQuery__whenVersionRequested__thenRunsThatVersionInputQuery() {
+        String widgetId = UUID.randomUUID().toString();
+        View view = createView(saveDashboardQuery(WINDOWED_QUERY, projectIdA));
+        viewsClient.createVersion(view.id(), viewVersion(
+                saveDashboardQuery("SELECT toJSONString(map('id', 'version 2')) AS result FROM traces LIMIT 1",
+                        projectIdA)),
+                API_KEY_A, WORKSPACE_NAME_A);
+        UUID dashboardId = dashboardClient.create(viewDashboard(widgetId, view.id().toString(), 1), API_KEY_A,
+                WORKSPACE_NAME_A);
+        DashboardWidgetQueryRequest request = withInput(window(null, null), INPUT);
+
+        var requested = run(dashboardClient.callRunWidgetQuery(dashboardId, widgetId,
+                request.toBuilder().version(2).build(), API_KEY_A, WORKSPACE_NAME_A));
+
+        assertThat(requested.results()).extracting(node -> node.get("id").asText()).containsExactly("version 2");
+        assertNotFound(dashboardClient.callRunWidgetQuery(dashboardId, widgetId,
+                request.toBuilder().version(3).build(), API_KEY_A, WORKSPACE_NAME_A), "View version not found");
+        assertStatus(dashboardClient.callRunWidgetQuery(dashboardId, widgetId,
+                request.toBuilder().version(0).build(), API_KEY_A, WORKSPACE_NAME_A), 422);
+    }
+
+    @Test
     @DisplayName("a view widget needs a valid input name, and is not found for an unknown input or an input that is not a saved query")
     void runWidgetQuery__whenViewInputMissingOrUnknown__thenRefused() {
         String widgetId = UUID.randomUUID().toString();
