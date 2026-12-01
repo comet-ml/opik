@@ -132,7 +132,9 @@ print(f"Pass rate: {result.pass_rate:.0%}")
 ## Requirements for your agent
 
 - **Track the agent's entry point**, with `@opik.track` or an [integration](/integrations/overview). Each
-  call to it is one turn of the conversation.
+  call to it is one turn of the conversation: its input is the user message, and its output is the
+  agent's reply. If the input has other arguments than the message and `thread_id`, Opik shows the whole
+  input as JSON.
 - **Pass the `thread_id` to the agent.** An agent that keeps memory uses it to find the conversation.
 - **Call the agent in the same process as the test.** Opik reads the conversation from the spans that the
   test process logs. If the agent runs in another thread, give it the trace context with
@@ -147,24 +149,21 @@ print(f"Pass rate: {result.pass_rate:.0%}")
 
 An agent that runs in another service is not supported yet.
 
-## How it works
+## Analyze the results
 
-For each test case, Opik:
-
-1. Creates a `thread_id` and calls your conversation task with the test case `data` and the `thread_id`.
-2. Logs everything that the task logs in one trace of the thread `thread_id`, under a `conversation` span.
-3. Reads the conversation from the calls to your agent. Each call is one turn: its input is the user
-   message and its output is the agent's reply. When the input or output is a dict, Opik leaves out
-   `thread_id` and uses the one value that is left.
-4. Checks the suite and test case assertions against the conversation and the spans of your agent. See
-   [How assertions are judged](/evaluation/advanced/building-test-suites#how-assertions-are-judged).
-
-In the experiment, each test case shows its data, the conversation, and the result and reason of each
-assertion:
+`run_multi_turn_tests` prints a summary with a link to the experiment in Opik, and returns the result,
+for example `result.pass_rate`. In the experiment, each test case shows if it passed. Click a test case to
+see its data, the conversation, and the result and reason of each assertion:
 
 <Frame>
-  <img src="/img/evaluation/multi_turn_test_suite_results.png" />
+  <img src="/img/evaluation/multi_turn_test_suite_results.png" alt="A multi-turn test case with its data, the conversation, and the result and reason of each assertion" />
 </Frame>
+
+<Tip>
+  Click **Trace** to see the full conversation trace: each call to your agent, with its tool calls and
+  LLM calls. To learn how the judge checks assertions against the conversation and its spans, see
+  [How assertions are judged](/evaluation/advanced/building-test-suites#how-assertions-are-judged).
+</Tip>
 
 ## Replace external services
 
