@@ -439,6 +439,81 @@ describe("Opik - Vercel AI SDK integration", () => {
     expect(errorInfo.message).toBe(errorMessage);
   });
 
+  it("counts each model call once when two generateText calls share a trace", async () => {
+    sdk.start();
+
+    const textModel = (
+      text: string,
+      inputTokens: number,
+      outputTokens: number,
+    ) =>
+      new MockLanguageModelV3({
+        doGenerate: {
+          finishReason: { unified: "stop", raw: "stop" },
+          usage: {
+            inputTokens: {
+              total: inputTokens,
+              noCache: undefined,
+              cacheRead: undefined,
+              cacheWrite: undefined,
+            },
+            outputTokens: {
+              total: outputTokens,
+              text: undefined,
+              reasoning: undefined,
+            },
+          },
+          content: [{ type: "text", text }],
+          warnings: [],
+        },
+      });
+
+    // Two AI SDK calls in one request handler: both join the handler's trace.
+    await trace.getTracer("app").startActiveSpan("route", async (span) => {
+      await generateText({
+        model: textModel("one", 10, 20),
+        prompt: "first",
+        experimental_telemetry: OpikExporter.getSettings({}),
+      });
+      await generateText({
+        model: textModel("two", 100, 200),
+        prompt: "second",
+        experimental_telemetry: OpikExporter.getSettings({}),
+      });
+      span.end();
+    });
+
+    await sdk.shutdown();
+
+    expect(createTracesSpy).toHaveBeenCalledTimes(1);
+
+    // Spans are upserted by id; keep the last version of each.
+    const spans = [
+      ...new Map(
+        createSpansSpy.mock.calls
+          .flatMap((call) => call[0].spans)
+          .map((span) => [span.id, span]),
+      ).values(),
+    ];
+    const llmSpans = spans.filter((span) => span.type === "llm");
+
+    // One llm span per model call, and the trace total is 330, not 630.
+    expect(llmSpans.map((span) => span.name)).toEqual([
+      "ai.generateText.doGenerate",
+      "ai.generateText.doGenerate",
+    ]);
+    const totalTokens = spans.reduce(
+      (sum, span) => sum + (span.usage?.total_tokens ?? 0),
+      0,
+    );
+    expect(totalTokens).toBe(330);
+
+    // The second call's wrapper span is orchestration, not a model call.
+    const wrapper = spans.find((span) => span.name === "ai.generateText");
+    expect(wrapper).toMatchObject({ type: "general" });
+    expect(wrapper!.usage).toBeUndefined();
+  });
+
   it("generateObject", async () => {
     const input = "Describe a weather forecast";
     const objectOutput = { weather: "sunny", temperature: 72 };
