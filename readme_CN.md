@@ -232,10 +232,6 @@ powershell -ExecutionPolicy ByPass -c ".\\opik.ps1"
 # Start infrastructure + backend services
 ./opik.sh --backend
 
-# Enable guardrails with any profile
-./opik.sh --guardrails # Guardrails with full Opik suite
-./opik.sh --backend --guardrails # Guardrails with infrastructure + backend
-
 # Build the containers from source before starting
 ./opik.sh --build
 

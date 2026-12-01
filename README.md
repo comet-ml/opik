@@ -230,10 +230,6 @@ The `opik.sh` and `opik.ps1` scripts support the following options:
 # Start infrastructure + backend services
 ./opik.sh --backend
 
-# Enable guardrails with any profile
-./opik.sh --guardrails # Guardrails with full Opik suite
-./opik.sh --backend --guardrails # Guardrails with infrastructure + backend
-
 # Build the containers from source before starting
 ./opik.sh --build
 

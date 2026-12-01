@@ -6,7 +6,6 @@ Backend:
   - changed-files:
     - any-glob-to-any-file: 
       - 'apps/opik-backend/**/*'
-      - 'apps/opik-guardrails-backend/**/*'
       - 'apps/opik-python-backend/**/*'
       - 'apps/opik-sandbox-executor-python/**/*'
 
@@ -40,7 +39,6 @@ tests:
   - changed-files:
     - any-glob-to-any-file:
       - 'apps/opik-backend/src/test/**/*'
-      - 'apps/opik-guardrails-backend/tests/**/*'
       - 'apps/opik-python-backend/tests/**/*'
       - 'sdks/python/tests/**/*'
       - 'sdks/opik_optimizer/tests/**/*'

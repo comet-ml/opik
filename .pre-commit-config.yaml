@@ -8,7 +8,7 @@
 # install to run the Python hooks). Keep them fresh with `pre-commit autoupdate`.
 repos:
   # ---------------------------------------------------------------------------
-  # Python projects  (sdks/python, sdks/opik_optimizer, apps/opik-guardrails-backend)
+  # Python projects  (sdks/python, sdks/opik_optimizer)
   # One entry per repo. A hook whose config is the same across projects is a
   # single hook gated by the union of their paths; it splits into per-project
   # entries only where config differs (e.g. mypy's per-project config file).
@@ -20,11 +20,11 @@ repos:
     hooks:
       - id: trailing-whitespace
         name: 🐍 trim trailing whitespace — python
-        files: ^(sdks/python|sdks/opik_optimizer|apps/opik-guardrails-backend)
+        files: ^(sdks/python|sdks/opik_optimizer)
         exclude: "(sdks/python/src/opik/rest_api/)"
       - id: end-of-file-fixer
         name: 🐍 fix end of files — python
-        files: ^(sdks/python|sdks/opik_optimizer|apps/opik-guardrails-backend)
+        files: ^(sdks/python|sdks/opik_optimizer)
         exclude: "(sdks/python/src/opik/rest_api/)"
       - id: check-yaml
         name: 🤖 check yaml — optimizer
@@ -64,11 +64,11 @@ repos:
       - id: ruff
         name: 🐍 ruff — python
         args: [--fix, --show-fixes]
-        files: ^(sdks/python|sdks/opik_optimizer|apps/opik-guardrails-backend)
+        files: ^(sdks/python|sdks/opik_optimizer)
         exclude: "(sdks/python/src/opik/rest_api/)"
       - id: ruff-format
         name: 🐍 ruff-format — python
-        files: ^(sdks/python|sdks/opik_optimizer|apps/opik-guardrails-backend)
+        files: ^(sdks/python|sdks/opik_optimizer)
         exclude: "(sdks/python/src/opik/rest_api/)"
 
   - repo: https://github.com/pre-commit/mirrors-mypy
@@ -93,13 +93,6 @@ repos:
         exclude: '(sdks/opik_optimizer/scripts/benchmarks/|sdks/opik_optimizer/benchmarks/benchmark_results/)'
         args: [--config-file, sdks/opik_optimizer/pyproject.toml, --install-types, --non-interactive]
         additional_dependencies: [types-requests, types-PySocks, types-Pygments, types-pexpect, types-protobuf, types-setuptools, types-ujson, pytest, pyrate_limiter, modal]
-      - id: mypy
-        name: 🛡️ mypy — guardrails
-        files: ^apps/opik-guardrails-backend
-        # `exclude` option will work only from here.
-        # The rest of mypy configuration can be moved to pyproject.toml
-        exclude: '(^apps/opik-guardrails-backend/tests/)|(^apps/opik-guardrails-backend/scripts/)'
-        args: [--config-file, apps/opik-guardrails-backend/pyproject.toml]
 
   # ---------------------------------------------------------------------------
   # Optimizer SDK  (sdks/opik_optimizer) — optimizer-only tools

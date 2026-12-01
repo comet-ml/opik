@@ -36,11 +36,6 @@ on:
         required: false
         description: Is adhoc build
         default: false
-      build_guardrails:
-        type: boolean
-        required: true
-        description: Build guardrails backend
-        default: true
       build_arm64:
         type: boolean
         required: false
@@ -71,11 +66,6 @@ on:
         required: false
         description: Git ref to build from (branch, tag, or commit SHA)
         default: ""
-      build_guardrails:
-        type: boolean
-        required: false
-        description: Build guardrails backend
-        default: true
       build_arm64:
         type: boolean
         required: false
@@ -235,20 +225,6 @@ jobs:
       is_adhoc: ${{ inputs.is_adhoc || false }}
       build_arm64: ${{ needs.set-version.outputs.build_arm64 == 'true' }}
       push: ${{ needs.set-version.outputs.publish == 'true' }}
-
-  # build-guardrails-backend:
-  #   if: inputs.build_guardrails != false 
-  #   needs:
-  #     - set-version
-  #   secrets: inherit
-  #   uses: ./.github/workflows/build_and_push_docker.yaml
-  #   with:
-  #     image: "opik-guardrails-backend"
-  #     version: ${{needs.set-version.outputs.version}}
-  #     build_from: ${{needs.set-version.outputs.build_from}}
-  #     build_comet_image: false
-  #     comet_build_args: ""
-  #     is_release: ${{ inputs.is_release || false }}
 
   build-frontend:
     permissions:

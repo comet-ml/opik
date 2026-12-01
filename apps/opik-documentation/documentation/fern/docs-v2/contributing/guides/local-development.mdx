@@ -65,7 +65,6 @@ The `opik.sh` script manages Docker Compose profiles to start different combinat
 - Infrastructure: MySQL, ClickHouse, Redis, MinIO, ZooKeeper
 - Backend: Java backend application
 - Frontend: React application
-- Optional: Guardrails service
 
 #### Starting Opik in Docker
 
@@ -94,9 +93,6 @@ The `opik.sh` script manages Docker Compose profiles to start different combinat
 
 # All services EXCEPT backend (for local backend development)
 ./opik.sh --local-be --port-mapping
-
-# Add guardrails services
-./opik.sh --build --guardrails
 ```
 
 #### Managing Docker Services

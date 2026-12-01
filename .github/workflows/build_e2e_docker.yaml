@@ -2,12 +2,6 @@ name: Build E2E Docker Images
 
 on:
   workflow_call:
-    inputs:
-      include_guardrails:
-        description: "Build and include guardrails-backend image"
-        required: false
-        default: false
-        type: boolean
     outputs:
       image_tag:
         description: "The GHCR image tag used for this build"
@@ -32,11 +26,10 @@ jobs:
         run: |
           SHA="${{ github.sha }}"
           SHORT_SHA="${SHA:0:7}"
-          SUFFIX="${{ inputs.include_guardrails == true && '-guardrails' || '' }}"
           if [ -n "${{ github.event.pull_request.number }}" ]; then
-            TAG="ci-e2e-pr${{ github.event.pull_request.number }}-${SHORT_SHA}${SUFFIX}"
+            TAG="ci-e2e-pr${{ github.event.pull_request.number }}-${SHORT_SHA}"
           else
-            TAG="ci-e2e-${SHORT_SHA}${SUFFIX}"
+            TAG="ci-e2e-${SHORT_SHA}"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
@@ -59,9 +52,6 @@ jobs:
           BUILDX_NO_DEFAULT_ATTESTATIONS: 1
         run: |
           SERVICES="backend python-backend"
-          if [ "${{ inputs.include_guardrails }}" = "true" ]; then
-            SERVICES="$SERVICES guardrails-backend"
-          fi
           # shellcheck disable=SC2086
           docker compose -f deployment/docker-compose/docker-compose.yaml \
             build $SERVICES
@@ -71,9 +61,6 @@ jobs:
           TAG="${{ steps.tag.outputs.tag }}"
 
           IMAGES="opik-backend opik-python-backend"
-          if [ "${{ inputs.include_guardrails }}" = "true" ]; then
-            IMAGES="${IMAGES} opik-guardrails-backend"
-          fi
 
           # Tag all images first (cheap, sequential)
           for IMAGE in ${IMAGES}; do

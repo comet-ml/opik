@@ -283,8 +283,8 @@ class OpikConfig(pydantic_settings.BaseSettings):
 
     guardrails_url_override: Optional[str] = None
     """
-    URL for the guardrails backend service.
-    When set, overrides the default guardrails URL derived from url_override.
+    No longer used: since 2.3.0 the Opik backend checks guardrails. Kept so that
+    config files and environments that still set it keep loading.
     """
 
     maximal_queue_size: int = 1_000_000

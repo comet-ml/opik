@@ -16,22 +16,6 @@ LOCAL_BE_FE_CONTAINERS=("${COMPOSE_PROJECT_NAME}-python-backend-1")
 # Bash doesn't have straight forward support for returning arrays, so using a global var instead
 CONTAINERS=()
 
-# Single source of truth for the guardrails mode (gpu vs cpu) -> compose profile,
-# opik.sh flag, and container name. Used by the command/container builders below.
-guardrails_profile() {
-  if [[ "$GUARDRAILS_MODE" == "cpu" ]]; then echo "guardrails-cpu"; else echo "guardrails"; fi
-}
-guardrails_flag() {
-  if [[ "$GUARDRAILS_MODE" == "cpu" ]]; then echo "--guardrails-cpu"; else echo "--guardrails"; fi
-}
-guardrails_container() {
-  if [[ "$GUARDRAILS_MODE" == "cpu" ]]; then
-    echo "${COMPOSE_PROJECT_NAME}-guardrails-backend-cpu-1"
-  else
-    echo "${COMPOSE_PROJECT_NAME}-guardrails-backend-1"
-  fi
-}
-
 set_containers_for_profile() {
   if [[ "$INFRA" == "true" ]]; then
     CONTAINERS=("${INFRA_CONTAINERS[@]}")
@@ -45,12 +29,6 @@ set_containers_for_profile() {
     # Full Opik (default)
     CONTAINERS=("${INFRA_CONTAINERS[@]}" "${BACKEND_CONTAINERS[@]}" "${OPIK_CONTAINERS[@]}")
   fi
-  
-  # Add guardrails containers if enabled
-  if [[ "$GUARDRAILS_ENABLED" == "true" ]]; then
-    CONTAINERS+=("$(guardrails_container)")
-  fi
-
 }
 
 get_verify_cmd() {
@@ -63,9 +41,6 @@ get_verify_cmd() {
     cmd="$cmd --local-be"
   elif [[ "$LOCAL_BE_FE" == "true" ]]; then
     cmd="$cmd --local-be-fe"
-  fi
-  if [[ "$GUARDRAILS_ENABLED" == "true" ]]; then
-    cmd="$cmd $(guardrails_flag)"
   fi
   echo "$cmd --verify"
 }
@@ -89,9 +64,6 @@ get_start_cmd() {
     cmd="$cmd --local-be"
   elif [[ "$LOCAL_BE_FE" == "true" ]]; then
     cmd="$cmd --local-be-fe"
-  fi
-  if [[ "$GUARDRAILS_ENABLED" == "true" ]]; then
-    cmd="$cmd $(guardrails_flag)"
   fi
   echo "$cmd"
 }
@@ -249,11 +221,6 @@ get_docker_compose_cmd() {
     cmd="$cmd --profile opik"
   fi
 
-  # Always add guardrails profile if enabled
-  if [[ "$GUARDRAILS_ENABLED" == "true" ]]; then
-    cmd="$cmd --profile $(guardrails_profile)"
-  fi
-  
   echo "$cmd"
 }
 
@@ -298,8 +265,6 @@ print_usage() {
   echo "  --backend       Start only infrastructure + backend services (Backend, Python Backend etc.)"
   echo "  --local-be      Start all services EXCEPT backend (for local backend development)"
   echo "  --local-be-fe   Start only infrastructure + Python backend (for local backend + frontend development)"
-  echo "  --guardrails    Enable guardrails (GPU image; runs on CPU when no GPU is present)"
-  echo "  --guardrails-cpu  Enable guardrails using the CPU-only image built from source (no GPU required)"
   echo "  --help          Show this help message"
   echo ""
   echo "If no option is passed, the script will start missing containers and then show the system status."
@@ -477,7 +442,7 @@ start_missing_containers() {
   # Each value is the elapsed time from when `compose up -d` returned to when that container was
   # first observed healthy. It is a lower bound on true startup: without `--wait`, compose can
   # return while a service is still starting, and the poll only catches it on the next pass.
-  # Width fits the longest container name (guardrails-backend-cpu-1, 24 chars). Strip the compose
+  # Width fits the longest container name (24 chars). Strip the compose
   # project prefix so worktree-derived project names don't push every value out of its column.
 
   echo "⏱  Container startup times (since compose up returned):"
@@ -556,9 +521,6 @@ print_banner() {
   echo "║                                                                 ║"
   echo "╠═════════════════════════════════════════════════════════════════╣"
   echo "║                                                                 ║"
-  if [[ "$GUARDRAILS_ENABLED" == "true" ]]; then
-    echo "║  ✅ Guardrails services started successfully!                   ║"
-  fi
   if [[ "$INFRA" == "true" ]]; then
     echo "║  ✅ Infrastructure services started successfully!               ║"
     echo "║                                                                 ║"
@@ -718,10 +680,6 @@ BUILD_MODE=
 DEBUG_MODE=false
 # Default: no port mapping
 PORT_MAPPING=false
-# Default: no guardrails
-GUARDRAILS_ENABLED=false
-# Guardrails device mode when enabled: gpu (default, via --guardrails) or cpu (--guardrails-cpu)
-GUARDRAILS_MODE=gpu
 export TOGGLE_GUARDRAILS_ENABLED=false
 export OPIK_FRONTEND_FLAVOR=default
 # Default: full opik (all profiles)
@@ -780,30 +738,6 @@ if [[ "$*" == *"--local-be"* ]]; then
   export OPIK_FRONTEND_FLAVOR=local_be
   # Remove the flag from arguments
   set -- ${@/--local-be/}
-fi
-
-# Check for guardrails flags. --guardrails-cpu must be handled before --guardrails
-# because it contains that substring.
-if [[ "$*" == *"--guardrails-cpu"* ]]; then
-  GUARDRAILS_ENABLED=true
-  GUARDRAILS_MODE=cpu
-  # Only override flavor if not already set by local-be
-  if [[ "$OPIK_FRONTEND_FLAVOR" == "default" ]]; then
-    export OPIK_FRONTEND_FLAVOR=guardrails
-  fi
-  export TOGGLE_GUARDRAILS_ENABLED=true
-  # Remove the flag from arguments
-  set -- ${@/--guardrails-cpu/}
-elif [[ "$*" == *"--guardrails"* ]]; then
-  GUARDRAILS_ENABLED=true
-  GUARDRAILS_MODE=gpu
-  # Only override flavor if not already set by local-be
-  if [[ "$OPIK_FRONTEND_FLAVOR" == "default" ]]; then
-    export OPIK_FRONTEND_FLAVOR=guardrails
-  fi
-  export TOGGLE_GUARDRAILS_ENABLED=true
-  # Remove the flag from arguments
-  set -- ${@/--guardrails/}
 fi
 
 # Count active partial profiles

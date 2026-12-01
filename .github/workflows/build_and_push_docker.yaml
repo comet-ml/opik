@@ -87,8 +87,8 @@ jobs:
             MERGE_MATRIX=$(echo "$MERGE_MATRIX" | jq '.exclude += [{"image_type":"comet"}]')
           fi
 
-          # Exclude arm64 when the caller opts out, or for guardrails backend
-          if [[ "${BUILD_ARM64}" != "true" ]] || [[ "${IMAGE}" == "opik-guardrails-backend" ]]; then
+          # Exclude arm64 when the caller opts out
+          if [[ "${BUILD_ARM64}" != "true" ]]; then
             BUILD_MATRIX=$(echo "$BUILD_MATRIX" | jq '.exclude += [{"platform":"arm64"}]')
           fi
           
@@ -107,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.generate-matrix.outputs.build_matrix) }}
-    runs-on: ${{ inputs.image == 'opik-guardrails-backend' && matrix.platform == 'amd64' && 'ubuntu-latest-m' || (matrix.platform == 'amd64' && 'ubuntu-latest' || 'ubuntu-24.04-arm') }}
+    runs-on: ${{ matrix.platform == 'amd64' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
     name: ${{ matrix.platform }} ${{ inputs.image }}${{ matrix.image_type == 'comet' && '-comet' || '' }}
     permissions:
       contents: read
@@ -333,7 +333,7 @@ jobs:
         run: |
           echo "### Docker images pushed: ${IMAGE_NAME}" >> "$GITHUB_STEP_SUMMARY"
           echo "${META_TAGS}" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "${IMAGE}" == "opik-guardrails-backend" ]] || [[ "${BUILD_ARM64}" != "true" ]]; then
+          if [[ "${BUILD_ARM64}" != "true" ]]; then
             echo "Built for platforms: linux/amd64" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Built for platforms: linux/amd64, linux/arm64" >> "$GITHUB_STEP_SUMMARY"
