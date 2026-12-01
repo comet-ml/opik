@@ -75,3 +75,11 @@ def test_conversation_degeneration__helpful_reply_with_curly_apostrophes__not_fl
     reply = "Here\u2019s the summary: it\u2019s ready, and you\u2019re all set."
 
     assert _fallback_hit(metric, reply) == 0.0
+
+
+def test_conversation_degeneration__custom_phrase_with_composed_accent__matches_decomposed_reply():
+    metric = ConversationDegenerationMetric(
+        fallback_phrases=["d\u00e9sol\u00e9"], track=False
+    )
+
+    assert _fallback_hit(metric, "De\u0301sole\u0301, je ne peux pas.") == 1.0

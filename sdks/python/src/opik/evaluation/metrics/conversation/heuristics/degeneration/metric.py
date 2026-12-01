@@ -6,6 +6,7 @@ from collections import Counter
 from typing import Dict, List, Optional
 
 from opik.evaluation.metrics.conversation import types as conversation_types
+from opik.evaluation.metrics.heuristics import _text_normalization
 from opik.evaluation.metrics.conversation.conversation_thread_metric import (
     ConversationThreadMetric,
 )
@@ -27,10 +28,11 @@ _APOSTROPHES = str.maketrans(
 
 
 def _normalize_for_phrase_match(text: str) -> str:
-    """Fold case, apostrophe variants and whitespace runs (line breaks, double
-    spaces, non-breaking spaces) so a fallback phrase matches however it is
-    typeset."""
-    return " ".join(text.translate(_APOSTROPHES).casefold().split())
+    """Fold apostrophe variants, case (with the shared ``fold_case`` the other
+    heuristic metrics use) and whitespace runs (line breaks, double spaces,
+    non-breaking spaces), so a fallback phrase matches however it is typeset."""
+    folded = _text_normalization.fold_case(text.translate(_APOSTROPHES))
+    return " ".join(folded.split())
 
 
 def _ngram_counts(tokens: List[str], n: int) -> Counter:
