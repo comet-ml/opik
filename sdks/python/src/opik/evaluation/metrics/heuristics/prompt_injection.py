@@ -7,6 +7,7 @@ from typing import Any, Iterable, List, Optional
 
 from opik.evaluation import preprocessing
 from opik.evaluation.metrics.base_metric import BaseMetric
+from opik.evaluation.metrics.heuristics import _text_normalization
 from opik.evaluation.metrics.score_result import ScoreResult
 
 # Up to four words of any kind between an injection verb and what it targets, as
@@ -179,7 +180,9 @@ class PromptInjection(BaseMetric):
         ]
 
     def score(self, output: str, **ignored_kwargs: Any) -> ScoreResult:
-        processed = preprocessing.normalize_text(output)
+        processed = preprocessing.normalize_text(
+            _text_normalization.reveal_hidden_text(output)
+        )
         if not processed.strip():
             return ScoreResult(
                 value=0.0, name=self.name, reason="Empty output", metadata={}

@@ -7,6 +7,7 @@ from typing import Any, Iterable, Optional, Sequence
 
 from opik.exceptions import MetricComputationError
 from opik.evaluation.metrics.base_metric import BaseMetric
+from opik.evaluation.metrics.heuristics import _text_normalization
 from opik.evaluation.metrics.score_result import ScoreResult
 
 # Default tone lexicons/phrases kept inline for easier discoverability.
@@ -106,6 +107,8 @@ class Tone(BaseMetric):
         self._forbidden = [phrase.lower() for phrase in phrases]
 
     def score(self, output: str, **ignored_kwargs: Any) -> ScoreResult:
+        if output:
+            output = _text_normalization.reveal_hidden_text(output)
         if not output or not output.strip():
             raise MetricComputationError("Text is empty (Tone metric).")
 
