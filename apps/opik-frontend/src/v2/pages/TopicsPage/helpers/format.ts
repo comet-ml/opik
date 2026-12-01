@@ -1,0 +1,77 @@
+import compact from "lodash/compact";
+import dayjs from "dayjs";
+import { TopicStats } from "@/types/topics";
+import { formatDate } from "@/lib/date";
+import {
+  NO_CHANGE_REASON,
+  TopicTrend,
+} from "@/v2/pages/TopicsPage/helpers/trend";
+
+export const formatTopicDate = (day: string) =>
+  formatDate(day, { format: "MMM DD" });
+
+// The design's short form, which getTimeFromNow ("1 hour ago") does not give.
+export const formatUpdatedAgo = (time: string, now = Date.now()) => {
+  const minutes = Math.max(0, dayjs(now).diff(time, "minute"));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`;
+  return `${Math.floor(minutes / (24 * 60))}d ago`;
+};
+
+export const formatShareChip = (share: number) => {
+  const percent = share * 100;
+  return percent > 0 && percent < 1 ? "<1%" : `${Math.round(percent)}%`;
+};
+
+export const formatTraceCount = (count: number) =>
+  count.toLocaleString("en-US");
+
+export const formatTraces = (count: number) =>
+  `${formatTraceCount(count)} ${count === 1 ? "trace" : "traces"}`;
+
+// What the panel says instead of a weekly change.
+export const NO_CHANGE_TEXT: Record<NO_CHANGE_REASON, string> = {
+  [NO_CHANGE_REASON.tooYoung]: "Shows after 14 days of data",
+  [NO_CHANGE_REASON.noRecentTraces]: "No traces in the last 7 days",
+  [NO_CHANGE_REASON.newTopic]: "New this week",
+  [NO_CHANGE_REASON.tooFewTraces]: "Too few traces to compare weeks",
+};
+
+const TILE_CHANGE_MIN_POINTS = 5;
+
+// The rule is on the whole points the tile shows, so a tile never shows "↑5pp".
+export const getTileChangePoints = (trend?: TopicTrend) => {
+  const points = trend?.sharePoints ?? null;
+  if (points === null) return null;
+  const rounded = Math.round(Math.abs(points));
+  return rounded > TILE_CHANGE_MIN_POINTS ? Math.sign(points) * rounded : null;
+};
+
+export const formatTileChange = (trend?: TopicTrend) => {
+  const points = getTileChangePoints(trend);
+  if (points === null) return null;
+  return `${points > 0 ? "↑" : "↓"}${Math.abs(points)}pp`;
+};
+
+// The hover card shows the tile's change, or why there is none.
+export const formatShareChange = (trend?: TopicTrend) =>
+  formatTileChange(trend) ??
+  (trend?.noChange ? NO_CHANGE_TEXT[trend.noChange] : null);
+
+// The button's label replaces its content for a screen reader, so it says what the tile shows.
+export const describeTopicTile = (
+  topic: TopicStats,
+  position: number,
+  trend?: TopicTrend,
+) => {
+  const change = getTileChangePoints(trend);
+  return compact([
+    `${position}. ${topic.name}`,
+    topic.is_new && "new",
+    `${formatShareChip(topic.share)} share`,
+    change &&
+      `share ${change > 0 ? "up" : "down"} ${Math.abs(change)} points in the last 7 days`,
+    `first seen ${formatTopicDate(topic.born)}`,
+  ]).join(", ");
+};

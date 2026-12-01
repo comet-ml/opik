@@ -36,6 +36,7 @@ export const OpikEvent = {
   DIAGNOSTICS_ISSUE_RESOLVED: "opik_diagnostics_issue_resolved",
   DIAGNOSTICS_ISSUE_REOPENED: "opik_diagnostics_issue_reopened",
   DIAGNOSTICS_CONTINUE_WITH_OLLIE: "opik_diagnostics_continue_with_ollie",
+  TOPICS_VIEW_ALL_LOGS_CLICKED: "opik_topics_view_all_logs_clicked",
   TRACE_ERROR_EXPANDED: "opik_trace_error_expanded",
   // Named after the surface they come from, not the control they sit on: the
   // MCP entry points will multiply, and `opik_mcp_popover_opened` would not say
