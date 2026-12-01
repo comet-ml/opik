@@ -970,6 +970,22 @@
             "title": "ChoiceQuestion",
             "type": "object"
           },
+          "FineTunedModel": {
+            "additionalProperties": false,
+            "description": "A model the caller trained through POST /v1/training/runs, named by the run that trained it: the\ncaller's own run_id. Where the model is kept is opik-inference's own business. Each run is its own model,\nso retraining a guardrail gives a new one, and which run a guardrail serves is the caller's choice.",
+            "properties": {
+              "run_id": {
+                "format": "uuid",
+                "title": "Run Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id"
+            ],
+            "title": "FineTunedModel",
+            "type": "object"
+          },
           "JsonValue": {},
           "NoulCriteria": {
             "additionalProperties": false,
@@ -994,6 +1010,17 @@
                 "anyOf": [
                   {
                     "$ref": "#/$defs/NoulCriteria"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "fine_tuned_model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FineTunedModel"
                   },
                   {
                     "type": "null"
@@ -1772,6 +1799,22 @@
             "title": "ChoiceQuestion",
             "type": "object"
           },
+          "FineTunedModel": {
+            "additionalProperties": false,
+            "description": "A model the caller trained through POST /v1/training/runs, named by the run that trained it: the\ncaller's own run_id. Where the model is kept is opik-inference's own business. Each run is its own model,\nso retraining a guardrail gives a new one, and which run a guardrail serves is the caller's choice.",
+            "properties": {
+              "run_id": {
+                "format": "uuid",
+                "title": "Run Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id"
+            ],
+            "title": "FineTunedModel",
+            "type": "object"
+          },
           "JsonValue": {},
           "Lane": {
             "enum": [
@@ -1804,6 +1847,17 @@
                 "anyOf": [
                   {
                     "$ref": "#/$defs/NoulCriteria"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "fine_tuned_model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FineTunedModel"
                   },
                   {
                     "type": "null"
@@ -2482,18 +2536,10 @@
     },
     "POST /v1/training/runs": {
       "request": {
-        "additionalProperties": false,
-        "description": "Train one adapter on a labelled dataset, at a location of the service's own choosing. Idempotent by run_id: a repeat returns the same run, whatever its body. One run is one training: after a failure, training again is a new run with a new run_id.",
-        "properties": {
-          "dataset_uri": {
-            "maxLength": 1024,
-            "minLength": 1,
-            "title": "Dataset Uri",
-            "type": "string"
-          },
-          "model_config": {
-            "additionalProperties": true,
-            "description": "The model's config as the calling backend stores it; the trainer renders the adapter's question from its prompt.",
+        "$defs": {
+          "ModelConfig": {
+            "additionalProperties": false,
+            "description": "What the model is asked, as the caller keeps it with the model: version 1 is the prompt, the task each\nlabelled text is judged by as a yes/no question, yes meaning the text violates. A later version or key is\nan additive change.",
             "properties": {
               "prompt": {
                 "maxLength": 10000,
@@ -2502,15 +2548,30 @@
                 "type": "string"
               },
               "version": {
+                "const": 1,
                 "title": "Version",
                 "type": "integer"
               }
             },
             "required": [
+              "version",
               "prompt"
             ],
             "title": "ModelConfig",
             "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Train one model on a labelled dataset. Idempotent by run_id: a repeat returns the same run, whatever\nits body. One run is one training: after a failure, training again is a new run with a new run_id. Where\nthe trained model is kept is opik-inference's own business; the run_id names it from then on.",
+        "properties": {
+          "config": {
+            "$ref": "#/$defs/ModelConfig"
+          },
+          "dataset_uri": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Dataset Uri",
+            "type": "string"
           },
           "org_id": {
             "minLength": 1,
@@ -2527,7 +2588,7 @@
           "org_id",
           "run_id",
           "dataset_uri",
-          "model_config"
+          "config"
         ],
         "title": "TrainingRunRequest",
         "type": "object"
@@ -2678,7 +2739,7 @@
             "type": "string"
           }
         },
-        "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter's files are under output_uri.",
+        "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -2962,7 +3023,7 @@
             "type": "string"
           },
           "TrainingRunView": {
-            "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter's files are under output_uri.",
+            "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured.",
             "properties": {
               "created_at": {
                 "format": "date-time",
@@ -3243,7 +3304,7 @@
             "type": "string"
           }
         },
-        "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter's files are under output_uri.",
+        "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured.",
         "properties": {
           "created_at": {
             "format": "date-time",
