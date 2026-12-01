@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import isArray from "lodash/isArray";
 import { JsonParam, useQueryParam } from "use-query-params";
 import useLocalStorageState from "use-local-storage-state";
 import useProjectTopics from "@/api/topics/useProjectTopics";
@@ -45,7 +46,7 @@ const useTopicChipOptions = ({
   const sourceFilters = urlFilters ?? rememberedFilters;
   // A string, so the memo below survives filter edits that keep the same topic ids.
   const topicIdsKey = getTopicFilterIds(
-    Array.isArray(sourceFilters) ? (sourceFilters as Filter[]) : [],
+    isArray(sourceFilters) ? (sourceFilters as Filter[]) : [],
   ).join(",");
 
   const { data, isLoading, isError } = useProjectTopics(
