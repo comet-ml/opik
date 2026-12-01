@@ -154,7 +154,7 @@
     "@vitejs/plugin-react-swc": "^4.0.0",
     "@vitest/ui": "^5.0.0",
     "autoprefixer": "^10.4.19",
-    "dependency-cruiser": "^17.3.6",
+    "dependency-cruiser": "^18.0.0",
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.0",
     "lint-staged": "^15.2.7",
