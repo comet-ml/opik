@@ -1,3 +1,4 @@
+import json
 import pydantic
 import pytest
 
@@ -173,8 +174,28 @@ def test_json_schema_match__too_deeply_nested_output__returns_score_zero(
 
     result = _metric(schema={"type": "array"}).score(output=output)
 
-    assert result.value == 0.0
-    assert result.reason == "Output is not valid JSON: it is nested too deeply to check"
+    # How deep json can go depends on the Python version and the stack size:
+    # Python 3.14 parses this depth when the stack is large enough. Either
+    # way the metric must answer instead of letting RecursionError escape.
+    if _json_round_trip_raises_recursion_error(output):
+        assert result.value == 0.0
+        assert (
+            result.reason
+            == "Output is not valid JSON: it is nested too deeply to check"
+        )
+    else:
+        assert result.value == 1.0
+
+
+def _json_round_trip_raises_recursion_error(output) -> bool:
+    try:
+        if isinstance(output, str):
+            json.loads(output)
+        else:
+            json.loads(json.dumps(output))
+    except RecursionError:
+        return True
+    return False
 
 
 def test_json_schema_match__tuple_output__is_checked_as_array() -> None:
