@@ -443,3 +443,51 @@ class TestCheckPermissionsCommand:
         assert result.exit_code != 0
         assert isinstance(result.exception, ValueError)
         assert "API key is required" in str(result.exception)
+
+
+class TestOutputStreamEncoding:
+    """When the CLI output is redirected, Windows writes it in the ANSI code page
+    (cp1252 on most Western-locale machines) and the CLI prints spinner dots and
+    summary emoji that code page cannot encode: export and import used to die
+    mid-run with a chained UnicodeEncodeError. The characters must be replaced
+    instead of raising (issue #9921)."""
+
+    def test_replaces_unencodable_output_characters(self):
+        import io
+        import sys
+
+        from opik.cli.main import _replace_unencodable_output_errors
+
+        buffer = io.BytesIO()
+        redirected = io.TextIOWrapper(buffer, encoding="cp1252", newline="\n")
+        original_stdout = sys.stdout
+        sys.stdout = redirected
+        try:
+            _replace_unencodable_output_errors()
+            # The spinner dot (experiment/project exports) and an emoji from the
+            # summary tables: both are unencodable in cp1252.
+            print("\u280b \U0001f4ca")
+            redirected.flush()
+        finally:
+            sys.stdout = original_stdout
+
+        assert buffer.getvalue() == b"? ?\n"
+
+    def test_utf8_output_is_unchanged(self):
+        import io
+        import sys
+
+        from opik.cli.main import _replace_unencodable_output_errors
+
+        buffer = io.BytesIO()
+        redirected = io.TextIOWrapper(buffer, encoding="utf-8", newline="\n")
+        original_stdout = sys.stdout
+        sys.stdout = redirected
+        try:
+            _replace_unencodable_output_errors()
+            print("\u280b \U0001f4ca")
+            redirected.flush()
+        finally:
+            sys.stdout = original_stdout
+
+        assert buffer.getvalue() == "\u280b \U0001f4ca\n".encode("utf-8")
