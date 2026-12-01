@@ -51,6 +51,10 @@ export type AgentOnboardingStep =
   | null
   | (typeof AGENT_ONBOARDING_STEPS)[keyof typeof AGENT_ONBOARDING_STEPS];
 
+const KNOWN_STEPS: AgentOnboardingStep[] = Object.values(
+  AGENT_ONBOARDING_STEPS,
+);
+
 export interface AgentOnboardingState {
   step: AgentOnboardingStep;
   agentName: string;
@@ -100,7 +104,10 @@ const AgentOnboardingProvider: React.FC<AgentOnboardingProviderProps> = ({
   const [transientStep, setTransientStep] =
     useState<AgentOnboardingStep | null>(null);
 
-  const currentStep = transientStep ?? persistedState.step;
+  const persistedStep = KNOWN_STEPS.includes(persistedState.step)
+    ? persistedState.step
+    : AGENT_ONBOARDING_STEPS.AGENT_NAME;
+  const currentStep = transientStep ?? persistedStep;
 
   const submitAnswer = useSubmitOnboardingAnswerMutation();
 
