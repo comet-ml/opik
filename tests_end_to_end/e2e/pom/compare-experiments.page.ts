@@ -1,6 +1,15 @@
 import * as fs from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loadEnvConfig } from '../config/env.config';
+import {
+  codeLines,
+  expectNoHiddenKeysHint,
+  messageRoleHeadings,
+  rawToggle,
+  readCodeLines,
+  readHiddenKeysHint,
+  type RawToggleLabel,
+} from './experiment-messages-viewer';
 
 /**
  * How long an export may take to reach the browser as a download. Generous
@@ -730,7 +739,7 @@ export class CompareExperimentsPage {
     return test.step(`read the message roles in the ${describeColumn(column)} column`, async () => {
       const col = this.panelColumn(column);
       await expect(col, `exactly one ${describeColumn(column)} column`).toHaveCount(1);
-      return (await col.getByRole('heading', { level: 3 }).allInnerTexts()).map((t) => t.trim());
+      return (await messageRoleHeadings(col).allInnerTexts()).map((t) => t.trim());
     });
   }
 
@@ -773,20 +782,81 @@ export class CompareExperimentsPage {
    * whenever the payload cannot be prettified — but a SINGLE leftover key can
    * be prettified, and then the block renders as markdown with no lines at all
    * (and, today, without naming the key). Seed at least two.
+   *
+   * Since opik#9888 this block exists in the DATASET-ITEM column only. The
+   * experiment column's equivalent was removed: the output keys the conversation
+   * does not render are named in a hint instead, which is
+   * {@link panelHiddenKeysHint}. Calling this for an experiment column waits for
+   * a block that is not coming and fails as a timeout — use
+   * {@link panelCodeLines} to assert its absence.
    */
   async panelRemainingKeyLines(column: PanelColumn): Promise<string[]> {
-    return test.step(`read the leftover-key lines in the ${describeColumn(column)} column`, async () => {
+    const col = this.panelColumn(column);
+    await expect(col, `exactly one ${describeColumn(column)} column`).toHaveCount(1);
+    return readCodeLines(col, describeColumn(column));
+  }
+
+  /**
+   * The code lines one column renders, as a locator, for asserting a COUNT.
+   *
+   * The half `panelRemainingKeyLines` cannot express: since opik#9888 the
+   * EXPERIMENT column renders no leftover block at all — the keys the
+   * conversation leaves out are named in a hint instead — and "there is no
+   * block" is a claim about zero lines, which a reader that first waits for one
+   * to be visible can only make by timing out.
+   */
+  panelCodeLines(column: PanelColumn): Locator {
+    return codeLines(this.panelColumn(column));
+  }
+
+  /**
+   * The hidden-keys hint under one column's conversation, as one whole string.
+   *
+   * What replaced the leftover-JSON block in opik#9888: the keys the messages
+   * view does not render are now named rather than rendered. Read as one string
+   * so a caller can assert the WHOLE sentence — a key dropped and a key leaked
+   * in both have to fail, which is the property the removed block's line-by-line
+   * assertion used to protect.
+   */
+  async panelHiddenKeysHint(column: PanelColumn): Promise<string> {
+    const col = this.panelColumn(column);
+    await expect(col, `exactly one ${describeColumn(column)} column`).toHaveCount(1);
+    return readHiddenKeysHint(col, describeColumn(column));
+  }
+
+  /** Assert one column of the row panel raises no hidden-keys hint at all. */
+  async expectPanelNoHiddenKeysHint(column: PanelColumn): Promise<void> {
+    const col = this.panelColumn(column);
+    await expect(col, `exactly one ${describeColumn(column)} column`).toHaveCount(1);
+    await expectNoHiddenKeysHint(col, describeColumn(column));
+  }
+
+  /**
+   * Flip one column of the row panel into the raw view, and settle on it.
+   *
+   * Both halves of the settle, because either alone is satisfied by the wrong
+   * thing: lines without the bubbles gone is the pre-opik#9888 rendering, and
+   * bubbles gone without lines is an empty column.
+   */
+  async showPanelRawOutput(column: PanelColumn): Promise<void> {
+    await test.step(`show the raw output in the ${describeColumn(column)} column`, async () => {
       const col = this.panelColumn(column);
       await expect(col, `exactly one ${describeColumn(column)} column`).toHaveCount(1);
-      const block = col.locator('.cm-line');
-      // Waited for before reading: a block that has not rendered yet and one
-      // that rendered empty are the same DOM, and reading the second as the
-      // first would report "every leftover key disappeared" — which is exactly
-      // the claim callers are here to make.
-      await expect(block.first(), `the leftover-key block in the ${describeColumn(column)} column`)
-        .toBeVisible();
-      return (await block.allInnerTexts()).map((line) => line.trim()).filter((line) => line !== '');
+      await this.panelRawToggle(column, 'Show raw output').click();
+      await expect(
+        codeLines(col).first(),
+        `the raw view in the ${describeColumn(column)} column`,
+      ).toBeVisible();
+      await expect(
+        messageRoleHeadings(col),
+        `the ${describeColumn(column)} column must render no bubbles in the raw view`,
+      ).toHaveCount(0);
     });
+  }
+
+  /** The raw/messages toggle in one column of the row panel. */
+  private panelRawToggle(column: PanelColumn, label: RawToggleLabel): Locator {
+    return rawToggle(this.panelColumn(column), label);
   }
 
   async expectExperimentColumnsInConfiguration(experiments: { id: string; name: string }[]): Promise<void> {

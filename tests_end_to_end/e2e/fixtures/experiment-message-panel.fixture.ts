@@ -59,18 +59,27 @@ export const OUTPUT_SIBLINGS = {
 export const EXPECTED_DATASET_REMAINING_LINES = ['difficulty: 3', 'expected: Paris'];
 
 /**
- * The leftover-key block the EXPERIMENT column must render, line by line.
+ * The hidden-keys hint the EXPERIMENT column must render, verbatim.
  *
- * `output` is absent by design — it is the Assistant bubble — so this list is
- * also what pins it to being rendered once rather than twice.
+ * This replaced `EXPECTED_OUTPUT_REMAINING_LINES` in opik#9888 (OPIK-9447): the
+ * output keys the conversation does not render used to be shown as a YAML block
+ * beneath it, which read as part of the answer, and are now NAMED in a hint
+ * pointing at the raw view instead. Same property, different rendering — no
+ * selected key is silently dropped — so this is a sentence rather than a list of
+ * lines.
+ *
+ * `output` is absent by design: it is the Assistant bubble, and
+ * `getUnrenderedOutput` omits it for a `playground`-format payload. So this
+ * string is also what pins it to being named nowhere rather than listed as
+ * though the conversation had left it out.
+ *
+ * The keys are in the order the hint lists them, which is the order the backend
+ * STORED them in — it sorts a JSON object's keys — rather than the order
+ * `OUTPUT_SIBLINGS` is written in above.
  */
-export const EXPECTED_OUTPUT_REMAINING_LINES = [
-  'retrieval_score: 0.42',
-  'sources:',
-  '- wiki',
-  '- atlas',
-  'trace_note: grounded',
-];
+export const EXPECTED_OUTPUT_KEYS_HINT =
+  'Also in the output, not shown here: retrieval_score, sources, trace_note. ' +
+  'Use the raw view to see them.';
 
 export interface ExperimentMessagePanelRef {
   datasetId: string;
