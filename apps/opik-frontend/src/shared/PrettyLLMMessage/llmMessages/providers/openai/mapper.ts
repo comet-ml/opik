@@ -1,4 +1,9 @@
+import isArray from "lodash/isArray";
+import isNil from "lodash/isNil";
+import isObject from "lodash/isObject";
+import isString from "lodash/isString";
 import PrettyLLMMessage from "@/shared/PrettyLLMMessage";
+import { GenAIPart, isGenAITextPart } from "@/lib/genai";
 import {
   FormatMapper,
   LLMMessageDescriptor,
@@ -51,21 +56,6 @@ interface OpenAIAudio {
   data: string;
   expires_at?: number;
   transcript?: string;
-}
-
-/**
- * A message part of the OpenTelemetry GenAI semantic conventions
- * (gen_ai.input.messages / gen_ai.output.messages), which carry `parts` instead of `content`.
- */
-interface GenAIPart {
-  type?: string;
-  content?: unknown;
-  name?: string;
-  arguments?: unknown;
-  response?: unknown;
-  modality?: string;
-  mime_type?: string;
-  uri?: string;
 }
 
 interface OpenAIMessage {
@@ -252,7 +242,7 @@ const processMultimodalContent = (
 };
 
 const formatJson = (value: unknown): string => {
-  if (typeof value !== "string") return JSON.stringify(value, null, 2);
+  if (!isString(value)) return JSON.stringify(value, null, 2);
   try {
     return JSON.stringify(JSON.parse(value), null, 2);
   } catch {
@@ -271,12 +261,9 @@ const mapGenAIParts = (
   blocks: LLMBlockDescriptor[],
 ): void => {
   parts.forEach((part, index) => {
-    if (!part || typeof part !== "object") return;
+    if (!isObject(part)) return;
 
-    if (
-      (part.type === "text" || part.type === "reasoning") &&
-      typeof part.content === "string"
-    ) {
+    if (isGenAITextPart(part, ["text", "reasoning"])) {
       blocks.push({
         blockType: "text",
         component: PrettyLLMMessage.TextBlock,
@@ -290,7 +277,7 @@ const mapGenAIParts = (
         blockType: "code",
         component: PrettyLLMMessage.CodeBlock,
         props: {
-          code: part.arguments === undefined ? "" : formatJson(part.arguments),
+          code: isNil(part.arguments) ? "" : formatJson(part.arguments),
           label: part.name || "Tool call",
         },
       });
@@ -303,9 +290,9 @@ const mapGenAIParts = (
     }
 
     const url =
-      part.type === "uri" && typeof part.uri === "string"
+      part.type === "uri" && isString(part.uri)
         ? part.uri
-        : part.type === "blob" && typeof part.content === "string"
+        : part.type === "blob" && isString(part.content)
           ? `data:${part.mime_type || `${part.modality}/*`};base64,${part.content}`
           : undefined;
     if (url && (part.modality === "image" || part.modality === "audio")) {
@@ -434,7 +421,7 @@ const buildContentBlocks = (
   const { content, parts, role, messageRole, name, toolCalls, audio } = config;
   const blocks: LLMBlockDescriptor[] = [];
 
-  if (content == null && Array.isArray(parts)) {
+  if (isNil(content) && isArray(parts)) {
     mapGenAIParts(parts, role, blocks);
   }
 

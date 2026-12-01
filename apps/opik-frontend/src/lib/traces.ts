@@ -12,6 +12,7 @@ import { Thread, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
 import isEmpty from "lodash/isEmpty";
+import { isGenAITextPart } from "@/lib/genai";
 import mergeWith from "lodash/mergeWith";
 
 const MESSAGES_DIVIDER = `\n\n  ----------------- \n\n`;
@@ -95,15 +96,9 @@ const extractLastTextPart = (message: unknown): string | undefined => {
   }
   const textPart = findLast(
     message.parts,
-    (part) =>
-      isObject(part) &&
-      "type" in part &&
-      part.type === "text" &&
-      "content" in part &&
-      isString(part.content) &&
-      part.content.length > 0,
+    (part) => isGenAITextPart(part) && part.content.length > 0,
   );
-  return textPart?.content;
+  return isGenAITextPart(textPart) ? textPart.content : undefined;
 };
 
 const prettifyOpenAIMessageLogic = (
