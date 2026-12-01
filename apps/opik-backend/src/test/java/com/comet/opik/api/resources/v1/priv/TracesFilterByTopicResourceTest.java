@@ -49,11 +49,14 @@ import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
+import io.dropwizard.util.Duration;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.Result;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
+import org.apache.commons.lang3.RandomUtils;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -77,7 +80,6 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import uk.co.jemos.podam.api.PodamFactory;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -89,6 +91,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -367,7 +370,7 @@ class TracesFilterByTopicResourceTest {
                                 KpiCardRequest.builder()
                                         .entityType(KpiCardRequest.EntityType.TRACES)
                                         .filters(JsonUtils.writeValueAsString(filters))
-                                        .intervalStart(Instant.now().minus(Duration.ofDays(1)))
+                                        .intervalStart(Instant.now().minus(1, ChronoUnit.DAYS))
                                         .build(),
                                 seed.caller().apiKey(), seed.caller().workspaceName())),
                 arguments("the trace metrics", (BiFunction<Seed, List<TraceFilter>, Response>) (
@@ -379,7 +382,7 @@ class TracesFilterByTopicResourceTest {
                                 .post(Entity.json(ProjectMetricRequest.builder()
                                         .metricType(MetricType.TRACE_COUNT)
                                         .interval(TimeInterval.DAILY)
-                                        .intervalStart(Instant.now().minus(Duration.ofDays(1)))
+                                        .intervalStart(Instant.now().minus(1, ChronoUnit.DAYS))
                                         .traceFilters(filters)
                                         .build()))));
     }
@@ -416,6 +419,56 @@ class TracesFilterByTopicResourceTest {
         }
     }
 
+    @Test
+    @DisplayName("the topic filter's time guard, topics.filter.maxExecutionTime, is the filtered traces query's "
+            + "max_execution_time; the query without a topic filter carries none")
+    void timeGuardIsTheQuerysSetting() {
+        var seed = seed();
+        var topicFilter = List.of(filter(TraceField.TOPIC_ID, Operator.EQUAL, seed.labelled().id().toString()));
+        var guards = opikConfig.getTopics().getFilter();
+        var maxExecutionTime = guards.getMaxExecutionTime();
+        long seconds = RandomUtils.secure().randomLong(20, 120);
+        guards.setMaxExecutionTime(Duration.seconds(seconds));
+        try {
+            for (var filters : List.of(topicFilter, List.<TraceFilter>of())) {
+                try (var response = traces(seed, "", filters)) {
+                    assertThat(response.getStatus()).isEqualTo(200);
+                }
+            }
+        } finally {
+            guards.setMaxExecutionTime(maxExecutionTime);
+        }
+
+        // The query log can lag behind a flush while other queries are written: read it until both queries are in.
+        Awaitility.await().atMost(30, TimeUnit.SECONDS).untilAsserted(() -> assertThat(
+                traceQueryTimeLimits(seed.projectId()))
+                .isEqualTo(Map.of(true, List.of(String.valueOf(seconds)), false, List.of(""))));
+    }
+
+    /**
+     * The distinct max_execution_time settings of the project's traces list queries, by whether the query had a topic
+     * filter; an empty setting is a query that set none.
+     */
+    private Map<Boolean, List<String>> traceQueryTimeLimits(UUID projectId) {
+        return Mono.from(connectionFactory.create())
+                .flatMapMany(connection -> Flux.from(connection.createStatement("SYSTEM FLUSH LOGS").execute())
+                        .flatMap(Result::getRowsUpdated)
+                        .thenMany(Flux.from(connection.createStatement("""
+                                SELECT DISTINCT position(lower(log_comment), 'topic_id') > 0 AS topic,
+                                    Settings['max_execution_time'] AS limit
+                                FROM system.query_log
+                                WHERE type = 'QueryFinish' AND is_initial_query
+                                AND log_comment LIKE '%find_traces_by_project_id%'
+                                AND position(log_comment, :project_id) > 0
+                                """).bind("project_id", projectId.toString()).execute()))
+                        .flatMap(result -> result.map((row, metadata) -> Map.entry(
+                                row.get("topic", Boolean.class), row.get("limit", String.class)))))
+                .collectList()
+                .map(entries -> entries.stream().collect(Collectors.groupingBy(Map.Entry::getKey,
+                        Collectors.mapping(Map.Entry::getValue, Collectors.toList()))))
+                .block();
+    }
+
     private Response traces(Seed seed, String path, List<TraceFilter> filters) {
         var target = client.target("%s/v1/private/traces%s".formatted(baseUrl, path))
                 .queryParam("project_id", seed.projectId());
@@ -432,7 +485,7 @@ class TracesFilterByTopicResourceTest {
         var response = projectClient.getKpiCards(seed.projectId(), KpiCardRequest.builder()
                 .entityType(KpiCardRequest.EntityType.TRACES)
                 .filters(JsonUtils.writeValueAsString(filters))
-                .intervalStart(Instant.now().minus(Duration.ofDays(1)))
+                .intervalStart(Instant.now().minus(1, ChronoUnit.DAYS))
                 .build(), seed.caller().apiKey(), seed.caller().workspaceName());
         return response.stats().stream()
                 .filter(stat -> stat.type() == KpiCardResponse.KpiMetricType.COUNT)
@@ -445,7 +498,7 @@ class TracesFilterByTopicResourceTest {
         var response = metricsClient.getProjectMetrics(seed.projectId(), ProjectMetricRequest.builder()
                 .metricType(MetricType.TRACE_COUNT)
                 .interval(TimeInterval.DAILY)
-                .intervalStart(Instant.now().minus(Duration.ofDays(1)))
+                .intervalStart(Instant.now().minus(1, ChronoUnit.DAYS))
                 .traceFilters(filters)
                 .build(), Long.class, seed.caller().apiKey(), seed.caller().workspaceName());
         return response.results().stream()
@@ -500,7 +553,7 @@ class TracesFilterByTopicResourceTest {
         PostCutoverTraces.insertTraces(connectionFactory, traces);
         traceTopicsDAO.insert(rows).block();
 
-        var fromTime = Map.of("from_time", now.minus(Duration.ofDays(10)).toString());
+        var fromTime = Map.of("from_time", now.minus(10, ChronoUnit.DAYS).toString());
         var sdk = filter(TraceField.SOURCE, Operator.EQUAL, Source.SDK.getValue());
         var cases = new ArrayList<Map.Entry<List<TraceFilter>, Map<String, String>>>();
         var firstTopic = filter(TraceField.TOPIC_ID, Operator.EQUAL, first.id().toString());
@@ -525,7 +578,7 @@ class TracesFilterByTopicResourceTest {
                         params.put("page", String.valueOf(page));
                         var inSpans = traceClient.getTraces(null, projectId, caller.apiKey(), caller.workspaceName(),
                                 listCase.getKey(), List.of(), size, params);
-                        opikConfig.getTopics().getFilter().setFirstPageWindow(io.dropwizard.util.Duration.seconds(0));
+                        opikConfig.getTopics().getFilter().setFirstPageWindow(Duration.seconds(0));
                         try {
                             var whole = traceClient.getTraces(null, projectId, caller.apiKey(), caller.workspaceName(),
                                     listCase.getKey(), List.of(), size, params);
@@ -625,7 +678,7 @@ class TracesFilterByTopicResourceTest {
      * Returns how many each topic got.
      */
     private Map<UUID, Long> notInLogs(Seed seed) {
-        var createdAt = Instant.now().minus(Duration.ofMinutes(5)).truncatedTo(ChronoUnit.MICROS);
+        var createdAt = Instant.now().minus(5, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.MICROS);
         var kinds = List.of(
                 Map.entry(Source.EXPERIMENT, VisibilityMode.DEFAULT),
                 Map.entry(Source.PLAYGROUND, VisibilityMode.DEFAULT),
