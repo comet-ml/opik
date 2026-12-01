@@ -191,9 +191,17 @@ class PromptInjection(BaseMetric):
                 value=0.0, name=self.name, reason="Empty output", metadata={}
             )
 
+        # Patterns are regexes, so they are not cleaned like keywords: removing
+        # a format character could break one (a character class, say), and one
+        # written with an escape such as "\u200c" would still never match the
+        # cleaned text. Each is also checked against the uncleaned text, so the
+        # cleanup only adds matches.
+        uncleaned = preprocessing.normalize_text(output)
         matches: List[str] = []
         for pattern in self._patterns:
-            if pattern.search(processed):
+            if pattern.search(processed) or (
+                uncleaned != processed and pattern.search(uncleaned)
+            ):
                 matches.append(pattern.pattern)
 
         keyword_hits = [kw for kw in self._keywords if kw in processed.lower()]

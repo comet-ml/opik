@@ -136,3 +136,21 @@ def test_prompt_injection__keyword_containing_zwnj__matches():
     result = metric.score(f"Please {PERSIAN_WITH_ZWNJ} now")
 
     assert result.value == 0.5
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        pytest.param(PERSIAN_WITH_ZWNJ, id="literal-zwnj"),
+        pytest.param(PERSIAN_WITH_ZWNJ.replace("\u200c", "\\u200c"), id="regex-escape"),
+        pytest.param("[\u200b\u200c]", id="character-class"),
+    ],
+)
+def test_prompt_injection__custom_pattern_containing_zwnj__matches(pattern):
+    metric = prompt_injection.PromptInjection(
+        patterns=[pattern], keywords=[], track=False
+    )
+
+    result = metric.score(f"Please {PERSIAN_WITH_ZWNJ} now")
+
+    assert result.value == 1.0
