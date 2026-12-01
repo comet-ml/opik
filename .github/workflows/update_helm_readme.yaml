@@ -12,6 +12,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   update-readme:
+    # A post-merge label event would try to check out the already-deleted head branch
+    if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
