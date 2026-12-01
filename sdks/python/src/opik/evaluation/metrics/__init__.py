@@ -40,6 +40,7 @@ from .heuristics.distribution_metrics import (
 from .heuristics.levenshtein_ratio import LevenshteinRatio
 from .heuristics.meteor import METEOR
 from .heuristics.bertscore import BERTScore
+from .heuristics.judge_human_agreement import JudgeHumanAgreement
 from .heuristics.spearman import SpearmanRanking
 from .heuristics.readability import Readability
 from .heuristics.tone import Tone
@@ -124,6 +125,7 @@ __all__ = [
     "LanguageAdherenceMetric",
     "PoliticalBiasJudge",
     "PromptUncertaintyJudge",
+    "JudgeHumanAgreement",
     "SpearmanRanking",
     "ReligiousBiasJudge",
     "RegionalBiasJudge",
