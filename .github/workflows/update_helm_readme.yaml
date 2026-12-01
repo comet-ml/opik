@@ -12,20 +12,43 @@ concurrency:
   cancel-in-progress: true
 jobs:
   update-readme:
-    # A post-merge label event would try to check out the already-deleted head branch
+    # Post-merge events (e.g. a bot adding a label) have nothing left to validate or push to
     if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+    env:
+      PUSH_MODE: ${{ contains(github.event.pull_request.labels.*.name, 'update readme') }}
     steps:
+    # A run queued while the PR was open can start after merge deleted the branch
+    - name: Check head branch still exists
+      id: branch
+      if: env.PUSH_MODE == 'true'
+      env:
+        HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      run: |
+        rc=0
+        git ls-remote --exit-code --heads "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/heads/$HEAD_REF" > /dev/null || rc=$?
+        if [ "$rc" -eq 2 ]; then
+          echo "::notice::Head branch '$HEAD_REF' no longer exists; nothing to push to."
+          echo "exists=false" >> "$GITHUB_OUTPUT"
+        elif [ "$rc" -ne 0 ]; then
+          exit "$rc"
+        else
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+        fi
+
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      if: env.PUSH_MODE != 'true' || steps.branch.outputs.exists == 'true'
       with:
-        ref: ${{ github.event.pull_request.head.ref }}
+        # Validation uses the immutable head SHA, which stays fetchable via refs/pull/N/head after
+        # branch deletion. Push mode needs the branch because helm-docs runs a plain `git push`.
+        ref: ${{ env.PUSH_MODE == 'true' && github.event.pull_request.head.ref || github.event.pull_request.head.sha }}
 
     # If the PR has the "update readme" label, generate and commit
     - name: Generate and commit helm docs
-      if: contains(github.event.pull_request.labels.*.name, 'update readme')
+      if: env.PUSH_MODE == 'true' && steps.branch.outputs.exists == 'true'
       uses: losisin/helm-docs-github-action@9e0787c426fdec38be6288bb5c0559dcb388412c # v2
       with:
         chart-search-root: deployment/helm_chart/opik
