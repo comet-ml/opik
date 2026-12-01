@@ -114,6 +114,9 @@ class GuardrailsValidationsResourceTest {
                 .customConfigs(List.of(
                         new TestDropwizardAppExtensionUtils.CustomConfig("serviceToggles.guardrailsValidationsEnabled",
                                 "true"),
+                        // The model rules these tests save and check are fine-tuning.
+                        new TestDropwizardAppExtensionUtils.CustomConfig("serviceToggles.guardrailsFineTuningEnabled",
+                                "true"),
                         // Caching on, so the tests see how often the platform is really asked.
                         new TestDropwizardAppExtensionUtils.CustomConfig("workspaceFeatures.cacheTtl", "60s"),
                         new TestDropwizardAppExtensionUtils.CustomConfig("inference.url",
