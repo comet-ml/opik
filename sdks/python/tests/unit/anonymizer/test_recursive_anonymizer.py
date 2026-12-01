@@ -569,9 +569,9 @@ class TestRecursiveAnonymizerDictKeys:
             def anonymize_text(self, data: str, **kwargs: Any) -> str:
                 return "[REDACTED]"
 
-        result = RedactEverything().anonymize({"password": "hunter2"})
+        result = RedactEverything().anonymize({"nickname": "bob"})
 
-        assert result == {"password": "[REDACTED]"}
+        assert result == {"nickname": "[REDACTED]"}
 
     def test_recursive_anonymizer__dict_keys_enabled__keys_anonymized_with_field_path(
         self,

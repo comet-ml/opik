@@ -28,7 +28,7 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
                       kept apart with a numeric suffix.
         """
         self.max_depth = max_depth
-        self.anonymize_dict_keys = anonymize_dict_keys  # betterleaks:allow
+        self.anonymize_dict_keys = anonymize_dict_keys
 
     def anonymize(
         self, data: anonymizer.AnonymizerDataType, **kwargs: Any

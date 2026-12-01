@@ -73,7 +73,7 @@ def create_anonymizer(
     return rules_anonymizer.RulesAnonymizer(
         rule_objects,
         max_depth=max_depth,
-        anonymize_dict_keys=anonymize_dict_keys,  # betterleaks:allow
+        anonymize_dict_keys=anonymize_dict_keys,
     )
 
 
