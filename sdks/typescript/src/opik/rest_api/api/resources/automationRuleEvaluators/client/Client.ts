@@ -448,9 +448,10 @@ export class AutomationRuleEvaluatorsClient {
         request: OpikApi.GetEvaluatorLogsByIdRequest = {},
         requestOptions?: AutomationRuleEvaluatorsClient.RequestOptions,
     ): Promise<core.WithRawResponse<OpikApi.LogPage>> {
-        const { size } = request;
+        const { size, traceId } = request;
         const _queryParams: Record<string, unknown> = {
             size,
+            trace_id: traceId,
         };
         const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
             this._options?.headers,
@@ -502,6 +503,82 @@ export class AutomationRuleEvaluatorsClient {
             _response.rawResponse,
             "GET",
             "/v1/private/automations/evaluators/{id}/logs",
+        );
+    }
+
+    /**
+     * Get, per rule, why an experiment trace has no score from it yet: retrying, failed or skipped. A rule with no entry has scored the trace or not reported on it
+     *
+     * @param {string} trace_id
+     * @param {OpikApi.GetOnlineScoringStatusesRequest} request
+     * @param {AutomationRuleEvaluatorsClient.RequestOptions} requestOptions - Request-specific configuration.
+     *
+     * @example
+     *     await client.automationRuleEvaluators.getOnlineScoringStatuses("trace_id")
+     */
+    public getOnlineScoringStatuses(
+        trace_id: string,
+        request: OpikApi.GetOnlineScoringStatusesRequest = {},
+        requestOptions?: AutomationRuleEvaluatorsClient.RequestOptions,
+    ): core.HttpResponsePromise<OpikApi.OnlineScoringStatusList> {
+        return core.HttpResponsePromise.fromPromise(this.__getOnlineScoringStatuses(trace_id, request, requestOptions));
+    }
+
+    private async __getOnlineScoringStatuses(
+        trace_id: string,
+        _request: OpikApi.GetOnlineScoringStatusesRequest = {},
+        requestOptions?: AutomationRuleEvaluatorsClient.RequestOptions,
+    ): Promise<core.WithRawResponse<OpikApi.OnlineScoringStatusList>> {
+        const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
+            this._options?.headers,
+            mergeOnlyDefinedHeaders({
+                "Comet-Workspace": requestOptions?.workspaceName ?? this._options?.workspaceName,
+            }),
+            requestOptions?.headers,
+        );
+        const _response = await core.fetcher({
+            url: core.url.join(
+                (await core.Supplier.get(this._options.baseUrl)) ??
+                    (await core.Supplier.get(this._options.environment)) ??
+                    environments.OpikApiEnvironment.Default,
+                `v1/private/automations/evaluators/traces/${core.url.encodePathParam(trace_id)}/scoring-statuses`,
+            ),
+            method: "GET",
+            headers: _headers,
+            queryParameters: requestOptions?.queryParams,
+            timeoutMs: (requestOptions?.timeoutInSeconds ?? this._options?.timeoutInSeconds ?? 60) * 1000,
+            maxRetries: requestOptions?.maxRetries ?? this._options?.maxRetries,
+            withCredentials: true,
+            abortSignal: requestOptions?.abortSignal,
+            fetchFn: this._options?.fetch,
+            logging: this._options.logging,
+        });
+        if (_response.ok) {
+            return {
+                data: serializers.OnlineScoringStatusList.parseOrThrow(_response.body, {
+                    unrecognizedObjectKeys: "passthrough",
+                    allowUnrecognizedUnionMembers: true,
+                    allowUnrecognizedEnumValues: true,
+                    skipValidation: true,
+                    breadcrumbsPrefix: ["response"],
+                }),
+                rawResponse: _response.rawResponse,
+            };
+        }
+
+        if (_response.error.reason === "status-code") {
+            throw new errors.OpikApiError({
+                statusCode: _response.error.statusCode,
+                body: _response.error.body,
+                rawResponse: _response.rawResponse,
+            });
+        }
+
+        return handleNonStatusCodeError(
+            _response.error,
+            _response.rawResponse,
+            "GET",
+            "/v1/private/automations/evaluators/traces/{trace_id}/scoring-statuses",
         );
     }
 }

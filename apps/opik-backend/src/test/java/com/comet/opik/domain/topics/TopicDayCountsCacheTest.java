@@ -35,6 +35,7 @@ import ru.vyarus.guicey.jdbi3.tx.TxAction;
 import ru.vyarus.guicey.jdbi3.tx.TxConfig;
 
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -113,6 +114,7 @@ class TopicDayCountsCacheTest {
                 bind(TopicWindowDAO.class).toInstance(windowDAO);
                 bind(TraceTopicsDAO.class).toInstance(traceTopicsDAO);
                 bind(TopicsMetrics.class).toInstance(TopicsMetricsReader.metrics(InMemoryMetricReader.create()));
+                bind(Clock.class).toInstance(Clock.systemUTC());
                 bind(CacheManager.class).toInstance(cache);
                 bindInterceptor(Matchers.any(), Matchers.annotatedWith(Cacheable.class),
                         new CacheInterceptor(getProvider(CacheManager.class), cacheConfiguration));

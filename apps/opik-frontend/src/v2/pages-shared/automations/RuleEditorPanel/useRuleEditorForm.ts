@@ -149,6 +149,17 @@ const withDefaultModel = <
         ),
       };
 
+const getNewJudgeDetails = (
+  uiType: UI_EVALUATORS_RULE_TYPE,
+  scope: EVALUATORS_RULE_SCOPE,
+  defaultModel: RuleDefaultModel,
+) => {
+  const details = cloneDeep(getDefaultJudgeData(uiType)[scope]);
+  return uiType === UI_EVALUATORS_RULE_TYPE.decision_model
+    ? { ...details, model: defaultModel.decisionModel }
+    : withDefaultModel(details, defaultModel);
+};
+
 const getDefaultValues = (
   ruleType: UI_EVALUATORS_RULE_TYPE,
   projectId: string | undefined,
@@ -184,12 +195,12 @@ const getDefaultValues = (
         FILTER_COLUMNS_BY_SCOPE[scope] as ColumnData<unknown>[],
       ),
     ),
-    llmJudgeDetails: withDefaultModel(
-      savedJudge
-        ? toFormLLMJudgeDetails(savedJudge, uiType)
-        : cloneDeep(getDefaultJudgeData(uiType)[scope]),
-      defaultModel,
-    ),
+    llmJudgeDetails: savedJudge
+      ? withDefaultModel(
+          toFormLLMJudgeDetails(savedJudge, uiType),
+          defaultModel,
+        )
+      : getNewJudgeDetails(uiType, scope, defaultModel),
     pythonCodeDetails:
       rule && isPythonCodeRule(rule)
         ? (rule.code as PythonCodeObject)
