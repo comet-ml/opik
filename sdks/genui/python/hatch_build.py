@@ -7,6 +7,13 @@ HERE = Path(__file__).parent
 PACKAGE_JSON = (HERE / "package.json", HERE.parent / "js" / "package.json")
 DATA = HERE / "src" / "opik_genui" / "data"
 ENGINE_DATA = DATA / "engine.json"
+TEXT_DATA = (
+    "output-shape.txt",
+    "repair.txt",
+    "query-contract.txt",
+    "schema-clickhouse-core.txt",
+    "schema-clickhouse-extended.txt",
+)
 
 
 class PackageVersionHook(MetadataHookInterface):
@@ -19,10 +26,17 @@ class PackageVersionHook(MetadataHookInterface):
         missing = [] if ENGINE_DATA.is_file() else [ENGINE_DATA]
         if not missing:
             areas = json.loads(ENGINE_DATA.read_text())["areas"]
-            prompts = (DATA / f"prompt-{area}.txt" for area in areas)
-            missing = [path for path in prompts if not path.is_file()]
+            names = [*(f"prompt-{area}.txt" for area in areas), *TEXT_DATA]
+            missing = [DATA / name for name in names if not (DATA / name).is_file()]
         if missing:
             raise RuntimeError(
                 f"{', '.join(map(str, missing))} missing; run npm run build in sdks/genui first"
             )
-        metadata["version"] = json.loads(source.read_text())["version"]
+        version = json.loads(source.read_text())["version"]
+        built = json.loads(ENGINE_DATA.read_text()).get("version")
+        if built != version:
+            raise RuntimeError(
+                f"{ENGINE_DATA} was built for version {built}, not {version}; "
+                "run npm run build in sdks/genui again"
+            )
+        metadata["version"] = version

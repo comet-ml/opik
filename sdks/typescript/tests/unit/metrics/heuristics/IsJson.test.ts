@@ -79,4 +79,24 @@ describe("IsJson Metric", () => {
     const result = await isJson.score({ output: validWithWhitespace });
     expect(result.value).toBe(1.0);
   });
+
+  it("should return 0.0 for non-string outputs", async () => {
+    const testCases: unknown[] = [
+      null,
+      undefined,
+      123,
+      0,
+      true,
+      false,
+      [1],
+      [1, 2],
+      { key: "value" },
+    ];
+
+    for (const testCase of testCases) {
+      const result = await isJson.score({ output: testCase });
+      expect(result.value).toBe(0.0);
+      expect(result.reason).toContain("not valid JSON");
+    }
+  });
 });

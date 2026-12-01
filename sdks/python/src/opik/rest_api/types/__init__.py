@@ -81,12 +81,20 @@ from .assistant_message import AssistantMessage
 from .assistant_message_role import AssistantMessageRole
 from .attachment import Attachment
 from .attachment_page import AttachmentPage
+from .attempt import Attempt
+from .attempt_status import AttemptStatus
 from .audio_url import AudioUrl
 from .audio_url_public import AudioUrlPublic
 from .audio_url_write import AudioUrlWrite
 from .auth_details_holder import AuthDetailsHolder
 from .authorization_server_metadata import AuthorizationServerMetadata
 from .authorize_context import AuthorizeContext
+from .automation_filter import AutomationFilter
+from .automation_filter_operator import AutomationFilterOperator
+from .automation_filter_public import AutomationFilterPublic
+from .automation_filter_public_operator import AutomationFilterPublicOperator
+from .automation_filter_write import AutomationFilterWrite
+from .automation_filter_write_operator import AutomationFilterWriteOperator
 from .automation_rule_evaluator import (
     AutomationRuleEvaluator,
     AutomationRuleEvaluator_LlmAsJudge,
@@ -252,12 +260,6 @@ from .comment_public import CommentPublic
 from .complete_multipart_upload_request import CompleteMultipartUploadRequest
 from .complete_multipart_upload_request_entity_type import CompleteMultipartUploadRequestEntityType
 from .completion_tokens_details import CompletionTokensDetails
-from .condition_group import ConditionGroup
-from .condition_group_public import ConditionGroupPublic
-from .condition_group_write import ConditionGroupWrite
-from .conditions import Conditions
-from .conditions_public import ConditionsPublic
-from .conditions_write import ConditionsWrite
 from .consent_response import ConsentResponse
 from .count_value_stat_public import CountValueStatPublic
 from .create_session_response import CreateSessionResponse
@@ -310,6 +312,7 @@ from .dataset_version_public import DatasetVersionPublic
 from .dataset_version_summary import DatasetVersionSummary
 from .dataset_version_summary_public import DatasetVersionSummaryPublic
 from .dataset_visibility import DatasetVisibility
+from .day_count import DayCount
 from .delete_attachments_request import DeleteAttachmentsRequest
 from .delete_attachments_request_entity_type import DeleteAttachmentsRequestEntityType
 from .delete_feedback_score import DeleteFeedbackScore
@@ -439,6 +442,8 @@ from .group_detail import GroupDetail
 from .group_details import GroupDetails
 from .guardrail import Guardrail
 from .guardrail_batch import GuardrailBatch
+from .guardrail_model import GuardrailModel
+from .guardrail_model_page import GuardrailModelPage
 from .guardrail_name import GuardrailName
 from .guardrail_policy import GuardrailPolicy
 from .guardrail_policy_execution_scope import GuardrailPolicyExecutionScope
@@ -454,6 +459,9 @@ from .guardrail_policy_rule_write_type import GuardrailPolicyRuleWriteType
 from .guardrail_policy_write import GuardrailPolicyWrite
 from .guardrail_policy_write_execution_scope import GuardrailPolicyWriteExecutionScope
 from .guardrail_result import GuardrailResult
+from .guardrail_training_run import GuardrailTrainingRun
+from .guardrail_training_run_page import GuardrailTrainingRunPage
+from .guardrail_training_run_status import GuardrailTrainingRunStatus
 from .guardrail_write import GuardrailWrite
 from .guardrail_write_name import GuardrailWriteName
 from .guardrail_write_result import GuardrailWriteResult
@@ -541,6 +549,12 @@ from .ollama_model import OllamaModel
 from .ollie_report import OllieReport
 from .ollie_report_page import OllieReportPage
 from .ollie_report_status import OllieReportStatus
+from .online_scoring_status import OnlineScoringStatus
+from .online_scoring_status_list import OnlineScoringStatusList
+from .online_scoring_status_reason import OnlineScoringStatusReason
+from .online_scoring_status_state import OnlineScoringStatusState
+from .open_router_region_response import OpenRouterRegionResponse
+from .open_router_region_response_region import OpenRouterRegionResponseRegion
 from .optimization import Optimization
 from .optimization_page_public import OptimizationPagePublic
 from .optimization_public import OptimizationPublic
@@ -552,6 +566,7 @@ from .optimization_studio_config_write import OptimizationStudioConfigWrite
 from .optimization_studio_log import OptimizationStudioLog
 from .optimization_write import OptimizationWrite
 from .optimization_write_status import OptimizationWriteStatus
+from .other_stats import OtherStats
 from .page_columns import PageColumns
 from .param import Param
 from .param_presence import ParamPresence
@@ -580,6 +595,8 @@ from .project_stat_item_object_public import (
 from .project_stats_public import ProjectStatsPublic
 from .project_stats_summary import ProjectStatsSummary
 from .project_stats_summary_item import ProjectStatsSummaryItem
+from .project_topics import ProjectTopics
+from .project_topics_status import ProjectTopicsStatus
 from .project_visibility import ProjectVisibility
 from .prompt import Prompt
 from .prompt_cache_options import PromptCacheOptions
@@ -638,12 +655,7 @@ from .retention_rule_page_public import RetentionRulePagePublic
 from .retention_rule_public import RetentionRulePublic
 from .retention_rule_public_level import RetentionRulePublicLevel
 from .retention_rule_public_retention import RetentionRulePublicRetention
-from .score_condition import ScoreCondition
-from .score_condition_operator import ScoreConditionOperator
-from .score_condition_public import ScoreConditionPublic
-from .score_condition_public_operator import ScoreConditionPublicOperator
-from .score_condition_write import ScoreConditionWrite
-from .score_condition_write_operator import ScoreConditionWriteOperator
+from .scoped_analytics_query_request import ScopedAnalyticsQueryRequest
 from .score_name import ScoreName
 from .score_name_public import ScoreNamePublic
 from .service_toggles_config import ServiceTogglesConfig
@@ -706,6 +718,7 @@ from .tool_call_type import ToolCallType
 from .tool_type import ToolType
 from .tools_param import ToolsParam
 from .tools_param_chat_completions import ToolsParamChatCompletions
+from .topic_stats import TopicStats
 from .trace import Trace
 from .trace_batch import TraceBatch
 from .trace_count_response import TraceCountResponse
@@ -745,6 +758,8 @@ from .trace_update_source import TraceUpdateSource
 from .trace_visibility_mode import TraceVisibilityMode
 from .trace_write import TraceWrite
 from .trace_write_source import TraceWriteSource
+from .unavailable_decision_model import UnavailableDecisionModel
+from .unavailable_decision_model_region import UnavailableDecisionModelRegion
 from .usage import Usage
 from .usage_by_workspace_project_user_response import UsageByWorkspaceProjectUserResponse
 from .usage_projects_response import UsageProjectsResponse
@@ -767,6 +782,16 @@ from .value_entry_source import ValueEntrySource
 from .video_url import VideoUrl
 from .video_url_public import VideoUrlPublic
 from .video_url_write import VideoUrlWrite
+from .view import View
+from .view_area import ViewArea
+from .view_input import ViewInput
+from .view_input_kind import ViewInputKind
+from .view_version import ViewVersion
+from .view_version_author import ViewVersionAuthor
+from .view_version_page import ViewVersionPage
+from .view_version_summary import ViewVersionSummary
+from .view_version_summary_author import ViewVersionSummaryAuthor
+from .view_version_type import ViewVersionType
 from .webhook import Webhook
 from .webhook_examples import WebhookExamples
 from .webhook_public import WebhookPublic
@@ -867,12 +892,20 @@ __all__ = [
     "AssistantMessageRole",
     "Attachment",
     "AttachmentPage",
+    "Attempt",
+    "AttemptStatus",
     "AudioUrl",
     "AudioUrlPublic",
     "AudioUrlWrite",
     "AuthDetailsHolder",
     "AuthorizationServerMetadata",
     "AuthorizeContext",
+    "AutomationFilter",
+    "AutomationFilterOperator",
+    "AutomationFilterPublic",
+    "AutomationFilterPublicOperator",
+    "AutomationFilterWrite",
+    "AutomationFilterWriteOperator",
     "AutomationRuleEvaluator",
     "AutomationRuleEvaluatorAction",
     "AutomationRuleEvaluatorLlmAsJudge",
@@ -1000,12 +1033,6 @@ __all__ = [
     "CompleteMultipartUploadRequest",
     "CompleteMultipartUploadRequestEntityType",
     "CompletionTokensDetails",
-    "ConditionGroup",
-    "ConditionGroupPublic",
-    "ConditionGroupWrite",
-    "Conditions",
-    "ConditionsPublic",
-    "ConditionsWrite",
     "ConsentResponse",
     "CountValueStatPublic",
     "CreateSessionResponse",
@@ -1058,6 +1085,7 @@ __all__ = [
     "DatasetVersionSummary",
     "DatasetVersionSummaryPublic",
     "DatasetVisibility",
+    "DayCount",
     "DeleteAttachmentsRequest",
     "DeleteAttachmentsRequestEntityType",
     "DeleteFeedbackScore",
@@ -1180,6 +1208,8 @@ __all__ = [
     "GroupDetails",
     "Guardrail",
     "GuardrailBatch",
+    "GuardrailModel",
+    "GuardrailModelPage",
     "GuardrailName",
     "GuardrailPolicy",
     "GuardrailPolicyExecutionScope",
@@ -1195,6 +1225,9 @@ __all__ = [
     "GuardrailPolicyWrite",
     "GuardrailPolicyWriteExecutionScope",
     "GuardrailResult",
+    "GuardrailTrainingRun",
+    "GuardrailTrainingRunPage",
+    "GuardrailTrainingRunStatus",
     "GuardrailWrite",
     "GuardrailWriteName",
     "GuardrailWriteResult",
@@ -1282,6 +1315,12 @@ __all__ = [
     "OllieReport",
     "OllieReportPage",
     "OllieReportStatus",
+    "OnlineScoringStatus",
+    "OnlineScoringStatusList",
+    "OnlineScoringStatusReason",
+    "OnlineScoringStatusState",
+    "OpenRouterRegionResponse",
+    "OpenRouterRegionResponseRegion",
     "Optimization",
     "OptimizationPagePublic",
     "OptimizationPublic",
@@ -1293,6 +1332,7 @@ __all__ = [
     "OptimizationStudioLog",
     "OptimizationWrite",
     "OptimizationWriteStatus",
+    "OtherStats",
     "PageColumns",
     "Param",
     "ParamPresence",
@@ -1319,6 +1359,8 @@ __all__ = [
     "ProjectStatsPublic",
     "ProjectStatsSummary",
     "ProjectStatsSummaryItem",
+    "ProjectTopics",
+    "ProjectTopicsStatus",
     "ProjectVisibility",
     "Prompt",
     "PromptCacheOptions",
@@ -1377,12 +1419,7 @@ __all__ = [
     "RetentionRulePublic",
     "RetentionRulePublicLevel",
     "RetentionRulePublicRetention",
-    "ScoreCondition",
-    "ScoreConditionOperator",
-    "ScoreConditionPublic",
-    "ScoreConditionPublicOperator",
-    "ScoreConditionWrite",
-    "ScoreConditionWriteOperator",
+    "ScopedAnalyticsQueryRequest",
     "ScoreName",
     "ScoreNamePublic",
     "ServiceTogglesConfig",
@@ -1445,6 +1482,7 @@ __all__ = [
     "ToolType",
     "ToolsParam",
     "ToolsParamChatCompletions",
+    "TopicStats",
     "Trace",
     "TraceBatch",
     "TraceCountResponse",
@@ -1484,6 +1522,8 @@ __all__ = [
     "TraceVisibilityMode",
     "TraceWrite",
     "TraceWriteSource",
+    "UnavailableDecisionModel",
+    "UnavailableDecisionModelRegion",
     "Usage",
     "UsageByWorkspaceProjectUserResponse",
     "UsageProjectsResponse",
@@ -1506,6 +1546,16 @@ __all__ = [
     "VideoUrl",
     "VideoUrlPublic",
     "VideoUrlWrite",
+    "View",
+    "ViewArea",
+    "ViewInput",
+    "ViewInputKind",
+    "ViewVersion",
+    "ViewVersionAuthor",
+    "ViewVersionPage",
+    "ViewVersionSummary",
+    "ViewVersionSummaryAuthor",
+    "ViewVersionType",
     "Webhook",
     "WebhookExamples",
     "WebhookPublic",

@@ -4,6 +4,7 @@ import type * as OpikApi from "../index.js";
 
 export interface AnnotationQueueAutomationPublic {
     enabled?: boolean;
-    conditions?: OpikApi.ConditionsPublic;
+    /** Items matching every filter of any one group are added. Filters are those of the traces and threads endpoints */
+    filterGroups?: OpikApi.AutomationFilterPublic[][];
     maxItemsInQueue?: number;
 }

@@ -14,6 +14,18 @@ export enum PROVIDER_TYPE {
 
 export type COMPOSED_PROVIDER_TYPE = PROVIDER_TYPE | string;
 
+export type OpenRouterRegion = "global" | "eu" | "us" | "unknown";
+
+export type UnavailableDecisionModel = {
+  model: string;
+  region: OpenRouterRegion;
+};
+
+export type OpenRouterRegionInfo = {
+  region: OpenRouterRegion;
+  unavailable_decision_models?: UnavailableDecisionModel[];
+};
+
 export interface ProviderGridOption {
   value: COMPOSED_PROVIDER_TYPE;
   label: string;
@@ -80,12 +92,16 @@ export enum PROVIDER_MODEL_TYPE {
   GPT_5_6_SOL = "gpt-5.6-sol",
   GPT_5_6_TERRA = "gpt-5.6-terra",
   GPT_6_ASTRA = "gpt-6-astra",
+  GPT_6_ASTRA_HEALTHCARE = "gpt-6-astra-healthcare",
   GPT_6_LUNA = "gpt-6-luna",
   GPT_6_SOL = "gpt-6-sol",
   GPT_6_1_SOL = "gpt-6.1-sol",
+  GPT_6_1_SOL_HEALTHCARE = "gpt-6.1-sol-healthcare",
   GPT_6_1_TERRA = "gpt-6.1-terra",
   GPT_6_2_ASTRA = "gpt-6.2-astra",
+  GPT_6_2_ASTRA_HEALTHCARE = "gpt-6.2-astra-healthcare",
   GPT_6_2_SOL = "gpt-6.2-sol",
+  GPT_6_2_SOL_HEALTHCARE = "gpt-6.2-sol-healthcare",
   GPT_IMAGE_1 = "gpt-image-1",
   GPT_IMAGE_1_MINI = "gpt-image-1-mini",
   GPT_IMAGE_1_5 = "gpt-image-1.5",
@@ -382,7 +398,10 @@ export enum PROVIDER_MODEL_TYPE {
   INCLUSIONAI_LING_3_0_TINY = "inclusionai/ling-3.0-tiny",
   INCLUSIONAI_LING_3_0_TINY_FREE = "inclusionai/ling-3.0-tiny:free",
   INCLUSIONAI_LING_3_1_FLASH = "inclusionai/ling-3.1-flash",
+  INCLUSIONAI_LING_3_2_AIR = "inclusionai/ling-3.2-air",
+  INCLUSIONAI_LING_3_2_FLASH = "inclusionai/ling-3.2-flash",
   INCLUSIONAI_LING_3_2_FLASH_FREE = "inclusionai/ling-3.2-flash:free",
+  INCLUSIONAI_LINGSANTE_3_1_AIR_VL = "inclusionai/lingsante-3.1-air-vl",
   INCLUSIONAI_RING_2_6_1T = "inclusionai/ring-2.6-1t",
   INCLUSIONAI_RING_2_6_1T_FREE = "inclusionai/ring-2.6-1t:free",
   INFERENCE_NET_SCHEMATRON_V2_SMALL = "inference-net/schematron-v2-small",
@@ -861,6 +880,7 @@ export enum PROVIDER_MODEL_TYPE {
   STEPFUN_STEP_3_5_FLASH = "stepfun/step-3.5-flash",
   STEPFUN_STEP_3_5_FLASH_FREE = "stepfun/step-3.5-flash:free",
   STEPFUN_STEP_3_7_FLASH = "stepfun/step-3.7-flash",
+  STEPFUN_STEP_5 = "stepfun/step-5",
   STEPFUN_STEP_5_PREVIEW = "stepfun/step-5-preview",
   SWITCHPOINT_ROUTER = "switchpoint/router",
   TENCENT_HUNYUAN_A13B_INSTRUCT = "tencent/hunyuan-a13b-instruct",
@@ -899,8 +919,10 @@ export enum PROVIDER_MODEL_TYPE {
   UNBIASED_PARETO_26_10_PREVIEW = "unbiased/pareto-26.10-preview",
   UNBIASED_PARETO_26_9 = "unbiased/pareto-26.9",
   UNDI95_REMM_SLERP_L2_13B = "undi95/remm-slerp-l2-13b",
+  UPSTAGE_SOLAR_MINI_4_5 = "upstage/solar-mini-4-5",
   UPSTAGE_SOLAR_MINI4 = "upstage/solar-mini4",
   UPSTAGE_SOLAR_PRO_3 = "upstage/solar-pro-3",
+  UPSTAGE_SOLAR_PRO_4_CONTRIBUTOR = "upstage/solar-pro-4-contributor",
   UPSTAGE_SOLAR_PRO4 = "upstage/solar-pro4",
   WRITER_PALMYRA_X5 = "writer/palmyra-x5",
   X_AI_GROK_3 = "x-ai/grok-3",
@@ -930,6 +952,7 @@ export enum PROVIDER_MODEL_TYPE {
   XIAOMI_MIMO_V2_5 = "xiaomi/mimo-v2.5",
   XIAOMI_MIMO_V2_5_PRO = "xiaomi/mimo-v2.5-pro",
   XIAOMI_MIMO_V2_6_FLASH = "xiaomi/mimo-v2.6-flash",
+  XIAOMI_MIMO_V2_6_FLASH_MOPD = "xiaomi/mimo-v2.6-flash-mopd",
   XIAOMI_MIMO_V2_6_PRO = "xiaomi/mimo-v2.6-pro",
   XIAOMI_MIMO_V2_6_PRO_ULTRASPEED = "xiaomi/mimo-v2.6-pro-ultraspeed",
   XINGCHEN_AGI_XING4_0_29B_A4B_FREE = "xingchen-agi/xing4.0-29b-a4b:free",
@@ -964,9 +987,13 @@ export enum PROVIDER_MODEL_TYPE {
   DEEPSEEK_DEEPSEEK_FLASH_LATEST = "~deepseek/deepseek-flash-latest",
   DEEPSEEK_DEEPSEEK_PRO_LATEST = "~deepseek/deepseek-pro-latest",
   DEEPSEEK_DEEPSEEK_V4_FLASH_LATEST = "~deepseek/deepseek-v4-flash-latest",
+  GOOGLE_GEMINI_CARBON_LATEST = "~google/gemini-carbon-latest",
   GOOGLE_GEMINI_FLASH_LATEST = "~google/gemini-flash-latest",
+  GOOGLE_GEMINI_HYDROGEN_LATEST = "~google/gemini-hydrogen-latest",
+  GOOGLE_GEMINI_NEON_LATEST = "~google/gemini-neon-latest",
   GOOGLE_GEMINI_PRO_LATEST = "~google/gemini-pro-latest",
   MOONSHOTAI_KIMI_LATEST = "~moonshotai/kimi-latest",
+  MOONSHOTAI_KIMI_PRO_LATEST = "~moonshotai/kimi-pro-latest",
   OPENAI_GPT_ASTRA_LATEST = "~openai/gpt-astra-latest",
   OPENAI_GPT_LATEST = "~openai/gpt-latest",
   OPENAI_GPT_LUNA_LATEST = "~openai/gpt-luna-latest",
@@ -1053,6 +1080,7 @@ export enum PROVIDER_MODEL_TYPE {
   VERTEX_AI_GEMINI_4_CARBON_CYBER_PERMISSIVE = "vertex_ai/gemini-4-carbon-cyber-permissive",
   VERTEX_AI_GEMINI_4_HYDROGEN = "vertex_ai/gemini-4-hydrogen",
   VERTEX_AI_GEMINI_4_NEON = "vertex_ai/gemini-4-neon",
+  VERTEX_AI_GEMINI_4_NEON_CYBER_PERMISSIVE = "vertex_ai/gemini-4-neon-cyber-permissive",
   VERTEX_AI_GEMINI_OMNI_1_1_FLASH = "vertex_ai/gemini-omni-1.1-flash",
   VERTEX_AI_GEMINI_OMNI_1_1_FLASH_PREVIEW = "vertex_ai/gemini-omni-1.1-flash-preview",
   VERTEX_AI_GEMINI_OMNI_1_2_FLASH = "vertex_ai/gemini-omni-1.2-flash",

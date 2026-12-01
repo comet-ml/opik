@@ -1589,6 +1589,16 @@ public class SpanDAO {
             ;
             """;
 
+    private static final String SELECT_TRACE_IDS_BY_SPAN_IDS = """
+            SELECT DISTINCT trace_id
+            FROM spans
+            WHERE workspace_id = :workspace_id
+            AND id IN :ids
+            <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
+            SETTINGS log_comment = '<log_comment>'
+            ;
+            """;
+
     /**
      * Split-A of the span stats: the per-project span aggregates, computed in the level that reads {@code spans FINAL}
      * ({@code spans_stats}). When {@code spans} is a {@code Distributed} table, each subquery reading it runs on the
@@ -2183,7 +2193,7 @@ public class SpanDAO {
 
                         return SpanJsonRowMapper.toJsonRow(span, userName, workspaceId, nowForBatch, cost,
                                 costVersion, spanColumnsNonNullable(),
-                                configuration.getResponseFormatting().getTruncationSize());
+                                configuration.getResponseFormatting().getTruncationSize(), streamPayloads());
                     });
         });
     }
@@ -2202,9 +2212,7 @@ public class SpanDAO {
                     .bind("start_time", span.startTime().toString())
                     .bind("model", StringUtils.defaultIfBlank(span.model(), ""))
                     .bind("provider", StringUtils.defaultIfBlank(span.provider(), ""));
-            StreamedPayload.bind(statement,
-                    TruncationUtils.toJsonString(span.input()),
-                    TruncationUtils.toJsonString(span.output()),
+            StreamedPayload.bind(statement, streamPayloads(), span.input(), span.output(),
                     Objects.toString(span.metadata(), ""));
             if (span.parentSpanId() != null) {
                 statement.bind("parent_span_id", span.parentSpanId());
@@ -2485,11 +2493,13 @@ public class SpanDAO {
                 .ifPresent(environment -> statement.bind("environment", environment));
     }
 
-    private static void bindStreamedPayload(SpanUpdate spanUpdate, Statement statement) {
-        StreamedPayload.bind(statement,
-                Objects.toString(spanUpdate.input(), null),
-                Objects.toString(spanUpdate.output(), null),
+    private void bindStreamedPayload(SpanUpdate spanUpdate, Statement statement) {
+        StreamedPayload.bind(statement, streamPayloads(), spanUpdate.input(), spanUpdate.output(),
                 Objects.toString(spanUpdate.metadata(), null));
+    }
+
+    private boolean streamPayloads() {
+        return configuration.getDatabaseAnalytics().isStreamPayloads();
     }
 
     private ST newUpdateTemplate(SpanUpdate spanUpdate, String sql, boolean isManualCostExist, String queryName,
@@ -3328,6 +3338,8 @@ public class SpanDAO {
                     filterQueryBuilder.bind(statement, filters, FilterStrategy.SPAN);
                     filterQueryBuilder.bind(statement, filters, FilterStrategy.FEEDBACK_SCORES);
                     filterQueryBuilder.bind(statement, filters, FilterStrategy.FEEDBACK_SCORES_IS_EMPTY);
+                    FilterQueryBuilder.bindSpanTraceWindow(statement, filters, spanSearchCriteria.projectId(),
+                            spanSearchCriteria.uuidFromTime(), spanSearchCriteria.uuidToTime());
                 });
         Optional.ofNullable(spanSearchCriteria.lastReceivedSpanId())
                 .ifPresent(lastReceivedSpanId -> statement.bind("last_received_span_id", lastReceivedSpanId));
@@ -3372,6 +3384,32 @@ public class SpanDAO {
      */
     private Optional<Long[]> idWeeks(Collection<UUID> ids) {
         return WeeklyPartitions.weeksOf(ids).map(weeks -> weeks.toArray(Long[]::new));
+    }
+
+    @WithSpan
+    public Mono<Set<UUID>> getTraceIdsBySpanIds(@NonNull Set<UUID> spanIds) {
+        if (spanIds.isEmpty()) {
+            return Mono.just(Set.of());
+        }
+
+        return Mono.from(connectionFactory.create())
+                .flatMapMany(connection -> makeFluxContextAware((userName, workspaceId) -> {
+                    var template = getSTWithLogComment(SELECT_TRACE_IDS_BY_SPAN_IDS, "get_trace_ids_by_span_ids",
+                            workspaceId, userName, spanIds.size());
+
+                    var idWeeks = idWeeks(spanIds);
+                    idWeeks.ifPresent(_ -> template.add("id_weeks", true));
+
+                    var statement = connection.createStatement(template.render())
+                            .bind("ids", spanIds.toArray(UUID[]::new))
+                            .bind("workspace_id", workspaceId);
+
+                    idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
+
+                    return Flux.from(statement.execute());
+                }))
+                .flatMap(result -> result.map((row, rowMetadata) -> row.get("trace_id", UUID.class)))
+                .collect(Collectors.toSet());
     }
 
     @WithSpan

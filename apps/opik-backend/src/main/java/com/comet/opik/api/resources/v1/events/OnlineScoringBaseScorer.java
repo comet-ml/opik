@@ -4,6 +4,7 @@ import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorType;
+import com.comet.opik.api.events.OrganizationScopedMessage;
 import com.comet.opik.api.events.RedisSubscriberMessage;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.TraceField;
@@ -12,9 +13,11 @@ import com.comet.opik.domain.FeedbackScoreService;
 import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TraceSearchCriteria;
 import com.comet.opik.domain.TraceService;
+import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.OnlineScoringStreamConfigurationAdapter;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.utils.AsyncUtils;
 import jakarta.validation.constraints.NotNull;
 import lombok.NonNull;
 import org.apache.commons.lang3.StringUtils;
@@ -150,6 +153,19 @@ public abstract class OnlineScoringBaseScorer<M extends RedisSubscriberMessage> 
     }
 
     /**
+     * Logs a failed evaluation to the rule's logs. Only a refusal's message is shown: any other message in the chain
+     * can be what the provider answered, so for those only the type is.
+     */
+    protected static void logScoringFailure(@NonNull Logger userFacingLogger, String idName, Object id,
+            String ruleName, @NonNull Throwable error) {
+        ProviderFailures.refusalMessage(error).ifPresentOrElse(
+                reason -> userFacingLogger.error("Scoring request refused, {} '{}', rule '{}', reason '{}'",
+                        idName, id, ruleName, reason),
+                () -> userFacingLogger.error("Unexpected error while scoring {} '{}' with rule '{}', error type '{}'",
+                        idName, id, ruleName, ProviderFailures.rootType(error)));
+    }
+
+    /**
      * Propagates the workspace/user the message belongs to onto the reactive context for the whole
      * scoring chain (feedback-score persistence reads it). Per-message throughput and error metrics are
      * attributed automatically by {@link BaseRedisSubscriber} from {@link #messageContext(Object)}.
@@ -160,10 +176,11 @@ public abstract class OnlineScoringBaseScorer<M extends RedisSubscriberMessage> 
         return doScore(message)
                 // Sourced from the message (resolved from RequestContext.WORKSPACE_NAME at trace-event
                 // publish time).
-                .contextWrite(ctx -> ctx
+                .contextWrite(ctx -> AsyncUtils.setOrganizationId(ctx
                         .put(RequestContext.WORKSPACE_ID, message.workspaceId())
                         .put(RequestContext.WORKSPACE_NAME, workspaceName)
-                        .put(RequestContext.USER_NAME, message.userName()));
+                        .put(RequestContext.USER_NAME, message.userName()),
+                        message instanceof OrganizationScopedMessage scoped ? scoped.organizationId() : null));
     }
 
     /**
