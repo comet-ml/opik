@@ -4,6 +4,9 @@
   color: var(--ov-text-primary);
   font: var(--ov-type-body-small);
 }
+.ov-view[data-fill] {
+  height: 100%;
+}
 .ov-view .ov-frame {
   display: block;
   width: 100%;

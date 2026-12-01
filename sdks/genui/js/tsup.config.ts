@@ -18,7 +18,7 @@ export default defineConfig([
     external: ["react", "react/jsx-runtime", "react-dom"],
   },
   {
-    entry: { vega: "libraries/vega.ts" },
+    entry: { vega: "libraries/vega.ts", table: "libraries/table.ts" },
     outDir: "dist/libraries",
     format: ["iife"],
     target: "es2020",

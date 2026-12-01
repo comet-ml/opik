@@ -274,6 +274,7 @@ class BaseTrackDecorator(abc.ABC):
                     opik_distributed_trace_headers=track_start_options.opik_distributed_trace_headers,
                     track_options=track_options,
                     finally_callback=self._after_call,
+                    opik_args_data=track_start_options.opik_args,
                 )
                 return result
             except Exception as exception:
@@ -312,6 +313,7 @@ class BaseTrackDecorator(abc.ABC):
                     opik_distributed_trace_headers=track_start_options.opik_distributed_trace_headers,
                     track_options=track_options,
                     finally_callback=self._after_call,
+                    opik_args_data=track_start_options.opik_args,
                 )
                 return result
             except Exception as exception:

@@ -205,7 +205,7 @@ class TopicsAlgorithmFixtureTest {
                 .containsExactly(fixture.javaGroups);
         var clustering = DISCOVERY.cluster(window(), 10);
 
-        var discovered = clustering.finish(AuthorAnswer.parse(fixture.discoveryAnswer));
+        var discovered = TopicsTestAlgorithm.finished(clustering.finish(AuthorAnswer.parse(fixture.discoveryAnswer)));
 
         var want = fixture.expected.get("discovery");
         var prototypes = want.get("prototypes");
@@ -230,7 +230,8 @@ class TopicsAlgorithmFixtureTest {
     @Test
     @DisplayName("the labeller over a saved discovery run labels the window as the run did")
     void labellerMatchesDiscovery() {
-        var discovered = DISCOVERY.cluster(window(), 10).finish(AuthorAnswer.parse(fixture.discoveryAnswer));
+        var discovered = TopicsTestAlgorithm.finished(
+                DISCOVERY.cluster(window(), 10).finish(AuthorAnswer.parse(fixture.discoveryAnswer)));
         var topics = IntStream.range(0, discovered.topics().size())
                 .mapToObj(t -> TopicsTestAlgorithm.topic(WORKSPACE_ID, PROJECT_ID)
                         .name(discovered.topics().get(t).name())
@@ -240,8 +241,10 @@ class TopicsAlgorithmFixtureTest {
                 .toList();
         assertThat(discovered.otherPrototypes()).isNotEmpty();
 
-        var labels = DISCOVERY.labeller(topics, new PrototypeVectors(discovered.otherPrototypes())).orElseThrow()
-                .label(fixture.vectors);
+        int d = TopicEmbedding.DIMENSIONS;
+        var vectors = IntStream.range(0, fixture.vectors.length / d)
+                .mapToObj(i -> Arrays.copyOfRange(fixture.vectors, i * d, (i + 1) * d)).toList();
+        var labels = DISCOVERY.labeller(topics, new PrototypeVectors(discovered.otherPrototypes())).label(vectors);
 
         assertThat(labels).containsExactly(Arrays.stream(discovered.labels())
                 .mapToObj(label -> label == TopicAlgorithm.OTHER ? TraceTopic.OTHER : topics.get(label).id())

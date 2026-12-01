@@ -56,11 +56,13 @@ public interface Field {
     String SOURCE_QUERY_PARAM = "source";
     String ENVIRONMENT_QUERY_PARAM = "environment";
     String TRACE_ID_QUERY_PARAM = "trace_id";
+    String TRACE_QUERY_PARAM = "trace";
     String SPAN_ID_QUERY_PARAM = "span_id";
     String ANNOTATION_QUEUE_IDS_QUERY_PARAM = "annotation_queue_ids";
     String COMMENTS_QUERY_PARAM = "comments";
     String EXPERIMENT_ID_QUERY_PARAM = "experiment_id";
     String EXPERIMENT_IDS_QUERY_PARAM = "experiment_ids";
+    String TOPIC_ID_QUERY_PARAM = "topic_id";
     String WEBHOOK_URL_QUERY_PARAM = "webhook_url";
     String ALERT_TYPE_QUERY_PARAM = "alert_type";
     String ENABLED_QUERY_PARAM = "enabled";

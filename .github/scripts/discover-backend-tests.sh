@@ -3,10 +3,10 @@ set -euo pipefail
 
 NUM_GROUPS=16
 UNIT_TIMEOUT=10
-INTEGRATION_TIMEOUT=20
+INTEGRATION_TIMEOUT=25
 # Per-test timeout handed to JUnit, overriding the default in junit-platform.properties.
 # CI reruns failures 3 times, so a deterministic hang costs 4x these values: 8m against the 10m
-# unit wall, 16m against the 20m integration wall. Both must stay under their job timeout above,
+# unit wall, 16m against the 25m integration wall. Both must stay under their job timeout above,
 # or the job is cancelled before Surefire can name the offending test.
 UNIT_TEST_TIMEOUT=2m
 INTEGRATION_TEST_TIMEOUT=4m
