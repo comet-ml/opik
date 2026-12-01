@@ -16,6 +16,7 @@ import io.opentelemetry.proto.common.v1.InstrumentationScope;
 import io.opentelemetry.proto.common.v1.KeyValue;
 import io.opentelemetry.proto.trace.v1.Span;
 import io.opentelemetry.proto.trace.v1.Status;
+import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
@@ -588,12 +589,14 @@ public class OpenTelemetryMapper {
      * {@link #toOpikSpan} stores them in the span metadata under their own keys, e.g. {@code service.name}, and
      * the scope as {@code otel.scope.name} and {@code otel.scope.version}. {@code opik.*} resource attributes are
      * instructions to Opik, not data, so they are skipped, except {@code opik.metadata.*}, which is kept as is.
-     * Keys Opik sets itself (see {@link #RESERVED_METADATA_KEYS}) are skipped too.
+     * Keys Opik sets itself (see {@link #RESERVED_METADATA_KEYS}) are skipped too, also when given as
+     * {@code opik.metadata.<key>}, so a resource attribute can't group spans into a thread.
      */
-    public static List<KeyValue> toMetadataAttributes(List<KeyValue> resourceAttributes,
-            InstrumentationScope scope) {
+    public static List<KeyValue> toMetadataAttributes(@NonNull List<KeyValue> resourceAttributes,
+            @NonNull InstrumentationScope scope) {
         var resource = resourceAttributes.stream()
-                .filter(attribute -> !RESERVED_METADATA_KEYS.contains(attribute.getKey()))
+                .filter(attribute -> !RESERVED_METADATA_KEYS
+                        .contains(StringUtils.removeStart(attribute.getKey(), OPIK_METADATA_PREFIX)))
                 .<KeyValue>mapMulti((attribute, downstream) -> {
                     if (attribute.getKey().startsWith(OPIK_METADATA_PREFIX)) {
                         downstream.accept(attribute);
@@ -618,7 +621,7 @@ public class OpenTelemetryMapper {
      * Returns the span with the given attributes placed before its own, so that a span attribute that writes the
      * same metadata key comes later and wins.
      */
-    public static Span withLeadingAttributes(Span otelSpan, List<KeyValue> attributes) {
+    public static Span withLeadingAttributes(@NonNull Span otelSpan, @NonNull List<KeyValue> attributes) {
         if (attributes.isEmpty()) {
             return otelSpan;
         }
