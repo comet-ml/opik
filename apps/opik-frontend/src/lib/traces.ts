@@ -652,6 +652,51 @@ const extractTextFieldFromTruncatedJson = (
   return undefined;
 };
 
+const JSON_STRING_VALUE = String.raw`"((?:[^"\\]|\\.)*)"`;
+const TEXT_PART_PATTERNS = [
+  new RegExp(String.raw`"type":"text","content":` + JSON_STRING_VALUE, "g"),
+  new RegExp(
+    String.raw`"content":` + JSON_STRING_VALUE + String.raw`,"type":"text"`,
+    "g",
+  ),
+];
+
+/**
+ * GenAI semantic-convention messages in a truncated JSON string: returns the last complete text part
+ * of the last user message (input) or assistant message (output). A large inline blob part gets the
+ * payload truncated, so the string can't be parsed and the generic field scan would pick the first
+ * text it finds, usually the system prompt.
+ */
+const extractLastTextPartFromTruncatedJson = (
+  jsonString: string,
+  config: PrettifyMessageConfig,
+): string | undefined => {
+  if (!jsonString.includes('"parts":')) return undefined;
+
+  const role = config.type === "input" ? "user" : "assistant";
+  const start = jsonString.lastIndexOf(`"role":"${role}"`);
+  if (start === -1) return undefined;
+  const end = jsonString.indexOf('"role":', start + 1);
+  const message = jsonString.slice(start, end === -1 ? undefined : end);
+
+  const texts = TEXT_PART_PATTERNS.flatMap((pattern) =>
+    [...message.matchAll(pattern)].map((match) => ({
+      index: match.index,
+      value: match[1],
+    })),
+  ).sort((a, b) => a.index - b.index);
+
+  for (const text of texts.reverse()) {
+    try {
+      const value = JSON.parse(`"${text.value}"`);
+      if (isString(value) && value.length > 0) return value;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+};
+
 export const prettifyMessage = (
   message: object | string | undefined,
   config: PrettifyMessageConfig = {
@@ -659,7 +704,9 @@ export const prettifyMessage = (
   },
 ): PrettifyMessageResponse => {
   if (isString(message)) {
-    const extracted = extractTextFieldFromTruncatedJson(message, config);
+    const extracted =
+      extractLastTextPartFromTruncatedJson(message, config) ??
+      extractTextFieldFromTruncatedJson(message, config);
     return {
       message: extracted || message,
       prettified: true,
