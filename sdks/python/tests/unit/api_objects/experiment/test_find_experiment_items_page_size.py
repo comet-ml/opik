@@ -480,6 +480,26 @@ def test_get_items__non_positive_max_results_reaches_no_compare_request(max_resu
     assert experiment.get_items(max_results=max_results) == []
 
 
+@pytest.mark.parametrize(
+    "max_results, expected_count",
+    [({}, 10_000), ({"max_results": None}, 10_001)],
+)
+def test_get_items__more_than_10000_items__none_reads_every_item(
+    max_results, expected_count
+):
+    http_client = _RecordingHttpxClient(total=10_001)
+    rest_client = Mock()
+    rest_client._client_wrapper = types.SimpleNamespace(httpx_client=http_client)
+    rest_client.datasets.get_dataset_by_identifier.return_value = types.SimpleNamespace(
+        id="some-dataset-id"
+    )
+    experiment = _experiment(experiments_client_module.ExperimentsClient(rest_client))
+
+    items = experiment.get_items(**max_results)
+
+    assert len(items) == expected_count
+
+
 def test_public_read_signatures__page_size_and_num_threads_are_keyword_only():
     """Positional order is a contract; these two were never meant to be part of it."""
     import inspect
