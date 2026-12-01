@@ -23,6 +23,7 @@ from opik import exceptions as opik_exceptions
 from opik.api_objects.prompt import Prompt, ChatPrompt
 from .dataset import export_single_dataset
 from .experiment import (
+    close_experiment_manifest,
     export_experiment_by_id,
     export_collected_trace_ids,
 )
@@ -389,6 +390,7 @@ def _export_all_experiments(
                 future_to_exp[future] = exp
             for future in as_completed(future_to_exp):
                 exp = future_to_exp[future]
+                exp_manifest = None
                 try:
                     exp_stats, file_written, exp_manifest = future.result()
                     if file_written:
@@ -407,6 +409,9 @@ def _export_all_experiments(
                     )
                     had_errors = True
                 finally:
+                    # The batch trace export below does not use the manifest,
+                    # so it is done once its trace IDs are read.
+                    close_experiment_manifest(exp_manifest)
                     progress.update(
                         task, advance=1, description=f"Experiment: {exp.name}"
                     )
