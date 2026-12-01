@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import compact from "lodash/compact";
 import difference from "lodash/difference";
+import isArray from "lodash/isArray";
 import isEqual from "lodash/isEqual";
 import keyBy from "lodash/keyBy";
 import omit from "lodash/omit";
@@ -77,7 +78,7 @@ const useFilterChips = ({
     string[]
   >(getSeenDefaultPinnedChipsStorageKey(tableId));
   const seenDefaults = useMemo(
-    () => (Array.isArray(seenDefaultPinned) ? seenDefaultPinned : []),
+    () => (isArray(seenDefaultPinned) ? seenDefaultPinned : []),
     [seenDefaultPinned],
   );
 
