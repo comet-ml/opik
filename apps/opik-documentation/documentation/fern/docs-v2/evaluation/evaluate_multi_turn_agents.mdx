@@ -1,0 +1,198 @@
+---
+headline: Evaluate multi-turn agents
+og:description: Test chatbots and multi-turn agents with test suites, where each
+  test case is a conversation and assertions judge the whole conversation.
+og:site_name: Opik Documentation
+og:title: Evaluate Multi-Turn Agents - Opik
+subtitle: Test whole conversations with test suite assertions
+title: Evaluate multi-turn agents
+---
+
+A chatbot or multi-turn agent is hard to test with single questions, because its behavior depends on
+how the conversation goes. With `opik.run_multi_turn_tests`, each test case of a
+[test suite](/evaluation/advanced/building-test-suites) is a conversation with your agent, and the suite
+assertions judge the whole conversation, tool calls included.
+
+<Frame>
+  <img src="/img/evaluation/multi_turn_evaluation.png" />
+</Frame>
+
+## Overview
+
+To test a multi-turn agent, you need three things:
+
+1. **A test suite.** Each test case describes one conversation in its `data`, for example who the user
+   is and what they want. Its assertions describe what the agent must do in that conversation.
+2. **A conversation task.** A function `task(data, thread_id)` that runs one conversation: it gets each
+   user message and sends it to your agent with the `thread_id`.
+3. **A call to `opik.run_multi_turn_tests(test_suite=suite, task=task)`.** It runs the task for each test
+   case and checks the assertions.
+
+## Create the test suite
+
+Add one test case for each conversation that you want to test. You choose the keys of `data`, because
+your conversation task reads them:
+
+```python title="Create the test suite" maxLines=1000 wordWrap
+import opik
+
+suite = opik.Opik().get_or_create_test_suite(
+    name="<agent-name>-conversations",
+    project_name="<project-name>",
+    global_assertions=["<a rule that the agent follows in every conversation>"],
+)
+
+suite.insert(
+    [
+        {
+            "description": "<the behavior this conversation tests>",
+            "data": {
+                "persona": "<who the user is, what they want and how they talk>",
+                "max_turns": 5,
+            },
+            "assertions": ["<what the agent must do in this conversation>"],
+        },
+    ]
+)
+```
+
+<Tip>
+  To keep the test cases in a JSON or YAML file next to your agent code, see
+  [Sync test suites from a file](/evaluation/advanced/sync_test_suites).
+</Tip>
+
+## Write the conversation task
+
+The conversation task plays the user and calls your agent once for each user message, always with the
+same `thread_id`. Use the Opik simulated user, or write your own:
+
+<CodeBlocks>
+```python title="Use the Opik simulated user" maxLines=1000 wordWrap
+import opik
+from opik.simulation import SimulatedUser
+
+
+@opik.track
+def my_agent(message: str, thread_id: str) -> str:
+    ...  # Call your agent and return its reply.
+
+
+def conversation(data: dict, thread_id: str) -> None:
+    user = SimulatedUser(persona=data["persona"], track=False)
+    messages = []
+    for _ in range(data.get("max_turns", 5)):
+        message = user.generate_response(messages)
+        reply = my_agent(message, thread_id=thread_id)
+        messages += [
+            {"role": "user", "content": message},
+            {"role": "assistant", "content": reply},
+        ]
+
+
+result = opik.run_multi_turn_tests(test_suite=suite, task=conversation)
+print(f"Pass rate: {result.pass_rate:.0%}")
+```
+```python title="Write your own user" maxLines=1000 wordWrap
+import opik
+
+
+@opik.track
+def my_agent(message: str, thread_id: str) -> str:
+    ...  # Call your agent and return its reply.
+
+
+def next_user_message(data: dict, messages: list) -> str | None:
+    ...  # Return the next user message, or None to end the conversation.
+
+
+def conversation(data: dict, thread_id: str) -> None:
+    messages = []
+    while (message := next_user_message(data, messages)) is not None:
+        reply = my_agent(message, thread_id=thread_id)
+        messages += [
+            {"role": "user", "content": message},
+            {"role": "assistant", "content": reply},
+        ]
+
+
+result = opik.run_multi_turn_tests(test_suite=suite, task=conversation)
+print(f"Pass rate: {result.pass_rate:.0%}")
+```
+</CodeBlocks>
+
+- **Opik simulated user:** an LLM plays the `persona` and writes each message from the conversation so
+  far. Create it with `track=False`, so that its LLM calls are not logged as turns of the conversation.
+- **Your own user:** any logic that gives the next message, for example a fixed list of messages, a user
+  simulator that you already have, or a rule that ends the conversation when a goal is reached. A fixed
+  list makes a test repeatable, because every run sends the same messages.
+
+`run_multi_turn_tests` takes the same options as `opik.run_tests`, for example `experiment_name` and
+`worker_threads`.
+
+## Requirements for your agent
+
+- **Track the agent's entry point**, with `@opik.track` or an [integration](/integrations/overview). Each
+  call to it is one turn of the conversation: its input is the user message, and its output is the
+  agent's reply. If the input has other arguments than the message and `thread_id`, Opik shows the whole
+  input as JSON. If the conversation has no tracked calls, the test case fails.
+- **Pass the `thread_id` to the agent.** An agent that keeps memory uses it to find the conversation.
+- **Call the agent in the same process as the test.** Opik reads the conversation from the spans that the
+  test process logs. If the agent runs in another thread, give it the trace context with
+  `opik_context.get_distributed_trace_headers()`:
+
+  ```python title="Agent in another thread" maxLines=1000 wordWrap
+  from opik import opik_context
+
+  headers = opik_context.get_distributed_trace_headers()
+  pool.submit(my_agent, message, thread_id=thread_id, opik_distributed_trace_headers=headers)
+  ```
+
+An agent that runs in another service is not supported yet.
+
+## Analyze the results
+
+`run_multi_turn_tests` prints a summary with a link to the experiment in Opik, and returns the result,
+for example `result.pass_rate`. In the experiment, each test case shows if it passed. Click a test case to
+see its data, the conversation, and the result and reason of each assertion:
+
+<Frame>
+  <img src="/img/evaluation/multi_turn_test_suite_results.png" alt="A multi-turn test case with its data, the conversation, and the result and reason of each assertion" />
+</Frame>
+
+<Tip>
+  Click **Trace** to see the full conversation trace: each call to your agent, with its tool calls and
+  LLM calls. To learn how the judge checks assertions against the conversation and its spans, see
+  [How assertions are judged](/evaluation/advanced/building-test-suites#how-assertions-are-judged).
+</Tip>
+
+## Replace external services
+
+To test your agent with its real code, replace only the services that it calls, such as APIs and
+databases, with test doubles. Each test case can describe the state of these services in its `data`. A
+test double reads the test case of the current conversation from the trace input, which also works when
+conversations run in parallel:
+
+```python title="Test double for an external service" maxLines=1000 wordWrap
+from unittest import mock
+
+from opik import opik_context
+
+
+class FakeService:
+    def get(self, key):
+        test_case = opik_context.get_current_trace_data().input
+        return test_case["service_state"].get(key)
+
+
+with mock.patch.object(my_agent_module, "service", FakeService()):
+    opik.run_multi_turn_tests(test_suite=suite, task=conversation)
+```
+
+To start from an earlier conversation, put its messages in the test case `data`, and load them into your
+agent's memory for the `thread_id` before the first turn.
+
+## Next steps
+
+- [Building test suites](/evaluation/advanced/building-test-suites)
+- [Sync test suites from a file](/evaluation/advanced/sync_test_suites)
+- [Evaluate agent trajectories](/evaluation/advanced/evaluate_agent_trajectory)

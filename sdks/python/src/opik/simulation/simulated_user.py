@@ -20,6 +20,7 @@ class SimulatedUser:
         persona: str,
         model: Optional[str] = None,
         fixed_responses: Optional[List[str]] = None,
+        track: bool = True,
     ):
         """
         Initialize a simulated user.
@@ -30,6 +31,7 @@ class SimulatedUser:
                 central default model resolved by `get_default_model_name()`
                 (override with `OPIK_DEFAULT_LLM`).
             fixed_responses: Optional list of predefined responses to cycle through
+            track: Whether to log the simulated user's LLM calls as spans.
         """
         self.persona = persona
         self.model = model or get_default_model_name()
@@ -37,7 +39,7 @@ class SimulatedUser:
         self._response_index = 0
 
         # Initialize LLM backend using models_factory for consistency
-        self._llm = get_model(model_name=self.model)
+        self._llm = get_model(model_name=self.model, track=track)
 
     def generate_response(self, conversation_history: List[Dict[str, str]]) -> str:
         """
