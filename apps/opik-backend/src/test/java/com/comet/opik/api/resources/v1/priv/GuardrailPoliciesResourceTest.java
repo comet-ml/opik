@@ -355,8 +355,9 @@ class GuardrailPoliciesResourceTest {
         // The prompt is trimmed; the model id is kept as the one setting of its rule.
         assertThat(withPrompt.rules()).containsExactly(
                 rule(GuardrailType.CUSTOM_CLASSIFIER, "{\"prompt\":\"Does the text promise a refund?\"}"));
-        assertThat(withModel.rules()).containsExactly(modelRule(modelId),
-                rule(GuardrailType.PROMPT_INJECTION, "{}"));
+        // Rules are read back in type order.
+        assertThat(withModel.rules()).containsExactly(rule(GuardrailType.PROMPT_INJECTION, "{}"),
+                modelRule(modelId));
 
         // An update swaps one shape for the other.
         try (var response = request(workspace, "/" + withPrompt.id()).put(Entity.json(policy("with-prompt",

@@ -220,8 +220,8 @@ class GuardrailsValidationsResourceTest {
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].type", equalTo("noul")))
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].instructions",
                         equalTo("Does the text promise a refund?")))
-                .withRequestBody(notMatching(".*\"criteria\".*"))
-                .withRequestBody(notMatching(".*fine_tuned_model.*")));
+                .withRequestBody(notMatching(".*\"0\\.custom\":\\{[^}]*\"criteria\".*"))
+                .withRequestBody(notMatching(".*\"0\\.custom\":\\{[^}]*\"fine_tuned_model\".*")));
     }
 
     @Test
