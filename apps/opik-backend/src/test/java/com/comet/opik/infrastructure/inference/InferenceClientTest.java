@@ -217,7 +217,7 @@ class InferenceClientTest {
     }
 
     @Test
-    void submitTrainingRunTakesAConfigObject() {
+    void submitTrainingRunRejectsAnEmptyConfig() {
         var request = trainingRunRequest().toBuilder().config(NODES.objectNode()).build();
 
         assertThatThrownBy(() -> client.submitTrainingRun(request, later()))

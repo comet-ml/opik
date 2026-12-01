@@ -189,17 +189,17 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
         return new ModelRule(index, descriptor, model.prompt(), servingModel);
     }
 
-    /** The model a rule names, from the models cache: the workspace's, with a serving run to answer with. */
+    /**
+     * The model a rule names, from the models cache, held to the rule of {@link GuardrailModelRules}: the workspace's,
+     * with a serving run to answer with.
+     */
     private GuardrailModelCheck requireUsableModel(String workspaceId, int index, UUID modelId) {
+        var path = "%s.%s".formatted(path(index), GuardrailQuestions.MODEL_ID);
         var model = modelService.findForCheck(workspaceId, modelId);
         if (model == null) {
-            throw new BadRequestException("%s.%s names no guardrail model of the workspace"
-                    .formatted(path(index), GuardrailQuestions.MODEL_ID));
+            throw GuardrailModelRules.notFound(path);
         }
-        if (model.servingRunId() == null) {
-            throw new BadRequestException("%s.%s names a model with no completed training run"
-                    .formatted(path(index), GuardrailQuestions.MODEL_ID));
-        }
+        GuardrailModelRules.requireServingRun(model.servingRunId(), path);
         return model;
     }
 

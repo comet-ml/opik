@@ -165,8 +165,8 @@ public final class GuardrailQuestions {
             }
         });
         if (!unsupported.isEmpty()) {
-            throw new BadRequestException(
-                    "%s has unsupported keys: %s".formatted(path, String.join(", ", unsupported)));
+            throw new BadRequestException("Custom classifier config has unsupported keys, config '%s', keys '%s'"
+                    .formatted(path, String.join(", ", unsupported)));
         }
         boolean hasPrompt = isSet(config, PROMPT);
         boolean hasModel = isSet(config, MODEL_ID);

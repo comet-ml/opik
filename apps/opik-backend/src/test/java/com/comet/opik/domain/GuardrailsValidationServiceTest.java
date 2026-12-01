@@ -32,7 +32,6 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -48,6 +47,8 @@ class GuardrailsValidationServiceTest {
 
     private static final String WORKSPACE_ID = "workspace-1";
     private static final String TEXT = "My email is a@b.c";
+
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
     private final InferenceClient inference = Mockito.mock(InferenceClient.class);
     private final GuardrailModelService models = Mockito.mock(GuardrailModelService.class);
@@ -110,7 +111,7 @@ class GuardrailsValidationServiceTest {
     // The model is read from the models cache, never MySQL, and only a usable one reaches the check.
     @Test
     void modelRuleNeedsAUsableModelOfTheWorkspace() {
-        var modelId = UUID.randomUUID();
+        var modelId = ID_GENERATOR.generateId();
         var request = request(
                 descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId)),
                 descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
@@ -118,13 +119,15 @@ class GuardrailsValidationServiceTest {
         when(models.findForCheck(WORKSPACE_ID, modelId)).thenReturn(null);
         assertThatThrownBy(() -> validate(request))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("validations[0].config.model_id names no guardrail model of the workspace");
+                .hasMessage("Guardrail model not found in the workspace, field 'validations[0].config.model_id'");
 
         when(models.findForCheck(WORKSPACE_ID, modelId))
-                .thenReturn(new GuardrailModelCheck(modelId, "Does the text promise a refund?", null));
+                .thenReturn(
+                        GuardrailModelCheck.builder().id(modelId).prompt("Does the text promise a refund?").build());
         assertThatThrownBy(() -> validate(request))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("validations[0].config.model_id names a model with no completed training run");
+                .hasMessage(
+                        "Guardrail model has no completed training run yet, field 'validations[0].config.model_id'");
 
         verifyNoInteractions(inference);
     }
@@ -203,7 +206,7 @@ class GuardrailsValidationServiceTest {
                 Arguments.of("neither a prompt nor a model", "{}",
                         "validations[0].config needs prompt or model_id"),
                 Arguments.of("both a prompt and a model",
-                        "{\"prompt\":\"Is this spam?\",\"model_id\":\"%s\"}".formatted(UUID.randomUUID()),
+                        "{\"prompt\":\"Is this spam?\",\"model_id\":\"%s\"}".formatted(ID_GENERATOR.generateId()),
                         "validations[0].config needs prompt or model_id, not both"),
                 Arguments.of("a blank prompt", "{\"prompt\":\"  \"}",
                         "validations[0].config.prompt must be a non-blank string"),
@@ -214,7 +217,7 @@ class GuardrailsValidationServiceTest {
                 Arguments.of("a model id that is not a UUID", "{\"model_id\":\"the-model\"}",
                         "validations[0].config.model_id must be a UUID"),
                 Arguments.of("a key the rule does not take", "{\"prompt\":\"Is this spam?\",\"language\":\"en\"}",
-                        "validations[0].config has unsupported keys: language"));
+                        "Custom classifier config has unsupported keys, config 'validations[0].config', keys 'language'"));
     }
 
     @ParameterizedTest(name = "{0}")
