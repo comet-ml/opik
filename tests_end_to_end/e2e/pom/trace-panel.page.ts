@@ -264,6 +264,102 @@ export class TracePanelPage {
     });
   }
 
+  /**
+   * Select the tree's ROOT node — the trace itself, or the "Missing trace"
+   * placeholder that stands in for one that was never received.
+   *
+   * Not `selectSpan`: `handleRowSelect` maps the root's id back to an EMPTY
+   * `span` param (`id === traceId ? "" : id`), so the sibling's wait for a
+   * non-empty one can never resolve here. Settled on the param being empty
+   * rather than absent, which is the shape the panel writes.
+   */
+  async selectTraceRoot(name: string): Promise<void> {
+    return test.step(`Select the tree root "${name}"`, async () => {
+      await this.spanTreeNode(name).click();
+      await this.page.waitForURL((url) => (url.searchParams.get('span') ?? '') === '');
+    });
+  }
+
+  /**
+   * Move one row down or up the FLATTENED span tree with the panel's own arrow
+   * keys, and answer the `span` param the move landed on.
+   *
+   * The keyboard rather than the `side-panel-up`/`-down` buttons: both reach the
+   * same `verticalNavigation.onChange`, but the hotkey is registered on the
+   * document by `ResizableSidePanel` and is the only path that proves the panel
+   * is listening at all. Either way the assertion is the param, which is what
+   * the inspect area and a reload both key on.
+   *
+   * Returns `''` for the root, which is how the panel spells "the trace itself
+   * is selected" — distinct from a move that did not happen, which the caller
+   * tells apart by having asserted where it started.
+   */
+  async pressTreeArrow(direction: 'down' | 'up'): Promise<string> {
+    return test.step(`Press Arrow${direction === 'down' ? 'Down' : 'Up'} in the tree`, async () => {
+      const from = new URL(this.page.url()).searchParams.get('span') ?? '';
+      await this.page.keyboard.press(direction === 'down' ? 'ArrowDown' : 'ArrowUp');
+      await this.page.waitForURL(
+        (url) => (url.searchParams.get('span') ?? '') !== from,
+        { timeout: 15_000 },
+      );
+      return new URL(this.page.url()).searchParams.get('span') ?? '';
+    });
+  }
+
+  // --- The panel's actions menu ---
+
+  /**
+   * The panel header's "Actions menu" trigger.
+   *
+   * Its ABSENCE is a real state, not a missing element: the menu is only
+   * rendered when it would hold something (`showExport || showDelete`), so a
+   * missing trace with no span selected offers no trigger at all. Addressed by
+   * the accessible name its `sr-only` span provides, as the estate's other
+   * row-level actions menus are.
+   */
+  get actionsMenuTrigger(): Locator {
+    return this.root.getByRole('button', { name: 'Actions menu' });
+  }
+
+  /**
+   * The open actions menu itself.
+   *
+   * Looked up on the page rather than inside {@link root}: Radix renders the
+   * menu content in a portal at the end of `<body>`, outside the panel element.
+   */
+  get actionsMenu(): Locator {
+    return this.page.getByRole('menu');
+  }
+
+  /** One item of the open actions menu, by its label. Portalled, as above. */
+  actionsMenuItem(label: string): Locator {
+    return this.page.getByRole('menuitem', { name: label });
+  }
+
+  /**
+   * Open the actions menu and wait for its content to be on screen.
+   *
+   * Gated on the MENU, not on the trigger's `aria-expanded`: the open dropdown
+   * is a modal layer, so Radix marks everything outside the portal
+   * `aria-hidden` — which takes the trigger out of the accessibility tree and
+   * makes `getByRole('button', { name: 'Actions menu' })` stop matching while
+   * the menu it opened is up. Reading the trigger after the click therefore
+   * fails with "element not found" on a perfectly open menu.
+   *
+   * Deliberately no `closeActionsMenu()`. Escape is handled by the panel's own
+   * hotkeys as well as by the dropdown, so dismissing the menu that way closes
+   * the whole sheet, and the trigger is not clickable behind the modal layer. A
+   * caller that needs the panel back navigates to it again.
+   */
+  async openActionsMenu(): Promise<void> {
+    return test.step('Open the trace panel actions menu', async () => {
+      const trigger = this.actionsMenuTrigger;
+      await expect(trigger, 'exactly one actions-menu trigger').toHaveCount(1);
+      await trigger.click();
+      await expect(this.actionsMenu, 'the actions menu is on screen').toBeVisible();
+    });
+  }
+
   // --- Span tree shape: depth, and the hidden-spans mode ---
 
   /**
@@ -399,6 +495,23 @@ export class TracePanelPage {
    */
   get dataViewer(): Locator {
     return this.root.locator('#data-viewer');
+  }
+
+  /**
+   * The copy the detail pane shows while the "Missing trace" placeholder is the
+   * selected node (opik#9865).
+   *
+   * Scoped to the data viewer and matched exactly. The pane has three other
+   * answers for this slot — a skeleton, the shared empty-state "No Data", and a
+   * real `TraceDataViewer` — and all three look equally healthy to a locator
+   * that only checked the pane was there, so the sentence itself is the
+   * assertion.
+   */
+  get missingTraceExplanation(): Locator {
+    return this.dataViewer.getByText(
+      'No trace was received for this trace ID. Select a span to see its details.',
+      { exact: true },
+    );
   }
 
   /**

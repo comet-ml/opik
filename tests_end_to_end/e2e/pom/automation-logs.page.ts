@@ -40,13 +40,26 @@ export interface RenderedLogRow {
 export class AutomationLogsPage {
   constructor(private readonly page: Page) {}
 
-  async goto(ruleId: string): Promise<void> {
-    return test.step(`Open automation logs for rule ${ruleId}`, async () => {
-      const env = loadEnvConfig();
-      await this.page.goto(
-        `${env.baseUrl}/${env.workspace}/automation-logs?rule_id=${encodeURIComponent(ruleId)}`,
-      );
-    });
+  /**
+   * Open the page for one rule, optionally scoped to a single trace.
+   *
+   * `traceId` is the second search parameter the page reads (opik#9386) and the
+   * link a Playground metric chip builds: with it the table renders only the
+   * rule's lines about that trace. Appended only when given, because `rule_id`
+   * alone and `rule_id` + an empty `trace_id` are different requests — the page
+   * forwards the parameter straight to `useRulesLogsList`, so a blank one would
+   * reach the API as `trace_id=` rather than as an omission.
+   */
+  async goto(ruleId: string, opts: { traceId?: string } = {}): Promise<void> {
+    return test.step(
+      `Open automation logs for rule ${ruleId}${opts.traceId ? ` scoped to trace ${opts.traceId}` : ''}`,
+      async () => {
+        const env = loadEnvConfig();
+        const query = new URLSearchParams({ rule_id: ruleId });
+        if (opts.traceId !== undefined) query.set('trace_id', opts.traceId);
+        await this.page.goto(`${env.baseUrl}/${env.workspace}/automation-logs?${query}`);
+      },
+    );
   }
 
   /**

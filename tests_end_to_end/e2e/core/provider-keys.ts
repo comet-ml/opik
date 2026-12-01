@@ -110,6 +110,85 @@ export async function findProviderKeyByName(providerName: string): Promise<Provi
 }
 
 /**
+ * The OpenRouter region this workspace's traffic goes to, as
+ * `GET /v1/private/llm-provider-key/openrouter/region` reports it
+ * (`OpenRouterRegion`, opik#9857).
+ *
+ * `global` | `eu` | `us` for a host the server recognises, `unknown` for
+ * anything else — a proxy in front of OpenRouter, say, which is never refused
+ * because its answer is what decides.
+ */
+export type OpenRouterRegionName = 'global' | 'eu' | 'us' | 'unknown';
+
+/**
+ * One decision model the server will not run for this workspace, with the
+ * region that does not serve it — which is NOT necessarily the workspace's own:
+ * `findUnservedRegion` checks the server's decisions URL first, so a server on
+ * `eu.openrouter.ai` refuses Jev for a workspace sitting on Global.
+ */
+export interface UnavailableDecisionModel {
+  model: string;
+  region: OpenRouterRegionName;
+}
+
+export interface OpenRouterRegionInfo {
+  region: OpenRouterRegionName;
+  unavailableDecisionModels: UnavailableDecisionModel[];
+}
+
+/**
+ * Read the workspace's OpenRouter region and the decision models it refuses.
+ *
+ * This endpoint is what both halves of opik#9857 are derived from — the
+ * "Region: …" line in the AI-provider dialog and the greyed-out Jev options in
+ * the rule editor — so a spec that asserts either against this answer holds on
+ * a Global deployment and on a regional one without hard-coding which it is
+ * looking at. Deployment configuration decides the region (`openRouterUrl`,
+ * `openRouterDecisionsUrl`) as much as the workspace's own key does, and a
+ * spec may not change it: the OpenRouter key is one row per workspace, so
+ * moving its `base_url` pulls the region out from under any parallel spec that
+ * needs Jev.
+ *
+ * Both fields are required rather than defaulted. An absent `region` defaulted
+ * to `unknown` would present as "this host is not OpenRouter", and an absent
+ * list defaulted to `[]` would present as "every model is served" — each of
+ * which is a real answer this endpoint gives, so a caller could not tell a
+ * genuine one from a read that failed.
+ */
+export async function openRouterRegion(): Promise<OpenRouterRegionInfo> {
+  const response = await fetch(endpoint('/openrouter/region'), { headers: restHeaders() });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`get OpenRouter region returned ${response.status}: ${text}`);
+  }
+  const body = JSON.parse(text) as {
+    region?: unknown;
+    unavailable_decision_models?: unknown;
+  };
+  if (typeof body.region !== 'string') {
+    throw new Error(`OpenRouter region response carried no 'region': ${text}`);
+  }
+  if (!Array.isArray(body.unavailable_decision_models)) {
+    throw new Error(
+      `OpenRouter region response carried no 'unavailable_decision_models' array: ${text}`,
+    );
+  }
+  return {
+    region: body.region as OpenRouterRegionName,
+    unavailableDecisionModels: body.unavailable_decision_models.map((raw) => {
+      const entry = raw as { model?: unknown; region?: unknown };
+      if (typeof entry.model !== 'string' || typeof entry.region !== 'string') {
+        throw new Error(
+          `OpenRouter region response carried an unreadable unavailable_decision_models ` +
+            `entry: ${JSON.stringify(raw)}`,
+        );
+      }
+      return { model: entry.model, region: entry.region as OpenRouterRegionName };
+    }),
+  };
+}
+
+/**
  * Find a key for a BUILT-IN provider (`openrouter`, `openai`, …), which is
  * addressed by its provider type rather than by a name.
  *
@@ -161,15 +240,16 @@ export const backendSelfUrl = process.env.OPIK_BACKEND_SELF_URL || 'http://local
  * `strict` the APPLICATION default, and under it `127.0.0.1`, `localhost` and
  * every RFC 1918 address are refused with a 400 *on save* — so a fixture that
  * seeds a loopback `base_url` does not produce a provider that fails to
- * answer, it produces no provider at all. Both shipped deployment manifests set
- * `relaxed`, because a self-hosted gateway legitimately lives on an internal
- * network; cloud runs `strict`.
+ * answer, it produces no provider at all. Every shipped deployment defaults to
+ * `strict`; the E2E workflows start Docker Compose with `relaxed` so the suites
+ * can point the backend at loopback and runner-hosted mocks.
  *
  * Inferred from the deployment shape rather than probed, so no seed has to be
  * attempted and thrown away to find out: `cloud` is the deployment that runs
- * `strict`. `OPIK_PROVIDER_DESTINATION_GUARD` overrides it for a deployment
- * configured against that grain — a self-hosted stack that has deliberately
- * turned the guard on, or a cloud-shaped target running `relaxed`.
+ * `strict`, and an `oss` or self-hosted target is assumed to run `relaxed`, as
+ * the E2E workflows start it. `OPIK_PROVIDER_DESTINATION_GUARD` overrides it
+ * for a target left on the shipped `strict` default, or a cloud-shaped target
+ * running `relaxed`.
  */
 export function guardRefusesInternalDestinations(): boolean {
   const override = process.env.OPIK_PROVIDER_DESTINATION_GUARD;

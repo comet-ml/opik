@@ -1,4 +1,4 @@
-export { test, expect } from './dashboard-row-actions.fixture';
+export { test, expect } from './suite-sidebar-conversation.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -328,7 +328,7 @@ export {
   OUTPUT_TEXT,
   OUTPUT_SIBLINGS,
   EXPECTED_DATASET_REMAINING_LINES,
-  EXPECTED_OUTPUT_REMAINING_LINES,
+  EXPECTED_OUTPUT_KEYS_HINT,
 } from './experiment-message-panel.fixture';
 export type {
   OpenEndedWindowRow,
@@ -886,3 +886,39 @@ export type {
   DashboardRowActionsRef,
   DashboardRowActionsFixtures,
 } from './dashboard-row-actions.fixture';
+export type {
+  MissingTraceSpanRole,
+  MissingTraceSpanRef,
+  MissingTraceSpansRef,
+  MissingTraceSpansFixtures,
+} from './missing-trace-spans.fixture';
+export {
+  MISSING_TRACE_NODE_NAME,
+  ORPHANS_CHIP_ID,
+  ORPHANS_CHIP_LABEL,
+  SPANS_DEFAULT_PINNED_CHIPS,
+} from './missing-trace-spans.fixture';
+export type {
+  AutomationTagRoutedTracesRef,
+  AutomationTagRoutedTracesFixtures,
+} from './automation-tag-routed-traces.fixture';
+export type {
+  SuiteSidebarRunSeed,
+  SuiteSidebarItemSeed,
+  SuiteSidebarSuiteSeed,
+  SuiteSidebarConversationRef,
+  SuiteSidebarConversationFixtures,
+} from './suite-sidebar-conversation.fixture';
+export {
+  SUITE_TASK_INPUT,
+  SUITE_TASK_RESULT,
+  SUITE_OUTPUT_SIBLINGS,
+  SUITE_HIDDEN_OUTPUT_KEYS,
+  SUITE_HIDDEN_KEYS_HINT,
+  NEIGHBOUR_TASK_INPUT,
+  NEIGHBOUR_TASK_RESULT,
+  BARE_ARRAY_TASK_INPUT,
+  BARE_ARRAY_TASK_RESULT,
+  TWO_RUN_TASK_INPUT,
+  TWO_RUN_TASK_RESULTS,
+} from './suite-sidebar-conversation.fixture';

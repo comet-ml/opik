@@ -282,6 +282,29 @@ export interface TraceEnrichmentOptions {
 /** `SpanEnrichmentOptions` — the same set minus `include_spans`, which a span has no notion of. */
 export type SpanEnrichmentOptions = Omit<TraceEnrichmentOptions, 'includeSpans'>;
 
+/**
+ * A STREAMING `POST /v1/private/chat/completions` answer.
+ *
+ * The streaming branch of that endpoint answers 200 and then puts the outcome —
+ * a completion or an error envelope — inside the event stream, so the HTTP
+ * status says nothing about whether the call succeeded. Both halves are
+ * therefore kept: `status` for the transport, `frames` for what the browser
+ * would have read.
+ */
+export interface SseCompletionResult {
+  /** The HTTP status. 200 whenever the request reached the proxy at all. */
+  status: number;
+  /**
+   * Each `data:` payload, in the order the stream sent it, with `[DONE]` kept as
+   * that literal string.
+   *
+   * Raw text rather than parsed JSON: the FIRST frame is the assertion for an
+   * error — `ChunkedOutputHandlers.handleError` writes one envelope and then
+   * closes — so the order is part of the contract, and `[DONE]` is not JSON.
+   */
+  frames: string[];
+}
+
 /** A raw REST answer, kept as status + message so a negative path can assert both. */
 export interface RawApiResult {
   status: number;
@@ -1118,11 +1141,17 @@ export interface TraceBatchSeed {
    */
   environment?: string;
   /**
-   * The trace's `tags`, sent only when supplied.
+   * The trace's `tags`.
    *
    * The trace-side counterpart of `SpanBatchSeed.tags`: a breakdown on `tags`
    * for a TRACE metric groups on `t.tags`, not on the spans' own, so the two
    * have to be seedable independently.
+   *
+   * Sent only when supplied, and deliberately not defaulted to `[]`: an untagged
+   * trace answers `GET /traces/{id}` with the field ABSENT, so "never tagged"
+   * and "tagged with nothing" are different rows — and a `tags contains` filter
+   * reads them differently. A seed whose whole point is that one trace carries a
+   * tag and its batch-mate does not has to be able to write either.
    */
   tags?: string[];
 }
@@ -1646,6 +1675,43 @@ export interface LlmJudgeRuleBodyRef {
 export interface AutomationRuleLogRef {
   level: string;
   message: string;
+  /**
+   * The line's `trace_id` marker — what the `/automation-logs` table renders in
+   * its marker column and what `GET .../logs?trace_id=` filters on.
+   *
+   * `null`, not defaulted to the empty string, because absence is a real answer
+   * the endpoint gives: a thread-scope rule's lines carry `thread_model_id`
+   * instead (`UserLog.THREAD_MODEL_ID`), so a caller partitioning a stream by
+   * trace has to be able to tell "this line is about no trace" from "this line
+   * is about a trace whose id is blank".
+   */
+  traceId: string | null;
+}
+
+/**
+ * Why one rule has not scored a trace, as
+ * `GET /v1/private/automations/evaluators/traces/{trace_id}/scoring-statuses`
+ * reports it (`OnlineScoringStatus`, opik#9386).
+ *
+ * Every field is required. The wire shape makes them all optional, but each one
+ * carries a meaning that a default would silently forge: a missing `state`
+ * defaulted to `failed` is an answer the endpoint never gave, and `attempt`
+ * defaulted to 0 is the value the product uses for "not retrying" — so a read
+ * that lost the field would present as a settled status. `readScoringStatus`
+ * throws instead, which is a fact about the response rather than something for
+ * a spec to code around.
+ */
+export interface OnlineScoringStatusRef {
+  ruleId: string;
+  /** Set for a test suite's assertion judge, whose rule id is not stable. */
+  suiteAssertion: boolean;
+  state: 'retrying' | 'failed' | 'skipped';
+  /** `OnlineScoringStatus.Reason` — `unresolved_arguments`, `not_configured`, … */
+  reason: string;
+  /** The failed delivery while retrying; 0 otherwise. */
+  attempt: number;
+  /** Deliveries before giving up while retrying; 0 otherwise. */
+  maxAttempts: number;
 }
 
 /**
@@ -1795,6 +1861,49 @@ export interface QueueAutomationRef {
   groups: QueueScoreConditionRef[][];
 }
 
+/**
+ * One automation filter, as the API stores and returns it — the shape opik#9831
+ * replaced score conditions with, which can read anything the Logs trace and
+ * thread filters read rather than feedback scores alone.
+ *
+ * A sibling of {@link QueueScoreConditionRef} rather than a widening of it: that
+ * shape is the score condition the dialog's feedback-score block writes, with a
+ * numeric `value` and a three-operator union, and every existing caller compares
+ * whole groups of it with `toEqual`. This one is the wire record — `value` is
+ * the string the API round-trips (`'4'`, not `4`), `operator` is any of the Logs
+ * filter operators, and `key` is present only for the keyed fields
+ * (`feedback_scores`, `metadata`, `usage`). Keeping them apart means a spec
+ * asserting a `tags contains` round-trip cannot be satisfied by a read that
+ * coerced the value to a number, which is precisely the kind of silent rewrite
+ * the round-trip exists to catch.
+ *
+ * `key` is OMITTED rather than null when the field carries none: the API leaves
+ * the key out of its response for an unkeyed filter, and a `toEqual` over the
+ * whole group is the assertion these specs make.
+ */
+export interface QueueAutomationFilterRef {
+  field: string;
+  operator: string;
+  key?: string;
+  value: string;
+}
+
+/**
+ * A queue's automation block read WITHOUT narrowing its filters to feedback
+ * scores — the counterpart of {@link QueueAutomationRef} for the non-score
+ * filters opik#9831 added.
+ *
+ * `filterGroups` is the whole OR-of-ANDs structure, so a spec compares it with
+ * `toEqual` instead of reaching into it: finding "my group" inside the response
+ * would pass just as well against an automation that also carried groups nobody
+ * configured, which is the half a disable-save regression breaks.
+ */
+export interface QueueFilterAutomationRef {
+  enabled: boolean;
+  maxItemsInQueue: number | null;
+  filterGroups: QueueAutomationFilterRef[][];
+}
+
 /** One row of `POST /v1/private/annotation-queues/{id}/items/search`. */
 export interface AnnotationQueueItemRef {
   id: string;
@@ -1897,6 +2006,18 @@ export interface AnnotationQueueWrite {
     enabled: boolean;
     maxItemsInQueue?: number;
     groups?: QueueScoreConditionRef[][];
+    /**
+     * Automation filter groups written verbatim — the general form of `groups`,
+     * for the non-score fields opik#9831 opened automation up to.
+     *
+     * Alongside `groups` rather than replacing it so the specs that write score
+     * conditions keep saying what they mean (a named score and a threshold)
+     * while a spec about `tags contains` can say that. Supplying both is a
+     * caller error and throws: the two would have to be merged into one
+     * `filter_groups`, and the order a merge chose would silently decide what
+     * a round-trip assertion compares against.
+     */
+    filterGroups?: QueueAutomationFilterRef[][];
   };
 }
 
@@ -2187,6 +2308,16 @@ export const GROUP_BY_ITEM_SOURCE: ExperimentGroupBy = {
 
 /** Backend discriminator for Dataset vs Test Suite (shared DB table). */
 const TEST_SUITE_TYPE = 'evaluation_suite';
+
+/**
+ * The marker key a rule log line carries its trace under — `UserLog.TRACE_ID`,
+ * and the same key `GET .../logs?trace_id=` builds its `markers[]` predicate on.
+ *
+ * Named rather than inlined because the `/automation-logs` table addresses the
+ * same column as `marker_trace_id` (see `AutomationLogsPage.readRows`), so the
+ * API side and the rendered side are reading one contract from two directions.
+ */
+const AUTOMATION_LOG_TRACE_MARKER = 'trace_id';
 
 /**
  * Map one dataset row — from the list or from a detail read, which answer the
@@ -2596,6 +2727,65 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     totalOptimizationCost: o.totalOptimizationCost ?? null,
   });
 
+  /**
+   * Read one automation rule and PATCH back exactly what was read, with
+   * `overrides` applied on top — the edit dialog's own save shape.
+   *
+   * Shared by `resaveAutomationRuleFromReadBack` (no overrides, asserts 204)
+   * and `setAutomationRuleEnabledRaw` (one override, returns the status), so
+   * the two cannot drift on the parts that are subtle: `filters` has to be
+   * echoed or an omitted null silently clears a filtered rule's filters, and
+   * `project_ids` has to come from the read-back's `projects` or the PATCH
+   * detaches a multi-project rule from every project but one. See
+   * `resaveAutomationRuleFromReadBack` for why each of those matters.
+   *
+   * Hoisted next to the other closure helpers so both methods can reach it
+   * without depending on the not-yet-constructed return object.
+   */
+  const patchRuleFromReadBack = async (
+    ruleId: string,
+    projectId: string,
+    overrides: { enabled?: boolean } = {},
+  ): Promise<RawApiResult> => {
+    const read = await rawFetch('GET', `/v1/private/automations/evaluators/${ruleId}`);
+    if (read.status !== 200) {
+      throw new Error(
+        `patchRuleFromReadBack: GET ${ruleId} answered ${read.status}: ${read.message}`,
+      );
+    }
+    const rule = read.json as {
+      type?: string;
+      name?: string;
+      sampling_rate?: number;
+      enabled?: boolean;
+      trigger_scope?: string;
+      filters?: unknown;
+      projects?: Array<{ project_id?: string }>;
+      code?: unknown;
+    };
+    const readBackProjectIds = (rule.projects ?? [])
+      .map((p) => p.project_id)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const projectIds = readBackProjectIds.length > 0 ? readBackProjectIds : [projectId];
+    const { status, message } = await rawFetch(
+      'PATCH',
+      `/v1/private/automations/evaluators/${ruleId}`,
+      {
+        body: {
+          type: rule.type,
+          name: rule.name,
+          project_ids: projectIds,
+          sampling_rate: rule.sampling_rate,
+          enabled: overrides.enabled ?? rule.enabled,
+          trigger_scope: rule.trigger_scope,
+          ...(rule.filters === undefined ? {} : { filters: rule.filters }),
+          code: rule.code,
+        },
+      },
+    );
+    return { status, message };
+  };
+
   // Hoisted so the poll helpers (free functions) can call it without depending
   // on the not-yet-constructed return object.
   const localGetOptimization = async (id: string): Promise<OptimizationRef | null> => {
@@ -2880,6 +3070,76 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       }
     });
     return filters as Array<Record<string, unknown>>;
+  };
+
+  /**
+   * One rule log line, from either read path below.
+   *
+   * Shared so the SDK-backed read and the `trace_id`-filtered raw read cannot
+   * disagree about how a line is reduced — the whole point of the scoped read is
+   * that its rows are a SUBSET of the unscoped ones, and a spec comparing the
+   * two is comparing these objects.
+   */
+  const readRuleLogItem = (
+    level: unknown,
+    message: unknown,
+    markers: unknown,
+  ): AutomationRuleLogRef => {
+    const marker =
+      typeof markers === 'object' && markers !== null
+        ? (markers as Record<string, unknown>)[AUTOMATION_LOG_TRACE_MARKER]
+        : undefined;
+    return {
+      level: String(level ?? ''),
+      message: String(message ?? ''),
+      traceId: typeof marker === 'string' && marker !== '' ? marker : null,
+    };
+  };
+
+  /**
+   * One `OnlineScoringStatus` entry, with every field required.
+   *
+   * See {@link OnlineScoringStatusRef} for why nothing here is defaulted: each
+   * absent field would present as a specific, legitimate answer the endpoint did
+   * not give, and the states it distinguishes (retrying with an attempt count vs
+   * failed with none) are exactly what a spec here asserts.
+   */
+  const readScoringStatus = (raw: unknown, traceId: string, index: number): OnlineScoringStatusRef => {
+    const where = `getTraceScoringStatuses: trace ${traceId} entry [${index}]`;
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new Error(`${where} is not an object: ${JSON.stringify(raw)}`);
+    }
+    const entry = raw as Record<string, unknown>;
+    const requireString = (key: string): string => {
+      const value = entry[key];
+      if (typeof value !== 'string' || value === '') {
+        throw new Error(`${where} carried no '${key}': ${JSON.stringify(raw)}`);
+      }
+      return value;
+    };
+    const requireNumber = (key: string): number => {
+      const value = entry[key];
+      if (typeof value !== 'number' || Number.isNaN(value)) {
+        throw new Error(`${where} carried no numeric '${key}': ${JSON.stringify(raw)}`);
+      }
+      return value;
+    };
+    const state = requireString('state');
+    if (state !== 'retrying' && state !== 'failed' && state !== 'skipped') {
+      throw new Error(`${where} carried an unknown state '${state}': ${JSON.stringify(raw)}`);
+    }
+    const suiteAssertion = entry['suite_assertion'];
+    if (typeof suiteAssertion !== 'boolean') {
+      throw new Error(`${where} carried no boolean 'suite_assertion': ${JSON.stringify(raw)}`);
+    }
+    return {
+      ruleId: requireString('rule_id'),
+      suiteAssertion,
+      state,
+      reason: requireString('reason'),
+      attempt: requireNumber('attempt'),
+      maxAttempts: requireNumber('max_attempts'),
+    };
   };
 
   // Hoisted so pollTraceForFeedbackScore (a free function) can call it without
@@ -7408,6 +7668,60 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     },
 
     /**
+     * `GET /v1/private/spans` under structured `filters`, reporting the STATUS
+     * instead of throwing on it.
+     *
+     * Separate from `searchSpanIdsPage`, which goes through the pinned SDK and
+     * so raises on any non-2xx with the body discarded. For a filter field the
+     * refusal IS the contract: an operator the backend cannot serve on that
+     * field must answer 400 naming it, and a 200 carrying rows would mean the
+     * filter had been silently dropped — the two are indistinguishable to a
+     * caller that can only see a thrown error.
+     *
+     * `filters` is `unknown[]` and sent verbatim so a caller can drive the
+     * exact payload the front end emits, empty-string `type`/`key`/`value`
+     * included, rather than a tidied-up copy of it.
+     *
+     * `total` is `null` when the answer carried no numeric one, which is what a
+     * rejection looks like: a caller asserting on a population must assert the
+     * status first rather than read a defaulted zero as an empty result.
+     */
+    async listSpanIdsByFilter(args: {
+      projectId: string;
+      filters?: unknown[];
+      page?: number;
+      size?: number;
+    }): Promise<RawApiResult & { ids: string[]; total: number | null }> {
+      const query = new URLSearchParams({
+        project_id: args.projectId,
+        page: String(args.page ?? 1),
+        size: String(args.size ?? 200),
+        truncate: 'true',
+      });
+      if (args.filters?.length) query.set('filters', JSON.stringify(args.filters));
+      // Retried on the status rather than through `withRateLimitRetry`, which
+      // only sees a THROWN rate-limit error: `rawFetch` reports a 429 as a
+      // status, so the shared helper would pass it straight through and the
+      // caller would read a shed read as an empty project. The ladder is
+      // `listSpansPage`'s, for its reason — the spans listing is limited per
+      // workspace and these callers poll it while a seed becomes queryable.
+      let answer = await rawFetch('GET', '/v1/private/spans', { query });
+      for (const standoff of [2_000, 5_000, 10_000, 20_000]) {
+        if (answer.status !== 429) break;
+        await new Promise((resolve) => setTimeout(resolve, standoff));
+        answer = await rawFetch('GET', '/v1/private/spans', { query });
+      }
+      const { status, message, json } = answer;
+      const body = json as { total?: unknown; content?: Array<{ id?: unknown }> } | null;
+      return {
+        status,
+        message,
+        ids: (body?.content ?? []).map((s) => String(s.id ?? '')),
+        total: typeof body?.total === 'number' ? body.total : null,
+      };
+    },
+
+    /**
      * `GET /v1/private/traces/stats` or `/v1/private/spans/stats` — the numbers
      * the Logs page renders beside its table, under the same `search` and
      * `filters` the listing was read with.
@@ -7474,11 +7788,18 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * thrown. The streamer really does emit one mid-stream on failure, and
      * silently skipping it would turn a truncated answer into a short page —
      * exactly the symptom a paging spec is supposed to catch.
+     *
+     * `filters` is sent verbatim when given, as the offset listing takes it.
+     * The two reads build their WHERE clause from the same
+     * `FilterQueryBuilder`, but they are different queries with different
+     * windows — so a filter honoured by one says nothing about the other, and a
+     * caller asserting a filter partitions a project has to drive both.
      */
     async searchSpanIds(args: {
       projectId: string;
       limit: number;
       lastRetrievedId?: string;
+      filters?: unknown[];
     }): Promise<string[]> {
       const headers: Record<string, string> = {
         Accept: 'application/octet-stream',
@@ -7498,6 +7819,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
             project_id: args.projectId,
             limit: args.limit,
             truncate: true,
+            ...(args.filters?.length ? { filters: args.filters } : {}),
             ...(args.lastRetrievedId ? { last_retrieved_id: args.lastRetrievedId } : {}),
           }),
         });
@@ -8264,6 +8586,15 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       samplingRate?: number;
       /** Provider model identifier, e.g. `gpt-4o`. */
       model?: string;
+      /**
+       * Which trace sources the judge fires on. Omitted from the request when
+       * not given, which leaves the server's own `production` default — so a
+       * caller that needs a judge on experiment or Playground traces has to say
+       * so, exactly as `createAutomationRule` requires. Not expressible on the
+       * pinned SDK's evaluator shapes at all, which is one of the two reasons
+       * this creator goes through `rawFetch`.
+       */
+      triggerScope?: 'production' | 'experiment' | 'both';
       /** `score()` variable name -> extraction path (e.g. `output.output`). */
       variables?: Record<string, string>;
       /**
@@ -8311,6 +8642,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
             project_ids: [args.projectId],
             sampling_rate: args.samplingRate ?? 1,
             enabled: args.enabled ?? true,
+            ...(args.triggerScope ? { trigger_scope: args.triggerScope } : {}),
             code: {
               model: {
                 name: args.model ?? 'gpt-4o',
@@ -8351,6 +8683,79 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       }
       return id;
     },
+
+    /**
+     * Create a DECISION-MODEL rule, and hand back the status and the server's
+     * message instead of throwing on a non-201.
+     *
+     * A sibling of `createLlmJudgeRule` rather than an option on it, for two
+     * reasons that pull in the same direction:
+     *
+     *   - The raw return IS the contract here. Since opik#9857
+     *     `DecisionModelRuleValidator` refuses an ENABLED rule on a Jev model
+     *     the workspace's OpenRouter region does not serve, with a 400 whose
+     *     message is what the spec asserts — a throwing creator turns both the
+     *     status and the text into an `Error` string a caller has to parse back
+     *     out.
+     *   - The body is a different shape. A decisions rule carries `api:
+     *     "decisions"` on its model, no temperature and no spend budget, and
+     *     every score must be BOOLEAN; `createLlmJudgeRule`'s INTEGER default
+     *     schema is refused outright by the same validator, so the two cannot
+     *     share a default.
+     *
+     * The caller gets the `Location` header on a 201 (creation answers with an
+     * empty body, so it is the only place the id appears) and `null` on a
+     * refusal — which is itself worth asserting: a refused create must not
+     * report a created resource.
+     */
+    async createDecisionModelRuleRaw(args: {
+      projectId: string;
+      name: string;
+      /**
+       * Decision model id, e.g. `typesafe/jev-1.13`.
+       *
+       * Always saved with `api: "decisions"` on the model block, because that
+       * is what the editor saves: a model its provider also serves over chat
+       * (`gpt-6-luna`) only resolves as a decisions rule when the rule asks for
+       * it, and `DecisionModels.isDecisionsRule` is what reads it.
+       */
+      model: string;
+      /** The yes/no question the decision model answers about the text. */
+      question: string;
+      /** Name of the single BOOLEAN score the rule declares. */
+      scoreName: string;
+      enabled: boolean;
+      /** Fraction in [0, 1], the backend's own units — not the dialog's percentage. */
+      samplingRate?: number;
+    }): Promise<RawApiResult> {
+      const { status, message, location } = await rawFetch(
+        'POST',
+        '/v1/private/automations/evaluators/',
+        {
+          body: {
+            type: 'llm_as_judge',
+            action: 'evaluator',
+            name: args.name,
+            project_ids: [args.projectId],
+            sampling_rate: args.samplingRate ?? 1,
+            enabled: args.enabled,
+            code: {
+              model: { name: args.model, api: 'decisions' },
+              // Exactly one user message, text only: anything else is a
+              // different 400 from the same validator, which would read as the
+              // region refusal this exists to assert.
+              messages: [{ role: 'USER', content: `${args.question} {{output}}` }],
+              variables: { output: 'output.output' },
+              schema: [
+                { name: args.scoreName, type: 'BOOLEAN', description: args.question },
+              ],
+            },
+          },
+        },
+      );
+      return { status, message, location };
+    },
+
     /**
      * Create a THREAD-scope LLM-as-judge rule and return its id.
      *
@@ -8808,47 +9213,37 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * fallback for a response that carried no `projects`.
      */
     async resaveAutomationRuleFromReadBack(ruleId: string, projectId: string): Promise<void> {
-      const read = await rawFetch('GET', `/v1/private/automations/evaluators/${ruleId}`);
-      if (read.status !== 200) {
-        throw new Error(
-          `resaveAutomationRuleFromReadBack: GET ${ruleId} answered ${read.status}: ${read.message}`,
-        );
-      }
-      const rule = read.json as {
-        type?: string;
-        name?: string;
-        sampling_rate?: number;
-        enabled?: boolean;
-        trigger_scope?: string;
-        filters?: unknown;
-        projects?: Array<{ project_id?: string }>;
-        code?: unknown;
-      };
-      const readBackProjectIds = (rule.projects ?? [])
-        .map((p) => p.project_id)
-        .filter((id): id is string => typeof id === 'string' && id.length > 0);
-      const projectIds = readBackProjectIds.length > 0 ? readBackProjectIds : [projectId];
-      const { status, message } = await rawFetch(
-        'PATCH',
-        `/v1/private/automations/evaluators/${ruleId}`,
-        {
-          body: {
-            type: rule.type,
-            name: rule.name,
-            project_ids: projectIds,
-            sampling_rate: rule.sampling_rate,
-            enabled: rule.enabled,
-            trigger_scope: rule.trigger_scope,
-            ...(rule.filters === undefined ? {} : { filters: rule.filters }),
-            code: rule.code,
-          },
-        },
-      );
+      const { status, message } = await patchRuleFromReadBack(ruleId, projectId);
       if (status !== 204) {
         throw new Error(
           `resaveAutomationRuleFromReadBack: PATCH ${ruleId} expected 204, got ${status}: ${message}`,
         );
       }
+    },
+
+    /**
+     * Flip one rule's `enabled` flag through the same read-and-echo save, and
+     * hand back the status instead of throwing on it.
+     *
+     * The raw return is the whole point, and it is why this is not
+     * `resaveAutomationRuleFromReadBack` with a flag: since opik#9857 an UPDATE
+     * runs `DecisionModelRuleValidator` too, so enabling a decision-model rule
+     * the workspace's OpenRouter region does not serve is a 400 whose message
+     * is the assertion. A validator that only guarded the create would let a
+     * rule reach the scorer by the back door, and a helper that threw on the
+     * refusal could not tell that apart from a broken save.
+     *
+     * Everything else about the payload is deliberately the no-op save (see
+     * {@link resaveAutomationRuleFromReadBack}): only `enabled` differs from
+     * what the server returned, so a refusal can only be about the flag.
+     */
+    async setAutomationRuleEnabledRaw(
+      ruleId: string,
+      projectId: string,
+      enabled: boolean,
+    ): Promise<RawApiResult> {
+      const { status, message } = await patchRuleFromReadBack(ruleId, projectId, { enabled });
+      return { status, message };
     },
 
     /** One rule by id, including the `triggerScope` the pinned SDK cannot see. */
@@ -8898,18 +9293,82 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * This is the only place the engine says why it did or did not score a
      * trace: a skipped trace produces a log line and no feedback score, so an
      * absence assertion has nothing else to anchor on.
+     *
+     * `traceId` narrows the stream to the lines about one trace (opik#9386), the
+     * read a Playground metric chip's "logs" link performs. It goes through
+     * `rawFetch` because the pinned SDK's `GetEvaluatorLogsByIdRequest` carries
+     * `size` and nothing else, so the filter cannot be expressed on it at all —
+     * and a parameter the client silently dropped would return the WHOLE stream,
+     * which is exactly the regression a scoped read exists to catch.
      */
     async getAutomationRuleLogs(
       ruleId: string,
-      opts: { size?: number } = {},
+      opts: { size?: number; traceId?: string } = {},
     ): Promise<AutomationRuleLogRef[]> {
-      const page = await opik.api.automationRuleEvaluators.getEvaluatorLogsById(ruleId, {
-        size: opts.size ?? 1000,
+      const size = opts.size ?? 1000;
+      if (opts.traceId === undefined) {
+        const page = await opik.api.automationRuleEvaluators.getEvaluatorLogsById(ruleId, { size });
+        return (page.content ?? []).map((item) =>
+          readRuleLogItem(item.level, item.message, item.markers),
+        );
+      }
+      const query = new URLSearchParams({ size: String(size), trace_id: opts.traceId });
+      const { status, message, json } = await rawFetch(
+        'GET',
+        `/v1/private/automations/evaluators/${ruleId}/logs`,
+        { query },
+      );
+      if (status !== 200) {
+        throw new Error(
+          `getAutomationRuleLogs: expected 200 for rule '${ruleId}' scoped to trace ` +
+            `'${opts.traceId}', got ${status}: ${message}`,
+        );
+      }
+      const content = (json as { content?: unknown } | null)?.content;
+      if (!Array.isArray(content)) {
+        throw new Error(
+          `getAutomationRuleLogs: rule '${ruleId}' scoped to trace '${opts.traceId}' ` +
+            `answered no 'content' array: ${message}`,
+        );
+      }
+      return content.map((raw) => {
+        const item = (raw ?? {}) as Record<string, unknown>;
+        return readRuleLogItem(item['level'], item['message'], item['markers']);
       });
-      return (page.content ?? []).map((item) => ({
-        level: String(item.level ?? ''),
-        message: String(item.message ?? ''),
-      }));
+    },
+
+    /**
+     * Why each rule has not scored one trace —
+     * `GET /v1/private/automations/evaluators/traces/{trace_id}/scoring-statuses`
+     * (opik#9386), the read behind a Playground metric chip and a test-suite
+     * row's assertion cell.
+     *
+     * `rawFetch` because the pinned SDK has no binding for the endpoint at all.
+     *
+     * A rule with NO entry is as load-bearing as one with an entry: a rule that
+     * stored every score it was due has its status cleared, so the list is only
+     * meaningful read by exhaustion against the rules the project holds. The
+     * list is also only written for `source=experiment` traces — a production
+     * trace answers an empty list however many rules scored it — so an empty
+     * answer is never on its own evidence that scoring failed to report.
+     */
+    async getTraceScoringStatuses(traceId: string): Promise<OnlineScoringStatusRef[]> {
+      const { status, message, json } = await rawFetch(
+        'GET',
+        `/v1/private/automations/evaluators/traces/${traceId}/scoring-statuses`,
+      );
+      if (status !== 200) {
+        throw new Error(
+          `getTraceScoringStatuses: expected 200 for trace '${traceId}', got ${status}: ${message}`,
+        );
+      }
+      const content = (json as { content?: unknown } | null)?.content;
+      if (!Array.isArray(content)) {
+        throw new Error(
+          `getTraceScoringStatuses: trace '${traceId}' answered no 'content' array: ${message}`,
+        );
+      }
+      return content.map((raw, index) => readScoringStatus(raw, traceId, index));
     },
 
     /**
@@ -8997,6 +9456,64 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         },
       );
       return { status, message, location, completion: toChatCompletionRef(json) };
+    },
+
+    /**
+     * The same call with `stream: true` — a genuinely separate code path, and
+     * the only one the Playground ever takes (`useCompletionProxyStreaming`).
+     *
+     * `ChatCompletionService.getMessageHandler` builds the error envelope on
+     * this branch independently of the one `create()` throws, so the two can
+     * disagree about a provider failure's status; reading the frames is the only
+     * way to see what the streaming half reported.
+     *
+     * Hand-rolled rather than routed through `rawFetch`: that helper calls
+     * `res.text()` on a JSON answer and surfaces one `message`, which would
+     * flatten the stream into a blob with no frame boundaries and no order.
+     *
+     * Only for a call that is expected to END — a failing provider, which
+     * answers one error frame and `[DONE]`. `signal` is an upper bound, not a
+     * wait: a stream that is still producing tokens when it fires aborts, and
+     * the resulting error names this helper rather than looking like a timeout
+     * in the spec.
+     */
+    async postChatCompletionStream(args: {
+      model: string;
+      /** Lowercase roles — this endpoint deserializes langchain4j's own enum. */
+      messages?: Array<{ role: string; content: string }>;
+      timeoutMs?: number;
+    }): Promise<SseCompletionResult> {
+      const headers: Record<string, string> = {
+        Accept: 'text/event-stream',
+        'Content-Type': 'application/json',
+        'Comet-Workspace': env.workspace,
+      };
+      const key = apiKey ?? env.apiKey;
+      if (key) headers['Authorization'] = key;
+
+      const res = await fetch(`${env.apiBaseUrl}/v1/private/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: args.model,
+          messages: args.messages ?? [{ role: 'user', content: 'Reply with the word OK.' }],
+          stream: true,
+        }),
+        signal: AbortSignal.timeout(args.timeoutMs ?? 60_000),
+      });
+      const body = await res.text();
+      // Events are separated by a blank line and each carries one `data:` field
+      // (the resource builds its ChunkedOutput with an explicit "\n\n"
+      // separator). Anything that is not a `data:` line — a comment, a trailing
+      // newline — is dropped rather than reported as an empty frame, so a frame
+      // count is a count of payloads.
+      const frames = body
+        .split(/\r?\n\r?\n/)
+        .flatMap((block) => block.split(/\r?\n/))
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice('data:'.length).trim());
+      return { status: res.status, frames };
     },
 
     async deleteAutomationRule(projectId: string, ruleId: string): Promise<void> {
@@ -9852,6 +10369,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
             ...(trace.input === undefined ? {} : { input: trace.input }),
             ...(trace.output === undefined ? {} : { output: trace.output }),
             ...(trace.metadata === undefined ? {} : { metadata: trace.metadata }),
+            ...(trace.tags === undefined ? {} : { tags: trace.tags }),
           })),
         },
         204,
@@ -10639,6 +11157,13 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * caller-supplied because creation answers 201 with no body.
      */
     async createAnnotationQueue(queue: AnnotationQueueWrite): Promise<RawApiResult> {
+      if (queue.automation?.groups && queue.automation.filterGroups) {
+        throw new Error(
+          `createAnnotationQueue('${queue.name}'): pass either automation.groups (score ` +
+            `conditions) or automation.filterGroups (raw filters), not both — merging them ` +
+            `would decide the stored order behind the caller's back.`,
+        );
+      }
       const { status, message } = await rawFetch('POST', '/v1/private/annotation-queues', {
         body: {
           id: queue.id,
@@ -10661,15 +11186,30 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
                     : { max_items_in_queue: queue.automation.maxItemsInQueue }),
                   ...(queue.automation.groups
                     ? {
-                        conditions: {
-                          groups: queue.automation.groups.map((conditions) => ({
-                            conditions: conditions.map((condition) => ({
-                              score_name: condition.scoreName,
-                              operator: condition.operator,
-                              value: condition.value,
-                            })),
+                        // Score conditions are written as the feedback_scores filters that replaced them.
+                        filter_groups: queue.automation.groups.map((conditions) =>
+                          conditions.map((condition) => ({
+                            field: 'feedback_scores',
+                            operator: condition.operator,
+                            key: condition.scoreName,
+                            value: String(condition.value),
                           })),
-                        },
+                        ),
+                      }
+                    : {}),
+                  ...(queue.automation.filterGroups
+                    ? {
+                        // Verbatim: the caller's filters ARE the subject of a round-trip
+                        // assertion, so nothing here may normalise a field, an operator or
+                        // a value on the way out.
+                        filter_groups: queue.automation.filterGroups.map((group) =>
+                          group.map((filter) => ({
+                            field: filter.field,
+                            operator: filter.operator,
+                            ...(filter.key === undefined ? {} : { key: filter.key }),
+                            value: filter.value,
+                          })),
+                        ),
                       }
                     : {}),
                 },
@@ -10703,7 +11243,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           automation?: {
             enabled?: boolean;
             max_items_in_queue?: number;
-            conditions?: { groups?: Array<{ conditions?: Array<Record<string, unknown>> }> };
+            filter_groups?: Array<Array<Record<string, unknown>>>;
           };
         }
       ).automation;
@@ -10717,8 +11257,13 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         enabled: automation.enabled,
         maxItemsInQueue:
           typeof automation.max_items_in_queue === 'number' ? automation.max_items_in_queue : null,
-        groups: (automation.conditions?.groups ?? []).map((group) =>
-          (group.conditions ?? []).map((condition) => {
+        groups: (automation.filter_groups ?? []).map((group) =>
+          group.map((condition) => {
+            if (condition.field !== 'feedback_scores') {
+              throw new Error(
+                `getAnnotationQueueAutomation('${id}'): expected only feedback_scores filters, got '${String(condition.field)}'.`,
+              );
+            }
             // Checked rather than cast: an operator the enum does not define
             // means the server answered something no caller can act on, and a
             // blind cast would present it to `toEqual` as a plain mismatch
@@ -10730,9 +11275,103 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
               );
             }
             return {
-              scoreName: String(condition.score_name ?? ''),
+              scoreName: String(condition.key ?? ''),
               operator,
               value: Number(condition.value),
+            };
+          }),
+        ),
+      };
+    },
+
+    /**
+     * A queue's automation block with its filter groups read VERBATIM, or null
+     * when the queue carries none.
+     *
+     * The sibling of {@link getAnnotationQueueAutomation}, which exists because
+     * that one throws on any filter whose field is not `feedback_scores` — the
+     * narrowing that made it a faithful reader of the score conditions it
+     * replaced, and that makes it unable to see the `tags`, `number_of_messages`
+     * or `usage.total_tokens` filters opik#9831 opened automation up to.
+     *
+     * Nothing here coerces: `value` stays the string the API answered (a reader
+     * that turned `'0.8'` into `0.8` would make a round-trip assertion pass over
+     * a build that rewrote the stored value), and `key` is omitted rather than
+     * emptied when the filter carries none, so a whole-group `toEqual` is
+     * comparing the API's own shape.
+     *
+     * Read through `rawFetch` for the same reason the score reader is: the
+     * pinned SDK's queue type declares no `automation` at all, so a typed read
+     * would present a queue that stored nothing exactly like one that stored
+     * everything.
+     */
+    async getAnnotationQueueFilterAutomation(
+      id: string,
+    ): Promise<QueueFilterAutomationRef | null> {
+      const { status, message, json } = await rawFetch(
+        'GET',
+        `/v1/private/annotation-queues/${id}`,
+      );
+      if (status !== 200) {
+        throw new Error(
+          `getAnnotationQueueFilterAutomation('${id}'): expected 200, got ${status}: ${message}`,
+        );
+      }
+      const automation = (
+        json as {
+          automation?: {
+            enabled?: boolean;
+            max_items_in_queue?: number;
+            filter_groups?: Array<Array<Record<string, unknown>>>;
+          };
+        }
+      ).automation;
+      if (automation == null) return null;
+      if (typeof automation.enabled !== 'boolean') {
+        throw new Error(
+          `getAnnotationQueueFilterAutomation('${id}'): automation carried no boolean 'enabled'.`,
+        );
+      }
+      const groups = automation.filter_groups;
+      if (groups !== undefined && !Array.isArray(groups)) {
+        throw new Error(
+          `getAnnotationQueueFilterAutomation('${id}'): 'filter_groups' was present but not an ` +
+            `array (got ${typeof groups}).`,
+        );
+      }
+      return {
+        enabled: automation.enabled,
+        maxItemsInQueue:
+          typeof automation.max_items_in_queue === 'number' ? automation.max_items_in_queue : null,
+        filterGroups: (groups ?? []).map((group, groupIndex) =>
+          group.map((filter, filterIndex) => {
+            // Asserted rather than defaulted. A filter missing its field or
+            // operator is a response no caller can act on, and `String(undefined)`
+            // would hand `toEqual` the string 'undefined' to fail on instead of
+            // naming which filter came back malformed.
+            const { field, operator, key, value } = filter;
+            if (typeof field !== 'string' || typeof operator !== 'string') {
+              throw new Error(
+                `getAnnotationQueueFilterAutomation('${id}'): filter_groups[${groupIndex}]` +
+                  `[${filterIndex}] carried no string field/operator ` +
+                  `(got field=${typeof field}, operator=${typeof operator}).`,
+              );
+            }
+            if (typeof value !== 'string') {
+              throw new Error(
+                `getAnnotationQueueFilterAutomation('${id}'): filter_groups[${groupIndex}]` +
+                  `[${filterIndex}] ('${field} ${operator}') answered a non-string value ` +
+                  `(${typeof value}); the API stores filter values as strings.`,
+              );
+            }
+            return {
+              field,
+              operator,
+              // Absent and empty are different answers: an unkeyed filter omits
+              // the key, and a keyed one that lost its key is a stored filter
+              // that no longer names a score.
+              ...(key === undefined ? {} : { key: String(key) }),
+              value,
             };
           }),
         ),

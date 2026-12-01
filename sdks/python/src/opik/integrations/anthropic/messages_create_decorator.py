@@ -39,7 +39,8 @@ class AnthropicMessagesCreateDecorator(base_track_decorator.BaseTrackDecorator):
         assert kwargs is not None, (
             "Expected kwargs to be not None in Anthropic.messages.create(**kwargs)"
         )
-        metadata = track_options.metadata if track_options.metadata is not None else {}
+        # Copy: track_options.metadata is shared by every call of this client.
+        metadata = dict(track_options.metadata or {})
         name = track_options.name if track_options.name is not None else func.__name__
 
         input, metadata_from_kwargs = dict_utils.split_dict_by_keys(
