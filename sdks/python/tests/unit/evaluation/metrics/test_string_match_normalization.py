@@ -2,10 +2,10 @@ import pytest
 
 from opik.evaluation.metrics.heuristics import contains, equals, levenshtein_ratio
 
-# "café" with a precomposed "é" (U+00E9) and with "e" plus a combining acute
+# "cafe" with a precomposed "e acute" (U+00E9) and with "e" plus a combining acute
 # accent (U+0301): different code points, the same text.
-CAFE_COMPOSED = "café"
-CAFE_DECOMPOSED = "café"
+CAFE_COMPOSED = "caf\u00e9"
+CAFE_DECOMPOSED = "cafe\u0301"
 
 
 @pytest.mark.parametrize(
@@ -13,7 +13,7 @@ CAFE_DECOMPOSED = "café"
     [
         ("Main STRASSE 5", "straße"),
         ("main straße 5", "STRASSE"),
-        ("ﬁle not found", "FILE"),
+        ("\ufb01le not found", "FILE"),
     ],
 )
 def test_contains__case_insensitive_non_ascii_case_variants__score_one(
@@ -138,4 +138,4 @@ def test_contains__reference_starting_with_combining_mark__score_one(
 ):
     metric = contains.Contains(case_sensitive=case_sensitive, track=False)
 
-    assert metric.score(output="áb", reference="́b").value == 1.0
+    assert metric.score(output="a\u0301b", reference="\u0301b").value == 1.0
