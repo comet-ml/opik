@@ -12,12 +12,12 @@ import java.util.List;
 import java.util.stream.IntStream;
 
 /** The topics metrics a test recorded, read from an in-memory OTel reader. */
-final class TopicsMetricsReader {
+public final class TopicsMetricsReader {
 
     /** One point of a metric: a counter's sum or a histogram's sum, for one set of attributes. */
-    record Point(double value, Attributes attributes) {
+    public record Point(double value, Attributes attributes) {
 
-        String get(String key) {
+        public String get(String key) {
             return attributes.get(AttributeKey.stringKey(key));
         }
     }
@@ -36,7 +36,7 @@ final class TopicsMetricsReader {
     }
 
     /** Overrides the app's Topics meter, so every Topics instrument of the app records into {@code reader}. */
-    static AbstractModule module(InMemoryMetricReader reader) {
+    public static AbstractModule module(InMemoryMetricReader reader) {
         var meter = meter(reader);
         return new AbstractModule() {
             @Override
@@ -46,7 +46,7 @@ final class TopicsMetricsReader {
         };
     }
 
-    static List<Point> points(InMemoryMetricReader reader, String name) {
+    public static List<Point> points(InMemoryMetricReader reader, String name) {
         return reader.collectAllMetrics().stream()
                 .filter(metric -> metric.getName().equals(name))
                 .flatMap(metric -> switch (metric.getType()) {
