@@ -555,3 +555,49 @@ class TestMatchesTraceFilter:
             result = matches_trace_filter(trace, 'created_at >= "2024-01-01T00:00:00Z"')
 
         assert result is False
+
+
+class TestMatchesTraceFilterFeedbackScores:
+    """Feedback scores on a fetched trace are a list of score objects, not a dict."""
+
+    @staticmethod
+    def _trace_with_scores() -> dict:
+        return {
+            "name": "run",
+            "feedback_scores": [
+                {"name": "accuracy", "value": 0.9, "source": "sdk"},
+                {"name": "relevance", "value": 10.0, "source": "sdk"},
+            ],
+        }
+
+    def test_matches_trace_filter__feedback_score_gt__matches(self):
+        trace = self._trace_with_scores()
+
+        assert matches_trace_filter(trace, "feedback_scores.accuracy > 0.5") is True
+
+    def test_matches_trace_filter__feedback_score_lt__excludes(self):
+        trace = self._trace_with_scores()
+
+        assert matches_trace_filter(trace, "feedback_scores.accuracy < 0.5") is False
+
+    def test_matches_trace_filter__feedback_score_compared_as_number(self):
+        trace = self._trace_with_scores()
+
+        assert matches_trace_filter(trace, "feedback_scores.relevance > 9") is True
+
+    def test_matches_trace_filter__feedback_score_is_not_empty__matches(self):
+        trace = self._trace_with_scores()
+
+        assert (
+            matches_trace_filter(trace, "feedback_scores.accuracy is_not_empty") is True
+        )
+
+    def test_matches_trace_filter__feedback_score_is_empty__excludes(self):
+        trace = self._trace_with_scores()
+
+        assert matches_trace_filter(trace, "feedback_scores.accuracy is_empty") is False
+
+    def test_matches_trace_filter__missing_feedback_score_is_empty__matches(self):
+        trace = self._trace_with_scores()
+
+        assert matches_trace_filter(trace, "feedback_scores.missing is_empty") is True
