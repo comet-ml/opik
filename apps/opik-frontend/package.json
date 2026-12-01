@@ -137,7 +137,7 @@
     "@tanstack/react-query-devtools": "^5.105.0",
     "@tanstack/router-devtools": "^1.36.3",
     "@testing-library/dom": "^10.4.2",
-    "@testing-library/jest-dom": "^6.4.5",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@types/async": "^3.2.24",
     "@types/file-saver": "^2.0.7",
