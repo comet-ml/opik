@@ -80,9 +80,9 @@ public class Offload {
 
     /**
      * A scheduler that runs each task on a new virtual thread, shared across the service and capped like
-     * {@link Schedulers#boundedElastic()}: tasks over the thread cap queue, and a full queue rejects. A resource records
-     * it with {@link #originalOn(Context, Scheduler)} in place of its request thread, which stays parked in
-     * {@code block()} and can't take work back.
+     * {@link Schedulers#boundedElastic()}: tasks over the thread cap queue, and a full queue rejects. A resource that needs
+     * {@code resumeOriginal} records it with {@link #originalOn(Context, Scheduler)} in place of its request thread,
+     * which stays parked in {@code block()} and can't take work back.
      */
     public static Scheduler virtualThreads() {
         return VIRTUAL_THREADS;

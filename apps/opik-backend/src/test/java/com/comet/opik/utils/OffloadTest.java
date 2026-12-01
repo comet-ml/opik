@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
@@ -51,20 +52,18 @@ class OffloadTest {
     Stream<Arguments> resumeOriginal() {
         UnaryOperator<Context> withWorkers = context -> Offload.originalOn(context, workers);
         UnaryOperator<Context> unset = UnaryOperator.identity();
+        Supplier<Flux<Integer>> flux = () -> Flux.just(1, 2, 3).publishOn(client).transform(Offload::resumeOriginal);
+        Supplier<Flux<Integer>> mono = () -> Mono.just(1).publishOn(client).transform(Offload::resumeOriginal).flux();
         return Stream.of(
-                Arguments.of("Flux with a pool set", true, withWorkers, WORKERS),
-                Arguments.of("Mono with no pool set", false, unset, CLIENT),
-                Arguments.of("Flux with no pool set", true, unset, CLIENT));
+                Arguments.of("Flux with a pool set", flux, withWorkers, WORKERS),
+                Arguments.of("Mono with no pool set", mono, unset, CLIENT),
+                Arguments.of("Flux with no pool set", flux, unset, CLIENT));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource
-    void resumeOriginal(String name, boolean flux, UnaryOperator<Context> context, String expected) {
-        var replies = flux
-                ? Flux.just(1, 2, 3).publishOn(client).transform(Offload::resumeOriginal)
-                : Mono.just(1).publishOn(client).transform(Offload::resumeOriginal).flux();
-
-        var actual = replies.map(__ -> pool())
+    void resumeOriginal(String name, Supplier<Flux<Integer>> replies, UnaryOperator<Context> context, String expected) {
+        var actual = replies.get().map(__ -> pool())
                 .distinct()
                 .collectList()
                 .contextWrite(context::apply)
