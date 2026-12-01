@@ -133,10 +133,14 @@ class GuardrailsValidationServiceTest {
     // other checks, and judged like the prompt rule.
     @Test
     void modelRuleAsksTheModelsPromptThroughItsServingRun() {
-        var modelId = UUID.randomUUID();
-        var runId = UUID.randomUUID();
+        var modelId = ID_GENERATOR.generateId();
+        var runId = ID_GENERATOR.generateId();
         when(models.findForCheck(WORKSPACE_ID, modelId))
-                .thenReturn(new GuardrailModelCheck(modelId, "Does the text promise a refund?", runId));
+                .thenReturn(GuardrailModelCheck.builder()
+                        .id(modelId)
+                        .prompt("Does the text promise a refund?")
+                        .servingRunId(runId)
+                        .build());
         when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of(
                 "0.custom", noul(0.8),
                 "1.injection", noul(0.1)))));
@@ -147,13 +151,13 @@ class GuardrailsValidationServiceTest {
         var response = validate(request);
 
         assertThat(response.validationPassed()).isFalse();
-        var custom = response.validations().get(0);
+        var custom = response.validations().getFirst();
         assertThat(custom.type()).isEqualTo(GuardrailType.CUSTOM_CLASSIFIER);
         assertThat(custom.validationPassed()).isFalse();
-        assertThat(custom.validationConfig()).isEqualTo(request.validations().get(0).config());
+        assertThat(custom.validationConfig()).isEqualTo(request.validations().getFirst().config());
         assertThat(custom.validationDetails().path("score").asDouble()).isEqualTo(0.8);
         assertThat(custom.validationDetails().path("run_id").asText()).isEqualTo(runId.toString());
-        assertThat(response.validations().get(1).validationPassed()).isTrue();
+        assertThat(response.validations().getLast().validationPassed()).isTrue();
 
         var captor = ArgumentCaptor.forClass(DecideRequest.class);
         verify(inference).decide(captor.capture(), any());
@@ -174,9 +178,13 @@ class GuardrailsValidationServiceTest {
     // invalid_request naming the field: the request fails closed with that reason, not the generic one.
     @Test
     void modelRuleRefusedByTheCellFailsClosedWithTheReason() {
-        var modelId = UUID.randomUUID();
+        var modelId = ID_GENERATOR.generateId();
         when(models.findForCheck(WORKSPACE_ID, modelId))
-                .thenReturn(new GuardrailModelCheck(modelId, "Does the text promise a refund?", UUID.randomUUID()));
+                .thenReturn(GuardrailModelCheck.builder()
+                        .id(modelId)
+                        .prompt("Does the text promise a refund?")
+                        .servingRunId(ID_GENERATOR.generateId())
+                        .build());
         var refusal = Mockito.mock(InferenceException.class);
         when(refusal.getCode()).thenReturn("invalid_request");
         when(refusal.getServiceMessage())
