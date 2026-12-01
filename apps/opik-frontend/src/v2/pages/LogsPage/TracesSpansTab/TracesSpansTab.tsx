@@ -71,6 +71,7 @@ import {
   buildSharedDynamicChips,
   buildTraceChipDefinitions,
 } from "@/v2/pages-shared/traces/traceChipDefinitions";
+import useTopicChipOptions from "@/v2/pages-shared/traces/useTopicChipOptions";
 import {
   normalizeMetadataPaths,
   buildDynamicMetadataColumns,
@@ -625,6 +626,14 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
   const isGuardrailsEnabled = useIsFeatureEnabled(
     FeatureToggleKeys.GUARDRAILS_ENABLED,
   );
+  const filtersUrlKey = getLogsFiltersUrlKey(type);
+  const filtersMemoryKey = getLogsFiltersMemoryKey(projectId, filtersUrlKey);
+  const { topicChip, onChipOpen: onTopicChipOpen } = useTopicChipOptions({
+    projectId,
+    isTracesTab: type === TRACE_DATA_TYPE.traces,
+    filtersUrlKey,
+    filtersMemoryKey,
+  });
   const [sortedColumns, setSortedColumns] = useQueryParamAndLocalStorageState<
     ColumnSort[]
   >({
@@ -697,8 +706,15 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
         spanScoreOptions,
         isGuardrailsEnabled,
         logsSource: LOGS_SOURCE.sdk,
+        topicChip,
       }),
-    [isGuardrailsEnabled, projectId, traceScoreOptions, spanScoreOptions],
+    [
+      isGuardrailsEnabled,
+      topicChip,
+      projectId,
+      traceScoreOptions,
+      spanScoreOptions,
+    ],
   );
 
   const spanChipDefinitions = useMemo<ChipDefinition[]>(() => {
@@ -735,7 +751,6 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
       : spanChipDefinitions;
   const defaultPinned = LOGS_DEFAULT_PINNED_CHIPS[type];
   const tableId = LOGS_TABLE_ID[type];
-  const filtersUrlKey = getLogsFiltersUrlKey(type);
   const {
     chipsPinned,
     chipsUnpinned,
@@ -756,8 +771,16 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
     definitions: chipDefinitions,
     defaultPinned,
     onChange: handleChipFiltersChange,
-    persistKey: getLogsFiltersMemoryKey(projectId, filtersUrlKey),
+    persistKey: filtersMemoryKey,
   });
+
+  const handleOpenChipIdChange = useCallback(
+    (chipId: string | null) => {
+      setOpenChipId(chipId);
+      onTopicChipOpen(chipId);
+    },
+    [setOpenChipId, onTopicChipOpen],
+  );
 
   const { environment, envIsValid, changeEnvironment } =
     useLogsEnvironment(projectId);
@@ -1567,7 +1590,7 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
             onUnpinChip={unpinChip}
             onClearAll={clearAllChips}
             openChipId={openChipId}
-            onOpenChipIdChange={setOpenChipId}
+            onOpenChipIdChange={handleOpenChipIdChange}
             prefix={
               <SearchInput
                 searchText={search as string}

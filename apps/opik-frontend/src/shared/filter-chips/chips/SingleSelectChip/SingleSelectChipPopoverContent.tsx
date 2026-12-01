@@ -52,7 +52,8 @@ const SingleSelectChipPopoverContent: React.FC<
       <div className="min-h-0 flex-1 overflow-y-auto">
         {filteredOptions.length === 0 && (
           <div className="comet-body-s flex h-32 w-full items-center justify-center text-muted-slate">
-            No search results
+            {(definition.options.length === 0 && definition.emptyMessage) ||
+              "No search results"}
           </div>
         )}
         {filteredOptions.map((option) => {
