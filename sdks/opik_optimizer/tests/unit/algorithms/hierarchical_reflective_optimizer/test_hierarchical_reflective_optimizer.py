@@ -3,7 +3,9 @@
 from unittest.mock import MagicMock
 
 import pytest
+from opik.evaluation import test_case, test_result
 from opik.evaluation.evaluation_result import EvaluationResult
+from opik.evaluation.metrics.score_result import ScoreResult
 
 from opik_optimizer import (
     ChatPrompt,
@@ -26,6 +28,24 @@ def _mock_experiment_result(score: float) -> MagicMock:
     score_result = MagicMock(value=score)
     test_result = MagicMock(score_results=[score_result])
     return MagicMock(spec=EvaluationResult, test_results=[test_result])
+
+
+def _evaluation_result(score: float, metric_name: str) -> EvaluationResult:
+    item_result = test_result.TestResult(
+        test_case=test_case.TestCase(
+            trace_id="trace", dataset_item_id="item", task_output={}
+        ),
+        score_results=[ScoreResult(name=metric_name, value=score)],
+        trial_id=0,
+    )
+    return EvaluationResult(
+        experiment_id="experiment",
+        dataset_id="dataset",
+        experiment_name=None,
+        test_results=[item_result],
+        experiment_url=None,
+        trial_count=1,
+    )
 
 
 class TestHierarchicalReflectiveOptimizerOptimizePrompt:
@@ -237,6 +257,8 @@ class TestHierarchicalReflectiveOptimizerEarlyStop:
             (False, 1, 0.7, "max_trials"),
             # A gain below convergence_threshold must not relabel the stop.
             (False, 1, 0.502, "max_trials"),
+            # The same gain with trials left converges and keeps the winner.
+            (False, 5, 0.502, "no_improvement"),
         ],
     )
     def test_winning_candidate_ends_run__returns_winning_prompt(
@@ -265,20 +287,25 @@ class TestHierarchicalReflectiveOptimizerEarlyStop:
             synthesis_notes="Test",
         )
         improved = ChatPrompt(name="test-prompt", system="Improved.", user="{question}")
-        monkeypatch.setattr(optimizer, "evaluate_prompt", lambda **kwargs: 0.5)
+
+        # Scored through evaluate_with_result, as in production.
+        def evaluate_prompt(**kwargs):
+            score = improved_score if improved in kwargs["prompt"].values() else 0.5
+            return _evaluation_result(score, sample_metric.__name__)
+
+        monkeypatch.setattr(optimizer, "evaluate_prompt", evaluate_prompt)
         monkeypatch.setattr(
             optimizer,
             "_hierarchical_root_cause_analysis",
             lambda evaluation_result: analysis,
         )
+        monkeypatch.setattr(optimizer, "_improve_prompt", lambda **kwargs: None)
         monkeypatch.setattr(
             optimizer,
-            "_generate_and_evaluate_improvement",
-            lambda **kwargs: (
-                {name: improved for name in kwargs["best_prompts"]},
-                improved_score,
-                _mock_experiment_result(improved_score),
-            ),
+            "_build_improved_candidates",
+            lambda response, original, best_prompts, context: [
+                {name: improved for name in best_prompts}
+            ],
         )
 
         result = optimizer.optimize_prompt(
