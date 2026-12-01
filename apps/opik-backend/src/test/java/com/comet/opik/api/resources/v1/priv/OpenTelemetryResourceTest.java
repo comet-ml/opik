@@ -1823,7 +1823,15 @@ class OpenTelemetryResourceTest {
                                     .addAttributes(attribute("opik.metadata.team", team))
                                     .addAttributes(attribute("opik.project_name", projectName))
                                     .addAttributes(attribute("thread_id", UUID.randomUUID().toString()))
-                                    .addAttributes(attribute("opik.metadata.thread_id", UUID.randomUUID().toString())))
+                                    .addAttributes(attribute("opik.metadata.thread_id", UUID.randomUUID().toString()))
+                                    .addAttributes(
+                                            attribute("integration", RandomStringUtils.secure().nextAlphanumeric(8)))
+                                    .addAttributes(attribute("opik.metadata.integration",
+                                            RandomStringUtils.secure().nextAlphanumeric(8)))
+                                    .addAttributes(
+                                            attribute("server.address", RandomStringUtils.secure().nextAlphanumeric(8)))
+                                    .addAttributes(attribute("opik.metadata.server.address",
+                                            RandomStringUtils.secure().nextAlphanumeric(8))))
                             .addScopeSpans(ScopeSpans.newBuilder()
                                     .setScope(InstrumentationScope.newBuilder()
                                             .setName(scopeName)
