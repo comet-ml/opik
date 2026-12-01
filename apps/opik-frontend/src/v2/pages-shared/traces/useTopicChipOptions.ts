@@ -5,36 +5,17 @@ import useLocalStorageState from "use-local-storage-state";
 import useProjectTopics from "@/api/topics/useProjectTopics";
 import { Filter } from "@/types/filters";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
-import { PROJECT_TOPICS_STATUS, ProjectTopics } from "@/types/topics";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import {
   TOPIC_CHIP_ID,
   buildTopicChip,
+  getTopicChipEmptyMessage,
   getTopicChipOptions,
   getTopicFilterIds,
 } from "@/v2/pages-shared/traces/topicChipOptions";
 
 // Topic names change once a night.
 const TOPIC_NAMES_CACHE_TIME = 60 * 60 * 1000;
-
-// The chip's text when it has no options. Undefined before the topics are requested.
-const getEmptyMessage = ({
-  data,
-  isLoading,
-  isError,
-}: {
-  data?: ProjectTopics;
-  isLoading: boolean;
-  isError: boolean;
-}) => {
-  if (isLoading) return "Loading topics…";
-  if (isError) return "Couldn't load topics";
-  if (!data) return undefined;
-  if (data.status === PROJECT_TOPICS_STATUS.too_large) {
-    return "Too many traces to list topics";
-  }
-  return "No topics yet";
-};
 
 type UseTopicChipOptionsParams = {
   projectId: string;
@@ -90,7 +71,7 @@ const useTopicChipOptions = ({
 
     return buildTopicChip(
       options,
-      getEmptyMessage({ data, isLoading, isError }),
+      getTopicChipEmptyMessage({ data, isLoading, isError }),
     );
   }, [data, topicIdsKey, isTopicsEnabled, isLoading, isError]);
 

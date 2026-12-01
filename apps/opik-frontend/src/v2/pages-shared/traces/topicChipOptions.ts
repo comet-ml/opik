@@ -2,7 +2,11 @@ import sortBy from "lodash/sortBy";
 import uniq from "lodash/uniq";
 import { COLUMN_TYPE } from "@/types/shared";
 import { Filter } from "@/types/filters";
-import { TopicStats } from "@/types/topics";
+import {
+  PROJECT_TOPICS_STATUS,
+  ProjectTopics,
+  TopicStats,
+} from "@/types/topics";
 import { NO_TOPIC_ID, NO_TOPIC_LABEL } from "@/constants/topics";
 import {
   ChipDefinition,
@@ -45,6 +49,25 @@ export const getTopicChipOptions = (
         value: id,
       })),
   ];
+};
+
+// The chip's text when it has no options. Undefined before the topics are requested.
+export const getTopicChipEmptyMessage = ({
+  data,
+  isLoading,
+  isError,
+}: {
+  data?: ProjectTopics;
+  isLoading: boolean;
+  isError: boolean;
+}) => {
+  if (isLoading) return "Loading topics…";
+  if (isError) return "Couldn't load topics";
+  if (!data) return undefined;
+  if (data.status === PROJECT_TOPICS_STATUS.too_large) {
+    return "Too many traces to list topics";
+  }
+  return "No topics yet";
 };
 
 export const buildTopicChip = (
