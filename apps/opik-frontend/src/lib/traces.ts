@@ -5,6 +5,8 @@ import isArray from "lodash/isArray";
 import isNumber from "lodash/isNumber";
 import isObject from "lodash/isObject";
 import isString from "lodash/isString";
+import isEmpty from "lodash/isEmpty";
+import mergeWith from "lodash/mergeWith";
 import { TAG_VARIANTS } from "@/ui/tag";
 import { labelHash } from "@/lib/labelHash";
 import { ExperimentItem } from "@/types/datasets";
@@ -12,8 +14,6 @@ import { Thread, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
 import { isGenAITextPart } from "@/lib/genai";
-import isEmpty from "lodash/isEmpty";
-import mergeWith from "lodash/mergeWith";
 
 const MESSAGES_DIVIDER = `\n\n  ----------------- \n\n`;
 
