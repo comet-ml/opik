@@ -20,6 +20,7 @@ import java.util.Set;
 import static com.comet.opik.api.view.ViewVersion.INPUT_NAME_PATTERN;
 import static com.comet.opik.api.view.ViewVersion.LIBRARY_NAME_PATTERN;
 import static com.comet.opik.api.view.ViewVersion.MAX_HTML_LENGTH;
+import static com.comet.opik.api.view.ViewVersion.MAX_INPUT_NAME_LENGTH;
 
 @Builder(toBuilder = true)
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -30,6 +31,6 @@ public record ViewVersionCreate(
         @NotNull @Schema(description = "View type") ViewType type,
         @NotNull @Min(1) @Schema(description = "HTML contract version the view was written against") Integer engineVersion,
         @Nullable @Size(max = 10) @Schema(description = "Libraries the host loads before the view runs; none when omitted") Set<@NotNull @Pattern(regexp = LIBRARY_NAME_PATTERN) @Size(max = 50) String> libraries,
-        @NotEmpty @Size(max = 20) @Valid @Schema(description = "Input name to data source, one or several; the view receives one data object with a key per input") Map<@NotNull @Pattern(regexp = INPUT_NAME_PATTERN) @Size(max = 100) String, @NotNull @Valid ViewInput> inputs,
+        @NotEmpty @Size(max = 20) @Valid @Schema(description = "Input name to data source, one or several; the view receives one data object with a key per input") Map<@NotNull @Pattern(regexp = INPUT_NAME_PATTERN) @Size(max = MAX_INPUT_NAME_LENGTH) String, @NotNull @Valid ViewInput> inputs,
         @NotBlank @Size(max = MAX_HTML_LENGTH) @Schema(description = "The view: HTML, CSS and script rendered in a sandboxed iframe") String html) {
 }
