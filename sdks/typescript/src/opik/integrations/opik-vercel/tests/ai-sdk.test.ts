@@ -1,7 +1,7 @@
 import { trace } from "@opentelemetry/api";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { NodeSDK } from "@opentelemetry/sdk-node";
-import { generateText, generateObject, tool } from "ai";
+import { generateText, generateObject, stepCountIs, tool } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import type { LanguageModelV2ToolCall } from "@ai-sdk/provider";
 import { Opik } from "opik";
@@ -509,6 +509,105 @@ describe("Opik - Vercel AI SDK integration", () => {
     expect(totalTokens).toBe(330);
 
     // The second call's wrapper span is orchestration, not a model call.
+    const wrapper = spans.find((span) => span.name === "ai.generateText");
+    expect(wrapper).toMatchObject({ type: "general" });
+    expect(wrapper!.usage).toBeUndefined();
+  });
+
+  it("counts each model call once when a tool runs a sub-agent", async () => {
+    sdk.start();
+
+    const usage = (inputTokens: number, outputTokens: number) => ({
+      inputTokens: {
+        total: inputTokens,
+        noCache: undefined,
+        cacheRead: undefined,
+        cacheWrite: undefined,
+      },
+      outputTokens: {
+        total: outputTokens,
+        text: undefined,
+        reasoning: undefined,
+      },
+    });
+
+    // The sub-agent: a second generateText call, inside the tool.
+    const research = tool({
+      description: "research a topic",
+      inputSchema: z.object({ topic: z.string() }),
+      execute: async ({ topic }: { topic: string }) => {
+        const { text } = await generateText({
+          model: new MockLanguageModelV3({
+            doGenerate: {
+              finishReason: { unified: "stop", raw: "stop" },
+              usage: usage(1000, 2000),
+              content: [{ type: "text", text: `notes on ${topic}` }],
+              warnings: [],
+            },
+          }),
+          prompt: topic,
+          experimental_telemetry: OpikExporter.getSettings({}),
+        });
+        return text;
+      },
+    });
+
+    let step = 0;
+    await generateText({
+      model: new MockLanguageModelV3({
+        doGenerate: async () =>
+          step++ === 0
+            ? {
+                finishReason: { unified: "tool-calls", raw: "tool_calls" },
+                usage: usage(30, 40),
+                content: [
+                  {
+                    type: "tool-call",
+                    toolCallId: "1",
+                    toolName: "research",
+                    input: JSON.stringify({ topic: "otel" }),
+                  },
+                ],
+                warnings: [],
+              }
+            : {
+                finishReason: { unified: "stop", raw: "stop" },
+                usage: usage(5, 6),
+                content: [{ type: "text", text: "done" }],
+                warnings: [],
+              },
+      }),
+      prompt: "Research otel",
+      tools: { research },
+      stopWhen: stepCountIs(2),
+      experimental_telemetry: OpikExporter.getSettings({}),
+    });
+
+    await sdk.shutdown();
+
+    // Spans are upserted by id; keep the last version of each.
+    const spans = [
+      ...new Map(
+        createSpansSpy.mock.calls
+          .flatMap((call) => call[0].spans)
+          .map((span) => [span.id, span]),
+      ).values(),
+    ];
+    const llmSpans = spans.filter((span) => span.type === "llm");
+
+    // Three model calls: two steps of the agent and one of the sub-agent.
+    expect(llmSpans.map((span) => span.name)).toEqual([
+      "ai.generateText.doGenerate",
+      "ai.generateText.doGenerate",
+      "ai.generateText.doGenerate",
+    ]);
+    const totalTokens = spans.reduce(
+      (sum, span) => sum + (span.usage?.total_tokens ?? 0),
+      0,
+    );
+    expect(totalTokens).toBe(70 + 3000 + 11);
+
+    // The sub-agent's wrapper span is orchestration, not a model call.
     const wrapper = spans.find((span) => span.name === "ai.generateText");
     expect(wrapper).toMatchObject({ type: "general" });
     expect(wrapper!.usage).toBeUndefined();
