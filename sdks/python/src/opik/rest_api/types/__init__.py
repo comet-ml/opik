@@ -443,6 +443,7 @@ from .group_details import GroupDetails
 from .guardrail import Guardrail
 from .guardrail_batch import GuardrailBatch
 from .guardrail_model import GuardrailModel
+from .guardrail_model_config import GuardrailModelConfig
 from .guardrail_model_page import GuardrailModelPage
 from .guardrail_name import GuardrailName
 from .guardrail_policy import GuardrailPolicy
@@ -1209,6 +1210,7 @@ __all__ = [
     "Guardrail",
     "GuardrailBatch",
     "GuardrailModel",
+    "GuardrailModelConfig",
     "GuardrailModelPage",
     "GuardrailName",
     "GuardrailPolicy",

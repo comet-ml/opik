@@ -491,6 +491,14 @@ authentication:
 sharedHttpClientHealthCheck:
   timeout: 1s
 
+modelPrices:
+  # Default: 2s
+  # Description: How long a span write, or an LLM-as-judge spend limit, waits for the workspace's organization and its
+  #   custom model prices. After that the spans are priced with built-in prices and stamped 1.1;fb, so they can be
+  #   found later. It sits on the span write path, so it also bounds how much a slow Comet or MySQL can add to a span
+  #   batch. Between 100ms and 30s.
+  loadTimeout: 2s
+
 # OAuth 2.1 Authorization Server for hosted/local Opik MCP
 mcpOAuth:
   # Default: false

@@ -55,6 +55,9 @@ public class OpikConfiguration extends JobConfiguration {
     private SharedHttpClientHealthCheckConfig sharedHttpClientHealthCheck = new SharedHttpClientHealthCheckConfig();
 
     @Valid @NotNull @JsonProperty
+    private ModelPricesConfig modelPrices = new ModelPricesConfig();
+
+    @Valid @NotNull @JsonProperty
     private McpOAuthConfig mcpOAuth = new McpOAuthConfig();
 
     @Valid @NotNull @JsonProperty

@@ -15,7 +15,7 @@ alwaysApply: true
 
 ## Frontend Structure
 - `apps/opik-frontend/src/v2/` → the Opik UI (layout, pages, pages-shared)
-- The legacy `src/v1/` tree was removed in OPIK-7105; V2 is the only experience
+- V2 is the only UI tree; there is no other version to support
 - Shared layers: ui/, shared/, api/, types/, store/, hooks/, lib/, constants/, contexts/, plugins/
 - Shared components must not be version-aware (no `isV2` props)
 

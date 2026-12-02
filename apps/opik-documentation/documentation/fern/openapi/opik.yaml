@@ -2953,10 +2953,11 @@ paths:
       tags:
       - Dashboards
       summary: Run a saved widget query
-      description: Runs the query saved on an Ollie chart widget of this dashboard
-        over the given date range and returns its rows. The query is read from the
-        saved widget; the request carries no SQL. Returns 501 when Ollie or Custom
-        Charts is not enabled for the workspace.
+      description: "Runs the query saved on an Ollie chart widget of this dashboard,\
+        \ or the query of the given input of the view version a view widget pins,\
+        \ over the given date range and returns its rows. The query is read from the\
+        \ saved widget; the request carries no SQL. Returns 501 when Ollie or Custom\
+        \ Charts is not enabled for the workspace."
       operationId: runDashboardWidgetQuery
       parameters:
       - name: dashboardId
@@ -5113,15 +5114,16 @@ paths:
       tags:
       - Guardrail models
       summary: Create guardrail model
-      description: Create a guardrail model and start its first training run from
-        a labelled JSONL file
+      description: Create a guardrail model from its config and start its first training
+        run from a labelled JSONL file; a rule can use the model once a training run
+        completes
       operationId: createGuardrailModel
       requestBody:
         content:
           multipart/form-data:
             schema:
               required:
-              - description
+              - config
               - file
               - name
               type: object
@@ -5134,6 +5136,10 @@ paths:
                   maxLength: 1000
                   minLength: 0
                   type: string
+                  description: A note for people on what the model is for; the classifier
+                    never sees it
+                config:
+                  $ref: "#/components/schemas/GuardrailModelConfig"
                 file:
                   type: object
                   description: "JSON Lines in UTF-8, one {\"text\": \"...\", \"label\"\
@@ -5266,7 +5272,9 @@ paths:
       tags:
       - Guardrail models
       summary: Update guardrail model
-      description: Update a guardrail model's description; its name never changes
+      description: "Update a guardrail model's description, its config or both; what\
+        \ is absent stays as it is, a blank description removes it, and the name never\
+        \ changes. A new config applies from the next check, with no retrain"
       operationId: updateGuardrailModel
       parameters:
       - name: id
@@ -5995,10 +6003,11 @@ paths:
       tags:
       - Insights Views
       summary: Run a saved widget query
-      description: Runs the query saved on an Ollie chart widget of this insights
-        view over the given date range and returns its rows. The query is read from
-        the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom
-        Charts is not enabled for the workspace.
+      description: "Runs the query saved on an Ollie chart widget of this insights\
+        \ view, or the query of the given input of the view version a view widget\
+        \ pins, over the given date range and returns its rows. The query is read\
+        \ from the saved widget; the request carries no SQL. Returns 501 when Ollie\
+        \ or Custom Charts is not enabled for the workspace."
       operationId: runInsightsViewWidgetQuery
       parameters:
       - name: insightsViewId
@@ -16208,6 +16217,18 @@ components:
           description: "End of the date range, bound to {{window_end}} in the dashboard\
             \ saved query. Omit for now."
           format: date-time
+        input:
+          maxLength: 100
+          minLength: 0
+          pattern: "^[A-Za-z_][A-Za-z0-9_]*$"
+          type: string
+          description: "For a view widget: the name of the view input whose saved\
+            \ query to run."
+        version:
+          type: integer
+          description: "For a view widget: the version of the widget's view to read\
+            \ the input from. Omit for the version the saved widget pins."
+          format: int32
     DashboardUpdate_Public:
       type: object
       properties:
@@ -20799,11 +20820,30 @@ components:
           type: number
         min:
           type: number
+    GuardrailModelConfig:
+      required:
+      - prompt
+      type: object
+      properties:
+        version:
+          type: integer
+          description: "The shape of this config, which the server sets"
+          format: int32
+          readOnly: true
+        prompt:
+          maxLength: 10000
+          minLength: 0
+          type: string
+          description: "The task the classifier judges each text with, asked as a\
+            \ yes/no question, yes meaning the text violates; examples, if any, go\
+            \ here. Every check uses the current prompt, so editing it needs no retrain"
+      description: "A new config, replacing the current one whole; it applies from\
+        \ the next check, with no retrain"
     GuardrailModel:
       required:
+      - config
       - created_at
       - created_by
-      - description
       - id
       - last_updated_at
       - last_updated_by
@@ -20819,8 +20859,10 @@ components:
           description: "Unique in the workspace, ignoring case; never changes"
         description:
           type: string
-          description: "What the model flags: the question its adapter is trained\
-            \ and served on"
+          description: A note for people on what the model is for; the classifier
+            never sees it
+        config:
+          $ref: "#/components/schemas/GuardrailModelConfig"
         serving_run:
           $ref: "#/components/schemas/GuardrailTrainingRun"
         latest_run:
@@ -20934,14 +20976,15 @@ components:
           type: integer
           format: int64
     GuardrailModelUpdate:
-      required:
-      - description
       type: object
       properties:
         description:
           maxLength: 1000
           minLength: 0
           type: string
+          description: A new note for people; a blank one removes the note
+        config:
+          $ref: "#/components/schemas/GuardrailModelConfig"
     GuardrailPolicy:
       required:
       - name
