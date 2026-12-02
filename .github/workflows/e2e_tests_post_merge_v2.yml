@@ -170,12 +170,18 @@ jobs:
           OPIK_WORKSPACE: default
           WORKERS: 2
           # Only the llm-daily canary may spend; a tier run holding a key would plant it in the workspace for every later spec.
-          OPENAI_API_KEY: ${{ (github.event.inputs.tier || (github.event_name == 'schedule' && 'llm-daily' || 't1')) == 'llm-daily' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ (github.event.inputs.tier || (github.event_name == 'schedule' && 'llm-daily' || 't1')) == 'llm-daily' && secrets.OPENAI_API_KEY_E2E_APP || '' }}
           ALLURE_LAUNCH_NAME: "Opik v2 Post-Merge ${{ github.event.inputs.tier || (github.event_name == 'schedule' && 'llm-daily' || 't1') }} - ${{ github.run_id }}"
           TIER: ${{ github.event.inputs.tier || (github.event_name == 'schedule' && 'llm-daily' || 't1') }}
           # The dockerized backend reaches the host-run mock token service via the docker0 host IP
           MOCK_AUTH_URL_FOR_BACKEND: http://172.17.0.1:9878
         run: |
+          # The OpenAI spec skips itself without a key, which would leave the canary green with nothing real tested.
+          if [ "$TIER" = "llm-daily" ] && [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error::OPENAI_API_KEY_E2E_APP is not set, so llm-daily would test no real provider."
+            exit 1
+          fi
+
           echo "========================================"
           echo "🧪 Running v2 tier: $TIER"
           echo "========================================"
@@ -355,8 +361,24 @@ jobs:
       # ========================================
       # PHASE 6: Upload Artifacts
       # ========================================
-      - name: "📤 Upload Allure results"
+      # Artifacts of this public repo are downloadable by anyone, and GitHub masks
+      # secrets only in logs: refuse to upload a report that contains a key.
+      - name: "🔒 Check reports for provider keys"
+        id: secret-scan
         if: always()
+        env:
+          SCAN_SECRET_OPENAI_API_KEY_E2E_APP: ${{ secrets.OPENAI_API_KEY_E2E_APP }}
+          SCAN_SECRET_ALLURE_TOKEN: ${{ secrets.ALLURE_TOKEN }}
+        run: |
+          python3 .github/scripts/check_reports_for_secrets.py \
+            tests_end_to_end/e2e/allure-results \
+            tests_end_to_end/e2e/playwright-report \
+            tests_end_to_end/e2e/test-results
+
+      # The llm-daily canary runs against real providers, so its full reports stay
+      # off the public artifact list; TestOps still gets them.
+      - name: "📤 Upload Allure results"
+        if: always() && steps.secret-scan.outcome == 'success' && (github.event.inputs.tier || (github.event_name == 'schedule' && 'llm-daily' || 't1')) != 'llm-daily'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: allure-results-v2
@@ -364,7 +386,7 @@ jobs:
           retention-days: 14
 
       - name: "📤 Upload Playwright report"
-        if: always()
+        if: always() && steps.secret-scan.outcome == 'success' && (github.event.inputs.tier || (github.event_name == 'schedule' && 'llm-daily' || 't1')) != 'llm-daily'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-report-v2
@@ -372,7 +394,7 @@ jobs:
           retention-days: 14
 
       - name: "📤 Upload test results JSON"
-        if: always()
+        if: always() && steps.secret-scan.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-results-json-v2
