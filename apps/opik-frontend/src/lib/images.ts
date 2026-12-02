@@ -70,6 +70,79 @@ const BASE64_PREFIXES_MAP = {
   UklGR: "webp",
 } as const;
 
+const AUDIO_BASE64_PREFIXES_MAP = {
+  SUQz: "mpeg",
+  "//u": "mpeg",
+  "//s": "mpeg",
+  "//v": "mpeg",
+  T2dn: "ogg",
+  ZkxhQ: "flac",
+  GkXf: "webm",
+} as const;
+
+const RIFF_BASE64_PREFIX = "UklGR";
+
+const MP4_AUDIO_BRANDS = ["M4A ", "M4B ", "M4P ", "F4A ", "F4B "];
+
+/**
+ * Detects formats whose signature isn't aligned to base64 characters from the first decoded bytes:
+ * an MPEG audio frame sync (audio/mpeg, or audio/aac for an ADTS header, whose layer bits are 00)
+ * and an MP4 `ftyp` box (audio/mp4 for an audio brand such as `M4A `, else video/mp4).
+ */
+const detectBase64MediaFromBytes = (base64: string): string | undefined => {
+  let header: string;
+  try {
+    header = atob(base64.slice(0, 16));
+  } catch {
+    return undefined;
+  }
+  const byte0 = header.charCodeAt(0);
+  const byte1 = header.charCodeAt(1);
+
+  if (byte0 === 0xff && (byte1 & 0xe0) === 0xe0) {
+    if ((byte1 & 0xf6) === 0xf0) return "audio/aac";
+    return (byte1 & 0x06) !== 0 ? "audio/mpeg" : undefined;
+  }
+
+  if (header.slice(4, 8) === "ftyp") {
+    return MP4_AUDIO_BRANDS.includes(header.slice(8, 12))
+      ? "audio/mp4"
+      : "video/mp4";
+  }
+
+  return undefined;
+};
+
+/**
+ * Detects the MIME type of a raw base64 image or audio payload from its leading magic bytes.
+ * RIFF payloads are told apart by their format tag (WEBP or WAVE), MPEG/ADTS frames and MP4 by
+ * their decoded header bytes. Returns undefined when the content matches no known signature.
+ */
+export const detectBase64MimeType = (base64: string): string | undefined => {
+  if (base64.startsWith(RIFF_BASE64_PREFIX)) {
+    try {
+      const format = atob(base64.slice(0, 16)).slice(8, 12);
+      if (format === "WEBP") return "image/webp";
+      if (format === "WAVE") return "audio/wav";
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+
+  const imagePrefix = Object.keys(BASE64_PREFIXES_MAP).find((prefix) =>
+    base64.startsWith(prefix),
+  ) as keyof typeof BASE64_PREFIXES_MAP | undefined;
+  if (imagePrefix) return `image/${BASE64_PREFIXES_MAP[imagePrefix]}`;
+
+  const audioPrefix = Object.keys(AUDIO_BASE64_PREFIXES_MAP).find((prefix) =>
+    base64.startsWith(prefix),
+  ) as keyof typeof AUDIO_BASE64_PREFIXES_MAP | undefined;
+  if (audioPrefix) return `audio/${AUDIO_BASE64_PREFIXES_MAP[audioPrefix]}`;
+
+  return detectBase64MediaFromBytes(base64);
+};
+
 function base64ToBytes(base64: string): Uint8Array {
   const binaryStr = atob(base64);
   const len = binaryStr.length;
