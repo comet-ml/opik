@@ -577,6 +577,62 @@ export interface PythonSdkClient {
     resolve_via?: 'get_or_create' | 'list';
   }): Promise<{ suite_id: string; inserted: number }>;
   /**
+   * `TestSuite.sync(...)` — make the suite MATCH a list, in one new version.
+   *
+   * Not `insertTestSuiteItems` with a shorter list. `insert` only ever adds
+   * (deduplicating on the suite's local content hashes); `sync` plans against
+   * `get_items()` and DELETES every suite item the list omits, which is the
+   * first time any SDK entry point removes one. The plan is computed
+   * client-side and applied in a single
+   * `POST /datasets/{id}/items/changes`, so an over-wide delete answers 200
+   * and takes the omitted items' experiment history with it.
+   *
+   * Exactly one of `items` (inline) and `sync_file` (the file form) may be
+   * given — they are the method's own two signatures, and the file form refuses
+   * `global_assertions`/`runs_per_item`/`pass_threshold` beside it because the
+   * file sets them itself. `expect_error` is how that refusal is read as an
+   * answer rather than as a 500; see the bridge route.
+   *
+   * Answers the suite RE-READ after the call, so a caller asserts what the
+   * suite now holds. The suite-level assertions and policy are the things a
+   * sync must leave untouched when it was not asked to change them, and
+   * `version_name` is what says whether a new version was cut at all — a
+   * repeated sync that changed nothing must not cut one.
+   */
+  syncTestSuite(args: {
+    suite_name: string;
+    project_name: string;
+    items?: Array<{
+      data: Record<string, unknown>;
+      assertions?: string[];
+      description?: string;
+    }>;
+    sync_file?: {
+      items: Array<{
+        data: Record<string, unknown>;
+        assertions?: string[];
+        description?: string;
+      }>;
+      global_assertions?: string[];
+      runs_per_item?: number;
+      pass_threshold?: number;
+    };
+    global_assertions?: string[];
+    runs_per_item?: number;
+    pass_threshold?: number;
+    expect_error?: boolean;
+    workspace?: string;
+  }): Promise<{
+    suite_id: string;
+    /** The exception type name, or null when `sync` returned normally. */
+    error_type: string | null;
+    error_message: string | null;
+    global_assertions: string[];
+    runs_per_item: number | null;
+    pass_threshold: number | null;
+    version_name: string | null;
+  }>;
+  /**
    * Write a suite version whose llm_judge evaluator schema carries item TYPES.
    *
    * Not expressible through `createTestSuite`: every public entry point for
@@ -1188,6 +1244,17 @@ export function makePythonSdkClient(opts: { bridgeUrl?: string } = {}): PythonSd
         '/test-suites/insert-items',
         args,
       );
+    },
+    async syncTestSuite(args) {
+      return request<{
+        suite_id: string;
+        error_type: string | null;
+        error_message: string | null;
+        global_assertions: string[];
+        runs_per_item: number | null;
+        pass_threshold: number | null;
+        version_name: string | null;
+      }>('POST', '/test-suites/sync', args);
     },
     async setTestSuiteEvaluatorSchema(args) {
       return request<{

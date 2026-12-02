@@ -863,6 +863,83 @@ class TestSuiteInsertItemsRequest(BaseModel):
     resolve_via: Literal["get_or_create", "list"] = "get_or_create"
 
 
+class TestSuiteSyncFile(BaseModel):
+    """A sync FILE, stated as content rather than as a path.
+
+    `TestSuite.sync` takes either a list of items or a path to a JSON/YAML file
+    holding them, and the two are not the same call: the file form refuses
+    `global_assertions`/`global_execution_policy` arguments, because the file
+    sets them itself. A caller on the other side of HTTP cannot hand over a
+    path — the file has to exist in the process that calls the SDK — so the
+    route writes this content to a temporary file and passes that path.
+
+    JSON only, deliberately. `item_sync._parse` reads YAML through `pyyaml`,
+    which the SDK declares as an OPTIONAL dependency and raises a dedicated
+    ImportError for when it is missing — so a YAML branch here would be a route
+    whose behaviour depends on what the bridge's environment happens to have
+    resolved, which is the one thing a seed must not be. The two formats share
+    every line after `_parse`, so the file CONTRACT (an `items` key, the
+    allowed sibling keys, the refusal below) is fully reachable through JSON.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[TestSuiteItemSeed]
+    global_assertions: list[str] | None = None
+    runs_per_item: int | None = None
+    pass_threshold: int | None = None
+
+
+class TestSuiteSyncRequest(BaseModel):
+    """One `TestSuite.sync(...)` call.
+
+    `items` and `sync_file` are the method's own two forms and exactly one must
+    be given; the route answers 422 rather than picking, because which form was
+    used decides whether the call is legal at all.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    suite_name: str
+    project_name: str
+    #: The inline form: the FULL list the suite must match afterwards.
+    items: list[TestSuiteItemSeed] | None = None
+    #: The file form. See TestSuiteSyncFile.
+    sync_file: TestSuiteSyncFile | None = None
+    global_assertions: list[str] | None = None
+    runs_per_item: int | None = None
+    pass_threshold: int | None = None
+    # Return the exception `sync` raised instead of letting it become a 500.
+    #
+    # Opt-in, and the default is the honest one: for every other caller an
+    # exception is a seeding failure and a 500 is the clearest way to say so.
+    # The one scenario that needs it is a REFUSAL that is the subject — a file
+    # path together with inline global settings, which `sync` rejects with a
+    # ValueError — where "the SDK raised" is the assertion rather than an
+    # accident, and a route that always raised could only report it as broken
+    # plumbing.
+    expect_error: bool = False
+    workspace: str | None = None
+
+
+class TestSuiteSyncResponse(BaseModel):
+    suite_id: str
+    #: The exception type name `sync` raised, or null when the call returned.
+    error_type: str | None = None
+    #: Its message, so a caller can assert WHICH refusal it hit.
+    error_message: str | None = None
+    #: `get_global_assertions()` over a suite re-read AFTER the call, so a
+    #: caller asserts what the suite now holds rather than what it sent.
+    global_assertions: list[str] = []
+    #: The suite-level execution policy, likewise re-read. Null only if the
+    #: suite carries none at all, which a suite with a version never does.
+    runs_per_item: int | None = None
+    pass_threshold: int | None = None
+    #: The version the suite is on after the call — `v2`, `v3`, … A sync that
+    #: changed nothing must leave this where it was.
+    version_name: str | None = None
+
+
 class TestSuiteInsertItemsResponse(BaseModel):
     suite_id: str
     # Items handed to `suite.insert()`, NOT rows written. `insert` deduplicates

@@ -433,6 +433,17 @@ export interface DatasetVersionRef {
   itemsModified: number;
   itemsDeleted: number;
   isLatest: boolean;
+  /**
+   * `change_description` — the "Version note" the Version history tab renders.
+   *
+   * `null` rather than `''` when the server sent none: a version committed with
+   * no note and one whose note the writer composed are different answers, and
+   * `TestSuite.sync` is the first SDK entry point that writes one of its own
+   * ("Synced via SDK: 1 added, 1 updated, 1 deleted"). Defaulting an absent
+   * note to the empty string would let a build that stopped writing it satisfy
+   * a `toContain('')`-shaped assertion.
+   */
+  changeDescription: string | null;
 }
 
 /**
@@ -498,6 +509,15 @@ export interface VersionedDatasetItemRef {
   data: Record<string, unknown>;
   assertionNames: string[];
   executionPolicy: ExecutionPolicyRef | null;
+  /**
+   * The item's own `description` — its name in the Test cases table.
+   *
+   * `null` for an item that carries none, never `''`: `TestSuite.sync`'s edit
+   * payload sends `description` unconditionally, so "the edit cleared it" and
+   * "the edit never reached it" are the two answers a sync spec is telling
+   * apart, and they would collapse into one if an absent value were defaulted.
+   */
+  description: string | null;
 }
 
 /** One page of `GET /v1/private/datasets/{id}/items`, version-scoped or not. */
@@ -4851,6 +4871,8 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         itemsModified: Number(v.itemsModified ?? 0),
         itemsDeleted: Number(v.itemsDeleted ?? 0),
         isLatest: Boolean(v.isLatest),
+        // `?? null`, not `?? ''`: see the field's doc comment.
+        changeDescription: v.changeDescription ?? null,
       }));
     },
 
@@ -5020,6 +5042,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         content?: Array<{
           id?: string;
           data?: Record<string, unknown>;
+          description?: unknown;
           evaluators?: unknown;
           execution_policy?: unknown;
         }>;
@@ -5037,6 +5060,9 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           data: item.data ?? {},
           assertionNames: toAssertionNames(item.evaluators),
           executionPolicy: toExecutionPolicy(item.execution_policy),
+          // Typed check rather than `?? null`, so a non-string arriving here is
+          // reported as "no description" rather than cast into one.
+          description: typeof item.description === 'string' ? item.description : null,
         })),
       };
     },
@@ -7649,12 +7675,42 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
        * its producer kept showing the previous amount. A parameter that treated
        * 0 as "not supplied" could not reach that branch at all.
        *
-       * The model/usage counterpart is deliberately absent: `createSpan` has
-       * `model`, `provider` and `usage` for the spans whose price the server is
-       * meant to resolve, and an update that re-prices a span is a different
-       * question from this one.
+       * Pairs with `model`/`provider`/`usage` below for the UPDATE that
+       * re-prices: those decide what the server would resolve, this decides
+       * what the client asserts instead.
        */
       totalEstimatedCost?: number;
+      /**
+       * The span's `end_time` — the field every real end-of-span update carries
+       * and nothing else here could send.
+       *
+       * The ordinary SDK update is "the call finished": an `output` and an
+       * `end_time`, and no cost and no usage at all. That is the shape
+       * opik#9359's merge has to leave a stored cost alone for, and without an
+       * `end_time` the probe would be an update no producer actually sends.
+       */
+      endTime?: Date;
+      /**
+       * `model`, `provider` and `usage` on the UPDATE — the inputs server-side
+       * pricing resolves a cost FROM, arriving on the second write rather than
+       * the first.
+       *
+       * Deliberately added rather than left to `createSpan`, which was this
+       * parameter set's only home until opik#9359. `SpanDAO`'s merge now takes
+       * "the update's value wins, even at 0", so what a re-pricing update
+       * resolves to is what decides whether a correct stored cost survives it —
+       * and an update whose `usage` prices to nothing (all-zero counts, or an
+       * unknown model) is the exact shape manual verification item 2 of the
+       * 2.4.4 release asks about. No other write can express it: `createSpan`
+       * sends these on the POST, where they are the first and only answer.
+       *
+       * Sent independently of `totalEstimatedCost`, because the pair of them is
+       * the question: a client cost arriving with pricing inputs beside it must
+       * stay the client's (blank version), never be restamped as Opik-priced.
+       */
+      model?: string;
+      provider?: string;
+      usage?: Record<string, number>;
     }): Promise<RawApiResult> {
       const { status, message } = await rawFetch('PATCH', `/v1/private/spans/${args.spanId}`, {
         body: {
@@ -7664,6 +7720,14 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           ...(args.output === undefined ? {} : { output: args.output }),
           ...(args.tags === undefined ? {} : { tags: args.tags }),
           ...(args.metadata === undefined ? {} : { metadata: args.metadata }),
+          ...(args.endTime === undefined ? {} : { end_time: args.endTime.toISOString() }),
+          ...(args.model === undefined ? {} : { model: args.model }),
+          ...(args.provider === undefined ? {} : { provider: args.provider }),
+          // `=== undefined` for the same reason the cost below takes it: an
+          // all-zero `usage` map is a value a caller means to send, and a
+          // truthiness test on an object would pass it through anyway while
+          // quietly disagreeing with the cost's rule one line down.
+          ...(args.usage === undefined ? {} : { usage: args.usage }),
           // `=== undefined`, never a truthiness test: a cost of 0 is the value
           // this parameter exists to be able to send. See its doc comment.
           ...(args.totalEstimatedCost === undefined
@@ -10921,13 +10985,30 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
        * keys come from OTel ingestion, not from the SDK, and this raw write is
        * the faithful stand-in for that producer.
        *
-       * Deliberately not `total_cost`: a caller that supplies a cost is not
-       * exercising server-side pricing at all. The one question that does need
-       * a client-set cost is the span cost MERGE, where the cost arrives on the
-       * `PATCH` rather than on the create — see `updateSpan`'s
-       * `totalEstimatedCost`.
+       * Separate from `totalEstimatedCost` below, and sending both is the
+       * interesting case rather than a contradiction: a span that reports its
+       * usage AND its own cost is what `SpanDAO.costOf` has to resolve in the
+       * client's favour, and what `isManualCost` then protects from being
+       * recomputed by a later update.
        */
       usage?: Record<string, number>;
+      /**
+       * `total_estimated_cost` — a cost the CLIENT is asserting, on the CREATE.
+       *
+       * The counterpart of `updateSpan`'s parameter of the same name, and
+       * needed for the question that one cannot reach: `isManualCost` is
+       * exactly "a stored cost with a blank version", so whether a later update
+       * may recompute a span's cost is decided by what the CREATE stored. A
+       * seed that could only send a client cost on the PATCH had to build that
+       * state update-first, which is a different SQL path (`PARTIAL_INSERT`
+       * rather than `UPDATE`) and so a different question.
+       *
+       * Sent whenever supplied, and `0` is a value this sends rather than
+       * omits — the same rule `updateSpan` takes, and for the same reason: a
+       * client cost of 0 is the deliberate free-tier case opik#9359 added, and
+       * a parameter that treated it as "not supplied" could not express it.
+       */
+      totalEstimatedCost?: number;
       /** Renders the panel's Metadata section for this span. */
       metadata?: Record<string, unknown>;
       /**
@@ -10955,6 +11036,11 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         ...(args.model === undefined ? {} : { model: args.model }),
         ...(args.provider === undefined ? {} : { provider: args.provider }),
         ...(args.usage === undefined ? {} : { usage: args.usage }),
+        // `=== undefined`, never a truthiness test: a cost of 0 is a value this
+        // parameter exists to be able to send. See its doc comment.
+        ...(args.totalEstimatedCost === undefined
+          ? {}
+          : { total_estimated_cost: args.totalEstimatedCost }),
         ...(args.metadata === undefined ? {} : { metadata: args.metadata }),
         ...(args.errorInfo
           ? {

@@ -171,6 +171,46 @@ export class TestSuiteItemsPage {
       .filter({ has: this.page.getByRole('cell', { name: versionName, exact: true }) });
   }
 
+  /**
+   * The "Changes summary" cell of a version row — the added / modified /
+   * deleted tags the column renders, or a `-` for a version with no counted
+   * change.
+   *
+   * The counterpart of `DatasetItemsPage.versionChangeSummary` on the suite
+   * route, which resolves to the same shared `VersionHistoryTab` component, and
+   * addressed through `data-cell-id` for the same reason: the version table has
+   * no per-cell testid and column order is user-configurable.
+   *
+   * This is the only place a user can see the per-version added/modified/deleted
+   * SPLIT. "Item count" cannot tell a sync that added one case apart from one
+   * that added two and deleted one — which is exactly the difference between a
+   * correct `TestSuite.sync` and an over-wide one.
+   *
+   * Note the deleted tag renders U+2212 MINUS SIGN, not an ASCII hyphen. A
+   * caller matching the tag text has to spell it that way.
+   */
+  versionChangeSummary(versionName: string): Locator {
+    return this.versionHistoryRow(versionName).locator('[data-cell-id$="_change_summary"]');
+  }
+
+  /**
+   * The "Version note" cell of a version row — `change_description`, as written
+   * by whoever cut the version.
+   *
+   * Worth its own locator because the writer is not always a human: the commit
+   * dialog's optional note and `TestSuite.sync`'s generated "Synced via SDK: N
+   * added, N updated, N deleted" land in the same column, and the generated one
+   * is the only record a user has of what a sync did.
+   */
+  versionNote(versionName: string): Locator {
+    return this.versionHistoryRow(versionName).locator('[data-cell-id$="_change_description"]');
+  }
+
+  /** Every row of the Version history table, for a population assertion. */
+  get versionHistoryRows(): Locator {
+    return this.versionsTableBody.locator('tr[data-row-id]');
+  }
+
   /** Open one version's read-only records sheet — see `DatasetItemsPage.openVersionRecords`. */
   async openVersionRecords(versionName: string): Promise<VersionRecordsSidebarPage> {
     return test.step(`Open version ${versionName}'s test cases sheet`, async () => {

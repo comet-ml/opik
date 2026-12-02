@@ -1173,6 +1173,28 @@ export class LogsPage {
   }
 
   /**
+   * The Type cell of a SPAN row, in the Spans view.
+   *
+   * Spans-only by construction: `TracesSpansTab` adds the `type` column for
+   * `TRACE_DATA_TYPE.spans` alone, and it is in `DEFAULT_SPANS_COLUMNS`, so it
+   * is visible without the column picker being touched.
+   *
+   * `SpanTypeCell` renders `SPAN_TYPE_LABELS_MAP[value]` beside an icon — "LLM
+   * call", "Tool", "Guardrail", "General" — and a bare `-` for a span with no
+   * type at all. The label is what a user reads, which is why this is a cell
+   * locator rather than a string helper: the caller asserts the label exactly,
+   * and the dash case is an absence rather than a claim.
+   *
+   * Addressed by the table's own `data-cell-id` (`<rowId>_<columnId>`), like
+   * every other cell on this page object: the spans table has no per-cell
+   * testid, and column order is user-configurable and persisted, so position
+   * is not stable.
+   */
+  spanTypeCell(spanId: string): Locator {
+    return this.page.locator(`[data-cell-id="${spanId}_type"]`);
+  }
+
+  /**
    * Hover a trace's Errors/Duration/Estimated cost cell and click its Ollie
    * "Explain" owl trigger, opening the popover. The trigger only renders once
    * the Ollie assistant bridge handshake (mounted via the page's assistant
@@ -1381,6 +1403,113 @@ export class LogsPage {
       await this.openFilterChip(chipId);
       await this.filterChipRow(rowIndex).getByTestId('filter-chip-value-input').fill(value);
       await this.closeFilterChip();
+    });
+  }
+
+  /**
+   * The filter chip bar itself, scoped through the All-filters manager that
+   * lives in it.
+   *
+   * Structural only in its last hop and anchored on identity rather than
+   * position: `filter-chip-manager-trigger` is the one element of the bar that
+   * carries a testid, and `..` is the bar it sits in. A scope is needed at all
+   * because {@link singleSelectFilterChip} has to select a chip by its
+   * accessible NAME, and a page-wide lookup for a button called "Type" would
+   * also match the column picker's entry of the same name.
+   *
+   * A `data-testid` on the bar would express this better and should be added
+   * when the FE is next touched here.
+   */
+  private get filterChipBar(): Locator {
+    return this.page.getByTestId('filter-chip-manager-trigger').locator('..');
+  }
+
+  /**
+   * A SINGLE-SELECT chip's trigger, addressed by the label it renders.
+   *
+   * By role and not by testid, which is NOT a preference: of the five chip
+   * kinds only `BooleanChip` and `QueryBuilderChip` pass
+   * `chipTestId(definition.id)` down to `ChipShell`, so a single-select chip
+   * (`type` on the Spans tab), a numeric one and a time one carry no
+   * `data-testid` at all — `filterChip('type')` resolves to nothing however
+   * pinned the chip is. Adding the attribute in the FE is the better fix and is
+   * out of this suite's reach: the spec runs against a DEPLOYED build, which
+   * would not have it.
+   *
+   * `ChipShell` renders a real `<button>` whose text is the label, plus
+   * `": <summary>"` once a value is applied — so the name is matched as a
+   * prefix rather than exactly, and the caller asserts the count.
+   */
+  singleSelectFilterChip(label: string): Locator {
+    return this.filterChipBar.getByRole('button', {
+      name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(:|$)`),
+    });
+  }
+
+  /**
+   * Apply a SINGLE-SELECT chip's filter by picking one of its offered options
+   * (Type on the Spans tab, and every other `kind: 'single-select'` chip).
+   *
+   * A different popover from the one {@link applyFilter} drives, and not a
+   * cosmetic difference: `SingleSelectChipPopoverContent` renders its options
+   * as `DropdownMenuItem`s with no query-builder row and no value input at all,
+   * so `filter-chip-value-input` never exists and `applyFilter` would time out
+   * on it. It is also a bare `DropdownMenuContent` rather than the shared
+   * `FilterChipPopover`, so it carries no `filter-chip-popover` testid either —
+   * hence the open menu is addressed by role.
+   *
+   * `label` is the chip's own label and `optionLabel` the label the option
+   * RENDERS, not the stored value: the two differ wherever a label map is
+   * involved — `llm` is offered as "LLM call" — and the label is what a user
+   * picks.
+   *
+   * The click is retried, the way {@link openFilterChip} does it, because Radix
+   * keeps a pointer-blocking layer mounted for a beat after any popover closes
+   * and swallows the first click — but gated on the MENU rather than on the
+   * chip's `aria-expanded`, for the reason given at the poll. Selecting then
+   * dismisses the menu itself (the item's own `onSelect`), so this waits for
+   * that rather than pressing Escape — an Escape here would race the
+   * dismissal.
+   */
+  async applySingleSelectFilter(label: string, optionLabel: string): Promise<void> {
+    return test.step(`Filter by ${label} = "${optionLabel}" (single-select)`, async () => {
+      const chip = this.singleSelectFilterChip(label);
+      await expect(
+        chip,
+        `exactly one "${label}" chip on the filter bar — single-select chips carry no testid, ` +
+          'so this is a role lookup scoped to the bar',
+      ).toHaveCount(1);
+
+      // Readiness is gated on the MENU being up, not on the chip's own
+      // `aria-expanded`. Radix marks everything outside an open menu
+      // `aria-hidden`, and `getByRole` honours that — so the moment the menu
+      // opens the trigger stops resolving, and a poll that read an attribute
+      // off it would time out on a chip that had opened perfectly. The chip is
+      // only re-queried while the menu is absent, which is exactly when it is
+      // visible again.
+      const menu = this.page.getByRole('menu');
+      await expect
+        .poll(
+          async () => {
+            if (await menu.isVisible().catch(() => false)) return true;
+            await chip.click({ timeout: 5_000 }).catch(() => {});
+            return menu.isVisible().catch(() => false);
+          },
+          { intervals: [100, 250, 500, 1000], message: `the "${label}" chip must open` },
+        )
+        .toBe(true);
+
+      const option = menu.getByRole('menuitem', { name: optionLabel, exact: true });
+      await expect(
+        option,
+        `exactly one "${optionLabel}" option in the "${label}" chip`,
+      ).toHaveCount(1);
+      await option.click();
+      await expect(
+        menu,
+        'selecting a single-select option dismisses the menu; while it is up every later ' +
+          'click on the table is swallowed',
+      ).toBeHidden();
     });
   }
 

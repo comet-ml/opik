@@ -1,4 +1,4 @@
-export { test, expect } from './otlp-environment-spans.fixture';
+export { test, expect } from './syncable-test-suite.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -967,3 +967,19 @@ export type {
   OtelResourceScopeSpansRef,
   OtelResourceScopeSpansFixtures,
 } from './otel-scope-metadata-spans.fixture';
+export type {
+  SpanRepriceWrite,
+  SpanRepriceVector,
+  SpanCostRepriceSpansRef,
+  SpanCostRepriceSpansFixtures,
+} from './span-cost-reprice-spans.fixture';
+export type {
+  OtelSpanTypeVector,
+  OtelSpanTypeSpansRef,
+  OtelSpanTypeSpansFixtures,
+} from './otel-span-type-spans.fixture';
+export type {
+  SyncableSuiteItem,
+  SyncableTestSuiteRef,
+  SyncableTestSuiteFixtures,
+} from './syncable-test-suite.fixture';

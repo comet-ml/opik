@@ -1,4 +1,7 @@
 import atexit
+import json
+import tempfile
+from pathlib import Path
 
 import opik
 from fastapi import APIRouter, Header, HTTPException
@@ -15,6 +18,8 @@ from ..schemas import (
     TestSuiteRunRequest,
     TestSuiteRunResponse,
     TestSuiteSchemaItem,
+    TestSuiteSyncRequest,
+    TestSuiteSyncResponse,
 )
 
 router = APIRouter(prefix="/test-suites", tags=["test-suites"])
@@ -108,6 +113,120 @@ def insert_test_suite_items(
         atexit.unregister(client.end)
 
     return TestSuiteInsertItemsResponse(suite_id=suite_id, inserted=len(body.items))
+
+
+@router.post("/sync", response_model=TestSuiteSyncResponse, status_code=200)
+def sync_test_suite(
+    body: TestSuiteSyncRequest,
+    x_opik_api_key: str | None = Header(default=None),
+) -> TestSuiteSyncResponse:
+    """Wraps `TestSuite.sync(...)` — the first SDK entry point that DELETES
+    suite items.
+
+    Why a route of its own rather than a parameter on `/insert-items`: `insert`
+    and `sync` answer different questions and only one of them can destroy
+    data. `insert` adds, deduplicating against the suite's local content
+    hashes; `sync` makes the suite MATCH the list it is given, so an item the
+    list omits is deleted and its experiment history ends with it. That is the
+    whole reason this needs an e2e rather than only the SDK's unit tests: the
+    delete is irreversible, the plan is computed client-side from
+    `get_items()`, and an over-wide one answers 200.
+
+    The suite is NOT created here. `get_or_create_test_suite` is the factory
+    every other route on this file uses, and it is correct for the same reason
+    there: a caller syncing a suite has already seeded it, so the "create" leg
+    is unreachable — and reaching it would mean syncing an empty suite, where
+    every delete assertion is trivially satisfied.
+
+    The response re-reads the suite through a FRESH object. `sync` mutates the
+    one it was called on, so asking that object would report what was sent; the
+    suite-level assertions and policy are precisely the things a sync must leave
+    alone when it was not asked to change them, so they have to come off the
+    backend.
+    """
+    if (body.items is None) == (body.sync_file is None):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "exactly one of `items` (the inline form) or `sync_file` (the file form) must "
+                "be given; which form was used decides whether the call is legal at all"
+            ),
+        )
+
+    global_execution_policy = None
+    if body.runs_per_item is not None or body.pass_threshold is not None:
+        global_execution_policy = {
+            "runs_per_item": body.runs_per_item or 1,
+            "pass_threshold": body.pass_threshold or 1,
+        }
+
+    client = make_opik_client(workspace=body.workspace, api_key=x_opik_api_key)
+    # Removed in the `finally`, never left for the OS: the bridge is long-lived
+    # across a whole Playwright run, so a leaked temp file per call accumulates.
+    temp_dir: tempfile.TemporaryDirectory | None = None
+    try:
+        suite = client.get_or_create_test_suite(
+            name=body.suite_name, project_name=body.project_name
+        )
+
+        if body.sync_file is not None:
+            file_content: dict = {
+                "items": [
+                    item.model_dump(exclude_none=True) for item in body.sync_file.items
+                ]
+            }
+            if body.sync_file.global_assertions is not None:
+                file_content["global_assertions"] = body.sync_file.global_assertions
+            if (
+                body.sync_file.runs_per_item is not None
+                or body.sync_file.pass_threshold is not None
+            ):
+                file_content["global_execution_policy"] = {
+                    "runs_per_item": body.sync_file.runs_per_item or 1,
+                    "pass_threshold": body.sync_file.pass_threshold or 1,
+                }
+            temp_dir = tempfile.TemporaryDirectory(prefix="opik-suite-sync-")
+            sync_path = Path(temp_dir.name) / "suite.json"
+            sync_path.write_text(json.dumps(file_content), encoding="utf-8")
+            target: object = str(sync_path)
+        else:
+            target = [item.model_dump(exclude_none=True) for item in (body.items or [])]
+
+        kwargs: dict = {}
+        if body.global_assertions is not None:
+            kwargs["global_assertions"] = body.global_assertions
+        if global_execution_policy is not None:
+            kwargs["global_execution_policy"] = global_execution_policy
+
+        error_type: str | None = None
+        error_message: str | None = None
+        if body.expect_error:
+            try:
+                suite.sync(target, **kwargs)  # type: ignore[arg-type]
+            except Exception as error:  # noqa: BLE001 - the type IS the answer
+                error_type = type(error).__name__
+                error_message = str(error)
+        else:
+            suite.sync(target, **kwargs)  # type: ignore[arg-type]
+
+        reread = client.get_or_create_test_suite(
+            name=body.suite_name, project_name=body.project_name
+        )
+        policy = reread.get_global_execution_policy()
+        return TestSuiteSyncResponse(
+            suite_id=str(reread.id),
+            error_type=error_type,
+            error_message=error_message,
+            global_assertions=reread.get_global_assertions(),
+            runs_per_item=policy.get("runs_per_item"),
+            pass_threshold=policy.get("pass_threshold"),
+            version_name=reread.get_current_version_name(),
+        )
+    finally:
+        if temp_dir is not None:
+            temp_dir.cleanup()
+        client.end(flush=True)
+        atexit.unregister(client.end)
 
 
 @router.post(
