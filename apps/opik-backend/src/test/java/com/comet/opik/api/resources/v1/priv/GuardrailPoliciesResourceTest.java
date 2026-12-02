@@ -280,6 +280,23 @@ class GuardrailPoliciesResourceTest {
     }
 
     @Test
+    @DisplayName("writing a policy does not need the workspace settings permission")
+    void writeWithoutWorkspaceSettingsPermissionIsAllowed() {
+        // A Write member: denied workspace settings, granted everything else.
+        var workspace = newWorkspace();
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), workspace.apiKey(), workspace.name(),
+                WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE.getValue());
+
+        var created = create(workspace, piiPolicy("support-bot"));
+        try (var response = request(workspace, "/" + created.id()).put(Entity.json(piiPolicy("renamed")))) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+        }
+        try (var response = request(workspace, "/" + created.id()).delete()) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+        }
+    }
+
+    @Test
     @DisplayName("policy names are unique in a workspace, ignoring case, and only there")
     void nameIsUniquePerWorkspace() {
         var workspace = newWorkspace();
