@@ -116,14 +116,15 @@ raw=$(awk '/log_format/ { f = 1 } f { print } f && /;[[:space:]]*$/ { f = 0 }' <
 for format in logger-json main; do
     container=$(docker run -d -p "127.0.0.1::$port" -e NGINX_PORT=$port -e NGINX_ACCESS_LOG_FORMAT="$format" \
         -v "$workdir/default.conf.template:/etc/nginx/templates/default.conf.template:ro" "$image")
-    host_port=$(docker port "$container" "$port" 2>/dev/null | head -1 | sed 's/.*://' || true)
-    base="http://127.0.0.1:$host_port"
+    # docker port can be empty for a moment after docker run -d, so read it again on every attempt.
     for _ in $(seq 30); do
-        curl -sf -o /dev/null "$base/ready" && break
+        host_port=$(docker port "$container" "$port" 2>/dev/null | head -1 | sed 's/.*://' || true)
+        base="http://127.0.0.1:$host_port"
+        [[ -n $host_port ]] && curl -sf -o /dev/null "$base/ready" && break
         sleep 1
     done
-    if ! curl -sf -o /dev/null "$base/ready"; then
-        fail "nginx did not start:"; docker logs "$container" 2>&1 | tail -5
+    if [[ -z $host_port ]] || ! curl -sf -o /dev/null "$base/ready"; then
+        fail "nginx did not start (published port: ${host_port:-none}):"; docker logs "$container" 2>&1 | tail -5
         docker rm -f "$container" >/dev/null; container=""; continue
     fi
 
