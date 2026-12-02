@@ -181,7 +181,7 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
     viewId &&
     version &&
     dashboardId
-      ? (duplicate: boolean) => {
+      ? () => {
           const entryId = uuidv4();
           trackEvent(OpikEvent.DASHBOARD_EDIT_IN_OLLIE_CLICKED, {
             entry_id: entryId,
@@ -191,40 +191,34 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
             widget_type: WIDGET_TYPE.VIEW,
             view_id: viewId,
             version,
-            duplicate,
+            duplicate: false,
           });
           const data = getLoadedData();
           const preview =
             view && Object.keys(view.inputs).every((name) => name in data)
               ? { view, data }
               : undefined;
-          window.opikBridge?.startConversation(
-            duplicate
-              ? `Make a copy of the "${title}" widget`
-              : `Change the "${title}" widget`,
-            {
-              entryId,
-              artifact: {
-                kind: VIEW_ARTIFACT,
-                context: {
-                  view: { id: viewId, version },
-                  owner: {
-                    kind: "dashboard_widget",
-                    dashboardId,
-                    dashboardKind:
-                      dashboardScope === DASHBOARD_SCOPE.INSIGHTS
-                        ? "insights_view"
-                        : "dashboard",
-                    widgetId: widget.id,
-                  },
-                  title,
-                  description: widget.subtitle || undefined,
-                  duplicate,
+          window.opikBridge?.startConversation(`Change the "${title}" widget`, {
+            entryId,
+            artifact: {
+              kind: VIEW_ARTIFACT,
+              context: {
+                view: { id: viewId, version },
+                owner: {
+                  kind: "dashboard_widget",
+                  dashboardId,
+                  dashboardKind:
+                    dashboardScope === DASHBOARD_SCOPE.INSIGHTS
+                      ? "insights_view"
+                      : "dashboard",
+                  widgetId: widget.id,
                 },
-                preview,
+                title,
+                description: widget.subtitle || undefined,
               },
+              preview,
             },
-          );
+          });
         }
       : undefined;
 
@@ -255,8 +249,7 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
               viewId={viewId}
               version={version}
               onRefresh={view ? refresh : undefined}
-              onEditInOllie={askOllie && (() => askOllie(false))}
-              onDuplicateInOllie={askOllie && (() => askOllie(true))}
+              onEditInOllie={askOllie || undefined}
             />
           }
           dragHandle={<DashboardWidget.DragHandle />}
