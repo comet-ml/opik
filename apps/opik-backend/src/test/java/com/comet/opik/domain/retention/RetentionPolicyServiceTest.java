@@ -1,5 +1,6 @@
 package com.comet.opik.domain.retention;
 
+import com.comet.opik.api.ExperimentItem;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
@@ -11,6 +12,7 @@ import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.api.resources.utils.resources.ExperimentResourceClient;
 import com.comet.opik.api.resources.utils.resources.RetentionRuleResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
@@ -30,6 +32,7 @@ import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
+import com.comet.opik.podam.PodamFactoryUtils;
 import com.redis.testcontainers.RedisContainer;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
@@ -60,6 +63,7 @@ import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -124,6 +128,7 @@ class RetentionPolicyServiceTest {
     private RetentionRuleResourceClient retentionClient;
     private TraceResourceClient traceClient;
     private SpanResourceClient spanClient;
+    private ExperimentResourceClient experimentClient;
     private RetentionPolicyService retentionPolicyService;
     private RetentionCatchUpService catchUpService;
     private RetentionEstimationService estimationService;
@@ -155,6 +160,7 @@ class RetentionPolicyServiceTest {
         this.retentionClient = new RetentionRuleResourceClient(client, baseURI);
         this.traceClient = new TraceResourceClient(client, baseURI);
         this.spanClient = new SpanResourceClient(client, baseURI);
+        this.experimentClient = new ExperimentResourceClient(client, baseURI, PodamFactoryUtils.newPodamFactory());
     }
 
     @Nested
@@ -718,6 +724,39 @@ class RetentionPolicyServiceTest {
             assertAiLabelRows(wsId, oldTraceId, 0);
             assertAiLabelRows(wsId, recentTraceId, 1);
             assertAiLabelRows(otherWsId, oldTraceId, 1);
+        }
+
+        @Test
+        @DisplayName("A retention cycle keeps an expired trace that an experiment links to, with its ai-labels and "
+                + "topic vectors")
+        void retentionCycleKeepsAiLabelsOfExperimentTraces() {
+            var wsName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var wsId = idGenerator.generateId().toString();
+            AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, wsName, wsId, USER);
+            retentionClient.createAndGet(retentionClient.buildWorkspaceRule(RetentionPeriod.BASE_60D).build(),
+                    API_KEY, wsName);
+
+            Instant now = Instant.now();
+            var linkedTraceId = idGenerator.generateId(now.minus(61, ChronoUnit.DAYS));
+            var oldTraceId = idGenerator.generateId(now.minus(61, ChronoUnit.DAYS));
+            createTestTrace(linkedTraceId, API_KEY, wsName);
+            createTestTrace(oldTraceId, API_KEY, wsName);
+            waitForRows("traces", wsId, 2);
+            experimentClient.createExperimentItem(Set.of(ExperimentItem.builder()
+                    .id(idGenerator.generateId())
+                    .experimentId(experimentClient.create(API_KEY, wsName))
+                    .datasetItemId(idGenerator.generateId())
+                    .traceId(linkedTraceId)
+                    .build()), API_KEY, wsName);
+            insertAiLabels(wsId, linkedTraceId);
+            insertAiLabels(wsId, oldTraceId);
+
+            var fraction = Math.min((int) (Long.parseLong(wsId.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
+            retentionPolicyService.executeRetentionCycle(fraction, now).block();
+
+            assertThat(countRowsById("traces", linkedTraceId)).isOne();
+            assertAiLabelRows(wsId, linkedTraceId, 1);
+            assertAiLabelRows(wsId, oldTraceId, 0);
         }
 
         /**
