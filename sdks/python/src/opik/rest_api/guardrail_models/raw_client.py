@@ -9,6 +9,7 @@ from ..core.http_response import AsyncHttpResponse, HttpResponse
 from ..core.jsonable_encoder import jsonable_encoder
 from ..core.pydantic_utilities import parse_obj_as
 from ..core.request_options import RequestOptions
+from ..core.serialization import convert_and_respect_annotation_metadata
 from ..errors.bad_request_error import BadRequestError
 from ..errors.conflict_error import ConflictError
 from ..errors.forbidden_error import ForbiddenError
@@ -17,6 +18,7 @@ from ..errors.service_unavailable_error import ServiceUnavailableError
 from ..errors.too_many_requests_error import TooManyRequestsError
 from ..errors.unprocessable_entity_error import UnprocessableEntityError
 from ..types.guardrail_model import GuardrailModel
+from ..types.guardrail_model_config import GuardrailModelConfig
 from ..types.guardrail_model_page import GuardrailModelPage
 from ..types.guardrail_training_run import GuardrailTrainingRun
 from ..types.guardrail_training_run_page import GuardrailTrainingRunPage
@@ -196,21 +198,25 @@ class RawGuardrailModelsClient:
         self,
         *,
         name: str,
-        description: str,
+        config: GuardrailModelConfig,
         file: typing.Dict[str, typing.Optional[typing.Any]],
+        description: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[None]:
         """
-        Create a guardrail model and start its first training run from a labelled JSONL file
+        Create a guardrail model from its config and start its first training run from a labelled JSONL file; a rule can use the model once a training run completes
 
         Parameters
         ----------
         name : str
 
-        description : str
+        config : GuardrailModelConfig
 
         file : typing.Dict[str, typing.Optional[typing.Any]]
             JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB
+
+        description : typing.Optional[str]
+            A note for people on what the model is for; the classifier never sees it
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -225,6 +231,7 @@ class RawGuardrailModelsClient:
             data={
                 "name": name,
                 "description": description,
+                "config": config,
                 "file": file,
             },
             files={},
@@ -432,16 +439,24 @@ class RawGuardrailModelsClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     def update_guardrail_model(
-        self, id: str, *, description: str, request_options: typing.Optional[RequestOptions] = None
+        self,
+        id: str,
+        *,
+        description: typing.Optional[str] = OMIT,
+        config: typing.Optional[GuardrailModelConfig] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[None]:
         """
-        Update a guardrail model's description; its name never changes
+        Update a guardrail model's description, its config or both; what is absent stays as it is, a blank description removes it, and the name never changes. A new config applies from the next check, with no retrain
 
         Parameters
         ----------
         id : str
 
-        description : str
+        description : typing.Optional[str]
+            A new note for people; a blank one removes the note
+
+        config : typing.Optional[GuardrailModelConfig]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -455,6 +470,9 @@ class RawGuardrailModelsClient:
             method="PATCH",
             json={
                 "description": description,
+                "config": convert_and_respect_annotation_metadata(
+                    object_=config, annotation=GuardrailModelConfig, direction="write"
+                ),
             },
             headers={
                 "content-type": "application/json",
@@ -953,21 +971,25 @@ class AsyncRawGuardrailModelsClient:
         self,
         *,
         name: str,
-        description: str,
+        config: GuardrailModelConfig,
         file: typing.Dict[str, typing.Optional[typing.Any]],
+        description: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[None]:
         """
-        Create a guardrail model and start its first training run from a labelled JSONL file
+        Create a guardrail model from its config and start its first training run from a labelled JSONL file; a rule can use the model once a training run completes
 
         Parameters
         ----------
         name : str
 
-        description : str
+        config : GuardrailModelConfig
 
         file : typing.Dict[str, typing.Optional[typing.Any]]
             JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB
+
+        description : typing.Optional[str]
+            A note for people on what the model is for; the classifier never sees it
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -982,6 +1004,7 @@ class AsyncRawGuardrailModelsClient:
             data={
                 "name": name,
                 "description": description,
+                "config": config,
                 "file": file,
             },
             files={},
@@ -1189,16 +1212,24 @@ class AsyncRawGuardrailModelsClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     async def update_guardrail_model(
-        self, id: str, *, description: str, request_options: typing.Optional[RequestOptions] = None
+        self,
+        id: str,
+        *,
+        description: typing.Optional[str] = OMIT,
+        config: typing.Optional[GuardrailModelConfig] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[None]:
         """
-        Update a guardrail model's description; its name never changes
+        Update a guardrail model's description, its config or both; what is absent stays as it is, a blank description removes it, and the name never changes. A new config applies from the next check, with no retrain
 
         Parameters
         ----------
         id : str
 
-        description : str
+        description : typing.Optional[str]
+            A new note for people; a blank one removes the note
+
+        config : typing.Optional[GuardrailModelConfig]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1212,6 +1243,9 @@ class AsyncRawGuardrailModelsClient:
             method="PATCH",
             json={
                 "description": description,
+                "config": convert_and_respect_annotation_metadata(
+                    object_=config, annotation=GuardrailModelConfig, direction="write"
+                ),
             },
             headers={
                 "content-type": "application/json",

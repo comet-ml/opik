@@ -6,7 +6,10 @@ import { PROVIDERS, PROVIDERS_OPTIONS } from "@/constants/providers";
 import {
   buildComposedProviderKey,
   getProviderDisplayName,
+  getProviderTypeLabel,
 } from "@/lib/provider";
+import useAppStore from "@/store/AppStore";
+import useOpenRouterRegion from "@/api/provider-keys/useOpenRouterRegion";
 import { ProviderGridOption } from "@/types/providers";
 
 interface UseProviderOptionsParams {
@@ -100,6 +103,11 @@ export function useProviderOptions({
   includeAddNewOptions = false,
 }: UseProviderOptionsParams = {}): ProviderGridOption[] {
   const providerEnabledMap = useProviderEnabledMap();
+  const workspaceName = useAppStore((state) => state.activeWorkspaceName);
+  const { data: openRouterRegionInfo } = useOpenRouterRegion({
+    workspaceName,
+  });
+  const openRouterRegion = openRouterRegionInfo?.region;
 
   return useMemo(() => {
     const options: ProviderGridOption[] = [];
@@ -124,7 +132,7 @@ export function useProviderOptions({
 
       options.push({
         value: buildComposedProviderKey(option.value),
-        label: option.label,
+        label: getProviderTypeLabel(option.value, openRouterRegion),
         providerType: option.value,
         configuredId: configuredProvider?.id,
         isConfigured: Boolean(configuredProvider),
@@ -210,5 +218,6 @@ export function useProviderOptions({
     providerEnabledMap,
     includeConfiguredStatus,
     includeAddNewOptions,
+    openRouterRegion,
   ]);
 }

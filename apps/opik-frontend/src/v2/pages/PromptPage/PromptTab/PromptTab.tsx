@@ -83,7 +83,7 @@ const PromptTab = ({ prompt }: PromptTabInterface) => {
   >(null);
   const [viewMode, setViewMode] = useState<ViewMode>("pretty");
 
-  const { loadPrompt, isPlaygroundEmpty, isPendingProviderKeys } =
+  const { loadPrompt, isPlaygroundEmpty, isPending } =
     useLoadPromptIntoPlayground();
 
   const {
@@ -350,7 +350,7 @@ const PromptTab = ({ prompt }: PromptTabInterface) => {
                 <DropdownMenuContent align="end">
                   {canUsePlayground && (
                     <DropdownMenuItem
-                      disabled={!prompt || isPendingProviderKeys}
+                      disabled={!prompt || isPending}
                       onClick={handleOpenInPlaygroundClick}
                       className="px-3"
                     >

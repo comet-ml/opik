@@ -78,6 +78,31 @@ class LlmModelsResourceTest {
     }
 
     @Test
+    void servesOpenRouterRegionsOnlyWhereTheyAreKnown() {
+        when(REGISTRY_SERVICE.getRegistry()).thenReturn(Map.of(
+                "openrouter", List.of(
+                        LlmModelDefinition.builder().id("openai/gpt-5.5").regions(List.of("global", "eu")).build(),
+                        LlmModelDefinition.builder().id("openai/retired").regions(List.of()).build(),
+                        LlmModelDefinition.builder().id("acme/unchecked").build())));
+
+        try (Response response = EXT.target("/v1/private/llm/models").request().get()) {
+            assertThat(response.getStatus()).isEqualTo(OK.getStatusCode());
+
+            assertThat(JsonUtils.getJsonNodeFromString(response.readEntity(String.class)))
+                    .isEqualTo(JsonUtils.getJsonNodeFromString("""
+                            {
+                              "openrouter": [
+                                {"id": "openai/gpt-5.5", "structured_output": false, "reasoning": false,
+                                  "regions": ["global", "eu"]},
+                                {"id": "openai/retired", "structured_output": false, "reasoning": false,
+                                  "regions": []},
+                                {"id": "acme/unchecked", "structured_output": false, "reasoning": false}
+                              ]
+                            }"""));
+        }
+    }
+
+    @Test
     void servesEachModelsParamsInSnakeCase() {
         var range = new NumberParam(true, BigDecimal.ZERO, BigDecimal.ONE, BigDecimal.ONE);
         var refused = new NumberParam(false, null, null, null);
