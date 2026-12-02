@@ -69,7 +69,7 @@ class RemoteOrganizationResolverFallbacksTest {
     }
 
     @Test
-    void staleOrganizationIsServedWhenCometFails() {
+    void organizationIdOrErrorWhenCometFailsServesTheStaleOrganization() {
         when(cache.find(workspaceId)).thenReturn(Mono.just(staleEntry(organizationId)));
 
         StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
@@ -78,7 +78,7 @@ class RemoteOrganizationResolverFallbacksTest {
     }
 
     @Test
-    void staleNoOrganizationIsServedWhenCometFails() {
+    void organizationIdOrErrorWhenCometFailsServesAStaleNoOrganization() {
         when(cache.find(workspaceId)).thenReturn(Mono.just(staleEntry(null)));
 
         StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
@@ -86,7 +86,7 @@ class RemoteOrganizationResolverFallbacksTest {
     }
 
     @Test
-    void requestWhoseCacheCannotBeReadIsAnErrorThatOrganizationIdHides() {
+    void organizationIdOrErrorWhenARequestCannotReadTheCacheFailsWhereOrganizationIdIsEmpty() {
         when(cache.find(workspaceId)).thenReturn(Mono.error(new RedisException("Redis is down")));
         var resolver = resolver(true);
 
@@ -98,7 +98,7 @@ class RemoteOrganizationResolverFallbacksTest {
     }
 
     @Test
-    void jobWhoseCacheCannotBeReadIsAnErrorThatOrganizationIdHides() {
+    void organizationIdOrErrorWhenAJobCannotReadTheCacheFailsWhereOrganizationIdIsEmpty() {
         when(cache.organizationId(workspaceId)).thenReturn(Mono.error(new RedisException("Redis is down")));
         var resolver = resolver(true);
 
@@ -110,7 +110,7 @@ class RemoteOrganizationResolverFallbacksTest {
     }
 
     @Test
-    void fetchWithoutCometCredentialsOnlyReadsTheCache() {
+    void fetchOrganizationIdWithoutCometCredentialsOnlyReadsTheCache() {
         requestContext = request(null);
         when(cache.organizationId(workspaceId)).thenReturn(Mono.just(organizationId));
 
@@ -121,7 +121,7 @@ class RemoteOrganizationResolverFallbacksTest {
     }
 
     @Test
-    void fetchWithTheLookupOffAsksNobody() {
+    void fetchOrganizationIdWithTheLookupOffAsksNobody() {
         StepVerifier.create(inRequest(resolver(false).fetchOrganizationId()))
                 .verifyComplete();
         verifyNoInteractions(client);

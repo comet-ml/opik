@@ -17,6 +17,7 @@ import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.LongCounter;
 import jakarta.inject.Inject;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -119,8 +120,10 @@ class ModelPriceServiceImpl implements ModelPriceService {
             var saved = transactionTemplate.inTransaction(WRITE, handle -> {
                 var result = store.replaceAll(handle, organizationId, validation.rows(), request.expectedVersion(),
                         userName);
-                return new SavedList(result.toBuilder().warnings(validation.warnings()).build(),
-                        store.load(handle, organizationId));
+                return SavedList.builder()
+                        .result(result.toBuilder().warnings(validation.warnings()).build())
+                        .list(store.load(handle, organizationId))
+                        .build();
             });
             var result = saved.result();
             if (result.saved()) {
@@ -132,7 +135,8 @@ class ModelPriceServiceImpl implements ModelPriceService {
         }).flatMap(saved -> cacheList(organizationId, saved.list()).thenReturn(saved.result()));
     }
 
-    private record SavedList(ModelPriceReplaceResult result, ModelPriceList list) {
+    @Builder(toBuilder = true)
+    private record SavedList(@NonNull ModelPriceReplaceResult result, @NonNull ModelPriceList list) {
     }
 
     // @CachePut writes the saved list rather than evicting it, so the organization's next span batches don't all miss

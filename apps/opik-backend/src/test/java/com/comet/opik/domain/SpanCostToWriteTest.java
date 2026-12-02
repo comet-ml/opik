@@ -24,13 +24,13 @@ class SpanCostToWriteTest {
     }
 
     @Test
-    void failedLoadMarksASpanItCannotPriceWithoutWritingItsCost() {
+    void costToWriteWhenTheLoadFailedAndNothingPricesItMarksTheSpanWithoutACost() {
         assertThat(SpanDAO.costToWrite(usageUpdate(unpricedModel(), USAGE), false, PriceLayers.LOAD_FAILED))
                 .contains(new SpanDAO.SpanCost(null, "1.1;fb"));
     }
 
     @Test
-    void failedLoadMarksABuiltInCost() {
+    void costToWriteWhenTheLoadFailedMarksABuiltInCost() {
         // 1M*2.5e-6 + 100k*1e-5
         assertThat(SpanDAO.costToWrite(usageUpdate("gpt-4o", USAGE), false, PriceLayers.LOAD_FAILED))
                 .hasValueSatisfying(cost -> {
@@ -40,13 +40,13 @@ class SpanCostToWriteTest {
     }
 
     @Test
-    void failedLoadWritesNothingForAnUpdateWithoutUsage() {
+    void costToWriteWhenTheLoadFailedAndTheUpdateHasNoUsageWritesNothing() {
         assertThat(SpanDAO.costToWrite(usageUpdate(unpricedModel(), null), false, PriceLayers.LOAD_FAILED))
                 .isEmpty();
     }
 
     @Test
-    void missingPriceWritesNothingWhenThePricesLoaded() {
+    void costToWriteWhenNothingPricesTheModelWritesNothing() {
         assertThat(SpanDAO.costToWrite(usageUpdate(unpricedModel(), USAGE), false, PriceLayers.NO_ORGANIZATION))
                 .isEmpty();
     }
