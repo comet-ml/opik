@@ -78,6 +78,15 @@ def _clear_model_cache():
     models_factory._MODEL_CACHE.clear()
 
 
+def test_litellm_chat_model__litellm_not_installed__error_names_the_extra(
+    monkeypatch,
+):
+    monkeypatch.setitem(sys.modules, "litellm", None)
+
+    with pytest.raises(ImportError, match=r'pip install "opik\[litellm\]"'):
+        litellm_chat_model.LiteLLMChatModel(model_name="gpt-4o")
+
+
 def test_models_factory_reuses_cached_instance(monkeypatch):
     _install_litellm_stub(monkeypatch)
 

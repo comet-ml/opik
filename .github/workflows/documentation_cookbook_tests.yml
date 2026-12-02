@@ -57,7 +57,7 @@ jobs:
           uv pip install --system -U ipython nbconvert
       - name: Install opik from source files (optional)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.install_opik == 'true' }}
-        run: uv pip install --system sdks/python
+        run: uv pip install --system "sdks/python[litellm]"
       - name: Prepare env variables
         run: |
           directory=$(dirname -- "${NOTEBOOK_TO_TEST}")

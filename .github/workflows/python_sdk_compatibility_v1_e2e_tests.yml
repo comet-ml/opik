@@ -148,7 +148,7 @@ jobs:
         - name: Install opik SDK
           run: |
             cd ${{ github.workspace }}/sdks/python
-            uv pip install --system .
+            uv pip install --system ".[litellm]"
 
         - name: Install test requirements
           run: |

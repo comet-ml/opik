@@ -59,7 +59,7 @@ jobs:
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Install opik
-        run: uv pip install --system .
+        run: uv pip install --system ".[litellm]"
 
       - name: Install test tools
         run: |
