@@ -13,6 +13,7 @@ import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.TraceField;
 import com.comet.opik.api.filter.TraceFilter;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
@@ -172,6 +173,7 @@ class TopicVectorsJobTest {
     private final ClickHouseContainer clickHouse = ClickHouseContainerUtils.newClickHouseContainer(false, network,
             zookeeper);
     private final TopicEmbedStub embedStub = new TopicEmbedStub();
+    private final ConfigOverrides overrides = new ConfigOverrides();
     private final WireMockServer wireMock;
 
     @RegisterApp
@@ -276,6 +278,13 @@ class TopicVectorsJobTest {
         // Each test lists its own workspaces: the earlier tests' are read no more.
         opikConfig.getTopics().setEnabledWorkspaces("");
         embedStub.reset();
+    }
+
+    /** A test's config changes and its stub hook, which would otherwise run on the next test's calls. */
+    @AfterEach
+    void tearDown() {
+        overrides.restoreAll();
+        embedStub.beforeAnswer(null);
     }
 
     @Test
@@ -546,7 +555,6 @@ class TopicVectorsJobTest {
             while (bothInFlight.getCount() > 0) {
                 bothInFlight.countDown();
             }
-            embedStub.beforeAnswer(null);
         }
 
         assertThat(waitedAlone).isFalse();
@@ -1215,29 +1223,25 @@ class TopicVectorsJobTest {
             var workspaceId = enabledWorkspace();
             labelTraces(workspaceId, 3, 1);
             var find = support.config().getFind();
-            var maxRowsToRead = find.getMaxRowsToRead();
-            find.setMaxRowsToRead(1);
-            TickResult tripped;
-            try {
-                // ClickHouse's TOO_MANY_ROWS: the guard, not some other failure, fails the read.
-                assertThatThrownBy(() -> vectorsDAO.findUnvectored(TopicVectorsFind.builder()
-                        .workspaceId(workspaceId)
-                        .task(TopicEmbedding.SUMMARY_TASK)
-                        .lowerBound(Instant.now().minus(1, ChronoUnit.HOURS))
-                        .upperBound(Instant.now())
-                        .createdAfter(Instant.EPOCH)
-                        .limit(100)
-                        .maxExecutionSeconds(10)
-                        .build()).collectList().block())
-                        .hasStackTraceContaining("Code: 158");
-                tripped = tick();
-            } finally {
-                find.setMaxRowsToRead(maxRowsToRead);
-            }
+            overrides.set(find::getMaxRowsToRead, find::setMaxRowsToRead, 1L);
+            // ClickHouse's TOO_MANY_ROWS: the guard, not some other failure, fails the read.
+            assertThatThrownBy(() -> vectorsDAO.findUnvectored(TopicVectorsFind.builder()
+                    .workspaceId(workspaceId)
+                    .task(TopicEmbedding.SUMMARY_TASK)
+                    .lowerBound(Instant.now().minus(1, ChronoUnit.HOURS))
+                    .upperBound(Instant.now())
+                    .createdAfter(Instant.EPOCH)
+                    .limit(100)
+                    .maxExecutionSeconds(10)
+                    .build()).collectList().block())
+                    .hasStackTraceContaining("Code: 158");
+            var tripped = tick();
 
             assertThat(tripped).isEqualTo(written(0));
             assertThat(support.countRows(workspaceId)).isZero();
 
+            // The guard back: the next tick reads the window.
+            overrides.restoreAll();
             assertThat(tick()).isEqualTo(written(3));
         }
 
@@ -1310,11 +1314,7 @@ class TopicVectorsJobTest {
                         .until(() -> finishedDeletes(workspaceId, "topic_vector_status") > 0);
             });
 
-            try {
-                tick();
-            } finally {
-                embedStub.beforeAnswer(null);
-            }
+            tick();
 
             assertVectors(support.tables().vectors(workspaceId, traceIds), expectedVectors(workspaceId, projectId,
                     List.of(traceIds.getLast()), 1));
@@ -1340,11 +1340,7 @@ class TopicVectorsJobTest {
                         .until(() -> finishedDeletes(workspaceId, "topic_vector_status") > 0);
             });
 
-            try {
-                tick();
-            } finally {
-                embedStub.beforeAnswer(null);
-            }
+            tick();
 
             assertVectors(support.tables().vectors(workspaceId, List.of(traceId)),
                     List.of(vector(workspaceId, keptIn, traceId, 1)));
