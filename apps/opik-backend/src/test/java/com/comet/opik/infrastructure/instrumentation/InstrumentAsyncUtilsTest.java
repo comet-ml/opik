@@ -15,7 +15,7 @@ class InstrumentAsyncUtilsTest {
 
     @Test
     @DisplayName("a segment ended on another thread leaves the starting thread's context unchanged")
-    void segmentEndedOnAnotherThreadLeavesStartingThreadContextUnchanged() {
+    void endSegment_whenEndedOnAnotherThread_leavesStartingThreadContextUnchanged() {
         var expected = Context.current();
 
         var segment = startSegment("traces", "Clickhouse", "insert");
