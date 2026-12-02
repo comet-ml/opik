@@ -54,11 +54,10 @@ _REQUEST_KEYWORDS = {
 }
 
 # A user turn often states facts and asks for something in the same message
-# ("I'm vegan. Can you plan my dinners?"), so requests are dropped sentence by
-# sentence rather than turn by turn. A sentence ends at ".", "!" or "?" before
-# whitespace, or at a line break.
+# ("I'm vegan. Can you plan my dinners?"), so the request rule below is applied
+# to each sentence rather than to the whole turn. A sentence ends at ".", "!"
+# or "?" before whitespace, or at a line break.
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
-_FIRST_PERSON = {"i", "we"}
 
 
 class KnowledgeRetentionMetric(ConversationThreadMetric):
@@ -167,39 +166,26 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
             normalized = self._normalizer(text)
             for token in normalized.split():
                 token = token.strip()
-                if (
-                    len(token) < _MIN_TOKEN_LENGTH
-                    or token in _STOPWORDS
-                    or token in _REQUEST_KEYWORDS
-                ):
+                if len(token) < _MIN_TOKEN_LENGTH or token in _STOPWORDS:
                     continue
                 tokens.add(token)
         return tokens
 
     def _drop_request_sentences(self, text: str) -> str:
-        """Return the turn without its question and request sentences."""
+        """Return the turn without the sentences that ``_is_user_request`` flags,
+        so a question in one sentence no longer discards the facts stated in
+        another."""
         statements = [
             sentence
             for sentence in _SENTENCE_BOUNDARY.split(text)
-            if sentence.strip() and not self._is_request_sentence(sentence)
+            if sentence.strip() and not self._is_user_request(sentence)
         ]
         return " ".join(statements)
 
-    def _is_request_sentence(self, sentence: str) -> bool:
-        """A sentence is a request if it is a question, opens with a request
-        word ("Please ...", "Can you ...", "Tell me ...") or with "I"/"we" and a
-        request word ("I need ...", "We want ..."). A statement such as "My
-        flight is on 3 May" stays a fact even though "may" is a request word,
-        and request words are never counted as facts."""
-        if "?" in sentence:
+    def _is_user_request(self, text: str) -> bool:
+        if "?" in text:
             return True
-        tokens = self._normalizer(sentence).split()
-        if not tokens:
-            return False
-        if tokens[0] in _REQUEST_KEYWORDS:
-            return True
-        return (
-            len(tokens) > 1
-            and tokens[0] in _FIRST_PERSON
-            and tokens[1] in _REQUEST_KEYWORDS
-        )
+
+        normalized = self._normalizer(text)
+        tokens = set(normalized.split())
+        return any(token in _REQUEST_KEYWORDS for token in tokens)

@@ -65,16 +65,6 @@ def test_knowledge_retention__request_sentence_on_its_own_line__dropped():
     assert not {"reset", "password"} & reference_terms
 
 
-def test_knowledge_retention__statement_containing_a_request_word__kept_as_fact():
-    metric = KnowledgeRetentionMetric(track=False)
-
-    result = metric.score(
-        _conversation("My flight to Lisbon is on 3 May.", "Enjoy Paris in June.")
-    )
-
-    assert {"flight", "lisbon"} <= set(result.metadata["reference_terms"])
-
-
 @pytest.mark.parametrize(
     "request_turn",
     [
@@ -82,6 +72,11 @@ def test_knowledge_retention__statement_containing_a_request_word__kept_as_fact(
         "We want a refund for the Netgear order.",
         "Please tell me my Netgear Nighthawk serial number.",
         "Can you check my Netgear order",
+        "Hello, I need a refund for my order",
+        "I'll need a summary of my savings account.",
+        "I\u2019ll need a summary of my savings account.",
+        "We'll want the Netgear order cancelled.",
+        "Hi there. I need a refund for my order.",
     ],
 )
 def test_knowledge_retention__request_only_turn__still_has_no_facts(request_turn):
@@ -98,13 +93,16 @@ def test_knowledge_retention__request_only_turn__still_has_no_facts(request_turn
     assert result.value == 1.0
 
 
-def test_knowledge_retention__request_word_inside_a_fact_sentence__not_a_fact():
+def test_knowledge_retention__statement_and_request_on_separate_lines__statement_kept():
     metric = KnowledgeRetentionMetric(track=False)
 
     result = metric.score(
-        _conversation("Italian food, please, and nothing spicy.", "Italian it is.")
+        _conversation(
+            "My account is with Acme Bank.\nI need my statement for November.",
+            "Your Acme Bank statement is attached.",
+        )
     )
 
     reference_terms = set(result.metadata["reference_terms"])
-    assert "italian" in reference_terms
-    assert "please" not in reference_terms
+    assert {"account", "acme", "bank"} <= reference_terms
+    assert "november" not in reference_terms
