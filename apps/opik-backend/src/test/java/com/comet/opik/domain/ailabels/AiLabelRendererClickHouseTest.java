@@ -425,7 +425,7 @@ class AiLabelRendererClickHouseTest {
                 .collectList())
                 .block();
 
-        assertThat(settings).containsExactly(List.of("2", "100", "2147483648", "20"));
+        assertThat(settings).containsExactly(List.of("2", "100", "8589934592", "20"));
     }
 
     /** Into the successor before the traces cutover ({@code traces_local_v2}), into its shard after. */
