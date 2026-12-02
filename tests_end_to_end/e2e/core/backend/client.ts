@@ -747,6 +747,70 @@ export interface OtelExportSpanSeed {
   otelTraceIdHex?: string;
 }
 
+/**
+ * One span of a `postOtelResourceExport` export — the full OTLP envelope, where
+ * the RESOURCE and the INSTRUMENTATION SCOPE above the span are the subject.
+ *
+ * A third span seed rather than a widening of either sibling, because the two
+ * existing ones each flatten away a level this one has to drive.
+ * `postOtelSpans` collapses the resource entirely (it sets no `resource` at all)
+ * and takes one scope NAME with no version; `postOtelExport` carries resource
+ * attributes but exactly one anonymous scope and no parent links. opik#9949
+ * copies resource attributes and the scope onto every span of their own
+ * scopeSpans block, so which level a value was sent at, and which block it was
+ * sent in, is exactly what an assertion here turns on — a seed that cannot
+ * express two scopes under one resource cannot tell a per-scope value from a
+ * batch-wide one at all.
+ */
+export interface OtelResourceSpanSeed {
+  name: string;
+  /** This span's OWN attributes — the level that must beat the resource copy. */
+  attributes?: Record<string, string | number>;
+  /**
+   * The `name` of this span's parent, within the same export.
+   *
+   * By seed name rather than by id because the ids are minted inside the
+   * exporter: a caller spelling its own `spanId`s would be describing the
+   * protocol again, which is the thing every seed here exists to avoid. The
+   * exporter resolves the name and refuses one it cannot find.
+   *
+   * Load-bearing and not decoration. The trace an export mints takes its
+   * metadata from the span with NO parent (`OpenTelemetryServiceImpl` filters
+   * `parentSpanId() == null`, dedups by trace id and lets the first root win),
+   * so a flat export of three parentless spans sharing one OTLP trace id makes
+   * which span the trace copied a race. Naming a parent is what makes the
+   * root — and therefore the trace's metadata — deterministic.
+   */
+  parentName?: string;
+}
+
+/** One instrumentation scope of a `postOtelResourceExport` resource, with its spans. */
+export interface OtelResourceScopeSeed {
+  /**
+   * The scope name. Also what the service stores as `metadata.integration`, for
+   * EVERY name and not only ones it recognises — and, unlike
+   * `otel.scope.name`, taken batch-wide from the FIRST scope of the export. A
+   * two-scope export is the only shape that can tell those two apart.
+   */
+  name?: string;
+  /** The scope version, stored as `otel.scope.version`. Blank values are not copied. */
+  version?: string;
+  spans: OtelResourceSpanSeed[];
+}
+
+/** One `resourceSpans` block of a `postOtelResourceExport` export. */
+export interface OtelResourceSeed {
+  /**
+   * The resource's attributes — service-wide facts a Collector sets once.
+   *
+   * Only the NAMESPACED ones outside the `opik.` prefix are copied into span
+   * metadata (`isCopiedResourceAttribute`), so a flat key and an `opik.*` key
+   * are both legitimate seeds whose expected outcome is absence.
+   */
+  attributes?: Record<string, string | number>;
+  scopes: OtelResourceScopeSeed[];
+}
+
 /** One span of a project-scoped read, carrying what OTLP routing is asserted on. */
 export interface ProjectSpanRef {
   id: string;
@@ -1044,6 +1108,31 @@ export interface TracePayload {
   metadata: unknown;
   tags: string[] | null;
   source: string | null;
+}
+
+/**
+ * A trace's stored `metadata` and the thread it was routed to.
+ *
+ * Separate from `TracePayload`, which asks what an UPDATE preserved and carries
+ * no `thread_id` at all. The question here is what an OTLP export's ROOT SPAN
+ * handed up to the trace it minted: `OpenTelemetryServiceImpl` copies the root
+ * span's whole metadata onto the trace and reads `thread_id` out of that same
+ * metadata to route the trace into a thread. So the two fields are written by
+ * one mechanism and have to be read together — a resource attribute that leaked
+ * into metadata under the key `thread_id` would move every trace of that
+ * service into a thread nobody asked for, and the metadata read alone cannot
+ * see it.
+ *
+ * `metadata` is a typed record rather than `unknown` because every caller
+ * asserts over its keys; `threadId` is `null`, never defaulted to a string, for
+ * the reason the shapes above give — an unthreaded trace and one threaded to
+ * the empty string are different answers.
+ */
+export interface TraceMetadataRef {
+  id: string;
+  name: string;
+  metadata: Record<string, unknown> | null;
+  threadId: string | null;
 }
 
 /**
@@ -2558,6 +2647,59 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       if (isNotFoundError(err)) return null;
       throw err;
     }
+  };
+
+  /**
+   * Every span of a project with the whole set of fields a tracker writes —
+   * the one read behind `listTrackedSpans` and `waitForNamedSpans`.
+   *
+   * Shared rather than copied because the two differ only in whether they wait:
+   * a second copy of this mapping would be a second place for a `?? null` to
+   * drift into a `?? 0`, and the waiting caller is a SEED, so a field that went
+   * missing only on its side would turn a failed export into a silently
+   * half-built fixture.
+   *
+   * `withRateLimitRetry`, for the reason `listSpanIdsPage` takes it: paging a
+   * whole project is a burst of reads against a per-workspace limit
+   * (`getSpans:{workspaceId}`), and this is the read a spec polls while waiting
+   * for a seed to become queryable — so on a shared cloud workspace it is the
+   * likeliest caller to meet a 429. Unretried, that 429 surfaces from inside
+   * the caller's `expect.poll` and fails the test outright, which reads exactly
+   * like the spans never arriving.
+   */
+  const listTrackedSpansFor = async (projectId: string): Promise<TrackedSpanRef[]> => {
+    const content = await withRateLimitRetry(() =>
+      fetchAllPages(
+        (page) =>
+          opik.api.spans.getSpansByProject({
+            projectId,
+            page,
+            size: 100,
+          }),
+        100,
+      ),
+    );
+    return content.map((s) => ({
+      id: String(s.id ?? ''),
+      name: s.name ?? '',
+      traceId: String(s.traceId ?? ''),
+      parentSpanId: s.parentSpanId ? String(s.parentSpanId) : null,
+      type: s.type ?? null,
+      tags: s.tags ?? null,
+      model: s.model ?? null,
+      provider: s.provider ?? null,
+      usage: s.usage ?? null,
+      totalEstimatedCost: s.totalEstimatedCost ?? null,
+      input: (s.input ?? null) as Record<string, unknown> | null,
+      output: (s.output ?? null) as Record<string, unknown> | null,
+      metadata: (s.metadata ?? null) as Record<string, unknown> | null,
+      errorInfo: s.errorInfo
+        ? {
+            exceptionType: s.errorInfo.exceptionType,
+            message: s.errorInfo.message ?? null,
+          }
+        : null,
+    }));
   };
 
   /**
@@ -4841,6 +4983,29 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     },
 
     /**
+     * `GET /v1/private/traces/{id}`, reduced to the metadata and the thread —
+     * see `TraceMetadataRef`.
+     *
+     * Returns null on 404, like the two reads above it: a trace an OTLP export
+     * minted is queryable a moment after the endpoint answered 200, so callers
+     * poll rather than treating an immediate miss as a failure.
+     */
+    async getTraceMetadata(traceId: string): Promise<TraceMetadataRef | null> {
+      try {
+        const t = await opik.api.traces.getTraceById(traceId);
+        return {
+          id: String(t.id ?? ''),
+          name: t.name ?? '',
+          metadata: (t.metadata ?? null) as Record<string, unknown> | null,
+          threadId: t.threadId ?? null,
+        };
+      } catch (err) {
+        if (isNotFoundError(err)) return null;
+        throw err;
+      }
+    },
+
+    /**
      * `GET /v1/private/traces/{id}`, reduced to the fields that say whether the
      * writer ever closed the trace — see `TraceLifecycle`.
      */
@@ -4962,6 +5127,47 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     },
 
     /**
+     * The named spans of a project, once EVERY one of them is queryable.
+     *
+     * For a SEED that has to read its own write back — an OTLP export whose
+     * trace id the service minted, so the only way to learn it is to look at
+     * the stored spans. A fixture cannot reach `expect.poll`: its setup runs
+     * outside a test's assertion context, where a failed `expect` reports as an
+     * internal error rather than as the seed having failed. So the wait lives
+     * here, and the message it throws is a sentence about the export.
+     *
+     * Waits for ALL the names, not the first: an export's spans become
+     * queryable independently, and a seed that resolved a trace id from the one
+     * span that had landed would hand over a half-visible project for the
+     * assertions to race. Returns exactly the named spans, so a caller can
+     * still assert the project's whole population itself — this is the seed's
+     * own check, not a substitute for it.
+     */
+    async waitForNamedSpans(args: {
+      projectId: string;
+      names: string[];
+      timeoutMs?: number;
+    }): Promise<TrackedSpanRef[]> {
+      const wanted = new Set(args.names);
+      const deadline = Date.now() + (args.timeoutMs ?? 60_000);
+      let seen: string[] = [];
+      for (;;) {
+        const stored = await listTrackedSpansFor(args.projectId);
+        const named = stored.filter((span) => wanted.has(span.name));
+        if (named.length === wanted.size) return named;
+        seen = named.map((span) => span.name);
+        if (Date.now() > deadline) {
+          const missing = args.names.filter((name) => !seen.includes(name));
+          throw new Error(
+            `waitForNamedSpans: ${missing.length} of ${args.names.length} span(s) never became ` +
+              `queryable in project ${args.projectId} — missing ${missing.join(', ')}`,
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+    },
+
+    /**
      * Every span in a project, with the whole set of fields a tracker writes.
      *
      * Project-wide and unfiltered on purpose. A spec about an integration
@@ -4973,45 +5179,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * identically to "the tracker wrote nothing".
      */
     async listTrackedSpans(args: { projectId: string }): Promise<TrackedSpanRef[]> {
-      // `withRateLimitRetry`, for the reason `listSpanIdsPage` takes it: paging
-      // a whole project is a burst of reads against a per-workspace limit
-      // (`getSpans:{workspaceId}`), and this is the method a spec polls while
-      // waiting for a seed to become queryable — so on a shared cloud workspace
-      // it is the likeliest caller to meet a 429. Unretried, that 429 surfaces
-      // from inside the caller's `expect.poll` and fails the test outright,
-      // which reads exactly like the spans never arriving.
-      const content = await withRateLimitRetry(() =>
-        fetchAllPages(
-          (page) =>
-            opik.api.spans.getSpansByProject({
-              projectId: args.projectId,
-              page,
-              size: 100,
-            }),
-          100,
-        ),
-      );
-      return content.map((s) => ({
-        id: String(s.id ?? ''),
-        name: s.name ?? '',
-        traceId: String(s.traceId ?? ''),
-        parentSpanId: s.parentSpanId ? String(s.parentSpanId) : null,
-        type: s.type ?? null,
-        tags: s.tags ?? null,
-        model: s.model ?? null,
-        provider: s.provider ?? null,
-        usage: s.usage ?? null,
-        totalEstimatedCost: s.totalEstimatedCost ?? null,
-        input: (s.input ?? null) as Record<string, unknown> | null,
-        output: (s.output ?? null) as Record<string, unknown> | null,
-        metadata: (s.metadata ?? null) as Record<string, unknown> | null,
-        errorInfo: s.errorInfo
-          ? {
-              exceptionType: s.errorInfo.exceptionType,
-              message: s.errorInfo.message ?? null,
-            }
-          : null,
-      }));
+      return listTrackedSpansFor(args.projectId);
     },
 
     /**
@@ -7482,6 +7650,138 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
               ],
             },
           ],
+        },
+      );
+    },
+
+    /**
+     * `POST /v1/private/otel/v1/traces` for an export whose RESOURCE and
+     * INSTRUMENTATION SCOPE levels are the subject — opik#9949, which copies
+     * both onto the spans beneath them as metadata.
+     *
+     * The third of the three exporters here, and the only one that can express
+     * the envelope whole: a list of `resourceSpans`, each with its own resource
+     * attributes and its own list of named, versioned `scopeSpans`, and spans
+     * that can name a parent. See `OtelResourceSpanSeed` for why neither
+     * sibling could be widened into this instead.
+     *
+     * Four things it does deliberately:
+     *
+     *  - **One OTLP trace id for the whole export**, as a Collector batch has.
+     *    Not per span, and not optional: every seed here is about one trace's
+     *    worth of spans under one or more scopes, and the per-span id
+     *    `postOtelExport` offers exists only to fan an export across PROJECTS,
+     *    which is a different question (`traces.otel-project-routing`).
+     *  - **No `opik.trace_id` anywhere.** The service mints the trace from the
+     *    root span, which is the whole point: the trace's metadata is the root
+     *    span's metadata, so a caller-attached trace would bypass the copy
+     *    under test. The caller learns the trace id by reading its spans back.
+     *  - **`parentName` is resolved against the export's own spans**, and an
+     *    unknown one throws. A typo'd parent would otherwise silently leave the
+     *    span parentless, which makes it a second root and a candidate for
+     *    being the span the trace copies its metadata from — turning a
+     *    deterministic seed into a race the assertion would lose at random.
+     *  - **The status is RETURNED, not thrown on**, like `postOtelExport`: the
+     *    export's own answer is part of what a seed asserts, and a byte-capped
+     *    or partially-refused export answers 200 while storing less than it was
+     *    sent.
+     *
+     * `projectNameHeader` is always sent, for the reason both siblings give: a
+     * request without one falls back to the workspace's DEFAULT project, which
+     * scatters spans outside the run prefix where no teardown will find them.
+     */
+    async postOtelResourceExport(args: {
+      /** The `projectName` header — where every span lands absent an `opik.project_name`. */
+      projectNameHeader: string;
+      resources: OtelResourceSeed[];
+    }): Promise<{ status: number; message: string }> {
+      const allSpans = args.resources.flatMap((resource) =>
+        resource.scopes.flatMap((scope) => scope.spans),
+      );
+      if (allSpans.length === 0) {
+        throw new Error(
+          'postOtelResourceExport: an export with no spans is a no-op the backend answers 200 for',
+        );
+      }
+      // One id per span name, minted up front so a `parentName` can be resolved
+      // to the id its parent will be sent under. Names must therefore be unique
+      // across the whole export — refused here rather than letting the LAST
+      // span of a duplicated name silently become every child's parent.
+      const spanIdByName = new Map<string, string>();
+      for (const span of allSpans) {
+        if (spanIdByName.has(span.name)) {
+          throw new Error(
+            `postOtelResourceExport: two spans are named '${span.name}'; a parentName could ` +
+              'not say which one it means',
+          );
+        }
+        spanIdByName.set(span.name, randomOtelId(8));
+      }
+      for (const span of allSpans) {
+        if (span.parentName !== undefined && !spanIdByName.has(span.parentName)) {
+          throw new Error(
+            `postOtelResourceExport: span '${span.name}' names parent '${span.parentName}', ` +
+              'which this export does not send',
+          );
+        }
+      }
+
+      const otelTraceId = randomOtelId(16);
+      const startNanos = BigInt(Date.now()) * 1_000_000n;
+      // A monotonic offset per span across the whole export, so two spans never
+      // share a start time. The panel's span tree orders siblings by start
+      // time, so equal stamps would make the rendered order arbitrary.
+      let index = 0;
+
+      return rawFetchWithHeaders(
+        'POST',
+        '/v1/private/otel/v1/traces',
+        { projectName: args.projectNameHeader },
+        {
+          resourceSpans: args.resources.map((resource) => ({
+            ...(resource.attributes === undefined
+              ? {}
+              : {
+                  resource: {
+                    attributes: Object.entries(resource.attributes).map(([key, value]) => ({
+                      key,
+                      value: toOtelAnyValue(value),
+                    })),
+                  },
+                }),
+            scopeSpans: resource.scopes.map((scope) => ({
+              // Omitted entirely when neither field is set: an empty `scope`
+              // object and an absent one reach the same `getScope()` default,
+              // and sending one would claim the seed cares.
+              ...(scope.name === undefined && scope.version === undefined
+                ? {}
+                : {
+                    scope: {
+                      ...(scope.name === undefined ? {} : { name: scope.name }),
+                      ...(scope.version === undefined ? {} : { version: scope.version }),
+                    },
+                  }),
+              spans: scope.spans.map((span) => {
+                const startOffset = BigInt(index++);
+                return {
+                  traceId: hexToBase64(otelTraceId),
+                  spanId: hexToBase64(spanIdByName.get(span.name)!),
+                  ...(span.parentName === undefined
+                    ? {}
+                    : { parentSpanId: hexToBase64(spanIdByName.get(span.parentName)!) }),
+                  name: span.name,
+                  // SPAN_KIND_CLIENT — what an instrumented call is.
+                  kind: 3,
+                  startTimeUnixNano: String(startNanos + startOffset),
+                  endTimeUnixNano: String(startNanos + startOffset + 1_000_000n),
+                  attributes: Object.entries(span.attributes ?? {}).map(([key, value]) => ({
+                    key,
+                    value: toOtelAnyValue(value),
+                  })),
+                };
+              }),
+            })),
+          })),
         },
       );
     },

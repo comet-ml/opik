@@ -1,4 +1,4 @@
-export { test, expect } from './span-cost-merge-spans.fixture';
+export { test, expect } from './otel-scope-metadata-spans.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -699,3 +699,18 @@ export type {
   SpanCostMergeSpansRef,
   SpanCostMergeSpansFixtures,
 } from './span-cost-merge-spans.fixture';
+export type {
+  OtelResourceMetadata,
+  OtelResourceMetadataSpansRef,
+  OtelResourceMetadataSpansFixtures,
+} from './otel-resource-metadata-spans.fixture';
+export type {
+  OtelExclusionSpanRef,
+  OtelResourceExclusionSpansRef,
+  OtelResourceExclusionSpansFixtures,
+} from './otel-resource-exclusion-spans.fixture';
+export type {
+  OtelScopeRef,
+  OtelResourceScopeSpansRef,
+  OtelResourceScopeSpansFixtures,
+} from './otel-scope-metadata-spans.fixture';
