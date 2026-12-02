@@ -114,6 +114,22 @@ describe("treemapLayout", () => {
     expect(contents).toContain(CELL_CONTENT.full);
   });
 
+  it("lays out many topics quickly, filling the box without overlap", () => {
+    const weights = Array.from({ length: 24 }, (_, i) => 1000 - i * 35);
+    const started = performance.now();
+    const rects = mapLayout(weights, WIDTH);
+    expect(performance.now() - started).toBeLessThan(50);
+
+    expect(rects).toHaveLength(24);
+    const filled = rects.reduce((total, rect) => total + boxArea(rect), 0);
+    expect(filled).toBeCloseTo((WIDTH + GAP) * (HEIGHT + GAP), 0);
+    rects.forEach((a, i) =>
+      rects
+        .slice(i + 1)
+        .forEach((b) => expect(overlap(a, b)).toBeLessThan(EPS)),
+    );
+  });
+
   it("keeps a tiny topic at the minimum area next to a huge one", () => {
     const minArea = 100 * 48;
     const rects = layout([10_000, 1, 1], minArea);
