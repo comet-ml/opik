@@ -16,9 +16,11 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.v1.jobs.TopicsDiscoveryJob;
 import com.comet.opik.domain.topics.PrototypeVectors;
 import com.comet.opik.domain.topics.Topic;
+import com.comet.opik.domain.topics.TopicAlgorithm;
 import com.comet.opik.domain.topics.TopicEmbedding;
 import com.comet.opik.domain.topics.TopicProject;
 import com.comet.opik.domain.topics.TopicProjectDAO;
+import com.comet.opik.domain.topics.TopicVector;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
 import com.comet.opik.domain.topics.TopicsFixture;
 import com.comet.opik.domain.topics.TopicsMetricsReader;
@@ -67,13 +69,18 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.domain.topics.TopicsMetricsReader.sum;
@@ -164,13 +171,15 @@ class TopicsResourceTest {
     private final ConfigOverrides overrides = new ConfigOverrides();
     private TopicsDiscoveryJob job;
     private TraceTopicsDAO traceTopicsDAO;
+    private TopicVectorsDAO vectorsDAO;
+    private TopicAlgorithm algorithm;
     private ClientSupport client;
     private String baseUrl;
 
     @BeforeAll
     void beforeAll(ClientSupport client, OpikConfiguration opikConfig, TransactionTemplate template,
             TransactionTemplateAsync clickHouseTemplate, LockService lockService, @Jit TopicVectorsDAO vectorsDAO,
-            @Jit TopicsDiscoveryJob job, @Jit TraceTopicsDAO traceTopicsDAO) {
+            @Jit TopicsDiscoveryJob job, @Jit TraceTopicsDAO traceTopicsDAO, @Jit TopicAlgorithm algorithm) {
         ClientSupportUtils.config(client);
         this.client = client;
         this.baseUrl = TestUtils.getBaseUrl(client);
@@ -178,6 +187,8 @@ class TopicsResourceTest {
         this.template = template;
         this.job = job;
         this.traceTopicsDAO = traceTopicsDAO;
+        this.vectorsDAO = vectorsDAO;
+        this.algorithm = algorithm;
         this.data = new TopicsTestData(template, clickHouseTemplate, vectorsDAO, FIXTURE.traces());
         this.support = new TopicsRunsTestSupport(opikConfig, template, data, client, wireMock, lockService);
     }
@@ -329,34 +340,113 @@ class TopicsResourceTest {
     }
 
     @Test
-    @DisplayName("the night endpoint's nightly update of a saved list runs on a pod: it saves the list under its own "
-            + "run with the topics' ids, and its labelling pass runs after it: a trace keeps the build's row or gets "
-            + "one of the update")
+    @DisplayName("a run by hand's labelling pass gives every live window trace the topic the saved list's labeller "
+            + "gives its stored vector, whatever its keys hold: a relabelled trace (two task versions), a tombstoned "
+            + "one (none), traces tied on a slice bound, traces with an older run's or an arrival row; a trace after "
+            + "the window gets none, and every read runs under its guards")
+    void runLabelsTheWindow() {
+        var workspaceId = support.enabledWorkspace();
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        var traceIds = FIXTURE.traces().traceIds();
+        data.relabel(workspaceId, projectId, traceIds.subList(40, 45));
+        var tombstoned = traceIds.subList(50, 55);
+        data.insertVectorTombstones(workspaceId, projectId, tombstoned, 1);
+        // Trace 19 is the first slice's bound: five traces tied on it, and one after the window, with its vector.
+        var tied = IntStream.range(0, 5).mapToObj(i -> TopicsTestData.newId()).toList();
+        var afterWindow = TopicsTestData.newId();
+        vectorsDAO.insert(Stream.concat(tied.stream().map(traceId -> copyOf(workspaceId, projectId, 19, traceId,
+                createdAt(19))), Stream.of(copyOf(workspaceId, projectId, 19, afterWindow,
+                        tomorrowStart().plus(Duration.ofHours(1)))))
+                .toList()).block();
+        // Rows an older run and arrival wrote, each with a topic no list has.
+        traceTopicsDAO.insert(IntStream.of(60, 61, 62, 63, 64, 70, 71, 72, 73, 74)
+                .mapToObj(i -> TraceTopic.builder()
+                        .workspaceId(workspaceId)
+                        .projectId(projectId)
+                        .traceId(traceIds.get(i))
+                        .traceCreatedAt(createdAt(i))
+                        .topicId(TopicsTestData.newId())
+                        .source(i < 70 ? TraceTopic.Source.RUN : TraceTopic.Source.ARRIVAL)
+                        .runId(i < 70 ? TopicsTestData.newId() : null)
+                        .build())
+                .toList()).block();
+        var live = new LinkedHashMap<UUID, float[]>();
+        IntStream.range(0, FIXTURE.size()).filter(i -> !tombstoned.contains(traceIds.get(i)))
+                .forEach(i -> live.put(traceIds.get(i), vector(i)));
+        tied.forEach(traceId -> live.put(traceId, vector(19)));
+
+        support.runByHand(workspaceId, projectId, tomorrow(), false);
+
+        support.awaitLabelsSaved(projectId);
+        var project = data.topicProject(projectId);
+        var topics = data.topics(projectId);
+        assertThat(latestTopics(workspaceId, projectId)).isEqualTo(labelled(topics, project, live));
+        assertThat(project.labelsFingerprint()).isEqualTo(algorithm.labellerFingerprint(topics,
+                project.otherVectors()));
+        var run = opikConfig.getTopics().getRun();
+        var read = run.getRead();
+        for (var page : List.of("topics:read_relabel", "topics:read_stale")) {
+            assertThat(data.queryGuards(page, workspaceId)).containsExactly(List.of(
+                    String.valueOf(read.getMaxThreads()), String.valueOf(read.getMaxRowsToRead()),
+                    String.valueOf(read.getPriority()), String.valueOf(run.getReadTimeout().toSeconds())));
+            // A page's memory is mostly the vector column, read in blocks of this size.
+            assertThat(data.queryLogSettings(page, workspaceId, "optimize_read_in_order", "max_block_size",
+                    "join_use_nulls")).containsExactly(List.of("0", String.valueOf(read.getMaxBlockSize()), "1"));
+        }
+        assertThat(data.queryGuards("topics:count_and_bounds", workspaceId)).containsExactly(List.of(
+                String.valueOf(read.getMaxThreads()), String.valueOf(read.getMaxRowsToRead()),
+                String.valueOf(read.getPriority()), String.valueOf(run.getCountTimeout().toSeconds())));
+    }
+
+    @Test
+    @DisplayName("the night endpoint's nightly update of a saved list runs on a pod and saves the list under its own "
+            + "run with the topics' ids; its labelling pass writes one row of the update only for a trace whose topic "
+            + "changes or is stale: one vectored with no topic, one re-vectored since its topic, one whose topic row is "
+            + "a tombstone")
     void runsANightlyUpdate() {
         var workspaceId = support.enabledWorkspace();
         var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         // A list of the night before the update's: the night endpoint refuses a night the list already covers.
         support.runByHand(workspaceId, projectId, tomorrow().minusDays(1), false);
-        var buildRun = support.awaitSaved(projectId);
-        awaitLabelsSaved(projectId);
+        support.awaitSaved(projectId);
+        support.awaitLabelsSaved(projectId);
         var before = data.topics(projectId);
+        var labelsBefore = latestTopics(workspaceId, projectId);
+        var traceIds = FIXTURE.traces().traceIds();
+        var unlabelled = TopicsTestData.newId();
+        vectorsDAO.insert(List.of(copyOf(workspaceId, projectId, 0, unlabelled, createdAt(0)))).block();
+        var revectored = traceIds.get(2);
+        data.relabel(workspaceId, projectId, List.of(revectored));
+        var tombstoned = traceIds.get(5);
+        data.insertTraceTopic(workspaceId, projectId, tombstoned, createdAt(5), labelsBefore.get(tombstoned),
+                Instant.now(), 1);
+        var live = new LinkedHashMap<UUID, float[]>();
+        IntStream.range(0, FIXTURE.size()).forEach(i -> live.put(traceIds.get(i), vector(i)));
+        live.put(unlabelled, vector(0));
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(emptyNaming(), 0)));
 
-        var updateRunId = runNight(workspaceId, projectId);
+        var updateRunId = support.runNight(workspaceId, projectId);
 
         Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).listRunId())
                 .isEqualTo(updateRunId));
-        support.awaitLabelsComplete(projectId);
+        support.awaitLabelsSaved(projectId);
         var project = data.topicProject(projectId);
         assertThat(project.savedRuns()).isEqualTo(2);
         assertThat(project.runMode()).isEqualTo(TopicProject.RunMode.LABELS);
-        assertThat(data.topics(projectId)).isNotEmpty().extracting(Topic::id)
-                .isSubsetOf(before.stream().map(Topic::id).toList());
-        var rows = data.traceTopics(workspaceId, projectId);
-        assertThat(rows).extracting(TraceTopic::traceId)
-                .containsExactlyInAnyOrderElementsOf(FIXTURE.traces().traceIds());
-        assertThat(rows).allSatisfy(row -> assertThat(row.runId()).isIn(buildRun, updateRunId));
+        var topics = data.topics(projectId);
+        assertThat(topics).isNotEmpty().extracting(Topic::id).isSubsetOf(before.stream().map(Topic::id).toList());
+        var expected = labelled(topics, project, live);
+        assertThat(latestTopics(workspaceId, projectId)).isEqualTo(expected);
+        var written = new HashSet<>(List.of(unlabelled, revectored, tombstoned));
+        expected.forEach((traceId, topicId) -> {
+            if (!topicId.equals(labelsBefore.get(traceId))) {
+                written.add(traceId);
+            }
+        });
+        assertThat(data.rowsOfRun(workspaceId, projectId, updateRunId)).containsOnlyKeys(written)
+                .allSatisfy((traceId, rows) -> assertThat(rows).isEqualTo(1));
     }
 
     @Test
@@ -373,7 +463,7 @@ class TopicsResourceTest {
         support.markLabelsComplete(workspaceId, projectId);
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(emptyNaming(), 0)));
 
-        var updateRunId = runNight(workspaceId, projectId);
+        var updateRunId = support.runNight(workspaceId, projectId);
 
         Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).runStatus())
                 .isEqualTo(TopicProject.RunStatus.SAVED));
@@ -498,16 +588,46 @@ class TopicsResourceTest {
                 .one()) > 0;
     }
 
-    /** Queues the project's nightly update for tomorrow's night through the night endpoint; its run id. */
-    private UUID runNight(String workspaceId, UUID projectId) {
-        try (var response = client.target("%s/v1/internal/topics/projects/%s/night".formatted(baseUrl, projectId))
-                .queryParam("workspace_id", workspaceId)
-                .queryParam("night", tomorrow().toString())
-                .request(MediaType.APPLICATION_JSON_TYPE)
-                .post(Entity.json(""))) {
-            assertThat(response.getStatus()).isEqualTo(202);
-            return UUID.fromString(response.readEntity(JsonNode.class).path("run_id").asText());
-        }
+    /** Each trace's topic, as readers see it: its latest live row's. */
+    private Map<UUID, UUID> latestTopics(String workspaceId, UUID projectId) {
+        return data.traceTopics(workspaceId, projectId).stream()
+                .collect(Collectors.toMap(TraceTopic::traceId, TraceTopic::topicId));
+    }
+
+    /** Each trace's topic by the saved list's labeller over its stored vector. */
+    private Map<UUID, UUID> labelled(List<Topic> topics, TopicProject project, Map<UUID, float[]> vectors) {
+        var traceIds = List.copyOf(vectors.keySet());
+        var topicIds = algorithm.labeller(topics, project.otherVectors()).label(List.copyOf(vectors.values()));
+        return IntStream.range(0, traceIds.size()).boxed()
+                .collect(Collectors.toMap(traceIds::get, i -> topicIds[i]));
+    }
+
+    /** The fixture's trace {@code i}'s vector. */
+    private static float[] vector(int i) {
+        int dimensions = TopicEmbedding.DIMENSIONS;
+        return Arrays.copyOfRange(FIXTURE.traces().vectors(), i * dimensions, (i + 1) * dimensions);
+    }
+
+    /** The fixture's trace {@code i}'s creation time, as seeded to end at tomorrow's start. */
+    private static Instant createdAt(int i) {
+        var traces = FIXTURE.traces();
+        return traces.createdAt().get(i).plus(Duration.between(traces.night(), tomorrowStart()));
+    }
+
+    /** A vector row for {@code traceId} created at {@code createdAt}, with the fixture's trace {@code i}'s text and vector. */
+    private static TopicVector copyOf(String workspaceId, UUID projectId, int i, UUID traceId, Instant createdAt) {
+        return TopicVector.builder()
+                .workspaceId(workspaceId)
+                .projectId(projectId)
+                .task(TopicEmbedding.SUMMARY_TASK)
+                .traceId(traceId)
+                .traceCreatedAt(createdAt)
+                .taskVersion(1)
+                .embedModel(TopicEmbedding.MODEL)
+                .embedDimensions(TopicEmbedding.DIMENSIONS)
+                .text(FIXTURE.traces().texts()[i])
+                .vector(vector(i))
+                .build();
     }
 
     private Response resetProject(String workspaceId, UUID projectId) {
@@ -527,16 +647,6 @@ class TopicsResourceTest {
     private static JsonNode resetAnswer(int reset, List<UUID> inFlight) {
         return JsonUtils.valueToTree(Map.of("reset", reset, "skipped_in_flight", inFlight.size(),
                 "in_flight_project_ids", inFlight));
-    }
-
-    /** Waits until the build's labelling pass is saved: the night endpoint refuses a project with a run in flight. */
-    private void awaitLabelsSaved(UUID projectId) {
-        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId))
-                .satisfies(project -> {
-                    assertThat(project.labelsComplete()).isTrue();
-                    assertThat(project.runMode()).isEqualTo(TopicProject.RunMode.LABELS);
-                    assertThat(project.runStatus()).isEqualTo(TopicProject.RunStatus.SAVED);
-                }));
     }
 
     /** A nightly update of the project queued and not yet claimed: a run in flight. */

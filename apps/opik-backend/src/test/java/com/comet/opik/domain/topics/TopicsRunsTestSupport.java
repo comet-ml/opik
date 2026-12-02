@@ -285,6 +285,28 @@ public final class TopicsRunsTestSupport {
         }
     }
 
+    /** Queues the project's nightly update for tomorrow's night through the night endpoint; its run id. */
+    public UUID runNight(String workspaceId, UUID projectId) {
+        try (var response = client.target("%s/v1/internal/topics/projects/%s/night".formatted(baseUrl, projectId))
+                .queryParam("workspace_id", workspaceId)
+                .queryParam("night", tomorrow().toString())
+                .request(MediaType.APPLICATION_JSON_TYPE)
+                .post(Entity.json(""))) {
+            assertThat(response.getStatus()).isEqualTo(202);
+            return UUID.fromString(response.readEntity(JsonNode.class).path("run_id").asText());
+        }
+    }
+
+    /** Waits until the list's labelling run saved with the labels complete: no run of the project is in flight. */
+    public void awaitLabelsSaved(UUID projectId) {
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId))
+                .satisfies(project -> {
+                    assertThat(project.labelsComplete()).isTrue();
+                    assertThat(project.runMode()).isEqualTo(TopicProject.RunMode.LABELS);
+                    assertThat(project.runStatus()).isEqualTo(TopicProject.RunStatus.SAVED);
+                }));
+    }
+
     /** Creates a project as a user does, through the projects API, and returns its id. */
     public UUID createProject(String workspaceId) {
         var apiKey = mockWorkspaceAuth(workspaceId);
