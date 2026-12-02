@@ -1864,6 +1864,53 @@ class OpenTelemetryResourceTest {
             assertTraceStoredInProject(trace, projectName, workspaceName, "", expectedResourceMetadata);
         }
 
+        @Test
+        @DisplayName("opik.span_type overrides the inferred span type, case-insensitively; an unknown value keeps the inferred type")
+        void opikSpanTypeOverridesInferredType() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var model = KeyValue.newBuilder()
+                    .setKey("gen_ai.request.model")
+                    .setValue(AnyValue.newBuilder().setStringValue(RandomStringUtils.secure().nextAlphanumeric(12)))
+                    .build();
+
+            var guardrail = rootAndChild().getFirst();
+            var tool = rootAndChild().getFirst();
+            var llmAsGeneral = rootAndChild(model).getFirst();
+            var unknown = rootAndChild(model).getFirst();
+            var cases = Map.of(
+                    guardrail, Map.entry("guardrail", SpanType.guardrail),
+                    tool, Map.entry("TOOL", SpanType.tool),
+                    llmAsGeneral, Map.entry("general", SpanType.general),
+                    unknown, Map.entry(RandomStringUtils.secure().nextAlphanumeric(10), SpanType.llm));
+
+            var beforeExport = Instant.now();
+            var sent = cases.entrySet().stream()
+                    .map(entry -> entry.getKey().toBuilder()
+                            .addAttributes(attribute("opik.span_type", entry.getValue().getKey()))
+                            .build())
+                    .toList();
+            sendBatch(Entity.entity(exportRequest(sent).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            cases.forEach((otelSpan, typeCase) -> {
+                var opikTraceId = opikTraceIdOf(otelSpan);
+                var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null);
+                var expectedSpan = mappedSpan.toBuilder()
+                        .type(typeCase.getValue())
+                        .environment("")
+                        .createdAt(beforeExport)
+                        .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(mappedSpan.startTime(),
+                                mappedSpan.endTime()))
+                        .build();
+                var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName,
+                        workspaceName, okApikey).content();
+                SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+            });
+        }
+
         private ExportTraceServiceRequest exportRequest(List<Span> spans) {
             return ExportTraceServiceRequest.newBuilder()
                     .addResourceSpans(ResourceSpans.newBuilder()
