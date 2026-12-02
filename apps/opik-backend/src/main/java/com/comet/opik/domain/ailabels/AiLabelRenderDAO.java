@@ -31,11 +31,7 @@ import static com.comet.opik.utils.SentinelTranslation.emptyUuidToNull;
 /**
  * The renderer's reads: a fixed projection of traces, of their spans and of their threads' earlier turns, latest
  * version per id. Each one scopes to a single workspace and runs with a small thread cap, a background priority, a
- * memory cap and a time cap ({@code renderMaxExecutionTime}).
- *
- * <p>The memory cap is 8 GiB because ClickHouse reads a whole granule to return one row. A merge can pack many wide
- * rows into one granule well past {@code index_granularity_bytes}, and a column read allocates in powers of two, so a
- * granule just over 2 GiB needs a 4 GiB block on top of what is already held.
+ * memory cap ({@code renderMaxMemoryUsage}) and a time cap ({@code renderMaxExecutionTime}).
  *
  * <p>An input or output value over {@code maxFieldBytes} is swapped in SQL for a JSON string naming its size, so it
  * never reaches the JVM. Cutting it instead would leave invalid JSON.
@@ -72,8 +68,8 @@ class AiLabelRenderDAO {
                 LIMIT 1 BY id
             )
             WHERE is_deleted = 0
-            SETTINGS log_comment = '<log_comment>', max_threads = 2, priority = 100, max_memory_usage = 8589934592,
-                max_execution_time = <max_execution_time>
+            SETTINGS log_comment = '<log_comment>', max_threads = 2, priority = 100,
+                max_memory_usage = <max_memory_usage>, max_execution_time = <max_execution_time>
             """;
 
     private static final String SPAN_FILTER = """
@@ -132,8 +128,8 @@ class AiLabelRenderDAO {
             SELECT trace_id, concat(id, ':', toString(toUnixTimestamp64Micro(last_updated_at))) AS span_key, bytes
             FROM (""" + SELECTED_SPANS + """
             )
-            SETTINGS log_comment = '<log_comment>', max_threads = 2, priority = 100, max_memory_usage = 8589934592,
-                max_execution_time = <max_execution_time>
+            SETTINGS log_comment = '<log_comment>', max_threads = 2, priority = 100,
+                max_memory_usage = <max_memory_usage>, max_execution_time = <max_execution_time>
             """;
 
     /**
@@ -157,8 +153,8 @@ class AiLabelRenderDAO {
             """ + SPAN_FILTER + """
             AND concat(id, ':', toString(toUnixTimestamp64Micro(last_updated_at))) IN :span_keys
             ORDER BY workspace_id, project_id, trace_id
-            SETTINGS log_comment = '<log_comment>', max_threads = 2, priority = 100, max_memory_usage = 8589934592,
-                max_execution_time = <max_execution_time>,
+            SETTINGS log_comment = '<log_comment>', max_threads = 2, priority = 100,
+                max_memory_usage = <max_memory_usage>, max_execution_time = <max_execution_time>,
                 max_block_size = 64
             """;
 
@@ -189,8 +185,8 @@ class AiLabelRenderDAO {
                 LIMIT 1 BY id
             )
             WHERE is_deleted = 0
-            SETTINGS log_comment = '<log_comment>', max_threads = 2, priority = 100, max_memory_usage = 8589934592,
-                max_execution_time = <max_execution_time>
+            SETTINGS log_comment = '<log_comment>', max_threads = 2, priority = 100,
+                max_memory_usage = <max_memory_usage>, max_execution_time = <max_execution_time>
             """;
 
     private final @NonNull TransactionTemplateAsync asyncTemplate;
@@ -242,7 +238,8 @@ class AiLabelRenderDAO {
         return asyncTemplate.stream(connection -> {
             ST template = getSTWithLogComment(FIND_TRACES, LOG_COMMENT, workspaceId, null,
                     "traces:%d".formatted(traces.size()))
-                    .add("max_execution_time", config.getRenderMaxExecutionTime().toSeconds());
+                    .add("max_execution_time", config.getRenderMaxExecutionTime().toSeconds())
+                    .add("max_memory_usage", config.getRenderMaxMemoryUsage());
             var statement = connection.createStatement(template.render())
                     .bind("workspace_id", workspaceId)
                     .bind("project_ids", projectIds(traces))
@@ -296,7 +293,8 @@ class AiLabelRenderDAO {
     private Statement spanStatement(Connection connection, String query, String workspaceId,
             List<TraceRef> traces) {
         ST template = getSTWithLogComment(query, LOG_COMMENT, workspaceId, null, "traces:%d".formatted(traces.size()))
-                .add("max_execution_time", config.getRenderMaxExecutionTime().toSeconds());
+                .add("max_execution_time", config.getRenderMaxExecutionTime().toSeconds())
+                .add("max_memory_usage", config.getRenderMaxMemoryUsage());
         // The successor has is_deleted; the legacy table hard-deletes. The flag flips with the EXCHANGE that puts the
         // successor behind the name, as SpanDAO and TraceDAO read it.
         if (dataModelConfig.spanColumnsNonNullable()) {
@@ -327,7 +325,8 @@ class AiLabelRenderDAO {
         return asyncTemplate.stream(connection -> {
             ST template = getSTWithLogComment(FIND_THREAD_TURNS, LOG_COMMENT, workspaceId, null,
                     "threads:%d".formatted(threadIds.size()))
-                    .add("max_execution_time", config.getRenderMaxExecutionTime().toSeconds());
+                    .add("max_execution_time", config.getRenderMaxExecutionTime().toSeconds())
+                    .add("max_memory_usage", config.getRenderMaxMemoryUsage());
             var statement = connection.createStatement(template.render())
                     .bind("workspace_id", workspaceId)
                     .bind("project_ids", projectIds.stream().map(UUID::toString).toArray(String[]::new))
