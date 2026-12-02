@@ -6,8 +6,9 @@ export interface GuardrailModel {
     id?: string;
     /** Unique in the workspace, ignoring case; never changes */
     name: string;
-    /** What the model flags: the question its adapter is trained and served on */
-    description: string;
+    /** A note for people on what the model is for; the classifier never sees it */
+    description?: string;
+    config: OpikApi.GuardrailModelConfig;
     servingRun?: OpikApi.GuardrailTrainingRun;
     latestRun?: OpikApi.GuardrailTrainingRun;
     createdAt?: Date;
