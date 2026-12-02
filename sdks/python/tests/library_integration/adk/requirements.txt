@@ -4,3 +4,5 @@ opentelemetry-api
 opentelemetry-sdk
 # LiteLLM 1.106.0-1.106.2 (allowed by google-adk[extensions]) import mcp on tool calls
 mcp
+# uv picks the broken 1.97.0 on Python 3.10 (Message is not fully defined)
+litellm!=1.97.0
