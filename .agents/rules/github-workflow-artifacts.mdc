@@ -1,0 +1,15 @@
+---
+description: Secret scan before artifact uploads in GitHub workflows
+globs: .github/workflows/**,.github/actions/**
+alwaysApply: false
+---
+# Artifacts in GitHub workflows
+
+GitHub masks secrets in job logs, not in uploaded artifacts. A job that references `secrets.*` and uploads artifacts must check the files first:
+
+- Add a step with `id: secret-scan` before the first `actions/upload-artifact` step, running `python3 .github/scripts/check_reports_for_secrets.py` with every upload path (files, directories or globs, as written in `path:`).
+- Give that step `SCAN_SECRET_<NAME>: ${{ secrets.<NAME> }}` for every secret the job uses, including secrets from the workflow-level `env`.
+- Add `steps.secret-scan.outcome == 'success'` to every upload's `if:`, e.g. `failure() && steps.secret-scan.outcome == 'success'`.
+- In E2E tests, never type a real key into the UI: create provider keys through the API (`tests_end_to_end/e2e/core/provider-keys.ts`).
+
+The `🔒 artifact secret scan` pre-commit hook (`scripts/check_workflow_artifact_secrets.py`) enforces the first three rules. A job that should skip the scan needs an entry with a reason in `.github/artifact-secret-scan.yml`.
