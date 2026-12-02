@@ -2090,8 +2090,8 @@ serviceToggles:
   # Description: Whether or not the backend runs guardrails itself: the checks on opik-inference (POST /v1/private/guardrails/validations) and the guardrail policies API
   guardrailsValidationsEnabled: ${TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED:-"false"}
   # Default: false
-  # Description: Whether or not workspaces can train their own guardrail models: the guardrail models API
-  guardrailsTrainingEnabled: ${TOGGLE_GUARDRAILS_TRAINING_ENABLED:-"false"}
+  # Description: Whether or not workspaces fine-tune their own guardrail models: the guardrail models API, their training runs on opik-inference, and the policy rules and checks that name a model. Needs guardrailsValidationsEnabled
+  guardrailsFineTuningEnabled: ${TOGGLE_GUARDRAILS_FINE_TUNING_ENABLED:-"false"}
   # Default: false
   # Description: Whether or not to enable the trace thread Python evaluator
   traceThreadPythonEvaluatorEnabled: ${TOGGLE_TRACE_THREAD_PYTHON_EVALUATOR_ENABLED:-"true"}
@@ -3376,7 +3376,7 @@ guardrailsTrainingDataset:
   # Description: Longest text of a row, in characters (Unicode code points, as Python's len() counts them); at most 100000
   maxTextLength: ${GUARDRAILS_TRAINING_DATASET_MAX_TEXT_LENGTH:-12000}
 
-# How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsTrainingEnabled
+# How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsFineTuningEnabled
 guardrailsTraining:
   # Default: guardrails/
   # Description: The key prefix, in s3Config's bucket, of a training run's dataset, which this side writes at

@@ -261,7 +261,7 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
         var configuration = injector.get().getInstance(OpikConfiguration.class);
         var trainingConfig = configuration.getGuardrailsTraining();
 
-        if (!configuration.getServiceToggles().isGuardrailsTrainingEnabled() || !trainingConfig.pollEnabled()) {
+        if (!configuration.getServiceToggles().isGuardrailsFineTuningEnabled() || !trainingConfig.pollEnabled()) {
             log.info("Guardrail training runs poll is disabled, skipping job setup");
             return;
         }
