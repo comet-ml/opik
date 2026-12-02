@@ -1,0 +1,77 @@
+import findLast from "lodash/findLast";
+import isEmpty from "lodash/isEmpty";
+import isObject from "lodash/isObject";
+import isString from "lodash/isString";
+
+/**
+ * A message part of the OpenTelemetry GenAI semantic conventions
+ * (gen_ai.input.messages / gen_ai.output.messages), which carry `parts` instead of `content`.
+ */
+export interface GenAIPart {
+  type?: string;
+  content?: unknown;
+  text?: unknown;
+  name?: string;
+  arguments?: unknown;
+  response?: unknown;
+  modality?: string;
+  mime_type?: string;
+  uri?: string;
+}
+
+export interface GenAITextPart extends GenAIPart {
+  type: "text" | "reasoning";
+  content: string;
+}
+
+export const isGenAITextPart = (
+  part: unknown,
+  types: string[] = ["text"],
+): part is GenAITextPart =>
+  isObject(part) &&
+  isString((part as GenAIPart).type) &&
+  types.includes((part as GenAIPart).type as string) &&
+  isString((part as GenAIPart).content);
+
+const findLastNonEmptyContent = (
+  parts: unknown[],
+  type: GenAITextPart["type"],
+): string | undefined => {
+  const part = findLast(
+    parts,
+    (candidate) =>
+      isGenAITextPart(candidate, [type]) && !isEmpty(candidate.content),
+  );
+  return isGenAITextPart(part, [type]) ? part.content : undefined;
+};
+
+const getGenAIPartLabel = (part: GenAIPart): string => {
+  if (part.type === "tool_call") {
+    return isString(part.name) && !isEmpty(part.name)
+      ? `Tool call: ${part.name}`
+      : "Tool call";
+  }
+  return `[${isString(part.modality) && !isEmpty(part.modality) ? part.modality : part.type}]`;
+};
+
+/**
+ * A one-line preview of a GenAI message's parts: its last text part, else its last reasoning part,
+ * else a label for its last other part (`Tool call: <name>`, `[<modality>]` for media, `[<type>]`).
+ * Returns undefined when no part carries a type, so other formats (e.g. Gemini's untyped parts)
+ * keep their own handling.
+ */
+export const getGenAIPartsPreview = (parts: unknown[]): string | undefined => {
+  const text =
+    findLastNonEmptyContent(parts, "text") ??
+    findLastNonEmptyContent(parts, "reasoning");
+  if (text) return text;
+
+  const labelled = findLast(
+    parts,
+    (part): part is GenAIPart =>
+      isObject(part) &&
+      isString((part as GenAIPart).type) &&
+      !["text", "reasoning"].includes((part as GenAIPart).type as string),
+  );
+  return labelled ? getGenAIPartLabel(labelled) : undefined;
+};
