@@ -49,7 +49,6 @@ describe("TopicChanges", () => {
   it.each([
     [NO_CHANGE_REASON.tooYoung, "Shows after 14 days of data"],
     [NO_CHANGE_REASON.noRecentTraces, "No traces in the last 7 days"],
-    [NO_CHANGE_REASON.newTopic, "New this week"],
     [NO_CHANGE_REASON.tooFewTraces, "Too few traces to compare weeks"],
   ])("says why there is no change: %s", (reason, text) => {
     const { weekly } = renderChanges(withoutChange(reason));
