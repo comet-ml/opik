@@ -182,6 +182,43 @@ describe("prettifyMessage", () => {
     });
   });
 
+  it("previews the visible start of a truncated GenAI message whose only text part is cut", () => {
+    const input = `{"messages":[{"role":"system","parts":[{"type":"text","content":"Be brief"}]},{"role":"user","parts":[{"type":"text","content":"Summarise \\"this\\" long`;
+    const reasoningOutput = `{"messages":[{"role":"assistant","parts":[{"type":"reasoning","content":"Thinking`;
+
+    expect(prettifyMessage(input, { type: "input" })).toEqual({
+      message: 'Summarise "this" long…',
+      prettified: true,
+    });
+    expect(prettifyMessage(reasoningOutput, { type: "output" })).toEqual({
+      message: "Thinking…",
+      prettified: true,
+    });
+  });
+
+  it("prefers a complete text part over a cut one in a truncated GenAI message", () => {
+    const input = `{"messages":[{"role":"user","parts":[{"type":"text","content":"First question"},{"type":"text","content":"Second, cut`;
+
+    expect(prettifyMessage(input, { type: "input" })).toEqual({
+      message: "First question",
+      prettified: true,
+    });
+  });
+
+  it("drops an escape sequence cut by truncation from a cut GenAI text part", () => {
+    const cutEscape = `{"messages":[{"role":"user","parts":[{"type":"text","content":"Line one\\`;
+    const cutUnicode = `{"messages":[{"role":"user","parts":[{"type":"text","content":"caf\\u00e9 and cr\\u00`;
+
+    expect(prettifyMessage(cutEscape, { type: "input" })).toEqual({
+      message: "Line one…",
+      prettified: true,
+    });
+    expect(prettifyMessage(cutUnicode, { type: "input" })).toEqual({
+      message: "café and cr…",
+      prettified: true,
+    });
+  });
+
   it("keeps the generic text scan for a truncated Gemini-style message whose parts carry no type", () => {
     const input = `{"contents":[{"role":"user","parts":[{"text":"Summarise this"},{"inline_data":{"mime_type":"image/png","data":"${"A".repeat(200)}`;
 

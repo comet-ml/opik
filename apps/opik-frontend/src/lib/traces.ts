@@ -673,12 +673,45 @@ const parsePartialGenAIPart = (partString: string): GenAIPart => {
 };
 
 /**
- * Reads the parts of a message in a possibly truncated JSON string: every complete part, plus the
- * string fields of the part that truncation cut off.
+ * The visible start of a text or reasoning part whose `content` string truncation cut off, followed
+ * by an ellipsis. An escape sequence cut at the end is dropped so the rest still unescapes.
  */
-const extractPartsFromTruncatedJson = (message: string): unknown[] => {
+const getCutTextPartPreview = (partString: string): string | undefined => {
+  const part = parsePartialGenAIPart(partString);
+  if (!isGenAIPart(part) || !["text", "reasoning"].includes(part.type)) {
+    return undefined;
+  }
+  const needle = '"content":"';
+  const contentIndex = partString.indexOf(needle);
+  if (contentIndex === -1) return undefined;
+
+  const value = partString.slice(contentIndex + needle.length);
+  let end = 0;
+  while (end < value.length) {
+    const length = value[end] !== "\\" ? 1 : value[end + 1] === "u" ? 6 : 2;
+    if (end + length > value.length) break;
+    end += length;
+  }
+  try {
+    const visible = (JSON.parse(`"${value.slice(0, end)}"`) as string).replace(
+      /[\uD800-\uDBFF]$/,
+      "",
+    );
+    return isEmpty(visible) ? undefined : `${visible}…`;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Reads the parts of a message in a possibly truncated JSON string: every complete part, plus the
+ * string fields of the part that truncation cut off, whose raw string is returned as `cutPart`.
+ */
+const extractPartsFromTruncatedJson = (
+  message: string,
+): { parts: unknown[]; cutPart?: string } => {
   const partsIndex = message.indexOf('"parts":[');
-  if (partsIndex === -1) return [];
+  if (partsIndex === -1) return { parts: [] };
 
   const parts: unknown[] = [];
   let partStart = -1;
@@ -694,7 +727,7 @@ const extractPartsFromTruncatedJson = (message: string): unknown[] => {
       if (depth === 0) partStart = i;
       depth++;
     } else if (char === "}" || char === "]") {
-      if (depth === 0) return parts;
+      if (depth === 0) return { parts };
       depth--;
       if (depth === 0) {
         parts.push(safelyParseJSON(message.slice(partStart, i + 1), true));
@@ -702,10 +735,10 @@ const extractPartsFromTruncatedJson = (message: string): unknown[] => {
       }
     }
   }
-  if (partStart !== -1) {
-    parts.push(parsePartialGenAIPart(message.slice(partStart)));
-  }
-  return parts;
+  if (partStart === -1) return { parts };
+  const cutPart = message.slice(partStart);
+  parts.push(parsePartialGenAIPart(cutPart));
+  return { parts, cutPart };
 };
 
 /**
@@ -761,11 +794,17 @@ const extractGenAIPartsPreviewFromTruncatedJson = (
   const { start, end } = findEnclosingJsonObject(jsonString, roleIndex);
   // GenAI semantic-convention parts carry a type; other formats such as Gemini's
   // `parts: [{ text }]` are left to the generic field scan
-  const parts = extractPartsFromTruncatedJson(jsonString.slice(start, end));
+  const { parts, cutPart } = extractPartsFromTruncatedJson(
+    jsonString.slice(start, end),
+  );
   if (!parts.some(isGenAIPart)) {
     return undefined;
   }
-  return getGenAIPartsPreview(parts) ?? null;
+  return (
+    getGenAIPartsPreview(parts) ??
+    (cutPart && getCutTextPartPreview(cutPart)) ??
+    null
+  );
 };
 
 export const prettifyMessage = (
