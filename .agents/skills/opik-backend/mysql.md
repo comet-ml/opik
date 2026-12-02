@@ -83,7 +83,12 @@ public UserResponse createUser(UserCreateRequest request) {
 
 ## Indexes
 
-- `EXPLAIN ANALYZE` each new query on realistic volume: no `type ALL`, no `filesort`, rows read close to rows returned.
+- Every new or changed query has an index serving its `WHERE`, `JOIN`, `ORDER BY` and `GROUP BY`, backed by its
+  plan; a missing index or missing plan evidence blocks the review. Put the `EXPLAIN` output in the PR: run
+  `EXPLAIN ANALYZE` for reads on realistic volume, and plain `EXPLAIN` for writes, since `ANALYZE` executes the
+  statement. No `type ALL` and no `filesort` on a tenant-growing table; rows read stay close to rows returned.
+- Drive new read paths through `MySqlQueryPlanGateTest`, add a new tenant-growing table to its full-scan list, and
+  don't add new entries to `planshape/mysql-baseline.json`.
 - The index serves both the filter and the order.
 - Replace an index that a new, wider one makes redundant.
 
@@ -92,7 +97,7 @@ public UserResponse createUser(UserCreateRequest request) {
 - One DAO per table: all statements, row mappers, enum mappers and compare-and-set rules for a table live in it, so
   no file sees only part of the table's invariants.
 - Callers return early on empty lists. Keep `@BindList` at its default `onEmpty = THROW`, so a missing check fails
-  loudly instead of running `IN (null)`.
+  loudly instead of running `IN (null)`. `NULL_VALUE` is only for an optional filter guarded by `<if(x)>`.
 
 ```java
 @RegisterRowMapper(UserRowMapper.class)

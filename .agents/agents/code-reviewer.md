@@ -86,8 +86,9 @@ git status               # Modified files
 
 **Backend (Java)**
 
-The authoring guidance is the checklist: walk every file of `.agents/skills/opik-backend/` (start from the index in
-`apps/opik-backend/AGENTS.md`) section by section against the diff, not only the rules the diff reminds you of.
+The authoring guidance is the checklist. Pick the files for the diff from the index in `apps/opik-backend/AGENTS.md`
+and walk each one section by section against the diff, not only the rules the diff reminds you of. A violation of a
+non-negotiable in that index blocks the review; everything else is a suggestion.
 
 - **SQL is never assembled from strings**: in Java sources, flag any query built with `+`, `String.format`/`.formatted(...)`, `StringBuilder`, `MessageFormat`, or `String.join` when the joined parts are clauses, including `%s` slots in a query text block that a caller fills in. Values belong in `.bind(...)`; varying fragments belong in `<if(x)>…<endif>` template conditionals. Critical when the diff **adds or modifies** such a query, even if the spliced fragment is currently a constant — the next caller is what makes it injectable. Scope it to the diff: pre-existing occurrences the change doesn't touch are known debt, not a finding, and `❌ BAD` snippets in docs or skill files are illustrations, not code
 - **Reactive threading**: for every Java change that adds or changes a reactive chain, apply `.agents/skills/reactive-threading/SKILL.md`. Critical when the diff adds a blocking or I/O call (S3 and other AWS SDK calls/`FileService`, JDBI, sync Redisson or `@Cacheable`, sync HTTP, DNS, file I/O, `Thread.sleep`, a response write) in an operator lambda or a `fromCallable`/`fromRunnable`/`fromSupplier`/`Mono.create` without `Offload.blocking`, a per-item write on a DAO `Flux` without `Offload.blockingEach`, or a `.block()` inside a chain. Scope it to the diff
@@ -109,8 +110,9 @@ The authoring guidance is the checklist: walk every file of `.agents/skills/opik
 - `EXPLAIN` every new or changed query on seeded volume rather than reading the index from the code; measure before
   raising a performance finding (the `query-performance` skill, `performance.md`).
 - A test run counts only when its report lists the diff's test classes: a filter that matches nothing still exits 0.
-- Relaxed application defaults for destination guards are intentional: deployments pin them strict in their own
-  values. Don't flag the default.
+- Security-relevant defaults (destination guards, TLS, auth, size and rate limits) are strict in `config.yml`, the
+  Helm chart and docker-compose. Flag any change that relaxes one; relaxing is an operator's opt-in. Tightening an
+  existing default is welcome: it ships with a minor bump in `version.txt` and a release note.
 - Code you suggest follows the same skill files.
 
 **Frontend (React/TypeScript)**

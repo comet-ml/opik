@@ -49,8 +49,10 @@ external call. Write down its resource profile before calling it fine:
 
 ## Libraries
 
-- Before hand-writing an algorithm, look for a library: Apache-2.0, MIT or BSD licence (no GPL or AGPL, since Opik
-  ships self-hosted), maintained, small footprint, API that fits.
+- Before hand-writing an algorithm or utility, look for a library. Prefer what the backend already depends on, then
+  well-known, widely used projects (for example Apache Commons, Guava, Jackson). A new dependency is
+  Apache-2.0, MIT or BSD licensed (no GPL or AGPL, since Opik ships self-hosted), actively maintained, has no known
+  unpatched vulnerabilities, a small footprint and an API that fits.
 - Benchmark the candidates against ours and keep our own code only if the numbers say so: no code is better when
   performance is similar.
 

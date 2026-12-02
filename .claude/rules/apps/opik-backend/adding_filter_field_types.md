@@ -88,3 +88,7 @@ When adding a new field type, test all filter operators from the UI:
 3. Select the field, try each operator (=, contains, starts with, ends with, doesn't contain)
 4. Verify results are returned (no 500/400 errors)
 5. Check backend logs for any `NullPointerException` or `BadRequestException`
+
+## Reference PR
+
+#5761 adds `STRING_EXACT` for case-sensitive ID filtering and touches every file this checklist lists.

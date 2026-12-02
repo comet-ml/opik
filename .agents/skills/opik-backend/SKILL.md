@@ -20,6 +20,9 @@ description: Java backend patterns for Opik. Use when working in apps/opik-backe
 - Every Redis key, lock name and cache key includes the workspace.
 - Work on shared queues and streams can't trim, delete or starve another workspace's entries.
 - Endpoints taking ids verify the ids belong to the caller's workspace before acting on them.
+- Exception: cluster-wide jobs (planners, reconcilers, retention) read across workspaces by design. They take the
+  workspace as an explicit parameter where they act on one, and the DAO method's Javadoc says why the query spans
+  workspaces.
 
 ## Naming Conventions
 
@@ -156,7 +159,7 @@ interface MyService {
 - Import every type (static imports for AssertJ and WireMock); no fully qualified names inline, tests included.
 - Switches over enums and sealed types list every case with no `default`. For a non-sealed type, switch on its enum
   discriminator.
-- When a member needs a comment, write it as Javadoc, not `//`. Comment only why (see `.agents/rules/code-style.mdc`).
+- Comments: see [Comments](#comments).
 - No `+` to wrap any string, SQL or not: use a text block or `.formatted(...)`.
 - A closed set of values is an enum implementing `HasValue`, not a group of `String` constants, which allow invalid
   values and drift from the code they mirror.
@@ -265,12 +268,15 @@ filter clause — must be produced by the allow-listed builders (`SortingQueryBu
 
 `.formatted(...)` stays correct for log and exception messages. The rule is about SQL text only.
 
-Each query is written whole, so it can be read and pasted as it runs. Keep a repeated block (column list, CTE) in
-every query that uses it instead of concatenating a constant, and guard the copies with a test that asserts they stay
-in sync.
+Each query is written whole, so it can be read and pasted as it runs. Queries that differ only in a filter, a column
+set or an order are one StringTemplate query with `<if(x)>…<endif>` sections, exposed through DAO method overloads
+that delegate to it, not near-identical copies. Copy a block (column list, CTE) into a second query only when one
+template can't express both, and then guard the copies with a test that asserts they stay in sync. Never concatenate
+a block constant into a query.
 
-No comments inside SQL text (`--` or `/* */`): put the rationale in the DAO method's Javadoc. A `--` line also breaks
-parameter substitution when the query is rendered.
+No comments inside SQL text in Java sources (`--` or `/* */`): put the rationale in the DAO method's Javadoc, where it
+is read with the method. Liquibase migrations are the exception: they use `--` by design (see
+[migrations.md](migrations.md)).
 
 Some `%s` query templates predate this rule. Don't copy them and don't add new ones.
 
@@ -332,7 +338,7 @@ try {
 
 Write a method-level comment as Javadoc (`/** ... */`), not `//` above the signature, especially on
 protected extension points, where it documents the contract for overriders. Inline `//` comments
-stay for the *why* of a specific line.
+stay for the *why* of a specific line. Comment only why, never what (see `.agents/rules/code-style.mdc`).
 
 ## API Design
 
@@ -352,19 +358,7 @@ A name longer than its column fails the INSERT with `MysqlDataTruncation` and su
 
 ## Configuration
 
-- **Consider making tunables configurable.** A timeout, TTL, size or limit that operators may need
-  to tune goes in the module's config class and `config.yml` with an env var and a default, rather
-  than a constant. This matters most when it depends on existing settings, so the two are tuned
-  together instead of drifting apart.
-- **Require it.** Mark object fields `@NotNull`; a primitive field can't be null, so it needs
-  nothing. Add `@Valid` on nested config objects so their constraints run too.
-- **Bound it.** Give each value a lower bound and, where one makes sense, an upper bound:
-  `@Min`/`@Max`, `@MinDuration`/`@MaxDuration`. Size the upper bound to what the setting costs
-  (Redis or DB memory, heap, connections), since it's the most an operator can push it to.
-- **Check upgrades.** A new validation must still pass with the shipped defaults (`java -jar target/opik-backend-*.jar check config.yml`).
-- **Keep `config-test.yml` identical to `config.yml`**, comments included (`# Default:` /
-  `# Description:`). The only differences: literal values instead of `${ENV:-default}`
-  placeholders, and a comment on any value that deliberately differs for tests.
+Settings, `*Config` classes and `config-test.yml`: [config.md](config.md).
 
 ## Error Handling
 
@@ -374,17 +368,15 @@ Throw a standard exception before creating a custom one. Add a subclass only whe
 carries the meaning, and keep it a subclass of the standard exception so callers see the same
 status and body.
 
+- A custom exception is a top-level class annotated with Lombok `@StandardException` (see `RefusedHostException`).
+- Always pass the cause when wrapping another exception.
+
 ```java
 throw new BadRequestException("Invalid input");
 throw new NotFoundException("User not found: '%s'".formatted(id));
 throw new ConflictException("Already exists");
 throw new InternalServerErrorException("System error", cause);
 ```
-
-### Custom Exceptions
-
-- A custom exception is a top-level class annotated with Lombok `@StandardException` (see `RefusedHostException`).
-- Always pass the cause when wrapping another exception.
 
 ### Error Response Classes
 
@@ -429,8 +421,19 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - Emails, passwords, tokens, API keys
 - PII, personal identifiers
 - Database credentials
-- Throwable messages that carry keys: Redis and Redisson errors list the keys of the command, and some keys embed API
-  keys. Log a sanitized class and message instead of the raw throwable.
+- Throwable messages that can carry sensitive values: Redis and Redisson errors include the keys of the command. Log a
+  sanitized class and message instead of the raw throwable.
+
+### Levels
+
+- `info`: a completed unit of work or a successful exit worth knowing about in production (job tick done, entity
+  created, batch processed).
+- `warn`: a handled failure or a degraded branch (a retry, a skip, a fallback, a rejected input that isn't the
+  caller's routine error); pass the exception when there is one.
+- `error`: an unexpected or unhandled failure, or anything an operator must act on; always pass the exception.
+- `debug`: branch decisions and per-item detail needed only while investigating. Nothing per item at `info` on a hot
+  path.
+- Log a caught exception once, where it's handled, not at every layer it passes through.
 
 ## Reference Files
 

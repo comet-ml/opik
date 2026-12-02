@@ -7,7 +7,7 @@ For the backend this overrides the root `AGENTS.md` "unit tests first" default.
 - Test through the feature's entry points: resources (HTTP), jobs and subscribers, with the real stores from
   Testcontainers.
 - Add no DAO or service integration test that a black-box test covers. A PR that adds the black-box test removes the
-  layer tests it replaces.
+  layer tests it replaces for the code the PR changes; tests outside its scope stay.
 - No `Jdbi`, `ConnectionFactory`, ClickHouse client or raw SQL to seed or assert data in tests. Exceptions: query-plan
   gates (`EXPLAIN`), migration tests and storage-topology checks, which test the database itself.
 - Seed data through the API or the service write path; a raw insert skips its defaults and routing and stops
@@ -16,8 +16,7 @@ For the backend this overrides the root `AGENTS.md` "unit tests first" default.
 - Pure logic (math, parsing, classification) gets direct unit tests with no mocks.
 - More than ~5 mocks, or a test longer than ~1.5× its class, means the class does too much: split the class (see
   [design.md](design.md)).
-- No test-only constructors or seams in production code; override the one Guice binding instead, so tests run the
-  production wiring.
+- No test-only constructors or seams in production code (see [design.md](design.md#service-layer)).
 
 ## What Not to Test
 
@@ -36,9 +35,7 @@ For the backend this overrides the root `AGENTS.md` "unit tests first" default.
 
 ## Test Data with PODAM
 
-Use random values everywhere: PODAM, `RandomStringUtils`, random numbers. Fixed literals (`"workspace-1"`,
-`"John Doe"`) hide collisions between tests and pin behaviour to one value. Build objects with builders inline; no
-telescoping helper methods.
+Values are random (see [Random Values Over Hand-Picked Ones](#random-values-over-hand-picked-ones)).
 
 ```java
 import com.comet.opik.podam.PodamFactoryUtils;
@@ -49,15 +46,15 @@ private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
 void createUser() {
     var request = podamFactory.manufacturePojo(UserCreateRequest.class)
         .toBuilder()
-        .name(RandomStringUtils.secure().nextAlphanumeric(10))
+        .name(RandomStringUtils.secure().nextAlphanumeric(32))
         .build();
 
     // ...
 }
 ```
 
-Ids and `uuid_from_time` bounds are UUIDv7: generate them with the `IdGenerator` or
-`Generators.timeBasedEpochGenerator()`, never `UUID.randomUUID()`.
+Ids and `uuid_from_time` bounds are UUIDv7: generate them as in [SKILL.md](SKILL.md#generating-uuids)
+(`TestIdGeneratorFactory` in tests), never `UUID.randomUUID()`.
 
 **Utility methods:**
 
@@ -68,7 +65,7 @@ Ids and `uuid_from_time` bounds are UUIDv7: generate them with the `IdGenerator`
 
 Use a random value wherever the test doesn't depend on a specific one. Fixed values hide bugs that
 only pass for that value (a hard-coded `1`, an empty message, a timestamp the code happens to round
-the same way).
+the same way), and fixed literals (`"workspace-1"`, `"John Doe"`) hide collisions between tests.
 
 - **Entities**: a PODAM instance plus `toBuilder()` for the fields that matter, not a hand-built
   `Trace.builder()...build()`.
@@ -90,7 +87,8 @@ var trace = Trace.builder().id(UUID.randomUUID()).name("trace").build();
 var exception = new RuntimeException("boom");
 ```
 
-Then assert the whole object (see "Assertion Patterns"), so the random values are actually checked.
+Build objects with builders inline; no telescoping helper methods. Then assert the whole object (see "Assertion
+Patterns"), so the random values are actually checked.
 
 ## Mockito: Match Exact Arguments
 

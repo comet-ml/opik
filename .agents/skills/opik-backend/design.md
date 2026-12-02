@@ -11,7 +11,8 @@ Read before adding a service, a component or a set of records. Execution model a
 - A service coordinates: read, call, write, return. Validation, math, error classification, time arithmetic,
   scheduling policy and key building are separate components, so each is testable alone.
 - An algorithm owns its input preparation; the caller doesn't pre-shape data for it.
-- A class over ~300 lines, or with several of the jobs above, gets split before more lands on it.
+- A service or component with several of the jobs above gets split before another one lands on it. Size is a hint,
+  not the rule: DAOs are long because of their query text.
 - Control flow by return values: return a result type instead of threading `Atomic*`, flags or effect lists through
   calls, which hides the control flow. `Atomic*` only for state shared across threads.
 - In streams, fold with `reduce`/`collect`; use collectors over hand-filled maps.
@@ -32,7 +33,7 @@ Read before adding a service, a component or a set of records. Execution model a
   them.
 - Request records hold only what callers set; fields the client always overwrites (request id, deadline) don't belong
   in them.
-- One Java type per concept across records: don't mix `UUID` and `String`, or `long` and `int`, for the same value.
+- One Java type per concept across records: see [SKILL.md](SKILL.md#primitives-over-boxed-types).
 - Nested types follow [SKILL.md](SKILL.md#java-style): only `private` ones are allowed.
 - A nested class never reaches `Outer.this`; give it its own dependencies or return values the owner records.
 

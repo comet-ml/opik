@@ -25,8 +25,8 @@ negative results so nobody retries them.
    more CPU and the same wall time — so no single number decides anything on its own.
 4. **Two data shapes minimum**, since rankings flip with density and skew. A win on one shape is a
    hypothesis. On a real environment, A/B over 10 to 20 workspaces across size tiers, and report the median, the
-   range and how many workspaces improved. The public PR gets relative numbers by size tier, never workspace ids or
-   names; per-workspace figures go in the Jira ticket.
+   range and how many workspaces improved. The public PR gets relative numbers by size tier, never workspace ids,
+   names or absolute production figures; per-workspace figures go in the internal ticket.
 5. **One variable per variant**, including deleting a clause outright to see if it earns its keep.
 6. **≥5 runs; report p50, p90, p95 and min.** Differences smaller than the spread are not
    differences, and the tail is where a polled endpoint hurts. Tail quantiles are only as good as the

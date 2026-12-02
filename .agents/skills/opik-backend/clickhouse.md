@@ -4,8 +4,12 @@
 
 - **Never invent schema** - check migrations: `src/main/resources/liquibase/db-app-analytics/migrations/`
 - Find similar queries before writing new ones
-- Choose codecs and element types for large columns from a measurement on real values; don't copy them from another
-  table. The element type (for example `BFloat16` vs `Float32`) usually moves size more than the codec.
+- Every column of a new table, and every column added to an existing one, declares a `CODEC`. A missing codec
+  blocks the review. Start from the codec `traces_local_v2` (000101, refined in 000106 and 000107) and
+  `spans_local_v2` (000115) use for a column of the same type and shape, then confirm it with a benchmark: real
+  traffic where possible, otherwise synthetic data shaped like it. Choose the element type the same way (for example
+  `BFloat16` vs `Float32`), since it usually moves size more than the codec. The PR states the variants measured
+  and the outcome as relative sizes.
 - A derived or aggregate table takes every field it serves from the source row: never a hardcoded `null` or default.
 - Updates in place and frequent `ALTER ... UPDATE/DELETE` mutations on a hot path are a smell: the data belongs in
   MySQL (see [storage.md](storage.md)).

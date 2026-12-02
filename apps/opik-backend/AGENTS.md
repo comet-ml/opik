@@ -38,7 +38,7 @@ Reviews check the same files.
 | Endpoints and permissions | `permissions.md` |
 | Tests | `testing.md` |
 
-Non-negotiables:
+Non-negotiables (each blocks a review):
 
 - **Workspace isolation**: every query binds `workspace_id`, every Redis key includes it, shared queues can't let one
   workspace affect another, and endpoints verify id ownership.
@@ -47,6 +47,13 @@ Non-negotiables:
 - **No class dependency cycles**: move the shared piece so the dependency runs one way.
 - **One execution model per flow**: reactive end to end; only entry points subscribe and own schedulers.
 - **Tunables in `config.yml`**: with env vars, defaults only there, mirrored in `config-test.yml`.
+- **New ClickHouse tables and columns**: a `CODEC` on every column, `PARTITION BY` on every table, no `Nullable`
+  (sentinels instead), see `clickhouse.md`, `storage.md` and `migrations.md`.
+- **MySQL query plans**: every new or changed query has an index serving it, with `EXPLAIN` evidence in the PR
+  (`mysql.md`).
+- **Secure defaults**: security-relevant settings ship strict; relaxing one is an operator opt-in (`config.md`).
+- **Public repository**: no customer names, workspace ids or production figures in code, comments, docs, PRs,
+  commits or issues.
 
 ## Build, Test, and Development Commands
 

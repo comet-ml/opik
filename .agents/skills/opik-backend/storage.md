@@ -13,7 +13,7 @@ Write down the data's profile first, then pick the store whose strengths match i
 |---|---|
 | Lifecycle | Temporary state of a running job? Current mutable state? Immutable record of something that happened? |
 | Lifetime | Needed while a job runs, until the next run, as long as the parent lives, for days of debugging, forever? Can the store expire it itself (TTL, partition drop, key expiry)? |
-| Volume and growth | Rows per what (trace, project, run, day)? Bytes per row? Total at the largest workspace today and in a year? Bounded or unbounded? |
+| Volume and growth | Rows per what (trace, project, run, day)? Bytes per row? Growth as an order of magnitude or relative figure (no absolute production figures in the public repo)? Bounded or unbounded? |
 | Write pattern | Append-only or update in place? Single rows or batches? How often? Concurrent writers? Atomic with other data? |
 | Read pattern | Point lookup, time-range scan, aggregation, join with traces/spans? How often, on the request path or in a job? Whole set or a few rows? |
 | Readers | Business logic, users (API/UI), only humans debugging, nobody? |
@@ -64,9 +64,11 @@ Matching rules:
 
 ## Volume and retention
 
-- State in the PR: rows per what, bytes per row, size at the largest workspace today and in a year. Tables that grow
-  with no real reader go unnoticed when nobody writes this down. In the public PR, give orders of
-  magnitude only (no workspace ids, names or exact counts); exact figures go in the Jira ticket the PR links.
+- State in the PR: rows per what, bytes per row, and growth as an order of magnitude or a relative figure (for
+  example "~10⁸ rows", "2× a year"). Tables that grow with no real reader go unnoticed when nobody writes this down.
+  The repository is public: no customer names, workspace ids or absolute production figures (sizes, row counts,
+  volume, customers, costs) in code, comments, docs, PR descriptions, commits or issues. Keep those in the internal
+  ticket.
 - Unbounded growth needs retention or a `TTL` matching the longest reader's look-back.
 - Retention uses the store: ClickHouse partition drops aligned with the parent or `TTL`, Redis TTL, S3 lifecycle. Add a
   MySQL cleanup job only when nothing native fits, since it is housekeeping of its own to run and maintain.
@@ -76,4 +78,10 @@ Matching rules:
 - A new per-trace or per-project table is deleted with its parent in the same PR: wire it into the trace-delete path
   (`TraceDeletedListener`), the project-delete path (`ProjectDeletedListener`) and retention
   (`RetentionPolicyService`).
-- Partition a per-trace ClickHouse table like traces so cascade and retention drop the same partitions.
+- Every new ClickHouse table declares `PARTITION BY`. A missing one blocks the review. Choose it from the table's
+  expected volume and retention, estimated from real traffic: monthly by default, weekly for high-volume tables.
+  Finer partitions slow merges and inserts, so they need the numbers to back them.
+- Derive the partition key from an immutable column, so a row never moves between partitions across
+  ReplacingMergeTree versions, with an expression that can't wrap (see the weekly key in 000114 and 000115).
+- Partition a per-trace or per-span table like its parent (`traces_local_v2`, `spans_local_v2`), so cascade deletes,
+  retention and tiering drop the same partitions.
