@@ -4,6 +4,7 @@ import isObject from "lodash/isObject";
 import isString from "lodash/isString";
 import PrettyLLMMessage from "@/shared/PrettyLLMMessage";
 import { GenAIPart, isGenAITextPart } from "@/lib/genai";
+import { isBackendAttachmentPlaceholder } from "@/lib/images";
 import {
   FormatMapper,
   LLMMessageDescriptor,
@@ -293,7 +294,10 @@ const mapGenAIParts = (
       part.type === "uri" && isString(part.uri)
         ? part.uri
         : part.type === "blob" && isString(part.content)
-          ? `data:${part.mime_type || `${part.modality}/*`};base64,${part.content}`
+          ? isPlaceholder(part.content) ||
+            isBackendAttachmentPlaceholder(part.content)
+            ? part.content
+            : `data:${part.mime_type || `${part.modality}/*`};base64,${part.content}`
           : undefined;
     if (url && (part.modality === "image" || part.modality === "audio")) {
       const media = [{ url, name: `${part.modality} ${index + 1}` }];

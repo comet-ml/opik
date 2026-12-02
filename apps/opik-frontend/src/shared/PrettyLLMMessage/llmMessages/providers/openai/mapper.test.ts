@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { processInputDataInternal } from "@/lib/images";
 import { mapOpenAIMessages } from "./mapper";
 
 describe("mapOpenAIMessages", () => {
@@ -392,6 +393,63 @@ describe("mapOpenAIMessages", () => {
               label: "file",
             },
           ],
+        ],
+      ]);
+    });
+
+    it("should keep the media placeholder of a blob replaced by preprocessing", () => {
+      const png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+      const data = {
+        messages: [
+          {
+            role: "user",
+            parts: [
+              {
+                type: "blob",
+                modality: "image",
+                mime_type: "image/png",
+                content: png,
+              },
+              {
+                type: "blob",
+                modality: "audio",
+                mime_type: "audio/wav",
+                content: "[input-attachment-1-1768916401606.wav]",
+              },
+            ],
+          },
+        ],
+      };
+
+      const { formattedData, media } = processInputDataInternal(data);
+      const result = mapOpenAIMessages(formattedData, { fieldType: "input" });
+
+      expect(media).toEqual([
+        {
+          url: `data:image/png;base64,${png}`,
+          name: "Base64: [image_0]",
+          hasPlaceholder: true,
+          type: "image",
+        },
+      ]);
+      expect(
+        result.messages[0].blocks.map((block) => [
+          block.blockType,
+          block.props,
+        ]),
+      ).toEqual([
+        ["image", { images: [{ url: "[image_0]", name: "image 1" }] }],
+        [
+          "audio",
+          {
+            audios: [
+              {
+                url: "[input-attachment-1-1768916401606.wav]",
+                name: "audio 2",
+              },
+            ],
+          },
         ],
       ]);
     });
