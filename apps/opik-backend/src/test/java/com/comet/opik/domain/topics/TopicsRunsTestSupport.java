@@ -190,7 +190,12 @@ public final class TopicsRunsTestSupport {
         assertThat(project == null ? null : project.runId()).isNull();
     }
 
-    /** The project's row as {@code expected}, but for its timestamps and its Other vectors. */
+    /**
+     * The project's row as {@code expected}, but for its timestamps and its Other vectors. Recursive comparison, not
+     * the record's {@code equals}: the server stamps every {@link Instant} with its own clock, and the run derives the
+     * {@link PrototypeVectors} (float arrays, compared by reference by the record) from clustering, so the test cannot
+     * build either.
+     */
     public void assertProject(UUID projectId, TopicProject expected) {
         assertThat(data.topicProject(projectId)).usingRecursiveComparison()
                 .ignoringFieldsOfTypes(Instant.class, PrototypeVectors.class).isEqualTo(expected);
@@ -224,17 +229,24 @@ public final class TopicsRunsTestSupport {
 
     /** Creates a project as a user does, through the projects API, and returns its id. */
     public UUID createProject(String workspaceId) {
-        var apiKey = TopicsTestData.newId().toString();
-        var workspaceName = "topics-" + workspaceId;
-        AuthTestUtils.mockTargetWorkspace(wireMock, apiKey, workspaceName, workspaceId, "user");
-        return projects.createProject("topics-" + TopicsTestData.newId(), apiKey, workspaceName);
+        var apiKey = mockWorkspaceAuth(workspaceId);
+        return projects.createProject("topics-" + TopicsTestData.newId(), apiKey, workspaceName(workspaceId));
     }
 
     /** Deletes the project as a user does, through the projects API; its topic_projects row goes with it. */
     public void deleteProject(String workspaceId, UUID projectId) {
+        var apiKey = mockWorkspaceAuth(workspaceId);
+        projects.deleteProject(projectId, apiKey, workspaceName(workspaceId));
+    }
+
+    /** Stubs the auth service to let a fresh api key act as a user of the workspace, and returns that key. */
+    private String mockWorkspaceAuth(String workspaceId) {
         var apiKey = TopicsTestData.newId().toString();
-        var workspaceName = "topics-" + workspaceId;
-        AuthTestUtils.mockTargetWorkspace(wireMock, apiKey, workspaceName, workspaceId, "user");
-        projects.deleteProject(projectId, apiKey, workspaceName);
+        AuthTestUtils.mockTargetWorkspace(wireMock, apiKey, workspaceName(workspaceId), workspaceId, "user");
+        return apiKey;
+    }
+
+    private static String workspaceName(String workspaceId) {
+        return "topics-" + workspaceId;
     }
 }
