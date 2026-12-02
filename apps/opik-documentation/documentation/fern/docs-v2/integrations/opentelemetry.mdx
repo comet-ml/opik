@@ -260,6 +260,19 @@ instrumentation scope are added as `otel.scope.name` and `otel.scope.version`.
 - Metadata keys that Opik acts on, such as `thread_id` or `gen_ai.operation.name`, are not added from the resource,
   so a resource attribute doesn't change how Opik processes the spans. Set them on the span instead.
 
+#### Filtering on a key that contains a dot
+
+These keys are stored as they are, with the dot in their name, for example `{"service.name": "checkout"}`. In a
+metadata filter, a dot separates nested keys: `service.name` looks for `{"service": {"name": …}}`. To filter on the
+key as it is stored, quote it in brackets:
+
+| Where | Filter |
+| --- | --- |
+| Metadata filter in the UI, or the `filters` parameter of the REST API | key `['service.name']` |
+| Opik query language in the SDKs | `metadata."['service.name']" = "checkout"` |
+
+The filter icon next to a metadata value in the UI already uses this form.
+
 ### Routing spans to a project
 
 Some OpenTelemetry Collector processors, such as `tail_sampling`, do not forward the HTTP headers of the incoming
