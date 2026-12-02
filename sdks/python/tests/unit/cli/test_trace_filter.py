@@ -4,6 +4,7 @@ import sys
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
+import pytest
 
 from opik.cli.exports.trace_filter import matches_trace_filter
 
@@ -560,9 +561,29 @@ class TestMatchesTraceFilter:
 class TestMatchesTraceFilterFeedbackScores:
     """Feedback scores on a fetched trace are a list of score objects, not a dict."""
 
-    @staticmethod
-    def _trace_with_scores() -> dict:
-        return {
+    @pytest.mark.parametrize(
+        "filter_string, expected",
+        [
+            pytest.param("feedback_scores.accuracy > 0.5", True, id="gt__matches"),
+            pytest.param("feedback_scores.accuracy < 0.5", False, id="lt__excludes"),
+            pytest.param(
+                "feedback_scores.relevance > 9", True, id="compared_as_number__matches"
+            ),
+            pytest.param(
+                "feedback_scores.accuracy is_not_empty",
+                True,
+                id="is_not_empty__matches",
+            ),
+            pytest.param(
+                "feedback_scores.accuracy is_empty", False, id="is_empty__excludes"
+            ),
+            pytest.param(
+                "feedback_scores.missing is_empty", True, id="missing_is_empty__matches"
+            ),
+        ],
+    )
+    def test_matches_trace_filter__feedback_score(self, filter_string, expected):
+        trace = {
             "name": "run",
             "feedback_scores": [
                 {"name": "accuracy", "value": 0.9, "source": "sdk"},
@@ -570,34 +591,4 @@ class TestMatchesTraceFilterFeedbackScores:
             ],
         }
 
-    def test_matches_trace_filter__feedback_score_gt__matches(self):
-        trace = self._trace_with_scores()
-
-        assert matches_trace_filter(trace, "feedback_scores.accuracy > 0.5") is True
-
-    def test_matches_trace_filter__feedback_score_lt__excludes(self):
-        trace = self._trace_with_scores()
-
-        assert matches_trace_filter(trace, "feedback_scores.accuracy < 0.5") is False
-
-    def test_matches_trace_filter__feedback_score_compared_as_number(self):
-        trace = self._trace_with_scores()
-
-        assert matches_trace_filter(trace, "feedback_scores.relevance > 9") is True
-
-    def test_matches_trace_filter__feedback_score_is_not_empty__matches(self):
-        trace = self._trace_with_scores()
-
-        assert (
-            matches_trace_filter(trace, "feedback_scores.accuracy is_not_empty") is True
-        )
-
-    def test_matches_trace_filter__feedback_score_is_empty__excludes(self):
-        trace = self._trace_with_scores()
-
-        assert matches_trace_filter(trace, "feedback_scores.accuracy is_empty") is False
-
-    def test_matches_trace_filter__missing_feedback_score_is_empty__matches(self):
-        trace = self._trace_with_scores()
-
-        assert matches_trace_filter(trace, "feedback_scores.missing is_empty") is True
+        assert matches_trace_filter(trace, filter_string) is expected
