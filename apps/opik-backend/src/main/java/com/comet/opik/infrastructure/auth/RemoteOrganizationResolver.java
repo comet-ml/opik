@@ -194,7 +194,7 @@ class RemoteOrganizationResolver implements OrganizationResolver {
             return Mono.justOrEmpty(entry.organizationId());
         }
         return orOnRedisError(cache.startLookup(caller.workspaceId()), false,
-                "Could not start the organization refresh", caller.workspaceId())
+                "start refresh", caller.workspaceId())
                 .flatMap(started -> started ? refresh(entry, caller) : servedStale(entry, caller));
     }
 
@@ -242,7 +242,7 @@ class RemoteOrganizationResolver implements OrganizationResolver {
     // and read its answer from Redis, instead of each asking Comet too.
     private Mono<String> askOrWait(Caller caller) {
         return orOnRedisError(cache.startLookup(caller.workspaceId()), true,
-                "Could not start the organization lookup", caller.workspaceId())
+                "start lookup", caller.workspaceId())
                 .flatMap(started -> started
                         ? askOnce(caller, ask(caller).flatMap(RemoteOrganizationResolver::organizationOf))
                         : waitForLookup(caller));
@@ -269,19 +269,19 @@ class RemoteOrganizationResolver implements OrganizationResolver {
     }
 
     private Mono<Void> endLookup(String workspaceId) {
-        return orOnRedisError(cache.endLookup(workspaceId), null, "Could not end the organization lookup", workspaceId);
+        return orOnRedisError(cache.endLookup(workspaceId), null, "end lookup", workspaceId);
     }
 
     private Mono<Void> delayNextLookup(String workspaceId, Mono<Void> delay) {
-        return orOnRedisError(delay, null, "Could not delay the next Comet call", workspaceId);
+        return orOnRedisError(delay, null, "delay next lookup", workspaceId);
     }
 
     // Redis only coordinates the lookups and keeps their answers, so a lookup goes on without it, with the fallback
-    private static <T> Mono<T> orOnRedisError(Mono<T> redisCall, @Nullable T fallback, String failure,
+    private static <T> Mono<T> orOnRedisError(Mono<T> redisCall, @Nullable T fallback, String operation,
             String workspaceId) {
         return redisCall.onErrorResume(error -> {
-            log.warn("{}, workspace '{}', exception '{}'", failure, workspaceId, RedisErrors.type(error),
-                    RedisErrors.sanitized(error));
+            log.warn("Organization cache call failed, operation '{}', workspace '{}', exception '{}'", operation,
+                    workspaceId, RedisErrors.type(error), RedisErrors.sanitized(error));
             return Mono.justOrEmpty(fallback);
         });
     }
@@ -374,7 +374,7 @@ class RemoteOrganizationResolver implements OrganizationResolver {
             case NoOrganization noOrganization -> cache.save(workspaceId, null);
             case Denied denied -> Mono.<Void>empty();
         };
-        return orOnRedisError(save, null, "Could not cache the organization", workspaceId);
+        return orOnRedisError(save, null, "save organization", workspaceId);
     }
 
     private Optional<RequestContext> currentRequest() {

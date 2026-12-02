@@ -377,8 +377,8 @@ class RemoteOrganizationResolverTest {
             }));
 
             assertThat(logs).anySatisfy(line -> assertThat(line)
-                    .startsWith("Could not delay the next Comet call, workspace '%s', exception 'RedisException'"
-                            .formatted(workspaceId))
+                    .startsWith(("Organization cache call failed, operation 'delay next lookup', workspace '%s', "
+                            + "exception 'RedisException'").formatted(workspaceId))
                     .doesNotContain(redisError));
         }
 
