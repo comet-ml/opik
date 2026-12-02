@@ -1024,3 +1024,20 @@ def test_flush__envelope_alone_over_the_cap__still_sends_every_item():
 
     assert [count for _, count in bodies] == [1, 1, 1]
     assert _ids_in_order(bodies) == ["item-0", "item-1", "item-2"]
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ({"a": {("doc", 1): "v"}}, {"a": {"('doc', 1)": "v"}}),
+        ({"a": {frozenset({1}): "v"}}, {"a": {"frozenset({1})": "v"}}),
+        ({"a": [{(1, 2): 3}], "b": {2: "x"}}, {"a": [{"(1, 2)": 3}], "b": {"2": "x"}}),
+    ],
+)
+def test_dumps__non_json_mapping_key__stringified(value, expected):
+    assert json.loads(streaming_upload.dumps(value)) == expected
+
+
+def test_dumps__unserialisable_value__still_raises():
+    with pytest.raises(TypeError):
+        streaming_upload.dumps({"a": {(1, 2): object()}})

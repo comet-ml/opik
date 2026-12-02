@@ -109,8 +109,12 @@ class DatasetItem(pydantic.BaseModel):
             # digest that moves silently stops matching what is stored and breaks dedup.
             # The values reaching this branch are the flexible ones the upload accepts --
             # otherwise they were rejected here before the upload ever saw them.
+            # Keys JSON cannot carry (a tuple, a frozenset) are stringified the way the
+            # upload does, so the item hashes and then uploads instead of failing here.
             encoded = json_helpers.dumps(
-                content, default=streaming_upload.encode_flexible, sort_keys=True
+                streaming_upload._stringify_unencodable_keys(content),
+                default=streaming_upload.encode_flexible,
+                sort_keys=True,
             )
         hash_object = hashlib.sha256(encoded)
 

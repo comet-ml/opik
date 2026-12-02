@@ -313,3 +313,15 @@ def test_sync_hashes__recomputes_locally_rather_than_trusting_the_backend():
     assert [item["data"]["input"] for item in capture.items] == [{"key": "other"}], (
         "The item the backend already holds must be recognised from its content alone"
     )
+
+
+def test_insert__tuple_mapping_key__hashed_and_uploaded_by_default():
+    """Deduplication is on by default, so hashing must not reject what the writer accepts."""
+    capture = UploadCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+
+    item = {"input": {("doc", 1): "v"}}
+    dataset.insert([item, dict(item)])
+
+    assert len(capture.items) == 1
+    assert capture.items[0]["data"]["input"] == {"('doc', 1)": "v"}
