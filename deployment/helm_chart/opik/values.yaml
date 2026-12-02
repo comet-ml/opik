@@ -916,9 +916,9 @@ clickhouse:
   # shardsCount is.
   sharding:
     enabled: false
-  # Interserver secret for the cluster, rendered as `clusters[].secret`. With one, a replica runs a
-  # forwarded query as the user who sent it instead of as `default`. `{auto: "true"}` lets the operator
-  # generate and store it; `{valueFrom: {secretKeyRef: {name, key}}}` uses your own. Changing it restarts ClickHouse.
+  # -- (object) Interserver secret for the cluster, rendered as `clusters[].secret`. With one, a replica
+  # runs a forwarded query as the user who sent it. `{auto: "true"}` lets the operator generate and
+  # store it; `{valueFrom: {secretKeyRef: {name, key}}}` uses your own. Changing it restarts ClickHouse.
   clusterSecret: {}
   # Rendered into the ClickHouseInstallation's `spec.configuration.profiles`. The Altinity
   # operator turns these into `users.d/chop-generated-profiles.xml`, the last file the server
