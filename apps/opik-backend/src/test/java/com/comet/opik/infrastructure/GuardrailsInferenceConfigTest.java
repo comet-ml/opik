@@ -49,11 +49,11 @@ class GuardrailsInferenceConfigTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("toggles")
-    void fineTuningNeedsTheValidationsToggle(String description, boolean validationsEnabled, boolean trainingEnabled,
+    void fineTuningNeedsTheValidationsToggle(String description, boolean validationsEnabled, boolean fineTuningEnabled,
             boolean starts) {
         var config = new OpikConfiguration();
         config.getServiceToggles().setGuardrailsValidationsEnabled(validationsEnabled);
-        config.getServiceToggles().setGuardrailsFineTuningEnabled(trainingEnabled);
+        config.getServiceToggles().setGuardrailsFineTuningEnabled(fineTuningEnabled);
 
         assertThat(VALIDATOR.validateProperty(config, "guardrailsValidationsEnabledForFineTuning"))
                 .hasSize(starts ? 0 : 1);
