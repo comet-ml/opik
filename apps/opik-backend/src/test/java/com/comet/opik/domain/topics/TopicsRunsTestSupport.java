@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -50,12 +51,15 @@ public final class TopicsRunsTestSupport {
     private static final LockService.Lock PLAN_LOCK = new LockService.Lock("topics:discovery:plan");
     private static final String RUNS_IN_FLIGHT = """
             SELECT CONCAT_WS(' ', workspace_id, project_id, run_id, run_mode, run_status, run_queued_at)
-            FROM topic_projects WHERE run_status IN ('queued', 'running', 'cancelling')
+            FROM topic_projects WHERE run_status IN (<inFlight>)
             """;
     private static final String WORKSPACES_RUNS_IN_FLIGHT = """
             SELECT COUNT(*) FROM topic_projects
-            WHERE workspace_id IN (<workspaceIds>) AND run_status IN ('queued', 'running', 'cancelling')
+            WHERE workspace_id IN (<workspaceIds>) AND run_status IN (<inFlight>)
             """;
+    /** The statuses of a run in flight, as {@link TopicProject.RunStatus#inFlight()} defines them. */
+    private static final List<String> IN_FLIGHT = Arrays.stream(TopicProject.RunStatus.values())
+            .filter(TopicProject.RunStatus::inFlight).map(TopicProject.RunStatus::getValue).toList();
 
     private final OpikConfiguration opikConfig;
     private final TransactionTemplate template;
@@ -93,7 +97,8 @@ public final class TopicsRunsTestSupport {
      * precondition of the tests that count the free slots, which names the runs it finds.
      */
     public List<String> runsInFlight() {
-        return template.inTransaction(READ_ONLY, handle -> handle.createQuery(RUNS_IN_FLIGHT).mapTo(String.class)
+        return template.inTransaction(READ_ONLY, handle -> handle.createQuery(RUNS_IN_FLIGHT)
+                .bindList("inFlight", IN_FLIGHT).mapTo(String.class)
                 .list());
     }
 
@@ -109,6 +114,7 @@ public final class TopicsRunsTestSupport {
                     .until(() -> template.inTransaction(READ_ONLY, handle -> handle
                             .createQuery(WORKSPACES_RUNS_IN_FLIGHT)
                             .bindList("workspaceIds", released)
+                            .bindList("inFlight", IN_FLIGHT)
                             .mapTo(Integer.class)
                             .one()) == 0);
         } finally {
