@@ -403,7 +403,7 @@ class TopicsResourceTest {
     @DisplayName("the night endpoint's nightly update of a saved list runs on a pod and saves the list under its own "
             + "run with the topics' ids; its labelling pass writes one row of the update only for a trace whose topic "
             + "changes or is stale: one vectored with no topic, one re-vectored since its topic, one whose topic row is "
-            + "a tombstone")
+            + "a tombstone; a night that is not a date is refused (400)")
     void runsANightlyUpdate() {
         var workspaceId = support.enabledWorkspace();
         var projectId = TopicsTestData.newId();
@@ -427,6 +427,9 @@ class TopicsResourceTest {
         live.put(unlabelled, vector(0));
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(emptyNaming(), 0)));
 
+        try (var response = support.night(workspaceId, projectId, RandomStringUtils.secure().nextAlphabetic(10))) {
+            assertThat(response.getStatus()).isEqualTo(400);
+        }
         var updateRunId = support.runNight(workspaceId, projectId);
 
         Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).listRunId())

@@ -280,15 +280,15 @@ public final class TopicsTestData {
      * What topic on arrival relies on: the bound algorithm's labeller, made from the list the project saved in MySQL
      * (its topics and its known-Other vectors), gives every trace of the window the topic it has in
      * {@code trace_topics}, whichever run wrote it: a labelling pass writes only the topics that change. Call it once
-     * the labels are complete. {@code night} is the end of the run's window.
+     * the labels are complete. {@code from} and {@code night} are the start and end of the run's window: a trace
+     * before it keeps an earlier run's row, which may name a topic the list no longer has, while one vectored after it
+     * up to a day later is labelled as arrival labels it.
      */
     public void assertArrivalEqualsTheLabels(TopicWindowDAO windowDAO, TopicAlgorithm algorithm, String workspaceId,
-            UUID projectId, Instant night) {
+            UUID projectId, Instant from, Instant night) {
         var labels = traceTopics(workspaceId, projectId).stream()
                 .collect(Collectors.toMap(TraceTopic::traceId, TraceTopic::topicId));
-        // Wider than the test's window: every trace of the project.
-        var window = windowDAO.readWindow(projectId, night.minus(Duration.ofDays(90)), night.plus(Duration.ofDays(1)),
-                100_000, 120)
+        var window = windowDAO.readWindow(projectId, from, night.plus(Duration.ofDays(1)), 100_000, 120)
                 .contextWrite(context(workspaceId))
                 .collectList().block();
         assertThat(window).isNotEmpty();
