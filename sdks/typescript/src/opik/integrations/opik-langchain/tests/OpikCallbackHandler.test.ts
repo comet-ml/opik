@@ -466,6 +466,67 @@ describe("OpikCallbackHandler", () => {
         );
       }
     });
+
+    it("should drop a root run that never ends once it is idle past the TTL", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(0));
+        handler = new OpikCallbackHandler({
+          client: mockOpikClient,
+          traceTtlMs: 1000,
+        });
+
+        // Stopping a stream early means LangChain never sends its end callback.
+        const stream = await RunnableLambda.from(async function* () {
+          yield "a";
+          yield "b";
+        }).stream("x", { callbacks: [handler] });
+        for await (const chunk of stream) {
+          expect(chunk).toBe("a");
+          break;
+        }
+        await awaitAllCallbacks();
+
+        vi.setSystemTime(new Date(2000));
+        await handler.handleChainStart(chain, { query: "b" }, "run-b");
+        await handler.handleChainEnd({ answer: "b" }, "run-b");
+
+        const state = handler as unknown as {
+          tracerMap: Map<string, unknown>;
+          rootTraces: Map<string, unknown>;
+        };
+        expect(state.tracerMap.size).toBe(0);
+        expect(state.rootTraces.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("should keep a root run that had activity within the TTL", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(0));
+        handler = new OpikCallbackHandler({
+          client: mockOpikClient,
+          traceTtlMs: 1000,
+        });
+
+        await handler.handleChainStart(chain, { query: "a" }, "run-a");
+        vi.setSystemTime(new Date(800));
+        await handler.handleChainStart(chain, { step: 1 }, "step-a", "run-a");
+        vi.setSystemTime(new Date(1600));
+        await handler.handleChainStart(chain, { query: "b" }, "run-b");
+        await handler.handleChainEnd({ step: 1 }, "step-a");
+        await handler.handleChainEnd({ answer: "a" }, "run-a");
+
+        const [traceA] = createdTraces();
+        expect(traceA.update).toHaveBeenCalledWith(
+          expect.objectContaining({ output: { answer: { value: "a" } } })
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe("flushAsync", () => {

@@ -36,7 +36,16 @@ export interface OpikCallbackHandlerOptions {
   client?: Opik;
   clientConfig?: OpikConfig;
   threadId?: string;
+  /**
+   * How long (ms) to keep a root run's state after its last callback before
+   * dropping it. A root run that never gets an end callback (for example a
+   * stream the caller stops reading) would otherwise stay in memory for the
+   * handler's lifetime. Defaults to 1 hour.
+   */
+  traceTtlMs?: number;
 }
+
+const DEFAULT_TRACE_TTL_MS = 60 * 60 * 1000;
 
 type StartTracingArgs = {
   runId: string;
@@ -73,6 +82,9 @@ export class OpikCallbackHandler
   // Root run id of every run in tracerMap, so one handler can trace several
   // root runs at once (batch, parallel invokes) and clean up only its own.
   private rootRunIds: Map<string, string> = new Map();
+  // Time of the last callback for each root run, for TTL pruning.
+  private lastSeenByRoot: Map<string, number> = new Map();
+  private traceTtlMs: number;
 
   constructor(options?: Partial<OpikCallbackHandlerOptions>) {
     super();
@@ -80,6 +92,7 @@ export class OpikCallbackHandler
     this.options = {
       ...options,
     };
+    this.traceTtlMs = options?.traceTtlMs ?? DEFAULT_TRACE_TTL_MS;
     this.client = options?.client ?? new Opik(options?.clientConfig);
     if (options?.threadId) {
       this.options.metadata = {
@@ -90,6 +103,32 @@ export class OpikCallbackHandler
 
     if (options?.projectName) {
       this.client.config.projectName = options?.projectName;
+    }
+  }
+
+  private dropRoot(rootRunId: string) {
+    this.rootTraces.delete(rootRunId);
+    this.lastSeenByRoot.delete(rootRunId);
+    for (const [id, root] of this.rootRunIds) {
+      if (root === rootRunId) {
+        this.rootRunIds.delete(id);
+        this.tracerMap.delete(id);
+      }
+    }
+  }
+
+  private pruneStaleRoots(now: number) {
+    for (const [rootRunId, lastSeen] of this.lastSeenByRoot) {
+      if (now - lastSeen > this.traceTtlMs) {
+        this.dropRoot(rootRunId);
+      }
+    }
+  }
+
+  private markActivity(runId: string) {
+    const rootRunId = this.rootRunIds.get(runId);
+    if (rootRunId) {
+      this.lastSeenByRoot.set(rootRunId, Date.now());
     }
   }
 
@@ -118,11 +157,15 @@ export class OpikCallbackHandler
         model,
         provider,
       });
+      this.markActivity(runId);
 
       return;
     }
 
     if (!parentRunId) {
+      const now = Date.now();
+      this.pruneStaleRoots(now);
+
       const trace = this.client.trace({
         name,
         input,
@@ -145,6 +188,7 @@ export class OpikCallbackHandler
 
       this.tracerMap.set(runId, span);
       this.rootRunIds.set(runId, runId);
+      this.lastSeenByRoot.set(runId, now);
 
       return;
     }
@@ -169,6 +213,7 @@ export class OpikCallbackHandler
 
     this.tracerMap.set(runId, span);
     this.rootRunIds.set(runId, rootRunId);
+    this.markActivity(runId);
   }
 
   private endTracing({
@@ -213,13 +258,9 @@ export class OpikCallbackHandler
         errorInfo,
         endTime: new Date(),
       });
-      this.rootTraces.delete(runId);
-      for (const [id, rootRunId] of this.rootRunIds) {
-        if (rootRunId === runId) {
-          this.rootRunIds.delete(id);
-          this.tracerMap.delete(id);
-        }
-      }
+      this.dropRoot(runId);
+    } else {
+      this.markActivity(runId);
     }
   }
 
