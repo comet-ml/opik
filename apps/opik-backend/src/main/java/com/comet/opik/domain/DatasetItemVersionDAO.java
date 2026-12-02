@@ -4013,9 +4013,6 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
             return Mono.just(Map.of());
         }
 
-        log.debug("Finding existing row IDs for dataset '{}', version '{}', item IDs size '{}'", datasetId,
-                versionId, itemIds.size());
-
         return asyncTemplate.nonTransaction(connection -> {
             var statement = connection.createStatement(FIND_EXISTING_ROW_IDS)
                     .bind("datasetId", datasetId)
@@ -4029,9 +4026,6 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                             UUID.fromString(row.get("dataset_item_id", String.class)),
                             UUID.fromString(row.get("id", String.class)))))
                     .collectMap(Map.Entry::getKey, Map.Entry::getValue)
-                    .doOnSuccess(rowIds -> log.debug(
-                            "Found existing row IDs for version '{}', item IDs size '{}', found size '{}'",
-                            versionId, itemIds.size(), rowIds.size()))
                     .doFinally(signalType -> endSegment(segment));
         });
     }
