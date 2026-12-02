@@ -77,6 +77,7 @@ def setup_logging(
     if _logging_configured and not force and _configured_level == target_level:
         return
 
+    console = get_console()
     console_handler = RichHandler(
         level=target_level,
         markup=True,
@@ -84,7 +85,7 @@ def setup_logging(
         show_time=True,
         show_level=True,
         show_path=False,
-        console=get_console(),
+        console=console,
     )
 
     base_level = target_level if target_level >= logging.WARNING else logging.WARNING
@@ -137,6 +138,7 @@ def setup_logging(
     )
     if show_banner:
         version = importlib.metadata.version("opik_optimizer")
+        version_line = f"Opik Optimizer SDK [bold]Version:[/bold] {version}"
         banner = (
             "\n[bold cyan]"
             "                      ░██   ░██               ░██                             \n"
@@ -147,9 +149,13 @@ def setup_logging(
             "  ░█████   ░██░████    ░███ ░██ ░██  ░██  ░██ ░██ ░███████  ░██████  ░██      \n"
             "           ░██                                                                \n"
             "[/bold cyan]\n"
-            f"Opik Optimizer SDK [bold]Version:[/bold] {version}"
+            f"{version_line}"
         )
-        get_console().print(banner)
+        try:
+            banner.encode(console.encoding)
+        except UnicodeEncodeError:
+            banner = version_line
+        console.print(banner)
 
         logging.getLogger(__name__).info(
             "Opik Agent Optimizer logging configured to level: %s",
