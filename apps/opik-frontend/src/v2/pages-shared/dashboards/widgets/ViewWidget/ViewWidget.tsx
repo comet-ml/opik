@@ -191,7 +191,6 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
             widget_type: WIDGET_TYPE.VIEW,
             view_id: viewId,
             version,
-            duplicate: false,
           });
           const data = getLoadedData();
           const preview =
