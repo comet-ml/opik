@@ -1,14 +1,17 @@
 import { useCallback, useMemo, useState } from "react";
 import { JsonParam, useQueryParam } from "use-query-params";
 import useLocalStorageState from "use-local-storage-state";
+import useFeatureToggle from "@/api/feature-toggle/useFeatureToggle";
 import useProjectTopics from "@/api/topics/useProjectTopics";
-import { Filter } from "@/types/filters";
+import { useActiveWorkspaceName } from "@/store/AppStore";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { PROJECT_TOPICS_STATUS } from "@/types/topics";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import {
+  REMOVED_TOPIC_LABEL,
   TOPIC_CHIP_ID,
   buildTopicChip,
+  getTopicChipEmptyMessage,
   getTopicChipOptions,
   getTopicFilterIds,
 } from "@/v2/pages-shared/traces/topicChipOptions";
@@ -25,7 +28,7 @@ type UseTopicChipOptionsParams = {
 
 // The Logs topic chip. The topics read runs the 30-day counts query and shares the Topics page's rate limit,
 // so Logs runs it only when a name is needed: a topic filter in the URL or the remembered filters, or the chip opened
-// (`onChipOpen`). It does not retry: a failed read leaves the chip with the topic ids.
+// (`onChipOpen`). It does not retry on its own: after a failed read, opening the chip reads again.
 const useTopicChipOptions = ({
   projectId,
   isTracesTab,
@@ -33,6 +36,12 @@ const useTopicChipOptions = ({
   filtersMemoryKey,
 }: UseTopicChipOptionsParams) => {
   const isTopicsEnabled = useIsFeatureEnabled(FeatureToggleKeys.TOPICS_ENABLED);
+  // Off only once the toggles have loaded: until then the provider reports every toggle off.
+  const { data: toggles } = useFeatureToggle({
+    workspaceName: useActiveWorkspaceName(),
+  });
+  const isTopicsOff =
+    Boolean(toggles) && toggles?.[FeatureToggleKeys.TOPICS_ENABLED] !== true;
   // Per project: the tab stays mounted when the project changes.
   const [requestedFor, setRequestedFor] = useState<string>();
 
@@ -44,11 +53,9 @@ const useTopicChipOptions = ({
   });
   const sourceFilters = urlFilters ?? rememberedFilters;
   // A string, so the memo below survives filter edits that keep the same topic ids.
-  const topicIdsKey = getTopicFilterIds(
-    Array.isArray(sourceFilters) ? (sourceFilters as Filter[]) : [],
-  ).join(",");
+  const topicIdsKey = getTopicFilterIds(sourceFilters).join(",");
 
-  const { data, isLoading, isError } = useProjectTopics(
+  const { data, isLoading, isError, refetch } = useProjectTopics(
     { projectId },
     {
       enabled:
@@ -62,29 +69,30 @@ const useTopicChipOptions = ({
   );
 
   const topicChip = useMemo(() => {
+    // A ready read lists every live topic, so an id it lacks was removed by a rebuild. With Topics off, no topic
+    // can be shown either.
+    const isListComplete =
+      isTopicsOff || data?.status === PROJECT_TOPICS_STATUS.ready;
     const options = getTopicChipOptions(
       data?.topics,
       topicIdsKey ? topicIdsKey.split(",") : [],
+      isListComplete ? REMOVED_TOPIC_LABEL : undefined,
     );
     if (!isTopicsEnabled && options.length === 0) return undefined;
 
-    const emptyMessage = isLoading
-      ? "Loading topics…"
-      : isError
-        ? "Couldn't load topics"
-        : data?.status === PROJECT_TOPICS_STATUS.too_large
-          ? "Too many traces to list topics"
-          : data
-            ? "No topics yet"
-            : undefined;
-    return buildTopicChip(options, emptyMessage);
-  }, [data, topicIdsKey, isTopicsEnabled, isLoading, isError]);
+    return buildTopicChip(
+      options,
+      getTopicChipEmptyMessage({ data, isLoading, isError }),
+    );
+  }, [data, topicIdsKey, isTopicsEnabled, isTopicsOff, isLoading, isError]);
 
   const onChipOpen = useCallback(
     (chipId: string | null) => {
-      if (chipId === TOPIC_CHIP_ID) setRequestedFor(projectId);
+      if (chipId !== TOPIC_CHIP_ID) return;
+      setRequestedFor(projectId);
+      if (isError) refetch();
     },
-    [projectId],
+    [projectId, isError, refetch],
   );
 
   return { topicChip, onChipOpen };

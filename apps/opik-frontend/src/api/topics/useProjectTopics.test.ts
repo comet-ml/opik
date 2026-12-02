@@ -42,6 +42,13 @@ describe("getProjectTopicsRetryDelay", () => {
       getProjectTopicsRetryDelay(1, httpError(503, { "retry-after": "3600" })),
     ).toBe(30_000);
   });
+
+  it("waits 5 seconds when Retry-After is missing or not a number", () => {
+    expect(getProjectTopicsRetryDelay(1, httpError(503))).toBe(5000);
+    expect(
+      getProjectTopicsRetryDelay(1, httpError(503, { "retry-after": "abc" })),
+    ).toBe(5000);
+  });
 });
 
 describe("useProjectTopics", () => {
