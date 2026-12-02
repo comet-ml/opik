@@ -306,6 +306,26 @@ test.describe('OTLP span type override — CUJ', { tag: ['@t2-cuj', '@area:trace
         // kinds only Boolean and QueryBuilder stamp a `data-testid`, so the
         // Type chip carries none at all — see `singleSelectFilterChip`.
         await logs.applySingleSelectFilter('Type', TYPE_LABEL.tool);
+
+        // Settle on the filter the TABLE received, not on the menu having
+        // closed. The chip writes the param with `replaceIn`, so there is no
+        // navigation to await, and reading the rows straight after the click
+        // reads the UNFILTERED table — which is a passing-looking seven rows
+        // against an expected three. The wire shape is asserted while we are
+        // here: `type` is a category field compared with `=`, and a filter that
+        // arrived as a `contains` over the LABEL would narrow to nothing.
+        const spanFilters = await logs.waitForUrlFilters('spans', (f) => f.length === 1);
+        expect(spanFilters[0], 'the filter the Spans table received').toMatchObject({
+          field: 'type',
+          operator: '=',
+          value: 'tool',
+        });
+        await expect(
+          logs.traceRows,
+          'the filtered table has settled on three rows before their ids are read — the row ' +
+            'locator is shared by all three Logs tabs, see its own comment',
+        ).toHaveCount(toolVectors.length);
+
         const rendered = await logs.readRowIdsOnPage();
         expect(
           [...rendered].sort(),

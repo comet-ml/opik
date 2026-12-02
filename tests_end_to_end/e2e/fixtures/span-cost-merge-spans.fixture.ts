@@ -256,6 +256,10 @@ const TIME_RANGE_PRESET = 'past7days';
 const READABLE_TIMEOUT_MS = 60_000;
 const READABLE_POLL_MS = 250;
 
+/** How long one update's own cost is given to become visible. See `settleUpdatedCost`. */
+const SETTLE_TIMEOUT_MS = 20_000;
+const SETTLE_POLL_MS = 250;
+
 /**
  * Block until a span's row exists, after the FIRST write of its program.
  *
@@ -284,6 +288,43 @@ async function waitForSpanRow(
       `by id after its first write (${Date.now() - start}ms). Nothing about the cost merge has ` +
       'been observed yet — this is ingestion, not a pricing answer.',
   );
+}
+
+/**
+ * Give one UPDATE's own cost time to become visible before the next write goes
+ * out — BEST EFFORT, and deliberately so.
+ *
+ * QA on 2.4.4 staging. The merge the `INSERT` path performs reads the stored
+ * row (`old_span.total_estimated_cost > 0 ? old : new`), so a create that runs
+ * before the preceding PATCH is visible merges against the PATCH BEFORE it —
+ * and `zero-before-create` came back holding the $5 its zeroing update had
+ * cleared, permanently, on a build whose SQL is right. Under two workers on a
+ * shared cloud workspace that happened often enough to red the file; serially
+ * it never did.
+ *
+ * What keeps this from encoding the answer into the seed is that it never
+ * fails. On a build that honours the 0 it settles in a beat and the writes go
+ * out ordered; on a build that discards it — the pre-9359 defect this vector
+ * exists to catch — the poll simply runs out and the fixture carries on, so the
+ * test still fails at `expectStored` with the sentence that names the defect
+ * rather than here as a seeding timeout. Which is exactly the trade-off
+ * `waitForSpanRow` above refuses to make with a HARD gate.
+ *
+ * `null` is the expected observable for a cost of 0: `SpanJsonRowMapper` maps a
+ * stored 0 under a blank version to an absent cost.
+ */
+async function settleUpdatedCost(
+  backendClient: BackendClient,
+  spanId: string,
+  expected: number | null,
+): Promise<void> {
+  const deadline = Date.now() + SETTLE_TIMEOUT_MS;
+  for (;;) {
+    const payload = await backendClient.getSpanPayload(spanId);
+    if (payload !== null && payload.totalEstimatedCost === expected) return;
+    if (Date.now() > deadline) return;
+    await new Promise((r) => setTimeout(r, SETTLE_POLL_MS));
+  }
 }
 
 /**
@@ -348,6 +389,12 @@ export const test = baseTest.extend<SpanCostMergeSpansFixtures>({
                 `[spanCostMergeSpans fixture] PATCH ${index + 1} of '${vector.key}' ` +
                   `(cost ${write.cost}) answered ${status}: ${message}`,
               );
+            }
+            // Best effort, and never before the first write — that one is
+            // gated on existence below, which is what makes the row readable
+            // at all. See `settleUpdatedCost`.
+            if (index > 0) {
+              await settleUpdatedCost(backendClient, vector.id, write.cost > 0 ? write.cost : null);
             }
           } else {
             // `createSpan` throws on anything but 201 itself.

@@ -90,7 +90,19 @@ interface StoredCost {
 }
 
 /**
- * Read one vector's stored cost and version back by id.
+ * One vector's stored cost and version, read by id once the row has settled.
+ *
+ * Polled rather than read once, and polled for the vector's own EXPECTATION.
+ * QA on 2.4.4 staging: this file was proven on a local build, where one read
+ * after the last write is enough. On the cloud deployment the by-id read is not
+ * immediately consistent with it — the writes are sequential and awaited, but
+ * the row a read resolves can still be the previous one for a beat, so
+ * `zero-after-create` came back at $5 and settled to no cost a moment later.
+ * Waiting for the expected pair keeps that from being flake; it does not weaken
+ * the assertion, because a merge that never produces the pair times out and
+ * fails with the last value it saw. Every write of every vector is sent before
+ * the fixture hands over, so there is no write still in flight that could make
+ * a wrong value transiently correct.
  *
  * Asserts the span is readable first: an absent span would otherwise surface as
  * "no cost", which is the expected answer for two of the six vectors — so a
@@ -100,16 +112,29 @@ async function readStored(
   backendClient: BackendClient,
   vector: SpanCostMergeVector,
 ): Promise<StoredCost> {
-  const payload = await backendClient.getSpanPayload(vector.id);
-  expect(
-    payload,
-    `the '${vector.key}' span ${vector.id} is readable by id — an absent span reads as "no cost", ` +
-      'which is a correct answer for other vectors here',
-  ).not.toBeNull();
-  return {
-    cost: payload!.totalEstimatedCost,
-    version: payload!.totalEstimatedCostVersion,
+  const read = async (): Promise<StoredCost> => {
+    const payload = await backendClient.getSpanPayload(vector.id);
+    expect(
+      payload,
+      `the '${vector.key}' span ${vector.id} is readable by id — an absent span reads as "no cost", ` +
+        'which is a correct answer for other vectors here',
+    ).not.toBeNull();
+    return {
+      cost: payload!.totalEstimatedCost,
+      version: payload!.totalEstimatedCostVersion,
+    };
   };
+
+  let last = await read();
+  const deadline = Date.now() + 30_000;
+  while (
+    Date.now() < deadline &&
+    !(last.cost === vector.expectedCost && last.version === vector.expectedCostVersion)
+  ) {
+    await new Promise((r) => setTimeout(r, 500));
+    last = await read();
+  }
+  return last;
 }
 
 /**

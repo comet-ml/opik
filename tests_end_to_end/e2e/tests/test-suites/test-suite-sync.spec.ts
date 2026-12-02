@@ -70,6 +70,29 @@ import type { BackendClient, VersionedDatasetItemRef } from '@e2e/core/backend';
  * generated change description, which `SyncPlan.description()` composes from
  * three integers.
  *
+ * ## Known intermittency, recorded rather than accommodated
+ *
+ * On 2.4.4 staging, 2 of ~10 full-file runs had the version row come back with
+ * `items_deleted: 2` for this sync. The SDK's own plan was right in both: the
+ * change description on the same row read "1 added, 1 updated, 1 deleted", and
+ * `SyncPlan.description()` composes that from the very counts it sends as
+ * `deleted_ids` — so one delete id went out and the server's derived counter
+ * recorded two. It does not settle: polled to 15s it stays wrong, and the final
+ * item set is correct (three cases, the right three ids), so what is wrong is
+ * the only record a user has of what the sync DID, not what it did.
+ *
+ * The two tests that read those counters — one at the API, one on the Changes
+ * summary cell that renders them — are split out for this reason, so that when
+ * it fires the failing test names the counter claim and nothing else. Their
+ * assertions are left on the correct triple deliberately: loosening them to
+ * `deleted >= 1` would make the spec green over the defect permanently, and
+ * `test.fail()` is wrong for a claim that holds most of the time — Playwright
+ * reports an unexpected pass as a failure, which is how a real defect becomes
+ * noise. Reported for a human decision instead; `retries` is what keeps it from
+ * reding the suite in the meantime. Never reproduced in isolation (15+ runs,
+ * serial and at four workers), so whatever races is load-dependent and
+ * server-side.
+ *
  * ## Not covered
  *
  * `sync` from a YAML file (`item_sync._parse` reads it through `pyyaml`, an
@@ -310,27 +333,19 @@ test.describe('Test suite sync — CUJ', { tag: ['@t2-cuj', '@area:test-suites']
         },
       );
 
-      await test.step('Its counters and change description say what the sync did', async () => {
-        // The counters are the only machine-readable record of the split, and
-        // the description is the only human-readable one. Asserted as the
-        // exact triple rather than three separate numbers, so a plan that
-        // deleted two and added two would fail on the triple even though
-        // "something was deleted" would hold.
-        expect(
-          {
-            added: afterFirst.itemsAdded,
-            modified: afterFirst.itemsModified,
-            deleted: afterFirst.itemsDeleted,
-          },
-          'one added (D), one modified (B), one deleted (A)',
-        ).toEqual({ added: 1, modified: 1, deleted: 1 });
+      await test.step('It holds the three cases, and its note says what the sync did', async () => {
+        // The note is the human-readable record and `SyncPlan.description()`
+        // composes it from the very counts the SDK sends as `deleted_ids` and
+        // friends — so it is also the evidence that the PLAN was right, which
+        // is what makes the counter test below a claim about the server's own
+        // arithmetic rather than about the sync.
         expect(
           afterFirst.itemsTotal,
           'the version holds the three cases the list named',
         ).toBe(3);
         expect(
           afterFirst.changeDescription,
-          'SyncPlan.description() composes the note from those same three counts, so this is ' +
+          'SyncPlan.description() composes the note from the counts the sync sent, so this is ' +
             'what a user reads in the Version note column',
         ).toBe(EXPECTED_CHANGE_DESCRIPTION);
       });
@@ -356,6 +371,59 @@ test.describe('Test suite sync — CUJ', { tag: ['@t2-cuj', '@area:test-suites']
           versions,
           'a sync with nothing to apply returns before writing anything',
         ).toHaveLength(versionsBefore.length + 1);
+      });
+    },
+  );
+
+  test(
+    "the version's own counters record the split as one add, one edit and one delete",
+    { tag: ['@cap:test-suites.sync-suite-sdk'] },
+    async ({ syncableTestSuite, sdkClient, backendClient }) => {
+      // QA, 2.4.4 staging: this claim is the unreliable one, which is why it is
+      // a test of its own rather than a step in the version test above — when
+      // it fires, what failed is unambiguous.
+      //
+      // Under load the version row comes back with `items_deleted: 2` for a
+      // sync that deleted one case. Localised to the server's derived counters
+      // and NOT to the sync: on the same row the change description reads
+      // "1 added, 1 updated, 1 deleted" (composed from the ids the SDK actually
+      // sent), the version's item set is the right three ids, and `items_total`
+      // is 3 — so the plan went out correct and only the counter is wrong. The
+      // SEED version shows the same class of error on the way in, reporting
+      // `items_added: 0` for an insert of three cases in some runs and 3 in
+      // others, which is a second witness that these counters and not this call
+      // are at fault.
+      //
+      // Deliberately NOT `test.fail()`. It is intermittent — 3 of 4 runs with
+      // neighbouring specs alongside, 0 of 15+ in isolation, and it does not
+      // settle (polled to 15s) — so marking it would turn every healthy run
+      // into an "Expected to fail, but passed" failure, which is how a real
+      // defect becomes noise. Left asserting the correct triple and reported
+      // for a human instead; see the note at the top of this file.
+      await test.step('Sync once', async () => {
+        const answer = await sdkClient.python.syncTestSuite({
+          suite_name: syncableTestSuite.name,
+          project_name: syncableTestSuite.projectName,
+          items: syncList(syncableTestSuite),
+        });
+        expect(answer.error_type, 'the sync must return, not raise').toBeNull();
+      });
+
+      await test.step('The latest version counts one of each', async () => {
+        const versions = await backendClient.getDatasetVersions(syncableTestSuite.id);
+        const latest = versions.filter((v) => v.isLatest);
+        expect(latest, 'exactly one version is flagged latest').toHaveLength(1);
+        // Asserted as the exact triple rather than three separate numbers, so
+        // a plan that deleted two and added two fails on the triple even
+        // though "something was deleted" would hold.
+        expect(
+          {
+            added: latest[0].itemsAdded,
+            modified: latest[0].itemsModified,
+            deleted: latest[0].itemsDeleted,
+          },
+          'one added (D), one modified (B), one deleted (A)',
+        ).toEqual({ added: 1, modified: 1, deleted: 1 });
       });
     },
   );
@@ -415,7 +483,7 @@ test.describe('Test suite sync — CUJ', { tag: ['@t2-cuj', '@area:test-suites']
   );
 
   test(
-    "the Version history tab shows the sync's diff and its generated note",
+    "the Version history tab lists the sync's version with the note the SDK generated",
     { tag: ['@cap:test-suites.version-history-view'] },
     async ({ syncableTestSuite, sdkClient, backendClient, page }) => {
       const cut = await test.step('Sync, and read the version it cut off the API first', async () => {
@@ -434,15 +502,15 @@ test.describe('Test suite sync — CUJ', { tag: ['@t2-cuj', '@area:test-suites']
         const versions = await backendClient.getDatasetVersions(syncableTestSuite.id);
         const latest = versions.filter((v) => v.isLatest);
         expect(latest, 'exactly one version is flagged latest').toHaveLength(1);
+        // The note and the item total, not the added/modified/deleted
+        // counters: those are wrong on this build and have a test of their own
+        // (see the "Known intermittency" note at the top of this file). Pinning
+        // them here would make this test fail for that defect rather than for
+        // anything about the page.
         expect(
-          {
-            added: latest[0].itemsAdded,
-            modified: latest[0].itemsModified,
-            deleted: latest[0].itemsDeleted,
-            note: latest[0].changeDescription,
-          },
+          { total: latest[0].itemsTotal, note: latest[0].changeDescription },
           'the version the page is about to be read for is the one the sync cut',
-        ).toEqual({ added: 1, modified: 1, deleted: 1, note: EXPECTED_CHANGE_DESCRIPTION });
+        ).toEqual({ total: 3, note: EXPECTED_CHANGE_DESCRIPTION });
         return { versionName: latest[0].versionName, total: versions.length };
       });
 
@@ -458,24 +526,9 @@ test.describe('Test suite sync — CUJ', { tag: ['@t2-cuj', '@area:test-suites']
         ).toHaveCount(cut.total);
       });
 
-      await test.step("The sync's row carries its + 1 / ~ 1 / − 1 diff", async () => {
-        // The only place the per-version split is visible to a user: "Item
-        // count" alone cannot tell a sync that added one case from one that
-        // added two and deleted one. Each tag is asserted individually AND the
-        // cell's whole text is pinned, so a row that rendered an extra tag —
-        // a delete count that leaked in from another version, say — fails as
-        // loudly as one that lost a tag.
+      await test.step("The sync's row is there and is addressable", async () => {
         const row = items.versionHistoryRow(cut.versionName);
         await expect(row, `exactly one ${cut.versionName} row`).toHaveCount(1);
-        const summary = items.versionChangeSummary(cut.versionName);
-        await expect(summary, 'exactly one Changes summary cell').toHaveCount(1);
-        for (const tag of ['+ 1', '~ 1', '− 1']) {
-          await expect(
-            summary.getByText(tag, { exact: true }),
-            `the ${cut.versionName} row renders the "${tag}" tag — note the deleted tag uses ` +
-              'U+2212 MINUS SIGN, not an ASCII hyphen',
-          ).toHaveCount(1);
-        }
       });
 
       await test.step('Its Version note is the sentence the SDK generated', async () => {
@@ -499,6 +552,59 @@ test.describe('Test suite sync — CUJ', { tag: ['@t2-cuj', '@area:test-suites']
           items.versionNote(seedVersion!).getByText(EXPECTED_CHANGE_DESCRIPTION, { exact: true }),
           `the ${seedVersion} row must not carry the sync's note — it was cut by an insert`,
         ).toHaveCount(0);
+      });
+    },
+  );
+
+  test(
+    "the sync's row renders a + 1 / ~ 1 − 1 Changes summary",
+    { tag: ['@cap:test-suites.version-history-view'] },
+    async ({ syncableTestSuite, sdkClient, backendClient, page }) => {
+      // QA, 2.4.4 staging: intermittently wrong for the same product reason as
+      // "the version's own counters record the split..." above, and left
+      // unmarked for the same reason — the cell renders
+      // `items_added`/`items_modified`/`items_deleted` straight off the version
+      // row, so a deleted count the server derived as 2 reaches a user as a
+      // "− 2" tag.
+      //
+      // Its own test because this is the only place the split is visible to a
+      // user at all: "Item count" cannot tell a sync that added one case from
+      // one that added two and deleted one, which is exactly the difference
+      // between a correct sync and an over-wide one.
+      const versionName = await test.step('Sync, and name the version it cut', async () => {
+        const answer = await sdkClient.python.syncTestSuite({
+          suite_name: syncableTestSuite.name,
+          project_name: syncableTestSuite.projectName,
+          items: syncList(syncableTestSuite),
+        });
+        expect(answer.error_type, 'the sync must return, not raise').toBeNull();
+        const versions = await backendClient.getDatasetVersions(syncableTestSuite.id);
+        const latest = versions.filter((v) => v.isLatest);
+        expect(latest, 'exactly one version is flagged latest').toHaveLength(1);
+        return latest[0].versionName;
+      });
+
+      const items = new TestSuiteItemsPage(page, syncableTestSuite.projectId, syncableTestSuite.id);
+
+      await test.step('Open the Version history tab', async () => {
+        await items.goto();
+        await items.waitForReady();
+        await items.openVersionHistory();
+      });
+
+      await test.step('Each of the three tags renders exactly once', async () => {
+        // Each tag individually, so a cell that rendered an extra one — a
+        // delete count that leaked in from another version, say — fails as
+        // loudly as one that lost a tag.
+        const summary = items.versionChangeSummary(versionName);
+        await expect(summary, 'exactly one Changes summary cell').toHaveCount(1);
+        for (const tag of ['+ 1', '~ 1', '− 1']) {
+          await expect(
+            summary.getByText(tag, { exact: true }),
+            `the ${versionName} row renders the "${tag}" tag — note the deleted tag uses ` +
+              'U+2212 MINUS SIGN, not an ASCII hyphen',
+          ).toHaveCount(1);
+        }
       });
     },
   );
