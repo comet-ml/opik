@@ -91,6 +91,7 @@ public class ModelPricesResource {
             @ApiResponse(responseCode = "403", description = "Not an admin of the organization, or the organization is unknown", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "The list changed since expected_version", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "422", description = "Invalid rows, each problem listed", content = @Content(schema = @Schema(implementation = CustomModelPriceProblems.class))),
+            @ApiResponse(responseCode = "429", description = "Too many requests", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = "Custom model prices are disabled", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
     @RateLimited
     public Response replace(
