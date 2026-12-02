@@ -9,7 +9,21 @@ description: Java backend patterns for Opik. Use when working in apps/opik-backe
 
 - **Layered**: Resource → Service → DAO (never skip layers)
 - **DI**: Guice modules, constructor injection with `@Inject`
-- **Databases**: MySQL (metadata, transactional) + ClickHouse (analytics, append-only)
+- **Databases**: MySQL (metadata, transactional) + ClickHouse (analytics, append-only); pick per
+  [storage.md](storage.md)
+- **Services**: stateless coordinators, no class cycles: [design.md](design.md)
+- **Execution model**: reactive end to end, entry points own schedulers: [reactive.md](reactive.md)
+
+## Workspace Isolation
+
+- Every query binds `workspace_id`; workspace-scoped tables lead their key or index with it, so each query enforces
+  isolation and workspace-wide scans stay on the key.
+- Every Redis key, lock name and cache key includes the workspace.
+- Work on shared queues and streams can't trim, delete or starve another workspace's entries.
+- Endpoints taking ids verify the ids belong to the caller's workspace before acting on them.
+- Exception: cluster-wide jobs (planners, reconcilers, retention) read across workspaces by design. They take the
+  workspace as an explicit parameter where they act on one, and the DAO method's Javadoc says why the query spans
+  workspaces.
 
 ## Naming Conventions
 
@@ -90,7 +104,8 @@ public record MyRequest(@NonNull @NotNull UUID id) {}
 
 Use a primitive (`int`, `long`, `boolean`) wherever the value is always present. Keep a boxed type
 only when `null` means something the primitive's default can't express. Use the same type for the
-same kind of value across a model: two counters of one kind shouldn't be `Long` and `Integer`.
+same kind of value across a model: two counters of one kind shouldn't be `Long` and `Integer`,
+and one id shouldn't be `UUID` in one record and `String` in another.
 
 ```java
 // ✅ GOOD - always present; 0 already means "not retrying"
@@ -103,6 +118,8 @@ record Status(State state, Long attempt, Integer maxAttempts) {}
 ### Dependency Injection
 
 - Use `@RequiredArgsConstructor(onConstructor_ = @Inject)` instead of manual constructors
+- Mark injected fields Lombok `@NonNull`: Lombok generates the null check in the constructor. Jakarta `@NotNull`
+  validates nothing there, so don't use it on constructor-injected fields or parameters
 
 ```java
 // ✅ GOOD
@@ -138,6 +155,21 @@ interface MyService {
     void process(@NonNull String workspaceId, @NonNull UUID promptId);
 }
 ```
+
+## Java Style
+
+- Import every type (static imports for AssertJ and WireMock); no fully qualified names inline, tests included.
+- Switches over enums and sealed types list every case with no `default`. For a non-sealed type, switch on its enum
+  discriminator.
+- Comments: see [Comments](#comments).
+- No `+` to wrap any string, SQL or not: use a text block or `.formatted(...)`.
+- A closed set of values is an enum implementing `HasValue`, not a group of `String` constants, which allow invalid
+  values and drift from the code they mirror.
+- Avoid nested classes. Only `private` nested types are allowed; anything non-private (exceptions, records in a
+  method signature, enums) is a top-level class in its own file, so callers don't depend on `Host.Type` and it can be
+  reused and tested alone.
+- A parameter every caller passes the same value to is a constant in its owner; the parameter only invites wrong
+  values.
 
 ## Critical Gotchas
 
@@ -239,6 +271,16 @@ filter clause — must be produced by the allow-listed builders (`SortingQueryBu
 
 `.formatted(...)` stays correct for log and exception messages. The rule is about SQL text only.
 
+Each query is written whole, so it can be read and pasted as it runs. Queries that differ only in a filter, a column
+set or an order are one StringTemplate query with `<if(x)>…<endif>` sections, exposed through DAO method overloads
+that delegate to it, not near-identical copies. Copy a block (column list, CTE) into a second query only when one
+template can't express both, and then guard the copies with a test that asserts they stay in sync. Never concatenate
+a block constant into a query.
+
+No comments inside SQL text in Java sources (`--` or `/* */`): put the rationale in the DAO method's Javadoc, where it
+is read with the method. Liquibase migrations are the exception: they use `--` by design (see
+[migrations.md](migrations.md)).
+
 Some `%s` query templates predate this rule. Don't copy them and don't add new ones.
 
 ### Immutable Collections
@@ -299,7 +341,7 @@ try {
 
 Write a method-level comment as Javadoc (`/** ... */`), not `//` above the signature, especially on
 protected extension points, where it documents the contract for overriders. Inline `//` comments
-stay for the *why* of a specific line.
+stay for the *why* of a specific line. Comment only why, never what (see `.agents/rules/code-style.mdc`).
 
 ## API Design
 
@@ -319,19 +361,7 @@ A name longer than its column fails the INSERT with `MysqlDataTruncation` and su
 
 ## Configuration
 
-- **Consider making tunables configurable.** A timeout, TTL, size or limit that operators may need
-  to tune goes in the module's config class and `config.yml` with an env var and a default, rather
-  than a constant. This matters most when it depends on existing settings, so the two are tuned
-  together instead of drifting apart.
-- **Require it.** Mark object fields `@NotNull`; a primitive field can't be null, so it needs
-  nothing. Add `@Valid` on nested config objects so their constraints run too.
-- **Bound it.** Give each value a lower bound and, where one makes sense, an upper bound:
-  `@Min`/`@Max`, `@MinDuration`/`@MaxDuration`. Size the upper bound to what the setting costs
-  (Redis or DB memory, heap, connections), since it's the most an operator can push it to.
-- **Check upgrades.** A new validation must still pass with the shipped defaults (`java -jar target/opik-backend-*.jar check config.yml`).
-- **Keep `config-test.yml` identical to `config.yml`**, comments included (`# Default:` /
-  `# Description:`). The only differences: literal values instead of `${ENV:-default}`
-  placeholders, and a comment on any value that deliberately differs for tests.
+Settings, `*Config` classes and `config-test.yml`: [config.md](config.md).
 
 ## Error Handling
 
@@ -340,6 +370,9 @@ A name longer than its column fails the INSERT with `MysqlDataTruncation` and su
 Throw a standard exception before creating a custom one. Add a subclass only when no standard type
 carries the meaning, and keep it a subclass of the standard exception so callers see the same
 status and body.
+
+- A custom exception is a top-level class annotated with Lombok `@StandardException` (see `RefusedHostException`).
+- Always pass the cause when wrapping another exception.
 
 ```java
 throw new BadRequestException("Invalid input");
@@ -391,6 +424,20 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - Emails, passwords, tokens, API keys
 - PII, personal identifiers
 - Database credentials
+- Throwable messages that can carry sensitive values: Redis and Redisson errors include the keys of the command. Log a
+  sanitized class and message instead of the raw throwable.
+
+### Levels
+
+- `info`: a completed unit of work or a successful exit worth knowing about in production (job tick done, entity
+  created, batch processed).
+- `warn`: a handled failure or a degraded branch (a retry, a skip, a fallback, a rejected input that isn't the
+  caller's routine error); pass the exception when there is one, sanitized per Never Log.
+- `error`: an unexpected or unhandled failure, or anything an operator must act on; pass the exception, sanitized
+  per Never Log when its message can carry keys or other sensitive values.
+- `debug`: branch decisions and per-item detail needed only while investigating. Nothing per item at `info` on a hot
+  path.
+- Log a caught exception once, where it's handled, not at every layer it passes through.
 
 ## Reference Files
 
@@ -400,4 +447,11 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - [migrations.md](migrations.md) - Liquibase format for MySQL/ClickHouse
 - [permissions.md](permissions.md) - `@RequiredPermissions` annotation guidance for endpoints
 - [streaming.md](streaming.md) - Cursor-stream endpoints: request record, resource, DAO ordering and cursor, tests
+- [storage.md](storage.md) - Choosing the store; volume, retention and deletion of new data
+- [design.md](design.md) - Stateless services, cohesion, records and types, ownership
+- [reactive.md](reactive.md) - Execution model, schedulers and pools, Reactor context, cancellation, loop guards
+- [config.md](config.md) - Tunables in `config.yml`, `*Config` classes, `config-test.yml`
+- [filter-field-types.md](filter-field-types.md) - Adding or changing a filter `FieldType`: every file to update
+- [http-clients.md](http-clients.md) - External services: client factory, deadlines, retries, bodies, contracts, LLM prompts
+- [performance.md](performance.md) - Java-side memory, CPU and I/O of heavy methods; libraries; benchmarks
 - [reactive-threading](../reactive-threading/SKILL.md) skill - Which thread each step runs on; `Offload.blocking/cpu/blockingEach` for blocking calls, CPU steps and streams

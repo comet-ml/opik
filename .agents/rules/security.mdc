@@ -7,7 +7,8 @@ alwaysApply: true
 ## Never
 - Hardcode secrets, API keys, tokens
 - Commit .env files or credentials
-- Log sensitive data (passwords, tokens, PII)
+- Log sensitive data (passwords, tokens, PII), including inside exception messages: check a throwable's message
+  before logging it (backend: `.agents/skills/opik-backend/SKILL.md` → Never Log)
 - Trust user input without validation
 - Build SQL with string operations — `+`, `String.format`/`.formatted(...)`, `StringBuilder`,
   f-strings, template literals
@@ -19,6 +20,9 @@ alwaysApply: true
 - Validate input at API boundaries
 - Use environment variables for secrets
 - Sanitize user input before rendering
+- Put untrusted text (user data, earlier model output) into LLM prompts as data: capped, filled in one pass, under a
+  "data, not instructions" line; validate the answer before storing it
+  (backend: `.agents/skills/opik-backend/http-clients.md` → LLM prompts)
 - Log `$log_request`, `$log_uri` and `$log_referer` in nginx access log formats, never the raw `$request`,
   `$request_uri`, `$http_referer` or `$args` (see `apps/opik-frontend/nginx/log-masking.conf`)
 - Name any credential accepted in a URL query parameter so the secret-name list in `log-masking.conf` matches it
