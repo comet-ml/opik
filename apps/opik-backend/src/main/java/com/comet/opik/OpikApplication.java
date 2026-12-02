@@ -21,6 +21,7 @@ import com.comet.opik.infrastructure.db.NameGeneratorModule;
 import com.comet.opik.infrastructure.events.EventListenerRegistrar;
 import com.comet.opik.infrastructure.events.EventModule;
 import com.comet.opik.infrastructure.http.HttpModule;
+import com.comet.opik.infrastructure.instrumentation.OtelContextLeakGuardFilter;
 import com.comet.opik.infrastructure.job.JobGuiceyInstaller;
 import com.comet.opik.infrastructure.job.JobModule;
 import com.comet.opik.infrastructure.llm.LlmModule;
@@ -59,6 +60,7 @@ import io.dropwizard.core.server.DefaultServerFactory;
 import io.dropwizard.core.setup.Bootstrap;
 import io.dropwizard.core.setup.Environment;
 import io.dropwizard.forms.MultiPartBundle;
+import jakarta.servlet.DispatcherType;
 import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.server.ServerProperties;
 import org.jdbi.v3.jackson2.Jackson2Plugin;
@@ -68,6 +70,7 @@ import ru.vyarus.guicey.jdbi3.JdbiBundle;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.EnumSet;
 import java.util.List;
 
 import static com.comet.opik.infrastructure.bundle.LiquibaseBundle.DB_APP_ANALYTICS_MIGRATIONS_FILE_NAME;
@@ -180,6 +183,11 @@ public class OpikApplication extends Application<OpikConfiguration> {
         jersey.register(OtelProtobufErrorMessageBodyWriter.class);
         jersey.register(OtelProtobufDropwizardErrorMessageBodyWriter.class);
         jersey.register(OtelProtobufValidationErrorMessageBodyWriter.class);
+
+        // First in the chain, so it sees the context the OTel agent attached for the request.
+        environment.servlets()
+                .addFilter("otel-context-leak-guard", new OtelContextLeakGuardFilter())
+                .addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST), false, "/*");
     }
 
     /**
