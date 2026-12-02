@@ -33,9 +33,8 @@ import uk.co.jemos.podam.api.PodamFactory;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -87,8 +86,7 @@ class OpenTelemetryServiceUnitTest {
                 Base64.getEncoder().encodeToString(otelTraceId));
 
         var config = OpenTelemetryConfig.builder().ttl(io.dropwizard.util.Duration.minutes(5)).build();
-        var jacksonConfig = new JacksonConfig();
-        jacksonConfig.setMaxDocumentLength(MAX_DOCUMENT_LENGTH);
+        var jacksonConfig = JacksonConfig.builder().maxDocumentLength(MAX_DOCUMENT_LENGTH).build();
         service = new OpenTelemetryServiceImpl(config, jacksonConfig, traceService, spanService, projectService,
                 redisson);
 
@@ -167,15 +165,24 @@ class OpenTelemetryServiceUnitTest {
                 .expectNext(5L)
                 .verifyComplete();
 
+        // The small resource's attribute is kept; the large resource's spans are stored as if it sent none
+        var opikTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
+                Duration.ofNanos(startNanos).toMillis());
+        var expectedSpans = Stream.concat(
+                Stream.of(OpenTelemetryMapper.toOpikSpan(smallResourceSpan, opikTraceId, null).toBuilder()
+                        .projectName(projectName)
+                        .metadata(JsonUtils.createObjectNode().put("service.name", smallService))
+                        .build()),
+                largeResourceSpans.stream()
+                        .map(largeResourceSpan -> OpenTelemetryMapper.toOpikSpan(largeResourceSpan, opikTraceId, null)
+                                .toBuilder()
+                                .projectName(projectName)
+                                .build()))
+                .toList();
+
         var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
         verify(spanService).create(batchCaptor.capture());
-        var metadataBySpanName = batchCaptor.getValue().spans().stream()
-                .collect(Collectors.toMap(span -> span.name(),
-                        span -> Optional.ofNullable(span.metadata()).orElseGet(JsonUtils::createObjectNode)));
-        assertThat(metadataBySpanName.get(smallResourceSpan.getName()))
-                .isEqualTo(JsonUtils.createObjectNode().put("service.name", smallService));
-        largeResourceSpans.forEach(largeResourceSpan -> assertThat(metadataBySpanName.get(largeResourceSpan.getName()))
-                .isEqualTo(JsonUtils.createObjectNode()));
+        assertThat(batchCaptor.getValue().spans()).containsExactlyInAnyOrderElementsOf(expectedSpans);
     }
 
     private Span span(long startNanos, Span parent) {

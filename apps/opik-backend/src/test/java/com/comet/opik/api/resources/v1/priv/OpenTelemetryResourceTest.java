@@ -8,6 +8,7 @@ import com.comet.opik.api.error.InvalidUUIDException.Reason;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
+import com.comet.opik.api.resources.utils.DurationUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.QuotaLimitTestUtils;
@@ -1822,6 +1823,7 @@ class OpenTelemetryResourceTest {
                             .setValue(AnyValue.newBuilder().setBytesValue(ByteString.copyFrom(bytes))))
                     .build();
 
+            var beforeExport = Instant.now();
             sendBatch(Entity.entity(exportRequest(List.of(span)).toByteArray(), "application/x-protobuf"),
                     "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
 
@@ -1829,19 +1831,21 @@ class OpenTelemetryResourceTest {
             expectedMetadata.set("mixed", JsonUtils.createArrayNode().add(number).add(flag).add(ratio).add(text));
             expectedMetadata.put("bytes", Base64.getEncoder().encodeToString(bytes));
             var opikTraceId = opikTraceIdOf(span);
-            var expectedSpan = OpenTelemetryMapper.toOpikSpan(rootSpan, opikTraceId, null).toBuilder()
+            var mappedRootSpan = OpenTelemetryMapper.toOpikSpan(rootSpan, opikTraceId, null);
+            var expectedSpan = mappedRootSpan.toBuilder()
                     .type(SpanType.llm)
                     .input(expectedMessages("user", question))
                     .output(expectedMessages("assistant", answer))
                     .metadata(expectedMetadata)
                     .environment("")
+                    .createdAt(beforeExport)
+                    .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(mappedRootSpan.startTime(),
+                            mappedRootSpan.endTime()))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
                     okApikey).content();
-            assertThat(actualSpans)
-                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
-                    .containsExactly(expectedSpan);
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
         }
 
         private JsonNode expectedMessages(String role, String content) {

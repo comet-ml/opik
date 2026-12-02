@@ -349,6 +349,7 @@ export * from "./GroupDetails.js";
 export * from "./Guardrail.js";
 export * from "./GuardrailBatch.js";
 export * from "./GuardrailModel.js";
+export * from "./GuardrailModelConfig.js";
 export * from "./GuardrailModelPage.js";
 export * from "./GuardrailName.js";
 export * from "./GuardrailPolicy.js";

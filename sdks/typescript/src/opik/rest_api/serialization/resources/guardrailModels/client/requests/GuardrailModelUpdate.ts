@@ -3,16 +3,19 @@
 import type * as OpikApi from "../../../../../api/index.js";
 import * as core from "../../../../../core/index.js";
 import type * as serializers from "../../../../index.js";
+import { GuardrailModelConfig } from "../../../../types/GuardrailModelConfig.js";
 
 export const GuardrailModelUpdate: core.serialization.Schema<
     serializers.GuardrailModelUpdate.Raw,
     OpikApi.GuardrailModelUpdate
 > = core.serialization.object({
-    description: core.serialization.string(),
+    description: core.serialization.string().optional(),
+    config: GuardrailModelConfig.optional(),
 });
 
 export declare namespace GuardrailModelUpdate {
     export interface Raw {
-        description: string;
+        description?: string | null;
+        config?: GuardrailModelConfig.Raw | null;
     }
 }
