@@ -6,12 +6,12 @@ import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
 import { BASE_API_URL } from "@/api/api";
 import { maskAPIKey } from "@/lib/utils";
 import { OpikEvent } from "@/lib/analytics/tracking";
-import { useTrackOnboardingEvent } from "./useOnboardingFlow";
 import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
 import SetupProgressSteps, {
   SetupProgress,
   isSetupStarted,
 } from "@/v2/pages-shared/onboarding/SetupProgressSteps";
+import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 
 const OPIK_CLOUD_API_URL = "https://www.comet.com/opik/api";
 const OPIK_INSTRUMENT_SKILL_URL =
