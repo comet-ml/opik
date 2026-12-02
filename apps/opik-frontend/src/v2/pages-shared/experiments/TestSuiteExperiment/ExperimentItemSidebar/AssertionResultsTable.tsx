@@ -40,6 +40,11 @@ export const AssertionResultsTable: React.FC<AssertionResultsTableProps> = ({
                   <Tag variant={a.passed ? "green" : "red"}>
                     {a.passed ? "Passed" : "Failed"}
                   </Tag>
+                  {a.source === "generated" && (
+                    <Tag variant="purple" className="ml-1">
+                      Generated
+                    </Tag>
+                  )}
                 </div>
                 {a.reason && (
                   <span className="comet-body-xs overflow-hidden text-ellipsis text-muted-slate">

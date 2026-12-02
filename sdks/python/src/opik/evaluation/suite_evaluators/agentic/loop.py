@@ -32,7 +32,16 @@ LOGGER = logging.getLogger(__name__)
 
 MAX_TOOL_CALL_ROUNDS = 10
 
+# Test suite runs are small and not latency-sensitive, so they get a much
+# larger tool budget than online scoring. See `run_tests`.
+SUITE_MAX_TOOL_CALL_ROUNDS = 40
+
 VERDICT_TOOL_NAME = "submit_verdict"
+
+DEFAULT_VERDICT_DESCRIPTION = (
+    "Submit the final verdict for every assertion. Call this as "
+    "soon as every assertion is decidable; it ends the evaluation."
+)
 
 
 # Rewritten from an earlier version that included an "or return your
@@ -91,6 +100,7 @@ def run_agentic_judge(
     response_format: Type[pydantic.BaseModel],
     overview_truncated: bool = False,
     max_rounds: int = MAX_TOOL_CALL_ROUNDS,
+    verdict_description: str = DEFAULT_VERDICT_DESCRIPTION,
 ) -> str:
     """Drive the tool-call loop and return the raw verdict JSON.
 
@@ -102,7 +112,9 @@ def run_agentic_judge(
     Raises whatever the underlying model raises on hard failures — the same
     contract as `LLMJudge._generate_and_parse`.
     """
-    tool_specs: List[Any] = registry.specs() + [_verdict_tool_spec(response_format)]
+    tool_specs: List[Any] = registry.specs() + [
+        _verdict_tool_spec(response_format, verdict_description)
+    ]
     telemetry = LoopTelemetry()
     # Tracks every (tool_name, arguments) pair seen during this loop run.
     # Second and subsequent occurrences are short-circuited with a hint
@@ -187,6 +199,17 @@ def run_agentic_judge(
                 )
                 span.output = {"output": result}
 
+        remaining = max_rounds - (round_index + 1)
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    f"Tool budget: {round_index + 1} of {max_rounds} rounds used, "
+                    f"{remaining} left. Call submit_verdict once every assertion "
+                    "is decided."
+                ),
+            }
+        )
         response = model.generate_chat_completion(
             messages=messages,
             tools=tool_specs,
@@ -232,15 +255,15 @@ def run_agentic_judge(
     return final.get("content") or ""
 
 
-def _verdict_tool_spec(response_format: Type[pydantic.BaseModel]) -> Dict[str, Any]:
+def _verdict_tool_spec(
+    response_format: Type[pydantic.BaseModel],
+    description: str = DEFAULT_VERDICT_DESCRIPTION,
+) -> Dict[str, Any]:
     return {
         "type": "function",
         "function": {
             "name": VERDICT_TOOL_NAME,
-            "description": (
-                "Submit the final verdict for every assertion. Call this as "
-                "soon as every assertion is decidable; it ends the evaluation."
-            ),
+            "description": description,
             "parameters": response_format.model_json_schema(),
         },
     }

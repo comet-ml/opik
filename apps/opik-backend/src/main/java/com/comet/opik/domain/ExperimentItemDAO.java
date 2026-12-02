@@ -390,8 +390,8 @@ class ExperimentItemDAO {
                       toJSONString(
                           groupArray(
                               CAST(
-                                  (name, toString(passed), reason),
-                                  'Tuple(value String, passed String, reason String)'
+                                  (name, toString(passed), reason, toString(source)),
+                                  'Tuple(value String, passed String, reason String, source String)'
                               )
                           )
                       ) AS assertions_array

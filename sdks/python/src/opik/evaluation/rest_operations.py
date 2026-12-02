@@ -1,5 +1,5 @@
 import logging
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from opik.api_objects import dataset, experiment, opik_client
 from opik.types import BatchAssertionResultDict, BatchFeedbackScoreDict
@@ -8,6 +8,18 @@ from .metrics import score_result
 from .types import ScoringKeyMappingType
 
 SUITE_ASSERTION_CATEGORY = "suite_assertion"
+GENERATED_ASSERTION_SOURCE = "generated"
+
+
+def _assertion_source(
+    score_result_: score_result.ScoreResult,
+) -> Literal["sdk", "generated"]:
+    """Label an assertion result as generated or user-defined (the default)."""
+    metadata = score_result_.metadata or {}
+    if metadata.get("source") == GENERATED_ASSERTION_SOURCE:
+        return "generated"
+    return "sdk"
+
 
 LOGGER = logging.getLogger(__name__)
 
@@ -103,6 +115,7 @@ def log_test_result_feedback_scores(
                     id=trace_id,
                     name=score_result_.name,
                     status="passed" if score_result_.value else "failed",
+                    source=_assertion_source(score_result_),
                     reason=score_result_.reason,
                 )
             )

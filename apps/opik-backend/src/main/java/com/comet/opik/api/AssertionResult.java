@@ -11,5 +11,6 @@ import lombok.Builder;
 public record AssertionResult(
         String value,
         boolean passed,
-        String reason) {
+        String reason,
+        ScoreSource source) {
 }

@@ -143,6 +143,9 @@ class BatchAssertionResultDict(TypedDict):
     reason: NotRequired[Optional[str]]
     """An optional explanation produced by the evaluator."""
 
+    source: NotRequired[Literal["sdk", "generated"]]
+    """Where the assertion came from. Defaults to ``"sdk"`` when omitted."""
+
 
 class ErrorInfoDict(TypedDict):
     """

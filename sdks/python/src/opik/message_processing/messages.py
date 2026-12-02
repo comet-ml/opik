@@ -390,7 +390,7 @@ class AssertionResultMessage(BaseMessage):
     project_name: Optional[str]
     name: str
     status: Literal["passed", "failed"]
-    source: Literal["sdk", "ui", "online_scoring"]
+    source: Literal["sdk", "ui", "online_scoring", "generated"]
     reason: Optional[str] = None
 
     message_type = "AssertionResultMessage"

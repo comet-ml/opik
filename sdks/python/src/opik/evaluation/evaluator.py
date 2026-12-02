@@ -406,6 +406,8 @@ def __internal_api__run_test_suite__(
     scoring_tool_strategy: Optional[
         suite_evaluators_strategy.ScoringToolStrategyMode
     ] = None,
+    generate_assertions: bool = False,
+    max_generated_assertions: int = 5,
 ) -> "suite_types.TestSuiteResult":
     """
     Internal function that runs the full test suite evaluation pipeline:
@@ -493,6 +495,8 @@ def __internal_api__run_test_suite__(
         evaluator_model=evaluator_model,
         source=source,  # type: ignore[arg-type]
         scoring_tool_strategy=scoring_tool_strategy,
+        generate_assertions=generate_assertions,
+        max_generated_assertions=max_generated_assertions,
     )
 
     suite_result = suite_result_constructor.build_suite_result(
@@ -541,7 +545,9 @@ def run_tests(
     blueprint_id: Optional[str] = None,
     scoring_tool_strategy: Optional[
         suite_evaluators_strategy.ScoringToolStrategyMode
-    ] = None,
+    ] = "always",
+    generate_assertions: bool = False,
+    max_generated_assertions: int = 5,
 ) -> "suite_types.TestSuiteResult":
     """
     Run a test suite against a task function.
@@ -567,11 +573,18 @@ def run_tests(
         model: Optional model name for checking assertions.
         generate_report: Whether to generate a JSON report file.
         report_output_path: Optional file path for the report.
-        scoring_tool_strategy: Optional override applied to every LLMJudge
-            evaluator in the suite. One of ``"auto"`` (size+capability
-            heuristic), ``"always"`` (force agentic tool loop) or
+        scoring_tool_strategy: Override applied to every LLMJudge evaluator
+            in the suite. One of ``"auto"`` (size+capability heuristic),
+            ``"always"`` (force agentic tool loop, the default) or
             ``"never"`` (force one-shot). When ``None``, each judge's own
-            configured strategy is used.
+            configured strategy is used. ``"always"`` still falls back to
+            one-shot for an item with no trace context, and logs a warning.
+        generate_assertions: If True, the agent reviews each item's trace with
+            the trace tools, checks the run's claims and steps, and reports its
+            findings as assertions. They are recorded alongside the suite's own
+            assertions and labelled as generated. Defaults to False.
+        max_generated_assertions: Upper bound on assertions generated per
+            item when ``generate_assertions`` is True.
 
     Returns:
         TestSuiteResult with pass/fail status based on execution policy.
@@ -610,6 +623,8 @@ def run_tests(
         report_output_path=report_output_path,
         blueprint_id=blueprint_id,
         scoring_tool_strategy=scoring_tool_strategy,
+        generate_assertions=generate_assertions,
+        max_generated_assertions=max_generated_assertions,
     )
 
 
@@ -736,6 +751,8 @@ def _evaluate_test_suite_task(
     scoring_tool_strategy: Optional[
         suite_evaluators_strategy.ScoringToolStrategyMode
     ] = None,
+    generate_assertions: bool = False,
+    max_generated_assertions: int = 5,
 ) -> Tuple[evaluation_result.EvaluationResult, float]:
     from opik.message_processing.processors import message_processors_chain
 
@@ -773,6 +790,29 @@ def _evaluate_test_suite_task(
             if scoring_tool_strategy is not None:
                 _apply_scoring_tool_strategy_override(
                     scoring_metrics, scoring_tool_strategy
+                )
+            # Test suites are small and not latency-sensitive, so the agentic
+            # judges get a much larger tool budget than online scoring.
+            from opik.evaluation.suite_evaluators.agentic import loop as agentic_loop
+
+            for metric in scoring_metrics:
+                if isinstance(metric, suite_evaluators_llm_judge_metric.LLMJudge):
+                    metric.set_max_tool_rounds(agentic_loop.SUITE_MAX_TOOL_CALL_ROUNDS)
+            if generate_assertions:
+                from opik.evaluation.suite_evaluators.agentic import review
+
+                existing_assertions = [
+                    assertion
+                    for metric in scoring_metrics
+                    if isinstance(metric, suite_evaluators_llm_judge_metric.LLMJudge)
+                    for assertion in metric.assertions
+                ]
+                scoring_metrics.append(
+                    review.TraceReviewJudge(
+                        max_findings=max_generated_assertions,
+                        existing_assertions=existing_assertions,
+                        model=evaluator_model,
+                    )
                 )
             execution_policy = dataset.get_execution_policy()
 

@@ -209,6 +209,11 @@ export const AssertionsBreakdownTooltip: React.FC<
                           <p className="comet-body-xs-accented text-foreground">
                             {assertion.value}
                           </p>
+                          {assertion.source === "generated" && (
+                            <span className="comet-body-xs w-fit rounded-sm bg-[var(--tag-purple-bg)] px-1.5 text-[var(--tag-purple-text)]">
+                              Generated
+                            </span>
+                          )}
                           {assertion.reason && (
                             <p className="comet-body-xs text-muted-slate">
                               {assertion.reason}

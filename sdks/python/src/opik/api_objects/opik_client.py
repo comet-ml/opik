@@ -955,7 +955,7 @@ class Opik:
                 name=item["name"],
                 status=item["status"],
                 reason=item.get("reason"),
-                source="sdk",
+                source=item.get("source") or "sdk",
             )
             for item in valid_items
         ]

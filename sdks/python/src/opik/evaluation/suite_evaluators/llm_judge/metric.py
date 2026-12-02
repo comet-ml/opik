@@ -403,9 +403,24 @@ class LLMJudge(base.BaseSuiteEvaluator):
         # Import lazily so the agentic dependencies (tool registry, loop,
         # prompt) don't load when the one-shot path is the only one used.
         from opik.evaluation.suite_evaluators.agentic import judge as agentic_judge
+        from opik.evaluation.suite_evaluators.agentic import loop as agentic_loop
 
-        judge = agentic_judge.AgenticLLMJudge(assertions=assertions, model=self._model)
+        max_rounds = getattr(self, "_max_tool_rounds", None)
+        judge = agentic_judge.AgenticLLMJudge(
+            assertions=assertions,
+            model=self._model,
+            max_rounds=max_rounds or agentic_loop.MAX_TOOL_CALL_ROUNDS,
+        )
         return judge.score(ctx)
+
+    def set_max_tool_rounds(self, max_rounds: int) -> None:
+        """Set how many tool-call rounds the agentic judge may use per item.
+
+        `run_tests` raises this for test suites. Online scoring keeps the default.
+        """
+        if max_rounds < 1:
+            raise ValueError("max_rounds must be at least 1")
+        self._max_tool_rounds = max_rounds
 
     @_RETRY_POLICY
     def _generate_and_parse(

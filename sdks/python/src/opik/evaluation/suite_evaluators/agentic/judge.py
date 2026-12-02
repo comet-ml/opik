@@ -68,10 +68,12 @@ class AgenticLLMJudge:
         assertions: List[str],
         model: base_model.OpikBaseModel,
         registry: Optional[tool_registry.ToolRegistry] = None,
+        max_rounds: int = loop.MAX_TOOL_CALL_ROUNDS,
     ) -> None:
         self._assertions = list(assertions)
         self._model = model
         self._registry = registry or default_tool_registry()
+        self._max_rounds = max_rounds
 
     def score(self, ctx: context.TraceToolContext) -> List[score_result.ScoreResult]:
         try:
@@ -125,6 +127,7 @@ class AgenticLLMJudge:
             ctx=ctx,
             response_format=schema.response_format,
             overview_truncated=overview_truncated,
+            max_rounds=self._max_rounds,
         )
         return schema.parse(content)
 

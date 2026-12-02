@@ -11,7 +11,8 @@ import java.util.Arrays;
 public enum ScoreSource {
     UI("ui"),
     SDK("sdk"),
-    ONLINE_SCORING("online_scoring");
+    ONLINE_SCORING("online_scoring"),
+    GENERATED("generated");
 
     @JsonValue
     private final String value;

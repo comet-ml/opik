@@ -6,6 +6,7 @@ import com.comet.opik.api.ExecutionPolicy;
 import com.comet.opik.api.ExperimentItem;
 import com.comet.opik.api.ExperimentRunSummary;
 import com.comet.opik.api.RunStatus;
+import com.comet.opik.api.ScoreSource;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import jakarta.annotation.Nullable;
@@ -28,7 +29,7 @@ class AssertionResultMapper {
     private static final TypeReference<List<AssertionResultRow>> ASSERTION_LIST_TYPE = new TypeReference<>() {
     };
 
-    record AssertionResultRow(String value, AssertionStatus passed, String reason) {
+    record AssertionResultRow(String value, AssertionStatus passed, String reason, String source) {
     }
 
     static ExperimentItem enrichWithAssertions(@NonNull ExperimentItem item, @Nullable String assertionsJson) {
@@ -53,6 +54,7 @@ class AssertionResultMapper {
                         .value(row.value())
                         .passed(AssertionStatus.PASSED == row.passed())
                         .reason(row.reason())
+                        .source(row.source() == null ? null : ScoreSource.fromString(row.source()))
                         .build())
                 .toList();
 

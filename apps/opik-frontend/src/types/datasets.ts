@@ -217,6 +217,8 @@ export interface AssertionResult {
   value: string;
   passed: boolean;
   reason?: string;
+  /** Where the assertion came from. "generated" means the agent wrote it. */
+  source?: string;
 }
 
 export interface AssertionScoreAverage {
