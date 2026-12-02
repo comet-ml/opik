@@ -48,7 +48,10 @@ vi.mock("@/api/provider-keys/useProviderKeys", () => ({
   default: () => ({ data: { content: PROVIDERS } }),
 }));
 vi.mock("@/hooks/useLLMProviderModelsData", () => ({
-  default: () => ({ providerModels: PROVIDER_MODELS }),
+  default: () => ({
+    providerModels: PROVIDER_MODELS,
+    getModelUnavailableReason: () => undefined,
+  }),
 }));
 vi.mock("@/contexts/PermissionsContext", () => ({
   usePermissions: () => ({ permissions: { canUpdateAIProviders: true } }),

@@ -68,6 +68,7 @@ export const EXPERIMENT_EXECUTION_REST_ENDPOINT =
   "/v1/private/experiments/execute";
 export const DASHBOARDS_REST_ENDPOINT = "/v1/private/dashboards/";
 export const INSIGHTS_VIEWS_REST_ENDPOINT = "/v1/private/insights-views/";
+export const VIEWS_REST_ENDPOINT = "/v1/private/views/";
 export const AGENT_CONFIGS_REST_ENDPOINT = "/v1/private/agent-configs/";
 export const LOCAL_RUNNERS_REST_ENDPOINT = "/v1/private/local-runners/";
 export const LLM_MODELS_REST_ENDPOINT = "/v1/private/llm/models";
@@ -120,6 +121,8 @@ export const OLLIE_CREDITS_KEY = "ollie-credits";
 export const GUARDRAILS_ENABLED_KEY = "guardrails-enabled";
 export const GUARDRAIL_POLICIES_KEY = "guardrail-policies";
 export const GUARDRAIL_POLICY_KEY = "guardrail-policy";
+export const VIEW_VERSION_KEY = "view-version";
+export const VIEW_VERSIONS_KEY = "view-versions";
 
 // stats for feedback
 export const STATS_COMET_ENDPOINT = "https://stats.comet.com/notify/event/";

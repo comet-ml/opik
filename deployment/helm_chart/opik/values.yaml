@@ -569,6 +569,10 @@ component:
     throttling: {}
     # map variables for use with throttling and other places
     maps: []
+    # -- Custom nginx access log formats (name: format) for NGINX_ACCESS_LOG_FORMAT. They replace the image's
+    # logger-json and main. Use $log_request, $log_uri and $log_referer, which mask secret query parameters,
+    # rather than $request, $request_uri and $http_referer.
+    logFormats: {}
     # use internal aws resolvr on vpc
     awsResolver: false
     # nginx -> opik-backend upstream keepalive connection recycling (OPIK-7327).

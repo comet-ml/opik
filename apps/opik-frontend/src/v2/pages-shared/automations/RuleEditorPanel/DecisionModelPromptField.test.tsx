@@ -1,5 +1,5 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useForm } from "react-hook-form";
 
@@ -12,23 +12,16 @@ import {
 } from "@/types/providers";
 import { TooltipProvider } from "@/ui/tooltip";
 
-const { useOpenRouterRegion } = vi.hoisted(() => ({
+const { useOpenRouterRegion, providerKeys } = vi.hoisted(() => ({
   useOpenRouterRegion: vi.fn(),
+  providerKeys: { content: [] as { provider: string }[] },
 }));
 
 vi.mock("@/api/provider-keys/useOpenRouterRegion", () => ({
   default: useOpenRouterRegion,
 }));
 vi.mock("@/api/provider-keys/useProviderKeys", () => ({
-  default: () => ({
-    data: {
-      content: [
-        { provider: PROVIDER_TYPE.OPEN_ROUTER },
-        { provider: PROVIDER_TYPE.OPEN_AI },
-      ],
-    },
-    isPending: false,
-  }),
+  default: () => ({ data: providerKeys, isPending: false }),
 }));
 vi.mock("@/contexts/PermissionsContext", () => ({
   usePermissions: () => ({ permissions: { canUpdateAIProviders: true } }),
@@ -73,6 +66,13 @@ const renderSelect = (model: string, regionInfo?: OpenRouterRegionInfo) => {
 
 const openSelect = () =>
   fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+
+beforeEach(() => {
+  providerKeys.content = [
+    { provider: PROVIDER_TYPE.OPEN_ROUTER },
+    { provider: PROVIDER_TYPE.OPEN_AI },
+  ];
+});
 
 describe("DecisionModelSelect on a regional OpenRouter setup", () => {
   it("disables the Jev models with the reason and keeps GPT 6 Luna", () => {
@@ -127,4 +127,30 @@ describe("DecisionModelSelect on a regional OpenRouter setup", () => {
       expect(screen.queryByText(/Not available in OpenRouter/)).toBeNull();
     },
   );
+});
+
+describe("DecisionModelSelect with no model picked", () => {
+  it("says why when Jev can't run, and offers to connect OpenAI for GPT 6 Luna", () => {
+    providerKeys.content = [{ provider: PROVIDER_TYPE.OPEN_ROUTER }];
+    renderSelect("", jevUnavailableIn("eu"));
+
+    expect(screen.getByRole("combobox")).toHaveTextContent("Select a model");
+    expect(
+      screen.getByText(
+        "TypeSafe Jev is not available in OpenRouter's EU region",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Connect OpenAI" }),
+    ).toBeInTheDocument();
+  });
+
+  it.each<OpenRouterRegionInfo | undefined>([
+    { region: "global", unavailable_decision_models: [] },
+    undefined,
+  ])("adds no reason for %j", (regionInfo) => {
+    renderSelect("", regionInfo);
+
+    expect(screen.queryByText(/TypeSafe Jev is not available/)).toBeNull();
+  });
 });

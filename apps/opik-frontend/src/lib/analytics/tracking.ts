@@ -58,6 +58,11 @@ export const OpikEvent = {
   DASHBOARD_OLLIE_WIDGET_LOAD_FAILED: "opik_dashboard_ollie_widget_load_failed",
   DASHBOARD_WITH_OLLIE_WIDGETS_OPENED:
     "opik_dashboard_with_ollie_widgets_opened",
+  DASHBOARD_VIEW_WIDGET_REMOVED: "opik_dashboard_view_widget_removed",
+  DASHBOARD_VIEW_WIDGET_LOAD_FAILED: "opik_dashboard_view_widget_load_failed",
+  DASHBOARD_VIEW_WIDGET_VERSION_CHANGED:
+    "opik_dashboard_view_widget_version_changed",
+  DASHBOARD_WITH_VIEW_WIDGETS_OPENED: "opik_dashboard_with_view_widgets_opened",
   ANNOTATION_QUEUE_VIEW_OLLIE_CLICKED:
     "opik_annotation_queue_view_ollie_clicked",
   ANNOTATION_QUEUE_VIEW_FAILED: "opik_annotation_queue_view_failed",
