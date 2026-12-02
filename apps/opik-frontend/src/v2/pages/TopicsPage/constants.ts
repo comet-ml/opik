@@ -11,3 +11,7 @@ export const SORT_LABELS: Record<TOPICS_SORT, string> = {
 };
 
 export const CHANGE_TITLE = "Share change: last 7 days vs the 7 days before";
+
+export const PANEL_ID = "topic-panel";
+// From this content width the panel sits next to the map; below it, the panel opens in a drawer.
+export const WIDE_MIN_WIDTH = 820;

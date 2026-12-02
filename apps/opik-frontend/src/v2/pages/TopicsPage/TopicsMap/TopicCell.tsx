@@ -26,7 +26,7 @@ type TopicCellProps = {
   trend?: TopicTrend;
   rect: TreemapRect;
   selected: boolean;
-  panelId: string;
+  panelId?: string;
   onSelect: (topicId: string) => void;
   onCardShow: (topicId: string, at: CardPoint | HTMLElement) => void;
   onCardHide: () => void;
@@ -85,6 +85,7 @@ const TopicCell: React.FC<TopicCellProps> = ({
         }}
         aria-current={selected ? "true" : undefined}
         aria-controls={panelId}
+        aria-haspopup={panelId ? undefined : "dialog"}
         aria-label={describeTopicTile(topic, position, trend)}
         className={cn(
           "flex size-full flex-col items-start overflow-hidden rounded border p-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",

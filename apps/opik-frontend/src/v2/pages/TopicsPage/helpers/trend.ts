@@ -138,3 +138,19 @@ export const getTopicTrends = (
     return acc;
   }, {});
 };
+
+// The project has gone quiet: no traces in the last 7 full days and none today. The day of its last trace in the
+// window, or null when it has traces in that time (or none in the whole window).
+export const getQuietSince = (dayTotals: number[], days: string[]) => {
+  if (sum(dayTotals.slice(-(TREND_DAYS + 1))) > 0) return null;
+  const last = dayTotals.findLastIndex((count) => count > 0);
+  return last < 0 ? null : days[last];
+};
+
+export const getProjectQuietSince = (
+  data: Pick<ProjectTopics, "topics" | "other">,
+) =>
+  getQuietSince(
+    getDayTotals(data),
+    getDays((data.topics[0] ?? data.other)?.series),
+  );

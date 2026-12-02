@@ -2,6 +2,7 @@ import dayjs from "dayjs";
 import {
   PROJECT_TOPICS_STATUS,
   ProjectTopics,
+  TOPICS_ATTEMPT_STATUS,
   TopicDayCount,
   TopicStats,
 } from "@/types/topics";
@@ -58,4 +59,22 @@ export const makeProjectTopics = (
     }),
   ],
   ...overrides,
+});
+
+export const COLLECTING_TOPICS: ProjectTopics = {
+  status: PROJECT_TOPICS_STATUS.collecting,
+  today: "2026-11-04",
+  window_from: "2026-10-06",
+  vectors_in_window: 35,
+  min_vectors: 100,
+  topics: [],
+};
+
+// Past the trace threshold with no run saved: the first build is queued, or running or failed with an attempt.
+export const makeFirstBuildTopics = (
+  attempt?: TOPICS_ATTEMPT_STATUS,
+): ProjectTopics => ({
+  ...COLLECTING_TOPICS,
+  vectors_in_window: 130,
+  attempt: attempt ? { status: attempt } : undefined,
 });

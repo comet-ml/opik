@@ -44,6 +44,18 @@ export const formatTraceCount = (count: number) =>
 export const formatTraces = (count: number) =>
   `${formatTraceCount(count)} ${count === 1 ? "trace" : "traces"}`;
 
+const getPointsSign = (rounded: number) => {
+  if (rounded > 0) return "+";
+  if (rounded < 0) return "−";
+  return "±";
+};
+
+// The weekly change in whole points: "+12pp", "−3pp", "±0pp".
+export const formatPoints = (points: number) => {
+  const rounded = Math.round(points);
+  return `${getPointsSign(rounded)}${Math.abs(rounded)}pp`;
+};
+
 // What the panel says instead of a weekly change.
 export const NO_CHANGE_TEXT: Record<NO_CHANGE_REASON, string> = {
   [NO_CHANGE_REASON.tooYoung]: "Shows after 14 days of data",

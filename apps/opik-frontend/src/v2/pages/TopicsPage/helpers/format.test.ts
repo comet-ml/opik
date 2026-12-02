@@ -1,11 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { NO_CHANGE_REASON, TopicTrend } from "./trend";
-import { formatTileChange, isTopicsStale } from "./format";
+import { formatPoints, formatTileChange, isTopicsStale } from "./format";
 
 // A trend whose share changed by these points; null for no change.
 const trendWith = (sharePoints: number | null): TopicTrend => ({
   sharePoints,
   noChange: sharePoints === null ? NO_CHANGE_REASON.tooYoung : null,
+});
+
+describe("formatPoints", () => {
+  it.each([
+    [12.4, "+12pp"],
+    [-3.6, "−4pp"],
+    [0.4, "±0pp"],
+    [-0.4, "±0pp"],
+    [0, "±0pp"],
+  ])("%f points is %s", (points, text) => {
+    expect(formatPoints(points)).toBe(text);
+  });
 });
 
 describe("formatTileChange", () => {

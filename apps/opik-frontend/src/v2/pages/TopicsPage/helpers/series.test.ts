@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { toOccurrencePoints, toSeriesValues } from "./series";
+import {
+  toChartOccurrencePoints,
+  toOccurrencePoints,
+  toSeriesValues,
+} from "./series";
 
 const series = [
   { day: "2026-11-01", count: 0 },
@@ -20,6 +24,19 @@ describe("toOccurrencePoints", () => {
     expect(toOccurrencePoints(series, "2026-11-02")).toEqual([
       { day: "2026-11-01", traces: null },
       { day: "2026-11-02", traces: 5 },
+      { day: "2026-11-03", traces: 7 },
+    ]);
+  });
+});
+
+describe("toChartOccurrencePoints", () => {
+  it("starts at the first labelled day and draws one day as a flat line", () => {
+    expect(toChartOccurrencePoints(series, "2026-11-02")).toEqual([
+      { day: "2026-11-02", traces: 5 },
+      { day: "2026-11-03", traces: 7 },
+    ]);
+    expect(toChartOccurrencePoints(series, "2026-11-03")).toEqual([
+      { day: "2026-11-03", traces: 7 },
       { day: "2026-11-03", traces: 7 },
     ]);
   });

@@ -18,8 +18,8 @@ export const buildTopicFilters = (topicId: string): Filters => [
 
 // The Logs search for a topic's traces. Logs keeps the user's last range; "Past 30 days" starts at the UTC midnight 29
 // days back, the Topics window.
-export const buildTopicLogsSearch = (filters: Filters) => ({
+export const buildTopicLogsSearch = (filters?: Filters) => ({
   logsType: LOGS_TYPE.traces,
-  traces_filters: filters,
+  ...(filters && { traces_filters: filters }),
   [DEFAULT_DATE_URL_KEY]: DATE_RANGE_PRESET_PAST_30_DAYS,
 });
