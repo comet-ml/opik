@@ -64,13 +64,18 @@ public class FeatureFlags {
         }
     }
 
+    public boolean isGuardrailsFineTuningEnabled() {
+        return config.getServiceToggles() != null && config.getServiceToggles().isGuardrailsFineTuningEnabled();
+    }
+
     /**
-     * @throws ForbiddenException if the deployment does not let workspaces train guardrail models
+     * @throws ForbiddenException if the deployment does not let workspaces fine-tune guardrail models: the models API,
+     *                            and the policy rules and checks that name a model
      */
-    public void checkGuardrailsTrainingEnabled() {
-        if (config.getServiceToggles() == null || !config.getServiceToggles().isGuardrailsTrainingEnabled()) {
-            log.warn("Guardrail model training is disabled, returning 403");
-            throw new ForbiddenException("Guardrail model training is not enabled");
+    public void checkGuardrailsFineTuningEnabled() {
+        if (!isGuardrailsFineTuningEnabled()) {
+            log.warn("Guardrail fine-tuning is disabled, returning 403");
+            throw new ForbiddenException("Guardrail fine-tuning is not enabled");
         }
     }
 }

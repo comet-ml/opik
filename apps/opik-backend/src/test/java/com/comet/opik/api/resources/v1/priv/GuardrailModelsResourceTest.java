@@ -155,7 +155,7 @@ class GuardrailModelsResourceTest {
                                 new TestDropwizardAppExtensionUtils.CustomConfig(
                                         "serviceToggles.guardrailsValidationsEnabled", "true"),
                                 new TestDropwizardAppExtensionUtils.CustomConfig(
-                                        "serviceToggles.guardrailsTrainingEnabled", "true"),
+                                        "serviceToggles.guardrailsFineTuningEnabled", "true"),
                                 // opik-inference is WireMock: the training runs calls are stubbed per test.
                                 new TestDropwizardAppExtensionUtils.CustomConfig("inference.url",
                                         wireMock.runtimeInfo().getHttpBaseUrl()),

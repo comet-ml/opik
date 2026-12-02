@@ -4,6 +4,7 @@ import com.comet.opik.api.GuardrailsValidationRequest;
 import com.comet.opik.api.GuardrailsValidationRequest.ValidationDescriptor;
 import com.comet.opik.api.GuardrailsValidationResponse;
 import com.comet.opik.api.GuardrailsValidationResponse.ValidationResult;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.GuardrailsConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -72,6 +73,7 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
     private final @NonNull InferenceClient inferenceClient;
     private final @NonNull GuardrailModelService modelService;
     private final @NonNull OpikConfiguration configuration;
+    private final @NonNull FeatureFlags featureFlags;
 
     @Override
     public Mono<GuardrailsValidationResponse> validate(@NonNull GuardrailsValidationRequest request) {
@@ -164,6 +166,8 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
         if (!classifier.isModel()) {
             return new PromptRule(index, descriptor, classifier.prompt());
         }
+        // A model rule is fine-tuning, which the deployment has on or off, as for the models API.
+        featureFlags.checkGuardrailsFineTuningEnabled();
         requireUsableModel(workspaceId, index, classifier.modelId());
         throw new ServiceUnavailableException(MODEL_CHECKS_UNAVAILABLE_MESSAGE, (Long) null);
     }
