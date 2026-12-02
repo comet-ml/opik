@@ -83,17 +83,17 @@ describe("prettifyMessage", () => {
     });
   });
 
-  it("returns the last complete text part of the cut GenAI message whose role truncation cut off", () => {
+  it("returns the last complete text part of the last user or assistant message when parts precede the role", () => {
     const blob = "A".repeat(200);
     const input = `{"messages":[{"parts":[{"type":"text","content":"Be brief"}],"role":"system"},{"parts":[{"type":"text","content":"What is this?"},{"type":"blob","modality":"image","mime_type":"image/png","content":"AAAA"}],"role":"user"},{"parts":[{"type":"text","content":"A cat."}],"role":"assistant"},{"parts":[{"type":"text","content":"And this?"},{"type":"blob","modality":"image","mime_type":"image/png","content":"AAAA"}],"role":"user"},{"parts":[{"type":"blob","modality":"image","mime_type":"image/png","content":"${blob}`;
     const output = `{"messages":[{"parts":[{"type":"text","content":"Hello"}],"role":"user"},{"parts":[{"type":"text","content":"Hi!"},{"type":"blob","modality":"audio","content":"AAAA"}],"role":"assistant","finish_reason":"stop"},{"parts":[{"type":"text","content":"Bye"},{"type":"blob","modality":"audio","content":"${blob}`;
 
     expect(prettifyMessage(input, { type: "input" })).toEqual({
-      message: "[image]",
+      message: "And this?",
       prettified: true,
     });
     expect(prettifyMessage(output, { type: "output" })).toEqual({
-      message: "Bye",
+      message: "Hi!",
       prettified: true,
     });
   });
@@ -255,12 +255,6 @@ describe("prettifyMessage", () => {
         suffix: `"}],"role":"user"}]}`,
       },
       {
-        name: "a parts-first user message after an earlier user turn",
-        type: "input" as const,
-        prefix: `{"messages":[{"role":"user","parts":[{"type":"text","content":"Q1"}]},{"role":"assistant","parts":[{"type":"text","content":"A1"}]},{"parts":[{"type":"text","content":"`,
-        suffix: `"}],"role":"user"}]}`,
-      },
-      {
         name: "a user message whose complete image part precedes the cut text part",
         type: "input" as const,
         prefix: `{"messages":[${SYSTEM},{"role":"user","parts":[{"type":"blob","modality":"image","mime_type":"image/png","content":"AAAA"},{"type":"text","content":"`,
@@ -283,6 +277,16 @@ describe("prettifyMessage", () => {
 
       expect(prettifyMessage(payload, { type })).toEqual({
         message: preview,
+        prettified: true,
+      });
+    });
+
+    it("previews the last complete user message over a parts-first message whose role was cut off", () => {
+      const prefix = `{"messages":[{"role":"user","parts":[{"type":"text","content":"Q1"}]},{"role":"assistant","parts":[{"type":"tool_call","name":"get_weather","arguments":{}}]},{"parts":[{"type":"tool_call_response","response":"`;
+      const { payload } = cutPayload(prefix, `"}],"role":"tool"}]}`);
+
+      expect(prettifyMessage(payload, { type: "input" })).toEqual({
+        message: "Q1",
         prettified: true,
       });
     });

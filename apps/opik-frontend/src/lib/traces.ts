@@ -841,11 +841,11 @@ const getTruncatedGenAIMessagePreview = (
  * (getGenAIPartsPreview) of the last user message (input) or assistant message (output). A large
  * inline blob part gets the payload truncated, so the string can't be parsed and the generic field
  * scan would pick the first text it finds, usually the system prompt. The message is the whole object
- * that holds the role key, so `parts` may come before or after `role`. The message that truncation
- * cut into wins when its own role key was cut off (`parts` came first) and it has something to
- * preview, since it is the latest turn. Returns null when the chosen message has typed parts but
- * nothing to preview, so the caller skips the generic scan, and undefined when the string holds no
- * such message, so other formats keep the generic scan.
+ * that holds the role key, so `parts` may come before or after `role`. When no message holds that
+ * role key, the message that truncation cut into counts as the latest turn of the requested side if
+ * its own role key was cut off (`parts` came first). Returns null when that message has typed parts
+ * but nothing to preview, so the caller skips the generic scan, and undefined when the string holds
+ * no such message, so other formats keep the generic scan.
  */
 const extractGenAIPartsPreviewFromTruncatedJson = (
   jsonString: string,
@@ -853,24 +853,22 @@ const extractGenAIPartsPreviewFromTruncatedJson = (
 ): string | null | undefined => {
   if (!jsonString.includes('"parts":')) return undefined;
 
-  const partsIndex = jsonString.lastIndexOf('"parts":[');
-  if (partsIndex !== -1) {
-    const { start, closed } = findEnclosingJsonObject(jsonString, partsIndex);
-    const cutMessage = jsonString.slice(start);
-    if (!closed && !hasTopLevelKey(cutMessage, "role")) {
-      const preview = getTruncatedGenAIMessagePreview(cutMessage, jsonString);
-      if (preview) return preview;
-    }
-  }
-
   const role = config.type === "input" ? "user" : "assistant";
   const roleIndex = jsonString.lastIndexOf(`"role":"${role}"`);
-  if (roleIndex === -1) return undefined;
-  const { start, end } = findEnclosingJsonObject(jsonString, roleIndex);
-  return getTruncatedGenAIMessagePreview(
-    jsonString.slice(start, end),
-    jsonString,
-  );
+  if (roleIndex !== -1) {
+    const { start, end } = findEnclosingJsonObject(jsonString, roleIndex);
+    return getTruncatedGenAIMessagePreview(
+      jsonString.slice(start, end),
+      jsonString,
+    );
+  }
+
+  const partsIndex = jsonString.lastIndexOf('"parts":[');
+  if (partsIndex === -1) return undefined;
+  const { start, closed } = findEnclosingJsonObject(jsonString, partsIndex);
+  const cutMessage = jsonString.slice(start);
+  if (closed || hasTopLevelKey(cutMessage, "role")) return undefined;
+  return getTruncatedGenAIMessagePreview(cutMessage, jsonString);
 };
 
 export const prettifyMessage = (
