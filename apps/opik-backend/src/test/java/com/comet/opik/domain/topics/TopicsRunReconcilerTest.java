@@ -35,7 +35,7 @@ class TopicsRunReconcilerTest {
     @Test
     @DisplayName("a stale queued nightly update on a day the schedule did not fire is dropped as deadline, not "
             + "published again")
-    void staleNightlyUpdateWithNoCurrentNightIsDropped() {
+    void reconcileDropsStaleNightlyUpdateWithNoCurrentNight() {
         var now = Instant.now().truncatedTo(ChronoUnit.HOURS);
         var today = LocalDate.ofInstant(now, ZoneOffset.UTC);
         // Only the weekday after tomorrow: neither today nor yesterday is a night.

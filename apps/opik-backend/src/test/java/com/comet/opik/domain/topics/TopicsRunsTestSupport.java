@@ -114,7 +114,7 @@ public final class TopicsRunsTestSupport {
         } finally {
             var listed = new TreeMap<>(opikConfig.getTopics().enabledWorkspaceStages());
             released.forEach(listed::remove);
-            list(listed);
+            setEnabledWorkspaces(listed);
         }
     }
 
@@ -133,7 +133,7 @@ public final class TopicsRunsTestSupport {
     public void optIn(@NonNull String workspaceId, @NonNull TopicsStage stage) {
         var listed = new TreeMap<>(opikConfig.getTopics().enabledWorkspaceStages());
         listed.put(workspaceId, stage);
-        list(listed);
+        setEnabledWorkspaces(listed);
     }
 
     /** Opted in to ai-labels only, not listed in topics.enabledWorkspaces. */
@@ -289,7 +289,7 @@ public final class TopicsRunsTestSupport {
         return apiKey;
     }
 
-    private void list(Map<String, TopicsStage> stages) {
+    private void setEnabledWorkspaces(Map<String, TopicsStage> stages) {
         opikConfig.getTopics().setEnabledWorkspaces(stages.entrySet().stream()
                 .map(entry -> entry.getKey() + ":" + entry.getValue().configName())
                 .collect(Collectors.joining(",")));
