@@ -16,6 +16,8 @@ cancellation are in [reactive.md](reactive.md); settings in [config.md](config.m
   Socket read timeouts reset per chunk, so they don't bound a call.
 - Retry with `RetryUtils` (jittered backoff, or the server's `Retry-After`), stopping when the next delay would pass
   the deadline. No hand-written retry recursion.
+- Which HTTP statuses are transient is defined once, in `HttpStatusRetryability` (`isTransient`, `isPermanent`).
+  Use it instead of listing statuses at the call site.
 - Fail fast on the service's deadline-exceeded answer: a retry would miss too and add load.
 
 ## Bodies

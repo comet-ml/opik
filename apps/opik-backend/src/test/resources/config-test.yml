@@ -1107,6 +1107,13 @@ inference:
     decideDeadline: 5s
     decideMargin: 1s
 
+aiLabels:
+  # Same values as config.yml's aiLabels block; see it for what each key means. Only the keys without a Java default.
+  #  Default: 8589934592 (8 GiB)
+  #  Description: Each render query's max_memory_usage on ClickHouse, in bytes. One row's read reads its whole
+  #  granule, so this must cover the largest granule's input column
+  renderMaxMemoryUsage: 8589934592
+
 topics:
   # Same values as config.yml's topics block; see it for what each key means.
   arrival:

@@ -2818,6 +2818,10 @@ aiLabels:
   #  Description: Each render query's max_execution_time on ClickHouse, as a duration (e.g. 20s), at least 1s and sent
   #  in whole seconds; at most tickBudget, so a slow read can't hold a tick
   renderMaxExecutionTime: ${AI_LABELS_RENDER_MAX_EXECUTION_TIME:-20s}
+  #  Default: 8589934592 (8 GiB)
+  #  Description: Each render query's max_memory_usage on ClickHouse, in bytes. One row's read reads its whole
+  #  granule, so this must cover the largest granule's input column
+  renderMaxMemoryUsage: ${AI_LABELS_RENDER_MAX_MEMORY_USAGE:-8589934592}
   #  Default: 1048576 (1 MiB)
   #  Description: A larger trace or span field is replaced whole in SQL, before it reaches the JVM
   maxFieldBytes: ${AI_LABELS_MAX_FIELD_BYTES:-1048576}

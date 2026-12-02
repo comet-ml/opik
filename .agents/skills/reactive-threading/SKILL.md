@@ -192,13 +192,15 @@ Schedulers.boundedElastic().schedule(() -> flux.doOnNext(item -> sendItem(item, 
 ### Retrying a blocking source
 
 ```java
-// ✅ GOOD - every attempt runs on boundedElastic
-return Offload.blocking(() -> httpClient.send(request))
-        .retryWhen(Retry.backoff(3, Duration.ofSeconds(1)));
+// ✅ GOOD - every attempt runs on boundedElastic, and only transient errors are retried
+return Offload.blocking(() -> httpClient.get(request))
+        .retryWhen(RetryUtils.handleHttpErrors(config.getMaxRetries(),
+                config.getMinBackoff().toJavaDuration(), config.getMaxBackoff().toJavaDuration()));
 
 // ❌ BAD - after the first backoff, every attempt blocks a parallel thread
-return Mono.fromCallable(() -> httpClient.send(request))
-        .retryWhen(Retry.backoff(3, Duration.ofSeconds(1)));
+return Mono.fromCallable(() -> httpClient.get(request))
+        .retryWhen(RetryUtils.handleHttpErrors(config.getMaxRetries(),
+                config.getMinBackoff().toJavaDuration(), config.getMaxBackoff().toJavaDuration()));
 ```
 
 ### A subscriber: back to its pool for its own logic

@@ -5,6 +5,7 @@ import {
   ComposedChart,
   Line,
   XAxis,
+  XAxisProps,
   YAxis,
 } from "recharts";
 import { ValueType } from "recharts/types/component/DefaultTooltipContent";
@@ -26,9 +27,20 @@ import {
   DEFAULT_CHART_TICK,
   DEFAULT_CHART_GRID_PROPS,
 } from "@/constants/chart";
-import { extractChartValues } from "@/lib/charts";
+import { extractChartValues, getEvenTicks } from "@/lib/charts";
 
 type ChartDataPoint = Record<string, number | string | null>;
+
+// Without a visible axis, as many grid lines as the visible axis aims for.
+const HIDDEN_AXIS_TICK_COUNT = 5;
+
+type AreaFill = {
+  opacity: number;
+  // Where the fill fades out, from the top of the area.
+  fadeOffset: string;
+};
+
+const DEFAULT_AREA_FILL: AreaFill = { opacity: 0.3, fadeOffset: "50%" };
 
 const defaultRenderTooltipValue = ({ value }: { value: ValueType }) => value;
 
@@ -45,9 +57,12 @@ interface LineChartProps {
   ) => React.ReactNode;
   showLegend?: boolean;
   showArea?: boolean;
+  showYAxis?: boolean;
+  areaFill?: AreaFill;
   connectNulls?: boolean;
   className?: string;
   labelActions?: Record<string, LegendLabelAction>;
+  xAxisProps?: Omit<XAxisProps, "ref">;
 }
 
 const LineChart: React.FunctionComponent<LineChartProps> = ({
@@ -61,9 +76,12 @@ const LineChart: React.FunctionComponent<LineChartProps> = ({
   renderTooltipHeader,
   showLegend = true,
   showArea = true,
+  showYAxis = true,
+  areaFill = DEFAULT_AREA_FILL,
   connectNulls = true,
   className = "h-[var(--chart-height)] w-full",
   labelActions,
+  xAxisProps,
 }) => {
   const [activeLine, setActiveLine] = useState<string | null>(null);
 
@@ -83,6 +101,15 @@ const LineChart: React.FunctionComponent<LineChartProps> = ({
   } = useChartTickDefaultConfig(values, {
     tickFormatter: customYTickFormatter,
   });
+
+  // The hidden axis starts at 0: it is for counts, where a 0-based scale keeps small series from looking flat.
+  const hiddenAxisTicks = useMemo(
+    () =>
+      showYAxis
+        ? []
+        : getEvenTicks(Math.max(...values), HIDDEN_AXIS_TICK_COUNT),
+    [showYAxis, values],
+  );
 
   const defaultTooltipHeader = useCallback(
     ({ payload }: ChartTooltipRenderHeaderArguments) => {
@@ -123,17 +150,27 @@ const LineChart: React.FunctionComponent<LineChartProps> = ({
           tickLine={false}
           tick={DEFAULT_CHART_TICK}
           tickFormatter={xTickFormatter}
+          {...xAxisProps}
         />
-        <YAxis
-          tick={DEFAULT_CHART_TICK}
-          axisLine={false}
-          width={yTickWidth}
-          tickLine={false}
-          tickFormatter={yTickFormatter}
-          ticks={ticks}
-          domain={domain}
-          interval={yTickInterval}
-        />
+        {showYAxis ? (
+          <YAxis
+            tick={DEFAULT_CHART_TICK}
+            axisLine={false}
+            width={yTickWidth}
+            tickLine={false}
+            tickFormatter={yTickFormatter}
+            ticks={ticks}
+            domain={domain}
+            interval={yTickInterval}
+          />
+        ) : (
+          <YAxis
+            hide
+            ticks={hiddenAxisTicks}
+            domain={[0, hiddenAxisTicks[hiddenAxisTicks.length - 1]]}
+            interval={0}
+          />
+        )}
         <ChartTooltip
           isAnimationActive={false}
           content={
@@ -169,10 +206,10 @@ const LineChart: React.FunctionComponent<LineChartProps> = ({
                 <stop
                   offset="0%"
                   stopColor={config[firstLine].color}
-                  stopOpacity={0.3}
+                  stopOpacity={areaFill.opacity}
                 ></stop>
                 <stop
-                  offset="50%"
+                  offset={areaFill.fadeOffset}
                   stopColor={config[firstLine].color}
                   stopOpacity={0}
                 ></stop>
