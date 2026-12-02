@@ -96,6 +96,8 @@ Standalone shell scripts (`*.sh`) are linted with [ShellCheck](https://github.co
 
 Every commit is scanned for hardcoded secrets (API keys, tokens, credentials, private keys) with [betterleaks](https://github.com/betterleaks/betterleaks), the successor to gitleaks from the same maintainers. It runs as a hook locally via pre-commit and in the unified `🐙 Code Quality` workflow on every changed file. The pre-commit framework builds the pinned version from source, so no manual install is needed. The scan is offline and prints findings redacted.
 
+E2E report folders are also checked for the job's secrets before they are uploaded as artifacts (`.github/scripts/check_reports_for_secrets.py`, which reads every `SCAN_SECRET_*` variable of the step). Its unit tests run as a pre-commit hook whenever the script changes.
+
 - **If it flags a real secret**, remove it, and rotate it if it was ever pushed anywhere. Don't allowlist it.
 - **To run it yourself**, use `pre-commit run betterleaks --files <paths>`, or `pre-commit run betterleaks --all-files` for the whole tree.
 - **Suppressing a false positive** must be explicit and justified, and must not copy the value anywhere new:
