@@ -19,3 +19,6 @@ alwaysApply: true
 - Validate input at API boundaries
 - Use environment variables for secrets
 - Sanitize user input before rendering
+- Log `$log_request`, `$log_uri` and `$log_referer` in nginx access log formats, never the raw `$request`,
+  `$request_uri`, `$http_referer` or `$args` (see `apps/opik-frontend/nginx/log-masking.conf`)
+- Name any credential accepted in a URL query parameter so the secret-name list in `log-masking.conf` matches it
