@@ -1595,6 +1595,36 @@ areas:
       projects-page: { covered: true,  state: default, spec: "visual-comparison.spec.ts 01" }
       project-home:  { covered: false, state: default }
 
+  # The workspace-level policy library (nav: Guardrails, between Dashboards and
+  # Configuration), not the per-trace guardrail surface — traces.set-guardrail
+  # and traces.guardrail-results stay where they are, and they ride a DIFFERENT
+  # flag (guardrails_enabled). Nor the guardrails *service*, which stays
+  # untracked above (apps/opik-guardrails-backend/). Not cloud_only: the plugin
+  # only narrows an already-on toggle, and useGuardrailsEnabled returns enabled
+  # on the toggle alone where no plugin supplies getGuardrailsEnabled (OSS).
+  guardrails:
+    label: Guardrails
+    nav_group: Workspace
+    routes: ["/$workspaceName/guardrails"]
+    specs: []
+    capabilities:
+      list-policies:         { covered: false }
+      create-policy:         { covered: false, note: "GuardrailPolicyPanel mode=create" }
+      edit-policy:           { covered: false, note: "same panel, mode=edit; carries the rename warning, since an application names a policy rather than pointing at its id" }
+      duplicate-policy:      { covered: false, note: "row menu Duplicate; buildCopyName walks '(copy N)' past the names already taken" }
+      delete-policy:         { covered: false, note: "row menu and the multi-select actions panel, both through the batch endpoint" }
+      search-policies:       { covered: false, note: "server-side `search` param on the list read" }
+      pii-rule:              { covered: false, note: "RuleConfig.PIIEntities" }
+      topic-rule:            { covered: false, note: "RuleConfig.TopicsList — restricted and allowed lists are separate fields" }
+      prompt-injection-rule: { covered: false, note: "toggle only, nothing to configure" }
+      execution-scope:       { covered: false, note: "On request vs Global; its own key because Global reaches applications that never name the policy" }
+      policy-deep-link:      { covered: false, note: "?policyId=<id>, since a policy has no route of its own — one off the current page is fetched by id, and the id is dropped from the URL when that fails" }
+      not-enabled-guard:     { covered: false, note: "GuardrailsPageGuard — guardrails_validations_enabled flag" }
+
+    visual:
+      guardrails-policies:       { covered: false, state: default }
+      guardrails-policies-empty: { covered: false, state: empty, note: "'No policies yet'" }
+
   configuration:
     label: Configuration
     nav_group: Workspace
