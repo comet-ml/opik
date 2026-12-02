@@ -18,6 +18,21 @@ cancellation are in [reactive.md](reactive.md); settings in [config.md](config.m
   the deadline. No hand-written retry recursion.
 - Fail fast on the service's deadline-exceeded answer: a retry would miss too and add load.
 
+## User-supplied destinations
+
+A destination a user can influence (a URL, host or base URL they set, or a URL in trace or media data) goes through
+`DestinationGuard`. Destinations only operators configure (internal services) don't need one.
+
+- Check on save, so a refused address fails fast with a 400, and again at connect time on the guarded path:
+  `DestinationGuardDnsResolver.PROPERTY` on the shared Jersey client, `DestinationGuardHttpClient` for OkHttp. A
+  save-time check alone misses a DNS change after the save.
+- Don't follow redirects (`ClientProperties.FOLLOW_REDIRECTS` set to `false`) unless each hop is checked again.
+- Choose the scheme setting on purpose (`destinationScheme`).
+- Give the call its own guard setting, defaulting to `strict`, in `config.yml`, the Helm chart and docker-compose,
+  and cover it in the Helm defaults test (`deployment/helm_chart/opik/tests/destination_guard_defaults_test.yaml`).
+- Add a test that a refused address is rejected.
+- Precedents: `WebhookHttpClient`, `RemoteMediaInliner`, `ProviderBaseUrlGuard`.
+
 ## Bodies
 
 - Reject a declared oversize (`Content-Length`) first, then keep a capped read for chunked bodies.

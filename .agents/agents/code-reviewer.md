@@ -114,6 +114,9 @@ non-negotiable in that index blocks the review; everything else is a suggestion.
 - Security-relevant defaults (destination guards, TLS, auth, size and rate limits) are strict in `config.yml`, the
   Helm chart and docker-compose. Flag any change that relaxes one; relaxing is an operator's opt-in. Tightening an
   existing default is welcome: it ships with a minor bump in `version.txt` and a release note.
+- Block a new or changed outbound call to a destination a user can influence when it skips `DestinationGuard`,
+  follows redirects without checking each hop, or ships its guard setting non-strict
+  (`http-clients.md` → User-supplied destinations).
 - Code you suggest follows the same skill files.
 
 **Frontend (React/TypeScript)**
