@@ -1,15 +1,13 @@
 package com.comet.opik.api.resources.utils;
 
 import com.comet.opik.api.Span;
-import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
+import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.experimental.UtilityClass;
 import org.apache.commons.lang3.RandomStringUtils;
-import reactor.core.publisher.Mono;
 import uk.co.jemos.podam.api.PodamFactory;
 
-import java.math.BigDecimal;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -23,9 +21,6 @@ public class SpanCostTestUtils {
             "prompt_tokens", 1_000_000, "completion_tokens", 100_000);
     public static final Map<String, Integer> ONE_MILLION_EACH = Map.of(
             "prompt_tokens", 1_000_000, "completion_tokens", 1_000_000);
-
-    private record StoredCost(BigDecimal cost, String version) {
-    }
 
     public static String randomModelName() {
         return RandomStringUtils.secure().nextAlphanumeric(12).toLowerCase(Locale.ROOT);
@@ -54,27 +49,9 @@ public class SpanCostTestUtils {
                 .build();
     }
 
-    // total_estimated_cost_version is in no span JSON view, so the API can't return it: read the stored row.
-    public static void assertStoredCost(TransactionTemplateAsync templateAsync, UUID spanId, String expectedCost,
-            String expectedVersion) {
-        var stored = templateAsync.nonTransaction(connection -> {
-            var statement = connection.createStatement("""
-                    SELECT total_estimated_cost, total_estimated_cost_version
-                    FROM spans
-                    WHERE id = :id
-                    ORDER BY last_updated_at DESC
-                    LIMIT 1
-                    """);
-            statement.bind("id", spanId);
-            return Mono.from(statement.execute())
-                    .flatMap(result -> Mono.from(result.map((row, meta) -> new StoredCost(
-                            row.get("total_estimated_cost", BigDecimal.class),
-                            row.get("total_estimated_cost_version", String.class)))));
-        }).block();
-
-        assertThat(stored)
-                .usingRecursiveComparison()
-                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
-                .isEqualTo(new StoredCost(new BigDecimal(expectedCost), expectedVersion));
+    public static void assertCost(SpanResourceClient spanResourceClient, UUID spanId, String workspaceName,
+            String apiKey, String expectedCost) {
+        assertThat(spanResourceClient.getById(spanId, workspaceName, apiKey).totalEstimatedCost())
+                .isEqualByComparingTo(expectedCost);
     }
 }

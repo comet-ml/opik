@@ -3048,7 +3048,7 @@ public class SpanDAO {
     }
 
     // A null cost writes only the version and keeps the stored cost.
-    private record SpanCost(@Nullable BigDecimal cost, String version) {
+    record SpanCost(@Nullable BigDecimal cost, String version) {
     }
 
     // A cost the client sent always wins, even 0, and gets a blank version.
@@ -3069,7 +3069,7 @@ public class SpanDAO {
     // An update recomputes the cost only for a span whose cost the client never set, and only when the new cost is
     // positive or the organization's rows set it, so a missing price never wipes a cost already stored. When the
     // organization's prices failed to load, a span with usage still gets the 1.1;fb mark, so it can be found later.
-    private Optional<SpanCost> costToWrite(SpanUpdate spanUpdate, boolean manualCostExists, PriceLayers priceLayers) {
+    static Optional<SpanCost> costToWrite(SpanUpdate spanUpdate, boolean manualCostExists, PriceLayers priceLayers) {
         if (spanUpdate.totalEstimatedCost() != null) {
             return Optional.of(new SpanCost(spanUpdate.totalEstimatedCost(), ""));
         }

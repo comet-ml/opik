@@ -7,7 +7,7 @@ import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.ModelPricesConfig;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.comet.opik.infrastructure.cache.CacheEvict;
+import com.comet.opik.infrastructure.cache.CachePut;
 import com.comet.opik.infrastructure.cache.Cacheable;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import com.comet.opik.utils.Offload;
@@ -22,15 +22,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.jdbi.v3.core.statement.SqlStatements;
 import reactor.core.publisher.Mono;
-import reactor.core.publisher.Sinks;
 import reactor.util.context.ContextView;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.time.Duration;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.atomic.AtomicLong;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
@@ -70,7 +66,6 @@ public interface ModelPriceService {
 @Slf4j
 class ModelPriceServiceImpl implements ModelPriceService {
 
-    private static final Duration LOAD_FAILURE_LOG_INTERVAL = Duration.ofMinutes(1);
     private static final LongCounter LOAD_FAILURES = GlobalOpenTelemetry.get().getMeter("opik.cost")
             .counterBuilder("opik.cost.model_prices.load_failures_total")
             .setDescription("""
@@ -84,8 +79,6 @@ class ModelPriceServiceImpl implements ModelPriceService {
     private final ModelPriceStore store;
     private final Duration loadTimeout;
     private final int loadQueryTimeoutSeconds;
-    private final ConcurrentMap<String, Sinks.One<ModelPriceList>> listsInFlight = new ConcurrentHashMap<>();
-    private final AtomicLong lastLoadFailureLoggedAt = new AtomicLong();
 
     @Inject
     ModelPriceServiceImpl(@NonNull TransactionTemplate transactionTemplate, @NonNull IdGenerator idGenerator,
@@ -117,25 +110,38 @@ class ModelPriceServiceImpl implements ModelPriceService {
         }));
     }
 
-    // A Mono, not a plain value, so the cache interceptor evicts inside the chain, before the response goes out; a
-    // plain method evicts later in the background. A read that loaded the old list before this save committed can
-    // still cache it after the eviction, and it stays until the model_prices TTL ends it.
     @Override
-    @CacheEvict(name = CACHE_NAME, key = "'organization-' + $organizationId")
     public Mono<ModelPriceReplaceResult> replaceAll(@NonNull String organizationId,
             @NonNull ModelPriceReplaceRequest request,
             @NonNull String userName) {
         return Offload.blocking(() -> {
             var validation = validate(request);
-            var result = transactionTemplate.inTransaction(WRITE, handle -> store.replaceAll(handle, organizationId,
-                    validation.rows(), request.expectedVersion(), userName));
+            var saved = transactionTemplate.inTransaction(WRITE, handle -> {
+                var result = store.replaceAll(handle, organizationId, validation.rows(), request.expectedVersion(),
+                        userName);
+                return new SavedList(result.toBuilder().warnings(validation.warnings()).build(),
+                        store.load(handle, organizationId));
+            });
+            var result = saved.result();
             if (result.saved()) {
                 log.info("Replaced model prices, organization '{}', version '{}'", organizationId, result.version());
             } else {
                 log.info("Model prices unchanged, organization '{}', version '{}'", organizationId, result.version());
             }
-            return result.toBuilder().warnings(validation.warnings()).build();
-        });
+            return saved;
+        }).flatMap(saved -> cacheList(organizationId, saved.list()).thenReturn(saved.result()));
+    }
+
+    private record SavedList(ModelPriceReplaceResult result, ModelPriceList list) {
+    }
+
+    // @CachePut writes the saved list rather than evicting it, so the organization's next span batches don't all miss
+    // the cache at once and each read MySQL. Not private, or Guice can't intercept it and nothing is written. A Mono,
+    // so the write happens before the response goes out. A read that loaded the old list before this save committed
+    // can still overwrite it, until the model_prices TTL ends it.
+    @CachePut(name = CACHE_NAME, key = "'organization-' + $organizationId")
+    Mono<ModelPriceList> cacheList(String organizationId, ModelPriceList list) {
+        return Mono.just(list);
     }
 
     @Override
@@ -175,35 +181,14 @@ class ModelPriceServiceImpl implements ModelPriceService {
             return Mono.just(PriceLayers.BUILT_IN_ONLY);
         }
         return organizationResolver.organizationIdOrError()
-                .flatMap(organizationId -> sharedOrganizationList(organizationId).map(ModelPriceList::toLayers))
+                .flatMap(organizationId -> findOrganizationList(organizationId).map(ModelPriceList::toLayers))
                 .defaultIfEmpty(PriceLayers.NO_ORGANIZATION);
     }
 
-    // After the cache entry expires or a save evicts it, every span batch of the organization would miss at once and
-    // each read MySQL: the ones that arrive while a read is running wait for it instead.
-    private Mono<ModelPriceList> sharedOrganizationList(String organizationId) {
-        var started = Sinks.<ModelPriceList>one();
-        var running = listsInFlight.putIfAbsent(organizationId, started);
-        if (running != null) {
-            return running.asMono();
-        }
-        // Subscribed on its own, not as part of the caller's chain: a caller that times out must not cancel a read
-        // other callers wait on
-        findOrganizationList(organizationId)
-                .doFinally(signal -> listsInFlight.remove(organizationId, started))
-                .subscribe(started::tryEmitValue, started::tryEmitError, started::tryEmitEmpty);
-        return started.asMono();
-    }
-
     // Spans are never refused for prices: a failed load prices them with built-in prices and stamps them as such.
-    // One warning a minute is enough to see it; the counter shows how many lookups it touched, per workspace.
     private Mono<PriceLayers> builtInAfterLoadFailure(Throwable error, ContextView ctx) {
         LOAD_FAILURES.add(1, loadFailureAttributes(error, ctx));
-        long now = System.currentTimeMillis();
-        long last = lastLoadFailureLoggedAt.get();
-        if (now - last >= LOAD_FAILURE_LOG_INTERVAL.toMillis() && lastLoadFailureLoggedAt.compareAndSet(last, now)) {
-            log.warn("Failed to load model prices, pricing with built-in prices", error);
-        }
+        log.warn("Failed to load model prices, pricing with built-in prices", error);
         return Mono.just(PriceLayers.LOAD_FAILED);
     }
 

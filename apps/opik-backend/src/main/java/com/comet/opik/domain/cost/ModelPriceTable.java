@@ -12,9 +12,11 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -105,7 +107,7 @@ public class ModelPriceTable {
                 try (InputStream inputStream = ModelPriceTable.class.getClassLoader().getResourceAsStream(file)) {
                     if (inputStream != null) {
                         digest.update(file.getBytes(StandardCharsets.UTF_8));
-                        digest.update(inputStream.readAllBytes());
+                        new DigestInputStream(inputStream, digest).transferTo(OutputStream.nullOutputStream());
                     }
                 }
             }
