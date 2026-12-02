@@ -104,21 +104,18 @@ const withoutChange = (reason: NO_CHANGE_REASON): TopicTrend => ({
 
 type TopicTrendParams = {
   series: TopicDayCount[];
-  born: string;
   // Born after the project's first build, in the last 7 days (the read API's is_new).
   isNew?: boolean;
 };
 
+// Not gated on the topic's born date: every run labels the whole window again, so a topic's series covers every
+// labelled day, whenever the topic was made. The project's window (labelled_from) is the only age gate.
 export const getTopicTrend = (
-  { series, born, isNew = false }: TopicTrendParams,
+  { series, isNew = false }: TopicTrendParams,
   window: ProjectTrendWindow,
 ): TopicTrend => {
   if (window.noChange) return withoutChange(window.noChange);
-  if (born > window.beforeFrom!) {
-    return withoutChange(
-      isNew ? NO_CHANGE_REASON.newTopic : NO_CHANGE_REASON.tooYoung,
-    );
-  }
+  if (isNew) return withoutChange(NO_CHANGE_REASON.newTopic);
 
   const counts = series.map(({ count }) => count);
   const count = sum(lastWeek(counts));
@@ -146,7 +143,7 @@ export const getTopicTrends = (
   });
   return data.topics.reduce<Record<string, TopicTrend>>((acc, topic) => {
     acc[topic.id] = getTopicTrend(
-      { series: topic.series, born: topic.born, isNew: topic.is_new },
+      { series: topic.series, isNew: topic.is_new },
       window,
     );
     return acc;

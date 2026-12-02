@@ -22,7 +22,6 @@ const trendOf = ({
   last,
   today = 0,
   total = { before: 100, last: 100 },
-  born = "2026-10-01",
   isNew,
   labelledFrom,
   days = 30,
@@ -31,7 +30,6 @@ const trendOf = ({
   last: number;
   today?: number;
   total?: { before: number; last: number };
-  born?: string;
   isNew?: boolean;
   labelledFrom?: string;
   days?: number;
@@ -49,7 +47,7 @@ const trendOf = ({
     ].slice(-days),
     labelledFrom,
   });
-  return getTopicTrend({ series, born, isNew }, window);
+  return getTopicTrend({ series, isNew }, window);
 };
 
 describe("getTopicTrend", () => {
@@ -84,7 +82,6 @@ describe("getTopicTrend", () => {
         { labelledFrom: "2026-10-22" },
       ],
       ["no traces in the earlier week", { total: { before: 0, last: 100 } }],
-      ["a topic born after that day and not new", { born: "2026-10-22" }],
     ])("is too young with %s", (_, params) => {
       expect(trendOf({ before: 10, last: 10, ...params }).noChange).toBe(
         NO_CHANGE_REASON.tooYoung,
@@ -99,10 +96,9 @@ describe("getTopicTrend", () => {
     });
 
     it("says a new topic is new this week", () => {
-      expect(
-        trendOf({ before: 0, last: 10, born: "2026-10-30", isNew: true })
-          .noChange,
-      ).toBe(NO_CHANGE_REASON.newTopic);
+      expect(trendOf({ before: 0, last: 10, isNew: true }).noChange).toBe(
+        NO_CHANGE_REASON.newTopic,
+      );
     });
 
     it("says the project is too young before a new topic is new", () => {
@@ -110,7 +106,6 @@ describe("getTopicTrend", () => {
         trendOf({
           before: 0,
           last: 10,
-          born: "2026-10-30",
           isNew: true,
           labelledFrom: "2026-10-25",
         }).noChange,
@@ -121,7 +116,7 @@ describe("getTopicTrend", () => {
       // 19 traces: 1 a day in the earlier week, 12 on one day of the last week.
       const series = makeSeries([...week(1), 12, 0, 0, 0, 0, 0, 0, 0]);
       const nineteen = getTopicTrend(
-        { series, born: "2026-10-01" },
+        { series },
         getProjectTrendWindow({
           days: series.map(({ day }) => day),
           dayTotals: Array<number>(30).fill(100),
@@ -131,10 +126,9 @@ describe("getTopicTrend", () => {
       expect(trendOf({ before: 1, last: 2 }).noChange).toBeNull();
     });
 
-    it("has a change when the topic was born on the earlier week's first day", () => {
-      expect(
-        trendOf({ before: 10, last: 10, born: "2026-10-21" }).noChange,
-      ).toBeNull();
+    it("has a change for a topic the first build made, once the project has two labelled weeks", () => {
+      // A first build labels the window back to its start, so its topics have a full series on their first day.
+      expect(trendOf({ before: 10, last: 30 }).sharePoints).toBeCloseTo(20);
     });
   });
 });
