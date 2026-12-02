@@ -1114,12 +1114,12 @@ class AgentInsightsResourceTest {
         }
 
         @Test
-        @DisplayName("A caller without project data view permission gets 403")
+        @DisplayName("A caller without online evaluation rule update permission gets 403")
         void updateIssueStatusWhenPermissionDeniedThenForbidden() {
             var apiKey = UUID.randomUUID().toString();
             var workspaceName = UUID.randomUUID().toString();
             AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
+                    WorkspaceUserPermission.ONLINE_EVALUATION_RULE_UPDATE.getValue());
 
             agentInsightsResourceClient.updateStatus(UUID.randomUUID(),
                     AgentInsightsIssueUpdate.builder()

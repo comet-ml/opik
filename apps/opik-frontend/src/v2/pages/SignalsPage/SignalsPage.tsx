@@ -116,9 +116,13 @@ const SignalsPage: React.FC<{ showClosed?: boolean }> = ({
   );
 
   // Running and enabling diagnostics are gated on workspace-settings permission;
-  // viewing issues, changing their status and editing guidance stay open to all.
+  // changing an issue's status and editing guidance on online evaluation rule
+  // update, since both change what later runs report. Viewing stays open to all.
   const {
-    permissions: { canConfigureWorkspaceSettings: canConfigure },
+    permissions: {
+      canConfigureWorkspaceSettings: canConfigure,
+      canUpdateOnlineEvaluationRules: canSteerDiagnostics,
+    },
   } = usePermissions();
 
   const { data: job, isPending: isJobPending } = useAgentInsightsJob({
@@ -361,10 +365,11 @@ const SignalsPage: React.FC<{ showClosed?: boolean }> = ({
   };
 
   const layout = columnsOverflow ? LAYOUT.scrolling : LAYOUT.fitted;
+  const canEditGuidance = guidanceEnabled && canSteerDiagnostics;
   const headerControls = getHeaderControls({
     showClosed,
     canConfigure,
-    guidanceEnabled,
+    canEditGuidance,
     showJobControls,
   });
 
@@ -492,6 +497,7 @@ const SignalsPage: React.FC<{ showClosed?: boolean }> = ({
             staleTraceCount={recentTraceCount}
             staleDays={staleDays}
             canCloseAsNotUseful={guidanceEnabled}
+            canChangeStatus={canSteerDiagnostics}
             closedCount={resolvedCount + notUsefulCount}
             onRunDiagnostic={canConfigure ? handleRunDiagnostic : undefined}
             onShowOpenIssues={goToOpenIssues}
@@ -536,7 +542,7 @@ const SignalsPage: React.FC<{ showClosed?: boolean }> = ({
               enabled={isJobEnabled}
               canConfigure={canConfigure}
               onEditGuidance={
-                guidanceEnabled ? () => setGuidanceOpen(true) : undefined
+                canEditGuidance ? () => setGuidanceOpen(true) : undefined
               }
             />
             {headerControls.run &&

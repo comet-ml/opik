@@ -18,9 +18,9 @@ import { ACTION_BUTTON_CLASS } from "@/v2/pages/SignalsPage/helpers";
 type DiagnosticsSettingsMenuProps = {
   projectId: string;
   enabled: boolean;
-  // Auto-run and billing are for configurers; guidance is open to everyone on the project.
+  // Auto-run and billing are for configurers; guidance for those who may edit it.
   canConfigure: boolean;
-  // Undefined hides "Edit project guidance" (guidance toggle off).
+  // Undefined hides "Edit project guidance" (guidance toggle off, or no permission).
   onEditGuidance?: () => void;
 };
 

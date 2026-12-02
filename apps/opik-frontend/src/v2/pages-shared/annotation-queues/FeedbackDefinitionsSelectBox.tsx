@@ -18,6 +18,7 @@ import {
 import useAppStore from "@/store/AppStore";
 import { ListAction } from "@/ui/list-action";
 import { Separator } from "@/ui/separator";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import AddEditFeedbackDefinitionDialog from "@/v2/pages-shared/datasets/AddEditFeedbackDefinitionDialog/AddEditFeedbackDefinitionDialog";
 
 const DEFAULT_LOADED_FEEDBACK_DEFINITION_ITEMS = 1000;
@@ -129,6 +130,10 @@ const FeedbackDefinitionsSelectBox: React.FC<
         multiselect: false as const,
       };
 
+  const {
+    permissions: { canAnnotateTraceSpanThread },
+  } = usePermissions();
+
   const actionPanel = useMemo(
     () => (
       <>
@@ -146,7 +151,7 @@ const FeedbackDefinitionsSelectBox: React.FC<
     <>
       <LoadableSelectBox
         {...loadableSelectBoxProps}
-        actionPanel={actionPanel}
+        actionPanel={canAnnotateTraceSpanThread ? actionPanel : undefined}
         onLoadMore={
           total > DEFAULT_LOADED_FEEDBACK_DEFINITION_ITEMS && !isLoadedMore
             ? loadMoreHandler

@@ -83,19 +83,19 @@ export const getGuidanceCalloutAction = ({
 };
 
 // Settings is there from the start, even before the first run: auto-run for
-// configurers, guidance for everyone on the project. Run waits until the job has
+// configurers, guidance for those who may edit it. Run waits until the job has
 // something to show.
 export const getHeaderControls = ({
   showClosed,
   canConfigure,
-  guidanceEnabled,
+  canEditGuidance,
   showJobControls,
 }: {
   showClosed: boolean;
   canConfigure: boolean;
-  guidanceEnabled: boolean;
+  canEditGuidance: boolean;
   showJobControls: boolean;
 }) => ({
-  settings: !showClosed && (canConfigure || guidanceEnabled),
+  settings: !showClosed && (canConfigure || canEditGuidance),
   run: !showClosed && canConfigure && showJobControls,
 });
