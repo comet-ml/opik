@@ -6,7 +6,7 @@ import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { useUserApiKey } from "@/store/AppStore";
 import { maskAPIKey } from "@/lib/utils";
 import { OpikEvent } from "@/lib/analytics/tracking";
-import { useTrackOnboardingEvent } from "./AgentOnboardingContext";
+import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 
 const COPIED_ICON_TIMEOUT = 1500;
 

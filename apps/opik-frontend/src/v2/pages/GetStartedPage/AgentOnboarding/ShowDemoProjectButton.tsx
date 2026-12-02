@@ -6,7 +6,7 @@ import { Button } from "@/ui/button";
 import { useActiveWorkspaceName } from "@/store/AppStore";
 import useDemoProject from "@/api/projects/useDemoProject";
 import { OpikEvent } from "@/lib/analytics/tracking";
-import { useTrackOnboardingEvent } from "./AgentOnboardingContext";
+import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 
 const ShowDemoProjectButton: React.FC = () => {
   const workspaceName = useActiveWorkspaceName();

@@ -11,10 +11,12 @@ import { OpikEvent } from "@/lib/analytics/tracking";
 import {
   useAgentOnboarding,
   AGENT_ONBOARDING_STEPS,
+} from "./AgentOnboardingContext";
+import {
   OPIK_SKILLS_ONBOARDING_FLOW,
   useOnboardingFlow,
   useTrackOnboardingEvent,
-} from "./AgentOnboardingContext";
+} from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 import onboardingImageLightUrl from "/images/onboarding_image_light.svg";
 import onboardingImageDarkUrl from "/images/onboarding_image_dark.svg";
 

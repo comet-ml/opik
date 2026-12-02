@@ -13,7 +13,7 @@ import {
 } from "@/ui/button-with-dropdown";
 import { useToast } from "@/ui/use-toast";
 import { OpikEvent } from "@/lib/analytics/tracking";
-import { useTrackOnboardingEvent } from "@/v2/pages/GetStartedPage/AgentOnboarding/AgentOnboardingContext";
+import { useTrackOnboardingEvent } from "./useOnboardingFlow";
 
 type AgentDeeplink = {
   action: string;

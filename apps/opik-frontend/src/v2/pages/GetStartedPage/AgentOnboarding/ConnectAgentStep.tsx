@@ -14,10 +14,12 @@ import { OpikEvent } from "@/lib/analytics/tracking";
 import {
   useAgentOnboarding,
   AGENT_ONBOARDING_STEPS,
+} from "./AgentOnboardingContext";
+import {
   OPIK_SKILLS_ONBOARDING_FLOW,
   useOnboardingFlow,
   useTrackOnboardingEvent,
-} from "./AgentOnboardingContext";
+} from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 import useAgentSetupProgress from "./useAgentSetupProgress";
 import AgentOnboardingCard from "./AgentOnboardingCard";
 import ConnectToOllieTab from "./ConnectToOllieTab";

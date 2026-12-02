@@ -177,8 +177,6 @@ vi.mock("@/types/feature-toggles", () => ({
 vi.mock("./AgentOnboarding/AgentOnboardingContext", () => ({
   AGENT_ONBOARDING_KEY: "agent-onboarding",
   MANUAL_ONBOARDING_KEY: "manual-onboarding",
-  AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY: "onboarding-integrations-3-options",
-  DEFAULT_ONBOARDING_FLOW: "manual",
   GUIDED_MOBILE_ONBOARDING_FLOW_FEATURE_FLAG_KEY:
     "guided-mobile-onboarding-flow",
   GUIDED_MOBILE_ONBOARDING_VARIANTS: { CONTROL: "control", TEST: "test" },
