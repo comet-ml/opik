@@ -106,7 +106,7 @@ function parseObjectAt(content: string, start: number): [unknown, number] {
   throw new Error("Unterminated or invalid JSON object found in content");
 }
 
-const DECIMAL_OR_SPECIAL =
+export const DECIMAL_OR_SPECIAL =
   /^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|inf(?:inity)?|nan)$/i;
 
 /**

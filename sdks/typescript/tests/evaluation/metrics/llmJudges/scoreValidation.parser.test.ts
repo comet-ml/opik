@@ -5,7 +5,7 @@ import { parseModelOutput as parseModeration } from "@/evaluation/metrics/llmJud
 import { parseModelOutput as parseUsefulness } from "@/evaluation/metrics/llmJudges/usefulness/parser";
 import { parseModelOutputString as parseGEval } from "@/evaluation/metrics/llmJudges/gEval/parser";
 import { MetricComputationError } from "@/evaluation/metrics/errors";
-import { toJudgeScore } from "@/evaluation/metrics/llmJudges/parsingHelpers";
+import { DECIMAL_OR_SPECIAL, toJudgeScore } from "@/evaluation/metrics/llmJudges/parsingHelpers";
 
 const parsers = [
   ["Hallucination", parseHallucination, "score", 1],
@@ -76,10 +76,13 @@ describe("toJudgeScore", () => {
     }
   );
 
-  it("rejects a long run of digits with a bad suffix in linear time", () => {
+  it("rejects a long run of digits with a bad suffix", () => {
     const score = "0".repeat(50_000) + "x";
-    const start = performance.now();
     expect(toJudgeScore(score)).toBeNaN();
-    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it("uses a decimal pattern without overlapping digit quantifiers", () => {
+    expect(DECIMAL_OR_SPECIAL.source).not.toContain(String.raw`\d+\.?\d*`);
+    expect(DECIMAL_OR_SPECIAL.source).toContain(String.raw`\d+(?:\.\d*)?`);
   });
 });
