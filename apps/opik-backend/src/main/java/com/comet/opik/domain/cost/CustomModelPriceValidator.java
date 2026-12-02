@@ -99,13 +99,9 @@ public class CustomModelPriceValidator {
     public record Problem(Integer row, String field, @NonNull Code code, @NonNull String message) {
     }
 
-    @Builder(toBuilder = true)
-    public record ValidRow(@NonNull CustomModelPrice price, String note) {
-    }
-
     /** {@code rows} holds the normalized rows to save, and only when there are no errors. */
     @Builder(toBuilder = true)
-    public record Result(@NonNull List<ValidRow> rows, @NonNull List<Problem> errors,
+    public record Result(@NonNull List<ModelPriceDraft> rows, @NonNull List<Problem> errors,
             @NonNull List<Problem> warnings) {
 
         public boolean isValid() {
@@ -152,13 +148,13 @@ public class CustomModelPriceValidator {
         }
         checkAliasTargets(parsedRows, invalidRowNames, errors);
         var warnings = warnings(parsedRows);
-        List<ValidRow> validRows = errors.isEmpty()
+        List<ModelPriceDraft> drafts = errors.isEmpty()
                 ? parsedRows.stream()
-                        .map(row -> ValidRow.builder().price(row.price()).note(row.note()).build())
+                        .map(row -> ModelPriceDraft.builder().price(row.price()).note(row.note()).build())
                         .toList()
                 : List.of();
         return Result.builder()
-                .rows(validRows)
+                .rows(drafts)
                 .errors(List.copyOf(errors))
                 .warnings(warnings)
                 .build();
