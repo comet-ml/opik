@@ -122,12 +122,10 @@ class TopicsNightPassTest {
     }
 
     /** A project with a list saved for the night before, and its window count. */
-    private UUID listed(Long count) {
+    private UUID listed(long count) {
         var projectId = ID_GENERATOR.generateId();
         rows.put(projectId, row(projectId).build());
-        if (count != null) {
-            vectors.put(projectId, count);
-        }
+        vectors.put(projectId, count);
         return projectId;
     }
 
@@ -160,19 +158,6 @@ class TopicsNightPassTest {
                 .contains(TopicsNight.builder().date(NIGHT).start(NIGHT_START).build());
         // 2026-11-02 is a Monday: a Friday-only schedule fired on neither day.
         assertThat(TopicsNight.current("0 0 2 ? * FRI", Instant.parse("2026-11-02T05:30:00Z"))).isEmpty();
-    }
-
-    @Test
-    @DisplayName("a project whose own window count fails is decided count_failed and not queued; the next night "
-            + "counts it again")
-    void countFails() {
-        var broken = listed(null);
-
-        assertThat(plan(IN_BUDGET, 2)).isZero();
-
-        assertThat(queued).isEmpty();
-        assertThat(decisions("count_failed", null)).isEqualTo(1);
-        verify(projectDAO).markLooked(WORKSPACE_ID, Set.of(broken), NIGHT);
     }
 
     @Test

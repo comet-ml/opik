@@ -58,7 +58,15 @@ public interface LockService {
      * Try to atomically acquire a permit from a capacity-limited semaphore.
      * Returns the permitId if acquired, or empty if no permits available.
      */
-    Mono<String> tryAcquireSlot(Lock lock, int totalSlots, Duration leaseTime);
+    default Mono<String> tryAcquireSlot(Lock lock, int totalSlots, Duration leaseTime) {
+        return tryAcquireSlot(lock, totalSlots, leaseTime, Duration.ZERO);
+    }
+
+    /**
+     * Like {@link #tryAcquireSlot(Lock, int, Duration)}, but waits up to {@code waitTime} for a permit to free up.
+     * Returns empty if none did in time.
+     */
+    Mono<String> tryAcquireSlot(Lock lock, int totalSlots, Duration leaseTime, Duration waitTime);
 
     /**
      * Refresh the lease time of an existing permit.

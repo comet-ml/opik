@@ -365,7 +365,9 @@ class TestRunSimulation:
         def mock_app(message, *, thread_id, **kwargs):
             return {"role": "assistant", "content": f"Response to: {message}"}
 
-        user_simulator = SimulatedUser(persona="Test user", model="gpt-4o-mini")
+        user_simulator = SimulatedUser(
+            persona="Test user", model="gpt-4o-mini", track=True
+        )
 
         result = run_simulation(
             app=mock_app,

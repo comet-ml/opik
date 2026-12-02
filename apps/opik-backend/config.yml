@@ -338,6 +338,23 @@ customCharts:
   #  Description: Cap on distinct ids resolved to names in one result. Above it no row gets a name column, rather
   #   than labelling some and not others.
   maxNameLookupIds: ${CUSTOM_CHARTS_MAX_NAME_LOOKUP_IDS:-5000}
+  #  Default: 3
+  #  Description: How many dashboard and Insights Views widget queries one workspace may run at once, across every
+  #   backend pod. A widget query that finds every slot taken waits up to widgetSlotWait, then answers 429 with
+  #   Retry-After. Ollie's chart authoring (POST /v1/internal/analytics-queries) is not counted: our internal model
+  #   runs those queries.
+  #   Keep it plus maxConcurrentPublicQueriesPerWorkspace below the EXTENDED account's per-replica
+  #   max_concurrent_queries_for_user.
+  #   If Redis is unreachable the limit is skipped and only that ClickHouse cap applies.
+  maxConcurrentWidgetQueriesPerWorkspace: ${CUSTOM_CHARTS_MAX_CONCURRENT_WIDGET_QUERIES_PER_WORKSPACE:-3}
+  #  Default: 1
+  #  Description: How many public analytics-queries calls (API keys and the Opik MCP server) one workspace may run at
+  #   once, across every backend pod. Its own pool, so these callers cannot starve the widgets. Above it the call
+  #   answers 429 with Retry-After at once.
+  maxConcurrentPublicQueriesPerWorkspace: ${CUSTOM_CHARTS_MAX_CONCURRENT_PUBLIC_QUERIES_PER_WORKSPACE:-1}
+  #  Default: 30s
+  #  Description: How long a widget query waits for a free slot before answering 429. Between 0s and 120s.
+  widgetSlotWait: ${CUSTOM_CHARTS_WIDGET_SLOT_WAIT:-30s}
 
 # Description: the free-form SQL post-run check, defense in depth on top of the row policies. It verifies from each
 #   query's system.query_log entries and plan that every table it read was read under a row policy.
@@ -600,6 +617,14 @@ sharedHttpClientHealthCheck:
   # Default: 1s
   # Description: Probe timeout (connect + read) for the shared_http_client liveness health check.
   timeout: ${SHARED_HTTP_CLIENT_HEALTH_CHECK_TIMEOUT:-1s}
+
+modelPrices:
+  # Default: 2s
+  # Description: How long a span write, or an LLM-as-judge spend limit, waits for the workspace's organization and its
+  #   custom model prices. After that the spans are priced with built-in prices and stamped 1.1;fb, so they can be
+  #   found later. It sits on the span write path, so it also bounds how much a slow Comet or MySQL can add to a span
+  #   batch. Between 100ms and 30s.
+  loadTimeout: ${MODEL_PRICES_LOAD_TIMEOUT:-2s}
 
 # OAuth 2.1 Authorization Server for hosted/local Opik MCP
 mcpOAuth:
@@ -1176,6 +1201,11 @@ onlineScoring:
   # Description: Delay between attachment-lookup retries (see attachmentFetchMaxRetries). Worst-case added
   #   latency ≈ attachmentFetchMaxRetries × this, and only for entities that expect an attachment. 50ms-5s.
   attachmentFetchRetryDelay: ${ONLINE_SCORING_ATTACHMENT_FETCH_RETRY_DELAY:-300ms}
+  # Default: 1d
+  # Description: How long the UI can read why a rule has not scored an experiment trace yet; after it the rule's
+  #   logs remain the record. Every status written renews it. 1h-1d, and at least twice every stream's
+  #   pendingMessageDuration, so a retrying status outlasts the wait for the next delivery.
+  scoringStatusTtl: ${ONLINE_SCORING_STATUS_TTL:-1d}
   ## scorer: options from AutomationRuleEvaluatorType
   ## streamName: the name of the stream in redis
   ## codec: 'json' when there are non-java consumers, 'java' for java consumers only
@@ -1480,6 +1510,11 @@ annotationQueueRouting:
   # Description: Maximum number of buffer members read per page when flushing, and therefore the most entities one
   #   stream message can carry (100-5000)
   jobBatchSize: ${ANNOTATION_QUEUE_ROUTING_JOB_BATCH_SIZE:-1000}
+  # Default: 4
+  # Description: Automation filter searches one routing message runs at once (1-16). Each is a ClickHouse query,
+  #   and up to consumerBatchSize messages are processed at once per replica, so the ceiling on concurrent searches
+  #   per replica is the product of the two.
+  searchConcurrency: ${ANNOTATION_QUEUE_ROUTING_SEARCH_CONCURRENCY:-4}
   # Default: 1s
   # Description: How often to poll Redis for new routing work. Together with consumerBatchSize and
   #   claimIntervalRatio this sets the throughput ceiling: new messages per second per replica is about
@@ -1680,9 +1715,8 @@ llmProviderTokenAuth:
   #     link-local (including the cloud metadata endpoint 169.254.169.254), RFC 1918 private
   #     ranges, IPv6 unique-local (fc00::/7), multicast, wildcard, and unresolvable hosts
   #   - relaxed: no destination restrictions, for deployments whose auth service is internal
-  # Description: SSRF guard applied to the customer-supplied token URL before each fetch. This
-  # strict default protects cloud; note that the docker-compose and Helm distributions ship
-  # 'relaxed' explicitly, so self-hosted installs are NOT covered by this default
+  # Description: SSRF guard applied to the customer-supplied token URL before each fetch. The Helm
+  # chart and docker-compose ship this strict default too
   destinationGuard: ${LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD:-strict}
 
 llmProviderClient:
@@ -1805,7 +1839,9 @@ llmProviderClient:
   # Default: https://openrouter.ai/api/alpha/decisions
   # Description: OpenRouter Decisions API URL, used by decisions models such as TypeSafe Jev. It lives outside
   #   /api/v1, so it can't be derived from openRouterUrl. Also used when a workspace's OpenRouter provider sets a
-  #   custom base URL: that URL only applies to chat models
+  #   custom base URL: that URL only applies to chat models. OpenRouter serves TypeSafe Jev only on openrouter.ai, so
+  #   Jev evaluations are refused, without a call, when this URL, openRouterUrl or the workspace's base URL is on
+  #   eu.openrouter.ai or us.openrouter.ai
   openRouterDecisionsUrl: ${LLM_PROVIDER_OPENROUTER_DECISIONS_URL:-https://openrouter.ai/api/alpha/decisions}
 
   vertexAIClient:
@@ -1852,10 +1888,14 @@ cacheManager:
     # Description: Dynamically created caches with their respective time to live in seconds
     automationRules: ${CACHE_MANAGER_AUTOMATION_RULES_DURATION:-PT1S}
     # Default: PT1S
-    # Description: Cache TTL for the annotation queue routing guard, read once per feedback score
-    #   event. Kept short because a stale negative is silent: the events it turns away are dropped
-    #   at the guard and there is no backfill, so this is the floor under the eviction on rule writes.
+    # Description: Cache TTL for the annotation queue routing guard, read on every trace, span, score,
+    #   comment and guardrail event. Kept short because a stale negative is silent: the events it turns away
+    #   are dropped at the guard and there is no backfill, so this is the floor under the eviction on rule writes.
     annotation_queue_automations: ${CACHE_MANAGER_ANNOTATION_QUEUE_AUTOMATIONS_DURATION:-PT1S}
+    # Default: PT60S
+    # Description: Cache TTL for an organization's custom model prices, read once per span batch. A save evicts
+    #   the entry, so this only bounds how long a stale entry written back by a read that raced the save can live.
+    model_prices: ${CACHE_MANAGER_MODEL_PRICES_DURATION:-PT60S}
     # Default: PT1H
     # Description: Cache TTL for the per-project size estimate (ScopeMetadata) gating dynamic sorting.
     # The estimate scans all of the project's spans, so cache misses are expensive by design.
@@ -2374,11 +2414,11 @@ webhook:
   # Default: 5s
   # Description: HTTP connection timeout for webhook calls
   connectionTimeout: ${WEBHOOK_CONNECTION_TIMEOUT:-5s}
-  # Default: relaxed
+  # Default: strict
   # Description: Outbound destination policy for webhook URLs. 'strict' refuses loopback,
-  #   link-local, private and unresolvable destinations; 'relaxed' allows them, as self-hosted
-  #   deployments legitimately point webhooks at internal services
-  destinationGuard: ${WEBHOOK_DESTINATION_GUARD:-relaxed}
+  #   link-local, private and unresolvable destinations; 'relaxed' allows them, for deployments
+  #   that point webhooks at internal services
+  destinationGuard: ${WEBHOOK_DESTINATION_GUARD:-strict}
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https

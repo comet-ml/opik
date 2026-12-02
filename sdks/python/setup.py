@@ -54,11 +54,11 @@ setup(
         #   that fixes a published advisory.
         # - A library without a cap always gets its newest release.
         "boto3-stubs[bedrock-runtime]>=1.34.110",
-        "boto3-stubs<=1.44.9",
+        "boto3-stubs<=1.44.13",
         "click",
         "click<=8.5.1",
         "httpx",  # some older version of openai/litellm are broken with httpx>=0.28.0
-        "httpx<=0.28.1",
+        "httpx<=0.29.0",
         "rapidfuzz>=3.0.0,<4.0.0",
         "rapidfuzz<=3.14.6",
         # LiteLLM dependency comments:
@@ -88,9 +88,9 @@ setup(
         #   upstream actually tests 3.10 (or once we drop 3.10 -- see OPIK_7955).
         "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.97; python_version < '3.11'",
         "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.106; python_version >= '3.11'",
-        "litellm<=1.110.2",
+        "litellm<=1.111.1",
         "openai",
-        "openai<=3.58.0",
+        "openai<=3.60.0",
         "pydantic-settings>=2.0.0,<3.0.0,!=2.9.0",
         "pydantic-settings<=2.16.3",
         "pydantic>=2.0.0,<3.0.0",
@@ -100,7 +100,7 @@ setup(
         "rich",
         "rich<=15.0.0",
         "sentry_sdk>=2.0.0",
-        "sentry_sdk<=3.0.0",
+        "sentry_sdk<=3.0.1",
         "tenacity",
         "tenacity<=9.2.1",
         "tqdm",
