@@ -3233,6 +3233,10 @@ class TraceDAOImpl implements TraceDAO {
      * 2300), so the set holds the row's own partition value. Emitted only once spans is that partitioned successor
      * ({@code spans_partitioned}): the legacy table has no partitions to prune, so there the subquery would be pure
      * cost. Non-v7 ids never reach spans (ingestion rejects them).
+     *
+     * <p>{@code join_algorithm = 'hash'}: the default lets ClickHouse pick {@code parallel_hash}, whose memory grows
+     * with {@code max_threads} rather than with the score rows, so every call peaked near 400 MiB at server-default
+     * threads. A single hash table keeps the peak proportional to the scores with the same latency.
      */
     @VisibleForTesting
     static final String SELECT_FEEDBACK_SCORES_STATS = """
@@ -3713,7 +3717,7 @@ class TraceDAOImpl implements TraceDAO {
                 mapFromArrays(groupArrayIf(name, kind = 'span'), groupArrayIf(value, kind = 'span')) AS span_feedback_scores
             FROM scores_per_project
             GROUP BY project_id
-            SETTINGS log_comment = '<log_comment>'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
+            SETTINGS log_comment = '<log_comment>', join_algorithm = 'hash'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
             ;
             """;
 

@@ -1,11 +1,15 @@
 package com.comet.opik.domain.topics;
 
+import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -13,64 +17,76 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static com.comet.opik.domain.topics.TopicsTestData.newId;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @DisplayName("night triage")
 class NightTriageTest {
 
-    private static final String WORKSPACE_ID = "workspace";
-    private static final LocalDate DATE = LocalDate.of(2026, 11, 2);
-    private static final TopicsNight NIGHT = TopicsNight.builder().date(DATE)
-            .start(Instant.parse("2026-11-02T02:00:00Z")).build();
-    private static final Instant DAY_BEFORE = NIGHT.windowTo().minus(Duration.ofDays(1));
-    private static final int PAUSE_FAILURES = 3;
-    private static final int PAUSE_NIGHTS = 7;
+    private final String workspaceId = RandomStringUtils.secure().nextAlphanumeric(10);
+    private final LocalDate date = LocalDate.now(ZoneOffset.UTC).minusDays(RandomUtils.secure().randomInt(1, 365));
+    private final TopicsNight night = TopicsNight.builder().date(date)
+            .start(date.atStartOfDay(ZoneOffset.UTC).toInstant().plus(Duration.ofHours(2))).build();
+    private final Instant dayBefore = night.windowTo().minus(Duration.ofDays(1));
+    private final int pauseFailures = RandomUtils.secure().randomInt(2, 6);
+    private final int pauseNights = RandomUtils.secure().randomInt(2, 10);
 
     @Test
     @DisplayName("a deleted project, a list that covers the night and a project paused by its failures are skipped "
             + "with their reason; a paused project whose last failure is older than pauseNights, or with fewer "
             + "failures, is counted")
     void skips() {
-        var gone = row(1).build();
-        var saved = row(2).windowUntil(NIGHT.windowTo()).build();
-        var paused = row(3).failedRuns(PAUSE_FAILURES).lastFailedAt(DAY_BEFORE).build();
-        var pausedLongAgo = row(4).failedRuns(PAUSE_FAILURES)
-                .lastFailedAt(NIGHT.windowTo().minus(Duration.ofDays(PAUSE_NIGHTS + 1))).build();
-        var fewFailures = row(5).failedRuns(PAUSE_FAILURES - 1).lastFailedAt(DAY_BEFORE).build();
-        var listed = row(6).build();
+        var gone = row(newId()).build();
+        var saved = row(newId()).windowUntil(night.windowTo()).build();
+        var paused = row(newId()).failedRuns(pauseFailures).lastFailedAt(dayBefore).build();
+        var pausedLongAgo = row(newId()).failedRuns(pauseFailures)
+                .lastFailedAt(night.windowTo().minus(Duration.ofDays(pauseNights + 1))).build();
+        var fewFailures = row(newId()).failedRuns(pauseFailures - 1).lastFailedAt(dayBefore).build();
+        var listed = row(newId()).build();
         var rows = List.of(gone, saved, paused, pausedLongAgo, fewFailures, listed);
 
-        var due = NightTriage.triage(rows, keys(saved, paused, pausedLongAgo, fewFailures, listed), NIGHT,
-                PAUSE_FAILURES, PAUSE_NIGHTS);
+        var due = NightTriage.triage(rows, keys(saved, paused, pausedLongAgo, fewFailures, listed), night,
+                pauseFailures, pauseNights);
 
-        assertThat(due.skipped()).isEqualTo(Map.of(
+        // Same window: the queue order falls back to the project id.
+        var candidates = Stream.of(pausedLongAgo, fewFailures, listed)
+                .sorted(Comparator.comparing(TopicProject::projectId))
+                .map(this::candidate)
+                .toList();
+        assertThat(due).isEqualTo(new NightTriage.NightDue(candidates, Map.of(
                 NightSkipReason.DELETED, List.of(key(gone)),
                 NightSkipReason.ALREADY_SAVED, List.of(key(saved)),
-                NightSkipReason.PAUSED, List.of(key(paused))));
-        assertThat(due.candidates()).extracting(NightTriage.NightCandidate::projectId)
-                .containsExactlyInAnyOrder(pausedLongAgo.projectId(), fewFailures.projectId(), listed.projectId());
+                NightSkipReason.PAUSED, List.of(key(paused)))));
     }
 
     @Test
     @DisplayName("the candidates go stalest first: no window first, then the oldest window, then by project id")
     void queueOrder() {
-        var newer = row(1).windowUntil(DAY_BEFORE).build();
-        var olderHigh = row(9).windowUntil(DAY_BEFORE.minus(Duration.ofDays(2))).build();
-        var olderLow = row(2).windowUntil(DAY_BEFORE.minus(Duration.ofDays(2))).build();
-        var never = row(5).windowUntil(null).build();
+        var olderIds = Stream.of(newId(), newId()).sorted().toList();
+        var newer = row(newId()).windowUntil(dayBefore).build();
+        var olderHigh = row(olderIds.get(1)).windowUntil(dayBefore.minus(Duration.ofDays(2))).build();
+        var olderLow = row(olderIds.get(0)).windowUntil(dayBefore.minus(Duration.ofDays(2))).build();
+        var never = row(newId()).windowUntil(null).build();
         var rows = List.of(newer, olderHigh, olderLow, never);
 
-        var due = NightTriage.triage(rows, keys(newer, olderHigh, olderLow, never), NIGHT, PAUSE_FAILURES,
-                PAUSE_NIGHTS);
+        var due = NightTriage.triage(rows, keys(newer, olderHigh, olderLow, never), night, pauseFailures,
+                pauseNights);
 
-        assertThat(due.candidates()).extracting(NightTriage.NightCandidate::projectId).containsExactly(
-                never.projectId(), olderLow.projectId(), olderHigh.projectId(), newer.projectId());
-        assertThat(due.skipped()).isEmpty();
+        assertThat(due).isEqualTo(new NightTriage.NightDue(
+                Stream.of(never, olderLow, olderHigh, newer).map(this::candidate).toList(), Map.of()));
     }
 
-    private static TopicProject.TopicProjectBuilder row(long id) {
-        return TopicProject.builder().workspaceId(WORKSPACE_ID).projectId(new UUID(0, id)).listRunId(new UUID(1, id))
-                .windowUntil(DAY_BEFORE);
+    private TopicProject.TopicProjectBuilder row(UUID projectId) {
+        return TopicProject.builder().workspaceId(workspaceId).projectId(projectId).listRunId(newId())
+                .windowUntil(dayBefore);
+    }
+
+    private NightTriage.NightCandidate candidate(TopicProject row) {
+        return NightTriage.NightCandidate.builder()
+                .workspaceId(row.workspaceId())
+                .projectId(row.projectId())
+                .windowUntil(row.windowUntil())
+                .build();
     }
 
     private static TopicProjectKey key(TopicProject row) {

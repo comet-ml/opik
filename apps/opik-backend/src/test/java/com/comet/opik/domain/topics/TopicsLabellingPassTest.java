@@ -564,6 +564,8 @@ class TopicsLabellingPassTest {
         // Inserts write nothing, so the stuck read returns the same traces on every page.
         var noopInserts = spy(traceTopicsDAO);
         doReturn(Mono.just(0L)).when(noopInserts).insert(any());
+        // The endless read's traces do not exist, so the real drop would delete every page's rows in ClickHouse.
+        doReturn(Mono.just(0)).when(noopInserts).deleteRowsOfDeletedTraces(any());
 
         assertThat(
                 label(service(stuck, noopInserts), workspaceId, projectId, Instant.now().plus(Duration.ofMinutes(5))))
