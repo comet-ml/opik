@@ -83,6 +83,21 @@ describe("prettifyMessage", () => {
     });
   });
 
+  it("returns the last complete text part of a truncated GenAI message whose parts precede its role", () => {
+    const blob = "A".repeat(200);
+    const input = `{"messages":[{"parts":[{"type":"text","content":"Be brief"}],"role":"system"},{"parts":[{"type":"text","content":"What is this?"},{"type":"blob","modality":"image","mime_type":"image/png","content":"AAAA"}],"role":"user"},{"parts":[{"type":"text","content":"A cat."}],"role":"assistant"},{"parts":[{"type":"text","content":"And this?"},{"type":"blob","modality":"image","mime_type":"image/png","content":"AAAA"}],"role":"user"},{"parts":[{"type":"blob","modality":"image","mime_type":"image/png","content":"${blob}`;
+    const output = `{"messages":[{"parts":[{"type":"text","content":"Hello"}],"role":"user"},{"parts":[{"type":"text","content":"Hi!"},{"type":"blob","modality":"audio","content":"AAAA"}],"role":"assistant","finish_reason":"stop"},{"parts":[{"type":"text","content":"Bye"},{"type":"blob","modality":"audio","content":"${blob}`;
+
+    expect(prettifyMessage(input, { type: "input" })).toEqual({
+      message: "And this?",
+      prettified: true,
+    });
+    expect(prettifyMessage(output, { type: "output" })).toEqual({
+      message: "Hi!",
+      prettified: true,
+    });
+  });
+
   it("keeps a truncated GenAI message whose last user turn has no complete text part", () => {
     const blob = "A".repeat(200);
     const input = `{"messages":[{"role":"system","parts":[{"type":"text","content":"Be brief"}]},{"role":"user","parts":[{"type":"blob","modality":"image","mime_type":"image/png","content":"${blob}`;

@@ -663,10 +663,43 @@ const TEXT_PART_PATTERNS = [
 ];
 
 /**
+ * Returns the bounds of the JSON object that encloses the given index of a possibly truncated JSON
+ * string: from its opening brace to its closing brace, or to the end of the string when truncation
+ * cut it off.
+ */
+const findEnclosingJsonObject = (
+  jsonString: string,
+  index: number,
+): { start: number; end: number } => {
+  const openBraces: number[] = [];
+  let start = 0;
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < jsonString.length; i++) {
+    if (i === index) {
+      start = last(openBraces) ?? 0;
+      depth = openBraces.length;
+    }
+    const char = jsonString[i];
+    if (inString) {
+      if (char === "\\") i++;
+      else if (char === '"') inString = false;
+    } else if (char === '"') inString = true;
+    else if (char === "{") openBraces.push(i);
+    else if (char === "}") {
+      openBraces.pop();
+      if (i > index && openBraces.length < depth) return { start, end: i + 1 };
+    }
+  }
+  return { start, end: jsonString.length };
+};
+
+/**
  * GenAI semantic-convention messages in a truncated JSON string: returns the last complete text part
  * of the last user message (input) or assistant message (output). A large inline blob part gets the
  * payload truncated, so the string can't be parsed and the generic field scan would pick the first
- * text it finds, usually the system prompt. Returns null when that message has typed parts but no
+ * text it finds, usually the system prompt. The message is the whole object that holds the role key,
+ * so `parts` may come before or after `role`. Returns null when that message has typed parts but no
  * complete text part (e.g. an image-only turn), so the caller skips the generic scan, and undefined
  * when the string holds no such message, so other formats keep the generic scan.
  */
@@ -677,13 +710,15 @@ const extractLastTextPartFromTruncatedJson = (
   if (!jsonString.includes('"parts":')) return undefined;
 
   const role = config.type === "input" ? "user" : "assistant";
-  const start = jsonString.lastIndexOf(`"role":"${role}"`);
-  if (start === -1) return undefined;
-  const end = jsonString.indexOf('"role":', start + 1);
-  const message = jsonString.slice(start, end === -1 ? undefined : end);
+  const roleIndex = jsonString.lastIndexOf(`"role":"${role}"`);
+  if (roleIndex === -1) return undefined;
+  const { start, end } = findEnclosingJsonObject(jsonString, roleIndex);
+  const message = jsonString.slice(start, end);
   // GenAI semantic-convention parts carry a type; other formats such as Gemini's
   // `parts: [{ text }]` are left to the generic field scan
-  if (!message.includes('"type":"')) return undefined;
+  if (!message.includes('"parts":') || !message.includes('"type":"')) {
+    return undefined;
+  }
 
   const texts = TEXT_PART_PATTERNS.flatMap((pattern) =>
     [...message.matchAll(pattern)].map((match) => ({
