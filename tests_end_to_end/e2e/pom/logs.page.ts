@@ -1135,16 +1135,21 @@ export class LogsPage {
   }
 
   /**
-   * The Estimated cost cell of a trace row.
+   * The Estimated cost cell of a row — a trace, a span or a thread.
    *
    * The same cell {@link explainCell} addresses under the `cost` kind, named
    * for what it renders rather than for the Ollie affordance that happens to
    * live in it — a spec asserting the table's own cost column should not have
    * to ask for an "explain cell". Delegates rather than repeating the
    * `data-cell-id` so the column id stays declared once, in `EXPLAIN_COLUMN`.
+   *
+   * `rowId` is whatever the shared `DataTable` stamped as `data-row-id`, which
+   * is the entity id of the row the active tab lists: the Traces and Threads
+   * tabs render one cost column and so does the Spans tab, where the id is a
+   * span's.
    */
-  estimatedCostCell(traceId: string): Locator {
-    return this.explainCell(traceId, 'cost');
+  estimatedCostCell(rowId: string): Locator {
+    return this.explainCell(rowId, 'cost');
   }
 
   /**

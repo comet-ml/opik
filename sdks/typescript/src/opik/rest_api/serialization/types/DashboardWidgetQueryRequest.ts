@@ -10,11 +10,15 @@ export const DashboardWidgetQueryRequest: core.serialization.ObjectSchema<
 > = core.serialization.object({
     intervalStart: core.serialization.property("interval_start", core.serialization.date().optional()),
     intervalEnd: core.serialization.property("interval_end", core.serialization.date().optional()),
+    input: core.serialization.string().optional(),
+    version: core.serialization.number().optional(),
 });
 
 export declare namespace DashboardWidgetQueryRequest {
     export interface Raw {
         interval_start?: string | null;
         interval_end?: string | null;
+        input?: string | null;
+        version?: number | null;
     }
 }

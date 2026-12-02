@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { test as baseTest } from './suite-sidebar-conversation.fixture';
+import { test as baseTest } from './otel-scope-metadata-spans.fixture';
 import { shouldLeaveArtifacts } from '../core/artifacts';
 
 /** How long a just-exported OTLP span may take to become queryable. */
@@ -438,4 +438,4 @@ export const test = baseTest.extend<OtlpEnvironmentSpansFixtures>({
   },
 });
 
-export { expect } from './suite-sidebar-conversation.fixture';
+export { expect } from './otel-scope-metadata-spans.fixture';

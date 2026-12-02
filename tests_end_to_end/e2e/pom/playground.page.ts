@@ -32,6 +32,29 @@ const escapeForRegExp = (literal: string): string =>
 /** Empty-state text an output cell shows until its row has been run. */
 const IDLE_CELL_TEXT = 'No runs yet';
 
+/** What a model picker's trigger reads when nothing is selected. */
+export const EMPTY_MODEL_PICKER_TEXT = 'Select an LLM model';
+
+/**
+ * A matcher for the model name a picker's trigger displays, anchored at its END.
+ *
+ * `getSelectedModelInfo` renders either the bare model name or
+ * `<provider label> <model name>` depending on the picker's `compact` prop —
+ * the Playground's card picker is compact, the rule editor's is not — and which
+ * of the two is on screen is not the fact a caller asking "is the trigger on
+ * this model" wants to pin. Anchoring at the end admits both shapes while
+ * staying exact about the model itself.
+ *
+ * Exactness is load-bearing rather than tidiness. OpenRouter ids are prefixes
+ * of one another (`openai/o3-mini` of `openai/o3-mini-high`), so a
+ * `toContainText` would be satisfied by a trigger that had silently substituted
+ * the longer id — which is the rewrite these assertions exist to catch — and a
+ * mere non-emptiness check would also pass for {@link EMPTY_MODEL_PICKER_TEXT}.
+ */
+export function modelPickerShows(model: string): RegExp {
+  return new RegExp(`(^|\\s)${escapeForRegExp(model)}$`);
+}
+
 /**
  * A failed run surfaces as the output cell's own value — `processCombination` catches and
  * writes `error.message` there, with no flag to distinguish it from a real completion, so
@@ -2757,6 +2780,70 @@ export class PlaygroundPage {
    */
   modelOption(label: string): Locator {
     return this.page.getByRole('listbox').getByRole('option', { name: label, exact: true });
+  }
+
+  /**
+   * The open, SEARCHED picker's group for one provider, by its accessible name.
+   *
+   * Only meaningful while the search box holds text: with it empty the picker
+   * renders a provider ROW per group whose options live in a hover popover, and
+   * with it filled it renders a flat list of labelled `SelectGroup`s — which is
+   * the shape with a group to address. Radix takes the name from the group's
+   * `SelectLabel`, so this is also how a caller asserts WHICH label a group
+   * carries: the name is matched exactly, so `OpenRouter` and
+   * `OpenRouter (EU)` are two different groups and a `toHaveCount(0)` on one is
+   * a real claim about the other.
+   */
+  modelOptionGroup(providerGroup: string): Locator {
+    return this.page
+      .getByRole('listbox')
+      .getByRole('group', { name: providerGroup, exact: true });
+  }
+
+  /**
+   * Every option the open, searched picker lists under one provider group, by
+   * label, sorted.
+   *
+   * Sorted so a caller can compare the whole answer rather than hunt for its
+   * own rows in it: "the list offers the models it should" and "it offers
+   * NOTHING ELSE" are the two halves of the same claim, and only an equality
+   * against the full collection makes the second one. Order is dropped on
+   * purpose — `sortProviderModels` puts `openrouter/`-routed ids first and then
+   * sorts by locale, which is a separate claim from which models are offered
+   * and would make every expectation here depend on a collation this suite does
+   * not pin.
+   *
+   * Asserts the group resolved to exactly one element first, so an ambiguous or
+   * absent group fails here instead of returning `[]` — which would otherwise
+   * read as "the region filtered everything out".
+   */
+  async offeredModelLabels(providerGroup: string): Promise<string[]> {
+    return test.step(`read the models offered under "${providerGroup}"`, async () => {
+      const group = this.modelOptionGroup(providerGroup);
+      await expect(
+        group,
+        `the picker lists exactly one "${providerGroup}" group`,
+      ).toHaveCount(1);
+      const labels = await group.getByRole('option').allTextContents();
+      return labels.map((label) => label.trim()).sort();
+    });
+  }
+
+  /**
+   * The line a variant's model picker shows when the workspace's OpenRouter
+   * region does not serve the model the card is on (opik#9882).
+   *
+   * Scoped to the variant card rather than taken off the page: every
+   * `PromptModelSelect` on screen mounts its own, so a page with two variants
+   * has two and an unscoped read could answer for the wrong one.
+   *
+   * Returned as a Locator because the absence of this line is as much a claim
+   * as its text: `PromptModelSelect` renders the element only when
+   * `getModelUnavailableReason` answers, so a served model must produce
+   * `toHaveCount(0)` here, not an empty string.
+   */
+  modelUnavailableReason(index = 0): Locator {
+    return this.variantCard(index).getByTestId('model-unavailable-reason');
   }
 
   private async readStoredState(): Promise<{

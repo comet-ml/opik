@@ -1,6 +1,8 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from '@playwright/test';
 import { loadEnvConfig } from '../config/env.config';
+import { ensureBuiltInProviderKey, ensureCustomProviderKey } from '../core/provider-keys';
+import { refuseRealSecret } from '../core/secret-guard';
 
 /**
  * Provider name as shown in the FE. Must match `ProviderGridOption.label`
@@ -58,8 +60,8 @@ export interface CustomProviderConfig {
 
 /**
  * Workspace Configuration → AI Providers tab. Used by provider-sanity tests
- * for UI self-provisioning of provider keys: read the key from env, navigate
- * here, add it if absent. Idempotent.
+ * to make sure a provider key exists: read the key from env, check the
+ * deployment offers the provider here, add the key if absent. Idempotent.
  */
 export class ConfigurationPage {
   constructor(private readonly page: Page) {}
@@ -143,6 +145,12 @@ export class ConfigurationPage {
     });
   }
 
+  // The table was read before the REST write and does not refetch on its own.
+  private async reloadAiProviders(): Promise<void> {
+    await this.page.reload();
+    await this.page.getByTestId('ai-providers-tabpanel').waitFor({ state: 'visible' });
+  }
+
   /**
    * Read the configured providers by inspecting `data-provider` attributes on
    * row cells. The tabpanel arrives visible before its row list resolves; if
@@ -169,8 +177,10 @@ export class ConfigurationPage {
   }
 
   /**
-   * Add a provider's API key via the UI. Idempotent: if the provider is already
-   * in the table, no-ops.
+   * Make sure a provider has an API key. Idempotent: if the provider is already
+   * in the table, no-ops. The dialog is only used to check the provider is
+   * offered; the key itself goes in through the REST API, so it is never typed
+   * (see `refuseRealSecret`).
    *
    * Returns `false` when the deployment doesn't offer this provider in the
    * add-provider dialog — restricted environments expose only a subset of
@@ -208,20 +218,13 @@ export class ConfigurationPage {
         .waitFor({ state: 'visible', timeout: 2_000 })
         .then(() => true)
         .catch(() => false);
-      if (!offered) {
-        await this.page.keyboard.press('Escape');
-        await dialog.waitFor({ state: 'hidden' });
-        return false;
-      }
-      await providerButton.click();
-
-      // Step 2: API key input. The textbox accessible name follows
-      // "<Provider> API Key" exactly (verified during Phase 3 discovery).
-      await dialog.getByRole('textbox', { name: `${provider} API Key` }).fill(apiKey);
-      await dialog.getByRole('button', { name: 'Add provider', exact: true }).click();
+      await this.page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'hidden' });
+      if (!offered) return false;
 
-      // Wait for the new row to land in the table.
+      await ensureBuiltInProviderKey(providerType, apiKey);
+      await this.reloadAiProviders();
+
       await expect
         .poll(async () => this.hasProvider(provider), {
           timeout: 15_000,
@@ -344,10 +347,12 @@ export class ConfigurationPage {
   }
 
   /**
-   * Add a Custom (vLLM / OpenAI-compatible) provider via the UI. Distinct from
+   * Add a Custom (vLLM / OpenAI-compatible) provider. Distinct from
    * `ensureProviderConfigured` because Custom providers carry a user-defined
    * provider_name and require URL + Models list fields. Idempotent: if a row
-   * matching the same provider_name is already present, no-ops.
+   * matching the same provider_name is already present, no-ops. A static key
+   * goes in through the REST API like `ensureProviderConfigured`; OAuth2 mode
+   * still fills the dialog, whose credentials are the mock service's.
    *
    * Returns `false` when the deployment doesn't offer the Custom option in the
    * dialog (its feature toggle is off), mirroring `ensureProviderConfigured` so
@@ -361,17 +366,19 @@ export class ConfigurationPage {
       const dialog = await this.openAddCustomProviderDialog();
       if (dialog === null) return false;
 
-      await dialog.getByRole('textbox', { name: 'Provider name' }).fill(config.providerName);
-      await dialog.getByRole('textbox', { name: 'URL', exact: true }).fill(config.baseUrl);
-      await dialog.getByRole('textbox', { name: 'Models list' }).fill(config.models);
       if (config.auth) {
+        await dialog.getByRole('textbox', { name: 'Provider name' }).fill(config.providerName);
+        await dialog.getByRole('textbox', { name: 'URL', exact: true }).fill(config.baseUrl);
+        await dialog.getByRole('textbox', { name: 'Models list' }).fill(config.models);
         await this.fillAuthSection(dialog, config.auth);
+        await dialog.getByRole('button', { name: 'Add provider', exact: true }).click();
+        await dialog.waitFor({ state: 'hidden' });
       } else {
-        await dialog.getByRole('textbox', { name: 'API key' }).fill(config.apiKey ?? '');
+        await this.page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        await ensureCustomProviderKey(config);
+        await this.reloadAiProviders();
       }
-
-      await dialog.getByRole('button', { name: 'Add provider', exact: true }).click();
-      await dialog.waitFor({ state: 'hidden' });
 
       await expect
         .poll(async () => this.hasCustomProvider(config.providerName), {
@@ -461,6 +468,7 @@ export class ConfigurationPage {
       await this.page.getByRole('option', { name: 'Service account', exact: true }).click();
       await dialog.getByRole('textbox', { name: 'Token URL' }).fill(auth.tokenUrl);
       await dialog.getByTestId('auth-service-account-username').fill(auth.username);
+      refuseRealSecret(auth.password, 'password');
       await dialog.getByTestId('auth-service-account-password').fill(auth.password);
     });
   }
@@ -496,6 +504,7 @@ export class ConfigurationPage {
 
   private async fillCredentialValue(dialog: Locator, key: string, value: string): Promise<void> {
     const row = await this.credentialRow(dialog, key);
+    refuseRealSecret(value, key);
     await row.getByTestId('auth-credential-value').fill(value);
   }
 
@@ -556,6 +565,7 @@ export class ConfigurationPage {
         ).toHaveCount(before + i + 1);
         const row = before + i;
         if (rows[i].key !== '') await this.headerKeyInputs(dialog).nth(row).fill(rows[i].key);
+        refuseRealSecret(rows[i].value, `header ${rows[i].key}`);
         if (rows[i].value !== '') await this.headerValueInputs(dialog).nth(row).fill(rows[i].value);
       }
     });

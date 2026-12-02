@@ -897,6 +897,68 @@ export interface OtelSpanSeed {
    * a reported cost — see {@link OtelDoubleAttribute}.
    */
   attributes: Record<string, OtelAttributeValue>;
+  /**
+   * Attributes whose OTLP `AnyValue` is stated in FULL, for the spans whose
+   * subject is the encoding itself.
+   *
+   * A second map rather than a widening of `attributes`, which exists precisely
+   * so a caller never spells the wire format. Both reasons the doc comment above
+   * gives for hiding it still hold for every ordinary seed — and neither can
+   * hold for a seed that is ABOUT the wire format: `{ arrayValue: { values: [
+   * { intValue: '7' }, { boolValue: true } ] } }` and the JSON string `'[7,
+   * true]'` are two different exports that must store the same value, and no
+   * scalar vocabulary can express the first at all. Keeping them apart means
+   * `attributes` stays unambiguous (a `number` is an `intValue`, always) instead
+   * of becoming a union a reader has to disambiguate at every call site.
+   *
+   * Merged into one attribute list on the wire, so a key stated in both maps
+   * would be exported twice and silently resolved by whichever the mapper read
+   * last. `postOtelSpans` refuses that rather than letting it decide an
+   * assertion.
+   */
+  anyValueAttributes?: Record<string, OtelAnyValue>;
+}
+
+/**
+ * One OTLP `AnyValue` as proto3 JSON, every case the encoding has.
+ *
+ * Only the ingestion endpoint's own callers need this; see
+ * `anyValueAttributes`. The three structured cases are the ones with no scalar
+ * spelling, and the ones the backend's `toJsonNode` recurses through:
+ *
+ *  - `arrayValue` — a JSON array of ANY element type. Before opik#9911 every
+ *    element was read with `getStringValue()`, so a typed array flattened to
+ *    `[""]` per element rather than being rejected.
+ *  - `kvlistValue` — a JSON object, last duplicate key winning. The shape the
+ *    GenAI semantic conventions send `gen_ai.input.messages` and
+ *    `gen_ai.output.messages` as.
+ *  - `bytesValue` — base64 on the wire (proto3 JSON encodes `bytes` that way,
+ *    the same reason `postOtelSpans` converts its ids), and base64 in storage.
+ *
+ * `intValue` carries a STRING for the reason `toOtelAnyValue` gives: proto3 JSON
+ * represents int64 as a string, and a large count sent as a bare number
+ * overflows silently. `doubleValue` is a real JSON number — it is a
+ * proto3 `double`, which proto3 JSON does encode as a number.
+ *
+ * `VALUE_NOT_SET` is deliberately absent. It is a real case of the proto
+ * (`{ key, value: {} }`, which the backend logs and skips), but an empty object
+ * is assignable to far too much to be a useful member of this union — a caller
+ * who means it should send `{}` cast at the call site, where the intent is
+ * visible, rather than have every other member silently accept a typo.
+ */
+export type OtelAnyValue =
+  | { stringValue: string }
+  | { intValue: string }
+  | { doubleValue: number }
+  | { boolValue: boolean }
+  | { bytesValue: string }
+  | { arrayValue: { values: OtelAnyValue[] } }
+  | { kvlistValue: { values: OtelKeyValue[] } };
+
+/** One entry of an OTLP `kvlistValue`, or of a span's own attribute list. */
+export interface OtelKeyValue {
+  key: string;
+  value: OtelAnyValue;
 }
 
 /**
@@ -932,6 +994,70 @@ export interface OtelExportSpanSeed {
    * multi-project export deterministic — see the note in the spec.
    */
   otelTraceIdHex?: string;
+}
+
+/**
+ * One span of a `postOtelResourceExport` export — the full OTLP envelope, where
+ * the RESOURCE and the INSTRUMENTATION SCOPE above the span are the subject.
+ *
+ * A third span seed rather than a widening of either sibling, because the two
+ * existing ones each flatten away a level this one has to drive.
+ * `postOtelSpans` collapses the resource entirely (it sets no `resource` at all)
+ * and takes one scope NAME with no version; `postOtelExport` carries resource
+ * attributes but exactly one anonymous scope and no parent links. opik#9949
+ * copies resource attributes and the scope onto every span of their own
+ * scopeSpans block, so which level a value was sent at, and which block it was
+ * sent in, is exactly what an assertion here turns on — a seed that cannot
+ * express two scopes under one resource cannot tell a per-scope value from a
+ * batch-wide one at all.
+ */
+export interface OtelResourceSpanSeed {
+  name: string;
+  /** This span's OWN attributes — the level that must beat the resource copy. */
+  attributes?: Record<string, string | number>;
+  /**
+   * The `name` of this span's parent, within the same export.
+   *
+   * By seed name rather than by id because the ids are minted inside the
+   * exporter: a caller spelling its own `spanId`s would be describing the
+   * protocol again, which is the thing every seed here exists to avoid. The
+   * exporter resolves the name and refuses one it cannot find.
+   *
+   * Load-bearing and not decoration. The trace an export mints takes its
+   * metadata from the span with NO parent (`OpenTelemetryServiceImpl` filters
+   * `parentSpanId() == null`, dedups by trace id and lets the first root win),
+   * so a flat export of three parentless spans sharing one OTLP trace id makes
+   * which span the trace copied a race. Naming a parent is what makes the
+   * root — and therefore the trace's metadata — deterministic.
+   */
+  parentName?: string;
+}
+
+/** One instrumentation scope of a `postOtelResourceExport` resource, with its spans. */
+export interface OtelResourceScopeSeed {
+  /**
+   * The scope name. Also what the service stores as `metadata.integration`, for
+   * EVERY name and not only ones it recognises — and, unlike
+   * `otel.scope.name`, taken batch-wide from the FIRST scope of the export. A
+   * two-scope export is the only shape that can tell those two apart.
+   */
+  name?: string;
+  /** The scope version, stored as `otel.scope.version`. Blank values are not copied. */
+  version?: string;
+  spans: OtelResourceSpanSeed[];
+}
+
+/** One `resourceSpans` block of a `postOtelResourceExport` export. */
+export interface OtelResourceSeed {
+  /**
+   * The resource's attributes — service-wide facts a Collector sets once.
+   *
+   * Only the NAMESPACED ones outside the `opik.` prefix are copied into span
+   * metadata (`isCopiedResourceAttribute`), so a flat key and an `opik.*` key
+   * are both legitimate seeds whose expected outcome is absence.
+   */
+  attributes?: Record<string, string | number>;
+  scopes: OtelResourceScopeSeed[];
 }
 
 /** One span of a project-scoped read, carrying what OTLP routing is asserted on. */
@@ -1362,6 +1488,31 @@ export interface TracePayload {
 }
 
 /**
+ * A trace's stored `metadata` and the thread it was routed to.
+ *
+ * Separate from `TracePayload`, which asks what an UPDATE preserved and carries
+ * no `thread_id` at all. The question here is what an OTLP export's ROOT SPAN
+ * handed up to the trace it minted: `OpenTelemetryServiceImpl` copies the root
+ * span's whole metadata onto the trace and reads `thread_id` out of that same
+ * metadata to route the trace into a thread. So the two fields are written by
+ * one mechanism and have to be read together — a resource attribute that leaked
+ * into metadata under the key `thread_id` would move every trace of that
+ * service into a thread nobody asked for, and the metadata read alone cannot
+ * see it.
+ *
+ * `metadata` is a typed record rather than `unknown` because every caller
+ * asserts over its keys; `threadId` is `null`, never defaulted to a string, for
+ * the reason the shapes above give — an unthreaded trace and one threaded to
+ * the empty string are different answers.
+ */
+export interface TraceMetadataRef {
+  id: string;
+  name: string;
+  metadata: Record<string, unknown> | null;
+  threadId: string | null;
+}
+
+/**
  * Whether a trace was CLOSED, and what it says went wrong.
  *
  * Separate from `TracePayload` because the question is different: that shape
@@ -1418,6 +1569,41 @@ export interface SpanPayload {
   output: Record<string, unknown> | null;
   metadata: Record<string, unknown> | null;
   tags: string[] | null;
+  /**
+   * The cost the server has stored for this span, or `null` when it stored
+   * none.
+   *
+   * `SpanCostRef` already carries a cost, and this is here anyway because the
+   * two reads answer different questions. That one is read off the LISTING, for
+   * a spec asserting what server-side pricing resolved; this is the by-id read,
+   * for a spec asserting what a sequence of WRITES left in the row — which is
+   * the only read that can be taken between two writes, and the only one that
+   * can be paired with the version below.
+   *
+   * `null` rather than 0, for the reason `SpanCostRef` gives: a span the server
+   * attributed no cost to and a span billed at zero are different answers, and
+   * `SpanJsonRowMapper` maps a stored 0 to an absent cost unless the
+   * organization's own price rows set it. A caller that defaulted this to 0
+   * could not tell a cleared cost from a free one.
+   */
+  totalEstimatedCost: number | null;
+  /**
+   * `total_estimated_cost_version` — the stamp that says the cost above was
+   * computed by Opik rather than sent by the client, and from which prices.
+   *
+   * Read by nothing else in the estate, and it decides real behaviour:
+   * `isManualCost` is exactly "a cost with a blank version", so this is what
+   * says whether a later update is allowed to recompute the cost. A
+   * client-supplied cost mislabelled as Opik-priced is invisible on the page
+   * and mis-prices the span on the next write.
+   *
+   * `null` means the server sent no value, which is how it spells a BLANK
+   * version (`StringUtils.defaultIfBlank(..., null)`) — i.e. "this cost is the
+   * client's". An empty string is kept as an empty string rather than folded
+   * into `null`, so a build that started sending one is visible rather than
+   * read as the status quo.
+   */
+  totalEstimatedCostVersion: string | null;
 }
 
 /** One conversation thread as `GET /v1/private/traces/threads/retrieve` answers it. */
@@ -3186,6 +3372,59 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       if (isNotFoundError(err)) return null;
       throw err;
     }
+  };
+
+  /**
+   * Every span of a project with the whole set of fields a tracker writes —
+   * the one read behind `listTrackedSpans` and `waitForNamedSpans`.
+   *
+   * Shared rather than copied because the two differ only in whether they wait:
+   * a second copy of this mapping would be a second place for a `?? null` to
+   * drift into a `?? 0`, and the waiting caller is a SEED, so a field that went
+   * missing only on its side would turn a failed export into a silently
+   * half-built fixture.
+   *
+   * `withRateLimitRetry`, for the reason `listSpanIdsPage` takes it: paging a
+   * whole project is a burst of reads against a per-workspace limit
+   * (`getSpans:{workspaceId}`), and this is the read a spec polls while waiting
+   * for a seed to become queryable — so on a shared cloud workspace it is the
+   * likeliest caller to meet a 429. Unretried, that 429 surfaces from inside
+   * the caller's `expect.poll` and fails the test outright, which reads exactly
+   * like the spans never arriving.
+   */
+  const listTrackedSpansFor = async (projectId: string): Promise<TrackedSpanRef[]> => {
+    const content = await withRateLimitRetry(() =>
+      fetchAllPages(
+        (page) =>
+          opik.api.spans.getSpansByProject({
+            projectId,
+            page,
+            size: 100,
+          }),
+        100,
+      ),
+    );
+    return content.map((s) => ({
+      id: String(s.id ?? ''),
+      name: s.name ?? '',
+      traceId: String(s.traceId ?? ''),
+      parentSpanId: s.parentSpanId ? String(s.parentSpanId) : null,
+      type: s.type ?? null,
+      tags: s.tags ?? null,
+      model: s.model ?? null,
+      provider: s.provider ?? null,
+      usage: s.usage ?? null,
+      totalEstimatedCost: s.totalEstimatedCost ?? null,
+      input: (s.input ?? null) as Record<string, unknown> | null,
+      output: (s.output ?? null) as Record<string, unknown> | null,
+      metadata: (s.metadata ?? null) as Record<string, unknown> | null,
+      errorInfo: s.errorInfo
+        ? {
+            exceptionType: s.errorInfo.exceptionType,
+            message: s.errorInfo.message ?? null,
+          }
+        : null,
+    }));
   };
 
   /**
@@ -6906,6 +7145,29 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     },
 
     /**
+     * `GET /v1/private/traces/{id}`, reduced to the metadata and the thread —
+     * see `TraceMetadataRef`.
+     *
+     * Returns null on 404, like the two reads above it: a trace an OTLP export
+     * minted is queryable a moment after the endpoint answered 200, so callers
+     * poll rather than treating an immediate miss as a failure.
+     */
+    async getTraceMetadata(traceId: string): Promise<TraceMetadataRef | null> {
+      try {
+        const t = await opik.api.traces.getTraceById(traceId);
+        return {
+          id: String(t.id ?? ''),
+          name: t.name ?? '',
+          metadata: (t.metadata ?? null) as Record<string, unknown> | null,
+          threadId: t.threadId ?? null,
+        };
+      } catch (err) {
+        if (isNotFoundError(err)) return null;
+        throw err;
+      }
+    },
+
+    /**
      * `GET /v1/private/traces/{id}`, reduced to the fields that say whether the
      * writer ever closed the trace — see `TraceLifecycle`.
      */
@@ -7029,6 +7291,47 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     },
 
     /**
+     * The named spans of a project, once EVERY one of them is queryable.
+     *
+     * For a SEED that has to read its own write back — an OTLP export whose
+     * trace id the service minted, so the only way to learn it is to look at
+     * the stored spans. A fixture cannot reach `expect.poll`: its setup runs
+     * outside a test's assertion context, where a failed `expect` reports as an
+     * internal error rather than as the seed having failed. So the wait lives
+     * here, and the message it throws is a sentence about the export.
+     *
+     * Waits for ALL the names, not the first: an export's spans become
+     * queryable independently, and a seed that resolved a trace id from the one
+     * span that had landed would hand over a half-visible project for the
+     * assertions to race. Returns exactly the named spans, so a caller can
+     * still assert the project's whole population itself — this is the seed's
+     * own check, not a substitute for it.
+     */
+    async waitForNamedSpans(args: {
+      projectId: string;
+      names: string[];
+      timeoutMs?: number;
+    }): Promise<TrackedSpanRef[]> {
+      const wanted = new Set(args.names);
+      const deadline = Date.now() + (args.timeoutMs ?? 60_000);
+      let seen: string[] = [];
+      for (;;) {
+        const stored = await listTrackedSpansFor(args.projectId);
+        const named = stored.filter((span) => wanted.has(span.name));
+        if (named.length === wanted.size) return named;
+        seen = named.map((span) => span.name);
+        if (Date.now() > deadline) {
+          const missing = args.names.filter((name) => !seen.includes(name));
+          throw new Error(
+            `waitForNamedSpans: ${missing.length} of ${args.names.length} span(s) never became ` +
+              `queryable in project ${args.projectId} — missing ${missing.join(', ')}`,
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+    },
+
+    /**
      * Every span in a project, with the whole set of fields a tracker writes.
      *
      * Project-wide and unfiltered on purpose. A spec about an integration
@@ -7040,45 +7343,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * identically to "the tracker wrote nothing".
      */
     async listTrackedSpans(args: { projectId: string }): Promise<TrackedSpanRef[]> {
-      // `withRateLimitRetry`, for the reason `listSpanIdsPage` takes it: paging
-      // a whole project is a burst of reads against a per-workspace limit
-      // (`getSpans:{workspaceId}`), and this is the method a spec polls while
-      // waiting for a seed to become queryable — so on a shared cloud workspace
-      // it is the likeliest caller to meet a 429. Unretried, that 429 surfaces
-      // from inside the caller's `expect.poll` and fails the test outright,
-      // which reads exactly like the spans never arriving.
-      const content = await withRateLimitRetry(() =>
-        fetchAllPages(
-          (page) =>
-            opik.api.spans.getSpansByProject({
-              projectId: args.projectId,
-              page,
-              size: 100,
-            }),
-          100,
-        ),
-      );
-      return content.map((s) => ({
-        id: String(s.id ?? ''),
-        name: s.name ?? '',
-        traceId: String(s.traceId ?? ''),
-        parentSpanId: s.parentSpanId ? String(s.parentSpanId) : null,
-        type: s.type ?? null,
-        tags: s.tags ?? null,
-        model: s.model ?? null,
-        provider: s.provider ?? null,
-        usage: s.usage ?? null,
-        totalEstimatedCost: s.totalEstimatedCost ?? null,
-        input: (s.input ?? null) as Record<string, unknown> | null,
-        output: (s.output ?? null) as Record<string, unknown> | null,
-        metadata: (s.metadata ?? null) as Record<string, unknown> | null,
-        errorInfo: s.errorInfo
-          ? {
-              exceptionType: s.errorInfo.exceptionType,
-              message: s.errorInfo.message ?? null,
-            }
-          : null,
-      }));
+      return listTrackedSpansFor(args.projectId);
     },
 
     /**
@@ -7372,6 +7637,24 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
        * silent about. A tags-only PATCH cannot show which side won a payload.
        */
       metadata?: Record<string, unknown>;
+      /**
+       * `total_estimated_cost` — a cost the CLIENT is asserting, as an SDK that
+       * priced the call itself sends it.
+       *
+       * Sent only when supplied, and `0` is a value this sends rather than
+       * omits. That is the whole point of it: opik#9359 rewrote which side of
+       * the span merge decides the stored cost, and the case it changed is a
+       * cost of **0** arriving on an update — which pre-9359 `multiIf` chains
+       * discarded in favour of whatever was already stored, so a cost zeroed by
+       * its producer kept showing the previous amount. A parameter that treated
+       * 0 as "not supplied" could not reach that branch at all.
+       *
+       * The model/usage counterpart is deliberately absent: `createSpan` has
+       * `model`, `provider` and `usage` for the spans whose price the server is
+       * meant to resolve, and an update that re-prices a span is a different
+       * question from this one.
+       */
+      totalEstimatedCost?: number;
     }): Promise<RawApiResult> {
       const { status, message } = await rawFetch('PATCH', `/v1/private/spans/${args.spanId}`, {
         body: {
@@ -7381,6 +7664,11 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           ...(args.output === undefined ? {} : { output: args.output }),
           ...(args.tags === undefined ? {} : { tags: args.tags }),
           ...(args.metadata === undefined ? {} : { metadata: args.metadata }),
+          // `=== undefined`, never a truthiness test: a cost of 0 is the value
+          // this parameter exists to be able to send. See its doc comment.
+          ...(args.totalEstimatedCost === undefined
+            ? {}
+            : { total_estimated_cost: args.totalEstimatedCost }),
         },
       });
       return { status, message };
@@ -7441,6 +7729,17 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         // and one whose tags an update wiped are precisely what a caller here
         // is telling apart.
         tags: Array.isArray(s.tags) ? s.tags.map(String) : null,
+        // Typeof-checked rather than `?? null`: 0 is a value the server can
+        // legitimately send for a cost (the organization-priced free span), and
+        // `|| null` would erase it — so the test is spelled out to make the
+        // choice explicit. Anything non-numeric, the key being absent included,
+        // is "the server stored no cost".
+        totalEstimatedCost:
+          typeof s.total_estimated_cost === 'number' ? s.total_estimated_cost : null,
+        totalEstimatedCostVersion:
+          typeof s.total_estimated_cost_version === 'string'
+            ? s.total_estimated_cost_version
+            : null,
       };
     },
 
@@ -7481,6 +7780,15 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           output: (s.output ?? null) as Record<string, unknown> | null,
           metadata: (s.metadata ?? null) as Record<string, unknown> | null,
           tags: Array.isArray(s.tags) ? s.tags.map(String) : null,
+          // Mapped exactly as `getSpanPayload` does, and for the same reason: 0
+          // is a cost the server can legitimately send, so `?? null` would
+          // erase it.
+          totalEstimatedCost:
+            typeof s.total_estimated_cost === 'number' ? s.total_estimated_cost : null,
+          totalEstimatedCostVersion:
+            typeof s.total_estimated_cost_version === 'string'
+              ? s.total_estimated_cost_version
+              : null,
         },
       };
     },
@@ -9940,6 +10248,21 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       if (args.spans.length === 0) {
         throw new Error('postOtelSpans: an export with no spans is a no-op the backend answers 200 for');
       }
+      // A key in both maps would go on the wire twice, and the mapper would
+      // resolve it to whichever copy it read last — so an assertion about the
+      // structured encoding could silently be reading the scalar one. Refused
+      // here, where the seed is still legible, rather than at the assertion.
+      for (const span of args.spans) {
+        const collisions = Object.keys(span.anyValueAttributes ?? {}).filter(
+          (key) => key in span.attributes,
+        );
+        if (collisions.length > 0) {
+          throw new Error(
+            `postOtelSpans: span '${span.name}' states ${collisions.join(', ')} in both ` +
+              '`attributes` and `anyValueAttributes`; one attribute key must have one value',
+          );
+        }
+      }
       // One OTLP trace id for the batch and one span id each. These are the
       // ids the PROTOCOL needs; what the spans are actually stored under is
       // decided by `opik.trace_id` above and by `convertOtelIdToUUIDv7`.
@@ -9977,6 +10300,11 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
                         key,
                         value: toAnyValue(value),
                       })),
+                      // Stated `AnyValue`s, passed through untouched — the
+                      // whole point of the second map. Collision-checked above.
+                      ...Object.entries(span.anyValueAttributes ?? {}).map(
+                        ([key, value]) => ({ key, value }),
+                      ),
                     ],
                   })),
                 },
@@ -10097,6 +10425,138 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
               ],
             },
           ],
+        },
+      );
+    },
+
+    /**
+     * `POST /v1/private/otel/v1/traces` for an export whose RESOURCE and
+     * INSTRUMENTATION SCOPE levels are the subject — opik#9949, which copies
+     * both onto the spans beneath them as metadata.
+     *
+     * The third of the three exporters here, and the only one that can express
+     * the envelope whole: a list of `resourceSpans`, each with its own resource
+     * attributes and its own list of named, versioned `scopeSpans`, and spans
+     * that can name a parent. See `OtelResourceSpanSeed` for why neither
+     * sibling could be widened into this instead.
+     *
+     * Four things it does deliberately:
+     *
+     *  - **One OTLP trace id for the whole export**, as a Collector batch has.
+     *    Not per span, and not optional: every seed here is about one trace's
+     *    worth of spans under one or more scopes, and the per-span id
+     *    `postOtelExport` offers exists only to fan an export across PROJECTS,
+     *    which is a different question (`traces.otel-project-routing`).
+     *  - **No `opik.trace_id` anywhere.** The service mints the trace from the
+     *    root span, which is the whole point: the trace's metadata is the root
+     *    span's metadata, so a caller-attached trace would bypass the copy
+     *    under test. The caller learns the trace id by reading its spans back.
+     *  - **`parentName` is resolved against the export's own spans**, and an
+     *    unknown one throws. A typo'd parent would otherwise silently leave the
+     *    span parentless, which makes it a second root and a candidate for
+     *    being the span the trace copies its metadata from — turning a
+     *    deterministic seed into a race the assertion would lose at random.
+     *  - **The status is RETURNED, not thrown on**, like `postOtelExport`: the
+     *    export's own answer is part of what a seed asserts, and a byte-capped
+     *    or partially-refused export answers 200 while storing less than it was
+     *    sent.
+     *
+     * `projectNameHeader` is always sent, for the reason both siblings give: a
+     * request without one falls back to the workspace's DEFAULT project, which
+     * scatters spans outside the run prefix where no teardown will find them.
+     */
+    async postOtelResourceExport(args: {
+      /** The `projectName` header — where every span lands absent an `opik.project_name`. */
+      projectNameHeader: string;
+      resources: OtelResourceSeed[];
+    }): Promise<{ status: number; message: string }> {
+      const allSpans = args.resources.flatMap((resource) =>
+        resource.scopes.flatMap((scope) => scope.spans),
+      );
+      if (allSpans.length === 0) {
+        throw new Error(
+          'postOtelResourceExport: an export with no spans is a no-op the backend answers 200 for',
+        );
+      }
+      // One id per span name, minted up front so a `parentName` can be resolved
+      // to the id its parent will be sent under. Names must therefore be unique
+      // across the whole export — refused here rather than letting the LAST
+      // span of a duplicated name silently become every child's parent.
+      const spanIdByName = new Map<string, string>();
+      for (const span of allSpans) {
+        if (spanIdByName.has(span.name)) {
+          throw new Error(
+            `postOtelResourceExport: two spans are named '${span.name}'; a parentName could ` +
+              'not say which one it means',
+          );
+        }
+        spanIdByName.set(span.name, randomOtelId(8));
+      }
+      for (const span of allSpans) {
+        if (span.parentName !== undefined && !spanIdByName.has(span.parentName)) {
+          throw new Error(
+            `postOtelResourceExport: span '${span.name}' names parent '${span.parentName}', ` +
+              'which this export does not send',
+          );
+        }
+      }
+
+      const otelTraceId = randomOtelId(16);
+      const startNanos = BigInt(Date.now()) * 1_000_000n;
+      // A monotonic offset per span across the whole export, so two spans never
+      // share a start time. The panel's span tree orders siblings by start
+      // time, so equal stamps would make the rendered order arbitrary.
+      let index = 0;
+
+      return rawFetchWithHeaders(
+        'POST',
+        '/v1/private/otel/v1/traces',
+        { projectName: args.projectNameHeader },
+        {
+          resourceSpans: args.resources.map((resource) => ({
+            ...(resource.attributes === undefined
+              ? {}
+              : {
+                  resource: {
+                    attributes: Object.entries(resource.attributes).map(([key, value]) => ({
+                      key,
+                      value: toOtelAnyValue(value),
+                    })),
+                  },
+                }),
+            scopeSpans: resource.scopes.map((scope) => ({
+              // Omitted entirely when neither field is set: an empty `scope`
+              // object and an absent one reach the same `getScope()` default,
+              // and sending one would claim the seed cares.
+              ...(scope.name === undefined && scope.version === undefined
+                ? {}
+                : {
+                    scope: {
+                      ...(scope.name === undefined ? {} : { name: scope.name }),
+                      ...(scope.version === undefined ? {} : { version: scope.version }),
+                    },
+                  }),
+              spans: scope.spans.map((span) => {
+                const startOffset = BigInt(index++);
+                return {
+                  traceId: hexToBase64(otelTraceId),
+                  spanId: hexToBase64(spanIdByName.get(span.name)!),
+                  ...(span.parentName === undefined
+                    ? {}
+                    : { parentSpanId: hexToBase64(spanIdByName.get(span.parentName)!) }),
+                  name: span.name,
+                  // SPAN_KIND_CLIENT — what an instrumented call is.
+                  kind: 3,
+                  startTimeUnixNano: String(startNanos + startOffset),
+                  endTimeUnixNano: String(startNanos + startOffset + 1_000_000n),
+                  attributes: Object.entries(span.attributes ?? {}).map(([key, value]) => ({
+                    key,
+                    value: toOtelAnyValue(value),
+                  })),
+                };
+              }),
+            })),
+          })),
         },
       );
     },
@@ -10462,7 +10922,10 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
        * the faithful stand-in for that producer.
        *
        * Deliberately not `total_cost`: a caller that supplies a cost is not
-       * exercising server-side pricing at all.
+       * exercising server-side pricing at all. The one question that does need
+       * a client-set cost is the span cost MERGE, where the cost arrives on the
+       * `PATCH` rather than on the create — see `updateSpan`'s
+       * `totalEstimatedCost`.
        */
       usage?: Record<string, number>;
       /** Renders the panel's Metadata section for this span. */

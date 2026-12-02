@@ -73,4 +73,8 @@ public class FeatureFlags {
             throw new ForbiddenException("Guardrail model training is not enabled");
         }
     }
+
+    public boolean isModelPricesEnabled() {
+        return config.getServiceToggles() != null && config.getServiceToggles().isModelPricesEnabled();
+    }
 }

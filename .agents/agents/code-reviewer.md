@@ -86,12 +86,35 @@ git status               # Modified files
 
 **Backend (Java)**
 
-- TransactionTemplate usage for write operations
-- ClickHouse queries use LIMIT 1 BY for deduplication
-- Proper error mapping to API responses
-- No StringTemplate memory leaks
+The authoring guidance is the checklist. Pick the files for the diff from the index in `apps/opik-backend/AGENTS.md`
+and walk each one section by section against the diff, not only the rules the diff reminds you of. A violation of a
+non-negotiable in that index blocks the review; everything else is a suggestion.
+
 - **SQL is never assembled from strings**: in Java sources, flag any query built with `+`, `String.format`/`.formatted(...)`, `StringBuilder`, `MessageFormat`, or `String.join` when the joined parts are clauses, including `%s` slots in a query text block that a caller fills in. Values belong in `.bind(...)`; varying fragments belong in `<if(x)>…<endif>` template conditionals. Critical when the diff **adds or modifies** such a query, even if the spliced fragment is currently a constant — the next caller is what makes it injectable. Scope it to the diff: pre-existing occurrences the change doesn't touch are known debt, not a finding, and `❌ BAD` snippets in docs or skill files are illustrations, not code
-- **Multi-tenant isolation**: For changes involving data storage, retrieval, auth, or request context, check if identifiers (cache keys, session IDs, file paths, lookup keys) could collide across users. Verify: (1) Can two users generate the same identifier? (2) If data is stored in multiple places, do ALL use consistent isolation? (3) Is retrieved data validated before use? (4) Are there tests with multiple users accessing same-named resources?
+- **Reactive threading**: for every Java change that adds or changes a reactive chain, apply `.agents/skills/reactive-threading/SKILL.md`. Critical when the diff adds a blocking or I/O call (S3 and other AWS SDK calls/`FileService`, JDBI, sync Redisson or `@Cacheable`, sync HTTP, DNS, file I/O, `Thread.sleep`, a response write) in an operator lambda or a `fromCallable`/`fromRunnable`/`fromSupplier`/`Mono.create` without `Offload.blocking`, a per-item write on a DAO `Flux` without `Offload.blockingEach`, or a `.block()` inside a chain. Scope it to the diff
+- **Multi-tenant isolation**: For changes involving data storage, retrieval, auth, or request context, check if identifiers (cache keys, session IDs, file paths, lookup keys) could collide across users. Verify: (1) Can two users generate the same identifier? (2) If data is stored in multiple places, do ALL use consistent isolation? (3) Is retrieved data validated before use? (4) Are there tests with multiple users accessing same-named resources? (5) Does the change follow `.agents/skills/opik-backend/SKILL.md` → Workspace Isolation?
+
+**How to review backend changes**
+
+- Review the design before the lines: list each large class's responsibilities against `design.md`, then comment on
+  lines. A line-level pass misses design points.
+- Trace the whole change: find every writer and reader of a new type or table, including later PRs of a stack. Raise a
+  needed split on the earliest PR that adds to the class. A record or table with no producer in the PR can't be judged:
+  ask for it to ship with the code that writes it.
+- Verify each point against `main` and the real artifacts (schemas, contracts) before writing it; re-check every
+  "Done" reply on the new head, since a fix can introduce a new violation.
+- Before flagging a pattern as fragile, grep the backend for it. If it's the established convention, it's not a
+  finding.
+- A guard that handles a symptom doesn't settle where state or logic should live; judge placement first.
+- Check how callers use a return value before judging it; a result nobody reads outside tests is dead weight.
+- `EXPLAIN` every new or changed query on seeded volume rather than reading the index from the code; measure before
+  raising a performance finding, and post it only with the measured variant and its numbers (the
+  `query-performance` skill, `performance.md`).
+- A test run counts only when its report lists the diff's test classes: a filter that matches nothing still exits 0.
+- Security-relevant defaults (destination guards, TLS, auth, size and rate limits) are strict in `config.yml`, the
+  Helm chart and docker-compose. Flag any change that relaxes one; relaxing is an operator's opt-in. Tightening an
+  existing default is welcome: it ships with a minor bump in `version.txt` and a release note.
+- Code you suggest follows the same skill files.
 
 **Frontend (React/TypeScript)**
 

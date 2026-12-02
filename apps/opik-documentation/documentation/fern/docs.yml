@@ -204,6 +204,9 @@ navigation:
               - page: Dashboards
                 path: ./docs-v2/tracing/dashboards/dashboards.mdx
                 slug: dashboards
+              - page: Custom widgets
+                path: ./docs-v2/tracing/dashboards/custom_widgets.mdx
+                slug: custom_widgets
               - page: Production monitoring
                 path: ./docs-v2/tracing/dashboards/production_monitoring.mdx
                 slug: production_monitoring
@@ -408,6 +411,9 @@ navigation:
           - page: Concepts
             path: ./docs-v2/evaluation/concepts.mdx
             slug: concepts
+          - page: Evaluate multi-turn agents
+            path: ./docs-v2/evaluation/evaluate_multi_turn_agents.mdx
+            slug: evaluate_multi_turn_agents
           - page: Annotation Queues
             path: ./docs-v2/evaluation/annotation_queues.mdx
             slug: annotation_queues
@@ -426,12 +432,12 @@ navigation:
               - page: Manage datasets
                 path: ./docs-v2/evaluation/advanced/manage_datasets.mdx
                 slug: manage_datasets
+              - page: Sync test suites from a file
+                path: ./docs-v2/evaluation/advanced/sync_test_suites.mdx
+                slug: sync_test_suites
               - page: Evaluate agent trajectories
                 path: ./docs-v2/evaluation/advanced/evaluate_agent_trajectory.mdx
                 slug: evaluate_agent_trajectory
-              - page: Evaluate multi-turn agents
-                path: ./docs-v2/evaluation/advanced/evaluate_multi_turn_agents.mdx
-                slug: evaluate_multi_turn_agents
               - page: Manually logging experiments
                 path: ./docs-v2/evaluation/advanced/log_experiments_with_rest_api.mdx
                 slug: log_experiments_with_rest_api
@@ -1879,7 +1885,7 @@ redirects:
     destination: "/docs/opik/evaluation/advanced/evaluate_agent_trajectory"
     permanent: true
   - source: "/docs/opik/v1/evaluation/evaluate_multi_turn_agents"
-    destination: "/docs/opik/evaluation/advanced/evaluate_multi_turn_agents"
+    destination: "/docs/opik/evaluation/evaluate_multi_turn_agents"
     permanent: true
   - source: "/docs/opik/v1/evaluation/evaluate_multimodal"
     destination: "/docs/opik/evaluation/overview"
@@ -2104,8 +2110,8 @@ redirects:
   - source: "/docs/opik/evaluation/evaluate_agent_trajectory"
     destination: "/docs/opik/evaluation/advanced/evaluate_agent_trajectory"
     permanent: true
-  - source: "/docs/opik/evaluation/evaluate_multi_turn_agents"
-    destination: "/docs/opik/evaluation/advanced/evaluate_multi_turn_agents"
+  - source: "/docs/opik/evaluation/advanced/evaluate_multi_turn_agents"
+    destination: "/docs/opik/evaluation/evaluate_multi_turn_agents"
     permanent: true
   - source: "/docs/opik/evaluation/evaluate_multimodal"
     destination: "/docs/opik/evaluation/overview"

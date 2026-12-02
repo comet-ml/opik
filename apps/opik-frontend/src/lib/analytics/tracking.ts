@@ -36,6 +36,8 @@ export const OpikEvent = {
   DIAGNOSTICS_ISSUE_RESOLVED: "opik_diagnostics_issue_resolved",
   DIAGNOSTICS_ISSUE_REOPENED: "opik_diagnostics_issue_reopened",
   DIAGNOSTICS_CONTINUE_WITH_OLLIE: "opik_diagnostics_continue_with_ollie",
+  TOPICS_SORT_CHANGED: "opik_topics_sort_changed",
+  TOPICS_VIEW_ALL_LOGS_CLICKED: "opik_topics_view_all_logs_clicked",
   TRACE_ERROR_EXPANDED: "opik_trace_error_expanded",
   // Named after the surface they come from, not the control they sit on: the
   // MCP entry points will multiply, and `opik_mcp_popover_opened` would not say
@@ -56,6 +58,11 @@ export const OpikEvent = {
   DASHBOARD_OLLIE_WIDGET_LOAD_FAILED: "opik_dashboard_ollie_widget_load_failed",
   DASHBOARD_WITH_OLLIE_WIDGETS_OPENED:
     "opik_dashboard_with_ollie_widgets_opened",
+  DASHBOARD_VIEW_WIDGET_REMOVED: "opik_dashboard_view_widget_removed",
+  DASHBOARD_VIEW_WIDGET_LOAD_FAILED: "opik_dashboard_view_widget_load_failed",
+  DASHBOARD_VIEW_WIDGET_VERSION_CHANGED:
+    "opik_dashboard_view_widget_version_changed",
+  DASHBOARD_WITH_VIEW_WIDGETS_OPENED: "opik_dashboard_with_view_widgets_opened",
   ANNOTATION_QUEUE_VIEW_OLLIE_CLICKED:
     "opik_annotation_queue_view_ollie_clicked",
   ANNOTATION_QUEUE_VIEW_FAILED: "opik_annotation_queue_view_failed",

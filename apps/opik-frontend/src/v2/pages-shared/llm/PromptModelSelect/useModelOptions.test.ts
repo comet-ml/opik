@@ -128,4 +128,33 @@ describe("useModelOptions", () => {
       ],
     ).toBe(PROVIDER_TYPE.VERTEX_AI);
   });
+
+  it.each([
+    ["eu", "OpenRouter (EU)"],
+    ["global", "OpenRouter"],
+    [undefined, "OpenRouter"],
+  ] as const)(
+    "names the OpenRouter group with its %s region",
+    (region, label) => {
+      const providers = [
+        createProvider(PROVIDER_TYPE.OPEN_ROUTER),
+        createProvider(PROVIDER_TYPE.OPEN_AI),
+      ];
+      const providerModelsMap = {
+        [PROVIDER_TYPE.OPEN_ROUTER]: [
+          { label: "openai/gpt-5.5", value: "openai/gpt-5.5" },
+        ],
+        [PROVIDER_TYPE.OPEN_AI]: [{ label: "gpt-4o", value: "gpt-4o" }],
+      };
+
+      const { result } = renderHook(() =>
+        useModelOptions(providers, providerModelsMap, "", region),
+      );
+
+      expect(result.current.groupOptions.map((group) => group.label)).toEqual([
+        label,
+        "OpenAI",
+      ]);
+    },
+  );
 });

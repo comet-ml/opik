@@ -3,3 +3,4 @@ node_modules
 .vitest
 .cursor
 Dockerfile
+test-nginx-log-masking.sh

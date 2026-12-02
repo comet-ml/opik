@@ -27,6 +27,7 @@ import ProjectPage from "@/v2/pages/ProjectPage/ProjectPage";
 import ProjectsPage from "@/v2/pages/ProjectsPage/ProjectsPage";
 import LogsPage from "@/v2/pages/LogsPage/LogsPage";
 import SignalsPage from "@/v2/pages/SignalsPage/SignalsPage";
+import TopicsPage from "@/v2/pages/TopicsPage/TopicsPage";
 import RedirectProjects from "@/v2/redirect/RedirectProjects";
 import RedirectDatasets from "@/v2/redirect/RedirectDatasets";
 import { createV1RedirectRoutes } from "@/v2/redirect/v1RedirectConfig";
@@ -270,6 +271,16 @@ const diagnosticsResolvedRoute = createRoute({
   component: () => <SignalsPage showClosed />,
   staticData: {
     title: "Closed issues",
+  },
+});
+
+// ----------- topics (project-scoped)
+const topicsRoute = createRoute({
+  path: "/topics",
+  getParentRoute: () => projectScopedRoute,
+  component: TopicsPage,
+  staticData: {
+    title: "Topics",
   },
 });
 
@@ -684,6 +695,7 @@ const routeTree = rootRoute.addChildren([
           logsRoute,
           diagnosticsRoute,
           diagnosticsResolvedRoute,
+          topicsRoute,
           projectDashboardsRoute.addChildren([projectDashboardsIndexRoute]),
           tracesRedirectRoute,
           experimentsRoute.addChildren([

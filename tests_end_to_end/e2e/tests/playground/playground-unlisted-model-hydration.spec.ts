@@ -1,5 +1,9 @@
 import { test, expect } from '@e2e/fixtures';
-import { PlaygroundPage } from '@e2e/pom/playground.page';
+import {
+  EMPTY_MODEL_PICKER_TEXT,
+  modelPickerShows,
+  PlaygroundPage,
+} from '@e2e/pom/playground.page';
 import { PromptsPage } from '@e2e/pom/prompts.page';
 
 /**
@@ -65,26 +69,12 @@ import { PromptsPage } from '@e2e/pom/prompts.page';
  * provider-model sync — see `pickRegistryListingPair`.
  */
 
-/** What the trigger reads when nothing is selected — the failure, not the expectation. */
-const EMPTY_PICKER_TEXT = 'Select an LLM model';
-
-/**
- * The trigger text a stored-but-unlisted model id must produce.
- *
- * `getSelectedModelInfo` renders `<provider label> <modelName>` in the
- * non-compact picker the Playground mounts, and whether it can name a provider
- * group for the value is not the fact under test — so the id is anchored at the
- * END, which admits either shape while staying exact about the id itself.
- *
- * Anchoring is load-bearing rather than tidiness: OpenRouter ids are prefixes
- * of one another (`openai/o3-mini` of `openai/o3-mini-high`), so a
- * `toContainText` would be satisfied by a picker that had silently substituted
- * the longer id — which is the exact rewrite this spec exists to catch.
- */
-function pickerShows(model: string): RegExp {
-  const escaped = model.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(^|\\s)${escaped}$`);
-}
+// The trigger text a stored-but-unlisted model id must produce, and the
+// placeholder that would mean it went blank, both from the POM — the two
+// matchers are picker knowledge rather than this spec's, and
+// `playground-openrouter-unserved-model.spec.ts` makes the same pair of claims
+// about a model a region refuses. See `modelPickerShows` for why the match is
+// end-anchored rather than a `toContainText`.
 
 test.describe(
   'Playground — a stored model id the picker no longer lists',
@@ -132,8 +122,8 @@ test.describe(
           await expect(
             playground.modelPickerTrigger(0),
             `an id in no option list must fall back to the stored value, not to ` +
-              `'${EMPTY_PICKER_TEXT}' and not to another model`,
-          ).toHaveText(pickerShows(unlisted));
+              `'${EMPTY_MODEL_PICKER_TEXT}' and not to another model`,
+          ).toHaveText(modelPickerShows(unlisted));
         });
 
         await test.step('And the mount did not rewrite the stored model', async () => {

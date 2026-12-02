@@ -12,6 +12,7 @@
  * `core/provider-keys.ts`: the generated SDK has no surface for the registry.
  */
 import { loadEnvConfig } from '../config/env.config';
+import type { OpenRouterRegionName } from './provider-keys';
 
 export interface RegistryModel {
   /** The id the frontend matches on, e.g. `gpt-5-nano` or `openai/gpt-5-nano`. */
@@ -47,6 +48,22 @@ export interface RegistryModel {
   /** The registry's own reasoning flag. NOT what gates an OpenRouter model. */
   reasoning: boolean;
   structured_output: boolean;
+  /**
+   * Which OpenRouter regions serve this model (opik#9882, OPIK-9028) — read
+   * off `openrouter.ai`, `eu.openrouter.ai` and `us.openrouter.ai`'s public
+   * model lists by `scripts/sync_provider_models.py --regions-only`.
+   *
+   * Only OpenRouter rows carry it at all; `openai`, `anthropic`, `gemini` and
+   * `vertex-ai` rows have no `regions` key, which is what keeps a region from
+   * ever filtering them.
+   *
+   * Optional for the same reason {@link label} is, and the two shapes mean
+   * OPPOSITE things: `[]` is "served in no region", while an ABSENT key is
+   * "nobody checked", which `getOpenRouterUnavailableReason` deliberately
+   * treats as served everywhere. So a caller must not default this to `[]` —
+   * read it through {@link servedInRegion}.
+   */
+  regions?: string[];
 }
 
 /** Every provider the registry answers for, each with its model list. */
@@ -103,6 +120,29 @@ export function registryReasoningFlag(
  */
 export function listsInPicker(model: RegistryModel): boolean {
   return Boolean(model.label);
+}
+
+/**
+ * Whether a registry row is served in `region`, by the frontend's own rule.
+ *
+ * This IS `getOpenRouterUnavailableReason` (`lib/openRouterRegion.ts`), not a
+ * paraphrase of it, and it has two branches a caller must not collapse:
+ *
+ *  - Only a REGIONAL region can refuse anything. `global` and `unknown` have no
+ *    entry in `REGIONAL_OPENROUTER_REGIONS`, so no model is ever unserved there
+ *    — which is why a global host's pickers list every labelled row including
+ *    the ones whose `regions` is `[]`.
+ *  - An ABSENT `regions` key is served everywhere. The sync omits the key for a
+ *    model it never checked, and the PR's stated rule is that `undefined` must
+ *    never read as not served; `[]`, by contrast, really does mean nowhere.
+ *
+ * Mirrored here rather than asserted against a hard-coded list of ids because
+ * `scripts/sync_provider_models.py --regions-only` regenerates every `regions`
+ * line on each release, so a spec naming models would be asserting the artifact.
+ */
+export function servedInRegion(model: RegistryModel, region: OpenRouterRegionName): boolean {
+  if (region !== 'eu' && region !== 'us') return true;
+  return model.regions === undefined || model.regions.includes(region);
 }
 
 /**

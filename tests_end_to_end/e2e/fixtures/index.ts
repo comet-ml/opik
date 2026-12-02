@@ -929,3 +929,41 @@ export type {
   OtlpEnvironmentSpansFixtures,
 } from './otlp-environment-spans.fixture';
 export { ENVIRONMENT_MAX_LENGTH } from './otlp-environment-spans.fixture';
+export type {
+  OtelStructuredMessage,
+  OtelStructuredPayload,
+  OtelStructuredAttributeSpansRef,
+  OtelStructuredAttributeSpansFixtures,
+} from './otel-structured-attribute-spans.fixture';
+export type {
+  OpenRouterRegionModelsRef,
+  OpenRouterRegionModelsFixtures,
+} from './openrouter-region-models.fixture';
+export {
+  OPEN_ROUTER_REGION_PROVIDER,
+  REGIONAL_REGION,
+  openRouterGroupLabel,
+  openRouterRegionShortName,
+  openRouterUnavailableReason,
+} from './openrouter-region-models.fixture';
+export type {
+  SpanCostMergeWrite,
+  SpanCostMergeVector,
+  SpanCostMergeSpansRef,
+  SpanCostMergeSpansFixtures,
+} from './span-cost-merge-spans.fixture';
+export type {
+  OtelResourceMetadata,
+  OtelResourceMetadataSpansRef,
+  OtelResourceMetadataSpansFixtures,
+} from './otel-resource-metadata-spans.fixture';
+export type {
+  OtelExclusionSpanRef,
+  OtelResourceExclusionSpansRef,
+  OtelResourceExclusionSpansFixtures,
+} from './otel-resource-exclusion-spans.fixture';
+export type {
+  OtelScopeRef,
+  OtelResourceScopeSpansRef,
+  OtelResourceScopeSpansFixtures,
+} from './otel-scope-metadata-spans.fixture';
