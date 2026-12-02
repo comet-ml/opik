@@ -1,4 +1,4 @@
-export { test, expect } from './openrouter-region-models.fixture';
+export { test, expect } from './span-cost-merge-spans.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -693,3 +693,9 @@ export {
   openRouterRegionShortName,
   openRouterUnavailableReason,
 } from './openrouter-region-models.fixture';
+export type {
+  SpanCostMergeWrite,
+  SpanCostMergeVector,
+  SpanCostMergeSpansRef,
+  SpanCostMergeSpansFixtures,
+} from './span-cost-merge-spans.fixture';

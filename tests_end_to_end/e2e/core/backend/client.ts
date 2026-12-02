@@ -1103,6 +1103,41 @@ export interface SpanPayload {
   output: Record<string, unknown> | null;
   metadata: Record<string, unknown> | null;
   tags: string[] | null;
+  /**
+   * The cost the server has stored for this span, or `null` when it stored
+   * none.
+   *
+   * `SpanCostRef` already carries a cost, and this is here anyway because the
+   * two reads answer different questions. That one is read off the LISTING, for
+   * a spec asserting what server-side pricing resolved; this is the by-id read,
+   * for a spec asserting what a sequence of WRITES left in the row — which is
+   * the only read that can be taken between two writes, and the only one that
+   * can be paired with the version below.
+   *
+   * `null` rather than 0, for the reason `SpanCostRef` gives: a span the server
+   * attributed no cost to and a span billed at zero are different answers, and
+   * `SpanJsonRowMapper` maps a stored 0 to an absent cost unless the
+   * organization's own price rows set it. A caller that defaulted this to 0
+   * could not tell a cleared cost from a free one.
+   */
+  totalEstimatedCost: number | null;
+  /**
+   * `total_estimated_cost_version` — the stamp that says the cost above was
+   * computed by Opik rather than sent by the client, and from which prices.
+   *
+   * Read by nothing else in the estate, and it decides real behaviour:
+   * `isManualCost` is exactly "a cost with a blank version", so this is what
+   * says whether a later update is allowed to recompute the cost. A
+   * client-supplied cost mislabelled as Opik-priced is invisible on the page
+   * and mis-prices the span on the next write.
+   *
+   * `null` means the server sent no value, which is how it spells a BLANK
+   * version (`StringUtils.defaultIfBlank(..., null)`) — i.e. "this cost is the
+   * client's". An empty string is kept as an empty string rather than folded
+   * into `null`, so a build that started sending one is visible rather than
+   * read as the status quo.
+   */
+  totalEstimatedCostVersion: string | null;
 }
 
 /** One conversation thread as `GET /v1/private/traces/threads/retrieve` answers it. */
@@ -5188,6 +5223,24 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
        * silent about. A tags-only PATCH cannot show which side won a payload.
        */
       metadata?: Record<string, unknown>;
+      /**
+       * `total_estimated_cost` — a cost the CLIENT is asserting, as an SDK that
+       * priced the call itself sends it.
+       *
+       * Sent only when supplied, and `0` is a value this sends rather than
+       * omits. That is the whole point of it: opik#9359 rewrote which side of
+       * the span merge decides the stored cost, and the case it changed is a
+       * cost of **0** arriving on an update — which pre-9359 `multiIf` chains
+       * discarded in favour of whatever was already stored, so a cost zeroed by
+       * its producer kept showing the previous amount. A parameter that treated
+       * 0 as "not supplied" could not reach that branch at all.
+       *
+       * The model/usage counterpart is deliberately absent: `createSpan` has
+       * `model`, `provider` and `usage` for the spans whose price the server is
+       * meant to resolve, and an update that re-prices a span is a different
+       * question from this one.
+       */
+      totalEstimatedCost?: number;
     }): Promise<RawApiResult> {
       const { status, message } = await rawFetch('PATCH', `/v1/private/spans/${args.spanId}`, {
         body: {
@@ -5197,6 +5250,11 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           ...(args.output === undefined ? {} : { output: args.output }),
           ...(args.tags === undefined ? {} : { tags: args.tags }),
           ...(args.metadata === undefined ? {} : { metadata: args.metadata }),
+          // `=== undefined`, never a truthiness test: a cost of 0 is the value
+          // this parameter exists to be able to send. See its doc comment.
+          ...(args.totalEstimatedCost === undefined
+            ? {}
+            : { total_estimated_cost: args.totalEstimatedCost }),
         },
       });
       return { status, message };
@@ -5257,6 +5315,17 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         // and one whose tags an update wiped are precisely what a caller here
         // is telling apart.
         tags: Array.isArray(s.tags) ? s.tags.map(String) : null,
+        // Typeof-checked rather than `?? null`: 0 is a value the server can
+        // legitimately send for a cost (the organization-priced free span), and
+        // `|| null` would erase it — so the test is spelled out to make the
+        // choice explicit. Anything non-numeric, the key being absent included,
+        // is "the server stored no cost".
+        totalEstimatedCost:
+          typeof s.total_estimated_cost === 'number' ? s.total_estimated_cost : null,
+        totalEstimatedCostVersion:
+          typeof s.total_estimated_cost_version === 'string'
+            ? s.total_estimated_cost_version
+            : null,
       };
     },
 
@@ -7736,7 +7805,10 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
        * the faithful stand-in for that producer.
        *
        * Deliberately not `total_cost`: a caller that supplies a cost is not
-       * exercising server-side pricing at all.
+       * exercising server-side pricing at all. The one question that does need
+       * a client-set cost is the span cost MERGE, where the cost arrives on the
+       * `PATCH` rather than on the create — see `updateSpan`'s
+       * `totalEstimatedCost`.
        */
       usage?: Record<string, number>;
       /** Renders the panel's Metadata section for this span. */
