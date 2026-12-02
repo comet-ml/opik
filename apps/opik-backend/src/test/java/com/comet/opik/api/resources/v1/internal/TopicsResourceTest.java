@@ -5,6 +5,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
+import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
@@ -45,6 +46,7 @@ import jakarta.ws.rs.core.Response;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -159,6 +161,7 @@ class TopicsResourceTest {
     private TransactionTemplate template;
     private TopicsTestData data;
     private TopicsRunsTestSupport support;
+    private final ConfigOverrides overrides = new ConfigOverrides();
     private TopicsDiscoveryJob job;
     private TraceTopicsDAO traceTopicsDAO;
     private ClientSupport client;
@@ -195,30 +198,32 @@ class TopicsResourceTest {
                 0)));
     }
 
+    @AfterEach
+    void tearDown() {
+        overrides.restoreAll();
+        support.releaseAll();
+    }
+
     @Test
     @DisplayName("the run endpoint queues a discovery run and returns its run id, which a pod runs; a second call is "
             + "refused (409) with the planner's reason, and a bad night is refused (400)")
     void runByHand() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var projectId = TopicsTestData.newId();
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
 
-            var runId = support.runByHand(workspaceId, projectId, tomorrow(), false);
+        var runId = support.runByHand(workspaceId, projectId, tomorrow(), false);
 
-            assertThat(support.awaitSaved(projectId)).isEqualTo(runId);
-            assertConflict(support.runProject(workspaceId, projectId, tomorrow().toString(), false),
-                    "has a topic list");
-            assertConflict(support.runProject(support.aiLabelsOnlyWorkspace(), projectId, tomorrow().toString(),
-                    false), "not opted in");
-            for (var night : List.of("yesterday", LocalDate.now(ZoneOffset.UTC).plusDays(2).toString(),
-                    "-999999999-01-05")) {
-                try (var response = support.runProject(workspaceId, TopicsTestData.newId(), night, false)) {
-                    assertThat(response.getStatus()).isEqualTo(400);
-                }
+        assertThat(support.awaitSaved(projectId)).isEqualTo(runId);
+        assertConflict(support.runProject(workspaceId, projectId, tomorrow().toString(), false),
+                "has a topic list");
+        assertConflict(support.runProject(support.aiLabelsOnlyWorkspace(), projectId, tomorrow().toString(),
+                false), "not opted in");
+        for (var night : List.of("yesterday", LocalDate.now(ZoneOffset.UTC).plusDays(2).toString(),
+                "-999999999-01-05")) {
+            try (var response = support.runProject(workspaceId, TopicsTestData.newId(), night, false)) {
+                assertThat(response.getStatus()).isEqualTo(400);
             }
-        } finally {
-            support.release(workspaceId);
         }
     }
 
@@ -228,50 +233,40 @@ class TopicsResourceTest {
     void windowCountOverItsGuardIsAConflict() {
         var workspaceId = support.enabledWorkspace();
         var read = opikConfig.getTopics().getRun().getRead();
-        var maxRowsToRead = read.getMaxRowsToRead();
-        try {
-            var projectId = TopicsTestData.newId();
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-            var before = data.topicProject(projectId);
-            read.setMaxRowsToRead(1);
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        var before = data.topicProject(projectId);
+        overrides.set(read::getMaxRowsToRead, read::setMaxRowsToRead, 1L);
 
-            assertConflict(support.runProject(workspaceId, projectId, tomorrow().toString(), false),
-                    "too large to count");
+        assertConflict(support.runProject(workspaceId, projectId, tomorrow().toString(), false),
+                "too large to count");
 
-            assertThat(data.topicProject(projectId)).isEqualTo(before);
-        } finally {
-            read.setMaxRowsToRead(maxRowsToRead);
-            support.release(workspaceId);
-        }
+        assertThat(data.topicProject(projectId)).isEqualTo(before);
     }
 
     @Test
     @DisplayName("an LLM call the service refuses fails the run by hand with llm_error and saves nothing")
     void refusedCallFailsTheRun() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var projectId = TopicsTestData.newId();
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-            wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(aResponse().withStatus(429)
-                    .withHeader("Content-Type", "application/json")
-                    .withBody("{\"error\":{\"code\":\"quota_exceeded\",\"message\":\"over quota\","
-                            + "\"retryable\":true}}")));
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(aResponse().withStatus(429)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"quota_exceeded\",\"message\":\"over quota\","
+                        + "\"retryable\":true}}")));
 
-            var runId = support.runByHand(workspaceId, projectId, tomorrow(), false);
+        var runId = support.runByHand(workspaceId, projectId, tomorrow(), false);
 
-            support.awaitFailed(projectId);
-            support.assertProject(projectId, TopicProject.builder().workspaceId(workspaceId).projectId(projectId)
-                    .runId(runId).runMode(TopicProject.RunMode.DISCOVERY).runStatus(TopicProject.RunStatus.FAILED)
-                    .runErrorCode(TopicProject.RunError.LLM_ERROR).failedRuns(1).build());
-            assertThat(data.topics(projectId)).isEmpty();
-            assertThat(data.traceTopics(workspaceId, projectId)).isEmpty();
-            assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code",
-                    TopicProject.RunError.LLM_ERROR.getValue(), "workspace_id", workspaceId)).isEqualTo(1);
-            assertThat(sum(metricReader, "topics.llm.calls", "outcome", "error", "workspace_id", workspaceId))
-                    .isEqualTo(1);
-        } finally {
-            support.release(workspaceId);
-        }
+        support.awaitFailed(projectId);
+        support.assertProject(projectId, TopicProject.builder().workspaceId(workspaceId).projectId(projectId)
+                .runId(runId).runMode(TopicProject.RunMode.DISCOVERY).runStatus(TopicProject.RunStatus.FAILED)
+                .runErrorCode(TopicProject.RunError.LLM_ERROR).failedRuns(1).build());
+        assertThat(data.topics(projectId)).isEmpty();
+        assertThat(data.traceTopics(workspaceId, projectId)).isEmpty();
+        assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code",
+                TopicProject.RunError.LLM_ERROR.getValue(), "workspace_id", workspaceId)).isEqualTo(1);
+        assertThat(sum(metricReader, "topics.llm.calls", "outcome", "error", "workspace_id", workspaceId))
+                .isEqualTo(1);
     }
 
     @Test
@@ -279,30 +274,26 @@ class TopicsResourceTest {
             + "and leaves that list as it was")
     void listSavedDuringTheRunIsAConflict() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var projectId = TopicsTestData.newId();
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-            holdTheCall();
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        holdTheCall();
 
-            var runId = support.runByHand(workspaceId, projectId, tomorrow(), false);
-            awaitCallOut();
-            // The endpoint refuses a discovery run on a project with a list: here the list comes after the claim,
-            // written as another run's save would write it.
-            template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).saveList(workspaceId,
-                    projectId, null, TopicsTestData.newId(), Instant.now(), tomorrowStart(),
-                    new PrototypeVectors(List.of(TopicsTestData.unit(1))), TopicEmbedding.MODEL));
-            var before = data.topics(projectId);
-            var listed = data.topicProject(projectId);
+        var runId = support.runByHand(workspaceId, projectId, tomorrow(), false);
+        awaitCallOut();
+        // The endpoint refuses a discovery run on a project with a list: here the list comes after the claim,
+        // written as another run's save would write it.
+        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).saveList(workspaceId,
+                projectId, null, TopicsTestData.newId(), Instant.now(), tomorrowStart(),
+                new PrototypeVectors(List.of(TopicsTestData.unit(1))), TopicEmbedding.MODEL));
+        var before = data.topics(projectId);
+        var listed = data.topicProject(projectId);
 
-            support.awaitFailed(projectId);
-            support.assertProject(projectId, listed.toBuilder().runId(runId).runStatus(TopicProject.RunStatus.FAILED)
-                    .runErrorCode(TopicProject.RunError.SAVE).failedRuns(1).build());
-            TopicsTestData.assertRecursively(data.topics(projectId), before);
-            assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "save", "workspace_id",
-                    workspaceId)).isEqualTo(1);
-        } finally {
-            support.release(workspaceId);
-        }
+        support.awaitFailed(projectId);
+        support.assertProject(projectId, listed.toBuilder().runId(runId).runStatus(TopicProject.RunStatus.FAILED)
+                .runErrorCode(TopicProject.RunError.SAVE).failedRuns(1).build());
+        TopicsTestData.assertRecursively(data.topics(projectId), before);
+        assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "save", "workspace_id",
+                workspaceId)).isEqualTo(1);
     }
 
     @Test
@@ -318,20 +309,18 @@ class TopicsResourceTest {
         var logger = (Logger) LoggerFactory.getLogger(TopicsRunSubscriber.class);
         appender.start();
         logger.addAppender(appender);
-        try {
-            var runId = support.runByHand(workspaceId, projectId, tomorrow(), false);
-            awaitCallOut();
-            support.deleteProject(workspaceId, projectId);
+        overrides.onRestore(() -> logger.detachAppender(appender));
+        var runId = support.runByHand(workspaceId, projectId, tomorrow(), false);
+        awaitCallOut();
+        support.deleteProject(workspaceId, projectId);
 
-            // The delete removes the project's row: the run's next heartbeat finds it gone and stops the run.
-            var stopped = "Topics run '%s' stops, project '%s': its row is no longer running".formatted(runId,
-                    projectId);
-            Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(List.copyOf(appender.list))
-                    .extracting(ILoggingEvent::getFormattedMessage).contains(stopped));
-        } finally {
-            logger.detachAppender(appender);
-            support.release(workspaceId);
-        }
+        // The delete removes the project's row: the run's next heartbeat finds it gone and stops the run.
+        var stopped = "Topics run '%s' stops, project '%s': its row is no longer running".formatted(runId,
+                projectId);
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(List.copyOf(appender.list))
+                .extracting(ILoggingEvent::getFormattedMessage).contains(stopped));
+        // Lets the stopped run end before checking that it wrote nothing.
+        support.releaseAll();
         assertThat(data.topicProject(projectId)).isNull();
         assertThat(sum(metricReader, "topics.runs", "status", "failed", "workspace_id", workspaceId)).isZero();
         assertThat(data.topics(projectId)).isEmpty();
@@ -345,33 +334,29 @@ class TopicsResourceTest {
             + "one of the update")
     void runsANightlyUpdate() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var projectId = TopicsTestData.newId();
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-            // A list of the night before the update's: the night endpoint refuses a night the list already covers.
-            support.runByHand(workspaceId, projectId, tomorrow().minusDays(1), false);
-            var buildRun = support.awaitSaved(projectId);
-            awaitLabelsSaved(projectId);
-            var before = data.topics(projectId);
-            wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(emptyNaming(), 0)));
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        // A list of the night before the update's: the night endpoint refuses a night the list already covers.
+        support.runByHand(workspaceId, projectId, tomorrow().minusDays(1), false);
+        var buildRun = support.awaitSaved(projectId);
+        awaitLabelsSaved(projectId);
+        var before = data.topics(projectId);
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(emptyNaming(), 0)));
 
-            var updateRunId = runNight(workspaceId, projectId);
+        var updateRunId = runNight(workspaceId, projectId);
 
-            Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).listRunId())
-                    .isEqualTo(updateRunId));
-            support.awaitLabelsComplete(projectId);
-            var project = data.topicProject(projectId);
-            assertThat(project.savedRuns()).isEqualTo(2);
-            assertThat(project.runMode()).isEqualTo(TopicProject.RunMode.LABELS);
-            assertThat(data.topics(projectId)).isNotEmpty().extracting(Topic::id)
-                    .isSubsetOf(before.stream().map(Topic::id).toList());
-            var rows = data.traceTopics(workspaceId, projectId);
-            assertThat(rows).extracting(TraceTopic::traceId)
-                    .containsExactlyInAnyOrderElementsOf(FIXTURE.traces().traceIds());
-            assertThat(rows).allSatisfy(row -> assertThat(row.runId()).isIn(buildRun, updateRunId));
-        } finally {
-            support.release(workspaceId);
-        }
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).listRunId())
+                .isEqualTo(updateRunId));
+        support.awaitLabelsComplete(projectId);
+        var project = data.topicProject(projectId);
+        assertThat(project.savedRuns()).isEqualTo(2);
+        assertThat(project.runMode()).isEqualTo(TopicProject.RunMode.LABELS);
+        assertThat(data.topics(projectId)).isNotEmpty().extracting(Topic::id)
+                .isSubsetOf(before.stream().map(Topic::id).toList());
+        var rows = data.traceTopics(workspaceId, projectId);
+        assertThat(rows).extracting(TraceTopic::traceId)
+                .containsExactlyInAnyOrderElementsOf(FIXTURE.traces().traceIds());
+        assertThat(rows).allSatisfy(row -> assertThat(row.runId()).isIn(buildRun, updateRunId));
     }
 
     @Test
@@ -379,36 +364,32 @@ class TopicsResourceTest {
             + "keeps the traces' last rows and queues no labelling pass; the next job fire queues a discovery run")
     void nightlyUpdateClearsAnEmptyList() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var projectId = TopicsTestData.newId();
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-            // One topic whose only vector is far from every trace: no trace tonight, so it retires.
-            // A list of the night before the update's: the night endpoint refuses a night the list already covers.
-            data.savedList(workspaceId, projectId, tomorrowStart().minus(Duration.ofDays(1)), FIXTURE.size());
-            var listRows = insertListRows(workspaceId, projectId);
-            support.markLabelsComplete(workspaceId, projectId);
-            wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(emptyNaming(), 0)));
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        // One topic whose only vector is far from every trace: no trace tonight, so it retires.
+        // A list of the night before the update's: the night endpoint refuses a night the list already covers.
+        data.savedList(workspaceId, projectId, tomorrowStart().minus(Duration.ofDays(1)), FIXTURE.size());
+        var listRows = insertListRows(workspaceId, projectId);
+        support.markLabelsComplete(workspaceId, projectId);
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(emptyNaming(), 0)));
 
-            var updateRunId = runNight(workspaceId, projectId);
+        var updateRunId = runNight(workspaceId, projectId);
 
-            Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).runStatus())
-                    .isEqualTo(TopicProject.RunStatus.SAVED));
-            var project = data.topicProject(projectId);
-            assertThat(project.runId()).isEqualTo(updateRunId);
-            assertThat(project.listRunId()).isNull();
-            assertThat(project.savedRuns()).isEqualTo(2);
-            assertThat(data.topics(projectId)).isEmpty();
-            assertThat(data.traceTopics(workspaceId, projectId)).containsExactlyInAnyOrderElementsOf(listRows);
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).runStatus())
+                .isEqualTo(TopicProject.RunStatus.SAVED));
+        var project = data.topicProject(projectId);
+        assertThat(project.runId()).isEqualTo(updateRunId);
+        assertThat(project.listRunId()).isNull();
+        assertThat(project.savedRuns()).isEqualTo(2);
+        assertThat(data.topics(projectId)).isEmpty();
+        assertThat(data.traceTopics(workspaceId, projectId)).containsExactlyInAnyOrderElementsOf(listRows);
 
-            support.plan(job);
+        support.plan(job);
 
-            assertThat(data.topicProject(projectId)).satisfies(planned -> {
-                assertThat(planned.runId()).isNotEqualTo(updateRunId);
-                assertThat(planned.runMode()).isEqualTo(TopicProject.RunMode.DISCOVERY);
-            });
-        } finally {
-            support.release(workspaceId);
-        }
+        assertThat(data.topicProject(projectId)).satisfies(planned -> {
+            assertThat(planned.runId()).isNotEqualTo(updateRunId);
+            assertThat(planned.runMode()).isEqualTo(TopicProject.RunMode.DISCOVERY);
+        });
     }
 
     @Test
@@ -416,34 +397,30 @@ class TopicsResourceTest {
             + "with a run in flight it is refused (409) and changes nothing")
     void resetByHand() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var projectId = TopicsTestData.newId();
-            var inFlight = TopicsTestData.newId();
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-            for (var saved : List.of(projectId, inFlight)) {
-                data.savedList(workspaceId, saved, tomorrowStart(), FIXTURE.size());
-            }
-            queueInFlightUpdate(workspaceId, inFlight);
-            var firstRun = data.topicProject(projectId).listRunId();
-
-            try (var response = resetProject(workspaceId, projectId)) {
-                assertThat(response.getStatus()).isEqualTo(204);
-            }
-            assertThat(data.topics(projectId)).isEmpty();
-            assertThat(data.topicProject(projectId).listRunId()).isNull();
-            support.runByHand(workspaceId, projectId, tomorrow(), false);
-            assertThat(support.awaitSaved(projectId)).isNotEqualTo(firstRun);
-
-            var inFlightRow = data.topicProject(inFlight);
-            var inFlightTopics = data.topics(inFlight);
-            assertConflict(resetProject(workspaceId, inFlight), "a run in flight");
-            assertConflict(resetProject(support.aiLabelsOnlyWorkspace(), inFlight), "not opted in");
-            TopicsTestData.assertRecursively(data.topicProject(inFlight), inFlightRow);
-            TopicsTestData.assertRecursively(data.topics(inFlight), inFlightTopics);
-            support.dropQueued(workspaceId, inFlight);
-        } finally {
-            support.release(workspaceId);
+        var projectId = TopicsTestData.newId();
+        var inFlight = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        for (var saved : List.of(projectId, inFlight)) {
+            data.savedList(workspaceId, saved, tomorrowStart(), FIXTURE.size());
         }
+        queueInFlightUpdate(workspaceId, inFlight);
+        var firstRun = data.topicProject(projectId).listRunId();
+
+        try (var response = resetProject(workspaceId, projectId)) {
+            assertThat(response.getStatus()).isEqualTo(204);
+        }
+        assertThat(data.topics(projectId)).isEmpty();
+        assertThat(data.topicProject(projectId).listRunId()).isNull();
+        support.runByHand(workspaceId, projectId, tomorrow(), false);
+        assertThat(support.awaitSaved(projectId)).isNotEqualTo(firstRun);
+
+        var inFlightRow = data.topicProject(inFlight);
+        var inFlightTopics = data.topics(inFlight);
+        assertConflict(resetProject(workspaceId, inFlight), "a run in flight");
+        assertConflict(resetProject(support.aiLabelsOnlyWorkspace(), inFlight), "not opted in");
+        TopicsTestData.assertRecursively(data.topicProject(inFlight), inFlightRow);
+        TopicsTestData.assertRecursively(data.topics(inFlight), inFlightTopics);
+        support.dropQueued(workspaceId, inFlight);
     }
 
     @Test
@@ -453,36 +430,32 @@ class TopicsResourceTest {
     void resetWorkspaceByHand() {
         var workspaceId = support.enabledWorkspace();
         var otherWorkspace = support.enabledWorkspace();
-        try {
-            var first = TopicsTestData.newId();
-            var second = TopicsTestData.newId();
-            var inFlight = TopicsTestData.newId();
-            for (var projectId : List.of(first, second, inFlight)) {
-                data.savedList(workspaceId, projectId, tomorrowStart(), FIXTURE.size());
-            }
-            queueInFlightUpdate(workspaceId, inFlight);
-            var otherProject = TopicsTestData.newId();
-            data.savedList(otherWorkspace, otherProject, tomorrowStart(), FIXTURE.size());
-            var kept = List.of(inFlight, otherProject);
-            var keptRows = kept.stream().map(data::topicProject).toList();
-            var keptTopics = kept.stream().map(data::topics).toList();
-
-            try (var response = resetWorkspace(workspaceId)) {
-                assertThat(response.getStatus()).isEqualTo(200);
-                assertThat(response.readEntity(JsonNode.class)).isEqualTo(resetAnswer(2, List.of(inFlight)));
-            }
-            for (var projectId : List.of(first, second)) {
-                assertThat(data.topics(projectId)).isEmpty();
-                assertThat(data.topicProject(projectId).listRunId()).isNull();
-            }
-            TopicsTestData.assertRecursively(kept.stream().map(data::topicProject).toList(), keptRows);
-            TopicsTestData.assertRecursively(kept.stream().map(data::topics).toList(), keptTopics);
-
-            assertConflict(resetWorkspace(support.aiLabelsOnlyWorkspace()), "not opted in");
-            support.dropQueued(workspaceId, inFlight);
-        } finally {
-            support.release(workspaceId, otherWorkspace);
+        var first = TopicsTestData.newId();
+        var second = TopicsTestData.newId();
+        var inFlight = TopicsTestData.newId();
+        for (var projectId : List.of(first, second, inFlight)) {
+            data.savedList(workspaceId, projectId, tomorrowStart(), FIXTURE.size());
         }
+        queueInFlightUpdate(workspaceId, inFlight);
+        var otherProject = TopicsTestData.newId();
+        data.savedList(otherWorkspace, otherProject, tomorrowStart(), FIXTURE.size());
+        var kept = List.of(inFlight, otherProject);
+        var keptRows = kept.stream().map(data::topicProject).toList();
+        var keptTopics = kept.stream().map(data::topics).toList();
+
+        try (var response = resetWorkspace(workspaceId)) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(JsonNode.class)).isEqualTo(resetAnswer(2, List.of(inFlight)));
+        }
+        for (var projectId : List.of(first, second)) {
+            assertThat(data.topics(projectId)).isEmpty();
+            assertThat(data.topicProject(projectId).listRunId()).isNull();
+        }
+        TopicsTestData.assertRecursively(kept.stream().map(data::topicProject).toList(), keptRows);
+        TopicsTestData.assertRecursively(kept.stream().map(data::topics).toList(), keptTopics);
+
+        assertConflict(resetWorkspace(support.aiLabelsOnlyWorkspace()), "not opted in");
+        support.dropQueued(workspaceId, inFlight);
     }
 
     @Test
@@ -490,37 +463,33 @@ class TopicsResourceTest {
             + "flight: the reset waits for the delete")
     void resetWorkspaceWaitsForADelete() throws Exception {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var deleted = TopicsTestData.newId();
-            data.savedList(workspaceId, deleted, tomorrowStart(), FIXTURE.size());
-            var deleting = new CountDownLatch(1);
-            var reset = new CompletableFuture<JsonNode>();
-            // Deletes the row and holds its lock, as a project delete can, until the reset waits on it (or ended).
-            var delete = CompletableFuture.runAsync(() -> template.inTransaction(WRITE, handle -> {
-                handle.attach(TopicProjectDAO.class).deleteByProjects(workspaceId, List.of(deleted));
-                deleting.countDown();
-                Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100))
-                        .until(() -> reset.isDone() || resetWaiting());
-                return null;
-            }));
-            assertThat(deleting.await(30, TimeUnit.SECONDS)).isTrue();
+        var deleted = TopicsTestData.newId();
+        data.savedList(workspaceId, deleted, tomorrowStart(), FIXTURE.size());
+        var deleting = new CountDownLatch(1);
+        var reset = new CompletableFuture<JsonNode>();
+        // Deletes the row and holds its lock, as a project delete can, until the reset waits on it (or ended).
+        var delete = CompletableFuture.runAsync(() -> template.inTransaction(WRITE, handle -> {
+            handle.attach(TopicProjectDAO.class).deleteByProjects(workspaceId, List.of(deleted));
+            deleting.countDown();
+            Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100))
+                    .until(() -> reset.isDone() || resetWaiting());
+            return null;
+        }));
+        assertThat(deleting.await(30, TimeUnit.SECONDS)).isTrue();
 
-            CompletableFuture.runAsync(() -> {
-                try (var response = resetWorkspace(workspaceId)) {
-                    assertThat(response.getStatus()).isEqualTo(200);
-                    reset.complete(response.readEntity(JsonNode.class));
-                }
-            }).whenComplete((done, error) -> {
-                if (error != null) {
-                    reset.completeExceptionally(error);
-                }
-            });
+        CompletableFuture.runAsync(() -> {
+            try (var response = resetWorkspace(workspaceId)) {
+                assertThat(response.getStatus()).isEqualTo(200);
+                reset.complete(response.readEntity(JsonNode.class));
+            }
+        }).whenComplete((done, error) -> {
+            if (error != null) {
+                reset.completeExceptionally(error);
+            }
+        });
 
-            delete.get(30, TimeUnit.SECONDS);
-            assertThat(reset.get(30, TimeUnit.SECONDS)).isEqualTo(resetAnswer(0, List.of()));
-        } finally {
-            support.release(workspaceId);
-        }
+        delete.get(30, TimeUnit.SECONDS);
+        assertThat(reset.get(30, TimeUnit.SECONDS)).isEqualTo(resetAnswer(0, List.of()));
     }
 
     /** Another connection's {@code topic_projects} update is executing: the reset waits on the delete's lock. */
