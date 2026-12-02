@@ -420,6 +420,7 @@ Call opik api on http://localhost:5173/api
 | component.frontend.ingress.tls.secretName | string | `""` |  |
 | component.frontend.keepaliveRequests | int | `100` |  |
 | component.frontend.keepaliveTimeout | string | `"60s"` |  |
+| component.frontend.logFormats | object | `{}` | Custom nginx access log formats (name: format) for NGINX_ACCESS_LOG_FORMAT. They replace the image's logger-json and main. Use $log_request, $log_uri and $log_referer, which mask secret query parameters, rather than $request, $request_uri and $http_referer. |
 | component.frontend.maps | list | `[]` |  |
 | component.frontend.metrics.enabled | bool | `false` |  |
 | component.frontend.podDisruptionBudget.enabled | bool | `false` |  |

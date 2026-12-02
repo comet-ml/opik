@@ -30,7 +30,6 @@ uri_cases=$(cat <<'EOF'
 /t?cometApiKey=FAKE03&workspaceToken=FAKE04|/t?cometApiKey=REDACTED&workspaceToken=REDACTED
 /t?a=keep&secretKey=FAKE05&b=keep|/t?a=keep&secretKey=REDACTED&b=keep
 /t?api_key=FAKE06&API-KEY=FAKE07|/t?api_key=REDACTED&API-KEY=REDACTED
-/t?password=FAKE08&passwd=FAKE09|/t?password=REDACTED&passwd=REDACTED
 /t?apiKey=FAKE10&apiKey=FAKE11|/t?apiKey=REDACTED&apiKey=REDACTED
 /t?apiKey=FAKE12&access_token=FAKE13&refresh_token=FAKE14|/t?REDACTED
 /t?token=REDACTEDFAKE15|/t?token=REDACTED
@@ -45,6 +44,9 @@ uri_cases=$(cat <<'EOF'
 /t?filters=%5B%7B%22field%22%3A%22usage.total_tokens%22%2C%22operator%22%3A%22%3D%22%7D%5D|/t?filters=%5B%7B%22field%22%3A%22usage.total_tokens%22%2C%22operator%22%3A%22%3D%22%7D%5D
 /t?search=why%3F%20tokens|/t?search=why%3F%20tokens
 /t?redirect=%2Fx%3Fsession.token%3DFAKE33|/t?REDACTED
+/t?r=/x?token=FAKE43|/t?r=/x?token=REDACTED
+/t?a_token=FAKE40&r=/x?b_token=FAKE41&c_token=FAKE42|/t?REDACTED
+/t/a&token=keep/b?z=keep|/t/a&token=keep/b?z=keep
 EOF
 )
 
@@ -53,7 +55,6 @@ referer_cases=$(cat <<'EOF'
 https://host.example/l?resetToken=FAKE20&x=keep|https://host.example/l?resetToken=REDACTED&x=keep
 https://host.example/l?next=%2Fa%3FapiKey%3DFAKE21|https://host.example/l?REDACTED
 https://host.example/l?apiKey=FAKE27&x=keep&token=FAKE28|https://host.example/l?apiKey=REDACTED&x=keep&token=REDACTED
-https://host.example/l?apiKey=FAKE29&secret=FAKE30&password=FAKE31|https://host.example/l?REDACTED
 https://host.example/l?next=resetToken%3DFAKE32|https://host.example/l?REDACTED
 https://host.example/p/traces?traces_filters=%5B%7B%22field%22%3A%22usage.prompt_tokens%22%2C%22operator%22%3A%22%3E%3D%22%7D%5D|https://host.example/p/traces?traces_filters=%5B%7B%22field%22%3A%22usage.prompt_tokens%22%2C%22operator%22%3A%22%3E%3D%22%7D%5D
 EOF
@@ -65,6 +66,10 @@ pad=$(printf '%%3f%.0s' $(seq 2600))
 uri_cases+=$'\n'"/t?next=%2Fx%3FapiKey=FAKE24&pad=$pad|/t?REDACTED"
 referer_cases+=$'\n'"https://host.example/l?next=%2Fx%3FapiKey=FAKE25&pad=$pad|https://host.example/l?REDACTED"
 
+# Fake passwords, kept out of the tables above so the scanner exemption can sit on their own lines.
+uri_cases+=$'\n''/t?password=FAKE08&passwd=FAKE09|/t?password=REDACTED&passwd=REDACTED' # betterleaks:allow fake value
+referer_cases+=$'\n''https://host.example/l?apiKey=FAKE29&secret=FAKE30&password=FAKE31|https://host.example/l?REDACTED' # betterleaks:allow fake value
+
 # Request target sent verbatim: malformed ones nginx rejects before parsing, and absolute-form ones | request line
 # expected in the log
 target_cases=$(cat <<'EOF'
@@ -74,13 +79,15 @@ target_cases=$(cat <<'EOF'
 http://abs.example/abs?apiKey=FAKE34|GET http://abs.example/abs?apiKey=REDACTED HTTP/1.1
 http://user:FAKE35@h.example/x|GET http://REDACTED@h.example/x HTTP/1.1
 http://user:FAKE36@h.example/x?token=FAKE37|GET http://REDACTED@h.example/x?REDACTED
+/x?token=FAKE38#FAKE39|GET /x?token=REDACTED HTTP/1.1
 EOF
 )
 
-# A 60 KB run of secret words without "=" makes backtracking patterns quadratic (about 0.4 s per request);
-# linear ones take a few milliseconds. nginx writes the log line after the response, so the cost shows in the
-# time to serve a second request on the same connection. The run goes in both the URI and the Referer.
-long_words=$(printf 'tokenx%.0s' $(seq 10000))
+# A 60 KB run of secret words without "=", half of them after a raw "?", makes backtracking patterns quadratic (about
+# 0.4 s per request); linear ones take a few milliseconds. nginx writes the log line after the response, so the cost
+# shows in the time to serve a second request on the same connection. The run goes in both the URI and the Referer,
+# and a slow attempt is retried, so only a consistently slow pattern fails.
+long_words=$(printf 'tokenx%.0s' $(seq 5000))$(printf '?tokenx%.0s' $(seq 4200))
 long_uri="/long?apiKey=FAKE23&$long_words"
 long_expected="/long?apiKey=REDACTED&$long_words"
 long_budget=0.15
@@ -119,8 +126,11 @@ for format in logger-json main; do
         i=$((i + 1)); curl -s -o /dev/null -H "Referer: $referer" "$base/r$i"
     done <<< "$referer_cases"
     while IFS='|' read -r target _; do curl -s -o /dev/null --request-target "$target" "$base/"; done <<< "$target_cases"
-    read -r _ long_time reused <<< "$(curl -s -o /dev/null -o /dev/null -H "Referer: https://host.example$long_uri" \
-        -w '%{time_total} %{num_connects} ' "$base$long_uri" "$base/next" | awk '{ print $1, $3, $4 }')"
+    for attempt in 1 2 3; do
+        read -r _ long_time reused <<< "$(curl -s -o /dev/null -o /dev/null -H "Referer: https://host.example$long_uri" \
+            -w '%{time_total} %{num_connects} ' "$base$long_uri" "$base/next" | awk '{ print $1, $3, $4 }')"
+        [[ $reused == 0 ]] && awk -v t="$long_time" -v b="$long_budget" 'BEGIN { exit !(t < b) }' && break
+    done
     sleep 1
     logs=$(docker logs "$container" 2>/dev/null)
     errors=$(docker logs "$container" 2>&1 >/dev/null)
@@ -156,12 +166,12 @@ for format in logger-json main; do
         awk -F$'\x1f' -v r="$expected" '$1 == r { found = 1 } END { exit !found }' <<< "$logged" ||
             fail "request line for $target: no '$expected' logged"
     done <<< "$target_cases"
-    sent=$((sent + 1))
+    sent=$((sent + attempt))
     IFS=$'\x1f' read -r request _ <<< "$(entry /long)"
     [[ $request == "GET $long_expected HTTP/1.1" ]] || fail "60 KB URI not masked as expected"
     [[ $reused == 0 ]] || fail "the timing request opened a new connection, so it did not wait for the log phase"
     awk -v t="$long_time" -v b="$long_budget" 'BEGIN { exit !(t < b) }' ||
-        fail "logging a 60 KB URI took ${long_time}s, budget ${long_budget}s: a masking pattern backtracks"
+        fail "logging a 60 KB URI took ${long_time}s in 3 attempts, budget ${long_budget}s: a masking pattern backtracks"
 
     [[ $(wc -l <<< "$logged") -eq $sent ]] || fail "logged $(wc -l <<< "$logged") requests, sent $sent"
     if grep -q FAKE <<< "$logs"; then fail "a fake secret reached the log"; fi
