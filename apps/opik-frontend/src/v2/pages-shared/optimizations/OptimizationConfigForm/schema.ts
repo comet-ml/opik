@@ -316,6 +316,7 @@ export const convertOptimizationStudioToFormData = (
   // The default model is picked from this list so we never seed a model the
   // gateway can't resolve; pass `[]` while provider data is still loading.
   availableModels: string[] = [],
+  preferredModel?: string,
 ): OptimizationConfigFormType => {
   const messages: LLMMessage[] =
     optimization?.studio_config?.prompt?.messages?.map((m) => ({
@@ -347,14 +348,17 @@ export const convertOptimizationStudioToFormData = (
     METRIC_TYPE.EQUALS;
 
   // Resolve a model the workspace can run: prefer the configured one (rerun /
-  // template) when available, otherwise default to the first available model,
-  // otherwise "" (no provider configured) so the "Model is required" validation
-  // blocks submission instead of seeding a model the gateway can't resolve.
+  // template) when available, then the preferred model, otherwise default to the
+  // first available model, otherwise "" (no provider configured) so the "Model is
+  // required" validation blocks submission instead of seeding a model the gateway
+  // can't resolve.
   const configuredModel = optimization?.studio_config?.llm_model?.model;
   const modelName =
-    configuredModel && availableModels.includes(configuredModel)
-      ? configuredModel
-      : (availableModels[0] ?? "");
+    [configuredModel, preferredModel].find(
+      (model) => model && availableModels.includes(model),
+    ) ??
+    availableModels[0] ??
+    "";
 
   const model = modelName as PROVIDER_MODEL_TYPE | "";
   const defaultConfig = model

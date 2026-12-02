@@ -27,7 +27,7 @@ const TryInPlaygroundButton: React.FC<TryInPlaygroundButtonProps> = ({
   const resetKeyRef = useRef(0);
   const [open, setOpen] = useState<boolean>(false);
 
-  const { loadPrompt, isPlaygroundEmpty, isPendingProviderKeys } =
+  const { loadPrompt, isPlaygroundEmpty, isPending } =
     useLoadPromptIntoPlayground();
 
   const handleLoadPlayground = useCallback(() => {
@@ -40,7 +40,7 @@ const TryInPlaygroundButton: React.FC<TryInPlaygroundButtonProps> = ({
       <ButtonComponent
         variant="outline"
         size="sm"
-        disabled={!prompt || isPendingProviderKeys}
+        disabled={!prompt || isPending}
         onClick={() => {
           if (isPlaygroundEmpty) {
             handleLoadPlayground();
