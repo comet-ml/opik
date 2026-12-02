@@ -3,6 +3,7 @@ import { PROJECT_TOPICS_STATUS, ProjectTopics } from "@/types/topics";
 import {
   getTopicChipEmptyMessage,
   getTopicChipOptions,
+  getTopicFilterIds,
 } from "./topicChipOptions";
 
 describe("getTopicChipOptions", () => {
@@ -40,5 +41,37 @@ describe("getTopicChipEmptyMessage", () => {
     ],
   ])("%s", (_, state, message) => {
     expect(getTopicChipEmptyMessage(state)).toBe(message);
+  });
+});
+
+describe("getTopicFilterIds", () => {
+  it("returns the topic ids and skips values that are not filters", () => {
+    expect(
+      getTopicFilterIds([
+        null,
+        "text",
+        { field: "name", value: "x" },
+        { field: "topic_id", value: "t1" },
+        { field: "topic_id", value: "t1" },
+      ]),
+    ).toEqual(["t1"]);
+  });
+
+  it("returns no ids when the value is not a list", () => {
+    expect(getTopicFilterIds(null)).toEqual([]);
+    expect(getTopicFilterIds({ field: "topic_id", value: "t1" })).toEqual([]);
+  });
+});
+
+describe("getTopicChipOptions for a missing topic id", () => {
+  it("uses the missing label when given, else the id", () => {
+    const topics = [{ id: "t1", name: "Garden layouts", rank: 1 }];
+    expect(
+      getTopicChipOptions(topics, ["gone"], "Removed topic").at(-1),
+    ).toEqual({ label: "Removed topic", value: "gone" });
+    expect(getTopicChipOptions(topics, ["gone"]).at(-1)).toEqual({
+      label: "gone",
+      value: "gone",
+    });
   });
 });

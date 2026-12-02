@@ -31,7 +31,7 @@ const TOPIC_FILTER = {
   value: "t1",
 } as Filter;
 
-const setUrlFilters = (filters: Filter[]) =>
+const setUrlFilters = (filters: unknown[]) =>
   window.history.replaceState(
     null,
     "",
@@ -106,5 +106,53 @@ describe("useTopicChipOptions", () => {
   it("has no chip while Topics are off and no topic filter is set", () => {
     isTopicsEnabled.value = false;
     expect(render().result.current.topicChip).toBeUndefined();
+  });
+
+  it("labels a topic filter as removed while Topics are off, without reading", () => {
+    isTopicsEnabled.value = false;
+    setUrlFilters([TOPIC_FILTER]);
+    const { result } = render();
+    expect(chip(result)?.options).toEqual([
+      { label: "Removed topic", value: "t1" },
+    ]);
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it("skips a null entry in the URL filters", () => {
+    setUrlFilters([null, TOPIC_FILTER]);
+    const { result } = render();
+    expect(chip(result)?.options).toEqual([{ label: "t1", value: "t1" }]);
+  });
+
+  it("labels a topic the ready list lacks as removed", async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        status: "ready",
+        topics: [{ id: "t2", name: "Garden layouts", rank: 1 }],
+      },
+    });
+    setUrlFilters([TOPIC_FILTER]);
+    const { result } = render();
+    await waitFor(() =>
+      expect(chip(result)?.options).toContainEqual({
+        label: "Removed topic",
+        value: "t1",
+      }),
+    );
+  });
+
+  it("reads again when the chip opens after a failed read", async () => {
+    vi.mocked(api.get).mockRejectedValueOnce(new Error("busy"));
+    const { result } = render();
+    act(() => result.current.onChipOpen("topic_id"));
+    await waitFor(() =>
+      expect(chip(result)?.emptyMessage).toBe("Couldn't load topics"),
+    );
+
+    act(() => result.current.onChipOpen("topic_id"));
+    await waitFor(() =>
+      expect(chip(result)?.emptyMessage).toBe("No topics yet"),
+    );
+    expect(api.get).toHaveBeenCalledTimes(2);
   });
 });
