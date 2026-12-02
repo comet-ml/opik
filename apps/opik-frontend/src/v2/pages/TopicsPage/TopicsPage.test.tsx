@@ -378,7 +378,7 @@ describe("TopicsPage", () => {
     expect(screen.queryByTestId("map")).not.toBeInTheDocument();
     expect(
       screen.getByText(
-        "No topic had traces in the last 30 days. Topics update every night.",
+        "No topic had traces in the last 30 days. The map shows again as new traces arrive.",
       ),
     ).toBeInTheDocument();
   });
