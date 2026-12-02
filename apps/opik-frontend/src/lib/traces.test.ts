@@ -228,6 +228,82 @@ describe("prettifyMessage", () => {
     });
   });
 
+  describe("a ~10 KB GenAI payload cut at 10,000 chars", () => {
+    const CUT_AT = 10000;
+    const SYSTEM = `{"role":"system","parts":[{"type":"text","content":"You are a helpful assistant."}]}`;
+    const sentences = Array.from(
+      { length: 1000 },
+      (_, i) => `Sentence ${i}.`,
+    ).join(" ");
+    // The preview of a text part cut after `prefix`: its visible start and an ellipsis
+    const cutPreview = (prefix: string) =>
+      `${sentences.slice(0, CUT_AT - prefix.length)}…`;
+
+    it("previews the cut text part of a user message whose role comes after its parts", () => {
+      const prefix = `{"messages":[${SYSTEM},{"parts":[{"type":"text","content":"`;
+      const input = `${prefix}${sentences}"}],"role":"user"}]}`.slice(
+        0,
+        CUT_AT,
+      );
+
+      expect(prettifyMessage(input, { type: "input" })).toEqual({
+        message: cutPreview(prefix),
+        prettified: true,
+      });
+    });
+
+    it("previews the cut text part of a parts-first user message without a system message", () => {
+      const prefix = `{"messages":[{"parts":[{"type":"text","content":"`;
+      const input = `${prefix}${sentences}"}],"role":"user"}]}`.slice(
+        0,
+        CUT_AT,
+      );
+
+      expect(prettifyMessage(input, { type: "input" })).toEqual({
+        message: cutPreview(prefix),
+        prettified: true,
+      });
+    });
+
+    it("previews the cut text part of an assistant message whose role comes after its parts", () => {
+      const prefix = `{"messages":[{"parts":[{"type":"text","content":"`;
+      const output =
+        `${prefix}${sentences}"}],"role":"assistant","finish_reason":"stop"}]}`.slice(
+          0,
+          CUT_AT,
+        );
+
+      expect(prettifyMessage(output, { type: "output" })).toEqual({
+        message: cutPreview(prefix),
+        prettified: true,
+      });
+    });
+
+    it("shows the whole text of a parts-first user message cut right after its closing quote", () => {
+      const prefix = `{"messages":[${SYSTEM},{"parts":[{"type":"text","content":"`;
+      const content = sentences.slice(0, CUT_AT - prefix.length - 1);
+      const input = `${prefix}${content}"}],"role":"user"}]}`;
+
+      expect(input.slice(0, CUT_AT)).toBe(`${prefix}${content}"`);
+      expect(
+        prettifyMessage(input.slice(0, CUT_AT), { type: "input" }),
+      ).toEqual({ message: content, prettified: true });
+    });
+
+    it("previews a cut text part whose type comes after its content", () => {
+      const prefix = `{"messages":[${SYSTEM},{"role":"user","parts":[{"content":"`;
+      const input = `${prefix}${sentences}","type":"text"}]}]}`.slice(
+        0,
+        CUT_AT,
+      );
+
+      expect(prettifyMessage(input, { type: "input" })).toEqual({
+        message: cutPreview(prefix),
+        prettified: true,
+      });
+    });
+  });
+
   it("keeps the generic text scan for a truncated Gemini-style message whose parts carry no type", () => {
     const input = `{"contents":[{"role":"user","parts":[{"text":"Summarise this"},{"inline_data":{"mime_type":"image/png","data":"${"A".repeat(200)}`;
 

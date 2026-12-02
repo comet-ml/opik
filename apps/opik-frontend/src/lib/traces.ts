@@ -675,11 +675,18 @@ const parsePartialGenAIPart = (partString: string): GenAIPart => {
 /**
  * The visible start of a text or reasoning part whose `content` string truncation cut off, followed
  * by an ellipsis, or the whole content when the cut came after its closing quote. An escape sequence
- * cut at the end is dropped so the rest still unescapes.
+ * cut at the end is dropped so the rest still unescapes. With `assumeText`, a part whose `type` was
+ * cut off (it comes after `content`) counts as text unless it carries a media modality.
  */
-const getCutTextPartPreview = (partString: string): string | undefined => {
+const getCutTextPartPreview = (
+  partString: string,
+  assumeText = false,
+): string | undefined => {
   const part = parsePartialGenAIPart(partString);
-  if (!isGenAIPart(part) || !["text", "reasoning"].includes(part.type)) {
+  const isText = isGenAIPart(part)
+    ? ["text", "reasoning"].includes(part.type)
+    : assumeText && isUndefined(part.modality);
+  if (!isText) {
     return undefined;
   }
   const needle = '"content":"';
@@ -752,12 +759,12 @@ const extractPartsFromTruncatedJson = (
 /**
  * Returns the bounds of the JSON object that encloses the given index of a possibly truncated JSON
  * string: from its opening brace to its closing brace, or to the end of the string when truncation
- * cut it off.
+ * cut it off (`closed` false).
  */
 const findEnclosingJsonObject = (
   jsonString: string,
   index: number,
-): { start: number; end: number } => {
+): { start: number; end: number; closed: boolean } => {
   const openBraces: number[] = [];
   let start = 0;
   let depth = 0;
@@ -775,10 +782,50 @@ const findEnclosingJsonObject = (
     else if (char === "{") openBraces.push(i);
     else if (char === "}") {
       openBraces.pop();
-      if (i > index && openBraces.length < depth) return { start, end: i + 1 };
+      if (i > index && openBraces.length < depth) {
+        return { start, end: i + 1, closed: true };
+      }
     }
   }
-  return { start, end: jsonString.length };
+  return { start, end: jsonString.length, closed: false };
+};
+
+/** Whether a JSON object string has the given key at its own level, not in a nested value. */
+const hasTopLevelKey = (objectString: string, key: string): boolean => {
+  const needle = `"${key}":`;
+  let depth = 0;
+  for (let i = 0; i < objectString.length; i++) {
+    const char = objectString[i];
+    if (char === '"') {
+      if (depth === 1 && objectString.startsWith(needle, i)) return true;
+      // skip the whole string, so braces and quotes inside it don't count
+      for (i++; i < objectString.length && objectString[i] !== '"'; i++) {
+        if (objectString[i] === "\\") i++;
+      }
+    } else if (char === "{" || char === "[") depth++;
+    else if (char === "}" || char === "]") depth--;
+  }
+  return false;
+};
+
+/**
+ * The parts preview of one message object of a truncated GenAI payload: getGenAIPartsPreview of its
+ * parts, else the visible start of its cut text part. A cut part whose `type` was cut off counts as
+ * text when the message's other parts are typed, or when it is the only part and the payload carries
+ * typed parts elsewhere. Returns null when the message has typed parts but nothing to preview, and
+ * undefined when it holds no GenAI parts (e.g. Gemini's untyped `{ text }` parts).
+ */
+const getTruncatedGenAIMessagePreview = (
+  messageString: string,
+  jsonString: string,
+): string | null | undefined => {
+  const { parts, cutPart } = extractPartsFromTruncatedJson(messageString);
+  const typed = parts.some(isGenAIPart);
+  const assumeText =
+    typed || (parts.length === 1 && jsonString.includes('"type":'));
+  const cutText = cutPart && getCutTextPartPreview(cutPart, assumeText);
+  if (!typed && !cutText) return undefined;
+  return getGenAIPartsPreview(parts) ?? (cutText || null);
 };
 
 /**
@@ -786,9 +833,11 @@ const findEnclosingJsonObject = (
  * (getGenAIPartsPreview) of the last user message (input) or assistant message (output). A large
  * inline blob part gets the payload truncated, so the string can't be parsed and the generic field
  * scan would pick the first text it finds, usually the system prompt. The message is the whole object
- * that holds the role key, so `parts` may come before or after `role`. Returns null when that message has typed parts but
- * nothing to preview, so the caller skips the generic scan, and undefined when the string holds no
- * such message, so other formats keep the generic scan.
+ * that holds the role key, so `parts` may come before or after `role`. When no message holds that
+ * role key, the message that truncation cut into counts as the latest turn of the requested side if
+ * its own role key was cut off (`parts` came first). Returns null when that message has typed parts
+ * but nothing to preview, so the caller skips the generic scan, and undefined when the string holds
+ * no such message, so other formats keep the generic scan.
  */
 const extractGenAIPartsPreviewFromTruncatedJson = (
   jsonString: string,
@@ -798,21 +847,20 @@ const extractGenAIPartsPreviewFromTruncatedJson = (
 
   const role = config.type === "input" ? "user" : "assistant";
   const roleIndex = jsonString.lastIndexOf(`"role":"${role}"`);
-  if (roleIndex === -1) return undefined;
-  const { start, end } = findEnclosingJsonObject(jsonString, roleIndex);
-  // GenAI semantic-convention parts carry a type; other formats such as Gemini's
-  // `parts: [{ text }]` are left to the generic field scan
-  const { parts, cutPart } = extractPartsFromTruncatedJson(
-    jsonString.slice(start, end),
-  );
-  if (!parts.some(isGenAIPart)) {
-    return undefined;
+  if (roleIndex !== -1) {
+    const { start, end } = findEnclosingJsonObject(jsonString, roleIndex);
+    return getTruncatedGenAIMessagePreview(
+      jsonString.slice(start, end),
+      jsonString,
+    );
   }
-  return (
-    getGenAIPartsPreview(parts) ??
-    (cutPart && getCutTextPartPreview(cutPart)) ??
-    null
-  );
+
+  const partsIndex = jsonString.lastIndexOf('"parts":[');
+  if (partsIndex === -1) return undefined;
+  const { start, closed } = findEnclosingJsonObject(jsonString, partsIndex);
+  const cutMessage = jsonString.slice(start);
+  if (closed || hasTopLevelKey(cutMessage, "role")) return undefined;
+  return getTruncatedGenAIMessagePreview(cutMessage, jsonString);
 };
 
 export const prettifyMessage = (
