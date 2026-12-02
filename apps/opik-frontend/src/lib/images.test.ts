@@ -980,6 +980,12 @@ describe("detectBase64MimeType", () => {
     ["ogg", "T2dnUwACAAAAAAAA", "audio/ogg"],
     ["flac", "ZkxhQwAAAAAAAAAA", "audio/flac"],
     ["webm", "GkXfowAAAAAAAAAA", "audio/webm"],
+    ["MPEG-2 mp3 frame without an ID3 tag", "//NkxAAAAAAAAAAA", "audio/mpeg"],
+    ["MPEG-2.5 mp3 frame", "/+NkxAAAAAAAAAAA", "audio/mpeg"],
+    ["AAC ADTS (MPEG-4)", "//FQgAIf/AAAAAAA", "audio/aac"],
+    ["AAC ADTS (MPEG-2)", "//lQgAIf/AAAAAAA", "audio/aac"],
+    ["m4a (ftyp M4A)", "AAAAIGZ0eXBNNEEgAAAAAA==", "audio/mp4"],
+    ["mp4 (ftyp isom)", "AAAAIGZ0eXBpc29tAAACAA==", "video/mp4"],
   ])("detects %s", (_, base64, expected) => {
     expect(detectBase64MimeType(base64)).toBe(expected);
   });
@@ -989,6 +995,8 @@ describe("detectBase64MimeType", () => {
     ["an unknown signature", "aGVsbG8gd29ybGQh"],
     ["an empty string", ""],
     ["an undecodable RIFF payload", "UklGR!!!"],
+    ["an undecodable payload", "!!!!"],
+    ["a frame sync with the reserved layer bits", "/+FQgAIf/AAAAAAA"],
   ])("returns undefined for %s", (_, base64) => {
     expect(detectBase64MimeType(base64)).toBeUndefined();
   });
