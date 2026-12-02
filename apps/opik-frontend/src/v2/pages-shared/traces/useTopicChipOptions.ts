@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
 import { JsonParam, useQueryParam } from "use-query-params";
 import useLocalStorageState from "use-local-storage-state";
+import useFeatureToggle from "@/api/feature-toggle/useFeatureToggle";
 import useProjectTopics from "@/api/topics/useProjectTopics";
+import { useActiveWorkspaceName } from "@/store/AppStore";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { PROJECT_TOPICS_STATUS } from "@/types/topics";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
@@ -34,6 +36,12 @@ const useTopicChipOptions = ({
   filtersMemoryKey,
 }: UseTopicChipOptionsParams) => {
   const isTopicsEnabled = useIsFeatureEnabled(FeatureToggleKeys.TOPICS_ENABLED);
+  // Off only once the toggles have loaded: until then the provider reports every toggle off.
+  const { data: toggles } = useFeatureToggle({
+    workspaceName: useActiveWorkspaceName(),
+  });
+  const isTopicsOff =
+    Boolean(toggles) && toggles?.[FeatureToggleKeys.TOPICS_ENABLED] !== true;
   // Per project: the tab stays mounted when the project changes.
   const [requestedFor, setRequestedFor] = useState<string>();
 
@@ -64,7 +72,7 @@ const useTopicChipOptions = ({
     // A ready read lists every live topic, so an id it lacks was removed by a rebuild. With Topics off, no topic
     // can be shown either.
     const isListComplete =
-      !isTopicsEnabled || data?.status === PROJECT_TOPICS_STATUS.ready;
+      isTopicsOff || data?.status === PROJECT_TOPICS_STATUS.ready;
     const options = getTopicChipOptions(
       data?.topics,
       topicIdsKey ? topicIdsKey.split(",") : [],
@@ -76,7 +84,7 @@ const useTopicChipOptions = ({
       options,
       getTopicChipEmptyMessage({ data, isLoading, isError }),
     );
-  }, [data, topicIdsKey, isTopicsEnabled, isLoading, isError]);
+  }, [data, topicIdsKey, isTopicsEnabled, isTopicsOff, isLoading, isError]);
 
   const onChipOpen = useCallback(
     (chipId: string | null) => {

@@ -10,6 +10,10 @@ import { SingleSelectChipDefinition } from "@/shared/filter-chips/types";
 import useTopicChipOptions from "./useTopicChipOptions";
 
 const isTopicsEnabled = vi.hoisted(() => ({ value: true }));
+// The toggles query: undefined while it loads.
+const toggles = vi.hoisted(() => ({
+  data: undefined as Record<string, boolean> | undefined,
+}));
 
 vi.mock("@/api/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/api")>()),
@@ -18,6 +22,10 @@ vi.mock("@/api/api", async (importOriginal) => ({
 
 vi.mock("@/contexts/feature-toggles-provider", () => ({
   useIsFeatureEnabled: () => isTopicsEnabled.value,
+}));
+
+vi.mock("@/api/feature-toggle/useFeatureToggle", () => ({
+  default: () => ({ data: toggles.data }),
 }));
 
 const URL_KEY = "traces_filters";
@@ -69,6 +77,7 @@ describe("useTopicChipOptions", () => {
       data: { status: "collecting", topics: [] },
     });
     isTopicsEnabled.value = true;
+    toggles.data = { topics_enabled: true };
     window.history.replaceState(null, "", "/");
     localStorage.clear();
   });
@@ -108,8 +117,17 @@ describe("useTopicChipOptions", () => {
     expect(render().result.current.topicChip).toBeUndefined();
   });
 
+  it("keeps a topic filter's id while the toggles load", () => {
+    isTopicsEnabled.value = false;
+    toggles.data = undefined;
+    setUrlFilters([TOPIC_FILTER]);
+    const { result } = render();
+    expect(chip(result)?.options).toEqual([{ label: "t1", value: "t1" }]);
+  });
+
   it("labels a topic filter as removed while Topics are off, without reading", () => {
     isTopicsEnabled.value = false;
+    toggles.data = { topics_enabled: false };
     setUrlFilters([TOPIC_FILTER]);
     const { result } = render();
     expect(chip(result)?.options).toEqual([
