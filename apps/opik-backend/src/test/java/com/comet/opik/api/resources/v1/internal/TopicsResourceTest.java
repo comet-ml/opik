@@ -223,6 +223,29 @@ class TopicsResourceTest {
     }
 
     @Test
+    @DisplayName("a run by hand whose window count hits the topics.run.read rows limit is refused (409) as too large, "
+            + "and queues nothing")
+    void windowCountOverItsGuardIsAConflict() {
+        var workspaceId = support.enabledWorkspace();
+        var read = opikConfig.getTopics().getRun().getRead();
+        var maxRowsToRead = read.getMaxRowsToRead();
+        try {
+            var projectId = TopicsTestData.newId();
+            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+            var before = data.topicProject(projectId);
+            read.setMaxRowsToRead(1);
+
+            assertConflict(support.runProject(workspaceId, projectId, tomorrow().toString(), false),
+                    "too large to count");
+
+            assertThat(data.topicProject(projectId)).isEqualTo(before);
+        } finally {
+            read.setMaxRowsToRead(maxRowsToRead);
+            support.release(workspaceId);
+        }
+    }
+
+    @Test
     @DisplayName("an LLM call the service refuses fails the run by hand with llm_error and saves nothing")
     void refusedCallFailsTheRun() {
         var workspaceId = support.enabledWorkspace();
