@@ -33,9 +33,7 @@ Read before adding a service, a component or a set of records. Execution model a
 - Request records hold only what callers set; fields the client always overwrites (request id, deadline) don't belong
   in them.
 - One Java type per concept across records: don't mix `UUID` and `String`, or `long` and `int`, for the same value.
-- Avoid nested classes. Only `private` nested types are allowed; anything non-private (exceptions, records in a
-  method signature, enums) is a top-level class in its own file, so callers don't depend on `Host.Type` and it can be
-  reused and tested alone.
+- Nested types follow [SKILL.md](SKILL.md#java-style): only `private` ones are allowed.
 - A nested class never reaches `Outer.this`; give it its own dependencies or return values the owner records.
 
 ## Naming

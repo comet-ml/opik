@@ -43,7 +43,7 @@ external call. Write down its resource profile before calling it fine:
 
 - A Java performance claim carries before/after wall time, CPU and allocation on several input sizes, with outputs
   compared for equality.
-- Benchmark on arm64 and x86, since deployments run on both, with typical and worst-case data.
+- Benchmark with typical and worst-case data.
 - Every new job phase or heavy method emits duration, size and outcome metrics, so a regression shows before a heap
   dump does (see the `metrics-instrumentation` skill).
 
@@ -58,6 +58,7 @@ external call. Write down its resource profile before calling it fine:
 
 - Reductions use several accumulators combined in a fixed order; results stay deterministic and the JIT can pipeline
   them.
+- Benchmark on both arm64 and x86, since deployments run on both and vectorization differs between them.
 - No `jdk.incubator.*` APIs in production code: they need `--add-modules` and can change.
 - Allocate large buffers once per call and reuse arrays fully overwritten each iteration; allocate rarely needed
   arrays inside their branch.

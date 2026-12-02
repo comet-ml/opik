@@ -65,7 +65,8 @@ Matching rules:
 ## Volume and retention
 
 - State in the PR: rows per what, bytes per row, size at the largest workspace today and in a year. Tables that grow
-  with no real reader go unnoticed when nobody writes this down.
+  with no real reader go unnoticed when nobody writes this down. In the public PR, give orders of
+  magnitude only (no workspace ids, names or exact counts); exact figures go in the Jira ticket the PR links.
 - Unbounded growth needs retention or a `TTL` matching the longest reader's look-back.
 - Retention uses the store: ClickHouse partition drops aligned with the parent or `TTL`, Redis TTL, S3 lifecycle. Add a
   MySQL cleanup job only when nothing native fits, since it is housekeeping of its own to run and maintain.

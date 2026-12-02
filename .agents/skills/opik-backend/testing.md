@@ -8,7 +8,8 @@ For the backend this overrides the root `AGENTS.md` "unit tests first" default.
   Testcontainers.
 - Add no DAO or service integration test that a black-box test covers. A PR that adds the black-box test removes the
   layer tests it replaces.
-- No `Jdbi`, `ConnectionFactory`, ClickHouse client or raw SQL in tests.
+- No `Jdbi`, `ConnectionFactory`, ClickHouse client or raw SQL to seed or assert data in tests. Exceptions: query-plan
+  gates (`EXPLAIN`), migration tests and storage-topology checks, which test the database itself.
 - Seed data through the API or the service write path; a raw insert skips its defaults and routing and stops
   following schema changes. A fixture writes only what the API can't, owns its destination, and says why in its
   Javadoc.

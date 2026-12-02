@@ -14,7 +14,8 @@ Always use **plural** names for database tables: `traces`, `spans`, `feedback_sc
 Choose the store first ([storage.md](storage.md)). Then the PR states:
 
 - **Volume and growth**: rows per what, bytes per row, size at the largest workspace today and in a year. Unbounded
-  growth needs retention or a `TTL` matching the longest reader's look-back.
+  growth needs retention or a `TTL` matching the longest reader's look-back. In the public PR, give orders of
+  magnitude only (no workspace ids, names or exact counts); exact figures go in the Jira ticket the PR links.
 - **Every query on the table**: filters, grouping, order and frequency, each checked against the key, partitions and
   indexes (`EXPLAIN`).
 - **Deletion**: how rows go with their trace or project, wired in the same PR (see [storage.md](storage.md#deletion)).
