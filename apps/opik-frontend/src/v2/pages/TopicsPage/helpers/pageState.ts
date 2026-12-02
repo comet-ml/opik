@@ -1,5 +1,4 @@
 import { PROJECT_TOPICS_STATUS, ProjectTopics } from "@/types/topics";
-import { MIN_TRACES_FOR_MAP } from "@/v2/pages/TopicsPage/constants";
 import {
   FIRST_BUILD,
   getFirstBuild,
@@ -12,7 +11,6 @@ export enum TOPICS_PAGE_STATE {
   tooLarge = "too_large",
   collecting = "collecting",
   firstRun = "first_run",
-  lowTraffic = "low_traffic",
   emptyWindow = "empty_window",
   ready = "ready",
 }
@@ -38,9 +36,6 @@ const getDataState = (data: ProjectTopics): TopicsDataState => {
     return TOPICS_PAGE_STATE.collecting;
   }
   if (firstBuild) return TOPICS_PAGE_STATE.firstRun;
-  if ((data.total_traces ?? 0) < MIN_TRACES_FOR_MAP) {
-    return TOPICS_PAGE_STATE.lowTraffic;
-  }
   // A live topic with zero traces can show for up to one day, until the night retires it.
   if (!data.topics.some((topic) => topic.count > 0)) {
     return TOPICS_PAGE_STATE.emptyWindow;

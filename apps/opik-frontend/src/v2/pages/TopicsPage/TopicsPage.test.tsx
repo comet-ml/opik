@@ -193,11 +193,8 @@ describe("TopicsPage", () => {
     expect(localStorage.getItem("topics-seen:p1")).not.toBeNull();
   });
 
-  it.each([
-    ["collects traces", COLLECTING_TOPICS],
-    ["is ready under 100 traces", makeProjectTopics({ total_traces: 70 })],
-  ])("keeps the Ready badge while the project %s", (_, data) => {
-    query.current = loaded(data);
+  it("keeps the Ready badge while the project collects traces", () => {
+    query.current = loaded(COLLECTING_TOPICS);
     renderPage();
     expect(localStorage.getItem("topics-seen:p1")).toBeNull();
   });
@@ -346,26 +343,11 @@ describe("TopicsPage", () => {
     expect(screen.queryByTestId("panel")).not.toBeInTheDocument();
   });
 
-  it.each([
-    ["no traces", 0],
-    ["fewer than 100 traces", 99],
-  ])(
-    "shows the collecting state again for a ready project with %s in the window",
-    (_, totalTraces) => {
-      query.current = loaded(makeProjectTopics({ total_traces: totalTraces }));
-      renderPage();
-      expect(screen.queryByTestId("map")).not.toBeInTheDocument();
-      expect(screen.getByRole("progressbar")).toHaveAttribute(
-        "aria-valuenow",
-        String(totalTraces),
-      );
-    },
-  );
-
-  it("shows the map from 100 traces", () => {
-    query.current = loaded(makeProjectTopics({ total_traces: 100 }));
+  it("shows the map of a ready project under 100 traces", () => {
+    query.current = loaded(makeProjectTopics({ total_traces: 70 }));
     renderPage();
     expect(screen.getByTestId("map")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
   it("says in one line that no topic has traces in the window", () => {

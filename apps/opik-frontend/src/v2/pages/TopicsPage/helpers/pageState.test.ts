@@ -44,10 +44,10 @@ describe("getTopicsPageState", () => {
     ],
     [
       "a ready project under 100 traces",
-      makeProjectTopics({ total_traces: 99 }),
+      makeProjectTopics({ total_traces: 70 }),
       undefined,
       false,
-      TOPICS_PAGE_STATE.lowTraffic,
+      TOPICS_PAGE_STATE.ready,
     ],
     [
       "a ready project whose topics had no traces",

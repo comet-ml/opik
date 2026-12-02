@@ -11,7 +11,6 @@ import TopicsEmptyWindow from "@/v2/pages/TopicsPage/states/TopicsEmptyWindow";
 import TopicsLoadError from "@/v2/pages/TopicsPage/states/TopicsLoadError";
 import TopicsNotFound from "@/v2/pages/TopicsPage/states/TopicsNotFound";
 import TopicsTooLarge from "@/v2/pages/TopicsPage/states/TopicsTooLarge";
-import { MIN_TRACES_FOR_MAP } from "@/v2/pages/TopicsPage/constants";
 import {
   getTopicsPageState,
   TOPICS_PAGE_STATE,
@@ -52,13 +51,6 @@ const DATA_BODIES: Record<
   ),
   [TOPICS_PAGE_STATE.firstRun]: (data, { buildStartedAt }) => (
     <TopicsFirstRun data={data} buildStartedAt={buildStartedAt} />
-  ),
-  [TOPICS_PAGE_STATE.lowTraffic]: (data) => (
-    <TopicsEmptyState
-      traces={data.total_traces ?? 0}
-      minTraces={MIN_TRACES_FOR_MAP}
-      lowTraffic
-    />
   ),
   [TOPICS_PAGE_STATE.emptyWindow]: () => <TopicsEmptyWindow />,
   [TOPICS_PAGE_STATE.ready]: (data, { isWide, projectId }) => (
