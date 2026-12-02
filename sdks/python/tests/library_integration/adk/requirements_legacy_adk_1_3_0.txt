@@ -1,2 +1,6 @@
-google-adk<1.3.0
+google-adk[extensions]<1.3.0
 python-multipart; python_version < "3.10"
+# Same LiteLLM caps as the `litellm` extra in sdks/python/setup.py: 1.106+ fails
+# tool calls without the `mcp` package, and 1.97+ breaks on Python 3.10.
+litellm<1.106; python_version >= "3.11"
+litellm<1.97; python_version < "3.11"
