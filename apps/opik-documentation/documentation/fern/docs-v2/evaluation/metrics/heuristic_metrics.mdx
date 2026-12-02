@@ -91,6 +91,36 @@ score = metric.score(output="Hello world !", reference="Hello")
 print(score)
 ```
 
+#### Check a quotation against a source page
+
+To check a generated quotation, pass the cited page text as `output` and the quotation as
+`reference`. Fetch the page once and reuse its text when scoring multiple quotations. For
+reproducible experiments, save the page text with the evaluation dataset.
+
+This example reads a public documentation page with WebRouter. Install the optional dependency
+with `pip install "webrouter>=0.17.0"`. Only use URLs you intend to send to the reader service.
+
+```python wordWrap
+from opik.evaluation.metrics import Contains
+from web_router import WebRouter
+
+source_url = "https://docs.python.org/3/library/pathlib.html"
+with WebRouter(use_environment=False) as router:
+    docs = router.extract(source_url, provider="jina", data_apis=False, timeout=30).documents
+
+if not docs or not docs[0].content.strip() or (docs[0].status_code or 200) >= 400:
+    raise ValueError("Could not read the source page")
+
+metric = Contains(case_sensitive=True)
+page_text = " ".join(docs[0].content.split())
+quotation = "classes representing filesystem paths"
+result = metric.score(output=page_text, reference=" ".join(quotation.split()))
+print(result.value)
+```
+
+A score of 1 means that the passage occurs in the retrieved text after whitespace normalization.
+Assessing whether a paraphrase is faithful requires a different check.
+
 ### RegexMatch
 
 The `RegexMatch` metric can be used to check if the output of an LLM matches a specified regular expression pattern. It can be used in the following way:
