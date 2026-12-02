@@ -15,9 +15,12 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.Custom
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.domain.ProjectService;
+import com.comet.opik.domain.SpanDAO;
 import com.comet.opik.domain.cost.BuiltInPricesVersion;
+import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.redis.testcontainers.RedisContainer;
@@ -33,6 +36,7 @@ import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
+import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.math.BigDecimal;
@@ -90,14 +94,19 @@ class SpanOrganizationPricesTest {
 
     private SpanResourceClient spanResourceClient;
     private TransactionTemplateAsync templateAsync;
+    private SpanDAO spanDAO;
+    private ModelPriceService modelPriceService;
     private String organizationVersion;
 
     @BeforeAll
-    void beforeAll(ClientSupport client, TransactionTemplateAsync templateAsync) {
+    void beforeAll(ClientSupport client, TransactionTemplateAsync templateAsync, @Jit SpanDAO spanDAO,
+            @Jit ModelPriceService modelPriceService) {
         var baseURI = TestUtils.getBaseUrl(client);
         ClientSupportUtils.config(client);
         this.spanResourceClient = new SpanResourceClient(client, baseURI);
         this.templateAsync = templateAsync;
+        this.spanDAO = spanDAO;
+        this.modelPriceService = modelPriceService;
 
         var pricesUrl = PRICES_URL_TEMPLATE.formatted(baseURI);
         long expectedVersion;
@@ -119,6 +128,17 @@ class SpanOrganizationPricesTest {
 
     private Span span(String model, String provider, Map<String, Integer> usage) {
         return SpanCostTestUtils.spanToPrice(podamFactory, model, provider, usage);
+    }
+
+    private SpanUpdate freeUpdate(Span span) {
+        return SpanUpdate.builder()
+                .projectName(span.projectName())
+                .traceId(span.traceId())
+                .parentSpanId(span.parentSpanId())
+                .model(freeModel)
+                .provider("openai")
+                .usage(ONE_MILLION_IN_100K_OUT)
+                .build();
     }
 
     @Test
@@ -163,14 +183,7 @@ class SpanOrganizationPricesTest {
     @Test
     void createAfterAFreeUpdateStampsTheCostItStores() {
         var span = span("gpt-4o", "openai", ONE_MILLION_IN_100K_OUT);
-        spanResourceClient.updateSpan(span.id(), SpanUpdate.builder()
-                .projectName(span.projectName())
-                .traceId(span.traceId())
-                .parentSpanId(span.parentSpanId())
-                .model(freeModel)
-                .provider("openai")
-                .usage(ONE_MILLION_IN_100K_OUT)
-                .build(), API_KEY, WORKSPACE_NAME);
+        spanResourceClient.updateSpan(span.id(), freeUpdate(span), API_KEY, WORKSPACE_NAME);
         assertStoredCost(templateAsync, span.id(), "0", organizationVersion);
 
         spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
@@ -181,18 +194,49 @@ class SpanOrganizationPricesTest {
     @Test
     void createWithoutUsageAfterAFreeUpdateKeepsTheOrganizationsVersion() {
         var span = span(freeModel, "openai", null);
-        spanResourceClient.updateSpan(span.id(), SpanUpdate.builder()
-                .projectName(span.projectName())
-                .traceId(span.traceId())
-                .parentSpanId(span.parentSpanId())
-                .model(freeModel)
-                .provider("openai")
-                .usage(ONE_MILLION_IN_100K_OUT)
-                .build(), API_KEY, WORKSPACE_NAME);
+        spanResourceClient.updateSpan(span.id(), freeUpdate(span), API_KEY, WORKSPACE_NAME);
 
         spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
 
         assertStoredCost(templateAsync, span.id(), "0", organizationVersion);
+    }
+
+    @Test
+    void createWithACostOfZeroAfterAFreeUpdateKeepsTheClientsCost() {
+        var span = span(freeModel, "openai", null);
+        spanResourceClient.updateSpan(span.id(), freeUpdate(span), API_KEY, WORKSPACE_NAME);
+
+        spanResourceClient.createSpan(span.toBuilder().totalEstimatedCost(BigDecimal.ZERO).build(), API_KEY,
+                WORKSPACE_NAME);
+
+        assertStoredCost(templateAsync, span.id(), "0", "");
+    }
+
+    @Test
+    void freeRowOfAnUpdateThatMissedTheStoredSpanReplacesItsBuiltInCost() {
+        var span = span("gpt-4o", "openai", ONE_MILLION_IN_100K_OUT);
+        spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
+        var projectId = spanResourceClient.getById(span.id(), WORKSPACE_NAME, API_KEY).projectId();
+
+        // What a lost race looks like: the update didn't find the span, so it partially inserts over it.
+        modelPriceService.layersFor()
+                .flatMap(layers -> spanDAO.partialInsert(span.id(), projectId, freeUpdate(span), layers))
+                .contextWrite(ctx -> ctx.put(RequestContext.USER_NAME, ProjectService.DEFAULT_USER)
+                        .put(RequestContext.WORKSPACE_ID, ProjectService.DEFAULT_WORKSPACE_ID))
+                .block();
+
+        assertStoredCost(templateAsync, span.id(), "0", organizationVersion);
+    }
+
+    @Test
+    void freeRowReadsBackAsAZeroCostAndAMissingPriceAsNone() {
+        var free = span(freeModel, "openai", ONE_MILLION_IN_100K_OUT);
+        var unpriced = span(randomModelName(), "openai", ONE_MILLION_IN_100K_OUT);
+
+        spanResourceClient.batchCreateSpans(List.of(free, unpriced), API_KEY, WORKSPACE_NAME);
+
+        assertThat(spanResourceClient.getById(free.id(), WORKSPACE_NAME, API_KEY).totalEstimatedCost()).isZero();
+        assertThat(spanResourceClient.getById(unpriced.id(), WORKSPACE_NAME, API_KEY).totalEstimatedCost()).isNull();
     }
 
     @Test

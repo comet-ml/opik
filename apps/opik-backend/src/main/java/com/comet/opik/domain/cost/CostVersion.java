@@ -2,6 +2,7 @@ package com.comet.opik.domain.cost;
 
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
+import org.apache.commons.lang3.StringUtils;
 
 import javax.annotation.Nullable;
 
@@ -48,5 +49,13 @@ public class CostVersion {
             return ESTIMATED + BUILT_IN_PREFIX + ModelPriceTable.pricesFingerprint();
         }
         return ESTIMATED;
+    }
+
+    public static boolean isOrganizationPriced(@Nullable String version) {
+        return StringUtils.contains(version, ORGANIZATION_PREFIX);
+    }
+
+    public static boolean isLoadFailed(@Nullable String version) {
+        return StringUtils.endsWith(version, LOAD_FAILED_SUFFIX);
     }
 }

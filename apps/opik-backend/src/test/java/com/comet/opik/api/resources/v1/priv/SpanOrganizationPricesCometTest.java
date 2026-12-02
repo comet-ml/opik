@@ -1,5 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.Span;
+import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
@@ -42,6 +44,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.SpanCostTestUtils.ONE_MILLION_EACH;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.ONE_MILLION_IN_100K_OUT;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.assertStoredCost;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.fixedPrice;
@@ -147,9 +150,22 @@ class SpanOrganizationPricesCometTest {
     }
 
     private UUID createSpan(Workspace workspace, String model) {
-        var span = SpanCostTestUtils.spanToPrice(podamFactory, model, "openai", ONE_MILLION_IN_100K_OUT);
+        return createSpan(workspace, model, ONE_MILLION_IN_100K_OUT).id();
+    }
+
+    private Span createSpan(Workspace workspace, String model, Map<String, Integer> usage) {
+        var span = SpanCostTestUtils.spanToPrice(podamFactory, model, "openai", usage);
         spanResourceClient.batchCreateSpans(List.of(span), workspace.apiKey(), workspace.name());
-        return span.id();
+        return span;
+    }
+
+    private void updateUsage(Workspace workspace, Span span, Map<String, Integer> usage) {
+        spanResourceClient.updateSpan(span.id(), SpanUpdate.builder()
+                .projectName(span.projectName())
+                .traceId(span.traceId())
+                .parentSpanId(span.parentSpanId())
+                .usage(usage)
+                .build(), workspace.apiKey(), workspace.name());
     }
 
     private void renameTable(String from, String to) {
@@ -200,5 +216,45 @@ class SpanOrganizationPricesCometTest {
         }
 
         assertStoredCost(templateAsync, spanId, BUILT_IN_COST, "1.1;fb");
+    }
+
+    @Test
+    void updateThatAddsUsageWhenTheLookupFailsMarksASpanItCannotPrice() {
+        var workspace = workspaceWhoseOrganizationLookupAnswers(serverError());
+        var span = createSpan(workspace, randomModelName(), null);
+
+        updateUsage(workspace, span, ONE_MILLION_IN_100K_OUT);
+
+        assertStoredCost(templateAsync, span.id(), "0", "1.1;fb");
+    }
+
+    @Test
+    void updateOfASpanNotCreatedYetWhenTheLookupFailsMarksIt() {
+        var workspace = workspaceWhoseOrganizationLookupAnswers(serverError());
+        var span = SpanCostTestUtils.spanToPrice(podamFactory, randomModelName(), "openai", null);
+
+        updateUsage(workspace, span, ONE_MILLION_IN_100K_OUT);
+
+        assertStoredCost(templateAsync, span.id(), "0", "1.1;fb");
+    }
+
+    @Test
+    void updateWhenPricesFailToLoadKeepsTheStoredCostAndMarksIt() {
+        var workspace = workspaceWhoseOrganizationLookupAnswers(adminOfANewOrganization());
+        var model = randomModelName();
+        long version = savePrices(workspace, List.of(fixedPrice(model, "openai", "1.00", "10.00")));
+        var span = createSpan(workspace, model, ONE_MILLION_IN_100K_OUT);
+        assertStoredCost(templateAsync, span.id(), "2.00", "1.1;o" + version);
+        // The save evicts the cached list, so the update reads MySQL, where the table is gone.
+        savePrices(workspace, List.of(fixedPrice(model, "openai", "2.00", "20.00")));
+
+        renameTable("model_prices", "model_prices_unavailable");
+        try {
+            updateUsage(workspace, span, ONE_MILLION_EACH);
+        } finally {
+            renameTable("model_prices_unavailable", "model_prices");
+        }
+
+        assertStoredCost(templateAsync, span.id(), "2.00", "1.1;fb");
     }
 }

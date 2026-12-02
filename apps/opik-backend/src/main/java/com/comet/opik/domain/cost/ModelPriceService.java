@@ -19,13 +19,17 @@ import jakarta.inject.Inject;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.jdbi.v3.core.statement.SqlStatements;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.context.ContextView;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.time.Duration;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
@@ -55,6 +59,10 @@ public interface ModelPriceService {
      */
     Mono<PriceLayers> layersFor();
 
+    /**
+     * Prices the request with the layers {@link #layersFor()} would give, but errors when the organization lookup or
+     * its prices fail, rather than answering with built-in prices as if the organization had no rows.
+     */
     Mono<CustomModelPriceResolution> resolve(CustomModelPriceResolveRequest request);
 }
 
@@ -75,6 +83,8 @@ class ModelPriceServiceImpl implements ModelPriceService {
     private final FeatureFlags featureFlags;
     private final ModelPriceStore store;
     private final Duration loadTimeout;
+    private final int loadQueryTimeoutSeconds;
+    private final ConcurrentMap<String, Sinks.One<ModelPriceList>> listsInFlight = new ConcurrentHashMap<>();
     private final AtomicLong lastLoadFailureLoggedAt = new AtomicLong();
 
     @Inject
@@ -87,6 +97,12 @@ class ModelPriceServiceImpl implements ModelPriceService {
         this.featureFlags = featureFlags;
         this.store = new ModelPriceStore(idGenerator::generateId);
         this.loadTimeout = config.getLoadTimeout().toJavaDuration();
+        this.loadQueryTimeoutSeconds = queryTimeoutSeconds(loadTimeout);
+    }
+
+    // JDBC takes whole seconds and reads 0 as no timeout, so a load timeout under a second rounds up to one
+    static int queryTimeoutSeconds(Duration loadTimeout) {
+        return Math.toIntExact(Math.max(1, Math.ceilDiv(loadTimeout.toMillis(), 1000)));
     }
 
     // Returning a value even for an organization with no rows matters: the cache never stores an empty Mono, and most
@@ -94,9 +110,11 @@ class ModelPriceServiceImpl implements ModelPriceService {
     @Override
     @Cacheable(name = CACHE_NAME, key = "'organization-' + $organizationId", returnType = ModelPriceList.class)
     public Mono<ModelPriceList> findOrganizationList(@NonNull String organizationId) {
-        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY,
-                handle -> store.load(handle, organizationId)))
-                .subscribeOn(Schedulers.boundedElastic());
+        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY, handle -> {
+            // A caller that times out only stops waiting, so without this a slow query would keep its connection
+            handle.configure(SqlStatements.class, statements -> statements.setQueryTimeout(loadQueryTimeoutSeconds));
+            return store.load(handle, organizationId);
+        })).subscribeOn(Schedulers.boundedElastic());
     }
 
     // A Mono, not a plain value, so the cache interceptor evicts inside the chain, before the response goes out; a
@@ -149,14 +167,34 @@ class ModelPriceServiceImpl implements ModelPriceService {
 
     @Override
     public Mono<PriceLayers> layersFor() {
+        return loadLayers()
+                .timeout(loadTimeout)
+                .onErrorResume(error -> Mono.deferContextual(ctx -> builtInAfterLoadFailure(error, ctx)));
+    }
+
+    private Mono<PriceLayers> loadLayers() {
         if (!featureFlags.isModelPricesEnabled()) {
             return Mono.just(PriceLayers.BUILT_IN_ONLY);
         }
         return organizationResolver.organizationIdOrError()
-                .flatMap(organizationId -> findOrganizationList(organizationId).map(ModelPriceList::toLayers))
-                .defaultIfEmpty(PriceLayers.NO_ORGANIZATION)
-                .timeout(loadTimeout)
-                .onErrorResume(error -> Mono.deferContextual(ctx -> builtInAfterLoadFailure(error, ctx)));
+                .flatMap(organizationId -> sharedOrganizationList(organizationId).map(ModelPriceList::toLayers))
+                .defaultIfEmpty(PriceLayers.NO_ORGANIZATION);
+    }
+
+    // After the cache entry expires or a save evicts it, every span batch of the organization would miss at once and
+    // each read MySQL: the ones that arrive while a read is running wait for it instead.
+    private Mono<ModelPriceList> sharedOrganizationList(String organizationId) {
+        var started = Sinks.<ModelPriceList>one();
+        var running = listsInFlight.putIfAbsent(organizationId, started);
+        if (running != null) {
+            return running.asMono();
+        }
+        // Subscribed on its own, not as part of the caller's chain: a caller that times out must not cancel a read
+        // other callers wait on
+        findOrganizationList(organizationId)
+                .doFinally(signal -> listsInFlight.remove(organizationId, started))
+                .subscribe(started::tryEmitValue, started::tryEmitError, started::tryEmitEmpty);
+        return started.asMono();
     }
 
     // Spans are never refused for prices: a failed load prices them with built-in prices and stamps them as such.
@@ -183,7 +221,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
 
     @Override
     public Mono<CustomModelPriceResolution> resolve(@NonNull CustomModelPriceResolveRequest request) {
-        return layersFor().map(layers -> ModelPriceExplainer.explain(request, layers));
+        return loadLayers().map(layers -> ModelPriceExplainer.explain(request, layers));
     }
 
     private CustomModelPriceValidator.Result validate(ModelPriceReplaceRequest request) {

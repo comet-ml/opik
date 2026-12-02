@@ -109,4 +109,24 @@ class CostVersionTest {
         assertThat(CostVersion.of(priced("0", CostSource.NONE), PriceLayers.BUILT_IN_ONLY, USAGE)).isEmpty();
         assertThat(CostVersion.of(priced("0", CostSource.NONE), PriceLayers.NOT_NEEDED, USAGE)).isEmpty();
     }
+
+    @Test
+    void onlyAnOrganizationVersionIsOrganizationPriced() {
+        assertThat(CostVersion.isOrganizationPriced("1.1;o" + LIST_VERSION)).isTrue();
+        assertThat(CostVersion.isOrganizationPriced(BuiltInPricesVersion.VERSION)).isFalse();
+        assertThat(CostVersion.isOrganizationPriced("1.1;fb")).isFalse();
+        assertThat(CostVersion.isOrganizationPriced("1.1")).isFalse();
+        assertThat(CostVersion.isOrganizationPriced("")).isFalse();
+        assertThat(CostVersion.isOrganizationPriced(null)).isFalse();
+    }
+
+    @Test
+    void onlyAFailedLoadVersionIsLoadFailed() {
+        assertThat(CostVersion.isLoadFailed("1.1;fb")).isTrue();
+        assertThat(CostVersion.isLoadFailed("1.1;o" + LIST_VERSION)).isFalse();
+        assertThat(CostVersion.isLoadFailed(BuiltInPricesVersion.VERSION)).isFalse();
+        assertThat(CostVersion.isLoadFailed("1.1")).isFalse();
+        assertThat(CostVersion.isLoadFailed("")).isFalse();
+        assertThat(CostVersion.isLoadFailed(null)).isFalse();
+    }
 }

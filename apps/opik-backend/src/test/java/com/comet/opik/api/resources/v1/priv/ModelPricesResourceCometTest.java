@@ -233,7 +233,7 @@ class ModelPricesResourceCometTest {
     }
 
     @Test
-    void findAndHistoryAnswer503WhenTheOrganizationLookupFails() {
+    void findHistoryAndResolveAnswer503WhenTheOrganizationLookupFails() {
         var workspace = workspaceWhoseOrganizationLookupAnswers(serverError());
         var expected = new ErrorMessage(503, "Could not find the organization of this workspace, please try again");
 
@@ -242,6 +242,11 @@ class ModelPricesResourceCometTest {
             assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(expected);
         }
         try (var response = request("/history", workspace.apiKey(), workspace.name()).get()) {
+            assertThat(response.getStatus()).isEqualTo(503);
+            assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(expected);
+        }
+        try (var response = request("/resolve", workspace.apiKey(), workspace.name())
+                .post(Entity.json(Map.of("model", "gpt-5-mini", "provider", "openai")))) {
             assertThat(response.getStatus()).isEqualTo(503);
             assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(expected);
         }

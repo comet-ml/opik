@@ -156,7 +156,7 @@ public class ModelPricesResource {
     @Path("/resolve")
     @Operation(operationId = "resolveModelPrice", summary = "Resolve a model price", description = "Which price applies to a model in this workspace, and what a span with the given usage would cost", responses = {
             @ApiResponse(responseCode = "200", description = "The price that applies", content = @Content(schema = @Schema(implementation = CustomModelPriceResolution.class))),
-            @ApiResponse(responseCode = "503", description = "Custom model prices are disabled", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+            @ApiResponse(responseCode = "503", description = "Custom model prices are disabled, or the organization could not be looked up", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
     public Response resolve(
             @RequestBody(content = @Content(schema = @Schema(implementation = CustomModelPriceResolveRequest.class))) @NotNull @Valid CustomModelPriceResolveRequest request) {
         return whenEnabled(() -> {
