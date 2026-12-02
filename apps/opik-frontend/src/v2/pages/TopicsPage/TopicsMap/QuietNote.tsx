@@ -17,7 +17,7 @@ const QuietNote: React.FC<QuietNoteProps> = ({ since, days }) => (
       <span>{"No new traces since "}</span>
       <span className="comet-body-xs-accented">{formatTopicDate(since)}</span>
       <span>
-        {` (${days} days ago). Topics still refresh every day from the traces left in the 30-day window, so they shrink as older days drop out. Weekly changes are hidden while the last 7 days are empty.`}
+        {` (${days} days ago). Topics shrink as older days drop out of the 30-day window. Weekly changes are hidden while the last 7 days are empty.`}
       </span>
     </p>
   </div>
