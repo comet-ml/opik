@@ -26,7 +26,7 @@ public class OtelContextLeakGuardFilter implements Filter {
 
     private final LongCounter leaks = GlobalOpenTelemetry.get()
             .getMeter("opik.otel")
-            .counterBuilder("opik.otel.context.leaks")
+            .counterBuilder("opik_otel_context_leaks_total")
             .setDescription("Requests that left a different OTel context current on their server thread")
             .build();
 
