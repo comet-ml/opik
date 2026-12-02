@@ -32,7 +32,7 @@ const CASES: [
   [
     "queued for its first build",
     makeFirstBuildTopics(),
-    FIRST_BUILD.building,
+    FIRST_BUILD.collecting,
     60_000,
   ],
   [

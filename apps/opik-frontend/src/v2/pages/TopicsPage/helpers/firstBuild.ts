@@ -18,6 +18,9 @@ export enum FIRST_BUILD {
 
 export type FirstRunState = Exclude<FIRST_BUILD, FIRST_BUILD.collecting>;
 
+const isPastThreshold = (data?: ProjectTopics) =>
+  (data?.vectors_in_window ?? 0) >= (data?.min_vectors ?? 0);
+
 export const getFirstBuild = (data?: ProjectTopics): FIRST_BUILD | null => {
   if (data?.status !== PROJECT_TOPICS_STATUS.collecting) return null;
   switch (data.attempt?.status) {
@@ -27,17 +30,20 @@ export const getFirstBuild = (data?: ProjectTopics): FIRST_BUILD | null => {
       return FIRST_BUILD.failed;
   }
   if (data.last_run_at) return FIRST_BUILD.noTopics;
-  return (data.vectors_in_window ?? 0) < (data.min_vectors ?? 0)
-    ? FIRST_BUILD.collecting
-    : FIRST_BUILD.building;
+  // Past the threshold the backend may still hold the run (it waits for the project's vectors), so the build steps
+  // show only once a run has started. Until then the page shows the collecting progress, full past the threshold.
+  return FIRST_BUILD.collecting;
 };
 
 export const getFirstBuildRefetchInterval = (data?: ProjectTopics) => {
   switch (getFirstBuild(data)) {
     case FIRST_BUILD.collecting:
-      return COLLECTING_POLL_INTERVAL;
-    case FIRST_BUILD.building:
+      // Past the threshold the run can start any minute, so the page checks as often as during a build.
+      return isPastThreshold(data)
+        ? BUILDING_POLL_INTERVAL
+        : COLLECTING_POLL_INTERVAL;
     // The failed state says Topics tries again on its own, so the page keeps checking.
+    case FIRST_BUILD.building:
     case FIRST_BUILD.failed:
       return BUILDING_POLL_INTERVAL;
     default:

@@ -310,12 +310,19 @@ describe("TopicsPage", () => {
     );
   });
 
+  it("keeps the progress, not the build steps, while the first build waits to start", () => {
+    query.current = loaded(makeFirstBuildTopics());
+    renderPage();
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "100",
+    );
+    expect(
+      screen.queryByRole("heading", { name: "Building your first topics" }),
+    ).not.toBeInTheDocument();
+  });
+
   it.each([
-    [
-      "a queued first build",
-      makeFirstBuildTopics(),
-      "Building your first topics",
-    ],
     [
       "a running first build",
       makeFirstBuildTopics(TOPICS_ATTEMPT_STATUS.running),
