@@ -239,6 +239,29 @@ class RetentionPolicyServiceTest {
         }
 
         @Test
+        @DisplayName("The last fraction is open-ended: a workspace whose id is at the top of the id space gets its "
+                + "cycle")
+        void lastFractionCoversTheTopOfTheIdSpace() {
+            var wsId = "ff" + UUID.randomUUID().toString().substring(2);
+            var wsName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, wsName, wsId, USER);
+            retentionClient.createAndGet(retentionClient.buildWorkspaceRule(RetentionPeriod.BASE_60D).build(),
+                    API_KEY, wsName);
+
+            Instant now = Instant.now();
+            var oldTraceId = idGenerator.generateId(now.minus(61, ChronoUnit.DAYS));
+            var recentTraceId = idGenerator.generateId(now.minus(30, ChronoUnit.DAYS));
+            createTestTrace(oldTraceId, API_KEY, wsName);
+            createTestTrace(recentTraceId, API_KEY, wsName);
+            waitForRows("traces", wsId, 2);
+
+            retentionPolicyService.executeRetentionCycle(47, now).block();
+
+            assertThat(countRowsById("traces", oldTraceId)).isZero();
+            assertThat(countRowsById("traces", recentTraceId)).isOne();
+        }
+
+        @Test
         @DisplayName("Unlimited retention rules are ignored")
         void unlimitedRetentionRulesAreIgnored() {
             String unlimitedWsId = "00000002-0000-0000-0000-000000000000";
