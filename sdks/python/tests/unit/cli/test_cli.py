@@ -1,9 +1,11 @@
 """Tests for CLI commands."""
 
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-from contextlib import contextmanager
 
+import click
+import pytest
 from click.testing import CliRunner
 
 from opik.cli import cli
@@ -446,48 +448,28 @@ class TestCheckPermissionsCommand:
 
 
 class TestOutputStreamEncoding:
-    """When the CLI output is redirected, Windows writes it in the ANSI code page
-    (cp1252 on most Western-locale machines) and the CLI prints spinner dots and
-    summary emoji that code page cannot encode: export and import used to die
-    mid-run with a chained UnicodeEncodeError. The characters must be replaced
-    instead of raising (issue #9921)."""
+    """Redirected CLI output must replace only characters the stream cannot encode."""
 
-    def test_replaces_unencodable_output_characters(self):
-        import io
-        import sys
+    @pytest.mark.parametrize(
+        "encoding, expected_output",
+        [
+            ("cp1252", "? ?"),
+            ("utf-8", "\u280b \U0001f4ca"),
+        ],
+    )
+    def test_cli_output__redirected_stdout__preserves_expected_encoding(
+        self, encoding, expected_output, monkeypatch
+    ):
+        output = "\u280b \U0001f4ca"
 
-        from opik.cli.main import _replace_unencodable_output_errors
+        @click.command()
+        def encoding_probe():
+            print(output)
 
-        buffer = io.BytesIO()
-        redirected = io.TextIOWrapper(buffer, encoding="cp1252", newline="\n")
-        original_stdout = sys.stdout
-        sys.stdout = redirected
-        try:
-            _replace_unencodable_output_errors()
-            # The spinner dot (experiment/project exports) and an emoji from the
-            # summary tables: both are unencodable in cp1252.
-            print("\u280b \U0001f4ca")
-            redirected.flush()
-        finally:
-            sys.stdout = original_stdout
+        monkeypatch.setitem(cli.commands, "encoding-probe", encoding_probe)
+        result = CliRunner(charset=encoding).invoke(
+            cli, ["encoding-probe"], catch_exceptions=False
+        )
 
-        assert buffer.getvalue() == b"? ?\n"
-
-    def test_utf8_output_is_unchanged(self):
-        import io
-        import sys
-
-        from opik.cli.main import _replace_unencodable_output_errors
-
-        buffer = io.BytesIO()
-        redirected = io.TextIOWrapper(buffer, encoding="utf-8", newline="\n")
-        original_stdout = sys.stdout
-        sys.stdout = redirected
-        try:
-            _replace_unencodable_output_errors()
-            print("\u280b \U0001f4ca")
-            redirected.flush()
-        finally:
-            sys.stdout = original_stdout
-
-        assert buffer.getvalue() == "\u280b \U0001f4ca\n".encode("utf-8")
+        assert result.exit_code == 0
+        assert result.stdout.splitlines() == [expected_output]
