@@ -80,6 +80,7 @@ class RemoteOrganizationResolverTest {
     private static final Duration KEPT_FOR = Duration.ofMinutes(5);
     private static final Duration RETRY_AFTER_FAILURE = Duration.ofSeconds(10);
     private static final Duration SLOW_COMET = Duration.ofSeconds(2);
+    private static final Duration LOOKUP_POLL_INTERVAL = Duration.ofMillis(50);
     private static final int CONCURRENT_LOOKUPS = 50;
     private static final long NO_KEY = -2;
 
@@ -110,7 +111,7 @@ class RemoteOrganizationResolverTest {
         redisConfig.setSingleNodeUrl(redis.getRedisURI());
         redissonClient = Redisson.create(redisConfig.build());
         cache = new WorkspaceOrganizationCache(redissonClient.reactive(), FRESH_FOR, KEPT_FOR, RETRY_AFTER_FAILURE,
-                clock);
+                LOOKUP_POLL_INTERVAL, clock);
         var httpClient = TestHttpClientUtils.client();
         client = new WorkspaceOrganizationClient(new RetriableHttpClient(httpClient),
                 new AuthenticationConfig.UrlConfig(wireMock.server().url("")),
@@ -361,7 +362,8 @@ class RemoteOrganizationResolverTest {
         @Test
         void cometErrorStillServesTheStaleOrganizationWhenRedisCannotDelayTheNextCall() {
             var failingCache = spy(cache);
-            doReturn(Mono.error(new RedisException("Redis is down"))).when(failingCache).retryLater(workspaceId);
+            var redisError = "ERR on key opik:workspace-organization:%s".formatted(workspaceId);
+            doReturn(Mono.error(new RedisException(redisError))).when(failingCache).retryLater(workspaceId);
             resolver = new RemoteOrganizationResolver(() -> requestContext, client, failingCache, true);
             stubApiKey(organization(organizationId, false));
             ask();
@@ -375,8 +377,9 @@ class RemoteOrganizationResolverTest {
             }));
 
             assertThat(logs).anySatisfy(line -> assertThat(line)
-                    .startsWith("Could not delay the next Comet call, workspace '%s'".formatted(workspaceId))
-                    .contains("Redis is down"));
+                    .startsWith("Could not delay the next Comet call, workspace '%s', exception 'RedisException'"
+                            .formatted(workspaceId))
+                    .doesNotContain(redisError));
         }
 
         static Stream<Arguments> cometFailures() {
@@ -629,7 +632,7 @@ class RemoteOrganizationResolverTest {
         @Test
         void isNeverKeptLongerThanAnAnswer() {
             var keptForLessThanTheRetryWindow = new WorkspaceOrganizationCache(redissonClient.reactive(), FRESH_FOR,
-                    FRESH_FOR, FRESH_FOR.multipliedBy(2), clock);
+                    FRESH_FOR, FRESH_FOR.multipliedBy(2), LOOKUP_POLL_INTERVAL, clock);
             resolver = new RemoteOrganizationResolver(() -> requestContext, client, keptForLessThanTheRetryWindow,
                     true);
             stubApiKey(serverError());

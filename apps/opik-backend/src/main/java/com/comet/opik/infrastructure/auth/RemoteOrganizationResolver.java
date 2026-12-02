@@ -7,6 +7,7 @@ import com.comet.opik.infrastructure.auth.WorkspaceOrganizationClient.Lookup;
 import com.comet.opik.infrastructure.auth.WorkspaceOrganizationClient.NoOrganization;
 import com.comet.opik.infrastructure.db.HasValue;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
+import com.comet.opik.infrastructure.redis.RedisErrors;
 import com.comet.opik.utils.RetryUtils;
 import com.google.inject.OutOfScopeException;
 import com.google.inject.ProvisionException;
@@ -29,7 +30,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import reactor.core.publisher.Mono;
 
-import java.time.Duration;
+import javax.annotation.Nullable;
+
 import java.util.Optional;
 
 @Slf4j
@@ -50,7 +52,6 @@ class RemoteOrganizationResolver implements OrganizationResolver {
             """;
 
     private static final String METRIC_NAMESPACE = "organization_lookup";
-    private static final Duration LOOKUP_POLL_INTERVAL = Duration.ofMillis(50);
     private static final AttributeKey<String> SOURCE_KEY = AttributeKey.stringKey("source");
     private static final AttributeKey<String> RESULT_KEY = AttributeKey.stringKey("result");
     private static final AttributeKey<String> ANSWER_KEY = AttributeKey.stringKey("answer");
@@ -183,8 +184,8 @@ class RemoteOrganizationResolver implements OrganizationResolver {
                         .map(entry -> fromCache(entry, caller))
                         .orElseGet(() -> lookUp(caller)))
                 .doOnError(error -> !(error instanceof ServiceUnavailableException),
-                        error -> log.warn("Could not resolve the organization, workspace '{}'", caller.workspaceId(),
-                                error));
+                        error -> log.warn("Could not resolve the organization, workspace '{}', exception '{}'",
+                                caller.workspaceId(), RedisErrors.type(error), RedisErrors.sanitized(error)));
     }
 
     private Mono<String> fromCache(WorkspaceOrganizationCache.Entry entry, Caller caller) {
@@ -192,11 +193,8 @@ class RemoteOrganizationResolver implements OrganizationResolver {
             countAnswer(caller, AnswerSource.FRESH_ENTRY);
             return Mono.justOrEmpty(entry.organizationId());
         }
-        return cache.startLookup(caller.workspaceId())
-                .onErrorResume(error -> {
-                    log.warn("Could not start the organization refresh, workspace '{}'", caller.workspaceId(), error);
-                    return Mono.just(false);
-                })
+        return orOnRedisError(cache.startLookup(caller.workspaceId()), false,
+                "Could not start the organization refresh", caller.workspaceId())
                 .flatMap(started -> started ? refresh(entry, caller) : servedStale(entry, caller));
     }
 
@@ -243,28 +241,24 @@ class RemoteOrganizationResolver implements OrganizationResolver {
     // With nothing cached there's no answer to serve meanwhile, so the other requests wait for the one asking Comet
     // and read its answer from Redis, instead of each asking Comet too.
     private Mono<String> askOrWait(Caller caller) {
-        return cache.startLookup(caller.workspaceId())
-                .onErrorResume(error -> {
-                    log.warn("Could not start the organization lookup, workspace '{}'", caller.workspaceId(), error);
-                    return Mono.just(true);
-                })
+        return orOnRedisError(cache.startLookup(caller.workspaceId()), true,
+                "Could not start the organization lookup", caller.workspaceId())
                 .flatMap(started -> started
                         ? askOnce(caller, ask(caller).flatMap(RemoteOrganizationResolver::organizationOf))
                         : waitForLookup(caller));
     }
 
     /**
-     * Polls Redis until the running lookup saves an answer. When it ends without one, the failure marker it left
-     * answers; otherwise it was denied, or one call failed, and each waiting request asks Comet itself rather than
-     * queue behind the next.
+     * When the running lookup ends without an answer, the failure marker it left answers; otherwise it was denied, or
+     * one call failed, and each waiting request asks Comet itself rather than queue behind the next.
      */
     private Mono<String> waitForLookup(Caller caller) {
-        return Mono.delay(LOOKUP_POLL_INTERVAL)
-                .then(cache.find(caller.workspaceId()).map(Optional::of).defaultIfEmpty(Optional.empty()))
+        return cache.awaitLookup(caller.workspaceId())
+                .map(Optional::of)
+                .defaultIfEmpty(Optional.empty())
                 .flatMap(saved -> saved.isPresent()
                         ? Mono.justOrEmpty(saved.get().organizationId())
-                        : cache.isLookupRunning(caller.workspaceId())
-                                .flatMap(running -> running ? waitForLookup(caller) : afterLookupEnded(caller)));
+                        : afterLookupEnded(caller));
     }
 
     private Mono<String> afterLookupEnded(Caller caller) {
@@ -275,16 +269,20 @@ class RemoteOrganizationResolver implements OrganizationResolver {
     }
 
     private Mono<Void> endLookup(String workspaceId) {
-        return cache.endLookup(workspaceId).onErrorResume(error -> {
-            log.warn("Could not end the organization lookup, workspace '{}'", workspaceId, error);
-            return Mono.empty();
-        });
+        return orOnRedisError(cache.endLookup(workspaceId), null, "Could not end the organization lookup", workspaceId);
     }
 
     private Mono<Void> delayNextLookup(String workspaceId, Mono<Void> delay) {
-        return delay.onErrorResume(error -> {
-            log.warn("Could not delay the next Comet call, workspace '{}'", workspaceId, error);
-            return Mono.empty();
+        return orOnRedisError(delay, null, "Could not delay the next Comet call", workspaceId);
+    }
+
+    // Redis only coordinates the lookups and keeps their answers, so a lookup goes on without it, with the fallback
+    private static <T> Mono<T> orOnRedisError(Mono<T> redisCall, @Nullable T fallback, String failure,
+            String workspaceId) {
+        return redisCall.onErrorResume(error -> {
+            log.warn("{}, workspace '{}', exception '{}'", failure, workspaceId, RedisErrors.type(error),
+                    RedisErrors.sanitized(error));
+            return Mono.justOrEmpty(fallback);
         });
     }
 
@@ -376,10 +374,7 @@ class RemoteOrganizationResolver implements OrganizationResolver {
             case NoOrganization noOrganization -> cache.save(workspaceId, null);
             case Denied denied -> Mono.<Void>empty();
         };
-        return save.onErrorResume(error -> {
-            log.warn("Could not cache the organization, workspace '{}'", workspaceId, error);
-            return Mono.empty();
-        });
+        return orOnRedisError(save, null, "Could not cache the organization", workspaceId);
     }
 
     private Optional<RequestContext> currentRequest() {

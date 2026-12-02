@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure.auth;
 
+import com.comet.opik.infrastructure.redis.RedisErrors;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -38,7 +39,8 @@ import java.util.Map;
  * While one request asks Comet for a workspace, {@code opik:workspace-organization-lookup:<workspaceId>} is set, so the
  * requests of every Opik instance serve the stale answer, or wait for that request's, instead of each asking Comet
  * too. That request deletes it when done; it expires after {@code retryAfterFailure} in case the request never
- * finishes.
+ * finishes. The waiting requests check for its answer every {@code lookupPollInterval}
+ * ({@code authentication.organizationLookupPollInterval}, 50ms by default).
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -61,6 +63,7 @@ class WorkspaceOrganizationCache {
     private final @NonNull Duration freshFor;
     private final @NonNull Duration keptFor;
     private final @NonNull Duration retryAfterFailure;
+    private final @NonNull Duration lookupPollInterval;
     private final @NonNull Clock clock;
 
     Mono<Entry> find(@NonNull String workspaceId) {
@@ -75,8 +78,8 @@ class WorkspaceOrganizationCache {
     Mono<String> organizationId(@NonNull String workspaceId) {
         return find(workspaceId)
                 .mapNotNull(Entry::organizationId)
-                .doOnError(error -> log.warn("Could not read the cached organization, workspace '{}'", workspaceId,
-                        error));
+                .doOnError(error -> log.warn("Could not read the cached organization, workspace '{}', exception '{}'",
+                        workspaceId, RedisErrors.type(error), RedisErrors.sanitized(error)));
     }
 
     Mono<Void> save(@NonNull String workspaceId, String organizationId) {
@@ -120,8 +123,12 @@ class WorkspaceOrganizationCache {
         return lookup(workspaceId).setIfAbsent(String.valueOf(now().toEpochMilli()), retryAfterFailure);
     }
 
-    Mono<Boolean> isLookupRunning(@NonNull String workspaceId) {
-        return lookup(workspaceId).isExists();
+    /** The entry the running lookup saved, or empty once that lookup ended without saving one. */
+    Mono<Entry> awaitLookup(@NonNull String workspaceId) {
+        return Mono.delay(lookupPollInterval)
+                .then(find(workspaceId))
+                .switchIfEmpty(Mono.defer(() -> lookup(workspaceId).isExists()
+                        .flatMap(running -> running ? awaitLookup(workspaceId) : Mono.empty())));
     }
 
     Mono<Void> endLookup(@NonNull String workspaceId) {
