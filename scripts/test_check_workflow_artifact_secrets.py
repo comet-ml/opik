@@ -97,6 +97,13 @@ class CheckWorkflowArtifactSecretsTest(unittest.TestCase):
                 self.assertEqual(len(errors), 1, errors)
                 self.assertIn(message, errors[0])
 
+    def test_excluded_upload_paths_need_no_scan(self) -> None:
+        workflow = GUARDED.replace(
+            "reports/results.json\n",
+            "reports/results.json\n            !reports/private/**\n",
+        )
+        self.assertEqual(self.errors(workflow), [])
+
     def test_scan_after_first_upload_fails(self) -> None:
         workflow = f"""
         jobs:
