@@ -58,7 +58,7 @@ public class ReportsResource {
             @ApiResponse(responseCode = "401", description = "Unauthorized"),
             @ApiResponse(responseCode = "403", description = "Forbidden")
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions(WorkspaceUserPermission.ONLINE_EVALUATION_RULE_UPDATE)
     public Response generateReport(@PathParam("projectId") UUID projectId) {
         UUID reportId = reportService.generateReport(projectId)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
@@ -80,7 +80,7 @@ public class ReportsResource {
             @ApiResponse(responseCode = "400", description = "Status is not terminal"),
             @ApiResponse(responseCode = "404", description = "Report not found")
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions(WorkspaceUserPermission.ONLINE_EVALUATION_RULE_UPDATE)
     public Response completeReport(
             @PathParam("projectId") UUID projectId,
             @PathParam("reportId") UUID reportId,
@@ -130,7 +130,7 @@ public class ReportsResource {
     @Operation(operationId = "updateReportPreference", summary = "Update report preferences", description = "Enable or disable daily report generation for a project.", responses = {
             @ApiResponse(responseCode = "200", description = "Updated preferences", content = @Content(schema = @Schema(implementation = ReportPreference.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions(WorkspaceUserPermission.ONLINE_EVALUATION_RULE_UPDATE)
     public Response updatePreference(
             @PathParam("projectId") UUID projectId,
             @Valid ReportPreference preference) {

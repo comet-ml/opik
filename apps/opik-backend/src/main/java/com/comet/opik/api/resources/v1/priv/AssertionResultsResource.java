@@ -4,6 +4,8 @@ import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.api.AssertionResultBatch;
 import com.comet.opik.domain.AssertionResultService;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.utils.RetryUtils;
 import io.swagger.v3.oas.annotations.Operation;
@@ -44,6 +46,7 @@ public class AssertionResultsResource {
     @Operation(operationId = "storeAssertionsBatch", summary = "Batch ingestion of assertion results", description = "Batch ingestion of assertion results for traces or spans", responses = {
             @ApiResponse(responseCode = "204", description = "No Content")})
     @RateLimited
+    @RequiredPermissions(WorkspaceUserPermission.TRACE_SPAN_THREAD_LOG)
     public Response storeAssertionsBatch(
             @RequestBody(content = @Content(schema = @Schema(implementation = AssertionResultBatch.class))) @NotNull @Valid AssertionResultBatch batch) {
 

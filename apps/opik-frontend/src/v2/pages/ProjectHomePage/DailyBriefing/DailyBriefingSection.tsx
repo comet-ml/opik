@@ -17,6 +17,7 @@ import useReportPreference from "@/api/projects/useReportPreference";
 import useGenerateReportMutation from "@/api/projects/useGenerateReportMutation";
 import useUpdateReportPreferenceMutation from "@/api/projects/useUpdateReportPreferenceMutation";
 import usePluginsStore from "@/store/PluginsStore";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import {
   OllieReport,
   RecommendedAction,
@@ -84,7 +85,7 @@ function EmptyState({
   title: string;
   description: string;
   actionLabel: string;
-  onAction: () => void;
+  onAction?: () => void;
 }) {
   return (
     <div className="flex flex-col items-center justify-center gap-1 rounded-lg border bg-background p-10">
@@ -93,12 +94,14 @@ function EmptyState({
       <p className="comet-body-xs mt-2 text-center text-muted-foreground">
         {description}
       </p>
-      <button
-        className="comet-body-xs mt-3 underline underline-offset-4 hover:text-primary"
-        onClick={onAction}
-      >
-        {actionLabel}
-      </button>
+      {onAction && (
+        <button
+          className="comet-body-xs mt-3 underline underline-offset-4 hover:text-primary"
+          onClick={onAction}
+        >
+          {actionLabel}
+        </button>
+      )}
     </div>
   );
 }
@@ -144,20 +147,22 @@ function ScheduledRow({
   onRunNow,
 }: {
   nextRunLabel: string;
-  onRunNow: () => void;
+  onRunNow?: () => void;
 }) {
   return (
     <BriefingRow dashed>
       <span className="text-light-slate">Scheduled: {nextRunLabel}</span>
-      <Button
-        variant="ghost"
-        size="2xs"
-        className="h-auto gap-1 p-0 text-foreground"
-        onClick={onRunNow}
-      >
-        <Play className="size-3" />
-        Run now
-      </Button>
+      {onRunNow && (
+        <Button
+          variant="ghost"
+          size="2xs"
+          className="h-auto gap-1 p-0 text-foreground"
+          onClick={onRunNow}
+        >
+          <Play className="size-3" />
+          Run now
+        </Button>
+      )}
     </BriefingRow>
   );
 }
@@ -167,7 +172,7 @@ function FailedRow({
   onRetry,
 }: {
   failureReason?: string;
-  onRetry: () => void;
+  onRetry?: () => void;
 }) {
   const BillingLink = usePluginsStore((state) => state.BillingLink);
   const outOfCredits = failureReason === OUT_OF_CREDITS_FAILURE_REASON;
@@ -182,33 +187,39 @@ function FailedRow({
         {outOfCredits && BillingLink && (
           <BillingLink label="Add credits" variant="action" />
         )}
-        <Button
-          variant="ghost"
-          size="2xs"
-          className="h-auto gap-1 p-0"
-          onClick={onRetry}
-        >
-          <Play className="size-3" />
-          Run again
-        </Button>
+        {onRetry && (
+          <Button
+            variant="ghost"
+            size="2xs"
+            className="h-auto gap-1 p-0"
+            onClick={onRetry}
+          >
+            <Play className="size-3" />
+            Run again
+          </Button>
+        )}
       </span>
     </BriefingRow>
   );
 }
 
-function PausedRow({ onReactivate }: { onReactivate: () => void }) {
+function PausedRow({ onReactivate }: { onReactivate?: () => void }) {
   return (
     <BriefingRow dashed>
-      <span className="text-light-slate">Reactivate daily briefing</span>
-      <Button
-        variant="ghost"
-        size="2xs"
-        className="h-auto gap-1 p-0 text-muted-slate"
-        onClick={onReactivate}
-      >
-        <Play className="size-3" />
-        Reactivate
-      </Button>
+      <span className="text-light-slate">
+        {onReactivate ? "Reactivate daily briefing" : "Daily briefing paused"}
+      </span>
+      {onReactivate && (
+        <Button
+          variant="ghost"
+          size="2xs"
+          className="h-auto gap-1 p-0 text-muted-slate"
+          onClick={onReactivate}
+        >
+          <Play className="size-3" />
+          Reactivate
+        </Button>
+      )}
     </BriefingRow>
   );
 }
@@ -246,6 +257,9 @@ export default function DailyBriefingSection() {
     projectId: string;
   };
 
+  const {
+    permissions: { canUpdateOnlineEvaluationRules: canManageBriefing },
+  } = usePermissions();
   const [showTurnOnDialog, setShowTurnOnDialog] = useState(false);
   const [showSettingsDialog, setShowSettingsDialog] = useState(false);
   const [showMore, setShowMore] = useState(false);
@@ -346,7 +360,7 @@ export default function DailyBriefingSection() {
           {!isLoading &&
             (isPaused ? <PausedBadge /> : <StatusBadge enabled={isEnabled} />)}
         </div>
-        {isEnabled && (
+        {isEnabled && canManageBriefing && (
           <TooltipWrapper content="Briefing settings">
             <button
               className="text-foreground hover:text-foreground"
@@ -366,7 +380,9 @@ export default function DailyBriefingSection() {
           title="Daily recommendations to improve your agent"
           description="Every day Ollie reviews the last 24 hours of your project — summarizing what changed, flagging anomalies, and suggesting what to do next."
           actionLabel="Turn on daily briefing"
-          onAction={() => setShowTurnOnDialog(true)}
+          onAction={
+            canManageBriefing ? () => setShowTurnOnDialog(true) : undefined
+          }
         />
       )}
 
@@ -376,25 +392,32 @@ export default function DailyBriefingSection() {
           title="No briefings yet"
           description={`Next briefing is scheduled for ${nextRunLabel}.`}
           actionLabel="Run now"
-          onAction={handleRunNow}
+          onAction={canManageBriefing ? handleRunNow : undefined}
         />
       )}
 
       {(isEnabled || isPaused) && reports.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          {isPaused && <PausedRow onReactivate={handleReactivate} />}
+          {isPaused && (
+            <PausedRow
+              onReactivate={canManageBriefing ? handleReactivate : undefined}
+            />
+          )}
 
           {isEnabled && hasRunning && <RunningRow />}
 
           {isEnabled && hasFailed && (
             <FailedRow
               failureReason={latestReport?.failure_reason}
-              onRetry={handleRunNow}
+              onRetry={canManageBriefing ? handleRunNow : undefined}
             />
           )}
 
           {isEnabled && !hasRunning && !hasFailed && (
-            <ScheduledRow nextRunLabel={nextRunLabel} onRunNow={handleRunNow} />
+            <ScheduledRow
+              nextRunLabel={nextRunLabel}
+              onRunNow={canManageBriefing ? handleRunNow : undefined}
+            />
           )}
 
           {displayReports.map((report) => (

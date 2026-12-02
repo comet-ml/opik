@@ -66,6 +66,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "409", description = "Conflict (config already exists)", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
     public Response createAgentConfig(
             @RequestBody(content = @Content(schema = @Schema(implementation = AgentConfigCreate.class))) @NotNull @Valid AgentConfigCreate request,
             @Context UriInfo uriInfo) {
@@ -94,6 +95,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "404", description = "Not Found (no config or mask not found)", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
     public Response createBlueprintFromMask(
             @PathParam("project_id") UUID projectId,
             @PathParam("mask_id") UUID maskId,
@@ -122,6 +124,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "204", description = "No changes needed (no config or keys already removed)"),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
     public Response removeConfigKeys(
             @RequestBody(content = @Content(schema = @Schema(implementation = AgentConfigRemoveValues.class))) @NotNull @Valid AgentConfigRemoveValues request,
             @Context UriInfo uriInfo) {
@@ -159,6 +162,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "404", description = "Not Found (no config for project)", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
     public Response updateAgentConfig(
             @RequestBody(content = @Content(schema = @Schema(implementation = AgentConfigCreate.class))) @NotNull @Valid AgentConfigCreate request,
             @Context UriInfo uriInfo) {

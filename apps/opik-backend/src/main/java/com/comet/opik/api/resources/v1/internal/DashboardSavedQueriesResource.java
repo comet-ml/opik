@@ -6,6 +6,8 @@ import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.domain.DashboardSavedQueryService;
 import com.comet.opik.infrastructure.CustomChartsConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -71,6 +73,7 @@ public class DashboardSavedQueriesResource {
             @ApiResponse(responseCode = "422", description = "Unprocessable Content", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "501", description = "Ollie or Custom Charts is not enabled for this workspace")})
     @RateLimited
+    @RequiredPermissions(WorkspaceUserPermission.GENERATIVE_UI_CREATE)
     public Response create(
             @RequestBody(content = @Content(schema = @Schema(implementation = DashboardSavedQuery.class))) @NotNull @Valid DashboardSavedQuery query,
             @Context UriInfo uriInfo) {
