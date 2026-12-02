@@ -36,7 +36,7 @@ runs:
         cd "$GITHUB_WORKSPACE/sdks/python"
         
         echo "Installing OPIK"
-        uv pip install ".[litellm]"
+        uv pip install .   
         
         echo "Installing test dependencies"
         cd ./tests
