@@ -97,8 +97,12 @@ To check a generated quotation, pass the cited page text as `output` and the quo
 `reference`. Fetch the page once and reuse its text when scoring multiple quotations. For
 reproducible experiments, save the page text with the evaluation dataset.
 
-This example reads a public documentation page with WebRouter. Install the optional dependency
-with `pip install "webrouter>=0.17.0"`. Only use URLs you intend to send to the reader service.
+This example reads a public documentation page with WebRouter. Only use URLs you intend to
+send to the reader service. Install the optional dependency before running the example.
+
+```bash
+pip install "webrouter>=0.17.0"
+```
 
 ```python wordWrap
 from opik.evaluation.metrics import Contains
