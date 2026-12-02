@@ -16,7 +16,11 @@ import {
 } from "@/v2/pages/TopicsPage/TopicsMap/constants";
 import { TOPICS_SORT } from "@/v2/pages/TopicsPage/constants";
 import { getDaysBetween } from "@/v2/pages/TopicsPage/helpers/days";
-import { formatUpdatedAgo } from "@/v2/pages/TopicsPage/helpers/format";
+import {
+  formatUpdatedAgo,
+  isTopicsStale,
+  STALE_TOPICS_HINT,
+} from "@/v2/pages/TopicsPage/helpers/format";
 import { treemapLayout } from "@/v2/pages/TopicsPage/helpers/treemapLayout";
 import { TopicTrend } from "@/v2/pages/TopicsPage/helpers/trend";
 
@@ -80,6 +84,9 @@ const TopicsMap: React.FC<TopicsMapProps> = ({
     <TopicsMapCard>
       <TopicsMapCard.Header
         label={lastRunAt && `Updated ${formatUpdatedAgo(lastRunAt)}`}
+        labelWarning={
+          lastRunAt && isTopicsStale(lastRunAt) ? STALE_TOPICS_HINT : undefined
+        }
       >
         <TopicsSortMenu sort={sort} onSortChange={onSortChange} />
       </TopicsMapCard.Header>

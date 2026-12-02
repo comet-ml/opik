@@ -24,6 +24,15 @@ export const formatUpdatedAgo = (time: string, now = Date.now()) => {
   return `${Math.floor(minutes / MINUTES_PER_DAY)}d ago`;
 };
 
+// The nightly update runs once a day, so a list older than two days missed at least one night.
+const STALE_AFTER_HOURS = 48;
+
+export const isTopicsStale = (lastRunAt: string, now = Date.now()) =>
+  dayjs(now).diff(lastRunAt, "hour") >= STALE_AFTER_HOURS;
+
+export const STALE_TOPICS_HINT =
+  "Topics update every night, but the update skips projects with too few traces in the last 30 days. Until it runs again, new traces go into the current topics.";
+
 export const formatShareChip = (share: number) => {
   const percent = share * 100;
   return percent > 0 && percent < 1 ? "<1%" : `${Math.round(percent)}%`;
