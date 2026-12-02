@@ -2127,41 +2127,80 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
-        @DisplayName("a resource attribute key containing a dot is filtered with the bracket form, the plain form reads it as nested")
-        void resourceAttributeWithDotIsFilteredWithBracketKey() {
+        @DisplayName("a nested metadata object is filtered with the dotted key")
+        void nestedMetadataIsFilteredWithDottedKey() {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
 
             var projectName = "project-" + UUID.randomUUID();
-            var filteredService = RandomStringUtils.secure().nextAlphanumeric(10);
-            var otherService = RandomStringUtils.secure().nextAlphanumeric(10);
+            var serviceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var matching = rootAndChild(nestedServiceAttribute(serviceName)).getFirst();
+            var other = rootAndChild(nestedServiceAttribute(RandomStringUtils.secure().nextAlphanumeric(10)))
+                    .getFirst();
+
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(matching, other)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedMetadata = JsonUtils.createObjectNode();
+            expectedMetadata.set("service", JsonUtils.createObjectNode().put("name", serviceName));
+            var actualSpans = spanResourceClient.findSpans(workspaceName, okApikey, projectName, null, 1, 10, null,
+                    null, List.of(metadataFilter("service.name", serviceName)), null, null).content();
+
+            SpanAssertions.assertSpan(actualSpans,
+                    List.of(expectedFilteredSpan(matching, expectedMetadata, beforeExport)), USER);
+        }
+
+        @Test
+        @DisplayName("a resource attribute key containing a dot is stored as it is and filtered with the bracket key")
+        void dottedResourceAttributeIsFilteredWithBracketKey() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var serviceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var matching = rootAndChild().getFirst();
+            var other = rootAndChild().getFirst();
             var request = ExportTraceServiceRequest.newBuilder()
                     .addResourceSpans(ResourceSpans.newBuilder()
-                            .setResource(
-                                    Resource.newBuilder().addAttributes(attribute("service.name", filteredService)))
-                            .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(rootAndChild())))
+                            .setResource(Resource.newBuilder().addAttributes(attribute("service.name", serviceName)))
+                            .addScopeSpans(ScopeSpans.newBuilder().addSpans(matching)))
                     .addResourceSpans(ResourceSpans.newBuilder()
-                            .setResource(Resource.newBuilder().addAttributes(attribute("service.name", otherService)))
-                            .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(rootAndChild())))
+                            .setResource(Resource.newBuilder().addAttributes(
+                                    attribute("service.name", RandomStringUtils.secure().nextAlphanumeric(10))))
+                            .addScopeSpans(ScopeSpans.newBuilder().addSpans(other)))
                     .build();
+
+            var beforeExport = Instant.now();
             sendBatch(Entity.entity(request.toByteArray(), "application/x-protobuf"), "application/x-protobuf",
                     projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
 
-            var allSpans = spanResourceClient.findSpans(workspaceName, okApikey, projectName, null, 1, 10, null,
-                    null, null, null, null).content();
-            var expectedSpans = allSpans.stream()
-                    .filter(span -> filteredService.equals(span.metadata().path("service.name").asText()))
-                    .toList();
-            assertThat(allSpans).hasSize(4);
-            assertThat(expectedSpans).hasSize(2);
+            var expectedMetadata = JsonUtils.createObjectNode().put("service.name", serviceName);
+            var actualSpans = spanResourceClient.findSpans(workspaceName, okApikey, projectName, null, 1, 10, null,
+                    null, List.of(metadataFilter("['service.name']", serviceName)), null, null).content();
 
-            var bracketKeySpans = spanResourceClient.findSpans(workspaceName, okApikey, projectName, null, 1, 10,
-                    null, null, List.of(metadataFilter("['service.name']", filteredService)), null, null).content();
-            var plainKeySpans = spanResourceClient.findSpans(workspaceName, okApikey, projectName, null, 1, 10,
-                    null, null, List.of(metadataFilter("service.name", filteredService)), null, null).content();
+            SpanAssertions.assertSpan(actualSpans,
+                    List.of(expectedFilteredSpan(matching, expectedMetadata, beforeExport)), USER);
+        }
 
-            assertThat(bracketKeySpans).containsExactlyInAnyOrderElementsOf(expectedSpans);
-            assertThat(plainKeySpans).isEmpty();
+        private KeyValue nestedServiceAttribute(String serviceName) {
+            return KeyValue.newBuilder()
+                    .setKey("opik.metadata.service")
+                    .setValue(AnyValue.newBuilder().setKvlistValue(KeyValueList.newBuilder()
+                            .addValues(attribute("name", serviceName))))
+                    .build();
+        }
+
+        private com.comet.opik.api.Span expectedFilteredSpan(Span otelSpan, ObjectNode metadata,
+                Instant beforeExport) {
+            var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceIdOf(otelSpan), null);
+            return mappedSpan.toBuilder()
+                    .metadata(metadata)
+                    .environment("")
+                    .createdAt(beforeExport)
+                    .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(mappedSpan.startTime(),
+                            mappedSpan.endTime()))
+                    .build();
         }
 
         private SpanFilter metadataFilter(String key, String value) {
