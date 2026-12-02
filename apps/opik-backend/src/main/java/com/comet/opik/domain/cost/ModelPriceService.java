@@ -64,7 +64,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
 
     private static final Duration LOAD_FAILURE_LOG_INTERVAL = Duration.ofMinutes(1);
     private static final LongCounter LOAD_FAILURES = GlobalOpenTelemetry.get().getMeter("opik.cost")
-            .counterBuilder("opik.cost.model_prices.load_failures")
+            .counterBuilder("opik.cost.model_prices.load_failures_total")
             .setDescription("""
                     Model price lookups (span writes and LLM-as-judge spend limits) that used built-in prices \
                     because the organization, or its prices, failed to load""")
