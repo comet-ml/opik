@@ -10,6 +10,7 @@ import isString from "lodash/isString";
 export interface GenAIPart {
   type?: string;
   content?: unknown;
+  text?: unknown;
   name?: string;
   arguments?: unknown;
   response?: unknown;

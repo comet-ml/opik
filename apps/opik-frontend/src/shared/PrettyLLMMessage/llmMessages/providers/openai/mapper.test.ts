@@ -453,6 +453,36 @@ describe("mapOpenAIMessages", () => {
         ],
       ]);
     });
+
+    it("should map Gemini-style untyped text parts to text", () => {
+      const data = {
+        messages: [
+          { role: "user", parts: [{ text: "Summarise this" }] },
+          { role: "assistant", parts: [{ text: "Done." }] },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(
+        result.messages.map((message) =>
+          message.blocks.map((block) => [block.blockType, block.props]),
+        ),
+      ).toEqual([
+        [
+          [
+            "text",
+            { children: "Summarise this", role: "user", showMoreButton: true },
+          ],
+        ],
+        [
+          [
+            "text",
+            { children: "Done.", role: "assistant", showMoreButton: true },
+          ],
+        ],
+      ]);
+    });
   });
 
   describe("Edge cases", () => {

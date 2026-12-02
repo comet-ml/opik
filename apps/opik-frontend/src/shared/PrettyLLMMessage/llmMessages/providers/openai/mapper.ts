@@ -252,9 +252,10 @@ const formatJson = (value: unknown): string => {
 };
 
 /**
- * Maps GenAI semantic-convention parts to blocks, in order. Text and reasoning become text,
- * tool calls and responses become code, image and audio blobs or URIs become media. Any other
- * part is shown as JSON, so that nothing the agent sent is hidden.
+ * Maps GenAI semantic-convention parts to blocks, in order. Text and reasoning, as well as
+ * Gemini-style untyped parts with a `text`, become text, tool calls and responses become code,
+ * image and audio blobs or URIs become media. Any other part is shown as JSON, so that nothing the
+ * agent sent is hidden.
  */
 const mapGenAIParts = (
   parts: GenAIPart[],
@@ -269,6 +270,16 @@ const mapGenAIParts = (
         blockType: "text",
         component: PrettyLLMMessage.TextBlock,
         props: { children: part.content, role, showMoreButton: true },
+      });
+      return;
+    }
+
+    // Gemini-style untyped parts carry their text in `text`
+    if (isNil(part.type) && isString(part.text)) {
+      blocks.push({
+        blockType: "text",
+        component: PrettyLLMMessage.TextBlock,
+        props: { children: part.text, role, showMoreButton: true },
       });
       return;
     }
