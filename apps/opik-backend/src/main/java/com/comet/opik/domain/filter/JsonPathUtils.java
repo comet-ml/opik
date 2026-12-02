@@ -4,6 +4,7 @@ import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
 import java.util.Arrays;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -83,6 +84,31 @@ public class JsonPathUtils {
         return isExpressibleInDotNotation(segments)
                 ? toRootedJsonPath(key)
                 : toBracketNotation(segments);
+    }
+
+    /**
+     * Resolves the path that addresses a plain dotted key as one literal key, for documents that store
+     * it flat rather than nested.
+     * <p>
+     * OpenTelemetry attributes such as {@code service.name} or {@code gen_ai.operation.name} are stored
+     * as flat keys that contain dots, while {@link #toAnalyticsDbJsonPath(String)} reads the dot as a
+     * segment separator and addresses {@code {"service": {"name": ...}}}. The flat path lets a filter
+     * fall back to the literal key when the nested one is absent.
+     * <p>
+     * Only a plain key containing a dot has a flat counterpart. A key without a dot already resolves to
+     * the single literal key, and an authored path expression means exactly what it says, so neither
+     * gets one.
+     *
+     * @param key dictionary key, e.g. {@code service.name}
+     * @return the flat-key JSONPath, e.g. {@code $['service.name']}, or empty when the key has no flat
+     *         counterpart
+     */
+    public static Optional<String> toAnalyticsDbFlatKeyJsonPath(@NonNull String key) {
+        if (!key.contains(PATH_SEPARATOR) || isPathExpression(key)) {
+            return Optional.empty();
+        }
+
+        return Optional.of(toBracketNotation(new String[]{key}));
     }
 
     private static boolean isPathExpression(String key) {

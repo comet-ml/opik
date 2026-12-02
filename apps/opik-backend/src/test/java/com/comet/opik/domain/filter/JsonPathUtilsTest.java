@@ -7,8 +7,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.util.Optional;
 import java.util.stream.Stream;
 
+import static com.comet.opik.domain.filter.JsonPathUtils.toAnalyticsDbFlatKeyJsonPath;
 import static com.comet.opik.domain.filter.JsonPathUtils.toAnalyticsDbJsonPath;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -152,6 +154,39 @@ class JsonPathUtilsTest {
         @DisplayName("well-formed expressions keep their exact text, including shapes no allowlist enumerates")
         void wellFormedExpressionsSurvive(String key, String expected) {
             assertThat(toAnalyticsDbJsonPath(key)).isEqualTo(expected);
+        }
+    }
+
+    @Nested
+    @DisplayName("Flat-key fallback path")
+    class FlatKeyFallback {
+
+        static Stream<Arguments> plainDottedKeysGetAFlatKeyPath() {
+            return Stream.of(
+                    Arguments.of("service.name", "$['service.name']"),
+                    Arguments.of("gen_ai.operation.name", "$['gen_ai.operation.name']"),
+                    Arguments.of("hidden_params.x-retries", "$['hidden_params.x-retries']"),
+                    Arguments.of("e'f.g", "$['e\\'f.g']"),
+                    Arguments.of("$schema.id", "$['$schema.id']"));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a plain dotted key is addressed as one literal key")
+        void plainDottedKeysGetAFlatKeyPath(String key, String expected) {
+            assertThat(toAnalyticsDbFlatKeyJsonPath(key)).isEqualTo(Optional.of(expected));
+        }
+
+        static Stream<String> otherKeysHaveNoFlatKeyPath() {
+            return Stream.of("environment", "x-litellm-attempted-retries", "$.service.name", ".service.name",
+                    "$['service.name']", "model[0].version", "version[*]", "$.a]");
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a key without a dot or an authored path expression has no flat-key path")
+        void otherKeysHaveNoFlatKeyPath(String key) {
+            assertThat(toAnalyticsDbFlatKeyJsonPath(key)).isEmpty();
         }
     }
 }

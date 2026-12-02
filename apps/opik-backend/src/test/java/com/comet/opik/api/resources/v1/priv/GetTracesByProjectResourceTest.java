@@ -2259,6 +2259,143 @@ class GetTracesByProjectResourceTest {
 
         }
 
+        private Trace traceWithMetadata(String projectName, String metadata) {
+            return setCommonTraceDefaults(factory.manufacturePojo(Trace.class).toBuilder())
+                    .projectName(projectName)
+                    .metadata(JsonUtils.getJsonNodeFromString(metadata))
+                    .build();
+        }
+
+        private Stream<Arguments> whenFilterMetadataDottedKey__thenMatchNestedOrFlatKey() {
+            return getFilterTestArguments()
+                    .flatMap(arguments -> Stream.of(Operator.EQUAL, Operator.CONTAINS)
+                            .map(operator -> Arguments.of(arguments.get()[0], arguments.get()[1], operator)));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a dotted metadata key matches the nested path, else the flat key, and nested wins when both exist")
+        void whenFilterMetadataDottedKey__thenMatchNestedOrFlatKey(String endpoint,
+                TracePageTestAssertion testAssertion, Operator operator) {
+            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var workspaceId = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var value = RandomStringUtils.secure().nextAlphanumeric(20);
+            var otherValue = RandomStringUtils.secure().nextAlphanumeric(20);
+
+            var flat = traceWithMetadata(projectName, "{\"service.name\":\"%s\"}".formatted(value));
+            var nested = traceWithMetadata(projectName, "{\"service\":{\"name\":\"%s\"}}".formatted(value));
+            var nestedMatchesFlatDiffers = traceWithMetadata(projectName,
+                    "{\"service\":{\"name\":\"%s\"},\"service.name\":\"%s\"}".formatted(value, otherValue));
+            var nestedDiffersFlatMatches = traceWithMetadata(projectName,
+                    "{\"service\":{\"name\":\"%s\"},\"service.name\":\"%s\"}".formatted(otherValue, value));
+            var absent = traceWithMetadata(projectName, "{\"environment\":\"%s\"}".formatted(value));
+            var traces = List.of(flat, nested, nestedMatchesFlatDiffers, nestedDiffersFlatMatches, absent);
+            traces.forEach(trace -> create(trace, apiKey, workspaceName));
+
+            var expectedTraces = List.of(nestedMatchesFlatDiffers, nested, flat);
+            var unexpectedTraces = List.of(nestedDiffersFlatMatches, absent);
+
+            var filters = List.of(TraceFilter.builder()
+                    .field(TraceField.METADATA)
+                    .operator(operator)
+                    .key("service.name")
+                    .value(operator == Operator.CONTAINS ? value.substring(5, 15) : value)
+                    .build());
+
+            var values = testAssertion.transformTestParams(traces, expectedTraces, unexpectedTraces);
+
+            testAssertion.assertTest(projectName, null, apiKey, workspaceName, values.expected(), values.unexpected(),
+                    values.all(), filters, Map.of());
+        }
+
+        @ParameterizedTest
+        @MethodSource("getFilterTestArguments")
+        @DisplayName("is_not_empty on a dotted metadata key matches a non-empty nested or flat key")
+        void whenFilterMetadataDottedKeyIsNotEmpty__thenMatchNestedOrFlatKey(String endpoint,
+                TracePageTestAssertion testAssertion) {
+            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var workspaceId = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var value = RandomStringUtils.secure().nextAlphanumeric(20);
+
+            var flat = traceWithMetadata(projectName, "{\"service.name\":\"%s\"}".formatted(value));
+            var nested = traceWithMetadata(projectName, "{\"service\":{\"name\":\"%s\"}}".formatted(value));
+            var flatEmpty = traceWithMetadata(projectName, "{\"service.name\":\"\"}");
+            var absent = traceWithMetadata(projectName, "{\"environment\":\"%s\"}".formatted(value));
+            var traces = List.of(flat, nested, flatEmpty, absent);
+            traces.forEach(trace -> create(trace, apiKey, workspaceName));
+
+            var expectedTraces = List.of(nested, flat);
+            var unexpectedTraces = List.of(flatEmpty, absent);
+
+            var filters = List.of(TraceFilter.builder()
+                    .field(TraceField.METADATA)
+                    .operator(Operator.IS_NOT_EMPTY)
+                    .key("service.name")
+                    .value("")
+                    .build());
+
+            var values = testAssertion.transformTestParams(traces, expectedTraces, unexpectedTraces);
+
+            testAssertion.assertTest(projectName, null, apiKey, workspaceName, values.expected(), values.unexpected(),
+                    values.all(), filters, Map.of());
+        }
+
+        private Stream<Arguments> whenFilterMetadataKeyIsNotPlainDotted__thenNoFlatKeyFallback() {
+            return getFilterTestArguments()
+                    .flatMap(arguments -> Stream.of(
+                            Arguments.of(arguments.get()[0], arguments.get()[1], "$['service.name']", 0),
+                            Arguments.of(arguments.get()[0], arguments.get()[1], "$.service.name", 1),
+                            Arguments.of(arguments.get()[0], arguments.get()[1], "service", 2)));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a bracket path, an authored path and a key without dots keep their exact meaning")
+        void whenFilterMetadataKeyIsNotPlainDotted__thenNoFlatKeyFallback(String endpoint,
+                TracePageTestAssertion testAssertion, String key, int expectedIndex) {
+            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var workspaceId = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var value = RandomStringUtils.secure().nextAlphanumeric(20);
+
+            var traces = List.of(
+                    traceWithMetadata(projectName, "{\"service.name\":\"%s\"}".formatted(value)),
+                    traceWithMetadata(projectName, "{\"service\":{\"name\":\"%s\"}}".formatted(value)),
+                    traceWithMetadata(projectName, "{\"service\":\"%s\"}".formatted(value)));
+            traces.forEach(trace -> create(trace, apiKey, workspaceName));
+
+            var expectedTraces = List.of(traces.get(expectedIndex));
+            var unexpectedTraces = traces.stream()
+                    .filter(trace -> !trace.equals(traces.get(expectedIndex)))
+                    .toList();
+
+            var filters = List.of(TraceFilter.builder()
+                    .field(TraceField.METADATA)
+                    .operator(Operator.EQUAL)
+                    .key(key)
+                    .value(value)
+                    .build());
+
+            var values = testAssertion.transformTestParams(traces, expectedTraces, unexpectedTraces);
+
+            testAssertion.assertTest(projectName, null, apiKey, workspaceName, values.expected(), values.unexpected(),
+                    values.all(), filters, Map.of());
+        }
+
         @ParameterizedTest
         @MethodSource("getFilterTestArguments")
         void whenFilterMetadataEqualNumber__thenReturnTracesFiltered(String endpoint,

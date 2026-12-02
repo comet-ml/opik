@@ -387,6 +387,35 @@ public class FilterQueryBuilder {
                             FieldType.STRING_LIST, "%1$s NOT IN :filter%2$d")))
                     .build());
 
+    /**
+     * {@link FieldType#DICTIONARY} templates for a plain dotted key, such as {@code service.name}. They
+     * read the nested path when the document has it and otherwise the literal flat key bound as
+     * {@code :filterFlatKey}, since OpenTelemetry attributes are stored flat. Every other dictionary key
+     * keeps the {@link #ANALYTICS_DB_OPERATOR_MAP} template, so its SQL is unchanged.
+     */
+    private static final Map<Operator, String> ANALYTICS_DB_DICTIONARY_FLAT_KEY_FALLBACK_OPERATOR_MAP = new EnumMap<>(
+            Map.of(
+                    Operator.CONTAINS,
+                    "ilike(if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d)), CONCAT('%%', :filter%2$d ,'%%'))",
+                    Operator.NOT_CONTAINS,
+                    "notILike(if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d)), CONCAT('%%', :filter%2$d ,'%%'))",
+                    Operator.STARTS_WITH,
+                    "startsWith(lower(if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d))), lower(:filter%2$d))",
+                    Operator.ENDS_WITH,
+                    "endsWith(lower(if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d))), lower(:filter%2$d))",
+                    Operator.EQUAL,
+                    "lower(if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d))) = lower(:filter%2$d)",
+                    Operator.NOT_EQUAL,
+                    "lower(if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d))) != lower(:filter%2$d)",
+                    Operator.GREATER_THAN,
+                    "toFloat64OrNull(if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d))) > toFloat64OrNull(:filter%2$d)",
+                    Operator.LESS_THAN,
+                    "toFloat64OrNull(if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d))) < toFloat64OrNull(:filter%2$d)",
+                    Operator.IS_EMPTY,
+                    "((JSON_EXISTS(%1$s, :filterKey%2$d) = false AND JSON_EXISTS(%1$s, :filterFlatKey%2$d) = false) OR if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d)) = '' OR if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d)) = 'null')",
+                    Operator.IS_NOT_EMPTY,
+                    "((JSON_EXISTS(%1$s, :filterKey%2$d) = true OR JSON_EXISTS(%1$s, :filterFlatKey%2$d) = true) AND if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d)) != '' AND if(JSON_EXISTS(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterKey%2$d), JSON_VALUE(%1$s, :filterFlatKey%2$d)) != 'null')"));
+
     private static final Map<TraceField, String> TRACE_FIELDS_MAP = new EnumMap<>(
             ImmutableMap.<TraceField, String>builder()
                     .put(TraceField.ID, ID_DB)
@@ -906,6 +935,10 @@ public class FilterQueryBuilder {
             return getAggregatedExperimentScoresTemplate(filter.operator());
         }
 
+        if (getFlatKey(filter).isPresent()) {
+            return ANALYTICS_DB_DICTIONARY_FLAT_KEY_FALLBACK_OPERATOR_MAP.get(filter.operator());
+        }
+
         return ANALYTICS_DB_OPERATOR_MAP.get(filter.operator()).get(filter.field().getType());
     }
 
@@ -1290,6 +1323,11 @@ public class FilterQueryBuilder {
                         && KEY_SUPPORTED_FIELDS_SET.contains(filter.field().getType())) {
                     var key = getKey(filter);
                     binder.accept("filterKey%d".formatted(i), key);
+
+                    var flatKey = getFlatKey(filter);
+                    if (flatKey.isPresent()) {
+                        binder.accept("filterFlatKey%d".formatted(i), flatKey.get());
+                    }
                 }
             }
         }
@@ -1323,6 +1361,7 @@ public class FilterQueryBuilder {
             out = out.replace(":dynamicJsonPath" + i, "{dynamicJsonPath" + i + ":String}");
             out = out.replace(":dynamicField" + i, "{dynamicField" + i + ":String}");
             out = out.replace(":filterKey" + i, "{filterKey" + i + ":String}");
+            out = out.replace(":filterFlatKey" + i, "{filterFlatKey" + i + ":String}");
             out = out.replace(":filter" + i, "{filter" + i + ":" + filterType + "}");
         }
         return out;
@@ -1467,6 +1506,18 @@ public class FilterQueryBuilder {
         }
 
         return getSQLJsonPath(filter.key());
+    }
+
+    /**
+     * Resolves the flat-key path bound as {@code :filterFlatKey}, present only for an analytics DB
+     * dictionary filter whose key is a plain dotted key.
+     */
+    private static Optional<String> getFlatKey(Filter filter) {
+        if (filter.field().getType() != FieldType.DICTIONARY || StringUtils.isBlank(filter.key())) {
+            return Optional.empty();
+        }
+
+        return JsonPathUtils.toAnalyticsDbFlatKeyJsonPath(filter.key());
     }
 
     /**

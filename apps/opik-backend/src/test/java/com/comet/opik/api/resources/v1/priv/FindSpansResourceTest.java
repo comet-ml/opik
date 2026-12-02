@@ -2497,6 +2497,152 @@ class FindSpansResourceTest {
                     values.all(), filters, Map.of());
         }
 
+        private Span spanWithMetadata(String projectName, String metadata) {
+            return podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .projectId(null)
+                    .projectName(projectName)
+                    .metadata(JsonUtils.getJsonNodeFromString(metadata))
+                    .feedbackScores(null)
+                    .totalEstimatedCost(null)
+                    .build();
+        }
+
+        private Stream<Arguments> whenFilterMetadataDottedKey__thenMatchNestedOrFlatKey() {
+            return getFilterTestArguments()
+                    .flatMap(arguments -> Stream.of(Operator.EQUAL, Operator.CONTAINS)
+                            .map(operator -> Arguments.of(arguments.get()[0], arguments.get()[1], operator)));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a dotted metadata key matches the nested path, else the flat key, and nested wins when both exist")
+        void whenFilterMetadataDottedKey__thenMatchNestedOrFlatKey(String endpoint,
+                SpanPageTestAssertion testAssertion, Operator operator) {
+
+            String workspaceName = UUID.randomUUID().toString();
+            String workspaceId = UUID.randomUUID().toString();
+            String apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectName = generator.generate().toString();
+            var value = RandomStringUtils.secure().nextAlphanumeric(20);
+            var otherValue = RandomStringUtils.secure().nextAlphanumeric(20);
+
+            var flat = spanWithMetadata(projectName, "{\"service.name\":\"%s\"}".formatted(value));
+            var nested = spanWithMetadata(projectName, "{\"service\":{\"name\":\"%s\"}}".formatted(value));
+            var nestedMatchesFlatDiffers = spanWithMetadata(projectName,
+                    "{\"service\":{\"name\":\"%s\"},\"service.name\":\"%s\"}".formatted(value, otherValue));
+            var nestedDiffersFlatMatches = spanWithMetadata(projectName,
+                    "{\"service\":{\"name\":\"%s\"},\"service.name\":\"%s\"}".formatted(otherValue, value));
+            var absent = spanWithMetadata(projectName, "{\"environment\":\"%s\"}".formatted(value));
+            var spans = List.of(flat, nested, nestedMatchesFlatDiffers, nestedDiffersFlatMatches, absent);
+
+            spanResourceClient.batchCreateSpans(spans, apiKey, workspaceName);
+
+            var expectedSpans = List.of(nestedMatchesFlatDiffers, nested, flat);
+            var unexpectedSpans = List.of(nestedDiffersFlatMatches, absent);
+
+            var filters = List.of(SpanFilter.builder()
+                    .field(SpanField.METADATA)
+                    .operator(operator)
+                    .key("service.name")
+                    .value(operator == Operator.CONTAINS ? value.substring(5, 15) : value)
+                    .build());
+
+            var values = testAssertion.transformTestParams(spans, expectedSpans, unexpectedSpans);
+
+            testAssertion.runTestAndAssert(projectName, null, apiKey, workspaceName, values.expected(),
+                    values.unexpected(), values.all(), filters, Map.of());
+        }
+
+        @ParameterizedTest
+        @MethodSource("getFilterTestArguments")
+        @DisplayName("is_not_empty on a dotted metadata key matches a non-empty nested or flat key")
+        void whenFilterMetadataDottedKeyIsNotEmpty__thenMatchNestedOrFlatKey(String endpoint,
+                SpanPageTestAssertion testAssertion) {
+
+            String workspaceName = UUID.randomUUID().toString();
+            String workspaceId = UUID.randomUUID().toString();
+            String apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectName = generator.generate().toString();
+            var value = RandomStringUtils.secure().nextAlphanumeric(20);
+
+            var flat = spanWithMetadata(projectName, "{\"service.name\":\"%s\"}".formatted(value));
+            var nested = spanWithMetadata(projectName, "{\"service\":{\"name\":\"%s\"}}".formatted(value));
+            var flatEmpty = spanWithMetadata(projectName, "{\"service.name\":\"\"}");
+            var absent = spanWithMetadata(projectName, "{\"environment\":\"%s\"}".formatted(value));
+            var spans = List.of(flat, nested, flatEmpty, absent);
+
+            spanResourceClient.batchCreateSpans(spans, apiKey, workspaceName);
+
+            var expectedSpans = List.of(nested, flat);
+            var unexpectedSpans = List.of(flatEmpty, absent);
+
+            var filters = List.of(SpanFilter.builder()
+                    .field(SpanField.METADATA)
+                    .operator(Operator.IS_NOT_EMPTY)
+                    .key("service.name")
+                    .value("")
+                    .build());
+
+            var values = testAssertion.transformTestParams(spans, expectedSpans, unexpectedSpans);
+
+            testAssertion.runTestAndAssert(projectName, null, apiKey, workspaceName, values.expected(),
+                    values.unexpected(), values.all(), filters, Map.of());
+        }
+
+        private Stream<Arguments> whenFilterMetadataKeyIsNotPlainDotted__thenNoFlatKeyFallback() {
+            return getFilterTestArguments()
+                    .flatMap(arguments -> Stream.of(
+                            Arguments.of(arguments.get()[0], arguments.get()[1], "$['service.name']", 0),
+                            Arguments.of(arguments.get()[0], arguments.get()[1], "$.service.name", 1),
+                            Arguments.of(arguments.get()[0], arguments.get()[1], "service", 2)));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a bracket path, an authored path and a key without dots keep their exact meaning")
+        void whenFilterMetadataKeyIsNotPlainDotted__thenNoFlatKeyFallback(String endpoint,
+                SpanPageTestAssertion testAssertion, String key, int expectedIndex) {
+
+            String workspaceName = UUID.randomUUID().toString();
+            String workspaceId = UUID.randomUUID().toString();
+            String apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectName = generator.generate().toString();
+            var value = RandomStringUtils.secure().nextAlphanumeric(20);
+
+            var spans = List.of(
+                    spanWithMetadata(projectName, "{\"service.name\":\"%s\"}".formatted(value)),
+                    spanWithMetadata(projectName, "{\"service\":{\"name\":\"%s\"}}".formatted(value)),
+                    spanWithMetadata(projectName, "{\"service\":\"%s\"}".formatted(value)));
+
+            spanResourceClient.batchCreateSpans(spans, apiKey, workspaceName);
+
+            var expectedSpans = List.of(spans.get(expectedIndex));
+            var unexpectedSpans = spans.stream()
+                    .filter(span -> !span.equals(spans.get(expectedIndex)))
+                    .toList();
+
+            var filters = List.of(SpanFilter.builder()
+                    .field(SpanField.METADATA)
+                    .operator(Operator.EQUAL)
+                    .key(key)
+                    .value(value)
+                    .build());
+
+            var values = testAssertion.transformTestParams(spans, expectedSpans, unexpectedSpans);
+
+            testAssertion.runTestAndAssert(projectName, null, apiKey, workspaceName, values.expected(),
+                    values.unexpected(), values.all(), filters, Map.of());
+        }
+
         @ParameterizedTest
         @MethodSource("getFilterTestArguments")
         void whenFilterMetadataEqualNumber__thenReturnSpansFiltered(String endpoint,
