@@ -454,6 +454,49 @@ describe("mapOpenAIMessages", () => {
       ]);
     });
 
+    it("should detect the MIME type of a blob without mime_type from its content", () => {
+      const wav = "UklGRiQAAABXQVZFZm10IBAAAAA=";
+      const unknown = "AAAAAAAAAAAA";
+      const data = {
+        messages: [
+          {
+            role: "user",
+            parts: [
+              { type: "blob", modality: "audio", content: wav },
+              { type: "blob", modality: "audio", content: unknown },
+            ],
+          },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(
+        result.messages[0].blocks.map((block) => [
+          block.blockType,
+          block.props,
+        ]),
+      ).toEqual([
+        [
+          "audio",
+          {
+            audios: [{ url: `data:audio/wav;base64,${wav}`, name: "audio 1" }],
+          },
+        ],
+        [
+          "audio",
+          {
+            audios: [
+              {
+                url: `data:application/octet-stream;base64,${unknown}`,
+                name: "audio 2",
+              },
+            ],
+          },
+        ],
+      ]);
+    });
+
     it("should map Gemini-style untyped text parts to text", () => {
       const data = {
         messages: [

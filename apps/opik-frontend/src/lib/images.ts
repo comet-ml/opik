@@ -70,6 +70,48 @@ const BASE64_PREFIXES_MAP = {
   UklGR: "webp",
 } as const;
 
+const AUDIO_BASE64_PREFIXES_MAP = {
+  SUQz: "mpeg",
+  "//u": "mpeg",
+  "//s": "mpeg",
+  "//v": "mpeg",
+  T2dn: "ogg",
+  ZkxhQ: "flac",
+  GkXf: "webm",
+} as const;
+
+const RIFF_BASE64_PREFIX = "UklGR";
+
+/**
+ * Detects the MIME type of a raw base64 image or audio payload from its leading magic bytes.
+ * RIFF payloads are told apart by their format tag (WEBP or WAVE). Returns undefined when the
+ * content matches no known signature.
+ */
+export const detectBase64MimeType = (base64: string): string | undefined => {
+  if (base64.startsWith(RIFF_BASE64_PREFIX)) {
+    try {
+      const format = atob(base64.slice(0, 16)).slice(8, 12);
+      if (format === "WEBP") return "image/webp";
+      if (format === "WAVE") return "audio/wav";
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+
+  const imagePrefix = Object.keys(BASE64_PREFIXES_MAP).find((prefix) =>
+    base64.startsWith(prefix),
+  ) as keyof typeof BASE64_PREFIXES_MAP | undefined;
+  if (imagePrefix) return `image/${BASE64_PREFIXES_MAP[imagePrefix]}`;
+
+  const audioPrefix = Object.keys(AUDIO_BASE64_PREFIXES_MAP).find((prefix) =>
+    base64.startsWith(prefix),
+  ) as keyof typeof AUDIO_BASE64_PREFIXES_MAP | undefined;
+  if (audioPrefix) return `audio/${AUDIO_BASE64_PREFIXES_MAP[audioPrefix]}`;
+
+  return undefined;
+};
+
 function base64ToBytes(base64: string): Uint8Array {
   const binaryStr = atob(base64);
   const len = binaryStr.length;
