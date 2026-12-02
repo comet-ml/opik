@@ -35,30 +35,17 @@ export const parseParams = (search: string): ParsedParams | null => {
   };
 };
 
-// Both the Allow and Deny outcomes leave the SPA by assigning a client redirect target to
-// window.location, so the scheme is an allowlist whatever the backend registered: a
-// javascript:/data: target would run script on this origin. Hosts receive the callback on
-// an https endpoint, an RFC 8252 §7.3 loopback listener (http://127.0.0.1|localhost), or,
-// for the Claude desktop app, its claude:// deep link.
-const ALLOWED_REDIRECT_PROTOCOLS = ["http:", "https:", "claude:"];
-
 const isAllowedRedirect = (url: URL): boolean =>
-  ALLOWED_REDIRECT_PROTOCOLS.includes(url.protocol);
+  ["http:", "https:", "claude:"].includes(url.protocol);
 
-export const isSupportedRedirectUri = (redirectUri: string): boolean => {
+export const navigateToRedirect = (redirectTo: string): boolean => {
   try {
-    return isAllowedRedirect(new URL(redirectUri));
+    if (!isAllowedRedirect(new URL(redirectTo))) return false;
+    window.location.href = redirectTo;
+    return true;
   } catch {
     return false;
   }
-};
-
-// Allow navigates to the backend-built redirect_to (registered redirect_uri + auth code).
-// Gated by the same allowlist as Deny so the two outcomes share one scheme policy.
-export const navigateToRedirect = (redirectTo: string): boolean => {
-  if (!isSupportedRedirectUri(redirectTo)) return false;
-  window.location.href = redirectTo;
-  return true;
 };
 
 // Deny navigates to the raw redirect_uri query param. This is safe because the consent

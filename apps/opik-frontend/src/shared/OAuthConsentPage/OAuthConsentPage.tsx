@@ -19,14 +19,9 @@ import {
   buildConsentRequest,
   denyAndRedirect,
   extractErrorMessage,
-  isSupportedRedirectUri,
   navigateToRedirect,
   parseParams,
 } from "./helpers";
-
-type ConsentOutcome =
-  | { kind: "approved"; redirectTo: string }
-  | { kind: "denied" };
 
 const OAuthConsentPage: React.FC = () => {
   const params = useMemo(() => parseParams(window.location.search), []);
@@ -35,7 +30,6 @@ const OAuthConsentPage: React.FC = () => {
     null,
   );
   const [logoFailed, setLogoFailed] = useState(false);
-  const [outcome, setOutcome] = useState<ConsentOutcome | null>(null);
 
   const contextQuery = useOAuthAuthorizeContext(
     {
@@ -50,20 +44,9 @@ const OAuthConsentPage: React.FC = () => {
   if (!params) {
     return (
       <FullPage>
-        <ConsentMessage
+        <ConsentError
           title="Invalid authorization request"
           description="Required parameters are missing. Restart the authorization flow from your AI host."
-        />
-      </FullPage>
-    );
-  }
-
-  if (!isSupportedRedirectUri(params.redirect_uri)) {
-    return (
-      <FullPage>
-        <ConsentMessage
-          title="Unsupported AI host"
-          description="This AI host uses a redirect address that Opik does not support. Connect Opik from another AI host."
         />
       </FullPage>
     );
@@ -80,7 +63,7 @@ const OAuthConsentPage: React.FC = () => {
   if (contextQuery.isError || !contextQuery.data) {
     return (
       <FullPage>
-        <ConsentMessage
+        <ConsentError
           title="Authorization unavailable"
           description="We couldn't load the authorization details. Your session may have expired or the client is not registered. Sign in again and retry from your AI host."
         />
@@ -89,33 +72,6 @@ const OAuthConsentPage: React.FC = () => {
   }
 
   const data: OAuthAuthorizeContext = contextQuery.data;
-
-  if (outcome?.kind === "approved") {
-    return (
-      <FullPage>
-        <ConsentMessage
-          title="Access granted"
-          description={`Return to ${data.client_name} to finish connecting. If it did not open, open it below or restart the connection from ${data.client_name}.`}
-        >
-          <Button asChild>
-            <a href={outcome.redirectTo}>Open {data.client_name}</a>
-          </Button>
-        </ConsentMessage>
-      </FullPage>
-    );
-  }
-
-  if (outcome?.kind === "denied") {
-    return (
-      <FullPage>
-        <ConsentMessage
-          title="Access denied"
-          description="You can close this tab."
-        />
-      </FullPage>
-    );
-  }
-
   const workspaces = data.workspaces ?? [];
   const effectiveWorkspaceId =
     selectedWorkspaceId ??
@@ -137,9 +93,7 @@ const OAuthConsentPage: React.FC = () => {
     }
     consent.mutate(buildConsentRequest(params, workspace, data.csrf_token), {
       onSuccess: ({ redirect_to }) => {
-        if (navigateToRedirect(redirect_to)) {
-          setOutcome({ kind: "approved", redirectTo: redirect_to });
-        } else {
+        if (!navigateToRedirect(redirect_to)) {
           toast({
             title: "Could not complete authorization",
             description:
@@ -162,9 +116,7 @@ const OAuthConsentPage: React.FC = () => {
   };
 
   const handleDeny = () => {
-    if (denyAndRedirect(params.redirect_uri, params.state)) {
-      setOutcome({ kind: "denied" });
-    } else {
+    if (!denyAndRedirect(params.redirect_uri, params.state)) {
       toast({
         title: "Could not complete authorization",
         description:
@@ -254,19 +206,15 @@ const FullPage: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </div>
 );
 
-const ConsentMessage: React.FC<{
-  title: string;
-  description: string;
-  children?: React.ReactNode;
-}> = ({ title, description, children }) => (
+const ConsentError: React.FC<{ title: string; description: string }> = ({
+  title,
+  description,
+}) => (
   <Card className="w-full max-w-md">
     <CardHeader>
       <CardTitle>{title}</CardTitle>
       <CardDescription>{description}</CardDescription>
     </CardHeader>
-    {children ? (
-      <CardFooter className="flex justify-end">{children}</CardFooter>
-    ) : null}
   </Card>
 );
 

@@ -98,24 +98,18 @@ describe("denyAndRedirect", () => {
     "javascript:alert(1)",
     "data:text/html,<script>1</script>",
     "myapp://callback",
-  ])("rejects schemes outside the allowlist %s", (uri) => {
-    expect(denyAndRedirect(uri, null)).toBe(false);
-    expect(window.location.href).toBe("");
-  });
+  ])(
+    "rejects non-http(s) schemes (out of scope for the HTTP-transport target) %s",
+    (uri) => {
+      expect(denyAndRedirect(uri, null)).toBe(false);
+      expect(window.location.href).toBe("");
+    },
+  );
 
   it("allows RFC 8252 loopback redirects (http on 127.0.0.1/localhost)", () => {
     expect(denyAndRedirect("http://127.0.0.1:8765/cb", null)).toBe(true);
     expect(window.location.href).toBe(
       "http://127.0.0.1:8765/cb?error=access_denied",
-    );
-  });
-
-  it("allows the Claude desktop app's claude:// deep link", () => {
-    expect(
-      denyAndRedirect("claude://claude.ai/mcp-auth-callback/sdk", "xyz"),
-    ).toBe(true);
-    expect(window.location.href).toBe(
-      "claude://claude.ai/mcp-auth-callback/sdk?error=access_denied&state=xyz",
     );
   });
 });
@@ -140,14 +134,13 @@ describe("navigateToRedirect", () => {
   it.each([
     "https://host.example/cb?code=abc",
     "http://127.0.0.1:8765/cb?code=abc",
-    "claude://claude.ai/mcp-auth-callback/sdk?code=abc&state=xyz",
-  ])("navigates to the backend-built target %s verbatim", (uri) => {
+  ])("navigates to the backend-built http(s) target %s verbatim", (uri) => {
     expect(navigateToRedirect(uri)).toBe(true);
     expect(window.location.href).toBe(uri);
   });
 
   it.each(["javascript:alert(1)", "data:text/html,1", "myapp://cb?code=abc"])(
-    "rejects target %s outside the allowlist without navigating",
+    "rejects non-http(s) target %s without navigating",
     (uri) => {
       expect(navigateToRedirect(uri)).toBe(false);
       expect(window.location.href).toBe("");
