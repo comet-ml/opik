@@ -414,18 +414,64 @@ export async function ensureBuiltInProviderKey(
   provider: string,
   apiKey: string,
 ): Promise<{ added: boolean }> {
-  if ((await listConfiguredProviderTypes()).includes(provider)) return { added: false };
+  // Only `provider` and `api_key`: a built-in provider carries no name of
+  // its own and no base URL, and sending empty ones would store them.
+  return ensureProviderKey(
+    async () => (await listConfiguredProviderTypes()).includes(provider),
+    { provider, api_key: apiKey },
+  );
+}
+
+async function ensureProviderKey(
+  isConfigured: () => Promise<boolean>,
+  payload: Parameters<typeof createProviderKey>[0],
+): Promise<{ added: boolean }> {
+  if (await isConfigured()) return { added: false };
   try {
-    // Only `provider` and `api_key`: a built-in provider carries no name of
-    // its own and no base URL, and sending empty ones would store them.
-    await createProviderKey({ provider, api_key: apiKey });
+    await createProviderKey(payload);
   } catch (err) {
     // A parallel worker may have created it between the read and this write.
     // The endpoint refuses the duplicate, which is the outcome we wanted.
-    if (!(await listConfiguredProviderTypes()).includes(provider)) throw err;
+    if (!(await isConfigured())) throw err;
     return { added: false };
   }
   return { added: true };
+}
+
+/** The dialog stores custom model ids as `custom-llm/<provider_name>/<model>` (convertCustomProviderModels). */
+export function customProviderModelIds(models: string, providerName: string): string {
+  return models
+    .split(',')
+    .map((model) => model.trim())
+    .filter(Boolean)
+    .map((model) => `custom-llm/${providerName}/${model}`)
+    .join(',');
+}
+
+/** As {@link ensureBuiltInProviderKey}, for a static-key custom provider addressed by `provider_name`. */
+export async function ensureCustomProviderKey(config: {
+  providerName: string;
+  baseUrl: string;
+  apiKey?: string;
+  models: string;
+}): Promise<{ added: boolean }> {
+  return ensureProviderKey(() => hasCustomProviderKey(config.providerName), {
+    provider: 'custom-llm',
+    provider_name: config.providerName,
+    base_url: config.baseUrl,
+    ...(config.apiKey && { api_key: config.apiKey }),
+    configuration: { models: customProviderModelIds(config.models, config.providerName) },
+  });
+}
+
+/** Bedrock keys carry a `provider_name` too, so a name match alone could be one of those. */
+async function hasCustomProviderKey(providerName: string): Promise<boolean> {
+  const response = await fetch(endpoint(), { headers: restHeaders() });
+  if (!response.ok) throw new Error(`list provider keys returned ${response.status}`);
+  const body = (await response.json()) as { content: ProviderKeyRef[] };
+  return body.content.some(
+    (key) => key.provider === 'custom-llm' && key.provider_name === providerName,
+  );
 }
 
 export async function deleteProviderKeyByName(providerName: string): Promise<void> {

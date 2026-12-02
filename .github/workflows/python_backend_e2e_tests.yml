@@ -49,7 +49,7 @@ env:
   # rejected, so a dead Anthropic credential costs a provider rather than all
   # coverage (see resolve_e2e_model in tests/e2e/conftest.py).
   ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_E2E_TESTS }}
-  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_PYTHON_BACKEND_TESTS }}
   # Keep the optimization short — we only need it to start, iterate, and finish.
   OPTIMIZER_MAX_TRIALS: "1"
   OPTSTUDIO_DATASET_SAMPLES: "4"

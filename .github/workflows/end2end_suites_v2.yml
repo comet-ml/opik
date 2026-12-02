@@ -63,7 +63,7 @@ jobs:
       OPIK_BASE_URL: http://localhost:5173
       OPIK_WORKSPACE: default
       WORKERS: 2
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_E2E_APP }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_E2E_TESTS }}
 
     steps:
@@ -137,8 +137,21 @@ jobs:
             npm run "test:${TIER}"
           fi
 
-      - name: Upload Allure Results
+      # Artifacts of this public repo are downloadable by anyone, and GitHub masks
+      # secrets only in logs: refuse to upload a report that contains a key.
+      - name: Check reports for provider keys
+        id: secret-scan
         if: always()
+        env:
+          REPORT_SCAN_VARS: OPENAI_API_KEY,ANTHROPIC_API_KEY
+        run: |
+          python3 .github/scripts/check_reports_for_secrets.py \
+            tests_end_to_end/e2e/allure-results \
+            tests_end_to_end/e2e/playwright-report \
+            tests_end_to_end/e2e/test-results
+
+      - name: Upload Allure Results
+        if: always() && steps.secret-scan.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: allure-results-v2
@@ -146,7 +159,7 @@ jobs:
           retention-days: 7
 
       - name: Upload Playwright Report
-        if: always()
+        if: always() && steps.secret-scan.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-report-v2
@@ -154,7 +167,7 @@ jobs:
           retention-days: 7
 
       - name: Upload Test Results (traces, videos)
-        if: always()
+        if: always() && steps.secret-scan.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-results-v2
