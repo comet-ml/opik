@@ -182,9 +182,7 @@ class OpenTelemetryServiceUnitTest {
 
         var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
         verify(spanService).create(batchCaptor.capture());
-        assertThat(batchCaptor.getValue().spans())
-                .usingRecursiveFieldByFieldElementComparator()
-                .containsExactlyInAnyOrderElementsOf(expectedSpans);
+        assertThat(batchCaptor.getValue().spans()).containsExactlyInAnyOrderElementsOf(expectedSpans);
     }
 
     private Span span(long startNanos, Span parent) {
