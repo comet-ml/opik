@@ -232,7 +232,7 @@ public class AttachmentResource {
             @ApiResponse(responseCode = "401", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "403", description = "Access forbidden", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.TRACE_SPAN_THREAD_LOG)
+    @RequiredPermissions(WorkspaceUserPermission.TRACE_DELETE)
     public Response deleteAttachments(
             @RequestBody(content = @Content(schema = @Schema(implementation = CompleteMultipartUploadRequest.class))) @Valid DeleteAttachmentsRequest request) {
         String workspaceId = requestContext.get().getWorkspaceId();
