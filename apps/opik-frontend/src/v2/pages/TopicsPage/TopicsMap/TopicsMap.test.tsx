@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { makeTopic } from "@/v2/pages/TopicsPage/__fixtures__/topics";
 import { TOPICS_SORT } from "@/v2/pages/TopicsPage/constants";
+import { TooltipProvider } from "@/ui/tooltip";
 import TopicsMap from "./TopicsMap";
 
 // happy-dom never fires ResizeObserver: give the map a width so it lays out its tiles.
@@ -14,28 +15,33 @@ vi.mock("@/hooks/useObserveResizeNode", () => ({
   }),
 }));
 
-const renderMap = () => {
+const HOUR = 60 * 60 * 1000;
+
+const renderMap = (lastRunAt?: string) => {
   render(
-    <TopicsMap
-      topics={[
-        makeTopic({ id: "t1", name: "Plan a garden", count: 200 }),
-        makeTopic({
-          id: "t2",
-          name: "Grow tomatoes",
-          definition: "Questions about growing tomatoes.",
-          rank: 2,
-          count: 100,
-        }),
-      ]}
-      trends={{ t1: { sharePoints: 12, noChange: null } }}
-      sort={TOPICS_SORT.volume}
-      onSortChange={vi.fn()}
-      onSelect={vi.fn()}
-      panelId="topic-panel"
-      totalTraces={300}
-      otherCount={0}
-      today="2026-11-04"
-    />,
+    <TooltipProvider>
+      <TopicsMap
+        topics={[
+          makeTopic({ id: "t1", name: "Plan a garden", count: 200 }),
+          makeTopic({
+            id: "t2",
+            name: "Grow tomatoes",
+            definition: "Questions about growing tomatoes.",
+            rank: 2,
+            count: 100,
+          }),
+        ]}
+        trends={{ t1: { sharePoints: 12, noChange: null } }}
+        sort={TOPICS_SORT.volume}
+        onSortChange={vi.fn()}
+        onSelect={vi.fn()}
+        panelId="topic-panel"
+        totalTraces={300}
+        otherCount={0}
+        today="2026-11-04"
+        lastRunAt={lastRunAt}
+      />
+    </TooltipProvider>,
   );
   const [garden, tomatoes] = screen.getAllByRole("button", { name: /^\d\./ });
   return {
@@ -83,5 +89,21 @@ describe("TopicsMap hover card", () => {
     expect(card()).toHaveTextContent("Grow tomatoes");
     fireEvent.pointerLeave(map, { pointerType: "mouse" });
     expect(card()).toBeNull();
+  });
+});
+
+describe("TopicsMap updated label", () => {
+  it("shows when the topics last updated", () => {
+    renderMap(new Date(Date.now() - 3 * HOUR).toISOString());
+    const label = screen.getByText("Updated 3h ago");
+    expect(label).not.toHaveAttribute("aria-description");
+  });
+
+  it("warns when the nightly update has not run for two days", () => {
+    renderMap(new Date(Date.now() - 3 * 24 * HOUR).toISOString());
+    expect(screen.getByText("Updated 3d ago")).toHaveAttribute(
+      "aria-description",
+      expect.stringContaining("skips projects with too few traces"),
+    );
   });
 });

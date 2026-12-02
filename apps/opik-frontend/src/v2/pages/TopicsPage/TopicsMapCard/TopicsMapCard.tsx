@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useId } from "react";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 
 // The card's title id, so the section is named by its heading without a page-wide id.
 const TitleIdContext = createContext<string | undefined>(undefined);
@@ -23,11 +24,14 @@ const TopicsMapCardRoot: React.FC<TopicsMapCardRootProps> = ({ children }) => {
 
 type TopicsMapCardHeaderProps = {
   label?: string;
+  // Marks the label as a warning and explains it on hover or focus.
+  labelWarning?: string;
   children?: React.ReactNode;
 };
 
 const TopicsMapCardHeader: React.FC<TopicsMapCardHeaderProps> = ({
   label,
+  labelWarning,
   children,
 }) => {
   const titleId = useContext(TitleIdContext);
@@ -40,10 +44,21 @@ const TopicsMapCardHeader: React.FC<TopicsMapCardHeaderProps> = ({
         >
           Last 30 days
         </h2>
-        {label && (
+        {label && !labelWarning && (
           <span className="comet-body-xs truncate text-light-slate">
             {label}
           </span>
+        )}
+        {label && labelWarning && (
+          <TooltipWrapper content={labelWarning}>
+            <span
+              tabIndex={0}
+              aria-description={labelWarning}
+              className="comet-body-xs truncate text-warning-box-text"
+            >
+              {label}
+            </span>
+          </TooltipWrapper>
         )}
       </div>
       {children}

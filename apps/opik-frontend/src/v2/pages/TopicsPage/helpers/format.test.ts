@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NO_CHANGE_REASON, TopicTrend } from "./trend";
-import { formatTileChange } from "./format";
+import { formatTileChange, isTopicsStale } from "./format";
 
 // A trend whose share changed by these points; null for no change.
 const trendWith = (sharePoints: number | null): TopicTrend => ({
@@ -23,4 +23,16 @@ describe("formatTileChange", () => {
       expect(formatTileChange(trendWith(points))).toBeNull();
     },
   );
+});
+
+describe("isTopicsStale", () => {
+  const now = Date.parse("2026-11-04T12:00:00Z");
+
+  it.each([
+    ["after a night's update", "2026-11-04T02:00:00Z", false],
+    ["one missed night later", "2026-11-03T02:00:00Z", false],
+    ["two days after the last update", "2026-11-02T12:00:00Z", true],
+  ])("is %s: %s", (_, lastRunAt, stale) => {
+    expect(isTopicsStale(lastRunAt, now)).toBe(stale);
+  });
 });
