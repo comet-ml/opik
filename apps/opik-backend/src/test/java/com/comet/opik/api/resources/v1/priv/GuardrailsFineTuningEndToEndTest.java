@@ -341,11 +341,8 @@ class GuardrailsFineTuningEndToEndTest {
         var workspace = new Workspace(randomUUID().toString(), randomUUID().toString(), randomUUID().toString());
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), workspace.apiKey(), workspace.name(), workspace.id(),
                 USER);
-        wireMock.server().stubFor(post(urlPathEqualTo("/opik/workspace-features"))
-                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(workspace.apiKey()))
-                .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspace.name())))
-                .willReturn(okJson("{\"workspaceName\":\"%s\",\"features\":{\"guardrails\":true}}"
-                        .formatted(workspace.name()))));
+        AuthTestUtils.mockWorkspaceFeature(wireMock.server(), workspace.apiKey(), workspace.name(), "guardrails",
+                true);
         return workspace;
     }
 
@@ -442,15 +439,16 @@ class GuardrailsFineTuningEndToEndTest {
 
     /** Neither a policy rule nor a check takes the model, for the reason, and opik-inference is not asked. */
     private void assertNotUsable(Workspace workspace, UUID modelId, String reason) {
+        // A 400 from the services is Dropwizard's error body, a different class from the API's ErrorMessage
+        // of the 409 below with the same simple name, so it is read as text.
         try (var response = postPolicy(workspace, modelId)) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
-            assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
-                    .isEqualTo(reason + ", field 'rules[0].config.model_id'");
+            assertThat(response.readEntity(String.class)).contains(reason + ", field 'rules[0].config.model_id'");
         }
         try (var response = postValidation(workspace, modelId)) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
-            assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
-                    .isEqualTo(reason + ", field 'validations[0].config.model_id'");
+            assertThat(response.readEntity(String.class))
+                    .contains(reason + ", field 'validations[0].config.model_id'");
         }
     }
 
