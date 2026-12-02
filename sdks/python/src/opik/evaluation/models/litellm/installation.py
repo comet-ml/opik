@@ -4,7 +4,7 @@ import types
 import opik.semantic_version as semantic_version
 
 MINIMUM_LITELLM_VERSION = "1.79.2"
-INSTALL_COMMAND = 'pip install "opik[litellm]"'
+INSTALL_COMMAND = 'pip install "opik[evaluation]"'
 
 
 def import_litellm() -> types.ModuleType:

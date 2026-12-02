@@ -83,7 +83,7 @@ def test_litellm_chat_model__litellm_not_installed__error_names_the_extra(
 ):
     monkeypatch.setitem(sys.modules, "litellm", None)
 
-    with pytest.raises(ImportError, match=r'pip install "opik\[litellm\]"'):
+    with pytest.raises(ImportError, match=r'pip install "opik\[evaluation\]"'):
         litellm_chat_model.LiteLLMChatModel(model_name="gpt-4o")
 
 

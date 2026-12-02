@@ -276,7 +276,7 @@ model acts as the judge depends on where you run the suite.
 **From the SDK** (`opik.run_tests` / `runTests`), the judge runs in your own process with your own
 provider credentials:
 
-- In Python, the judge calls the model through LiteLLM. Install it with `pip install "opik[litellm]"`.
+- In Python, the judge calls the model through LiteLLM. Install it with `pip install "opik[evaluation]"`.
 - The default judge model is `gpt-5-nano`, so `OPENAI_API_KEY` must be set.
 - Pass `model` to use another model.
   - **Python:** any [LiteLLM model name](https://docs.litellm.ai/docs/providers) works, for example

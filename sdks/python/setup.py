@@ -133,7 +133,7 @@ setup(
         ],
         # LLM-as-a-judge metrics, evaluate_prompt and the simulated user call LLMs
         # through LiteLLM. Most users only trace, so it is not a core requirement.
-        "litellm": [
+        "evaluation": [
             # LiteLLM dependency comments:
             # Please keep this list in sync with the one in sdks/opik_optimizer/pyproject.toml
             # - Exclude 1.82.7, 1.82.8: compromised in supply chain attack (TeamPCP)
