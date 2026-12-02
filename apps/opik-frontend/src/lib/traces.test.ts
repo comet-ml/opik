@@ -219,6 +219,15 @@ describe("prettifyMessage", () => {
     });
   });
 
+  it("shows the whole content of a GenAI text part cut right after its closing quote", () => {
+    const input = `{"messages":[{"role":"user","parts":[{"type":"text","content":"Say \\"hi\\" back"`;
+
+    expect(prettifyMessage(input, { type: "input" })).toEqual({
+      message: 'Say "hi" back',
+      prettified: true,
+    });
+  });
+
   it("keeps the generic text scan for a truncated Gemini-style message whose parts carry no type", () => {
     const input = `{"contents":[{"role":"user","parts":[{"text":"Summarise this"},{"inline_data":{"mime_type":"image/png","data":"${"A".repeat(200)}`;
 

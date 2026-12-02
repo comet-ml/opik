@@ -674,7 +674,8 @@ const parsePartialGenAIPart = (partString: string): GenAIPart => {
 
 /**
  * The visible start of a text or reasoning part whose `content` string truncation cut off, followed
- * by an ellipsis. An escape sequence cut at the end is dropped so the rest still unescapes.
+ * by an ellipsis, or the whole content when the cut came after its closing quote. An escape sequence
+ * cut at the end is dropped so the rest still unescapes.
  */
 const getCutTextPartPreview = (partString: string): string | undefined => {
   const part = parsePartialGenAIPart(partString);
@@ -687,7 +688,13 @@ const getCutTextPartPreview = (partString: string): string | undefined => {
 
   const value = partString.slice(contentIndex + needle.length);
   let end = 0;
+  // An unescaped quote closes the string: the content is complete, only the part was cut after it
+  let complete = false;
   while (end < value.length) {
+    if (value[end] === '"') {
+      complete = true;
+      break;
+    }
     const length = value[end] !== "\\" ? 1 : value[end + 1] === "u" ? 6 : 2;
     if (end + length > value.length) break;
     end += length;
@@ -697,7 +704,8 @@ const getCutTextPartPreview = (partString: string): string | undefined => {
       /[\uD800-\uDBFF]$/,
       "",
     );
-    return isEmpty(visible) ? undefined : `${visible}…`;
+    if (isEmpty(visible)) return undefined;
+    return complete ? visible : `${visible}…`;
   } catch {
     return undefined;
   }
