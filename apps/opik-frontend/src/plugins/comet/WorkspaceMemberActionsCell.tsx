@@ -12,42 +12,27 @@ import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import CellWrapper from "@/shared/DataTableCells/CellWrapper";
 import { WorkspaceMember } from "@/plugins/comet/types";
 import { useRemoveFromTeamMutation } from "@/plugins/comet/api/useRemoveFromTeamMutation";
-import { useCancelInviteMutation } from "@/plugins/comet/api/useCancelInviteMutation";
 import useWorkspace from "@/plugins/comet/useWorkspace";
+import WorkspaceInviteActionsCell from "@/plugins/comet/WorkspaceInviteActionsCell";
 
-const WorkspaceMemberActionsCell = (
-  context: CellContext<WorkspaceMember, unknown>,
-) => {
+const MemberActionsCell = (context: CellContext<WorkspaceMember, unknown>) => {
   const row = context.row.original;
   const resetKeyRef = useRef(0);
   const [open, setOpen] = useState(false);
 
   const workspace = useWorkspace();
   const { mutate: removeFromTeam } = useRemoveFromTeamMutation();
-  const { mutate: cancelInvite } = useCancelInviteMutation();
 
   const userName = row.userName || row.email;
-  const isInvitedByEmail = !row.isMember;
 
   const deleteUserHandler = useCallback(() => {
-    if (!workspace?.workspaceId || !userName) {
-      return;
-    }
-    if (isInvitedByEmail) {
-      cancelInvite({ workspaceId: workspace.workspaceId, email: userName });
-    } else {
+    if (workspace?.workspaceId && userName) {
       removeFromTeam({
         teamId: workspace.workspaceId,
         userName,
       });
     }
-  }, [
-    workspace?.workspaceId,
-    userName,
-    isInvitedByEmail,
-    cancelInvite,
-    removeFromTeam,
-  ]);
+  }, [workspace?.workspaceId, userName, removeFromTeam]);
 
   const handleDeleteClick = useCallback(() => {
     setOpen(true);
@@ -66,7 +51,7 @@ const WorkspaceMemberActionsCell = (
   const deleteMenuItem = (
     <DropdownMenuItem onClick={handleDeleteClick} variant="destructive">
       <Trash className="mr-2 size-4" />
-      {isInvitedByEmail ? "Cancel invite" : "Delete"}
+      Delete
     </DropdownMenuItem>
   );
 
@@ -82,15 +67,9 @@ const WorkspaceMemberActionsCell = (
         open={open}
         setOpen={setOpen}
         onConfirm={deleteUserHandler}
-        title={
-          isInvitedByEmail ? "Cancel invite" : "Remove user from workspace"
-        }
-        description={
-          isInvitedByEmail
-            ? `Are you sure you want to cancel the invite for ${displayName}?`
-            : `Are you sure you want to remove ${displayName} from this workspace?`
-        }
-        confirmText={isInvitedByEmail ? "Cancel invite" : "Remove user"}
+        title="Remove user from workspace"
+        description={`Are you sure you want to remove ${displayName} from this workspace?`}
+        confirmText="Remove user"
         confirmButtonVariant="destructive"
       />
       <DropdownMenu>
@@ -102,5 +81,15 @@ const WorkspaceMemberActionsCell = (
     </CellWrapper>
   );
 };
+
+// a row is either a member or an invite sent by email that is still pending
+const WorkspaceMemberActionsCell = (
+  context: CellContext<WorkspaceMember, unknown>,
+) =>
+  context.row.original.isMember ? (
+    <MemberActionsCell {...context} />
+  ) : (
+    <WorkspaceInviteActionsCell {...context} />
+  );
 
 export default WorkspaceMemberActionsCell;

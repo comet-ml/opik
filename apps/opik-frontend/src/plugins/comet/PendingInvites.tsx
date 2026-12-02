@@ -20,7 +20,7 @@ const PendingInvites = () => {
   return (
     <>
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-        {`Invites (${invites.length})`}
+        <span>{`Invites (${invites.length})`}</span>
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-lg sm:max-w-[560px]">

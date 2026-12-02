@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AxiosError } from "axios";
 import api from "../api";
 import { useToast } from "@/ui/use-toast";
+import { getServerMessage } from "@/plugins/comet/lib/serverMessage";
 
 export interface CancelInviteVariables {
   workspaceId: string;
@@ -32,10 +32,8 @@ export function useCancelInviteMutation() {
       });
     },
     onError: (error) => {
-      const axiosError = error as AxiosError<{ msg?: string }>;
       toast({
-        description:
-          axiosError?.response?.data?.msg || "Failed to cancel the invite",
+        description: getServerMessage(error, "Failed to cancel the invite"),
         variant: "destructive",
       });
     },

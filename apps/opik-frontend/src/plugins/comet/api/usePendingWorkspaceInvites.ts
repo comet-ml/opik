@@ -4,9 +4,9 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { AxiosError } from "axios";
 import api, { QueryConfig } from "../api";
 import { useToast } from "@/ui/use-toast";
+import { getServerMessage } from "@/plugins/comet/lib/serverMessage";
 
 export interface PendingWorkspaceInvite {
   workspaceCode: string;
@@ -39,11 +39,6 @@ export default function usePendingWorkspaceInvites(
   });
 }
 
-const extractServerMessage = (error: unknown): string => {
-  const axiosError = error as AxiosError<{ msg?: string }>;
-  return axiosError?.response?.data?.msg || "Invite request failed";
-};
-
 export function useAcceptWorkspaceInviteMutation() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -69,7 +64,7 @@ export function useAcceptWorkspaceInviteMutation() {
     },
     onError: (error) => {
       toast({
-        description: extractServerMessage(error),
+        description: getServerMessage(error, "Failed to accept the invite"),
         variant: "destructive",
       });
     },
@@ -99,7 +94,7 @@ export function useDeclineWorkspaceInviteMutation() {
     },
     onError: (error) => {
       toast({
-        description: extractServerMessage(error),
+        description: getServerMessage(error, "Failed to decline the invite"),
         variant: "destructive",
       });
     },
