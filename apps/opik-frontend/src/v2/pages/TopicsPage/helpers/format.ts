@@ -31,7 +31,7 @@ export const isTopicsStale = (lastRunAt: string, now = Date.now()) =>
   dayjs(now).diff(lastRunAt, "hour") >= STALE_AFTER_HOURS;
 
 export const STALE_TOPICS_HINT =
-  "Topics update every night, but the update skips projects with too few traces in the last 30 days. Until it runs again, new traces go into the current topics.";
+  "Topics update every night, but an update can be skipped or fail, for example when the project has too few traces in the last 30 days. Until the next update, new traces go into the current topics.";
 
 export const formatShareChip = (share: number) => {
   const percent = share * 100;

@@ -103,7 +103,7 @@ describe("TopicsMap updated label", () => {
     renderMap(new Date(Date.now() - 3 * 24 * HOUR).toISOString());
     expect(screen.getByText("Updated 3d ago")).toHaveAttribute(
       "aria-description",
-      expect.stringContaining("skips projects with too few traces"),
+      expect.stringContaining("can be skipped or fail"),
     );
   });
 });

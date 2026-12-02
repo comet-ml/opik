@@ -44,7 +44,9 @@ const TopicsEmptyState: React.FC<TopicsEmptyStateProps> = ({
         />
         <TracesProgress traces={traces} minTraces={minTraces} variant="wide" />
         <p className="comet-body-xs text-muted-slate">
-          {`Nothing to set up. Your first topics will appear automatically once this project has ${formatTraces(minTraces)}, and refresh every day after that.`}
+          {traces >= minTraces
+            ? "This project has enough traces. Your first topics will appear automatically once the first build runs, and refresh every day after that."
+            : `Nothing to set up. Your first topics will appear automatically once this project has ${formatTraces(minTraces)}, and refresh every day after that.`}
         </p>
       </div>
     </div>

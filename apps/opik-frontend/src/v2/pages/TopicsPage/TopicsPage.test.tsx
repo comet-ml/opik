@@ -317,6 +317,7 @@ describe("TopicsPage", () => {
     expect(
       screen.queryByRole("heading", { name: "Building your first topics" }),
     ).not.toBeInTheDocument();
+    expect(screen.getByText(/once the first build runs/)).toBeInTheDocument();
   });
 
   it.each([
