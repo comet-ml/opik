@@ -118,13 +118,13 @@ def read_judge_score(value: Any) -> float:
 
     The judges are asked for a number. ``float()`` alone also takes a JSON
     ``true`` or ``false`` (``float(True)`` is ``1.0``), which would record a
-    judge that answered with a boolean as a perfect or a zero score. A boolean
-    is refused here like any other non-number, with a ``ValueError`` that the
-    parsers turn into a ``MetricComputationError``. Numbers and numeric strings
-    convert as before.
+    judge that answered with a boolean as a perfect or a zero score. Only
+    numbers and numeric strings are accepted, and they convert as before.
+    Anything else (a boolean, ``null``, a list or an object) is refused with a
+    ``ValueError``, which every parser turns into a ``MetricComputationError``.
     """
-    if isinstance(value, bool):
-        raise ValueError(f"judge score must be a number, got the boolean {value}")
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"judge score must be a number, got {value!r}")
     return float(value)
 
 
