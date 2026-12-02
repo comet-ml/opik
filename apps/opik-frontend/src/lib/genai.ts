@@ -57,18 +57,13 @@ const getGenAIPartLabel = (part: GenAIPart): string => {
   return `[${isString(part.modality) && !isEmpty(part.modality) ? part.modality : part.type}]`;
 };
 
-/**
- * A one-line preview of a GenAI message's parts: its last text part, else its last reasoning part,
- * else a label for its last other part (`Tool call: <name>`, `[<modality>]` for media, `[<type>]`).
- * Returns undefined when no part carries a type, so other formats (e.g. Gemini's untyped parts)
- * keep their own handling.
- */
-export const getGenAIPartsPreview = (parts: unknown[]): string | undefined => {
-  const text =
-    findLastNonEmptyContent(parts, "text") ??
-    findLastNonEmptyContent(parts, "reasoning");
-  if (text) return text;
+/** The last non-empty text part of GenAI parts, else the last non-empty reasoning part. */
+export const getGenAITextPreview = (parts: unknown[]): string | undefined =>
+  findLastNonEmptyContent(parts, "text") ??
+  findLastNonEmptyContent(parts, "reasoning");
 
+/** A label for the last typed part that isn't text or reasoning (`Tool call: <name>`, `[<modality>]`, `[<type>]`). */
+export const getGenAILabelPreview = (parts: unknown[]): string | undefined => {
   const labelled = findLast(
     parts,
     (part): part is GenAIPart =>
@@ -76,3 +71,12 @@ export const getGenAIPartsPreview = (parts: unknown[]): string | undefined => {
   );
   return labelled ? getGenAIPartLabel(labelled) : undefined;
 };
+
+/**
+ * A one-line preview of a GenAI message's parts: its last text part, else its last reasoning part,
+ * else a label for its last other part (`Tool call: <name>`, `[<modality>]` for media, `[<type>]`).
+ * Returns undefined when no part carries a type, so other formats (e.g. Gemini's untyped parts)
+ * keep their own handling.
+ */
+export const getGenAIPartsPreview = (parts: unknown[]): string | undefined =>
+  getGenAITextPreview(parts) ?? getGenAILabelPreview(parts);

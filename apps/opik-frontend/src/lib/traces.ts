@@ -14,7 +14,13 @@ import { ExperimentItem } from "@/types/datasets";
 import { Thread, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
-import { GenAIPart, getGenAIPartsPreview, isGenAIPart } from "@/lib/genai";
+import {
+  GenAIPart,
+  getGenAILabelPreview,
+  getGenAIPartsPreview,
+  getGenAITextPreview,
+  isGenAIPart,
+} from "@/lib/genai";
 
 const MESSAGES_DIVIDER = `\n\n  ----------------- \n\n`;
 
@@ -680,7 +686,7 @@ const parsePartialGenAIPart = (partString: string): GenAIPart => {
  */
 const getCutTextPartPreview = (
   partString: string,
-  assumeText = false,
+  { assumeText = false }: { assumeText?: boolean } = {},
 ): string | undefined => {
   const part = parsePartialGenAIPart(partString);
   const isText = isGenAIPart(part)
@@ -809,8 +815,8 @@ const hasTopLevelKey = (objectString: string, key: string): boolean => {
 };
 
 /**
- * The parts preview of one message object of a truncated GenAI payload: getGenAIPartsPreview of its
- * parts, else the visible start of its cut text part. A cut part whose `type` was cut off counts as
+ * The parts preview of one message object of a truncated GenAI payload: its last complete text or
+ * reasoning part, else the visible start of its cut text part, else a label for its last other part. A cut part whose `type` was cut off counts as
  * text when the message's other parts are typed, or when it is the only part and the payload carries
  * typed parts elsewhere. Returns null when the message has typed parts but nothing to preview, and
  * undefined when it holds no GenAI parts (e.g. Gemini's untyped `{ text }` parts).
@@ -823,9 +829,11 @@ const getTruncatedGenAIMessagePreview = (
   const typed = parts.some(isGenAIPart);
   const assumeText =
     typed || (parts.length === 1 && jsonString.includes('"type":'));
-  const cutText = cutPart && getCutTextPartPreview(cutPart, assumeText);
+  const cutText = cutPart && getCutTextPartPreview(cutPart, { assumeText });
   if (!typed && !cutText) return undefined;
-  return getGenAIPartsPreview(parts) ?? (cutText || null);
+  return (
+    getGenAITextPreview(parts) || cutText || getGenAILabelPreview(parts) || null
+  );
 };
 
 /**
@@ -833,11 +841,11 @@ const getTruncatedGenAIMessagePreview = (
  * (getGenAIPartsPreview) of the last user message (input) or assistant message (output). A large
  * inline blob part gets the payload truncated, so the string can't be parsed and the generic field
  * scan would pick the first text it finds, usually the system prompt. The message is the whole object
- * that holds the role key, so `parts` may come before or after `role`. When no message holds that
- * role key, the message that truncation cut into counts as the latest turn of the requested side if
- * its own role key was cut off (`parts` came first). Returns null when that message has typed parts
- * but nothing to preview, so the caller skips the generic scan, and undefined when the string holds
- * no such message, so other formats keep the generic scan.
+ * that holds the role key, so `parts` may come before or after `role`. The message that truncation
+ * cut into wins when its own role key was cut off (`parts` came first) and it has something to
+ * preview, since it is the latest turn. Returns null when the chosen message has typed parts but
+ * nothing to preview, so the caller skips the generic scan, and undefined when the string holds no
+ * such message, so other formats keep the generic scan.
  */
 const extractGenAIPartsPreviewFromTruncatedJson = (
   jsonString: string,
@@ -845,22 +853,24 @@ const extractGenAIPartsPreviewFromTruncatedJson = (
 ): string | null | undefined => {
   if (!jsonString.includes('"parts":')) return undefined;
 
-  const role = config.type === "input" ? "user" : "assistant";
-  const roleIndex = jsonString.lastIndexOf(`"role":"${role}"`);
-  if (roleIndex !== -1) {
-    const { start, end } = findEnclosingJsonObject(jsonString, roleIndex);
-    return getTruncatedGenAIMessagePreview(
-      jsonString.slice(start, end),
-      jsonString,
-    );
+  const partsIndex = jsonString.lastIndexOf('"parts":[');
+  if (partsIndex !== -1) {
+    const { start, closed } = findEnclosingJsonObject(jsonString, partsIndex);
+    const cutMessage = jsonString.slice(start);
+    if (!closed && !hasTopLevelKey(cutMessage, "role")) {
+      const preview = getTruncatedGenAIMessagePreview(cutMessage, jsonString);
+      if (preview) return preview;
+    }
   }
 
-  const partsIndex = jsonString.lastIndexOf('"parts":[');
-  if (partsIndex === -1) return undefined;
-  const { start, closed } = findEnclosingJsonObject(jsonString, partsIndex);
-  const cutMessage = jsonString.slice(start);
-  if (closed || hasTopLevelKey(cutMessage, "role")) return undefined;
-  return getTruncatedGenAIMessagePreview(cutMessage, jsonString);
+  const role = config.type === "input" ? "user" : "assistant";
+  const roleIndex = jsonString.lastIndexOf(`"role":"${role}"`);
+  if (roleIndex === -1) return undefined;
+  const { start, end } = findEnclosingJsonObject(jsonString, roleIndex);
+  return getTruncatedGenAIMessagePreview(
+    jsonString.slice(start, end),
+    jsonString,
+  );
 };
 
 export const prettifyMessage = (

@@ -83,17 +83,17 @@ describe("prettifyMessage", () => {
     });
   });
 
-  it("returns the last complete text part of a truncated GenAI message whose parts precede its role", () => {
+  it("returns the last complete text part of the cut GenAI message whose role truncation cut off", () => {
     const blob = "A".repeat(200);
     const input = `{"messages":[{"parts":[{"type":"text","content":"Be brief"}],"role":"system"},{"parts":[{"type":"text","content":"What is this?"},{"type":"blob","modality":"image","mime_type":"image/png","content":"AAAA"}],"role":"user"},{"parts":[{"type":"text","content":"A cat."}],"role":"assistant"},{"parts":[{"type":"text","content":"And this?"},{"type":"blob","modality":"image","mime_type":"image/png","content":"AAAA"}],"role":"user"},{"parts":[{"type":"blob","modality":"image","mime_type":"image/png","content":"${blob}`;
     const output = `{"messages":[{"parts":[{"type":"text","content":"Hello"}],"role":"user"},{"parts":[{"type":"text","content":"Hi!"},{"type":"blob","modality":"audio","content":"AAAA"}],"role":"assistant","finish_reason":"stop"},{"parts":[{"type":"text","content":"Bye"},{"type":"blob","modality":"audio","content":"${blob}`;
 
     expect(prettifyMessage(input, { type: "input" })).toEqual({
-      message: "And this?",
+      message: "[image]",
       prettified: true,
     });
     expect(prettifyMessage(output, { type: "output" })).toEqual({
-      message: "Hi!",
+      message: "Bye",
       prettified: true,
     });
   });
@@ -177,7 +177,7 @@ describe("prettifyMessage", () => {
       prettified: true,
     });
     expect(prettifyMessage(cutTextOutput, { type: "output" })).toEqual({
-      message: "Tool call: get_weather",
+      message: `${blob}…`,
       prettified: true,
     });
   });
@@ -235,46 +235,54 @@ describe("prettifyMessage", () => {
       { length: 1000 },
       (_, i) => `Sentence ${i}.`,
     ).join(" ");
-    // The preview of a text part cut after `prefix`: its visible start and an ellipsis
-    const cutPreview = (prefix: string) =>
-      `${sentences.slice(0, CUT_AT - prefix.length)}…`;
-
-    it("previews the cut text part of a user message whose role comes after its parts", () => {
-      const prefix = `{"messages":[${SYSTEM},{"parts":[{"type":"text","content":"`;
-      const input = `${prefix}${sentences}"}],"role":"user"}]}`.slice(
-        0,
-        CUT_AT,
-      );
-
-      expect(prettifyMessage(input, { type: "input" })).toEqual({
-        message: cutPreview(prefix),
-        prettified: true,
-      });
+    // A payload whose text part holds every sentence, cut at CUT_AT, and its expected preview
+    const cutPayload = (prefix: string, suffix: string) => ({
+      payload: `${prefix}${sentences}${suffix}`.slice(0, CUT_AT),
+      preview: `${sentences.slice(0, CUT_AT - prefix.length)}…`,
     });
 
-    it("previews the cut text part of a parts-first user message without a system message", () => {
-      const prefix = `{"messages":[{"parts":[{"type":"text","content":"`;
-      const input = `${prefix}${sentences}"}],"role":"user"}]}`.slice(
-        0,
-        CUT_AT,
-      );
+    it.each([
+      {
+        name: "a user message whose role comes after its parts",
+        type: "input" as const,
+        prefix: `{"messages":[${SYSTEM},{"parts":[{"type":"text","content":"`,
+        suffix: `"}],"role":"user"}]}`,
+      },
+      {
+        name: "a parts-first user message without a system message",
+        type: "input" as const,
+        prefix: `{"messages":[{"parts":[{"type":"text","content":"`,
+        suffix: `"}],"role":"user"}]}`,
+      },
+      {
+        name: "a parts-first user message after an earlier user turn",
+        type: "input" as const,
+        prefix: `{"messages":[{"role":"user","parts":[{"type":"text","content":"Q1"}]},{"role":"assistant","parts":[{"type":"text","content":"A1"}]},{"parts":[{"type":"text","content":"`,
+        suffix: `"}],"role":"user"}]}`,
+      },
+      {
+        name: "a user message whose complete image part precedes the cut text part",
+        type: "input" as const,
+        prefix: `{"messages":[${SYSTEM},{"role":"user","parts":[{"type":"blob","modality":"image","mime_type":"image/png","content":"AAAA"},{"type":"text","content":"`,
+        suffix: `"}]}]}`,
+      },
+      {
+        name: "an assistant message whose role comes after its parts",
+        type: "output" as const,
+        prefix: `{"messages":[{"parts":[{"type":"text","content":"`,
+        suffix: `"}],"role":"assistant","finish_reason":"stop"}]}`,
+      },
+      {
+        name: "a part whose type comes after its content",
+        type: "input" as const,
+        prefix: `{"messages":[${SYSTEM},{"role":"user","parts":[{"content":"`,
+        suffix: `","type":"text"}]}]}`,
+      },
+    ])("previews the cut text part of $name", ({ type, prefix, suffix }) => {
+      const { payload, preview } = cutPayload(prefix, suffix);
 
-      expect(prettifyMessage(input, { type: "input" })).toEqual({
-        message: cutPreview(prefix),
-        prettified: true,
-      });
-    });
-
-    it("previews the cut text part of an assistant message whose role comes after its parts", () => {
-      const prefix = `{"messages":[{"parts":[{"type":"text","content":"`;
-      const output =
-        `${prefix}${sentences}"}],"role":"assistant","finish_reason":"stop"}]}`.slice(
-          0,
-          CUT_AT,
-        );
-
-      expect(prettifyMessage(output, { type: "output" })).toEqual({
-        message: cutPreview(prefix),
+      expect(prettifyMessage(payload, { type })).toEqual({
+        message: preview,
         prettified: true,
       });
     });
@@ -288,19 +296,6 @@ describe("prettifyMessage", () => {
       expect(
         prettifyMessage(input.slice(0, CUT_AT), { type: "input" }),
       ).toEqual({ message: content, prettified: true });
-    });
-
-    it("previews a cut text part whose type comes after its content", () => {
-      const prefix = `{"messages":[${SYSTEM},{"role":"user","parts":[{"content":"`;
-      const input = `${prefix}${sentences}","type":"text"}]}]}`.slice(
-        0,
-        CUT_AT,
-      );
-
-      expect(prettifyMessage(input, { type: "input" })).toEqual({
-        message: cutPreview(prefix),
-        prettified: true,
-      });
     });
   });
 
