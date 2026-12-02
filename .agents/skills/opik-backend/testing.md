@@ -23,8 +23,15 @@ For the backend this overrides the root `AGENTS.md` "unit tests first" default.
 - Don't test that annotations or `@AssertTrue` work. Put real logic in a reusable constraint and test it once.
 - Shared machinery (retries, deadlines, redirects, connection reuse) is tested once. A new caller asserts only its own
   behaviour.
-- Never use implementation constants (`Class.MAX_*`) as expected values. Set the value explicitly in the test config
-  or request and assert against that.
+- Never use a production constant as an expected value: set the value explicitly in the test config or request and
+  assert against that, or write it as a literal when something outside the backend depends on it (a metric attribute
+  a dashboard filters on, an error code a client reads). A constant that sizes an input is fine, e.g.
+  `Project.NAME_MAX_LENGTH + 1`.
+
+```java
+// ✅ GOOD - the whole attribute set, keys and values as literals
+assertThat(attributes).isEqualTo(Map.of("reason", "too_large"));
+```
 
 ## External Services
 
@@ -471,42 +478,30 @@ assertion. In short: compare whole objects with `isEqualTo`, escalate to
 `usingRecursiveComparison` only for the exceptional cases above, and keep per-field assertions for
 the cases in this list.
 
-## Fixing Time in a Test
+## Controlling Time in a Test
 
-Production code reads time from the injected `Clock`, bound in `ConfigurationModule`. A test that needs a fixed time
-overrides that binding; don't add a constructor that takes a `Clock` only for tests. Pass a module through
+Code whose time a test must control reads it from the injected `Clock`, bound in `ConfigurationModule`; overriding
+the binding pins only that code, not the `Instant.now()` calls elsewhere. A test overrides the binding through
 `AppContextConfig.builder().modules(...)`, which `TestDropwizardAppExtensionUtils` applies as a module override.
-`SpansResourceTest` shows `.modules(...)` in use.
+Bind a clock the test can set and advance, as `TopicsReadResourceTest` does with `TopicsTestClock`: a `Clock.fixed`
+stops time for every caller in the app, deadlines and TTLs included.
 
 ```java
-// ✅ GOOD - tests run the production wiring with a fixed Clock
+// ✅ GOOD - a clock the test sets and advances, bound over the production one
+private final TopicsTestClock clock = new TopicsTestClock(Instant.now());
+
 AppContextConfig.builder()
         // ... the usual container settings
         .modules(List.of(new AbstractModule() {
             @Override
             protected void configure() {
-                bind(Clock.class).toInstance(Clock.fixed(now, ZoneOffset.UTC));
+                bind(Clock.class).toInstance(clock);
             }
         }))
         .build();
-```
 
-## Constants in Expected Values
-
-Write an expected output that something outside the backend depends on as a literal: a metric attribute value a
-dashboard filters on, an error code a client reads. Never use the production constant as that expected value.
-
-Why: if the constant changes, a test that reads it still passes, and the dashboard or client breaks.
-
-This covers expected outputs only. A constant that sizes an input stays fine, for example
-`Project.NAME_MAX_LENGTH + 1` for an over-long name.
-
-```java
-// ❌ BAD - passes even if someone renames the attribute value
-assertThat(attributes.get(REASON)).isEqualTo(ReportService.SKIP_REASON_TOO_LARGE);
-
-// ✅ GOOD
-assertThat(attributes.get(REASON)).isEqualTo("too_large");
+// in a test
+clock.set(midnight.plusMillis(millisAfterMidnight));
 ```
 
 ## Don't Run Two ClickHouse-Migrating Test Classes in One `mvn` Reactor
