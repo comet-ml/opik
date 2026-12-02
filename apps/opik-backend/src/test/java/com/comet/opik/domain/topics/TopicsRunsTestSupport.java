@@ -8,6 +8,7 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.domain.ailabels.AiLabelWorkspaceDAO;
 import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.TopicsStage;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -17,6 +18,7 @@ import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import lombok.NonNull;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.slf4j.LoggerFactory;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -27,9 +29,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.TreeSet;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
+import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -43,8 +48,13 @@ public final class TopicsRunsTestSupport {
     public static final Duration WAIT = Duration.ofSeconds(90);
     /** The discovery job's plan lock: a fire plans only once it takes it, and the startup fire holds it. */
     private static final LockService.Lock PLAN_LOCK = new LockService.Lock("topics:discovery:plan");
-    private static final String IN_FLIGHT_RUNS_FAILED = """
-            UPDATE topic_projects SET run_status = 'failed' WHERE run_status IN ('queued', 'running', 'cancelling')
+    private static final String RUNS_IN_FLIGHT = """
+            SELECT CONCAT_WS(' ', workspace_id, project_id, run_id, run_mode, run_status, run_queued_at)
+            FROM topic_projects WHERE run_status IN ('queued', 'running', 'cancelling')
+            """;
+    private static final String WORKSPACES_RUNS_IN_FLIGHT = """
+            SELECT COUNT(*) FROM topic_projects
+            WHERE workspace_id IN (<workspaceIds>) AND run_status IN ('queued', 'running', 'cancelling')
             """;
 
     private final OpikConfiguration opikConfig;
@@ -79,13 +89,33 @@ public final class TopicsRunsTestSupport {
     }
 
     /**
-     * Ends every run an earlier test left in flight, so none takes a slot of {@code topics.runs.maxInFlight}; a pod
-     * still running one stops at its next heartbeat. An earlier test's saved discovery run queues its labelling run a
-     * moment later, so this keeps failing runs until none has been in flight for a second.
+     * Every run in flight, of any workspace, as its workspace, project, run, mode, status and queue time: a
+     * precondition of the tests that count the free slots, which names the runs it finds.
      */
-    public void failRunsInFlight() {
-        Awaitility.await().atMost(WAIT).during(Duration.ofSeconds(1)).pollInterval(Duration.ofMillis(200))
-                .until(() -> template.inTransaction(WRITE, handle -> handle.execute(IN_FLIGHT_RUNS_FAILED)) == 0);
+    public List<String> runsInFlight() {
+        return template.inTransaction(READ_ONLY, handle -> handle.createQuery(RUNS_IN_FLIGHT).mapTo(String.class)
+                .list());
+    }
+
+    /**
+     * Waits until no run of the workspaces is in flight, then takes them out of topics.enabledWorkspaces: what a test
+     * leaves for the next one. A saved discovery run or nightly update queues its labelling run only after its
+     * {@code trace_topics} insert, which follows the save, so none must be in flight for a second.
+     */
+    public void release(@NonNull String... workspaceIds) {
+        var released = List.of(workspaceIds);
+        try {
+            Awaitility.await().atMost(WAIT).during(Duration.ofSeconds(1)).pollInterval(Duration.ofMillis(100))
+                    .until(() -> template.inTransaction(READ_ONLY, handle -> handle
+                            .createQuery(WORKSPACES_RUNS_IN_FLIGHT)
+                            .bindList("workspaceIds", released)
+                            .mapTo(Integer.class)
+                            .one()) == 0);
+        } finally {
+            var listed = new TreeMap<>(opikConfig.getTopics().enabledWorkspaceStages());
+            released.forEach(listed::remove);
+            list(listed);
+        }
     }
 
     /**
@@ -94,19 +124,24 @@ public final class TopicsRunsTestSupport {
      */
     public String enabledWorkspace() {
         var workspaceId = aiLabelsOnlyWorkspace();
-        var topics = opikConfig.getTopics();
-        var listed = new TreeSet<>(topics.enabledWorkspaceIds());
-        listed.add(workspaceId);
-        topics.setEnabledWorkspaces(String.join(",", listed));
+        optIn(workspaceId, TopicsStage.ALL);
         backfill(workspaceId, TopicsTestData.newId(), true);
         return workspaceId;
+    }
+
+    /** Lists the workspace in topics.enabledWorkspaces at {@code stage}; {@link #release} takes it out. */
+    public void optIn(@NonNull String workspaceId, @NonNull TopicsStage stage) {
+        var listed = new TreeMap<>(opikConfig.getTopics().enabledWorkspaceStages());
+        listed.put(workspaceId, stage);
+        list(listed);
     }
 
     /** Opted in to ai-labels only, not listed in topics.enabledWorkspaces. */
     public String aiLabelsOnlyWorkspace() {
         var workspaceId = TopicsTestData.newId().toString();
         template.inTransaction(WRITE, handle -> {
-            handle.attach(AiLabelWorkspaceDAO.class).upsert(workspaceId, true, "test");
+            handle.attach(AiLabelWorkspaceDAO.class).upsert(workspaceId, true,
+                    RandomStringUtils.secure().nextAlphanumeric(16));
             return null;
         });
         return workspaceId;
@@ -128,11 +163,19 @@ public final class TopicsRunsTestSupport {
         });
     }
 
+    /** Drops the project's queued run, unpublished, that the test queued as a run in flight. */
+    public void dropQueued(String workspaceId, UUID projectId) {
+        var runId = data.topicProject(projectId).runId();
+        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).dropQueued(workspaceId,
+                projectId, runId, TopicProject.CancelReason.PROJECT_DELETED, Instant.now()));
+    }
+
     /** Marks the labels of the project's saved list complete, as its labelling pass does. */
     public void markLabelsComplete(String workspaceId, UUID projectId) {
         var listRunId = data.topicProject(projectId).listRunId();
         template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
-                .markLabelsComplete(workspaceId, projectId, listRunId, "test"));
+                .markLabelsComplete(workspaceId, projectId, listRunId,
+                        RandomStringUtils.secure().nextAlphanumeric(16)));
     }
 
     /**
@@ -146,7 +189,7 @@ public final class TopicsRunsTestSupport {
         logger.addAppender(appender);
         try {
             lockService.unlockUsingToken(PLAN_LOCK).block();
-            Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(500)).until(() -> {
+            Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100)).until(() -> {
                 job.doJob(null);
                 return List.copyOf(appender.list).stream()
                         .anyMatch(event -> event.getMessage().startsWith("Topics plan done"));
@@ -244,6 +287,12 @@ public final class TopicsRunsTestSupport {
         var apiKey = TopicsTestData.newId().toString();
         AuthTestUtils.mockTargetWorkspace(wireMock, apiKey, workspaceName(workspaceId), workspaceId, "user");
         return apiKey;
+    }
+
+    private void list(Map<String, TopicsStage> stages) {
+        opikConfig.getTopics().setEnabledWorkspaces(stages.entrySet().stream()
+                .map(entry -> entry.getKey() + ":" + entry.getValue().configName())
+                .collect(Collectors.joining(",")));
     }
 
     private static String workspaceName(String workspaceId) {
