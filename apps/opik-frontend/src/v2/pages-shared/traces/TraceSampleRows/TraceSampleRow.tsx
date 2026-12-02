@@ -63,7 +63,7 @@ const TraceSampleRow: React.FC<TraceSampleRowProps> = ({
           icon={providerConfig.icon}
           className={traceSampleProviderVariants({ variant })}
         >
-          <span className="truncate">{providerConfig.label}</span>
+          {providerConfig.label}
         </TraceSampleRowCell>
       )}
       <span className="ml-auto whitespace-nowrap text-muted-slate">

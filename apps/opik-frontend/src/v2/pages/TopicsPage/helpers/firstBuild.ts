@@ -37,6 +37,8 @@ export const getFirstBuildRefetchInterval = (data?: ProjectTopics) => {
     case FIRST_BUILD.collecting:
       return COLLECTING_POLL_INTERVAL;
     case FIRST_BUILD.building:
+    // The failed state says Topics tries again on its own, so the page keeps checking.
+    case FIRST_BUILD.failed:
       return BUILDING_POLL_INTERVAL;
     default:
       return false;

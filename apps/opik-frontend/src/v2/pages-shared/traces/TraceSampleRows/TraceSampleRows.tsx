@@ -30,27 +30,25 @@ const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
     traceDetailsPanelProps: { projectId },
   });
 
-  if (isPending) {
+  const renderRows = () => {
+    if (isPending) {
+      return (
+        <div className={traceSampleListVariants({ variant })}>
+          {Array.from({ length: pendingRows }, (_, i) => (
+            <Skeleton
+              key={i}
+              className={traceSampleSkeletonVariants({ variant })}
+            />
+          ))}
+        </div>
+      );
+    }
+    if (!traces.length) {
+      return (
+        <p className="comet-body-xs text-muted-slate">No traces to show yet.</p>
+      );
+    }
     return (
-      <div className={traceSampleListVariants({ variant })}>
-        {Array.from({ length: pendingRows }, (_, i) => (
-          <Skeleton
-            key={i}
-            className={traceSampleSkeletonVariants({ variant })}
-          />
-        ))}
-      </div>
-    );
-  }
-
-  if (!traces.length) {
-    return (
-      <p className="comet-body-xs text-muted-slate">No traces to show yet.</p>
-    );
-  }
-
-  return (
-    <>
       <div className={traceSampleListVariants({ variant })}>
         {traces.map((trace) => (
           <TraceSampleRow
@@ -62,6 +60,14 @@ const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
           />
         ))}
       </div>
+    );
+  };
+
+  // The panels follow the `trace` URL param, not the rows: a trace opened from a link must still show and close while
+  // the samples load, fail or come back empty.
+  return (
+    <>
+      {renderRows()}
       {panels}
     </>
   );

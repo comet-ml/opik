@@ -14,11 +14,11 @@ type TopicsNavBadgeProps = {
 const TopicsNavBadge: React.FC<TopicsNavBadgeProps> = ({ collapsed }) => {
   const projectId = useActiveProjectId() ?? "";
   const seen = useTopicsSeen(projectId);
-  // As the Diagnostics badge: re-check when the user comes back to the tab, no timer. Only this observer does it.
-  // "always": the shared read is fresh for 5 minutes, and a build that ends inside that time would not show.
+  // As the Diagnostics badge: re-check when the user comes back to the tab, no timer. Only this observer does it. Not
+  // "always": the read is costly and shares the page's rate limit, so a return inside the 5-minute stale time reuses it.
   const { data } = useProjectTopics(
     { projectId },
-    { enabled: !seen, refetchOnWindowFocus: "always" },
+    { enabled: !seen, refetchOnWindowFocus: true },
   );
 
   if (seen || !hasTopicsMap(data)) return null;

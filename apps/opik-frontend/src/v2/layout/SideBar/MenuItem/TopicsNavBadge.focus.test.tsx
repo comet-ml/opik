@@ -63,6 +63,19 @@ describe("TopicsNavBadge on window focus", () => {
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   });
 
+  it("reuses a fresh read when the user comes back within 5 minutes", async () => {
+    renderBadge(new QueryClient());
+    expect(await screen.findByText("Ready")).toBeInTheDocument();
+
+    act(() => {
+      focusManager.setFocused(false);
+      vi.setSystemTime(Date.now() + 60 * 1000);
+      focusManager.setFocused(true);
+    });
+    await act(() => Promise.resolve());
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
   it("never reads once the map is seen", async () => {
     seen.current = true;
     renderBadge(new QueryClient());

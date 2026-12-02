@@ -16,7 +16,7 @@ const TraceSampleRowCell: React.FC<TraceSampleRowCellProps> = ({
 }) => (
   <span className={cn("flex items-center gap-1 text-foreground", className)}>
     <Icon className={cn("size-3 shrink-0", iconClassName)} />
-    <span>{children}</span>
+    <span className="min-w-0 truncate">{children}</span>
   </span>
 );
 
