@@ -89,14 +89,15 @@ CREATE TABLE IF NOT EXISTS analytics_events ON CLUSTER '{cluster}' (
     workspace_id    String                                                          CODEC(ZSTD(3)),
     event_type      Enum8('unknown' = 0, 'view' = 1, 'click' = 2) DEFAULT 'unknown' CODEC(ZSTD(1)),
     created_at      DateTime64(6, 'UTC') DEFAULT now64(6)                           CODEC(Delta, ZSTD(1)),
-    last_updated_at DateTime64(6, 'UTC') DEFAULT now64(6)                           CODEC(Delta, ZSTD(1))
+    last_updated_at DateTime64(6, 'UTC') DEFAULT now64(6)                           CODEC(Delta, ZSTD(1)),
+    id_at           DateTime64(0, 'UTC') MATERIALIZED UUIDv7ToDateTime(toUUID(id))  CODEC(Delta, ZSTD(1))
 )
 ENGINE = ReplicatedReplacingMergeTree(
     '/clickhouse/tables/{shard}/${ANALYTICS_DB_DATABASE_NAME}/analytics_events',
     '{replica}',
     last_updated_at
 )
-PARTITION BY toYYYYMM(created_at)
+PARTITION BY toYYYYMM(id_at)
 ORDER BY (workspace_id, event_type, id);
 
 ```

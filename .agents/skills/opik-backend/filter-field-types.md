@@ -91,4 +91,5 @@ When adding a new field type, test all filter operators from the UI:
 
 ## Reference PR
 
-#5761 adds `STRING_EXACT` for case-sensitive ID filtering and touches every file this checklist lists.
+PR [#5761](https://github.com/comet-ml/opik/pull/5761) adds `STRING_EXACT` for case-sensitive ID filtering and touches
+every file this checklist lists.

@@ -41,8 +41,9 @@ Reviews check the same files.
 
 Non-negotiables (each blocks a review):
 
-- **Workspace isolation**: every query binds `workspace_id`, every Redis key includes it, shared queues can't let one
-  workspace affect another, and endpoints verify id ownership.
+- **Workspace isolation**: every query binds `workspace_id` (cluster-wide jobs excepted, see `SKILL.md` → Workspace
+  Isolation), every Redis key includes it, shared queues can't let one workspace affect another, and endpoints verify
+  id ownership.
 - **Stateless services**: state lives in MySQL, ClickHouse or (if losable) Redis, not in service fields, which
   diverge across instances and are lost on restart.
 - **No class dependency cycles**: move the shared piece so the dependency runs one way.
