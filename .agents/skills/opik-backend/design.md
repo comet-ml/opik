@@ -21,7 +21,7 @@ Read before adding a service, a component or a set of records. Execution model a
   way.
 - A stateless holder of constants, instruments or pure functions is a plain object or static utility, not a Guice
   `@Singleton`. Use DI only for classes that need injected dependencies, lifecycle or test replacement.
-- No test-only constructors: inject a `Clock`, `Meter` or other default through one binding that tests override, so
+- No test-only constructors: inject a `Clock` or other default through one binding that tests override, so
   tests run the production wiring.
 
 ## Types

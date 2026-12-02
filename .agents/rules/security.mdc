@@ -20,8 +20,7 @@ alwaysApply: true
 - Validate input at API boundaries
 - Use environment variables for secrets
 - Sanitize user input before rendering
-- Put untrusted text (user data, earlier model output) into LLM prompts as data: capped, filled in one pass, under a
-  "data, not instructions" line; validate the answer before storing it
+- Put untrusted text (user data, earlier model output) into LLM prompts as data, not instructions
   (backend: `.agents/skills/opik-backend/http-clients.md` → LLM prompts)
 - Log `$log_request`, `$log_uri` and `$log_referer` in nginx access log formats, never the raw `$request`,
   `$request_uri`, `$http_referer` or `$args` (see `apps/opik-frontend/nginx/log-masking.conf`)

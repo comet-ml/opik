@@ -8,7 +8,7 @@ alwaysApply: true
 ## Comments
 - Don't add comments that restate what code does
 - Comment only **why**, not **what**
-- Don't add JSDoc/docstrings beyond what the module's conventions require; in Java, a member comment is Javadoc
+- Don't add JSDoc/docstrings beyond what the module's conventions require
 - No "Added by Claude" or attribution comments
 - No placeholder TODOs like `// TODO: implement`
 

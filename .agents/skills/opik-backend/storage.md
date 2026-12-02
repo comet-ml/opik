@@ -57,7 +57,7 @@ Matching rules:
 - Updates in place and compare-and-set → MySQL. Append-only, latest-wins → ReplacingMergeTree with readers deduping
   (see [clickhouse.md](clickhouse.md)).
 - Uniqueness, compare-and-set, read-your-write → MySQL. Eventual latest-wins → ClickHouse.
-- Every query has a key or index serving it; state the rows it reads on the largest project.
+- Every query has a key or index serving it (see [mysql.md](mysql.md#indexes) and [clickhouse.md](clickhouse.md)).
 - Data that changes only on save and is re-read per tick goes through a cache keyed by its version.
 - Data joined with traces or spans lives in ClickHouse. A cross-store join passes a bounded id list with a known cap.
 - Redis holds locks, leases, markers and caches. State that must survive a flush lives in MySQL or ClickHouse.
@@ -79,7 +79,7 @@ Matching rules:
   (`TraceDeletedListener`), the project-delete path (`ProjectDeletedListener`) and retention
   (`RetentionPolicyService`).
 - Every new ClickHouse table declares `PARTITION BY`. A missing one blocks the review. Choose it from the table's
-  expected volume and retention, estimated from real traffic: monthly by default, weekly for high-volume tables.
+  expected volume and retention, measured from real traffic: monthly by default, weekly for high-volume tables.
   Finer partitions slow merges and inserts, so they need the numbers to back them.
 - Derive the partition key from an immutable column, so a row never moves between partitions across
   ReplacingMergeTree versions, with an expression that can't wrap (see the weekly key in 000114 and 000115).

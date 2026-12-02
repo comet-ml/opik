@@ -121,15 +121,12 @@ Review the diff using Opik domain knowledge from `.agents/skills/` and `.agents/
 
 #### Backend (`apps/opik-backend/**`)
 
-- Walk every file of `.agents/skills/opik-backend/` (index in `apps/opik-backend/AGENTS.md`) section by section against
-  the diff. Those files are what authors read while writing; the review applies the same text.
+- Pick the `.agents/skills/opik-backend/` files for the diff from the index in `apps/opik-backend/AGENTS.md` and walk
+  each one section by section against the diff. Those files are what authors read while writing, so the review
+  applies the same text. A violated non-negotiable from that index blocks the review.
 - Apply the review process in `.agents/agents/code-reviewer.md` → "How to review backend changes": design first, trace
   every writer and reader across the stack, verify each point on `main` before writing it, grep for precedent before
   calling a pattern fragile.
-- Post a performance finding only with the measured variant and its numbers (`query-performance` skill,
-  `.agents/skills/opik-backend/performance.md`).
-- Code in a suggestion passes the same skill files.
-- The repository is public: no customer names, workspace ids, counts or production details in comments.
 - Reactive threading: apply the "Review" section of `.agents/skills/reactive-threading/SKILL.md`. Every shape in its "Critical" list is a blocker
 
 #### Frontend (`apps/opik-frontend/**`)

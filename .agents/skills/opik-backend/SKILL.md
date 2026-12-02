@@ -429,8 +429,9 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - `info`: a completed unit of work or a successful exit worth knowing about in production (job tick done, entity
   created, batch processed).
 - `warn`: a handled failure or a degraded branch (a retry, a skip, a fallback, a rejected input that isn't the
-  caller's routine error); pass the exception when there is one.
-- `error`: an unexpected or unhandled failure, or anything an operator must act on; always pass the exception.
+  caller's routine error); pass the exception when there is one, sanitized per Never Log.
+- `error`: an unexpected or unhandled failure, or anything an operator must act on; pass the exception, sanitized
+  per Never Log when its message can carry keys or other sensitive values.
 - `debug`: branch decisions and per-item detail needed only while investigating. Nothing per item at `info` on a hot
   path.
 - Log a caught exception once, where it's handled, not at every layer it passes through.
@@ -447,6 +448,7 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - [design.md](design.md) - Stateless services, cohesion, records and types, ownership
 - [reactive.md](reactive.md) - Execution model, schedulers and pools, Reactor context, cancellation, loop guards
 - [config.md](config.md) - Tunables in `config.yml`, `*Config` classes, `config-test.yml`
+- [filter-field-types.md](filter-field-types.md) - Adding or changing a filter `FieldType`: every file to update
 - [http-clients.md](http-clients.md) - External services: client factory, deadlines, retries, bodies, contracts, LLM prompts
 - [performance.md](performance.md) - Java-side memory, CPU and I/O of heavy methods; libraries; benchmarks
 - [reactive-threading](../reactive-threading/SKILL.md) skill - Which thread each step runs on; `Offload.blocking/cpu/blockingEach` for blocking calls, CPU steps and streams

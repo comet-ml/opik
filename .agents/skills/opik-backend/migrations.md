@@ -25,8 +25,8 @@ files of PRs touching the migrations folder).
 
 ## Column Rules
 
-- Every workspace-scoped table, MySQL and ClickHouse, has `workspace_id` leading its key or index:
-  `(workspace_id, project_id, ...)`. Each query enforces isolation with it, and workspace-wide scans need it.
+- Workspace-scoped tables lead their key or index with `workspace_id`, as in
+  [SKILL.md](SKILL.md#workspace-isolation): `(workspace_id, project_id, ...)`.
 - MySQL: a column every writer sets is `NOT NULL`, and its record field `@NonNull`; nullable-but-never-null pushes
   null checks into readers. A purely optional column may stay `NULL`.
 - ClickHouse: new tables and new columns aren't `Nullable`; a `Nullable` column blocks the review. Absent values use a

@@ -36,6 +36,7 @@ Reviews check the same files.
 | Calls to an external service or LLM | `http-clients.md` |
 | A heavy method (per trace, per tick, request path) | `performance.md`, and the `metrics-instrumentation` skill |
 | Endpoints and permissions | `permissions.md` |
+| A filter field or `FieldType` | `filter-field-types.md` |
 | Tests | `testing.md` |
 
 Non-negotiables (each blocks a review):
@@ -46,6 +47,9 @@ Non-negotiables (each blocks a review):
   diverge across instances and are lost on restart.
 - **No class dependency cycles**: move the shared piece so the dependency runs one way.
 - **One execution model per flow**: reactive end to end; only entry points subscribe and own schedulers.
+- **No blocking call on a reactive thread**: every shape in the "Critical" list of the `reactive-threading` skill.
+- **SQL never assembled from strings**: values are bound, varying parts are template conditionals (`SKILL.md` → SQL
+  Query Construction).
 - **Tunables in `config.yml`**: with env vars, defaults only there, mirrored in `config-test.yml`.
 - **New ClickHouse tables and columns**: a `CODEC` on every column, `PARTITION BY` on every table, no `Nullable`
   (sentinels instead), see `clickhouse.md`, `storage.md` and `migrations.md`.
@@ -81,8 +85,8 @@ See also `../../AGENTS.md#build-test-and-development-commands` for full monorepo
 
 - Frameworks: JUnit, Mockito, and Testcontainers under Maven test lifecycle.
 - Test naming: `*Test.java` in `src/test/java` (use descriptive class names for integration boundaries).
-- Add/adjust tests for changed behavior before PR. Test black box first, through resources, jobs and subscribers;
-  this overrides the root "unit tests first" default (see `.agents/skills/opik-backend/testing.md`).
+- Add/adjust tests for changed behavior before PR, following `.agents/skills/opik-backend/testing.md` (black box
+  first, which overrides the root "unit tests first" default).
 - For cross-stack changes, validate locally with the backend running and required services (MySQL, ClickHouse, Redis) available.
 
 ## Agent Contribution Workflow
