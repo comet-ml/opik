@@ -240,6 +240,18 @@ To set it for every span that a process sends, use a resource attribute:
 export OTEL_RESOURCE_ATTRIBUTES="deployment.environment.name=staging"
 ```
 
+### Resource attributes and instrumentation scope
+
+Opik adds the resource attributes of each span, such as `service.name`, `service.version` or `k8s.pod.name`, to the
+metadata of the span under their own names. The root span passes them to the trace. The name and version of the
+instrumentation scope are added as `otel.scope.name` and `otel.scope.version`.
+
+- When the span sets the same metadata key, for example with `opik.metadata.service.name`, the span value is kept.
+- Only namespaced attributes, whose name contains a dot as in the OpenTelemetry resource conventions, are added.
+  `opik.*` resource attributes, such as `opik.project_name`, are instructions to Opik and are not added.
+- Metadata keys that Opik acts on, such as `thread_id` or `gen_ai.operation.name`, are not added from the resource,
+  so a resource attribute doesn't change how Opik processes the spans. Set them on the span instead.
+
 ### Routing spans to a project
 
 Some OpenTelemetry Collector processors, such as `tail_sampling`, do not forward the HTTP headers of the incoming
