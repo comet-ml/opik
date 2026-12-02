@@ -8,4 +8,4 @@ apps/opik-documentation/documentation/fern/docs-v2/cost_intelligence/data-privac
 
 # Fake password values (FAKE*) in the nginx log masking test's case tables, inside heredoc data
 apps/opik-frontend/test-nginx-log-masking.sh:generic-password:33
-apps/opik-frontend/test-nginx-log-masking.sh:generic-password:53
+apps/opik-frontend/test-nginx-log-masking.sh:generic-password:56

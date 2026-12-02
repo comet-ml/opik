@@ -42,6 +42,9 @@ uri_cases=$(cat <<'EOF'
 /t?next=%2Fa%26apiKey%3DFAKE19|/t?REDACTED
 /t?workspaceName=ws&redirect=%2Fws%3Ftab%3D1|/t?workspaceName=ws&redirect=%2Fws%3Ftab%3D1
 /t/plain/path|/t/plain/path
+/t?filters=%5B%7B%22field%22%3A%22usage.total_tokens%22%2C%22operator%22%3A%22%3D%22%7D%5D|/t?filters=%5B%7B%22field%22%3A%22usage.total_tokens%22%2C%22operator%22%3A%22%3D%22%7D%5D
+/t?search=why%3F%20tokens|/t?search=why%3F%20tokens
+/t?redirect=%2Fx%3Fsession.token%3DFAKE33|/t?REDACTED
 EOF
 )
 
@@ -52,6 +55,7 @@ https://host.example/l?next=%2Fa%3FapiKey%3DFAKE21|https://host.example/l?REDACT
 https://host.example/l?apiKey=FAKE27&x=keep&token=FAKE28|https://host.example/l?apiKey=REDACTED&x=keep&token=REDACTED
 https://host.example/l?apiKey=FAKE29&secret=FAKE30&password=FAKE31|https://host.example/l?REDACTED
 https://host.example/l?next=resetToken%3DFAKE32|https://host.example/l?REDACTED
+https://host.example/p/traces?traces_filters=%5B%7B%22field%22%3A%22usage.prompt_tokens%22%2C%22operator%22%3A%22%3E%3D%22%7D%5D|https://host.example/p/traces?traces_filters=%5B%7B%22field%22%3A%22usage.prompt_tokens%22%2C%22operator%22%3A%22%3E%3D%22%7D%5D
 EOF
 )
 
@@ -61,11 +65,15 @@ pad=$(printf '%%3f%.0s' $(seq 2600))
 uri_cases+=$'\n'"/t?next=%2Fx%3FapiKey=FAKE24&pad=$pad|/t?REDACTED"
 referer_cases+=$'\n'"https://host.example/l?next=%2Fx%3FapiKey=FAKE25&pad=$pad|https://host.example/l?REDACTED"
 
-# Request target sent verbatim, which nginx rejects before parsing it | request line expected in the log
-unparsed_cases=$(cat <<'EOF'
+# Request target sent verbatim: malformed ones nginx rejects before parsing, and absolute-form ones | request line
+# expected in the log
+target_cases=$(cat <<'EOF'
 /a b?apiKey=FAKE22|GET /a b?REDACTED
 /../../etc/passwd|GET /../../etc/passwd HTTP/1.1
 /a b?x=keep|GET /a b?x=keep HTTP/1.1
+http://abs.example/abs?apiKey=FAKE34|GET http://abs.example/abs?apiKey=REDACTED HTTP/1.1
+http://user:FAKE35@h.example/x|GET http://REDACTED@h.example/x HTTP/1.1
+http://user:FAKE36@h.example/x?token=FAKE37|GET http://REDACTED@h.example/x?REDACTED
 EOF
 )
 
@@ -80,11 +88,12 @@ long_budget=0.15
 failures=0
 fail() { echo "FAIL [$format] $*"; failures=$((failures + 1)); }
 
-# nginx can't share a pattern between maps, so every masking rule repeats the secret-name list: they must all match.
+# nginx can't share a pattern between maps, so every rule that matches secret names repeats the list: they must all
+# match.
 format=config
 secret_names='api[_-]?key|token|secret|passw(?:or)?d'
-conf=$(docker run --rm --entrypoint cat "$image" /etc/nginx/log-masking.conf)
-rules=$(grep -c '"~\*' <<< "$conf" || true)
+conf=$(docker run --rm --entrypoint cat "$image" /etc/nginx/log-masking.conf 2>/dev/null || true)
+rules=$({ grep '"~\*' <<< "$conf" || true; } | grep -cE 'api|token|secret|passw' || true)
 [[ $rules -gt 0 && $(grep -cF "$secret_names" <<< "$conf" || true) -eq $rules ]] ||
     fail "not every rule in log-masking.conf uses the secret-name list '$secret_names'"
 
@@ -109,7 +118,7 @@ for format in logger-json main; do
     while IFS='|' read -r referer _; do
         i=$((i + 1)); curl -s -o /dev/null -H "Referer: $referer" "$base/r$i"
     done <<< "$referer_cases"
-    while IFS='|' read -r target _; do curl -s -o /dev/null --request-target "$target" "$base/"; done <<< "$unparsed_cases"
+    while IFS='|' read -r target _; do curl -s -o /dev/null --request-target "$target" "$base/"; done <<< "$target_cases"
     read -r _ long_time reused <<< "$(curl -s -o /dev/null -o /dev/null -H "Referer: https://host.example$long_uri" \
         -w '%{time_total} %{num_connects} ' "$base$long_uri" "$base/next" | awk '{ print $1, $3, $4 }')"
     sleep 1
@@ -146,7 +155,7 @@ for format in logger-json main; do
         sent=$((sent + 1))
         awk -F$'\x1f' -v r="$expected" '$1 == r { found = 1 } END { exit !found }' <<< "$logged" ||
             fail "request line for $target: no '$expected' logged"
-    done <<< "$unparsed_cases"
+    done <<< "$target_cases"
     sent=$((sent + 1))
     IFS=$'\x1f' read -r request _ <<< "$(entry /long)"
     [[ $request == "GET $long_expected HTTP/1.1" ]] || fail "60 KB URI not masked as expected"
