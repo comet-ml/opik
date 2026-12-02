@@ -1,13 +1,5 @@
 import React, { useState } from "react";
-import {
-  ArrowUpDown,
-  Copy,
-  MoreHorizontal,
-  Pencil,
-  RefreshCw,
-  Trash,
-} from "lucide-react";
-import { useShallow } from "zustand/react/shallow";
+import { Copy, MoreHorizontal, Pencil, RefreshCw, Trash } from "lucide-react";
 
 import { Button } from "@/ui/button";
 import {
@@ -15,20 +7,16 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/ui/dropdown-menu";
 import {
   useDashboardStore,
   selectDeleteWidget,
   selectDuplicateWidget,
-  selectMoveWidget,
   selectRuntimeConfig,
-  selectSections,
 } from "@/store/DashboardStore";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
+import DashboardWidgetMoveMenuItem from "@/shared/Dashboard/DashboardWidget/DashboardWidgetMoveMenuItem";
 import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import ViewVersionHistory from "./ViewVersionHistory";
 import useViewVersionSwitch from "./useViewVersionSwitch";
@@ -41,7 +29,6 @@ type ViewWidgetActionsMenuProps = {
   version?: number;
   onRefresh?: () => void;
   onEditInOllie?: () => void;
-  onDuplicateInOllie?: () => void;
 };
 
 const ViewWidgetActionsMenu: React.FunctionComponent<
@@ -54,15 +41,11 @@ const ViewWidgetActionsMenu: React.FunctionComponent<
   version,
   onRefresh,
   onEditInOllie,
-  onDuplicateInOllie,
 }) => {
   const [open, setOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const duplicateWidget = useDashboardStore(selectDuplicateWidget);
   const deleteWidget = useDashboardStore(selectDeleteWidget);
-  const sections = useDashboardStore(useShallow(selectSections));
-  const moveWidget = useDashboardStore(selectMoveWidget);
-  const otherSections = sections.filter((s) => s.id !== sectionId);
   const versionSwitch = useViewVersionSwitch({
     sectionId,
     widgetId,
@@ -106,6 +89,23 @@ const ViewWidgetActionsMenu: React.FunctionComponent<
               Edit in Ollie
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem
+            onClick={run(() => duplicateWidget(sectionId, widgetId))}
+          >
+            <Copy className="mr-2 size-4" />
+            Duplicate
+          </DropdownMenuItem>
+          <DashboardWidgetMoveMenuItem
+            sectionId={sectionId}
+            widgetId={widgetId}
+          />
+          {(onRefresh || (viewId && version)) && <DropdownMenuSeparator />}
+          {onRefresh && (
+            <DropdownMenuItem onClick={run(onRefresh)}>
+              <RefreshCw className="mr-2 size-4" />
+              Refresh
+            </DropdownMenuItem>
+          )}
           {viewId && version && (
             <ViewVersionHistory
               viewId={viewId}
@@ -115,47 +115,6 @@ const ViewWidgetActionsMenu: React.FunctionComponent<
                 versionSwitch.setPendingVersion(selected);
               }}
             />
-          )}
-          {onRefresh && (
-            <DropdownMenuItem onClick={run(onRefresh)}>
-              <RefreshCw className="mr-2 size-4" />
-              Refresh
-            </DropdownMenuItem>
-          )}
-          {(onEditInOllie || onRefresh || (viewId && version)) && (
-            <DropdownMenuSeparator />
-          )}
-          <DropdownMenuItem
-            onClick={run(() => duplicateWidget(sectionId, widgetId))}
-          >
-            <Copy className="mr-2 size-4" />
-            Duplicate
-          </DropdownMenuItem>
-          {onDuplicateInOllie && (
-            <DropdownMenuItem onClick={run(onDuplicateInOllie)}>
-              <Copy className="mr-2 size-4" />
-              Duplicate in Ollie
-            </DropdownMenuItem>
-          )}
-          {otherSections.length > 0 && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <ArrowUpDown className="mr-2 size-4" />
-                Move to section
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                {otherSections.map((section) => (
-                  <DropdownMenuItem
-                    key={section.id}
-                    onClick={run(() =>
-                      moveWidget(sectionId, section.id, widgetId),
-                    )}
-                  >
-                    {section.title}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem

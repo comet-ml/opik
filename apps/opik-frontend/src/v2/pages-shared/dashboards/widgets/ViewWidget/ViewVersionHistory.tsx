@@ -1,8 +1,8 @@
 import React from "react";
-import { Check, History } from "lucide-react";
+import { History } from "lucide-react";
 
 import {
-  DropdownMenuItem,
+  DropdownMenuCheckboxItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -10,7 +10,7 @@ import {
 import { Spinner } from "@/ui/spinner";
 import useViewVersionsList from "@/api/views/useViewVersionsList";
 import { formatDate } from "@/lib/date";
-import { cn } from "@/lib/utils";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 
 const MAX_VERSIONS = 100;
 
@@ -52,16 +52,15 @@ const ViewVersionList: React.FunctionComponent<ViewVersionListProps> = ({
       {data.content.map((item) => {
         const pinned = item.version === version;
         return (
-          <DropdownMenuItem
+          <DropdownMenuCheckboxItem
             key={item.version}
-            disabled={pinned}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelect(item.version);
+            checked={pinned}
+            onSelect={() => {
+              if (!pinned) onSelect(item.version);
             }}
-            className="flex items-start gap-2"
+            onClick={(e) => e.stopPropagation()}
+            className="items-start"
           >
-            <Check className={cn("mt-0.5 size-4", !pinned && "invisible")} />
             <div className="flex min-w-0 flex-col">
               <span className="comet-body-s-accented">
                 Version {item.version}
@@ -70,12 +69,14 @@ const ViewVersionList: React.FunctionComponent<ViewVersionListProps> = ({
                 {formatDate(item.created_at)} · {item.author}
               </span>
               {item.summary && (
-                <span className="comet-body-xs truncate text-muted-slate">
-                  {item.summary}
-                </span>
+                <TooltipWrapper content={item.summary} side="left">
+                  <span className="comet-body-xs truncate text-muted-slate">
+                    {item.summary}
+                  </span>
+                </TooltipWrapper>
               )}
             </div>
-          </DropdownMenuItem>
+          </DropdownMenuCheckboxItem>
         );
       })}
       {data.total > data.content.length && (

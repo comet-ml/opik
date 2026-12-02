@@ -29,8 +29,10 @@ import static com.comet.opik.utils.SentinelTranslation.nullToNaN;
  * <ul>
  * <li>{@code metadata} uses {@code JsonNode.toString()}, <b>not</b> {@code TruncationUtils.toJsonString}
  * as {@code input} / {@code output} do. That asymmetry is in the binder; reproducing it is the point.</li>
- * <li>{@code total_estimated_cost_version} is stamped only when the cost was <em>computed here</em> and
- * came out positive — a caller-supplied cost, or a computed zero, leaves it empty.</li>
+ * <li>{@code total_estimated_cost_version} is stamped only when the cost was <em>computed here</em>, as
+ * {@code CostVersion.of} decides: a positive cost always, a zero only as {@code 1.1;o<n>} (the organization's
+ * rows priced it) or {@code 1.1;fb} (its prices failed to load for a span with usage). A caller-supplied
+ * cost, or any other computed zero, leaves it empty.</li>
  * <li>{@code end_time} and {@code ttft} are mid-migration: {@code Nullable} until
  * {@code spanColumnsNonNullable} flips, epoch / NaN sentinels after. Both states are live in different
  * environments, so this mirrors {@code bindEpochSentinel} / {@code bindNanSentinel} branch for branch.</li>
@@ -46,9 +48,8 @@ class SpanJsonRowMapper {
      * @param cost               the resolved cost — supplied by the caller because deriving it needs the
      *                           DAO's cost model.
      * @param costVersion        the cost-model version to stamp, or {@code ""}. Resolved by the caller
-     *                           because the rule and the version constant both belong to the DAO: it is
-     *                           stamped only when the cost was computed there rather than supplied on the
-     *                           span, and came out positive.
+     *                           with {@code CostVersion.of}, and only for a cost computed there rather than
+     *                           supplied on the span.
      * @param nonNullableColumns {@code spanColumnsNonNullable} — whether {@code end_time} / {@code ttft}
      *                           have been migrated off {@code Nullable} to their sentinels.
      * @param truncationSize     {@code responseFormatting.truncationSize}. Non-positive leaves the column
