@@ -219,9 +219,11 @@ const EnvironmentsTab: React.FunctionComponent = () => {
 
         <div className="flex items-center gap-2">
           {canEditPrompts && (
-            <EnvironmentsActionsPanel environments={selectedRows} />
+            <>
+              <EnvironmentsActionsPanel environments={selectedRows} />
+              <Separator orientation="vertical" className="mx-2 h-4" />
+            </>
           )}
-          <Separator orientation="vertical" className="mx-2 h-4" />
           <ColumnsButton
             columns={DEFAULT_COLUMNS}
             selectedColumns={selectedColumns}
