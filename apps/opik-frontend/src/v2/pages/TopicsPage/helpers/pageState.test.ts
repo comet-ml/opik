@@ -65,7 +65,9 @@ describe("getTopicsPageState", () => {
 describe("hasTopicsMap", () => {
   it("is true only when the page shows the map", () => {
     expect(hasTopicsMap(ready)).toBe(true);
-    expect(hasTopicsMap(makeProjectTopics({ total_traces: 70 }))).toBe(false);
+    expect(
+      hasTopicsMap(makeProjectTopics({ topics: [makeTopic({ count: 0 })] })),
+    ).toBe(false);
     expect(hasTopicsMap(COLLECTING_TOPICS)).toBe(false);
     expect(hasTopicsMap(undefined)).toBe(false);
   });

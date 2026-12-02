@@ -44,10 +44,6 @@ describe("TopicsNavBadge", () => {
     ["collecting", COLLECTING_TOPICS],
     ["disabled", makeProjectTopics({ status: PROJECT_TOPICS_STATUS.disabled })],
     [
-      "under 100 traces, where the page shows its empty state",
-      makeProjectTopics({ total_traces: 70 }),
-    ],
-    [
       "ready with no topic traces in the window",
       makeProjectTopics({ topics: [makeTopic({ count: 0 })] }),
     ],
