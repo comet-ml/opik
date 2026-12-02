@@ -2,6 +2,7 @@ package com.comet.opik.api.resources.v1.jobs;
 
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.api.resources.utils.LogCaptureUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
@@ -12,7 +13,6 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.Custom
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.domain.topics.TopicAlgorithm;
-import com.comet.opik.domain.topics.TopicEmbedding;
 import com.comet.opik.domain.topics.TopicProject;
 import com.comet.opik.domain.topics.TopicProjectDAO;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
@@ -42,6 +42,7 @@ import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -154,6 +155,7 @@ class TopicsDiscoveryJobTest {
     private TransactionTemplate template;
     private TopicsTestData data;
     private TopicsRunsTestSupport support;
+    private final ConfigOverrides overrides = new ConfigOverrides();
     private GuiceJobManager jobManager;
     private TopicsDiscoveryJob job;
     private TopicsSweepJob sweepJob;
@@ -199,6 +201,12 @@ class TopicsDiscoveryJobTest {
                 0)));
     }
 
+    @AfterEach
+    void tearDown() {
+        overrides.restoreAll();
+        support.releaseAll();
+    }
+
     @Test
     @DisplayName("a slot is one interval less a tenth of it, at most 1s")
     void slot() {
@@ -234,21 +242,17 @@ class TopicsDiscoveryJobTest {
             + "interval plans nothing")
     void jobPlans() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var projectId = TopicsTestData.newId();
-            var other = TopicsTestData.newId();
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        var projectId = TopicsTestData.newId();
+        var other = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
 
-            fireUntilPlanned(projectId);
-            var savedRun = support.awaitSaved(projectId);
+        fireUntilPlanned(projectId);
+        var savedRun = support.awaitSaved(projectId);
 
-            data.seed(workspaceId, other, 0, FIXTURE.size(), tomorrowStart());
-            job.planIfDue(Instant.now()).block();
-            support.assertNoRun(other);
-            assertThat(data.topicProject(projectId).listRunId()).isEqualTo(savedRun);
-        } finally {
-            support.release(workspaceId);
-        }
+        data.seed(workspaceId, other, 0, FIXTURE.size(), tomorrowStart());
+        job.planIfDue(Instant.now()).block();
+        support.assertNoRun(other);
+        assertThat(data.topicProject(projectId).listRunId()).isEqualTo(savedRun);
     }
 
     @Test
@@ -257,61 +261,58 @@ class TopicsDiscoveryJobTest {
             + "the window, one of another workspace and a deleted one get no run; the next fire queues nothing")
     void plansAndRunsADiscovery() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var built = TopicsTestData.newId();
-            var withList = TopicsTestData.newId();
-            var small = TopicsTestData.newId();
-            // Created through the API with no trace written: its vectors are in the window, its last trace time is not.
-            var quiet = support.createProject(workspaceId);
-            var notOptedIn = TopicsTestData.newId();
-            var deleted = TopicsTestData.newId();
-            for (var projectId : List.of(built, withList, deleted)) {
-                data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-            }
-            data.seedVectors(workspaceId, quiet, 0, FIXTURE.size(), tomorrowStart());
-            data.seed(workspaceId, small, 0, SMALL, tomorrowStart());
-            data.seed(support.aiLabelsOnlyWorkspace(), notOptedIn, 0, FIXTURE.size(), tomorrowStart());
-            data.savedList(workspaceId, withList, tomorrowStart(), FIXTURE.size());
-            support.markLabelsComplete(workspaceId, withList);
-            var withListRun = data.topicProject(withList).runId();
-            support.deleteProject(workspaceId, deleted);
-            var skipped = List.of(small, quiet, notOptedIn, deleted);
-
-            fireUntilPlanned(built);
-
-            var buildRun = support.awaitSaved(built);
-            // The saved list's labelling pass ran as its own run: nothing was left, so it marked the labels complete.
-            Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(built).runMode())
-                    .isEqualTo(TopicProject.RunMode.LABELS));
-            Awaitility.await().atMost(WAIT).untilAsserted(() -> support.assertProject(built, TopicProject.builder()
-                    .workspaceId(workspaceId).projectId(built).savedRuns(1).listRunId(buildRun).labelsComplete(true).runId(data.topicProject(built).runId())
-                    .labelsFingerprint(algorithm.labellerFingerprint(data.topics(built),
-                            data.topicProject(built).otherVectors()))
-                    .runMode(TopicProject.RunMode.LABELS).runStatus(TopicProject.RunStatus.SAVED).build()));
-            assertThat(data.topicProject(built).windowUntil()).isEqualTo(tomorrowStart());
-            // The topics and labels depend on the bound algorithm: TopicsRunServiceTest.savedRun pins them.
-            var topics = data.topics(built);
-            assertThat(sum(metricReader, "topics.save.rows", "table", "trace_topics", "workspace_id", workspaceId))
-                    .isEqualTo(FIXTURE.size());
-            assertThat(sum(metricReader, "topics.save.rows", "table", "topics", "workspace_id", workspaceId))
-                    .isEqualTo(topics.size());
-            assertThat(sum(metricReader, "topics.trace_topics.inserts", "result", "success", "workspace_id",
-                    workspaceId)).isEqualTo(1);
-            data.assertArrivalEqualsTheLabels(windowDAO, algorithm, workspaceId, built, tomorrowStart());
-            skipped.forEach(support::assertNoRun);
-            assertThat(data.topicProject(withList).runId()).isEqualTo(withListRun);
-            var labelsRun = data.topicProject(built).runId();
-
-            support.plan(job);
-
-            assertThat(data.topicProject(built).runId()).isEqualTo(labelsRun);
-            assertThat(data.topicProject(built).savedRuns()).isEqualTo(1);
-            assertThat(data.topicProject(withList).runId()).isEqualTo(withListRun);
-            assertThat(data.topicProject(withList).savedRuns()).isEqualTo(1);
-            skipped.forEach(support::assertNoRun);
-        } finally {
-            support.release(workspaceId);
+        var built = TopicsTestData.newId();
+        var withList = TopicsTestData.newId();
+        var small = TopicsTestData.newId();
+        // Created through the API with no trace written: its vectors are in the window, its last trace time is not.
+        var quiet = support.createProject(workspaceId);
+        var notOptedIn = TopicsTestData.newId();
+        var deleted = TopicsTestData.newId();
+        for (var projectId : List.of(built, withList, deleted)) {
+            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
+        data.seedVectors(workspaceId, quiet, 0, FIXTURE.size(), tomorrowStart());
+        data.seed(workspaceId, small, 0, SMALL, tomorrowStart());
+        data.seed(support.aiLabelsOnlyWorkspace(), notOptedIn, 0, FIXTURE.size(), tomorrowStart());
+        data.savedList(workspaceId, withList, tomorrowStart(), FIXTURE.size());
+        support.markLabelsComplete(workspaceId, withList);
+        var withListRun = data.topicProject(withList).runId();
+        support.deleteProject(workspaceId, deleted);
+        var skipped = List.of(small, quiet, notOptedIn, deleted);
+
+        fireUntilPlanned(built);
+
+        var buildRun = support.awaitSaved(built);
+        // The saved list's labelling pass ran as its own run: nothing was left, so it marked the labels complete.
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(built).runMode())
+                .isEqualTo(TopicProject.RunMode.LABELS));
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> support.assertProject(built, TopicProject.builder()
+                .workspaceId(workspaceId).projectId(built).savedRuns(1).listRunId(buildRun).labelsComplete(true)
+                .runId(data.topicProject(built).runId())
+                .labelsFingerprint(algorithm.labellerFingerprint(data.topics(built),
+                        data.topicProject(built).otherVectors()))
+                .runMode(TopicProject.RunMode.LABELS).runStatus(TopicProject.RunStatus.SAVED).build()));
+        assertThat(data.topicProject(built).windowUntil()).isEqualTo(tomorrowStart());
+        // The topics and labels depend on the bound algorithm: TopicsRunServiceTest.savedRun pins them.
+        var topics = data.topics(built);
+        assertThat(sum(metricReader, "topics.save.rows", "table", "trace_topics", "workspace_id", workspaceId))
+                .isEqualTo(FIXTURE.size());
+        assertThat(sum(metricReader, "topics.save.rows", "table", "topics", "workspace_id", workspaceId))
+                .isEqualTo(topics.size());
+        assertThat(sum(metricReader, "topics.trace_topics.inserts", "result", "success", "workspace_id",
+                workspaceId)).isEqualTo(1);
+        data.assertArrivalEqualsTheLabels(windowDAO, algorithm, workspaceId, built, tomorrowStart());
+        skipped.forEach(support::assertNoRun);
+        assertThat(data.topicProject(withList).runId()).isEqualTo(withListRun);
+        var labelsRun = data.topicProject(built).runId();
+
+        support.plan(job);
+
+        assertThat(data.topicProject(built).runId()).isEqualTo(labelsRun);
+        assertThat(data.topicProject(built).savedRuns()).isEqualTo(1);
+        assertThat(data.topicProject(withList).runId()).isEqualTo(withListRun);
+        assertThat(data.topicProject(withList).savedRuns()).isEqualTo(1);
+        skipped.forEach(support::assertNoRun);
     }
 
     @Test
@@ -319,27 +320,21 @@ class TopicsDiscoveryJobTest {
             + "rest once the runs end and free their slots")
     void capsTheRunsInFlight() {
         var runs = opikConfig.getTopics().getRuns();
-        var maxInFlight = runs.getMaxInFlight();
         var workspaceId = support.enabledWorkspace();
-        try {
-            runs.setMaxInFlight(2);
-            var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId(), TopicsTestData.newId());
-            seed(workspaceId, projects);
-            refuseTheCalls();
-            // The cap counts every run in flight, of any workspace: none may take a slot here.
-            assertThat(support.runsInFlight()).isEmpty();
+        overrides.set(runs::getMaxInFlight, runs::setMaxInFlight, 2);
+        var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId(), TopicsTestData.newId());
+        seed(workspaceId, projects);
+        refuseTheCalls();
+        // The cap counts every run in flight, of any workspace: none may take a slot here.
+        assertThat(support.runsInFlight()).isEmpty();
 
-            support.plan(job);
+        support.plan(job);
 
-            var first = support.withRun(projects);
-            assertThat(first).hasSize(2);
-            first.forEach(support::awaitFailed);
-            support.plan(job);
-            assertThat(support.withRun(projects)).containsExactlyElementsOf(projects);
-        } finally {
-            support.release(workspaceId);
-            runs.setMaxInFlight(maxInFlight);
-        }
+        var first = support.withRun(projects);
+        assertThat(first).hasSize(2);
+        first.forEach(support::awaitFailed);
+        support.plan(job);
+        assertThat(support.withRun(projects)).containsExactlyElementsOf(projects);
     }
 
     @Test
@@ -347,30 +342,24 @@ class TopicsDiscoveryJobTest {
             + "projects and two free slots, a fire counts two of them and queues one run in each")
     void discoveryCountsLazily() {
         var runs = opikConfig.getTopics().getRuns();
-        var maxInFlight = runs.getMaxInFlight();
         var workspaces = IntStream.range(0, 5).mapToObj(i -> support.enabledWorkspace()).toList();
-        try {
-            runs.setMaxInFlight(2);
-            var projects = new HashMap<UUID, String>();
-            for (var workspaceId : workspaces) {
-                for (int i = 0; i < 2; i++) {
-                    projects.put(TopicsTestData.newId(), workspaceId);
-                }
+        overrides.set(runs::getMaxInFlight, runs::setMaxInFlight, 2);
+        var projects = new HashMap<UUID, String>();
+        for (var workspaceId : workspaces) {
+            for (int i = 0; i < 2; i++) {
+                projects.put(TopicsTestData.newId(), workspaceId);
             }
-            projects.entrySet().parallelStream().forEach(project -> data.seed(project.getValue(), project.getKey(),
-                    0, FIXTURE.size(), tomorrowStart()));
-            refuseTheCalls();
-            assertThat(support.runsInFlight()).isEmpty();
-
-            support.plan(job);
-
-            assertThat(data.finishedQueries("topics:count_window", workspaces)).isEqualTo(2);
-            assertThat(support.withRun(List.copyOf(projects.keySet())).stream().map(projects::get).toList())
-                    .hasSize(2).doesNotHaveDuplicates();
-        } finally {
-            support.release(workspaces.toArray(String[]::new));
-            runs.setMaxInFlight(maxInFlight);
         }
+        projects.entrySet().parallelStream().forEach(project -> data.seed(project.getValue(), project.getKey(),
+                0, FIXTURE.size(), tomorrowStart()));
+        refuseTheCalls();
+        assertThat(support.runsInFlight()).isEmpty();
+
+        support.plan(job);
+
+        assertThat(data.finishedQueries("topics:count_window", workspaces)).isEqualTo(2);
+        assertThat(support.withRun(List.copyOf(projects.keySet())).stream().map(projects::get).toList())
+                .hasSize(2).doesNotHaveDuplicates();
     }
 
     @Test
@@ -378,29 +367,21 @@ class TopicsDiscoveryJobTest {
             + "the plan its end starts queues the second's, well within one interval")
     void endedRunPlansAgain() {
         var runs = opikConfig.getTopics().getRuns();
-        var maxInFlight = runs.getMaxInFlight();
-        var planAfterRun = runs.isPlanAfterRun();
         var workspaceId = support.enabledWorkspace();
-        try {
-            runs.setMaxInFlight(1);
-            runs.setPlanAfterRun(true);
-            var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId());
-            seed(workspaceId, projects);
-            refuseTheCalls();
-            assertThat(support.runsInFlight()).isEmpty();
+        overrides.set(runs::getMaxInFlight, runs::setMaxInFlight, 1);
+        overrides.set(runs::isPlanAfterRun, runs::setPlanAfterRun, true);
+        var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId());
+        seed(workspaceId, projects);
+        refuseTheCalls();
+        assertThat(support.runsInFlight()).isEmpty();
 
-            support.plan(job);
+        support.plan(job);
 
-            var first = support.withRun(projects);
-            assertThat(first).hasSize(1);
-            // No fire from here: the first run's end plans the other project's run.
-            Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100))
-                    .untilAsserted(() -> assertThat(support.withRun(projects)).containsExactlyElementsOf(projects));
-        } finally {
-            support.release(workspaceId);
-            runs.setMaxInFlight(maxInFlight);
-            runs.setPlanAfterRun(planAfterRun);
-        }
+        var first = support.withRun(projects);
+        assertThat(first).hasSize(1);
+        // No fire from here: the first run's end plans the other project's run.
+        Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100))
+                .untilAsserted(() -> assertThat(support.withRun(projects)).containsExactlyElementsOf(projects));
     }
 
     @Test
@@ -408,37 +389,33 @@ class TopicsDiscoveryJobTest {
             + "with no plan between, and the answer's text reaches no log line")
     void badAnswerFailsTheRunAtOnce() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var marker = "SECRET-" + RandomStringUtils.secure().nextAlphanumeric(32);
-            var offSchema = InferenceJson.MAPPER.createObjectNode().put("topics", marker);
-            offSchema.putArray("assignment");
-            var answers = List.<JsonNode>of(
-                    InferenceJson.MAPPER.getNodeFactory().textNode("Here are the topics: " + marker),
-                    offSchema);
-            for (var answer : answers) {
-                var projectId = TopicsTestData.newId();
-                data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-                wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(answer, 0)));
+        var marker = "SECRET-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        var offSchema = InferenceJson.MAPPER.createObjectNode().put("topics", marker);
+        offSchema.putArray("assignment");
+        var answers = List.<JsonNode>of(
+                InferenceJson.MAPPER.getNodeFactory().textNode("Here are the topics: " + marker),
+                offSchema);
+        for (var answer : answers) {
+            var projectId = TopicsTestData.newId();
+            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+            wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(answer, 0)));
 
-                var logs = LogCaptureUtils.logEventsOf(() -> {
-                    fireUntilPlanned(projectId);
-                    // The job fires hourly, so no reconciler can end the row: the run's pod ends it.
-                    support.awaitFailed(projectId);
-                });
+            var logs = LogCaptureUtils.logEventsOf(() -> {
+                fireUntilPlanned(projectId);
+                // The job fires hourly, so no reconciler can end the row: the run's pod ends it.
+                support.awaitFailed(projectId);
+            });
 
-                var failed = data.topicProject(projectId);
-                support.assertProject(projectId, TopicProject.builder().workspaceId(workspaceId).projectId(projectId)
-                        .runId(failed.runId()).runMode(TopicProject.RunMode.DISCOVERY)
-                        .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.LLM_BAD_ANSWER)
-                        .failedRuns(1).build());
-                assertThat(logs).noneMatch(line -> line.contains(marker));
-                assertThat(sum(metricReader, "topics.llm.calls", "call", "author", "outcome", "bad_answer",
-                        "workspace_id", workspaceId)).isEqualTo(answers.indexOf(answer) + 1);
-                assertThat(logs).anyMatch(line -> line.startsWith("Topics run '%s' failed, project '%s', code "
-                        .formatted(failed.runId(), projectId) + "'llm_bad_answer'"));
-            }
-        } finally {
-            support.release(workspaceId);
+            var failed = data.topicProject(projectId);
+            support.assertProject(projectId, TopicProject.builder().workspaceId(workspaceId).projectId(projectId)
+                    .runId(failed.runId()).runMode(TopicProject.RunMode.DISCOVERY)
+                    .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.LLM_BAD_ANSWER)
+                    .failedRuns(1).build());
+            assertThat(logs).noneMatch(line -> line.contains(marker));
+            assertThat(sum(metricReader, "topics.llm.calls", "call", "author", "outcome", "bad_answer",
+                    "workspace_id", workspaceId)).isEqualTo(answers.indexOf(answer) + 1);
+            assertThat(logs).anyMatch(line -> line.startsWith("Topics run '%s' failed, project '%s', code "
+                    .formatted(failed.runId(), projectId) + "'llm_bad_answer'"));
         }
     }
 
@@ -446,31 +423,27 @@ class TopicsDiscoveryJobTest {
     @DisplayName("a failed discovery run waits 1 h before the next fire queues it again; a run by hand does not wait")
     void retriesAfterAFailure() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var failedRecently = TopicsTestData.newId();
-            var failedAnHourAgo = TopicsTestData.newId();
-            for (var projectId : List.of(failedRecently, failedAnHourAgo)) {
-                data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-            }
-            var failedRecentlyRun = insertFailedRun(workspaceId, failedRecently, Duration.ofMinutes(30));
-            insertFailedRun(workspaceId, failedAnHourAgo, Duration.ofMinutes(70));
-
-            fireUntilPlanned(failedAnHourAgo);
-
-            support.awaitSaved(failedAnHourAgo);
-            assertThat(data.topicProject(failedAnHourAgo).failedRuns()).isZero();
-            assertThat(data.topicProject(failedAnHourAgo)).isNull();
-            support.assertProject(failedRecently, TopicProject.builder().workspaceId(workspaceId)
-                    .projectId(failedRecently).runId(failedRecentlyRun).runMode(TopicProject.RunMode.DISCOVERY)
-                    .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.LLM_ERROR)
-                    .failedRuns(1).build());
-
-            var runId = support.runByHand(workspaceId, failedRecently, tomorrow(), false);
-
-            assertThat(support.awaitSaved(failedRecently)).isEqualTo(runId);
-        } finally {
-            support.release(workspaceId);
+        var failedRecently = TopicsTestData.newId();
+        var failedAnHourAgo = TopicsTestData.newId();
+        for (var projectId : List.of(failedRecently, failedAnHourAgo)) {
+            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
+        var failedRecentlyRun = insertFailedRun(workspaceId, failedRecently, Duration.ofMinutes(30));
+        insertFailedRun(workspaceId, failedAnHourAgo, Duration.ofMinutes(70));
+
+        fireUntilPlanned(failedAnHourAgo);
+
+        support.awaitSaved(failedAnHourAgo);
+        assertThat(data.topicProject(failedAnHourAgo).failedRuns()).isZero();
+        assertThat(data.topicProject(failedAnHourAgo).lastFailedAt()).isNull();
+        support.assertProject(failedRecently, TopicProject.builder().workspaceId(workspaceId)
+                .projectId(failedRecently).runId(failedRecentlyRun).runMode(TopicProject.RunMode.DISCOVERY)
+                .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.LLM_ERROR)
+                .failedRuns(1).build());
+
+        var runId = support.runByHand(workspaceId, failedRecently, tomorrow(), false);
+
+        assertThat(support.awaitSaved(failedRecently)).isEqualTo(runId);
     }
 
     @Test
@@ -480,37 +453,33 @@ class TopicsDiscoveryJobTest {
     void backfillGateAndRunsByHand() {
         var workspaceId = support.enabledWorkspace();
         var otherWorkspace = support.enabledWorkspace();
-        try {
-            var waiting = TopicsTestData.newId();
-            var drained = TopicsTestData.newId();
-            var small = TopicsTestData.newId();
-            data.seed(workspaceId, waiting, 0, FIXTURE.size(), tomorrowStart());
-            data.seed(workspaceId, drained, 0, FIXTURE.size(), tomorrowStart());
-            data.seed(workspaceId, small, 0, SMALL, tomorrowStart());
-            support.backfill(workspaceId, waiting, false);
-            support.backfill(workspaceId, drained, true);
-            refuseTheCalls();
+        var waiting = TopicsTestData.newId();
+        var drained = TopicsTestData.newId();
+        var small = TopicsTestData.newId();
+        data.seed(workspaceId, waiting, 0, FIXTURE.size(), tomorrowStart());
+        data.seed(workspaceId, drained, 0, FIXTURE.size(), tomorrowStart());
+        data.seed(workspaceId, small, 0, SMALL, tomorrowStart());
+        support.backfill(workspaceId, waiting, false);
+        support.backfill(workspaceId, drained, true);
+        refuseTheCalls();
 
-            fireUntilPlanned(drained);
+        fireUntilPlanned(drained);
 
-            support.assertNoRun(waiting);
+        support.assertNoRun(waiting);
 
-            assertRefused(workspaceId, waiting, false, "vectors backfill");
-            assertRefused(workspaceId, small, false, "vectors in the window");
-            assertRefused(otherWorkspace, waiting, false, "");
-            assertRefused(support.aiLabelsOnlyWorkspace(), waiting, false, "not opted in");
-            support.assertNoRun(waiting);
+        assertRefused(workspaceId, waiting, false, "vectors backfill");
+        assertRefused(workspaceId, small, false, "vectors in the window");
+        assertRefused(otherWorkspace, waiting, false, "");
+        assertRefused(support.aiLabelsOnlyWorkspace(), waiting, false, "not opted in");
+        support.assertNoRun(waiting);
 
-            // A build this time, so its run is still in flight at the second call.
-            wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(
-                    FIXTURE.discoveryAnswer(), 0)));
-            var runId = support.runByHand(workspaceId, waiting, tomorrow(), true);
-            assertRefused(workspaceId, waiting, true, "");
+        // A build this time, so its run is still in flight at the second call.
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(
+                FIXTURE.discoveryAnswer(), 0)));
+        var runId = support.runByHand(workspaceId, waiting, tomorrow(), true);
+        assertRefused(workspaceId, waiting, true, "");
 
-            assertThat(support.awaitSaved(waiting)).isEqualTo(runId);
-        } finally {
-            support.release(workspaceId, otherWorkspace);
-        }
+        assertThat(support.awaitSaved(waiting)).isEqualTo(runId);
     }
 
     @Test
@@ -519,58 +488,54 @@ class TopicsDiscoveryJobTest {
             + "run queued long ago is published again and runs")
     void settlesTheRunsInFlight() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var stale = TopicsTestData.newId();
-            var late = TopicsTestData.newId();
-            var deleted = TopicsTestData.newId();
-            var lost = TopicsTestData.newId();
-            for (var projectId : List.of(stale, late, lost)) {
-                data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-            }
-            var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
-            var staleRun = TopicsTestData.newId();
-            var lateRun = TopicsTestData.newId();
-            var deletedRun = TopicsTestData.newId();
-            var lostRun = TopicsTestData.newId();
-            template.inTransaction(WRITE, handle -> {
-                var dao = handle.attach(TopicProjectDAO.class);
-                TopicsTestData.startRun(dao, workspaceId, stale, staleRun, TopicProject.RunMode.DISCOVERY,
-                        now.minus(Duration.ofMinutes(10)));
-                TopicsTestData.startRun(dao, workspaceId, late, lateRun, TopicProject.RunMode.DISCOVERY,
-                        now.minus(Duration.ofHours(2)));
-                dao.heartbeat(workspaceId, late, lateRun, now);
-                dao.ensureRow(workspaceId, deleted);
-                dao.queue(workspaceId, deleted, deletedRun, TopicProject.RunMode.DISCOVERY, now);
-                dao.ensureRow(workspaceId, lost);
-                dao.queue(workspaceId, lost, lostRun, TopicProject.RunMode.DISCOVERY, now.minus(Duration.ofHours(1)));
-                return null;
-            });
-            // A job whose clock stands at now, so the silence it logs is exact.
-            var atNow = new TopicsDiscoveryJob(opikConfig.getTopics(), planner, lockService, Clock.fixed(now,
-                    ZoneOffset.UTC));
-
-            var logs = LogCaptureUtils.logEventsOf(() -> support.plan(atNow));
-
-            var project = TopicProject.builder().workspaceId(workspaceId).runMode(TopicProject.RunMode.DISCOVERY);
-            support.assertProject(stale, project.projectId(stale).runId(staleRun)
-                    .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.ABANDONED)
-                    .failedRuns(1).build());
-            assertThat(logs).anyMatch(line -> line.startsWith("Topics run '%s' abandoned, workspace '%s', project "
-                    .formatted(staleRun, workspaceId) + "'%s', mode 'discovery', silent for 'PT10M'".formatted(stale)));
-            support.assertProject(late, project.projectId(late).runId(lateRun)
-                    .runStatus(TopicProject.RunStatus.CANCELLING).runErrorCode(null).failedRuns(0)
-                    .cancelReason(TopicProject.CancelReason.DEADLINE).build());
-            // A delete whose topic_projects cleanup failed: the planner still drops its queued run, not counted.
-            support.assertProject(deleted, project.projectId(deleted).runId(deletedRun)
-                    .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.CANCELLED)
-                    .failedRuns(0).cancelReason(TopicProject.CancelReason.PROJECT_DELETED).build());
-            assertThat(support.awaitSaved(lost)).isEqualTo(lostRun);
-            // No pod runs the late run: end it as its pod would.
-            template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).endCancelled(workspaceId,
-                    late, lateRun, Instant.now()));
-        } finally {
-            support.release(workspaceId);
+        var stale = TopicsTestData.newId();
+        var late = TopicsTestData.newId();
+        var deleted = TopicsTestData.newId();
+        var lost = TopicsTestData.newId();
+        for (var projectId : List.of(stale, late, lost)) {
+            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
+        var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        var staleRun = TopicsTestData.newId();
+        var lateRun = TopicsTestData.newId();
+        var deletedRun = TopicsTestData.newId();
+        var lostRun = TopicsTestData.newId();
+        template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            TopicsTestData.startRun(dao, workspaceId, stale, staleRun, TopicProject.RunMode.DISCOVERY,
+                    now.minus(Duration.ofMinutes(10)));
+            TopicsTestData.startRun(dao, workspaceId, late, lateRun, TopicProject.RunMode.DISCOVERY,
+                    now.minus(Duration.ofHours(2)));
+            dao.heartbeat(workspaceId, late, lateRun, now);
+            dao.ensureRow(workspaceId, deleted);
+            dao.queue(workspaceId, deleted, deletedRun, TopicProject.RunMode.DISCOVERY, now);
+            dao.ensureRow(workspaceId, lost);
+            dao.queue(workspaceId, lost, lostRun, TopicProject.RunMode.DISCOVERY, now.minus(Duration.ofHours(1)));
+            return null;
+        });
+        // A job whose clock stands at now, so the silence it logs is exact.
+        var atNow = new TopicsDiscoveryJob(opikConfig.getTopics(), planner, lockService, Clock.fixed(now,
+                ZoneOffset.UTC));
+
+        var logs = LogCaptureUtils.logEventsOf(() -> support.plan(atNow));
+
+        var project = TopicProject.builder().workspaceId(workspaceId).runMode(TopicProject.RunMode.DISCOVERY);
+        support.assertProject(stale, project.projectId(stale).runId(staleRun)
+                .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.ABANDONED)
+                .failedRuns(1).build());
+        assertThat(logs).anyMatch(line -> line.startsWith("Topics run '%s' abandoned, workspace '%s', project "
+                .formatted(staleRun, workspaceId) + "'%s', mode 'discovery', silent for 'PT10M'".formatted(stale)));
+        support.assertProject(late, project.projectId(late).runId(lateRun)
+                .runStatus(TopicProject.RunStatus.CANCELLING).runErrorCode(null).failedRuns(0)
+                .cancelReason(TopicProject.CancelReason.DEADLINE).build());
+        // A delete whose topic_projects cleanup failed: the planner still drops its queued run, not counted.
+        support.assertProject(deleted, project.projectId(deleted).runId(deletedRun)
+                .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.CANCELLED)
+                .failedRuns(0).cancelReason(TopicProject.CancelReason.PROJECT_DELETED).build());
+        assertThat(support.awaitSaved(lost)).isEqualTo(lostRun);
+        // No pod runs the late run: end it as its pod would.
+        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).endCancelled(workspaceId,
+                late, lateRun, Instant.now()));
     }
 
     @Test
@@ -578,31 +543,27 @@ class TopicsDiscoveryJobTest {
             + "and marks the labels complete; a workspace not opted in is left as it is")
     void resumesAnUnfinishedPass() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var unfinished = TopicsTestData.newId();
-            data.seed(workspaceId, unfinished, 0, FIXTURE.size(), tomorrowStart());
-            data.savedList(workspaceId, unfinished, tomorrowStart(), FIXTURE.size());
-            var notOptedInWorkspace = support.aiLabelsOnlyWorkspace();
-            var notOptedIn = TopicsTestData.newId();
-            data.seed(notOptedInWorkspace, notOptedIn, 0, FIXTURE.size(), tomorrowStart());
-            data.savedList(notOptedInWorkspace, notOptedIn, tomorrowStart(), FIXTURE.size());
-            var runId = data.topicProject(unfinished).listRunId();
-            var notOptedInRow = data.topicProject(notOptedIn);
+        var unfinished = TopicsTestData.newId();
+        data.seed(workspaceId, unfinished, 0, FIXTURE.size(), tomorrowStart());
+        data.savedList(workspaceId, unfinished, tomorrowStart(), FIXTURE.size());
+        var notOptedInWorkspace = support.aiLabelsOnlyWorkspace();
+        var notOptedIn = TopicsTestData.newId();
+        data.seed(notOptedInWorkspace, notOptedIn, 0, FIXTURE.size(), tomorrowStart());
+        data.savedList(notOptedInWorkspace, notOptedIn, tomorrowStart(), FIXTURE.size());
+        var runId = data.topicProject(unfinished).listRunId();
+        var notOptedInRow = data.topicProject(notOptedIn);
 
-            support.plan(job);
+        support.plan(job);
 
-            assertThat(data.topicProject(unfinished).runMode()).isEqualTo(TopicProject.RunMode.LABELS);
-            support.awaitLabelsComplete(unfinished);
-            var rows = data.traceTopics(workspaceId, unfinished);
-            assertThat(rows).extracting(TraceTopic::traceId)
-                    .containsExactlyInAnyOrderElementsOf(FIXTURE.traces().traceIds());
-            assertThat(rows).allSatisfy(row -> assertThat(row.runId()).isEqualTo(runId));
-            assertThat(data.topicProject(unfinished).runMode()).isEqualTo(TopicProject.RunMode.LABELS);
-            TopicsTestData.assertRecursively(data.topicProject(notOptedIn), notOptedInRow);
-            assertThat(data.traceTopics(notOptedInWorkspace, notOptedIn)).isEmpty();
-        } finally {
-            support.release(workspaceId);
-        }
+        assertThat(data.topicProject(unfinished).runMode()).isEqualTo(TopicProject.RunMode.LABELS);
+        support.awaitLabelsComplete(unfinished);
+        var rows = data.traceTopics(workspaceId, unfinished);
+        assertThat(rows).extracting(TraceTopic::traceId)
+                .containsExactlyInAnyOrderElementsOf(FIXTURE.traces().traceIds());
+        assertThat(rows).allSatisfy(row -> assertThat(row.runId()).isEqualTo(runId));
+        assertThat(data.topicProject(unfinished).runMode()).isEqualTo(TopicProject.RunMode.LABELS);
+        TopicsTestData.assertRecursively(data.topicProject(notOptedIn), notOptedInRow);
+        assertThat(data.traceTopics(notOptedInWorkspace, notOptedIn)).isEmpty();
     }
 
     @Test
@@ -610,23 +571,19 @@ class TopicsDiscoveryJobTest {
             + "batches, and keeps an existing project's")
     void jobSweepsDeletedProjects() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            // More than topics.storage.deleteBatchSize (2 in the tests), so the sweep deletes in two transactions.
-            var deleted = List.of(TopicsTestData.newId(), TopicsTestData.newId(), TopicsTestData.newId());
-            var kept = TopicsTestData.newId();
-            data.project(workspaceId, kept);
-            deleted.forEach(projectId -> data.savedList(workspaceId, projectId, tomorrowStart(), FIXTURE.size()));
-            data.savedList(workspaceId, kept, tomorrowStart(), FIXTURE.size());
-            var keptTopics = data.topics(kept);
-            // A fire can skip while the startup fire still holds the lock: fire until one sweeps.
-            Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(200)).untilAsserted(() -> {
-                sweepJob.doJob(null);
-                assertThat(deleted).allSatisfy(projectId -> assertThat(data.topics(projectId)).isEmpty());
-            });
-            TopicsTestData.assertRecursively(data.topics(kept), keptTopics);
-        } finally {
-            support.release(workspaceId);
-        }
+        // More than topics.storage.deleteBatchSize (2 in the tests), so the sweep deletes in two transactions.
+        var deleted = List.of(TopicsTestData.newId(), TopicsTestData.newId(), TopicsTestData.newId());
+        var kept = TopicsTestData.newId();
+        data.project(workspaceId, kept);
+        deleted.forEach(projectId -> data.savedList(workspaceId, projectId, tomorrowStart(), FIXTURE.size()));
+        data.savedList(workspaceId, kept, tomorrowStart(), FIXTURE.size());
+        var keptTopics = data.topics(kept);
+        // A fire can skip while the startup fire still holds the lock: fire until one sweeps.
+        Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(200)).untilAsserted(() -> {
+            sweepJob.doJob(null);
+            assertThat(deleted).allSatisfy(projectId -> assertThat(data.topics(projectId)).isEmpty());
+        });
+        TopicsTestData.assertRecursively(data.topics(kept), keptTopics);
     }
 
     @Test
@@ -634,28 +591,24 @@ class TopicsDiscoveryJobTest {
             + "project's")
     void projectDeleteDeletesItsTopics() {
         var workspaceId = support.enabledWorkspace();
-        try {
-            var apiKey = RandomStringUtils.secure().nextAlphanumeric(32);
-            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(20);
-            AuthTestUtils.mockTargetWorkspace(wireMock, apiKey, workspaceName, workspaceId,
-                    RandomStringUtils.secure().nextAlphanumeric(20));
-            // More than topics.storage.deleteBatchSize (2 in the tests), so the listener deletes in two transactions.
-            var deleted = Stream.generate(() -> projectClient.createProject(
-                    RandomStringUtils.secure().nextAlphanumeric(20), apiKey, workspaceName)).limit(3).toList();
-            var kept = projectClient.createProject(RandomStringUtils.secure().nextAlphanumeric(20), apiKey,
-                    workspaceName);
-            deleted.forEach(projectId -> data.savedList(workspaceId, projectId, tomorrowStart(), FIXTURE.size()));
-            data.savedList(workspaceId, kept, tomorrowStart(), FIXTURE.size());
-            var keptTopics = data.topics(kept);
+        var apiKey = RandomStringUtils.secure().nextAlphanumeric(32);
+        var workspaceName = RandomStringUtils.secure().nextAlphanumeric(20);
+        AuthTestUtils.mockTargetWorkspace(wireMock, apiKey, workspaceName, workspaceId,
+                RandomStringUtils.secure().nextAlphanumeric(20));
+        // More than topics.storage.deleteBatchSize (2 in the tests), so the listener deletes in two transactions.
+        var deleted = Stream.generate(() -> projectClient.createProject(
+                RandomStringUtils.secure().nextAlphanumeric(20), apiKey, workspaceName)).limit(3).toList();
+        var kept = projectClient.createProject(RandomStringUtils.secure().nextAlphanumeric(20), apiKey,
+                workspaceName);
+        deleted.forEach(projectId -> data.savedList(workspaceId, projectId, tomorrowStart(), FIXTURE.size()));
+        data.savedList(workspaceId, kept, tomorrowStart(), FIXTURE.size());
+        var keptTopics = data.topics(kept);
 
-            projectClient.deleteProjectsBatch(Set.copyOf(deleted), apiKey, workspaceName);
+        projectClient.deleteProjectsBatch(Set.copyOf(deleted), apiKey, workspaceName);
 
-            Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(deleted)
-                    .allSatisfy(projectId -> assertThat(data.topics(projectId)).isEmpty()));
-            TopicsTestData.assertRecursively(data.topics(kept), keptTopics);
-        } finally {
-            support.release(workspaceId);
-        }
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(deleted)
+                .allSatisfy(projectId -> assertThat(data.topics(projectId)).isEmpty()));
+        TopicsTestData.assertRecursively(data.topics(kept), keptTopics);
     }
 
     @Test
@@ -666,21 +619,17 @@ class TopicsDiscoveryJobTest {
         var atBuild = support.aiLabelsOnlyWorkspace();
         support.optIn(vectorsOnly, TopicsStage.VECTORS);
         support.optIn(atBuild, TopicsStage.BUILD);
-        try {
-            var skipped = TopicsTestData.newId();
-            var planned = TopicsTestData.newId();
-            data.seed(vectorsOnly, skipped, 0, FIXTURE.size(), tomorrowStart());
-            data.seed(atBuild, planned, 0, FIXTURE.size(), tomorrowStart());
-            support.backfill(vectorsOnly, TopicsTestData.newId(), true);
-            support.backfill(atBuild, TopicsTestData.newId(), true);
-            refuseTheCalls();
+        var skipped = TopicsTestData.newId();
+        var planned = TopicsTestData.newId();
+        data.seed(vectorsOnly, skipped, 0, FIXTURE.size(), tomorrowStart());
+        data.seed(atBuild, planned, 0, FIXTURE.size(), tomorrowStart());
+        support.backfill(vectorsOnly, TopicsTestData.newId(), true);
+        support.backfill(atBuild, TopicsTestData.newId(), true);
+        refuseTheCalls();
 
-            fireUntilPlanned(planned);
-            support.assertNoRun(skipped);
-            assertRefused(vectorsOnly, skipped, false, "not opted in");
-        } finally {
-            support.release(vectorsOnly, atBuild);
-        }
+        fireUntilPlanned(planned);
+        support.assertNoRun(skipped);
+        assertRefused(vectorsOnly, skipped, false, "not opted in");
     }
 
     /**

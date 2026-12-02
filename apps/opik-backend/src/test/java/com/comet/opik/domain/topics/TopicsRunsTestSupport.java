@@ -29,8 +29,10 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -69,6 +71,8 @@ public final class TopicsRunsTestSupport {
     private final WireMockServer wireMock;
     private final LockService lockService;
     private final ProjectResourceClient projects;
+    /** The workspaces the tests opted in since the last {@link #releaseAll}. */
+    private final Set<String> optedIn = new LinkedHashSet<>();
 
     public TopicsRunsTestSupport(@NonNull OpikConfiguration opikConfig, @NonNull TransactionTemplate template,
             @NonNull TopicsTestData data, @NonNull ClientSupport client, @NonNull WireMockServer wireMock,
@@ -103,12 +107,16 @@ public final class TopicsRunsTestSupport {
     }
 
     /**
-     * Waits until no run of the workspaces is in flight, then takes them out of topics.enabledWorkspaces: what a test
-     * leaves for the next one. A saved discovery run or nightly update queues its labelling run only after its
-     * {@code trace_topics} insert, which follows the save, so none must be in flight for a second.
+     * What a test leaves for the next one: waits until no run of the workspaces it opted in is in flight, then takes
+     * them out of topics.enabledWorkspaces. A saved discovery run or nightly update queues its labelling run only after
+     * its {@code trace_topics} insert, which follows the save, so none must be in flight for a second.
      */
-    public void release(@NonNull String... workspaceIds) {
-        var released = List.of(workspaceIds);
+    public void releaseAll() {
+        var released = List.copyOf(optedIn);
+        optedIn.clear();
+        if (released.isEmpty()) {
+            return;
+        }
         try {
             Awaitility.await().atMost(WAIT).during(Duration.ofSeconds(1)).pollInterval(Duration.ofMillis(100))
                     .until(() -> template.inTransaction(READ_ONLY, handle -> handle
@@ -135,8 +143,9 @@ public final class TopicsRunsTestSupport {
         return workspaceId;
     }
 
-    /** Lists the workspace in topics.enabledWorkspaces at {@code stage}; {@link #release} takes it out. */
+    /** Lists the workspace in topics.enabledWorkspaces at {@code stage}; {@link #releaseAll} takes it out. */
     public void optIn(@NonNull String workspaceId, @NonNull TopicsStage stage) {
+        optedIn.add(workspaceId);
         var listed = new TreeMap<>(opikConfig.getTopics().enabledWorkspaceStages());
         listed.put(workspaceId, stage);
         setEnabledWorkspaces(listed);
