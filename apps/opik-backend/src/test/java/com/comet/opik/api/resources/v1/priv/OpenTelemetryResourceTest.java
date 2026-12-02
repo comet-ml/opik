@@ -1961,7 +1961,7 @@ class OpenTelemetryResourceTest {
             var projectName = "project-" + UUID.randomUUID();
             var model = KeyValue.newBuilder()
                     .setKey("gen_ai.request.model")
-                    .setValue(AnyValue.newBuilder().setStringValue("gpt-4o"))
+                    .setValue(AnyValue.newBuilder().setStringValue(RandomStringUtils.secure().nextAlphanumeric(12)))
                     .build();
 
             var guardrail = rootAndChild().getFirst();
@@ -1974,6 +1974,7 @@ class OpenTelemetryResourceTest {
                     llmAsGeneral, Map.entry("general", SpanType.general),
                     unknown, Map.entry(RandomStringUtils.secure().nextAlphanumeric(10), SpanType.llm));
 
+            var beforeExport = Instant.now();
             var sent = cases.entrySet().stream()
                     .map(entry -> entry.getKey().toBuilder()
                             .addAttributes(attribute("opik.span_type", entry.getValue().getKey()))
@@ -1984,15 +1985,17 @@ class OpenTelemetryResourceTest {
 
             cases.forEach((otelSpan, typeCase) -> {
                 var opikTraceId = opikTraceIdOf(otelSpan);
-                var expectedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null).toBuilder()
+                var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null);
+                var expectedSpan = mappedSpan.toBuilder()
                         .type(typeCase.getValue())
                         .environment("")
+                        .createdAt(beforeExport)
+                        .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(mappedSpan.startTime(),
+                                mappedSpan.endTime()))
                         .build();
                 var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName,
                         workspaceName, okApikey).content();
-                assertThat(actualSpans)
-                        .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
-                        .containsExactly(expectedSpan);
+                SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
             });
         }
 

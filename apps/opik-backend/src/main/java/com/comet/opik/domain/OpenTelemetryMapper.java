@@ -338,8 +338,8 @@ public class OpenTelemetryMapper {
         extractStringAttribute(attributes, GeneralMappingRules.OPIK_SPAN_TYPE_ATTR)
                 .ifPresent(value -> Optional.ofNullable(SpanType.fromString(value.strip()))
                         .ifPresentOrElse(spanBuilder::type, () -> log.debug(
-                                "Ignored an unknown span type, attribute '{}', value '{}'",
-                                GeneralMappingRules.OPIK_SPAN_TYPE_ATTR, StringUtils.abbreviate(value, 50))));
+                                "Ignored an unknown span type, attribute '{}'",
+                                GeneralMappingRules.OPIK_SPAN_TYPE_ATTR)));
 
         if (model != null) {
             spanBuilder.model(model);
