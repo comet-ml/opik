@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Fail when a secret's value appears in test report folders before they are uploaded.
 
-GitHub masks secrets in job logs only, not inside uploaded artifacts, and the
-Playwright HTML report hides its data in a base64 zip inside index.html, so a
-plain grep of the folder misses it.
+GitHub masks secrets in job logs only, not inside uploaded artifacts. Reports can
+hold archives, including zips embedded as base64 data URIs, so a plain grep of
+the folder is not enough. Screenshots and videos cannot be checked this way: keys
+stay out of them because the tests never type real keys into the UI.
 
-Usage: REPORT_SCAN_VARS=OPENAI_API_KEY,ANTHROPIC_API_KEY check_reports_for_secrets.py DIR [DIR ...]
+Usage: SCAN_SECRET_<NAME>=<value> ... check_reports_for_secrets.py DIR [DIR ...]
+Every SCAN_SECRET_* variable is checked, under the name that follows the prefix.
 """
 
 import base64
@@ -13,8 +15,10 @@ import io
 import os
 import re
 import sys
+import urllib.parse
 import zipfile
 
+SCAN_PREFIX = "SCAN_SECRET_"
 MIN_SECRET_LENGTH = 16
 MAX_DEPTH = 6
 EMBEDDED_ZIP = re.compile(rb"data:application/zip;base64,([A-Za-z0-9+/=]+)")
@@ -24,23 +28,36 @@ class NestedTooDeep(Exception):
     pass
 
 
-def load_watched_values() -> dict[str, bytes]:
-    names = [
-        n.strip()
-        for n in os.environ.get("REPORT_SCAN_VARS", "").split(",")
-        if n.strip()
-    ]
+def base64_forms(value: bytes) -> set[bytes]:
+    # Inside a longer base64 string the encoding of `value` depends on its offset
+    # mod 3, so encode at each offset and keep only the characters that come
+    # from `value` alone.
+    forms = set()
+    for encode in (base64.b64encode, base64.urlsafe_b64encode):
+        for offset in range(3):
+            encoded = encode(b"\0" * offset + value).rstrip(b"=")
+            start = (0, 2, 3)[offset]
+            end = len(encoded) - (1 if (offset + len(value)) % 3 else 0)
+            forms.add(encoded[start:end])
+    return forms
+
+
+def encoded_forms(value: bytes) -> set[bytes]:
+    return {value, urllib.parse.quote(value, safe="").encode()} | base64_forms(value)
+
+
+def load_watched_values() -> dict[str, set[bytes]]:
     return {
-        name: value.encode()
-        for name in names
-        if len(value := os.environ.get(name, "")) >= MIN_SECRET_LENGTH
+        name[len(SCAN_PREFIX) :]: encoded_forms(value.encode())
+        for name, value in os.environ.items()
+        if name.startswith(SCAN_PREFIX) and len(value) >= MIN_SECRET_LENGTH
     }
 
 
 def scan(
     path: str,
     data: bytes,
-    watched: dict[str, bytes],
+    watched: dict[str, set[bytes]],
     found: set[tuple[str, str]],
     depth: int = 0,
 ) -> None:
@@ -67,12 +84,12 @@ def scan(
         except ValueError:
             continue
         scan(f"{path}#embedded", decoded, watched, found, depth + 1)
-    for name, value in watched.items():
-        if value in data:
+    for name, forms in watched.items():
+        if any(form in data for form in forms):
             found.add((name, path))
 
 
-def main() -> int:
+def main(dirs: list[str]) -> int:
     watched = load_watched_values()
     if not watched:
         print("No secret values to look for; skipping.")
@@ -80,7 +97,7 @@ def main() -> int:
     found: set[tuple[str, str]] = set()
     files = 0
     try:
-        for root_dir in sys.argv[1:]:
+        for root_dir in dirs:
             for dirpath, _, filenames in os.walk(root_dir):
                 for filename in filenames:
                     path = os.path.join(dirpath, filename)
@@ -103,4 +120,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

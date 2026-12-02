@@ -367,8 +367,8 @@ jobs:
         id: secret-scan
         if: always()
         env:
-          OPENAI_API_KEY: ${{ (github.event.inputs.tier || (github.event_name == 'schedule' && 'llm-daily' || 't1')) == 'llm-daily' && secrets.OPENAI_API_KEY_E2E_APP || '' }}
-          REPORT_SCAN_VARS: OPENAI_API_KEY
+          SCAN_SECRET_OPENAI_API_KEY_E2E_APP: ${{ secrets.OPENAI_API_KEY_E2E_APP }}
+          SCAN_SECRET_ALLURE_TOKEN: ${{ secrets.ALLURE_TOKEN }}
         run: |
           python3 .github/scripts/check_reports_for_secrets.py \
             tests_end_to_end/e2e/allure-results \

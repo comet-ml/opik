@@ -28,6 +28,7 @@ vulture	Find dead code
 helm-docs	Regenerate Helm chart README
 actionlint	Lint GitHub Actions workflows
 zizmor	Security-scan GitHub Actions workflows
+report secret check tests	Self-test the CI report secret check
 hadolint	Lint Dockerfiles
 shellcheck	Lint shell scripts
 semgrep	Enforce the repo's own backend Java rules

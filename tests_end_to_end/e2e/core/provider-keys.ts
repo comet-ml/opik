@@ -102,11 +102,15 @@ function endpoint(path = ''): string {
   return `${env.apiBaseUrl}/v1/private/llm-provider-key${path}`;
 }
 
-export async function findProviderKeyByName(providerName: string): Promise<ProviderKeyRef | null> {
+async function listProviderKeys(): Promise<ProviderKeyRef[]> {
   const response = await fetch(endpoint(), { headers: restHeaders() });
   if (!response.ok) throw new Error(`list provider keys returned ${response.status}`);
   const body = (await response.json()) as { content: ProviderKeyRef[] };
-  return body.content.find((key) => key.provider_name === providerName) ?? null;
+  return body.content;
+}
+
+export async function findProviderKeyByName(providerName: string): Promise<ProviderKeyRef | null> {
+  return (await listProviderKeys()).find((key) => key.provider_name === providerName) ?? null;
 }
 
 /**
@@ -121,10 +125,7 @@ export async function findProviderKeyByName(providerName: string): Promise<Provi
  * real key on a shared workspace is not recoverable from a test run.
  */
 export async function findProviderKeyByProvider(provider: string): Promise<ProviderKeyRef | null> {
-  const response = await fetch(endpoint(), { headers: restHeaders() });
-  if (!response.ok) throw new Error(`list provider keys returned ${response.status}`);
-  const body = (await response.json()) as { content: ProviderKeyRef[] };
-  return body.content.find((key) => key.provider === provider) ?? null;
+  return (await listProviderKeys()).find((key) => key.provider === provider) ?? null;
 }
 
 /** Delete one provider key by id — for built-ins, which have no name to look up. */
@@ -383,10 +384,7 @@ export async function createProviderKey(payload: {
  * the user-defined `provider_name` only custom providers carry.
  */
 export async function listConfiguredProviderTypes(): Promise<string[]> {
-  const response = await fetch(endpoint(), { headers: restHeaders() });
-  if (!response.ok) throw new Error(`list provider keys returned ${response.status}`);
-  const body = (await response.json()) as { content: ProviderKeyRef[] };
-  return body.content.map((key) => key.provider);
+  return (await listProviderKeys()).map((key) => key.provider);
 }
 
 /**
@@ -466,10 +464,7 @@ export async function ensureCustomProviderKey(config: {
 
 /** Bedrock keys carry a `provider_name` too, so a name match alone could be one of those. */
 async function hasCustomProviderKey(providerName: string): Promise<boolean> {
-  const response = await fetch(endpoint(), { headers: restHeaders() });
-  if (!response.ok) throw new Error(`list provider keys returned ${response.status}`);
-  const body = (await response.json()) as { content: ProviderKeyRef[] };
-  return body.content.some(
+  return (await listProviderKeys()).some(
     (key) => key.provider === 'custom-llm' && key.provider_name === providerName,
   );
 }
