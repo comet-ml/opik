@@ -4013,7 +4013,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
             return Mono.just(Map.of());
         }
 
-        log.debug("Finding existing row IDs among '{}' item IDs for dataset '{}', version '{}'", itemIds.size(),
+        log.debug("Finding existing row IDs, itemIdsSize '{}', datasetId '{}', versionId '{}'", itemIds.size(),
                 datasetId, versionId);
 
         return asyncTemplate.nonTransaction(connection -> {
@@ -4030,7 +4030,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                             UUID.fromString(row.get("id", String.class)))))
                     .collectMap(Map.Entry::getKey, Map.Entry::getValue)
                     .doOnSuccess(rowIds -> log.debug(
-                            "Found existing items for version '{}' among '{}' incoming ids: '{}'", versionId,
+                            "Found existing row IDs, versionId '{}', itemIdsSize '{}', foundSize '{}'", versionId,
                             itemIds.size(), rowIds.size()))
                     .doFinally(signalType -> endSegment(segment));
         });
