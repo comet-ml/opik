@@ -204,6 +204,9 @@ navigation:
               - page: Dashboards
                 path: ./docs-v2/tracing/dashboards/dashboards.mdx
                 slug: dashboards
+              - page: Custom widgets
+                path: ./docs-v2/tracing/dashboards/custom_widgets.mdx
+                slug: custom_widgets
               - page: Production monitoring
                 path: ./docs-v2/tracing/dashboards/production_monitoring.mdx
                 slug: production_monitoring
