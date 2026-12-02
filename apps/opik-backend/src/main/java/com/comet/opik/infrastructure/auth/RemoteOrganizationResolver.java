@@ -28,12 +28,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import reactor.core.publisher.Mono;
-import reactor.core.publisher.Sinks;
-import reactor.util.context.ContextView;
 
+import java.time.Duration;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 
 @Slf4j
 @RequiredArgsConstructor
@@ -53,6 +50,7 @@ class RemoteOrganizationResolver implements OrganizationResolver {
             """;
 
     private static final String METRIC_NAMESPACE = "organization_lookup";
+    private static final Duration LOOKUP_POLL_INTERVAL = Duration.ofMillis(50);
     private static final AttributeKey<String> SOURCE_KEY = AttributeKey.stringKey("source");
     private static final AttributeKey<String> RESULT_KEY = AttributeKey.stringKey("result");
     private static final AttributeKey<String> ANSWER_KEY = AttributeKey.stringKey("answer");
@@ -79,24 +77,19 @@ class RemoteOrganizationResolver implements OrganizationResolver {
 
     @Builder(toBuilder = true)
     private record Caller(@NonNull String workspaceId, @NonNull String workspaceName,
-            @NonNull CometCredentials credentials, @NonNull ContextView context) {
-    }
-
-    @Builder(toBuilder = true)
-    private record SharedLookup(@NonNull CometCredentials credentials, @NonNull Sinks.One<Lookup> answer) {
+            @NonNull CometCredentials credentials) {
     }
 
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull WorkspaceOrganizationClient client;
     private final @NonNull WorkspaceOrganizationCache cache;
     private final boolean organizationIdLookupEnabled;
-    private final ConcurrentMap<String, SharedLookup> lookupsInFlight = new ConcurrentHashMap<>();
     private final Meter meter = GlobalOpenTelemetry.getMeter(METRIC_NAMESPACE);
     private final LongCounter answers = meter.counterBuilder("%s_answers_total".formatted(METRIC_NAMESPACE))
             .setDescription("""
                     Organization answers for requests with Comet credentials, by workspace and source: fresh_entry, \
-                    stale_entry (served while it is refreshed in the background), failure_marker (none until the \
-                    retry window ends) or comet (waited for a lookup, shared or its own)""")
+                    stale_entry (served while another request refreshes it), failure_marker (none until the retry \
+                    window ends) or comet (waited for a lookup, its own or another request's)""")
             .build();
     private final LongCounter cometCalls = meter.counterBuilder("%s_comet_calls_total".formatted(METRIC_NAMESPACE))
             .setDescription("""
@@ -128,7 +121,6 @@ class RemoteOrganizationResolver implements OrganizationResolver {
                             .workspaceId(workspaceId.get())
                             .workspaceName(workspaceName)
                             .credentials(credentials)
-                            .context(ctx)
                             .build()))
                     .orElseGet(() -> cache.organizationId(workspaceId.get()));
         }).filter(RemoteOrganizationResolver::isNotDefaultOrganization);
@@ -198,74 +190,102 @@ class RemoteOrganizationResolver implements OrganizationResolver {
     private Mono<String> fromCache(WorkspaceOrganizationCache.Entry entry, Caller caller) {
         if (entry.isFresh(cache.now())) {
             countAnswer(caller, AnswerSource.FRESH_ENTRY);
-        } else {
-            countAnswer(caller, AnswerSource.STALE_ENTRY);
-            refreshInBackground(caller);
+            return Mono.justOrEmpty(entry.organizationId());
         }
+        return cache.startLookup(caller.workspaceId())
+                .onErrorResume(error -> {
+                    log.warn("Could not start the organization refresh, workspace '{}'", caller.workspaceId(), error);
+                    return Mono.just(false);
+                })
+                .flatMap(started -> started ? refresh(entry, caller) : servedStale(entry, caller));
+    }
+
+    private Mono<String> servedStale(WorkspaceOrganizationCache.Entry entry, Caller caller) {
+        countAnswer(caller, AnswerSource.STALE_ENTRY);
         return Mono.justOrEmpty(entry.organizationId());
     }
 
     /**
-     * Nobody waits for the refresh, but its answer is still followed: when the shared refresh ran on credentials that
-     * Comet denied, this caller starts the next one, or a caller with a revoked key could keep a stale answer until it
-     * expires.
+     * Only the request that started the refresh waits for Comet; until it ends, the others get the stale answer. A
+     * failed or denied refresh keeps that answer too: a failure moves the next refresh on, and Comet denies a caller,
+     * not a workspace, so the next stale request asks again with its own credentials.
      */
-    private void refreshInBackground(Caller caller) {
-        lookupFor(caller, false)
-                .onErrorResume(ServiceUnavailableException.class, alreadyLogged -> Mono.empty())
-                .contextWrite(caller.context())
-                .subscribe(null, error -> log.warn("Could not refresh the organization, workspace '{}'",
-                        caller.workspaceId(), error));
+    private Mono<String> refresh(WorkspaceOrganizationCache.Entry entry, Caller caller) {
+        countAnswer(caller, AnswerSource.COMET);
+        var stale = Mono.justOrEmpty(entry.organizationId());
+        return askOnce(caller, ask(caller)
+                .flatMap(lookup -> lookup instanceof Denied ? stale : organizationOf(lookup))
+                .onErrorResume(ServiceUnavailableException.class, alreadyLogged -> stale));
+    }
+
+    /**
+     * Runs the lookup this request started and ends it, so the next one can start. One cut short, mostly by a caller
+     * that stopped waiting on a slow Comet, counts as a Comet failure: otherwise every next request would wait on
+     * Comet and be cut short the same way.
+     */
+    private Mono<String> askOnce(Caller caller, Mono<String> lookup) {
+        return Mono.usingWhen(Mono.just(caller.workspaceId()),
+                workspaceId -> lookup,
+                this::endLookup,
+                (workspaceId, error) -> endLookup(workspaceId),
+                workspaceId -> delayNextLookup(workspaceId, cache.retryLater(workspaceId))
+                        .then(endLookup(workspaceId)));
     }
 
     private Mono<String> lookUp(Caller caller) {
         return cache.failedRecently(caller.workspaceId())
                 .flatMap(failed -> {
                     countAnswer(caller, failed ? AnswerSource.FAILURE_MARKER : AnswerSource.COMET);
-                    return failed
-                            ? Mono.<String>error(RemoteOrganizationResolver::lookupFailed)
-                            : lookupFor(caller, false).flatMap(RemoteOrganizationResolver::organizationOf);
+                    return failed ? Mono.<String>error(RemoteOrganizationResolver::lookupFailed) : askOrWait(caller);
                 });
     }
 
+    // With nothing cached there's no answer to serve meanwhile, so the other requests wait for the one asking Comet
+    // and read its answer from Redis, instead of each asking Comet too.
+    private Mono<String> askOrWait(Caller caller) {
+        return cache.startLookup(caller.workspaceId())
+                .onErrorResume(error -> {
+                    log.warn("Could not start the organization lookup, workspace '{}'", caller.workspaceId(), error);
+                    return Mono.just(true);
+                })
+                .flatMap(started -> started
+                        ? askOnce(caller, ask(caller).flatMap(RemoteOrganizationResolver::organizationOf))
+                        : waitForLookup(caller));
+    }
+
     /**
-     * Comet denies a caller, not a workspace, so another caller's denial says nothing about these credentials: they
-     * start the next shared lookup, and the other callers that denial left without an answer join it. When that one is
-     * denied for other credentials too (a denied caller started it first), these credentials ask Comet on their own.
+     * Polls Redis until the running lookup saves an answer. When it ends without one, the failure marker it left
+     * answers; otherwise it was denied, or one call failed, and each waiting request asks Comet itself rather than
+     * queue behind the next.
      */
-    private Mono<Lookup> lookupFor(Caller caller, boolean deniedForOthersBefore) {
-        var lookup = sharedLookup(caller);
-        return lookup.answer().asMono().flatMap(answer -> {
-            if (!(answer instanceof Denied) || caller.credentials().equals(lookup.credentials())) {
-                return Mono.just(answer);
-            }
-            if (deniedForOthersBefore) {
-                return ask(caller);
-            }
-            // The denied lookup leaves the map only after all its waiters got the answer: dropped here, so this
-            // caller starts the next lookup instead of joining the finished one again
-            lookupsInFlight.remove(caller.workspaceId(), lookup);
-            return lookupFor(caller, true);
+    private Mono<String> waitForLookup(Caller caller) {
+        return Mono.delay(LOOKUP_POLL_INTERVAL)
+                .then(cache.find(caller.workspaceId()).map(Optional::of).defaultIfEmpty(Optional.empty()))
+                .flatMap(saved -> saved.isPresent()
+                        ? Mono.justOrEmpty(saved.get().organizationId())
+                        : cache.isLookupRunning(caller.workspaceId())
+                                .flatMap(running -> running ? waitForLookup(caller) : afterLookupEnded(caller)));
+    }
+
+    private Mono<String> afterLookupEnded(Caller caller) {
+        return cache.failedRecently(caller.workspaceId())
+                .flatMap(failed -> failed
+                        ? Mono.<String>error(RemoteOrganizationResolver::lookupFailed)
+                        : ask(caller).flatMap(RemoteOrganizationResolver::organizationOf));
+    }
+
+    private Mono<Void> endLookup(String workspaceId) {
+        return cache.endLookup(workspaceId).onErrorResume(error -> {
+            log.warn("Could not end the organization lookup, workspace '{}'", workspaceId, error);
+            return Mono.empty();
         });
     }
 
-    private SharedLookup sharedLookup(Caller caller) {
-        var started = SharedLookup.builder()
-                .credentials(caller.credentials())
-                .answer(Sinks.one())
-                .build();
-        var running = lookupsInFlight.putIfAbsent(caller.workspaceId(), started);
-        if (running != null) {
-            return running;
-        }
-        // Subscribed on its own, not as part of the caller's chain: a caller that goes away (closed connection,
-        // timeout) must not cancel a lookup other callers wait on, or the refresh behind a stale answer
-        Mono.defer(() -> ask(caller))
-                .contextWrite(caller.context())
-                .doFinally(signal -> lookupsInFlight.remove(caller.workspaceId(), started))
-                .subscribe(started.answer()::tryEmitValue, started.answer()::tryEmitError,
-                        started.answer()::tryEmitEmpty);
-        return started;
+    private Mono<Void> delayNextLookup(String workspaceId, Mono<Void> delay) {
+        return delay.onErrorResume(error -> {
+            log.warn("Could not delay the next Comet call, workspace '{}'", workspaceId, error);
+            return Mono.empty();
+        });
     }
 
     private Mono<Lookup> ask(Caller caller) {
@@ -278,10 +298,8 @@ class RemoteOrganizationResolver implements OrganizationResolver {
                     var delay = WorkspaceOrganizationClient.isCometDown(cometFailed)
                             ? cache.retryLater(caller.workspaceId())
                             : cache.refreshLater(caller.workspaceId());
-                    return delay.onErrorResume(error -> {
-                        log.warn("Could not delay the next Comet call, workspace '{}'", caller.workspaceId(), error);
-                        return Mono.empty();
-                    }).then(Mono.error(RemoteOrganizationResolver::lookupFailed));
+                    return delayNextLookup(caller.workspaceId(), delay)
+                            .then(Mono.error(RemoteOrganizationResolver::lookupFailed));
                 });
     }
 

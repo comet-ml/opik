@@ -203,42 +203,43 @@ class RemoteOrganizationResolverTest {
         }
 
         @Test
-        void staleCacheIsServedAtOnceAndRefreshedOnceInTheBackground() {
+        void staleCacheIsRefreshedByOneRequestWhileTheOthersGetTheStaleAnswer() {
             stubApiKey(organization(organizationId, false));
             ask();
             var movedOrganizationId = UUID.randomUUID().toString();
             wireMock.server().resetAll();
             stubApiKey(slowly(organization(movedOrganizationId, false)));
-
             clock.advance(FRESH_FOR);
 
+            var refreshing = lookup(requestContext).toFuture();
+            await().untilAsserted(() -> assertCometCalls(API_KEY_PATH, 1));
+
+            assertThat(lookupTimeToLive()).isPositive().isLessThanOrEqualTo(RETRY_AFTER_FAILURE.toMillis());
             StepVerifier.create(lookup(requestContext))
                     .expectNext(organizationId)
                     .expectComplete()
                     .verify(SLOW_COMET.dividedBy(4));
             assertThat(askConcurrently(requestContext))
                     .isEqualTo(Collections.nCopies(CONCURRENT_LOOKUPS, Optional.of(organizationId)));
-            await().untilAsserted(() -> assertThat(cachedEntry()).isEqualTo(entry(movedOrganizationId, FRESH_FOR)));
-            assertThat(ask()).isEqualTo(movedOrganizationId);
+            assertThat(refreshing.join()).isEqualTo(movedOrganizationId);
+            assertThat(cachedEntry()).isEqualTo(entry(movedOrganizationId, FRESH_FOR));
+            assertThat(lookupTimeToLive()).isEqualTo(NO_KEY);
             assertCometCalls(API_KEY_PATH, 1);
         }
 
         @Test
-        void staleOrganizationIsRefreshedForACallerWithOtherCredentialsWhenTheSharedRefreshIsDenied() {
+        void staleOrganizationIsRefreshedByTheNextCallerAfterADeniedRefresh() {
             stubApiKey(organization(organizationId, false));
             ask();
             var movedOrganizationId = UUID.randomUUID().toString();
             var deniedApiKey = UUID.randomUUID().toString();
             wireMock.server().resetAll();
-            stubApiKey(deniedApiKey, slowly(forbidden()));
+            stubApiKey(deniedApiKey, forbidden());
             stubApiKey(organization(movedOrganizationId, false));
             clock.advance(FRESH_FOR);
 
             assertThat(lookup(request(CometCredentials.apiKey(deniedApiKey))).block()).isEqualTo(organizationId);
-            await().untilAsserted(() -> assertApiKeyCalls(deniedApiKey, 1));
-            assertThat(ask()).isEqualTo(organizationId);
 
-            await().untilAsserted(() -> assertThat(cachedEntry()).isEqualTo(entry(movedOrganizationId, FRESH_FOR)));
             assertThat(ask()).isEqualTo(movedOrganizationId);
             assertApiKeyCalls(deniedApiKey, 1);
             assertApiKeyCalls(apiKey, 1);
@@ -421,9 +422,9 @@ class RemoteOrganizationResolverTest {
             stubApiKey(notFound());
             clock.advance(FRESH_FOR);
 
-            assertThat(ask()).isEqualTo(organizationId);
+            assertThat(ask()).isNull();
 
-            await().untilAsserted(() -> assertThat(ask()).isNull());
+            assertThat(ask()).isNull();
             assertCometCalls(API_KEY_PATH, 1);
         }
 
@@ -498,22 +499,58 @@ class RemoteOrganizationResolverTest {
             assertThat(askConcurrently(requestContext))
                     .isEqualTo(Collections.nCopies(CONCURRENT_LOOKUPS, Optional.of(organizationId)));
             assertCometCalls(API_KEY_PATH, 1);
+            assertThat(lookupTimeToLive()).isEqualTo(NO_KEY);
         }
 
         @Test
-        void cancelledLookupDoesNotCancelTheCometCallOthersWaitOn() {
+        void runningLookupExpiresAfterTheRetryWindow() {
+            stubApiKey(slowly(organization(organizationId, false)));
+            var running = lookup(requestContext).toFuture();
+            await().untilAsserted(() -> assertCometCalls(API_KEY_PATH, 1));
+
+            assertThat(lookupTimeToLive()).isPositive().isLessThanOrEqualTo(RETRY_AFTER_FAILURE.toMillis());
+
+            assertThat(running.join()).isEqualTo(organizationId);
+        }
+
+        @Test
+        void cancelledLookupCountsAsAFailureUntilTheRetryWindowEnds() {
             stubApiKey(slowly(organization(organizationId, false)));
             var cancelled = lookup(requestContext).subscribe();
             await().untilAsserted(() -> assertCometCalls(API_KEY_PATH, 1));
 
             cancelled.dispose();
 
-            StepVerifier.create(lookup(requestContext))
-                    .expectNext(organizationId)
-                    .expectComplete()
-                    .verify(SLOW_COMET.multipliedBy(2));
-            assertThat(cachedEntry()).isEqualTo(entry(organizationId, FRESH_FOR));
+            await().untilAsserted(() -> assertThat(lookupTimeToLive()).isEqualTo(NO_KEY));
+            assertThat(ask()).isNull();
             assertCometCalls(API_KEY_PATH, 1);
+
+            clock.advance(RETRY_AFTER_FAILURE);
+            assertThat(ask()).isEqualTo(organizationId);
+            assertCometCalls(API_KEY_PATH, 2);
+        }
+
+        @Test
+        void cancelledRefreshServesTheStaleOrganizationUntilTheRetryWindowEnds() {
+            stubApiKey(organization(organizationId, false));
+            ask();
+            var movedOrganizationId = UUID.randomUUID().toString();
+            wireMock.server().resetAll();
+            stubApiKey(slowly(organization(movedOrganizationId, false)));
+            clock.advance(FRESH_FOR);
+            var cancelled = lookup(requestContext).subscribe();
+            await().untilAsserted(() -> assertCometCalls(API_KEY_PATH, 1));
+
+            cancelled.dispose();
+
+            await().untilAsserted(() -> assertThat(lookupTimeToLive()).isEqualTo(NO_KEY));
+            assertThat(cachedEntry()).isEqualTo(entry(organizationId, RETRY_AFTER_FAILURE));
+            assertThat(ask()).isEqualTo(organizationId);
+            assertCometCalls(API_KEY_PATH, 1);
+
+            clock.advance(RETRY_AFTER_FAILURE);
+            assertThat(ask()).isEqualTo(movedOrganizationId);
+            assertCometCalls(API_KEY_PATH, 2);
         }
 
         @Test
@@ -534,10 +571,10 @@ class RemoteOrganizationResolverTest {
         }
 
         @Test
-        void callersDeniedForOtherCredentialsShareOneNewLookup() {
+        void callersWaitingOnADeniedLookupEachAskWithTheirOwnCredentials() {
             var deniedApiKey = UUID.randomUUID().toString();
             stubApiKey(deniedApiKey, slowly(forbidden()));
-            stubApiKey(slowly(organization(organizationId, false)));
+            stubApiKey(organization(organizationId, false));
             var denied = lookup(request(CometCredentials.apiKey(deniedApiKey))).toFuture();
             await().untilAsserted(() -> assertApiKeyCalls(deniedApiKey, 1));
 
@@ -546,16 +583,14 @@ class RemoteOrganizationResolverTest {
 
             assertThat(denied.join()).isNull();
             assertApiKeyCalls(deniedApiKey, 1);
-            assertApiKeyCalls(apiKey, 1);
         }
 
         @Test
-        void callersWithTheDeniedCredentialsShareTheDenial() {
+        void callersWithDeniedCredentialsAllGetNone() {
             stubApiKey(slowly(forbidden()));
 
             assertThat(askConcurrently(requestContext))
                     .isEqualTo(Collections.nCopies(CONCURRENT_LOOKUPS, Optional.<String>empty()));
-            assertCometCalls(API_KEY_PATH, 1);
         }
     }
 
@@ -888,6 +923,11 @@ class RemoteOrganizationResolverTest {
 
     private long failureTimeToLive() {
         return redissonClient.getBucket("opik:workspace-organization-failed:%s".formatted(workspaceId))
+                .remainTimeToLive();
+    }
+
+    private long lookupTimeToLive() {
+        return redissonClient.getBucket("opik:workspace-organization-lookup:%s".formatted(workspaceId))
                 .remainTimeToLive();
     }
 

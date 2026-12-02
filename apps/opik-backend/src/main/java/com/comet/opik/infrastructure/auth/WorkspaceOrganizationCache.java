@@ -34,6 +34,11 @@ import java.util.Map;
  * When Comet itself fails for a workspace with no such hash, {@code opik:workspace-organization-failed:<workspaceId>}
  * holds the epoch millis after which Comet is asked again, and expires then, at the latest after {@code keptFor}. Any
  * answer from Comet removes it.
+ * <p>
+ * While one request asks Comet for a workspace, {@code opik:workspace-organization-lookup:<workspaceId>} is set, so the
+ * requests of every Opik instance serve the stale answer, or wait for that request's, instead of each asking Comet
+ * too. That request deletes it when done; it expires after {@code retryAfterFailure} in case the request never
+ * finishes.
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -41,6 +46,7 @@ class WorkspaceOrganizationCache {
 
     private static final String KEY_FORMAT = "opik:workspace-organization:%s";
     private static final String FAILED_KEY_FORMAT = "opik:workspace-organization-failed:%s";
+    private static final String LOOKUP_KEY_FORMAT = "opik:workspace-organization-lookup:%s";
     private static final String ORGANIZATION_ID = "organizationId";
     private static final String REFRESH_AFTER = "refreshAfter";
 
@@ -109,6 +115,19 @@ class WorkspaceOrganizationCache {
                 .defaultIfEmpty(false);
     }
 
+    /** True for the one request that gets to ask Comet for the workspace, until it calls {@link #endLookup}. */
+    Mono<Boolean> startLookup(@NonNull String workspaceId) {
+        return lookup(workspaceId).setIfAbsent(String.valueOf(now().toEpochMilli()), retryAfterFailure);
+    }
+
+    Mono<Boolean> isLookupRunning(@NonNull String workspaceId) {
+        return lookup(workspaceId).isExists();
+    }
+
+    Mono<Void> endLookup(@NonNull String workspaceId) {
+        return lookup(workspaceId).delete().then();
+    }
+
     Instant now() {
         return clock.instant();
     }
@@ -119,5 +138,9 @@ class WorkspaceOrganizationCache {
 
     private RBucketReactive<String> failed(String workspaceId) {
         return redisClient.getBucket(FAILED_KEY_FORMAT.formatted(workspaceId), StringCodec.INSTANCE);
+    }
+
+    private RBucketReactive<String> lookup(String workspaceId) {
+        return redisClient.getBucket(LOOKUP_KEY_FORMAT.formatted(workspaceId), StringCodec.INSTANCE);
     }
 }
