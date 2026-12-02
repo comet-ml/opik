@@ -58,6 +58,7 @@ Matching rules:
   (see [clickhouse.md](clickhouse.md)).
 - Uniqueness, compare-and-set, read-your-write → MySQL. Eventual latest-wins → ClickHouse.
 - Every query has a key or index serving it (see [mysql.md](mysql.md#indexes) and [clickhouse.md](clickhouse.md)).
+  State the rows it reads on the largest project, as an order of magnitude.
 - Data that changes only on save and is re-read per tick goes through a cache keyed by its version.
 - Data joined with traces or spans lives in ClickHouse. A cross-store join passes a bounded id list with a known cap.
 - Redis holds locks, leases, markers and caches. State that must survive a flush lives in MySQL or ClickHouse.

@@ -108,7 +108,8 @@ non-negotiable in that index blocks the review; everything else is a suggestion.
 - A guard that handles a symptom doesn't settle where state or logic should live; judge placement first.
 - Check how callers use a return value before judging it; a result nobody reads outside tests is dead weight.
 - `EXPLAIN` every new or changed query on seeded volume rather than reading the index from the code; measure before
-  raising a performance finding (the `query-performance` skill, `performance.md`).
+  raising a performance finding, and post it only with the measured variant and its numbers (the
+  `query-performance` skill, `performance.md`).
 - A test run counts only when its report lists the diff's test classes: a filter that matches nothing still exits 0.
 - Security-relevant defaults (destination guards, TLS, auth, size and rate limits) are strict in `config.yml`, the
   Helm chart and docker-compose. Flag any change that relaxes one; relaxing is an operator's opt-in. Tightening an

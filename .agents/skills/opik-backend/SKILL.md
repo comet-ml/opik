@@ -16,7 +16,8 @@ description: Java backend patterns for Opik. Use when working in apps/opik-backe
 
 ## Workspace Isolation
 
-- Every query binds `workspace_id`; workspace-scoped tables lead their key or index with it.
+- Every query binds `workspace_id`; workspace-scoped tables lead their key or index with it, so each query enforces
+  isolation and workspace-wide scans stay on the key.
 - Every Redis key, lock name and cache key includes the workspace.
 - Work on shared queues and streams can't trim, delete or starve another workspace's entries.
 - Endpoints taking ids verify the ids belong to the caller's workspace before acting on them.
@@ -103,7 +104,8 @@ public record MyRequest(@NonNull @NotNull UUID id) {}
 
 Use a primitive (`int`, `long`, `boolean`) wherever the value is always present. Keep a boxed type
 only when `null` means something the primitive's default can't express. Use the same type for the
-same kind of value across a model: two counters of one kind shouldn't be `Long` and `Integer`.
+same kind of value across a model: two counters of one kind shouldn't be `Long` and `Integer`,
+and one id shouldn't be `UUID` in one record and `String` in another.
 
 ```java
 // ✅ GOOD - always present; 0 already means "not retrying"
@@ -163,8 +165,9 @@ interface MyService {
 - No `+` to wrap any string, SQL or not: use a text block or `.formatted(...)`.
 - A closed set of values is an enum implementing `HasValue`, not a group of `String` constants, which allow invalid
   values and drift from the code they mirror.
-- Avoid nested classes. Only `private` nested types are allowed; anything else is a top-level class in its own file,
-  so callers don't depend on `Host.Type`.
+- Avoid nested classes. Only `private` nested types are allowed; anything non-private (exceptions, records in a
+  method signature, enums) is a top-level class in its own file, so callers don't depend on `Host.Type` and it can be
+  reused and tested alone.
 - A parameter every caller passes the same value to is a constant in its owner; the parameter only invites wrong
   values.
 

@@ -127,6 +127,8 @@ Review the diff using Opik domain knowledge from `.agents/skills/` and `.agents/
 - Apply the review process in `.agents/agents/code-reviewer.md` → "How to review backend changes": design first, trace
   every writer and reader across the stack, verify each point on `main` before writing it, grep for precedent before
   calling a pattern fragile.
+- Posted comments follow the public-repository non-negotiable in `apps/opik-backend/AGENTS.md`: no customer names,
+  workspace ids, counts or production details.
 - Reactive threading: apply the "Review" section of `.agents/skills/reactive-threading/SKILL.md`. Every shape in its "Critical" list is a blocker
 
 #### Frontend (`apps/opik-frontend/**`)
