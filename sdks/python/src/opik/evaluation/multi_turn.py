@@ -85,7 +85,7 @@ def run_multi_turn_tests(
     Example:
         >>> from opik.simulation import SimulatedUser
         >>> def conversation(data, thread_id):
-        ...     user = SimulatedUser(persona=data["persona"], track=False)
+        ...     user = SimulatedUser(persona=data["persona"])
         ...     messages = []
         ...     for _ in range(5):
         ...         message = user.generate_response(messages)

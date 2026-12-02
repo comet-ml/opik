@@ -78,7 +78,7 @@ def my_agent(message: str, thread_id: str) -> str:
 
 
 def conversation(data: dict, thread_id: str) -> None:
-    user = SimulatedUser(persona=data["persona"], track=False)
+    user = SimulatedUser(persona=data["persona"])
     messages = []
     for _ in range(data.get("max_turns", 5)):
         message = user.generate_response(messages)
@@ -121,7 +121,7 @@ print(f"Pass rate: {result.pass_rate:.0%}")
 </CodeBlocks>
 
 - **Opik simulated user:** an LLM plays the `persona` and writes each message from the conversation so
-  far. Create it with `track=False`, so that its LLM calls are not logged as turns of the conversation.
+  far. It does not log its own LLM calls, so they do not count as turns of the conversation.
 - **Your own user:** any logic that gives the next message, for example a fixed list of messages, a user
   simulator that you already have, or a rule that ends the conversation when a goal is reached. A fixed
   list makes a test repeatable, because every run sends the same messages.

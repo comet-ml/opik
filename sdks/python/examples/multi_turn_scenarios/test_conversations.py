@@ -20,7 +20,7 @@ def test_conversations(simulated_world):
     def conversation(data: dict, thread_id: str) -> None:
         history = data.get("history", [])
         commerce_agent.sessions.start(thread_id, history=history)
-        user = SimulatedUser(persona=data["persona"], track=False)
+        user = SimulatedUser(persona=data["persona"])
 
         messages = list(history)
         for turn in range(data.get("max_turns", 5)):

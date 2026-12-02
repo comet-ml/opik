@@ -20,7 +20,7 @@ class SimulatedUser:
         persona: str,
         model: Optional[str] = None,
         fixed_responses: Optional[List[str]] = None,
-        track: bool = True,
+        track: bool = False,
     ):
         """
         Initialize a simulated user.
@@ -31,7 +31,8 @@ class SimulatedUser:
                 central default model resolved by `get_default_model_name()`
                 (override with `OPIK_DEFAULT_LLM`).
             fixed_responses: Optional list of predefined responses to cycle through
-            track: Whether to log the simulated user's LLM calls as spans.
+            track: Whether to log the simulated user's LLM calls as spans. Keep it
+                off in `run_multi_turn_tests`, where every top-level span is a turn.
         """
         self.persona = persona
         self.model = model or get_default_model_name()
