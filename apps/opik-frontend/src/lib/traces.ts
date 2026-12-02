@@ -14,7 +14,7 @@ import { ExperimentItem } from "@/types/datasets";
 import { Thread, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
-import { isGenAITextPart } from "@/lib/genai";
+import { GenAIPart, getGenAIPartsPreview } from "@/lib/genai";
 
 const MESSAGES_DIVIDER = `\n\n  ----------------- \n\n`;
 
@@ -91,15 +91,11 @@ const extractLastHumanMessageContent = (
 };
 
 // OpenTelemetry GenAI semantic-convention messages carry `parts` instead of `content`
-const extractLastTextPart = (message: unknown): string | undefined => {
+const extractGenAIPartsPreview = (message: unknown): string | undefined => {
   if (!isObject(message) || !("parts" in message) || !isArray(message.parts)) {
     return undefined;
   }
-  const textPart = findLast(
-    message.parts,
-    (part) => isGenAITextPart(part) && part.content.length > 0,
-  );
-  return isGenAITextPart(textPart) ? textPart.content : undefined;
+  return getGenAIPartsPreview(message.parts);
 };
 
 const prettifyOpenAIMessageLogic = (
@@ -121,7 +117,7 @@ const prettifyOpenAIMessageLogic = (
         ("content" in m || "parts" in m),
     );
     const lastMessage = last(userMessages);
-    const lastPartText = extractLastTextPart(lastMessage);
+    const lastPartText = extractGenAIPartsPreview(lastMessage);
     if (lastPartText) {
       return lastPartText;
     }
@@ -173,7 +169,7 @@ const prettifyOpenAIMessageLogic = (
       message.messages,
       (m) => isObject(m) && "role" in m && m.role === "assistant",
     );
-    const lastPartText = extractLastTextPart(lastAssistantMessage);
+    const lastPartText = extractGenAIPartsPreview(lastAssistantMessage);
     if (lastPartText) {
       return lastPartText;
     }
@@ -654,13 +650,63 @@ const extractTextFieldFromTruncatedJson = (
 };
 
 const JSON_STRING_VALUE = String.raw`"((?:[^"\\]|\\.)*)"`;
-const TEXT_PART_PATTERNS = [
-  new RegExp(String.raw`"type":"text","content":` + JSON_STRING_VALUE, "g"),
-  new RegExp(
-    String.raw`"content":` + JSON_STRING_VALUE + String.raw`,"type":"text"`,
-    "g",
-  ),
-];
+const PARTIAL_PART_FIELDS = ["type", "content", "name", "modality"] as const;
+
+/**
+ * Reads the string fields of a part that truncation cut off. Only values whose string is complete
+ * count, so a cut-off blob keeps its type and modality but not its content.
+ */
+const parsePartialGenAIPart = (partString: string): GenAIPart => {
+  const part: Record<string, string> = {};
+  PARTIAL_PART_FIELDS.forEach((field) => {
+    const match = partString.match(
+      new RegExp(`"${field}":` + JSON_STRING_VALUE),
+    );
+    if (!match) return;
+    try {
+      part[field] = JSON.parse(`"${match[1]}"`);
+    } catch {
+      // an invalid escape sequence leaves the field out
+    }
+  });
+  return part;
+};
+
+/**
+ * Reads the parts of a message in a possibly truncated JSON string: every complete part, plus the
+ * string fields of the part that truncation cut off.
+ */
+const extractPartsFromTruncatedJson = (message: string): unknown[] => {
+  const partsIndex = message.indexOf('"parts":[');
+  if (partsIndex === -1) return [];
+
+  const parts: unknown[] = [];
+  let partStart = -1;
+  let depth = 0;
+  let inString = false;
+  for (let i = partsIndex + '"parts":['.length; i < message.length; i++) {
+    const char = message[i];
+    if (inString) {
+      if (char === "\\") i++;
+      else if (char === '"') inString = false;
+    } else if (char === '"') inString = true;
+    else if (char === "{" || char === "[") {
+      if (depth === 0) partStart = i;
+      depth++;
+    } else if (char === "}" || char === "]") {
+      if (depth === 0) return parts;
+      depth--;
+      if (depth === 0) {
+        parts.push(safelyParseJSON(message.slice(partStart, i + 1), true));
+        partStart = -1;
+      }
+    }
+  }
+  if (partStart !== -1) {
+    parts.push(parsePartialGenAIPart(message.slice(partStart)));
+  }
+  return parts;
+};
 
 /**
  * Returns the bounds of the JSON object that encloses the given index of a possibly truncated JSON
@@ -695,15 +741,15 @@ const findEnclosingJsonObject = (
 };
 
 /**
- * GenAI semantic-convention messages in a truncated JSON string: returns the last complete text part
- * of the last user message (input) or assistant message (output). A large inline blob part gets the
- * payload truncated, so the string can't be parsed and the generic field scan would pick the first
- * text it finds, usually the system prompt. The message is the whole object that holds the role key,
- * so `parts` may come before or after `role`. Returns null when that message has typed parts but no
- * complete text part (e.g. an image-only turn), so the caller skips the generic scan, and undefined
- * when the string holds no such message, so other formats keep the generic scan.
+ * GenAI semantic-convention messages in a truncated JSON string: returns the parts preview
+ * (getGenAIPartsPreview) of the last user message (input) or assistant message (output). A large
+ * inline blob part gets the payload truncated, so the string can't be parsed and the generic field
+ * scan would pick the first text it finds, usually the system prompt. The message is the whole object
+ * that holds the role key, so `parts` may come before or after `role`. Returns null when that message has typed parts but
+ * nothing to preview, so the caller skips the generic scan, and undefined when the string holds no
+ * such message, so other formats keep the generic scan.
  */
-const extractLastTextPartFromTruncatedJson = (
+const extractGenAIPartsPreviewFromTruncatedJson = (
   jsonString: string,
   config: PrettifyMessageConfig,
 ): string | null | undefined => {
@@ -713,29 +759,13 @@ const extractLastTextPartFromTruncatedJson = (
   const roleIndex = jsonString.lastIndexOf(`"role":"${role}"`);
   if (roleIndex === -1) return undefined;
   const { start, end } = findEnclosingJsonObject(jsonString, roleIndex);
-  const message = jsonString.slice(start, end);
   // GenAI semantic-convention parts carry a type; other formats such as Gemini's
   // `parts: [{ text }]` are left to the generic field scan
-  if (!message.includes('"parts":') || !message.includes('"type":"')) {
+  const parts = extractPartsFromTruncatedJson(jsonString.slice(start, end));
+  if (!parts.some((part) => isObject(part) && isString(get(part, "type")))) {
     return undefined;
   }
-
-  const texts = TEXT_PART_PATTERNS.flatMap((pattern) =>
-    [...message.matchAll(pattern)].map((match) => ({
-      index: match.index,
-      value: match[1],
-    })),
-  ).sort((a, b) => a.index - b.index);
-
-  for (const text of texts.reverse()) {
-    try {
-      const value = JSON.parse(`"${text.value}"`);
-      if (isString(value) && !isEmpty(value)) return value;
-    } catch {
-      continue;
-    }
-  }
-  return null;
+  return getGenAIPartsPreview(parts) ?? null;
 };
 
 export const prettifyMessage = (
@@ -745,7 +775,10 @@ export const prettifyMessage = (
   },
 ): PrettifyMessageResponse => {
   if (isString(message)) {
-    const genAIText = extractLastTextPartFromTruncatedJson(message, config);
+    const genAIText = extractGenAIPartsPreviewFromTruncatedJson(
+      message,
+      config,
+    );
     const extracted = isUndefined(genAIText)
       ? extractTextFieldFromTruncatedJson(message, config)
       : genAIText;

@@ -98,12 +98,86 @@ describe("prettifyMessage", () => {
     });
   });
 
-  it("keeps a truncated GenAI message whose last user turn has no complete text part", () => {
-    const blob = "A".repeat(200);
-    const input = `{"messages":[{"role":"system","parts":[{"type":"text","content":"Be brief"}]},{"role":"user","parts":[{"type":"blob","modality":"image","mime_type":"image/png","content":"${blob}`;
+  it("labels the parts of a GenAI message that has no text part", () => {
+    const input = {
+      messages: [
+        { role: "system", parts: [{ type: "text", content: "Be brief" }] },
+        {
+          role: "user",
+          parts: [
+            {
+              type: "uri",
+              modality: "image",
+              uri: "https://example.com/a.png",
+            },
+          ],
+        },
+      ],
+    };
+    const reasoningOutput = {
+      messages: [
+        {
+          role: "assistant",
+          parts: [
+            { type: "reasoning", content: "Need the weather" },
+            { type: "tool_call", name: "get_weather", arguments: {} },
+          ],
+        },
+      ],
+    };
+    const toolCallOutput = {
+      messages: [
+        {
+          role: "assistant",
+          parts: [{ type: "tool_call", name: "get_weather", arguments: {} }],
+        },
+      ],
+    };
+    const otherOutput = {
+      messages: [
+        { role: "assistant", parts: [{ type: "server_tool_call", id: "1" }] },
+      ],
+    };
 
     expect(prettifyMessage(input, { type: "input" })).toEqual({
-      message: input,
+      message: "[image]",
+      prettified: true,
+    });
+    expect(prettifyMessage(reasoningOutput, { type: "output" })).toEqual({
+      message: "Need the weather",
+      prettified: true,
+    });
+    expect(prettifyMessage(toolCallOutput, { type: "output" })).toEqual({
+      message: "Tool call: get_weather",
+      prettified: true,
+    });
+    expect(prettifyMessage(otherOutput, { type: "output" })).toEqual({
+      message: "[server_tool_call]",
+      prettified: true,
+    });
+  });
+
+  it("labels the parts of a truncated GenAI message that has no complete text part", () => {
+    const blob = "A".repeat(200);
+    const input = `{"messages":[{"role":"system","parts":[{"type":"text","content":"Be brief"}]},{"role":"user","parts":[{"type":"blob","modality":"image","mime_type":"image/png","content":"${blob}`;
+    const reasoningOutput = `{"messages":[{"role":"assistant","parts":[{"type":"reasoning","content":"Need the weather"},{"type":"tool_call","name":"get_weather","arguments":{"city":"${blob}`;
+    const toolCallOutput = `{"messages":[{"role":"assistant","parts":[{"type":"tool_call","name":"get_weather","arguments":{"city":"Paris"}},{"type":"blob","modality":"audio","content":"${blob}`;
+    const cutTextOutput = `{"messages":[{"role":"assistant","parts":[{"type":"tool_call","name":"get_weather","arguments":{}},{"type":"text","content":"${blob}`;
+
+    expect(prettifyMessage(input, { type: "input" })).toEqual({
+      message: "[image]",
+      prettified: true,
+    });
+    expect(prettifyMessage(reasoningOutput, { type: "output" })).toEqual({
+      message: "Need the weather",
+      prettified: true,
+    });
+    expect(prettifyMessage(toolCallOutput, { type: "output" })).toEqual({
+      message: "[audio]",
+      prettified: true,
+    });
+    expect(prettifyMessage(cutTextOutput, { type: "output" })).toEqual({
+      message: "Tool call: get_weather",
       prettified: true,
     });
   });
