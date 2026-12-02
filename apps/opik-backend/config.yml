@@ -3063,10 +3063,6 @@ topics:
       #  Description: Rows per block of the run's reads: the window count's in-flight per-trace arrays and the window
       #  and page reads' vector column grow with it. From 1024 to 1048576
       maxBlockSize: ${TOPICS_RUN_READ_MAX_BLOCK_SIZE:-1024}
-      #  Default: 1d
-      #  Description: The topic counts read the window in slices of this much trace creation time, one query each, so
-      #  a query's memory follows the slice and not the window. From 1h to 7d
-      countSlice: ${TOPICS_RUN_READ_COUNT_SLICE:-1d}
   discovery:
     #  Default: 72h
     #  Description: A project's discovery run waits for its vectors backfill to drain. Past this long since the backfill

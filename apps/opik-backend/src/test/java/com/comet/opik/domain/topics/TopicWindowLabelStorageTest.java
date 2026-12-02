@@ -268,7 +268,6 @@ class TopicWindowLabelStorageTest {
         read.setMaxThreads(base.getMaxThreads());
         read.setPriority(base.getPriority());
         read.setMaxBlockSize(base.getMaxBlockSize());
-        read.setCountSlice(base.getCountSlice());
         var run = spy(opikConfig.getTopics().getRun());
         doReturn(read).when(run).getRead();
         var topics = spy(opikConfig.getTopics());
