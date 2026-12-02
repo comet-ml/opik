@@ -17,10 +17,9 @@ const weekBefore = <T>(items: T[]) =>
 
 // Why a topic shows no weekly change. The panel says it instead of a value.
 export enum NO_CHANGE_REASON {
-  // The project has no earlier 7 days to compare with, or the topic is younger than 14 days and not new.
+  // The project has no earlier 7 days to compare with.
   tooYoung = "too_young",
   noRecentTraces = "no_recent_traces",
-  newTopic = "new_topic",
   // The topic has fewer than MIN_TRACES_TO_COMPARE traces in the two weeks.
   tooFewTraces = "too_few_traces",
 }
@@ -102,20 +101,13 @@ const withoutChange = (reason: NO_CHANGE_REASON): TopicTrend => ({
   noChange: reason,
 });
 
-type TopicTrendParams = {
-  series: TopicDayCount[];
-  // Born after the project's first build, in the last 7 days (the read API's is_new).
-  isNew?: boolean;
-};
-
-// Not gated on the topic's born date: every run labels the whole window again, so a topic's series covers every
-// labelled day, whenever the topic was made. The project's window (labelled_from) is the only age gate.
+// Not gated on the topic's age, new topics included: every run labels the whole window again, so a topic's series
+// covers every labelled day, whenever the topic was made. The project's window (labelled_from) is the only age gate.
 export const getTopicTrend = (
-  { series, isNew = false }: TopicTrendParams,
+  series: TopicDayCount[],
   window: ProjectTrendWindow,
 ): TopicTrend => {
   if (window.noChange) return withoutChange(window.noChange);
-  if (isNew) return withoutChange(NO_CHANGE_REASON.newTopic);
 
   const counts = series.map(({ count }) => count);
   const count = sum(lastWeek(counts));
@@ -142,10 +134,7 @@ export const getTopicTrends = (
     labelledFrom: data.labelled_from,
   });
   return data.topics.reduce<Record<string, TopicTrend>>((acc, topic) => {
-    acc[topic.id] = getTopicTrend(
-      { series: topic.series, isNew: topic.is_new },
-      window,
-    );
+    acc[topic.id] = getTopicTrend(topic.series, window);
     return acc;
   }, {});
 };

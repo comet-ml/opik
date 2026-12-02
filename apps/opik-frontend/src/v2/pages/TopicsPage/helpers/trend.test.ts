@@ -21,7 +21,6 @@ const trendOf = ({
   last,
   today = 0,
   total = { before: 100, last: 100 },
-  isNew,
   labelledFrom,
   days = 30,
 }: {
@@ -29,7 +28,6 @@ const trendOf = ({
   last: number;
   today?: number;
   total?: { before: number; last: number };
-  isNew?: boolean;
   labelledFrom?: string;
   days?: number;
 }) => {
@@ -46,7 +44,7 @@ const trendOf = ({
     ].slice(-days),
     labelledFrom,
   });
-  return getTopicTrend({ series, isNew }, window);
+  return getTopicTrend(series, window);
 };
 
 describe("getTopicTrend", () => {
@@ -94,28 +92,11 @@ describe("getTopicTrend", () => {
       ).toBe(NO_CHANGE_REASON.noRecentTraces);
     });
 
-    it("says a new topic is new this week", () => {
-      expect(trendOf({ before: 0, last: 10, isNew: true }).noChange).toBe(
-        NO_CHANGE_REASON.newTopic,
-      );
-    });
-
-    it("says the project is too young before a new topic is new", () => {
-      expect(
-        trendOf({
-          before: 0,
-          last: 10,
-          isNew: true,
-          labelledFrom: "2026-10-25",
-        }).noChange,
-      ).toBe(NO_CHANGE_REASON.tooYoung);
-    });
-
     it("needs 20 traces in the two weeks", () => {
       // 19 traces: 1 a day in the earlier week, 12 on one day of the last week.
       const series = makeSeries([...week(1), 12, 0, 0, 0, 0, 0, 0, 0]);
       const nineteen = getTopicTrend(
-        { series },
+        series,
         getProjectTrendWindow({
           days: series.map(({ day }) => day),
           dayTotals: Array<number>(30).fill(100),
@@ -123,6 +104,11 @@ describe("getTopicTrend", () => {
       );
       expect(nineteen.noChange).toBe(NO_CHANGE_REASON.tooFewTraces);
       expect(trendOf({ before: 1, last: 2 }).noChange).toBeNull();
+    });
+
+    it("has a change for any topic once the project has two labelled weeks, a new one included", () => {
+      // A night labels the whole window, so a new topic's earlier traces count too: 0 a day, then 10 of 100 a day.
+      expect(trendOf({ before: 0, last: 10 }).sharePoints).toBeCloseTo(10);
     });
 
     it("has a change for a topic the first build made, once the project has two labelled weeks", () => {
