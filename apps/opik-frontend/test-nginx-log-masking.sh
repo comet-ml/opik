@@ -104,6 +104,15 @@ rules=$({ grep '"~\*' <<< "$conf" || true; } | grep -cE 'api|token|secret|passw'
 [[ $rules -gt 0 && $(grep -cF "$secret_names" <<< "$conf" || true) -eq $rules ]] ||
     fail "not every rule in log-masking.conf uses the secret-name list '$secret_names'"
 
+# Every log format in the image must log the masked variables: any variable holding the raw query would undo them.
+formats=$(docker run --rm --entrypoint sh "$image" -c 'cat /etc/nginx/nginx.conf /etc/nginx/templates/*.template' \
+    2>/dev/null || true)
+# shellcheck disable=SC2016  # literal $ names in the grep pattern, not expansions
+raw=$(awk '/log_format/ { f = 1 } f { print } f && /;[[:space:]]*$/ { f = 0 }' <<< "$formats" |
+    { grep -oE '\$(request|request_uri|http_referer|args|query_string|arg_[A-Za-z0-9_]+)\b' || true; } | sort -u | tr '\n' ' ')
+[[ $formats == *log_format* && -z $raw ]] ||
+    fail "the image's log formats must log \$log_request, \$log_uri and \$log_referer, not raw: ${raw:-no log_format found}"
+
 for format in logger-json main; do
     container=$(docker run -d -p "127.0.0.1::$port" -e NGINX_PORT=$port -e NGINX_ACCESS_LOG_FORMAT="$format" \
         -v "$workdir/default.conf.template:/etc/nginx/templates/default.conf.template:ro" "$image")
