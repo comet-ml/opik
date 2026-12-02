@@ -443,6 +443,22 @@ class TracesResourceTest {
     class RequiredPermissionsTest {
 
         @Test
+        @DisplayName("Delete trace threads returns 403 when TRACE_DELETE permission is denied")
+        void deleteTraceThreadsReturnsForbiddenWhenPermissionDenied() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.TRACE_DELETE.getValue());
+
+            try (var response = traceResourceClient.callDeleteTraceThreads(
+                    DeleteTraceThreads.builder().projectId(UUID.randomUUID()).threadIds(List.of("thread")).build(),
+                    apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+            }
+        }
+
+        @Test
         @DisplayName("Delete trace by id passes required permissions to auth endpoint")
         void deleteTraceByIdPassesRequiredPermissionsToAuthEndpoint() {
             String apiKey = UUID.randomUUID().toString();
