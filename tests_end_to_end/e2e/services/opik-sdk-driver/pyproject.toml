@@ -7,7 +7,8 @@ dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.34.0",
     "pydantic>=2.9.0",
-    "opik>=2.0.0",
+    # Test suites with assertions build LLMJudge, which needs LiteLLM.
+    "opik[litellm]>=2.0.0",
     # `Readability` is the one metric the estate drives whose backend is an
     # OPTIONAL opik dependency: without textstat the constructor raises
     # ImportError rather than scoring. The SDK declares it the same way, in
