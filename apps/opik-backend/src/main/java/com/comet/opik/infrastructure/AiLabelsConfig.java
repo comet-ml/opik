@@ -162,7 +162,7 @@ public class AiLabelsConfig {
      * allocates in powers of two, so a granule just over 2 GiB needs a 4 GiB block on top of what is already held.
      */
     @JsonProperty
-    @Min(1) private long renderMaxMemoryUsage = 8L * 1024 * 1024 * 1024;
+    @Min(1) @Max(64L * 1024 * 1024 * 1024) private long renderMaxMemoryUsage;
 
     /** A trace or span field larger than this is replaced whole in SQL, before it reaches the JVM. */
     @JsonProperty

@@ -1,5 +1,6 @@
 package com.comet.opik.domain.ailabels;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.InstantToUUIDMapper;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
@@ -84,7 +85,7 @@ class AiLabelRendererClickHouseTest {
 
     private final Random random = new Random(20261015);
     private final AiLabelRenderFixtures fixtures = new AiLabelRenderFixtures(20261015, true);
-    private final AiLabelsConfig config = new AiLabelsConfig();
+    private final AiLabelsConfig config = TestConfigUtils.loadConfigTest().getAiLabels();
 
     private TransactionTemplateAsync template;
     private final Map<UUID, TraceRow> expectedTraces = new LinkedHashMap<>();
