@@ -19,6 +19,47 @@
   time.
 - Related modules in the repository: `apps/opik-frontend`, `apps/opik-documentation`, `sdks/*`, `tests_end_to_end`, `deployment`
 
+## Before Writing Backend Code
+
+Read the `opik-backend` skill (`.agents/skills/opik-backend/SKILL.md`) and the topic files for what you're changing.
+Reviews check the same files.
+
+| Changing | Read |
+|---|---|
+| Any Java code | `SKILL.md` (Java style, SQL construction, logging, workspace isolation) |
+| A service, component or records | `design.md` |
+| Reactive flows, jobs, subscribers, thread pools | `reactive.md`, the `reactive-threading` skill (`.agents/skills/reactive-threading/SKILL.md`), and `streaming.md` for cursor streams |
+| A new table, column, Redis key or S3 prefix | `storage.md`, then `migrations.md` |
+| MySQL queries and transactions | `mysql.md` |
+| ClickHouse queries and schema | `clickhouse.md`, then the `query-performance` skill to measure |
+| A setting or `*Config` class | `config.md` |
+| Calls to an external service or LLM | `http-clients.md` |
+| A heavy method (per trace, per tick, request path) | `performance.md`, and the `metrics-instrumentation` skill |
+| Endpoints and permissions | `permissions.md` |
+| A filter field or `FieldType` | `filter-field-types.md` |
+| Tests | `testing.md` |
+
+Non-negotiables (each blocks a review):
+
+- **Workspace isolation**: every query binds `workspace_id` (cluster-wide jobs excepted, see `SKILL.md` → Workspace
+  Isolation), every Redis key includes it, shared queues can't let one workspace affect another, and endpoints verify
+  id ownership.
+- **Stateless services**: state lives in MySQL, ClickHouse or (if losable) Redis, not in service fields, which
+  diverge across instances and are lost on restart.
+- **No class dependency cycles**: move the shared piece so the dependency runs one way.
+- **One execution model per flow**: reactive end to end; only entry points subscribe and own schedulers.
+- **No blocking call on a reactive thread**: every shape in the "Critical" list of the `reactive-threading` skill.
+- **SQL never assembled from strings**: values are bound, varying parts are template conditionals (`SKILL.md` → SQL
+  Query Construction).
+- **Tunables in `config.yml`**: with env vars, defaults only there, mirrored in `config-test.yml`.
+- **New ClickHouse tables and columns**: a `CODEC` on every column, `PARTITION BY` on every table, no `Nullable`
+  (sentinels instead), see `clickhouse.md`, `storage.md` and `migrations.md`.
+- **MySQL query plans**: every new or changed query has an index serving it, with `EXPLAIN` evidence in the PR
+  (`mysql.md`).
+- **Secure defaults**: security-relevant settings ship strict; relaxing one is an operator opt-in (`config.md`).
+- **Public repository**: no customer names, workspace ids or production figures in code, comments, docs, PRs,
+  commits or issues.
+
 ## Build, Test, and Development Commands
 
 See also `../../AGENTS.md#build-test-and-development-commands` for full monorepo commands.
@@ -45,7 +86,8 @@ See also `../../AGENTS.md#build-test-and-development-commands` for full monorepo
 
 - Frameworks: JUnit, Mockito, and Testcontainers under Maven test lifecycle.
 - Test naming: `*Test.java` in `src/test/java` (use descriptive class names for integration boundaries).
-- Add/adjust tests for changed behavior before PR.
+- Add/adjust tests for changed behavior before PR, following `.agents/skills/opik-backend/testing.md` (black box
+  first, which overrides the root "unit tests first" default).
 - For cross-stack changes, validate locally with the backend running and required services (MySQL, ClickHouse, Redis) available.
 
 ## Agent Contribution Workflow

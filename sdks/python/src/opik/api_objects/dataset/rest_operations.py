@@ -571,7 +571,7 @@ def create_initial_test_suite_version(
     dataset_id: str,
     evaluators: List[llm_judge.LLMJudge],
     exec_policy: execution_policy.ExecutionPolicy,
-) -> None:
+) -> dataset_version_public.DatasetVersionPublic:
     """
     Create the first version for a test suite that has no versions yet.
     Uses override=True since there is no base version to build on.
@@ -580,19 +580,9 @@ def create_initial_test_suite_version(
         "change_description": "Suite created via SDK",
     }
     if evaluators:
-        request["evaluators"] = [
-            {
-                "name": e.name,
-                "type": "llm_judge",
-                "config": e.to_config().model_dump(by_alias=True),
-            }
-            for e in evaluators
-        ]
-    request["execution_policy"] = {
-        "runs_per_item": exec_policy.get("runs_per_item", 1),
-        "pass_threshold": exec_policy.get("pass_threshold", 1),
-    }
-    rest_client.datasets.apply_dataset_item_changes(
+        request["evaluators"] = _evaluators_payload(evaluators)
+    request["execution_policy"] = _execution_policy_payload(exec_policy)
+    return rest_client.datasets.apply_dataset_item_changes(
         id=dataset_id, request=request, override=True
     )
 
@@ -619,21 +609,62 @@ def update_test_suite_dataset(
     """
     request: Dict[str, Any] = {
         "base_version": base_version_id,
-        "evaluators": [
-            {
-                "name": e.name,
-                "type": "llm_judge",
-                "config": e.to_config().model_dump(by_alias=True),
-            }
-            for e in evaluators
-        ],
-        "execution_policy": {
-            "runs_per_item": exec_policy.get("runs_per_item", 1),
-            "pass_threshold": exec_policy.get("pass_threshold", 1),
-        },
+        "evaluators": _evaluators_payload(evaluators),
+        "execution_policy": _execution_policy_payload(exec_policy),
     }
     if change_description:
         request["change_description"] = change_description
     rest_client.datasets.apply_dataset_item_changes(
         id=dataset_id, request=request, override=False
     )
+
+
+def apply_test_suite_item_changes(
+    rest_client: OpikApi,
+    dataset_id: str,
+    base_version_id: str,
+    added_items: List[Dict[str, Any]],
+    edited_items: List[Dict[str, Any]],
+    deleted_ids: List[str],
+    change_description: str,
+    evaluators: Optional[List[llm_judge.LLMJudge]] = None,
+    exec_policy: Optional[execution_policy.ExecutionPolicy] = None,
+) -> None:
+    """Add, edit and delete test suite items in one new version. Suite-level
+    evaluators and execution policy change too when they are given."""
+    request: Dict[str, Any] = {
+        "base_version": base_version_id,
+        "added_items": added_items,
+        "edited_items": edited_items,
+        "deleted_ids": deleted_ids,
+        "change_description": change_description,
+    }
+    if evaluators is not None:
+        request["evaluators"] = _evaluators_payload(evaluators)
+    if exec_policy is not None:
+        request["execution_policy"] = _execution_policy_payload(exec_policy)
+    rest_client.datasets.apply_dataset_item_changes(
+        id=dataset_id, request=request, override=False
+    )
+
+
+def _evaluators_payload(
+    evaluators: List[llm_judge.LLMJudge],
+) -> List[Dict[str, Any]]:
+    return [
+        {
+            "name": e.name,
+            "type": "llm_judge",
+            "config": e.to_config().model_dump(by_alias=True),
+        }
+        for e in evaluators
+    ]
+
+
+def _execution_policy_payload(
+    exec_policy: execution_policy.ExecutionPolicy,
+) -> Dict[str, int]:
+    return {
+        "runs_per_item": exec_policy.get("runs_per_item", 1),
+        "pass_threshold": exec_policy.get("pass_threshold", 1),
+    }

@@ -195,6 +195,7 @@ the standard OpenTelemetry API on any span.
 | --- | --- |
 | `opik.project_name` | Sends the span to this project instead of the project in the `projectName` header. Set it as a resource attribute, so that every span has it. See [Routing spans to a project](#routing-spans-to-a-project). |
 | `opik.environment` | Sets the environment of the span, and of the trace on its root span. Opik also reads the standard `deployment.environment.name` attribute. See [Setting the environment](#setting-the-environment). |
+| `opik.span_type` | Sets the span type: `general`, `llm`, `tool` or `guardrail`. It takes precedence over the type Opik infers from the other attributes. Opik ignores any other value. |
 | `opik.tags` | Adds tags to the span. On the root span, Opik also adds the tags to the trace, so you can filter your traces by tag. |
 | `opik.metadata.<key>` | Adds `<key>` to the metadata of the span. The metadata of the root span also becomes the metadata of the trace. |
 | `thread_id` | Groups traces into one conversational thread. See [Multi-turn conversations](/evaluation/evaluate_threads). |
@@ -239,6 +240,18 @@ To set it for every span that a process sends, use a resource attribute:
 ```bash
 export OTEL_RESOURCE_ATTRIBUTES="deployment.environment.name=staging"
 ```
+
+### Resource attributes and instrumentation scope
+
+Opik adds the resource attributes of each span, such as `service.name`, `service.version` or `k8s.pod.name`, to the
+metadata of the span under their own names. The root span passes them to the trace. The name and version of the
+instrumentation scope are added as `otel.scope.name` and `otel.scope.version`.
+
+- When the span sets the same metadata key, for example with `opik.metadata.service.name`, the span value is kept.
+- Only namespaced attributes, whose name contains a dot as in the OpenTelemetry resource conventions, are added.
+  `opik.*` resource attributes, such as `opik.project_name`, are instructions to Opik and are not added.
+- Metadata keys that Opik acts on, such as `thread_id` or `gen_ai.operation.name`, are not added from the resource,
+  so a resource attribute doesn't change how Opik processes the spans. Set them on the span instead.
 
 ### Routing spans to a project
 

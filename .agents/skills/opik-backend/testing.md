@@ -1,6 +1,41 @@
 # Backend Testing Patterns
 
+## Test Level: Black Box First
+
+For the backend this overrides the root `AGENTS.md` "unit tests first" default.
+
+- Test through the feature's entry points: resources (HTTP), jobs and subscribers, with the real stores from
+  Testcontainers.
+- Add no DAO or service integration test that a black-box test covers. A PR that adds the black-box test removes the
+  layer tests it replaces for the code the PR changes; tests outside its scope stay.
+- No `Jdbi`, `ConnectionFactory`, ClickHouse client or raw SQL to seed or assert data in tests. Exceptions: query-plan
+  gates (`EXPLAIN`), migration tests and storage-topology checks, which test the database itself.
+- Seed data through the API or the service write path; a raw insert skips its defaults and routing and stops
+  following schema changes. A fixture writes only what the API can't, owns its destination, and says why in its
+  Javadoc.
+- Pure logic (math, parsing, classification) gets direct unit tests with no mocks.
+- More than ~5 mocks, or a test longer than ~1.5× its class, means the class does too much: split the class (see
+  [design.md](design.md)).
+- No test-only constructors or seams in production code (see [design.md](design.md#service-layer)).
+
+## What Not to Test
+
+- Don't test that annotations or `@AssertTrue` work. Put real logic in a reusable constraint and test it once.
+- Shared machinery (retries, deadlines, redirects, connection reuse) is tested once. A new caller asserts only its own
+  behaviour.
+- Never use implementation constants (`Class.MAX_*`) as expected values. Set the value explicitly in the test config
+  or request and assert against that.
+
+## External Services
+
+- Stub HTTP services with WireMock (or the JDK `HttpServer`); a hand-written `new ServerSocket(` server is hundreds of
+  lines to maintain.
+- Validate every endpoint's request and response against the service's vendored contract (see
+  [http-clients.md](http-clients.md#answers-and-contracts)).
+
 ## Test Data with PODAM
+
+Values are random (see [Random Values Over Hand-Picked Ones](#random-values-over-hand-picked-ones)).
 
 ```java
 import com.comet.opik.podam.PodamFactoryUtils;
@@ -11,12 +46,15 @@ private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
 void createUser() {
     var request = podamFactory.manufacturePojo(UserCreateRequest.class)
         .toBuilder()
-        .name("John Doe")  // Override only what matters for test
+        .name(RandomStringUtils.secure().nextAlphanumeric(32))
         .build();
 
     // ...
 }
 ```
+
+Ids and `uuid_from_time` bounds are UUIDv7: generate them as in [SKILL.md](SKILL.md#generating-uuids)
+(`TestIdGeneratorFactory` in tests), never `UUID.randomUUID()`.
 
 **Utility methods:**
 
@@ -27,7 +65,7 @@ void createUser() {
 
 Use a random value wherever the test doesn't depend on a specific one. Fixed values hide bugs that
 only pass for that value (a hard-coded `1`, an empty message, a timestamp the code happens to round
-the same way).
+the same way), and fixed literals (`"workspace-1"`, `"John Doe"`) hide collisions between tests.
 
 - **Entities**: a PODAM instance plus `toBuilder()` for the fields that matter, not a hand-built
   `Trace.builder()...build()`.
@@ -49,7 +87,8 @@ var trace = Trace.builder().id(UUID.randomUUID()).name("trace").build();
 var exception = new RuntimeException("boom");
 ```
 
-Then assert the whole object (see "Assertion Patterns"), so the random values are actually checked.
+Build objects with builders inline; no telescoping helper methods. Then assert the whole object (see "Assertion
+Patterns"), so the random values are actually checked.
 
 ## Mockito: Match Exact Arguments
 
@@ -111,24 +150,23 @@ var expectedValues = new ArrayList<>(actualValues);
 expectedValues.sort(Comparator.naturalOrder());
 assertThat(actualValues).isEqualTo(expectedValues);
 
-// ✅ GOOD - Test against known data
-var page = api.findSorted("name", "ASC");
-assertThat(page.content())
-    .extracting(Entity::getName)
-    .containsExactly("Alice", "Bob", "Charlie");
-
-// ✅ GOOD - Use AssertJ sorting assertions
-assertThat(page.content())
-    .extracting(Entity::getName)
-    .isSorted();
-
-// ✅ GOOD - Compare against independently sorted original
-var expectedOrder = originalEntities.stream()
-    .sorted(comparator)
-    .map(Entity::getId)
+// ✅ GOOD - expected built independently, in the API's order; whole objects compared
+var expectedEntities = createdEntities.stream()
+    .sorted(Comparator.comparing(Entity::name))
     .toList();
-assertThat(actualOrder).isEqualTo(expectedOrder);
+
+var actualPage = api.findSorted("name", "ASC");
+
+assertThat(actualPage.content()).containsExactlyElementsOf(expectedEntities);
+
+// ❌ BAD - asserts one field only; a row with the right name and wrong data passes
+assertThat(actualPage.content())
+    .extracting(Entity::name)
+    .isSorted();
 ```
+
+Build the expected list in the order the API promises. Never sort, filter or reshape the actual result, and don't
+`extracting(...)` ids or single fields out of it.
 
 ## Sorting / Pagination / Field-Exclusion SQL Changes — Coverage Bar
 
@@ -206,14 +244,12 @@ Awaitility.await()
 
 ## Assertion Patterns
 
-```java
-// Spot checks against literals - fine, this is not an object comparison
-assertThat(result.getName()).isEqualTo("John Doe");
-assertThat(result.getId()).isNotBlank();
+Extract the values under test into `actualX` and `expectedX` variables, then assert on them.
 
-// Exception assertions
+```java
+// Exception assertions: the exact type, not a supertype
 assertThatThrownBy(() -> service.create(invalid))
-    .isInstanceOf(BadRequestException.class)
+    .isExactlyInstanceOf(BadRequestException.class)
     .hasMessageContaining("Name is required");
 ```
 
@@ -328,10 +364,8 @@ assertThat(page.content().get(0).name()).isEqualTo("Alice");
 assertThat(page.content().get(1).name()).isEqualTo("Bob");
 assertThat(page.content().get(2).name()).isEqualTo("Charlie");
 
-// ✅ GOOD - order matters (sorting/pagination tests)
-assertThat(page.content())
-    .extracting(Entity::getName)
-    .containsExactly("Alice", "Bob", "Charlie");
+// ✅ GOOD - order matters (sorting/pagination tests): whole objects, expected in API order
+assertThat(page.content()).containsExactly(expectedFirst, expectedSecond, expectedThird);
 
 // ✅ GOOD - order is not part of the contract
 assertThat(actual).containsExactlyInAnyOrderElementsOf(expected);
@@ -429,8 +463,6 @@ This is the same escalation rule as for single objects, not a separate one: plai
 
 ### When Per-Field Assertions Are Still Right
 
-- **Spot checks against literals** — `assertThat(result.getName()).isEqualTo("John Doe")` is not
-  an object comparison at all.
 - **Non-equality semantics** — `isAfter`, `isNotNull`, `isNotBlank`, `hasMessageContaining`.
 - **Deliberately narrow assertions on an ignored field**, as shown above.
 

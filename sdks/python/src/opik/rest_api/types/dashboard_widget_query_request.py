@@ -18,6 +18,16 @@ class DashboardWidgetQueryRequest(UniversalBaseModel):
     End of the date range, bound to {{window_end}} in the dashboard saved query. Omit for now.
     """
 
+    input: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    For a view widget: the name of the view input whose saved query to run.
+    """
+
+    version: typing.Optional[int] = pydantic.Field(default=None)
+    """
+    For a view widget: the version of the widget's view to read the input from. Omit for the version the saved widget pins.
+    """
+
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2
     else:
