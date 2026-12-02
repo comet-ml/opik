@@ -14,7 +14,7 @@ import { ExperimentItem } from "@/types/datasets";
 import { Thread, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
-import { GenAIPart, getGenAIPartsPreview } from "@/lib/genai";
+import { GenAIPart, getGenAIPartsPreview, isGenAIPart } from "@/lib/genai";
 
 const MESSAGES_DIVIDER = `\n\n  ----------------- \n\n`;
 
@@ -762,7 +762,7 @@ const extractGenAIPartsPreviewFromTruncatedJson = (
   // GenAI semantic-convention parts carry a type; other formats such as Gemini's
   // `parts: [{ text }]` are left to the generic field scan
   const parts = extractPartsFromTruncatedJson(jsonString.slice(start, end));
-  if (!parts.some((part) => isObject(part) && isString(get(part, "type")))) {
+  if (!parts.some(isGenAIPart)) {
     return undefined;
   }
   return getGenAIPartsPreview(parts) ?? null;

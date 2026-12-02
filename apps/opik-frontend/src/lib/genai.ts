@@ -24,14 +24,17 @@ export interface GenAITextPart extends GenAIPart {
   content: string;
 }
 
+/** A GenAI semantic-convention part: an object with a string `type`. */
+export const isGenAIPart = (
+  part: unknown,
+): part is GenAIPart & { type: string } =>
+  isObject(part) && isString((part as GenAIPart).type);
+
 export const isGenAITextPart = (
   part: unknown,
   types: string[] = ["text"],
 ): part is GenAITextPart =>
-  isObject(part) &&
-  isString((part as GenAIPart).type) &&
-  types.includes((part as GenAIPart).type as string) &&
-  isString((part as GenAIPart).content);
+  isGenAIPart(part) && types.includes(part.type) && isString(part.content);
 
 const findLastNonEmptyContent = (
   parts: unknown[],
@@ -69,9 +72,7 @@ export const getGenAIPartsPreview = (parts: unknown[]): string | undefined => {
   const labelled = findLast(
     parts,
     (part): part is GenAIPart =>
-      isObject(part) &&
-      isString((part as GenAIPart).type) &&
-      !["text", "reasoning"].includes((part as GenAIPart).type as string),
+      isGenAIPart(part) && !["text", "reasoning"].includes(part.type),
   );
   return labelled ? getGenAIPartLabel(labelled) : undefined;
 };
