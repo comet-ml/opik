@@ -29,7 +29,6 @@ type ViewWidgetActionsMenuProps = {
   version?: number;
   onRefresh?: () => void;
   onEditInOllie?: () => void;
-  onDuplicateInOllie?: () => void;
 };
 
 const ViewWidgetActionsMenu: React.FunctionComponent<
@@ -42,7 +41,6 @@ const ViewWidgetActionsMenu: React.FunctionComponent<
   version,
   onRefresh,
   onEditInOllie,
-  onDuplicateInOllie,
 }) => {
   const [open, setOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -91,6 +89,23 @@ const ViewWidgetActionsMenu: React.FunctionComponent<
               Edit in Ollie
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem
+            onClick={run(() => duplicateWidget(sectionId, widgetId))}
+          >
+            <Copy className="mr-2 size-4" />
+            Duplicate
+          </DropdownMenuItem>
+          <DashboardWidgetMoveMenuItem
+            sectionId={sectionId}
+            widgetId={widgetId}
+          />
+          {(onRefresh || (viewId && version)) && <DropdownMenuSeparator />}
+          {onRefresh && (
+            <DropdownMenuItem onClick={run(onRefresh)}>
+              <RefreshCw className="mr-2 size-4" />
+              Refresh
+            </DropdownMenuItem>
+          )}
           {viewId && version && (
             <ViewVersionHistory
               viewId={viewId}
@@ -101,31 +116,6 @@ const ViewWidgetActionsMenu: React.FunctionComponent<
               }}
             />
           )}
-          {onRefresh && (
-            <DropdownMenuItem onClick={run(onRefresh)}>
-              <RefreshCw className="mr-2 size-4" />
-              Refresh
-            </DropdownMenuItem>
-          )}
-          {(onEditInOllie || onRefresh || (viewId && version)) && (
-            <DropdownMenuSeparator />
-          )}
-          <DropdownMenuItem
-            onClick={run(() => duplicateWidget(sectionId, widgetId))}
-          >
-            <Copy className="mr-2 size-4" />
-            Duplicate
-          </DropdownMenuItem>
-          {onDuplicateInOllie && (
-            <DropdownMenuItem onClick={run(onDuplicateInOllie)}>
-              <Copy className="mr-2 size-4" />
-              Duplicate in Ollie
-            </DropdownMenuItem>
-          )}
-          <DashboardWidgetMoveMenuItem
-            sectionId={sectionId}
-            widgetId={widgetId}
-          />
           <DropdownMenuSeparator />
           <DropdownMenuItem
             variant="destructive"

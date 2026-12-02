@@ -2,7 +2,7 @@
 
 A Helm chart for Comet Opik
 
-![Version: 2.4.1](https://img.shields.io/badge/Version-2.4.1-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.4.1](https://img.shields.io/badge/AppVersion-2.4.1-informational?style=flat-square)
+![Version: 2.4.2](https://img.shields.io/badge/Version-2.4.2-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.4.2](https://img.shields.io/badge/AppVersion-2.4.2-informational?style=flat-square)
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/opik)](https://artifacthub.io/packages/search?repo=opik)
 
 # Run Comet Opik with Helm
@@ -420,6 +420,7 @@ Call opik api on http://localhost:5173/api
 | component.frontend.ingress.tls.secretName | string | `""` |  |
 | component.frontend.keepaliveRequests | int | `100` |  |
 | component.frontend.keepaliveTimeout | string | `"60s"` |  |
+| component.frontend.logFormats | object | `{}` | Custom nginx access log formats (name: format) for NGINX_ACCESS_LOG_FORMAT. They replace the image's logger-json and main. Use $log_request, $log_uri and $log_referer, which mask secret query parameters, rather than $request, $request_uri and $http_referer. |
 | component.frontend.maps | list | `[]` |  |
 | component.frontend.metrics.enabled | bool | `false` |  |
 | component.frontend.podDisruptionBudget.enabled | bool | `false` |  |
