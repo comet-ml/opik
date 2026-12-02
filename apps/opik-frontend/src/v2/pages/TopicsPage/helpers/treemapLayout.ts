@@ -119,16 +119,60 @@ const isLower = (a: Cost, b: Cost) =>
     ? a.content < b.content
     : a.aspect < b.aspect - EPSILON;
 
-// A strip holds at most this many cells; the map shows up to 10 topics, so the search below stays small.
+// A strip holds at most this many cells.
 const MAX_STRIP = 4;
 
 // The first strip is a row along the top, as in the design; the space below it takes rows or columns.
 const FIRST_STRIP = [true];
 const NEXT_STRIP = [true, false];
 
+// The exhaustive search below grows fast with the cell count (about 2 ms for 10 cells, 50 ms for 20). Above this
+// many cells the layout takes the greedy strips instead.
+const MAX_SEARCH_CELLS = 12;
+
+const worstAspect = (areas: number[], strip: Strip, box: TreemapRect) => {
+  const thickness = stripThickness(strip, box);
+  let worst = 0;
+  for (let i = strip.start; i < strip.end; i++) {
+    const length = areas[i] / thickness;
+    worst = Math.max(worst, length / thickness, thickness / length);
+  }
+  return worst;
+};
+
+// Squarified strips: each strip lies along the shorter side of the space left (the first one is a row) and takes the
+// next cell while that keeps its cells squarer.
+const greedyStrips = (areas: number[], box: TreemapRect, gap: number) => {
+  const strips: Strip[] = [];
+  let cost: Cost = { content: 0, aspect: 0 };
+  let rest = box;
+  let start = 0;
+  while (start < areas.length) {
+    const isRow = start === 0 || rest.width < rest.height;
+    let strip: Strip = { start, end: start + 1, area: areas[start], isRow };
+    while (strip.end < areas.length && strip.end - start < MAX_STRIP) {
+      const longer = {
+        ...strip,
+        end: strip.end + 1,
+        area: strip.area + areas[strip.end],
+      };
+      if (worstAspect(areas, longer, rest) > worstAspect(areas, strip, rest)) {
+        break;
+      }
+      strip = longer;
+    }
+    strips.push(strip);
+    cost = addStripCost(areas, strip, rest, gap, cost);
+    rest = restOfBox(rest, stripThickness(strip, rest), isRow);
+    start = strip.end;
+  }
+  return { strips, cost };
+};
+
 // The best split of the ordered cells into strips of 1 to MAX_STRIP cells: the fewest cells without their metrics,
 // then the squarest cells. Branches that already cost more than the best are cut.
 const searchStrips = (areas: number[], box: TreemapRect, gap: number) => {
+  if (areas.length > MAX_SEARCH_CELLS) return greedyStrips(areas, box, gap);
   let best: { strips: Strip[]; cost: Cost } | null = null;
   const strips: Strip[] = [];
 
