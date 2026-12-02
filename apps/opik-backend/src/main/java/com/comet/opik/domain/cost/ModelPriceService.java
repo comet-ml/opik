@@ -10,6 +10,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.cache.CacheEvict;
 import com.comet.opik.infrastructure.cache.Cacheable;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
+import com.comet.opik.utils.Offload;
 import com.google.inject.ImplementedBy;
 import com.google.inject.Singleton;
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -22,7 +23,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.jdbi.v3.core.statement.SqlStatements;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
-import reactor.core.scheduler.Schedulers;
 import reactor.util.context.ContextView;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
@@ -110,11 +110,11 @@ class ModelPriceServiceImpl implements ModelPriceService {
     @Override
     @Cacheable(name = CACHE_NAME, key = "'organization-' + $organizationId", returnType = ModelPriceList.class)
     public Mono<ModelPriceList> findOrganizationList(@NonNull String organizationId) {
-        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY, handle -> {
+        return Offload.blocking(() -> transactionTemplate.inTransaction(READ_ONLY, handle -> {
             // A caller that times out only stops waiting, so without this a slow query would keep its connection
             handle.configure(SqlStatements.class, statements -> statements.setQueryTimeout(loadQueryTimeoutSeconds));
             return store.load(handle, organizationId);
-        })).subscribeOn(Schedulers.boundedElastic());
+        }));
     }
 
     // A Mono, not a plain value, so the cache interceptor evicts inside the chain, before the response goes out; a
@@ -125,7 +125,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
     public Mono<ModelPriceReplaceResult> replaceAll(@NonNull String organizationId,
             @NonNull ModelPriceReplaceRequest request,
             @NonNull String userName) {
-        return Mono.fromCallable(() -> {
+        return Offload.blocking(() -> {
             var validation = validate(request);
             var result = transactionTemplate.inTransaction(WRITE, handle -> store.replaceAll(handle, organizationId,
                     validation.rows(), request.expectedVersion(), userName));
@@ -135,34 +135,32 @@ class ModelPriceServiceImpl implements ModelPriceService {
                 log.info("Model prices unchanged, organization '{}', version '{}'", organizationId, result.version());
             }
             return result.toBuilder().warnings(validation.warnings()).build();
-        }).subscribeOn(Schedulers.boundedElastic());
+        });
     }
 
     @Override
     public Mono<ModelPriceReplaceResult> previewReplaceAll(@NonNull String organizationId,
             @NonNull ModelPriceReplaceRequest request) {
-        return Mono.fromCallable(() -> {
+        return Offload.blocking(() -> {
             var validation = validate(request);
             return transactionTemplate.inTransaction(READ_ONLY, handle -> store.previewReplaceAll(handle,
                     organizationId, validation.rows(), request.expectedVersion()))
                     .toBuilder()
                     .warnings(validation.warnings())
                     .build();
-        }).subscribeOn(Schedulers.boundedElastic());
+        });
     }
 
     @Override
     public Mono<ModelPriceRows> findRows(@NonNull String organizationId) {
-        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY,
-                handle -> store.findRows(handle, organizationId)))
-                .subscribeOn(Schedulers.boundedElastic());
+        return Offload.blocking(() -> transactionTemplate.inTransaction(READ_ONLY,
+                handle -> store.findRows(handle, organizationId)));
     }
 
     @Override
     public Mono<ModelPriceHistoryPage> findHistory(@NonNull String organizationId, int page, int size) {
-        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY,
-                handle -> store.findHistory(handle, organizationId, page, size)))
-                .subscribeOn(Schedulers.boundedElastic());
+        return Offload.blocking(() -> transactionTemplate.inTransaction(READ_ONLY,
+                handle -> store.findHistory(handle, organizationId, page, size)));
     }
 
     @Override
