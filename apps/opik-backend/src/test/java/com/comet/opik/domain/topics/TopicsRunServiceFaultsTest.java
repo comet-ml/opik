@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.redisson.api.RedissonReactiveClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -41,6 +42,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.ToIntFunction;
 
 import static com.comet.opik.domain.topics.TopicsMetricsReader.points;
 import static com.comet.opik.domain.topics.TopicsMetricsReader.sum;
@@ -65,7 +67,7 @@ import static org.mockito.Mockito.when;
  * The run service when a store fails or stalls on cue, which the containers of {@link TopicsRunServiceTest}
  * can't do: a failing window read, save or mark, the retried trace_topics insert, and the run and insert timeouts on
  * virtual time. The stores are mocked; the run reads the fixture's window, so its steps are the real ones. Also the
- * prototype check and the time bounds of the window read and the insert.
+ * prototype check and the time bounds of the window read and the insert, and a labelling run whose pass fails.
  */
 @DisplayName("topics run service faults")
 class TopicsRunServiceFaultsTest {
@@ -171,6 +173,38 @@ class TopicsRunServiceFaultsTest {
             assertThat(point.get("workspace_id")).isEqualTo(workspaceId);
             assertThat(point.get("workspace_name")).isEqualTo(workspaceName);
         });
+    }
+
+    @Test
+    @DisplayName("a labelling run whose pass fails is marked failed with internal, and is not ended saved")
+    @SuppressWarnings("unchecked")
+    void labelsRunWhenPassFailsFailsWithInternal() {
+        var store = mock(TopicRunStore.class);
+        var labelService = mock(TopicWindowLabelService.class);
+        var planner = mock(TopicsRunPlanner.class);
+        var subscriber = new TopicsRunSubscriber(TestConfigUtils.loadConfigTest().getTopics(),
+                mock(RedissonReactiveClient.class), store, mock(TopicsRunService.class), labelService, planner,
+                mock(TopicsRunPublisher.class));
+        var message = TopicsRunMessage.builder().runId(runId).workspaceId(workspaceId).projectId(projectId)
+                .mode(TopicProject.RunMode.LABELS).build();
+        when(store.claim(eq(message), any())).thenReturn(Mono.just(true));
+        when(store.resolveWorkspace(workspaceId)).thenReturn(Mono.just(workspace));
+        when(store.heartbeat(message)).thenReturn(Mono.just(true));
+        when(store.endCancelled(workspaceId, projectId, runId)).thenReturn(Mono.empty());
+        when(store.write(any())).thenReturn(Mono.just(true));
+        when(labelService.labelWindow(eq(projectId), any(), eq(LabelTrigger.RESUME)))
+                .thenReturn(Mono.just(LabelPassOutcome.FAILED));
+        when(planner.planAfterRun()).thenReturn(Mono.empty());
+
+        subscriber.processEvent(message).block();
+
+        ArgumentCaptor<ToIntFunction<TopicProjectDAO>> write = ArgumentCaptor.forClass(ToIntFunction.class);
+        verify(store).write(write.capture());
+        write.getValue().applyAsInt(projectDAO);
+        verify(projectDAO).markFailed(eq(workspaceId), eq(projectId), eq(runId), any(),
+                eq(TopicProject.RunError.INTERNAL));
+        verify(store, never()).endLabels(any(), any());
+        verify(planner).planAfterRun();
     }
 
     @Test

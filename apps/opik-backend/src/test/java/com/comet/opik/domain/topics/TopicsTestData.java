@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
@@ -51,6 +52,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 public final class TopicsTestData {
 
     public static final String GENERATE_PATH = "/v1/generate";
+    private static final String ROWS_OF_RUN = """
+            SELECT trace_id, count() AS rows
+            FROM trace_topics
+            WHERE workspace_id = :workspace_id AND project_id = :project_id AND run_id = :run_id
+            GROUP BY trace_id
+            """;
 
     /** Declared first: {@link #RUN_ID} and other static ids draw from it during class initialisation. */
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
@@ -332,7 +339,7 @@ public final class TopicsTestData {
      * One raw run row of {@code trace_topics} with its version and soft-delete marker, as no production write sets
      * them.
      */
-    void insertTraceTopic(String workspaceId, UUID projectId, UUID traceId, Instant traceCreatedAt, UUID topicId,
+    public void insertTraceTopic(String workspaceId, UUID projectId, UUID traceId, Instant traceCreatedAt, UUID topicId,
             Instant lastUpdatedAt, int isDeleted) {
         insertTraceTopic(workspaceId, projectId, traceId, traceCreatedAt, topicId, TraceTopic.Source.RUN,
                 lastUpdatedAt, isDeleted);
@@ -366,7 +373,7 @@ public final class TopicsTestData {
      * A tombstone ({@code is_deleted = 1}) for each of the traces' vector rows, stamped {@code offsetSeconds} from now,
      * as no production write sets one yet.
      */
-    void insertVectorTombstones(String workspaceId, UUID projectId, List<UUID> traceIds, int offsetSeconds) {
+    public void insertVectorTombstones(String workspaceId, UUID projectId, List<UUID> traceIds, int offsetSeconds) {
         insertVectorRows(workspaceId, projectId, traceIds, "task_version", "addSeconds(now64(6), %d)"
                 .formatted(offsetSeconds), 1, "");
     }
@@ -400,7 +407,7 @@ public final class TopicsTestData {
     }
 
     /** A live task version 2 row for each of the traces, a copy of its version 1 row: a relabel. */
-    void relabel(String workspaceId, UUID projectId, List<UUID> traceIds) {
+    public void relabel(String workspaceId, UUID projectId, List<UUID> traceIds) {
         insertVectorRows(workspaceId, projectId, traceIds, "2", "now64(6)", 0, "AND task_version = 1");
     }
 
@@ -426,7 +433,7 @@ public final class TopicsTestData {
      * The distinct {@code max_threads}, {@code max_rows_to_read}, {@code priority} and {@code max_execution_time} the
      * workspace's finished {@code queryName} queries ran with, an empty string for a setting left at its default.
      */
-    List<List<String>> queryGuards(String queryName, String workspaceId) {
+    public List<List<String>> queryGuards(String queryName, String workspaceId) {
         return queryLogSettings(queryName, workspaceId, "max_threads", "max_rows_to_read", "priority",
                 "max_execution_time");
     }
@@ -447,6 +454,19 @@ public final class TopicsTestData {
                 .block();
     }
 
+    /** The raw {@code trace_topics} rows of the run per trace, before any merge dedupes them. */
+    public Map<UUID, Long> rowsOfRun(String workspaceId, UUID projectId, UUID runId) {
+        return clickHouseTemplate.nonTransaction(connection -> Flux.from(connection.createStatement(ROWS_OF_RUN)
+                .bind("workspace_id", workspaceId)
+                .bind("project_id", projectId.toString())
+                .bind("run_id", runId.toString())
+                .execute())
+                .flatMap(result -> result.map((row, metadata) -> Map.entry(
+                        UUID.fromString(row.get("trace_id", String.class)), row.get("rows", Long.class))))
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue))
+                .block();
+    }
+
     /** Every {@code trace_topics} row of the project, before any merge dedupes them. */
     long traceTopicRows(String workspaceId, UUID projectId) {
         return clickHouseTemplate.nonTransaction(connection -> Mono.from(connection.createStatement("""
@@ -460,7 +480,7 @@ public final class TopicsTestData {
     }
 
     /** The distinct values of the named settings the workspace's finished {@code queryName} queries ran with. */
-    List<List<String>> queryLogSettings(String queryName, String workspaceId, String... names) {
+    public List<List<String>> queryLogSettings(String queryName, String workspaceId, String... names) {
         return clickHouseTemplate.nonTransaction(connection -> Mono
                 .from(connection.createStatement("SYSTEM FLUSH LOGS").execute())
                 .flatMap(result -> Mono.from(result.getRowsUpdated()))
