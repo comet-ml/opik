@@ -69,6 +69,11 @@ const ClassifierModelSelect: React.FunctionComponent<
     () => buildModelOptions(models, value, isSuccess),
     [models, value, isSuccess],
   );
+  // The prompt the check will ask, shown so a policy can be configured without opening the model.
+  const selectedModel = useMemo(
+    () => models.find((model) => model.id === value),
+    [models, value],
+  );
   const isUnavailable = Boolean(
     options.find((option) => option.value === value)?.unavailable,
   );
@@ -132,6 +137,20 @@ const ClassifierModelSelect: React.FunctionComponent<
           </div>
         </SelectContent>
       </Select>
+      {selectedModel && (
+        <div className="rounded-md border border-border bg-primary-foreground px-3 py-2">
+          <div className="comet-body-xs-accented text-light-slate">
+            The model&apos;s prompt
+          </div>
+          <p className="comet-body-s mt-1 whitespace-pre-wrap break-words text-foreground">
+            {selectedModel.config.prompt}
+          </p>
+          <Description className="mt-1 block">
+            Asked as it is by this model. Edit it on the Models tab; the change
+            applies to every rule that uses the model.
+          </Description>
+        </div>
+      )}
       {error ? (
         <FormErrorSkeleton>{error}</FormErrorSkeleton>
       ) : isUnavailable ? (

@@ -124,6 +124,8 @@ const GuardrailModelPanel: React.FunctionComponent<
 
   const isTraining = isModelTraining(model);
   const isUsable = isModelUsable(model);
+  // Trained, or training, on the prompt as it is: a model that has never been submitted has nothing to lose.
+  const isTrainedOnPrompt = Boolean(model.latest_run);
   const usedBy = useMemo(
     () =>
       policies.filter((policy) =>
@@ -293,6 +295,18 @@ const GuardrailModelPanel: React.FunctionComponent<
                           retrain; the next retrain trains on it.
                         </FormDescription>
                       )}
+                      {isTrainedOnPrompt &&
+                        field.value.trim() !== model.config.prompt && (
+                          <div className="comet-body-xs flex items-start gap-2 rounded-md bg-warning-box-bg p-2 text-warning-box-text">
+                            <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning-box-icon-text" />
+                            <span>
+                              This model was fine-tuned with its current prompt.
+                              Judging with a different one can change how well
+                              it performs; retrain on the new prompt to be sure
+                              of it.
+                            </span>
+                          </div>
+                        )}
                     </FormItem>
                   )}
                 />
