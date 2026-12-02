@@ -52,9 +52,6 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
-import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
-import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
-import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
@@ -121,10 +118,7 @@ class GuardrailsFineTuningToggleOffResourceTest {
         multipartClient = ClientBuilder.newClient().register(MultiPartFeature.class);
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, WORKSPACE_NAME, randomUUID().toString(),
                 randomUUID().toString());
-        wireMock.server().stubFor(post(urlPathEqualTo("/opik/workspace-features"))
-                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(API_KEY))
-                .willReturn(okJson("{\"workspaceName\":\"%s\",\"features\":{\"guardrails\":true}}"
-                        .formatted(WORKSPACE_NAME))));
+        AuthTestUtils.mockWorkspaceFeature(wireMock.server(), API_KEY, WORKSPACE_NAME, "guardrails", true);
     }
 
     @AfterAll
@@ -143,6 +137,10 @@ class GuardrailsFineTuningToggleOffResourceTest {
 
     private Response postJson(String path, Object body) {
         return withCredentials(client.target(baseURI + path).request()).post(Entity.json(body));
+    }
+
+    private Response putJson(String path, Object body) {
+        return withCredentials(client.target(baseURI + path).request()).put(Entity.json(body));
     }
 
     private static Map<String, Object> customClassifier(String key, String value) {
@@ -237,8 +235,17 @@ class GuardrailsFineTuningToggleOffResourceTest {
 
         var promptRule = Map.of("name", randomUUID().toString(),
                 "rules", List.of(customClassifier("prompt", "Is the text spam?")));
+        String policyId;
         try (var response = postJson("/v1/private/guardrails/policies", promptRule)) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_CREATED);
+            policyId = TestUtils.getIdFromLocation(response.getLocation()).toString();
+        }
+
+        // An update is gated as a create is.
+        try (var response = putJson("/v1/private/guardrails/policies/" + policyId, modelRule)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+            assertThat(response.readEntity(ErrorMessage.class).getMessage())
+                    .isEqualTo("Guardrail fine-tuning is not enabled");
         }
     }
 
