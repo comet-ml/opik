@@ -5,6 +5,9 @@ import com.comet.opik.api.Source;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.api.error.InvalidUUIDException.Reason;
+import com.comet.opik.api.filter.Operator;
+import com.comet.opik.api.filter.SpanField;
+import com.comet.opik.api.filter.SpanFilter;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -2120,6 +2123,53 @@ class OpenTelemetryResourceTest {
                     .startTime(startTime)
                     .endTime(Instant.ofEpochMilli(Duration.ofNanos(otelSpan.getEndTimeUnixNano()).toMillis()))
                     .environment("")
+                    .build();
+        }
+
+        @Test
+        @DisplayName("a resource attribute key containing a dot is filtered with the bracket form, the plain form reads it as nested")
+        void resourceAttributeWithDotIsFilteredWithBracketKey() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var filteredService = RandomStringUtils.secure().nextAlphanumeric(10);
+            var otherService = RandomStringUtils.secure().nextAlphanumeric(10);
+            var request = ExportTraceServiceRequest.newBuilder()
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(
+                                    Resource.newBuilder().addAttributes(attribute("service.name", filteredService)))
+                            .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(rootAndChild())))
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(Resource.newBuilder().addAttributes(attribute("service.name", otherService)))
+                            .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(rootAndChild())))
+                    .build();
+            sendBatch(Entity.entity(request.toByteArray(), "application/x-protobuf"), "application/x-protobuf",
+                    projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var allSpans = spanResourceClient.findSpans(workspaceName, okApikey, projectName, null, 1, 10, null,
+                    null, null, null, null).content();
+            var expectedSpans = allSpans.stream()
+                    .filter(span -> filteredService.equals(span.metadata().path("service.name").asText()))
+                    .toList();
+            assertThat(allSpans).hasSize(4);
+            assertThat(expectedSpans).hasSize(2);
+
+            var bracketKeySpans = spanResourceClient.findSpans(workspaceName, okApikey, projectName, null, 1, 10,
+                    null, null, List.of(metadataFilter("['service.name']", filteredService)), null, null).content();
+            var plainKeySpans = spanResourceClient.findSpans(workspaceName, okApikey, projectName, null, 1, 10,
+                    null, null, List.of(metadataFilter("service.name", filteredService)), null, null).content();
+
+            assertThat(bracketKeySpans).containsExactlyInAnyOrderElementsOf(expectedSpans);
+            assertThat(plainKeySpans).isEmpty();
+        }
+
+        private SpanFilter metadataFilter(String key, String value) {
+            return SpanFilter.builder()
+                    .field(SpanField.METADATA)
+                    .operator(Operator.EQUAL)
+                    .key(key)
+                    .value(value)
                     .build();
         }
 
