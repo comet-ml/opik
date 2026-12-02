@@ -8,7 +8,6 @@ from . import litellm_wrappers
 from .adk_otel_tracer import opik_adk_otel_tracer
 
 import google.adk.models
-from google.adk.models import lite_llm
 from google.adk import telemetry as adk_telemetry
 from google.adk.agents import base_agent
 
@@ -18,6 +17,7 @@ LOGGER = logging.getLogger(__name__)
 def patch_adk(
     distributed_headers: Optional[DistributedTraceHeadersDict] = None,
 ) -> None:
+    _patch_llm_response_create()
     _patch_adk_lite_llm()
     if semantic_version.SemanticVersion.parse(google.adk.__version__) >= "1.3.0":  # type: ignore
         _patch_adk_opentelemetry_tracers(
@@ -26,13 +26,20 @@ def patch_adk(
         _patch_adk_record_invocation()
 
 
-def _patch_adk_lite_llm() -> None:
+def _patch_llm_response_create() -> None:
     old_function = google.adk.models.LlmResponse.create
     if not hasattr(old_function, "opik_patched"):
         create_wrapper = llm_response_wrapper.LlmResponseCreateWrapper(old_function)
         google.adk.models.LlmResponse.create = create_wrapper
         google.adk.models.LlmResponse.create.opik_patched = True  # type: ignore
         LOGGER.debug("Patched LlmResponse.create")
+
+
+def _patch_adk_lite_llm() -> None:
+    try:
+        from google.adk.models import lite_llm
+    except ImportError:
+        return
 
     if hasattr(lite_llm, "LiteLLMClient") and hasattr(
         lite_llm.LiteLLMClient, "acompletion"

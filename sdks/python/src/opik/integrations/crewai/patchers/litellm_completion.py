@@ -20,8 +20,9 @@ def patch_litellm_completion(project_name: Optional[str] = None) -> None:
     """
     try:
         import litellm
-    except ImportError:
-        # CrewAI v1 calls providers through their own SDKs when LiteLLM is absent.
+    except ModuleNotFoundError as error:
+        if error.name != "litellm":
+            raise
         return
 
     import opik.integrations.litellm
