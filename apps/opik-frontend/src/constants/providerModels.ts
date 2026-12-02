@@ -229,6 +229,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "aion-labs/aion-rp-llama-3.1-8b",
     },
     {
+      value: PROVIDER_MODEL_TYPE.AMAZON_ERGO_1_0,
+      label: "amazon/ergo-1.0",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.AMAZON_NOVA_2_LITE_V1,
       label: "amazon/nova-2-lite-v1",
     },
@@ -1111,10 +1115,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "particle-ai/particle-1",
     },
     {
-      value: PROVIDER_MODEL_TYPE.PARTICLE_AI_PARTICLE_1_FREE,
-      label: "particle-ai/particle-1:free",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.PERCEPTRON_PERCEPTRON_MK1,
       label: "perceptron/perceptron-mk1",
     },
@@ -1351,20 +1351,16 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "sakana/sakana-namazu",
     },
     {
-      value: PROVIDER_MODEL_TYPE.SAO10K_L3_LUNARIS_8B,
-      label: "sao10k/l3-lunaris-8b",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.SAO10K_L3_1_EURYALE_70B,
-      label: "sao10k/l3.1-euryale-70b",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.SCALEDOWN_EXTRACT,
       label: "scaledown/extract",
     },
     {
       value: PROVIDER_MODEL_TYPE.SCALEDOWN_SUMMARIZE,
       label: "scaledown/summarize",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.SCALEDOWN_TOOLCALL_FREE,
+      label: "scaledown/toolcall:free",
     },
     {
       value: PROVIDER_MODEL_TYPE.STEPFUN_STEP_3_7_FLASH,
