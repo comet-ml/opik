@@ -124,7 +124,7 @@ def read_judge_score(value: Any) -> float:
     ``ValueError``, which every parser turns into a ``MetricComputationError``.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        raise ValueError(f"judge score must be a number, got {value!r}")
+        raise ValueError(f"judge score must be a number, got {type(value).__name__}")
     return float(value)
 
 

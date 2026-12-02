@@ -138,3 +138,11 @@ def test_judge_parser__numeric_score__parsed_to_its_value(
     result = parse(numeric_score)
 
     assert result.value == pytest.approx(judge_score * score_scale)
+
+
+@pytest.mark.parametrize("judge_reply", ["[1, 2]", '"just text"', "5"])
+def test_syc_eval_parser__non_object_reply__raises_metric_computation_error(
+    judge_reply,
+):
+    with pytest.raises(exceptions.MetricComputationError):
+        syc_eval_parser.parse_model_output(judge_reply, "metric")
