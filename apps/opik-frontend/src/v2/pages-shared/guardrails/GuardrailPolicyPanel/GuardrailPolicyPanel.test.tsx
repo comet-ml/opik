@@ -18,6 +18,10 @@ vi.mock("@/api/guardrail-policies/useGuardrailPolicyUpdateMutation", () => ({
   default: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("@/ui/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
+// The toggle is read through a query the panel does not own; here the deployment has no fine-tuning.
+vi.mock("@/api/feature-toggle/useGuardrailsFineTuningEnabled", () => ({
+  default: () => ({ isEnabled: false, isLoaded: true }),
+}));
 
 const POLICY: GuardrailPolicy = {
   id: "0195b8e0-0000-7000-8000-000000000001",

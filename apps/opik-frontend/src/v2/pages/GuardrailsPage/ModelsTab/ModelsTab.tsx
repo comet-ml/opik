@@ -11,6 +11,8 @@ import useLocalStorageState from "use-local-storage-state";
 import { Plus } from "lucide-react";
 
 import { Button } from "@/ui/button";
+import { useToast } from "@/ui/use-toast";
+import { getApiErrorMessage } from "@/lib/api-error";
 import { Label } from "@/ui/label";
 import {
   Select,
@@ -46,6 +48,7 @@ import {
   GuardrailModel,
 } from "@/types/guardrails";
 import useGuardrailModelsList from "@/api/guardrail-models/useGuardrailModelsList";
+import useGuardrailModelById from "@/api/guardrail-models/useGuardrailModelById";
 import useGuardrailPoliciesList from "@/api/guardrail-policies/useGuardrailPoliciesList";
 import {
   formatAccuracy,
@@ -107,6 +110,7 @@ const RUN_STATUSES = Object.values(GUARDRAIL_TRAINING_RUN_STATUS);
 /** The Models tab: the workspace's fine-tuned models, and the panels they are created and read in. */
 const ModelsTab: React.FunctionComponent = () => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
+  const { toast } = useToast();
   const {
     permissions: { canConfigureWorkspaceSettings },
   } = usePermissions();
@@ -199,18 +203,56 @@ const ModelsTab: React.FunctionComponent = () => {
     [policiesData?.content],
   );
 
-  // The last copy of the open model seen, so the panel stays while a refetch moves the model off
-  // this page; the panel reads the model by id itself while open.
   const modelOnPage = useMemo(
     () => models.find((model) => model.id === openedModelId),
     [models, openedModelId],
   );
+
+  // Looked up by id only once the list has answered without it: a link to a model on another page,
+  // or filtered out, still opens.
+  const isModelLookupEnabled =
+    Boolean(openedModelId) && !isPending && !modelOnPage;
+  const {
+    data: fetchedModel,
+    error: modelLookupError,
+    isFetching: isModelLookupFetching,
+  } = useGuardrailModelById(
+    { modelId: openedModelId! },
+    { enabled: isModelLookupEnabled },
+  );
+
+  // A link to a model that was deleted, or that failed to load, drops the id from the URL rather
+  // than leaving a panel that never opens. Only the lookup that just ran counts.
+  useEffect(() => {
+    if (!modelLookupError || !isModelLookupEnabled || isModelLookupFetching)
+      return;
+
+    setOpenedModelId(undefined);
+    toast({
+      title: "Model could not be opened",
+      description: getApiErrorMessage(
+        modelLookupError,
+        "Failed to load the model",
+      ),
+      variant: "destructive",
+    });
+  }, [
+    modelLookupError,
+    isModelLookupEnabled,
+    isModelLookupFetching,
+    setOpenedModelId,
+    toast,
+  ]);
+
+  // The last copy of the open model seen, so the panel stays while a refetch moves the model off
+  // this page; the panel reads the model by id itself while open.
+  const latestOpenedModel = modelOnPage ?? fetchedModel;
   const [lastOpenedModel, setLastOpenedModel] = useState<GuardrailModel>();
   useEffect(() => {
-    if (modelOnPage) setLastOpenedModel(modelOnPage);
-  }, [modelOnPage]);
+    if (latestOpenedModel) setLastOpenedModel(latestOpenedModel);
+  }, [latestOpenedModel]);
   const openedModel =
-    modelOnPage ??
+    latestOpenedModel ??
     (lastOpenedModel?.id === openedModelId ? lastOpenedModel : undefined);
 
   const columnsDef: ColumnData<GuardrailModel>[] = useMemo(

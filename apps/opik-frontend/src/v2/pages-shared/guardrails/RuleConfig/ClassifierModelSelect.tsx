@@ -16,6 +16,7 @@ import {
 import { Tag } from "@/ui/tag";
 import { FormErrorSkeleton } from "@/ui/form";
 import { cn } from "@/lib/utils";
+import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
 import useAppStore from "@/store/AppStore";
 import useGuardrailModelsList from "@/api/guardrail-models/useGuardrailModelsList";
 import { buildModelOptions } from "@/lib/guardrail-models";
@@ -70,10 +71,7 @@ const ClassifierModelSelect: React.FunctionComponent<
     [models, value, isSuccess],
   );
   // The prompt the check will ask, shown so a policy can be configured without opening the model.
-  const selectedModel = useMemo(
-    () => models.find((model) => model.id === value),
-    [models, value],
-  );
+  const selectedModel = models.find((model) => model.id === value);
   const isUnavailable = Boolean(
     options.find((option) => option.value === value)?.unavailable,
   );
@@ -87,10 +85,7 @@ const ClassifierModelSelect: React.FunctionComponent<
         onOpenChange={handleOpenChange}
       >
         <SelectTrigger
-          className={cn(
-            (error || isUnavailable) &&
-              "!border-destructive focus-visible:!border-destructive",
-          )}
+          className={cn((error || isUnavailable) && FORM_ERROR_FIELD_CLASS)}
         >
           <SelectValue placeholder="Select a model" />
         </SelectTrigger>

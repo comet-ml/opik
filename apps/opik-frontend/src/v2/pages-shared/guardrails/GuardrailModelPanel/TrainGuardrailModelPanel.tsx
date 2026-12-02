@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { HttpStatusCode } from "axios";
@@ -21,6 +21,7 @@ import {
 } from "@/ui/form";
 import { useToast } from "@/ui/use-toast";
 import { cn } from "@/lib/utils";
+import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { validateTrainingDatasetFile } from "@/lib/file";
 import { buildDocsUrl } from "@/v2/lib/utils";
@@ -43,9 +44,6 @@ import {
 const DOCS_URL = buildDocsUrl("/guardrails/guardrails");
 
 export const NAME_TAKEN_MESSAGE = "A model with this name already exists";
-
-const ERROR_FIELD_CLASS =
-  "!border-destructive focus-visible:!border-destructive";
 
 type TrainGuardrailModelPanelProps = {
   open: boolean;
@@ -85,16 +83,24 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
   const formError = form.formState.errors.root?.message;
   const isSubmitting = form.formState.isSubmitting;
 
+  // Each pick is numbered, so the check of a file picked earlier cannot land on a later one; the
+  // field is cleared at once, so a submit during the check has nothing to send.
+  const pickRef = useRef(0);
+  const [isValidating, setIsValidating] = useState(false);
+
   const handleFileSelect = useCallback(
     async (picked: File | undefined) => {
+      const pick = ++pickRef.current;
+      form.setValue("file", undefined as unknown as File, {
+        shouldDirty: true,
+      });
+      clearErrors("file");
       if (!picked) {
-        form.setValue("file", undefined as unknown as File, {
-          shouldDirty: true,
-        });
-        clearErrors("file");
+        setIsValidating(false);
         return;
       }
 
+      setIsValidating(true);
       const { file: accepted, errors } = await validateTrainingDatasetFile(
         picked,
         {
@@ -102,6 +108,8 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
           maxTextLength: GUARDRAIL_MODEL_DATASET_MAX_TEXT_LENGTH,
         },
       );
+      if (pick !== pickRef.current) return;
+      setIsValidating(false);
 
       form.setValue("file", accepted as File, {
         shouldValidate: Boolean(accepted),
@@ -205,7 +213,9 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
                         dimension="sm"
                         placeholder="refund-promises"
                         maxLength={GUARDRAIL_MODEL_NAME_MAX_LENGTH}
-                        className={cn(fieldState.error && ERROR_FIELD_CLASS)}
+                        className={cn(
+                          fieldState.error && FORM_ERROR_FIELD_CLASS,
+                        )}
                       />
                     </FormControl>
                     {fieldState.error ? (
@@ -231,7 +241,7 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
                         placeholder="e.g. Does the text promise a refund or a discount the company does not offer?"
                         className={cn(
                           "min-h-24 text-sm",
-                          fieldState.error && ERROR_FIELD_CLASS,
+                          fieldState.error && FORM_ERROR_FIELD_CLASS,
                         )}
                         maxLength={GUARDRAIL_MODEL_PROMPT_MAX_LENGTH}
                       />
@@ -266,7 +276,7 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
                         placeholder="A note for your team; the model never sees it"
                         className={cn(
                           "min-h-16 text-sm",
-                          fieldState.error && ERROR_FIELD_CLASS,
+                          fieldState.error && FORM_ERROR_FIELD_CLASS,
                         )}
                         maxLength={GUARDRAIL_MODEL_DESCRIPTION_MAX_LENGTH}
                       />
@@ -311,7 +321,7 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={isSubmitting}>
+              <Button type="submit" disabled={isSubmitting || isValidating}>
                 {isSubmitting && <Spinner size="small" className="mr-2" />}
                 Start training
               </Button>

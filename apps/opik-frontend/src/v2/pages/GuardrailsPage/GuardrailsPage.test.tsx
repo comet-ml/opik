@@ -7,10 +7,14 @@ import GuardrailsPage from "./GuardrailsPage";
 
 const mocks = vi.hoisted(() => ({
   fineTuningEnabled: false,
+  loaded: true,
 }));
 
-vi.mock("@/contexts/feature-toggles-provider", () => ({
-  useIsFeatureEnabled: () => mocks.fineTuningEnabled,
+vi.mock("@/api/feature-toggle/useGuardrailsFineTuningEnabled", () => ({
+  default: () => ({
+    isEnabled: mocks.fineTuningEnabled,
+    isLoaded: mocks.loaded,
+  }),
 }));
 vi.mock("@/v2/pages/GuardrailsPage/PoliciesTab/PoliciesTab", () => ({
   default: () => <div data-testid="policies-tab" />,
@@ -31,6 +35,15 @@ const renderPage = (search = "") => {
 describe("GuardrailsPage", () => {
   beforeEach(() => {
     mocks.fineTuningEnabled = false;
+    mocks.loaded = true;
+  });
+
+  it("keeps a Models tab link in the URL while the toggles have not answered", () => {
+    mocks.loaded = false;
+
+    renderPage("?tab=models");
+
+    expect(window.location.search).toBe("?tab=models");
   });
 
   it("shows the policies alone, with no tabs, while fine-tuning is off", () => {

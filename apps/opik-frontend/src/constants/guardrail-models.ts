@@ -1,4 +1,3 @@
-import { TagProps } from "@/ui/tag";
 import { GUARDRAIL_TRAINING_RUN_STATUS } from "@/types/guardrails";
 
 export const GuardrailTrainingRunStatusLabelMap: Record<
@@ -35,15 +34,6 @@ export const getGuardrailTrainingRunStatusLabel = (status: string): string =>
 export const getGuardrailTrainingRunStatusColor = (status: string): string =>
   GuardrailTrainingRunStatusColorMap[status as GUARDRAIL_TRAINING_RUN_STATUS] ??
   "var(--color-gray)";
-
-/** Keyed by label, because {@link TagCell} looks the variant up by the rendered text. */
-export const GuardrailModelActiveTagVariantMap: Record<
-  string,
-  TagProps["variant"]
-> = {
-  Active: "green",
-  "Not active": "gray",
-};
 
 /** The backend's limits, so the form refuses exactly what the API refuses and nothing more. */
 export const GUARDRAIL_MODEL_NAME_MAX_LENGTH = 255;

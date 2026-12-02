@@ -1,10 +1,9 @@
 import React from "react";
 import { CellContext } from "@tanstack/react-table";
 
-import { Tag } from "@/ui/tag";
 import CellWrapper from "@/shared/DataTableCells/CellWrapper";
 import TrainingRunStatusPill from "@/v2/pages-shared/guardrails/GuardrailModel/TrainingRunStatusPill";
-import { isModelUsable } from "@/lib/guardrail-models";
+import ModelActiveTag from "@/v2/pages-shared/guardrails/GuardrailModel/ModelActiveTag";
 import { GuardrailModel } from "@/types/guardrails";
 
 /**
@@ -20,9 +19,7 @@ const ModelStatusCell = (context: CellContext<GuardrailModel, unknown>) => {
       tableMetadata={context.table.options.meta}
       className="gap-2"
     >
-      <Tag size="sm" variant={isModelUsable(model) ? "green" : "gray"}>
-        {isModelUsable(model) ? "Active" : "Not active"}
-      </Tag>
+      <ModelActiveTag model={model} />
       {model.latest_run && <TrainingRunStatusPill run={model.latest_run} />}
     </CellWrapper>
   );

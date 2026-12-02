@@ -11,7 +11,6 @@ import {
   ShieldCheck,
   Trash,
   TrendingDown,
-  TriangleAlert,
   XCircle,
 } from "lucide-react";
 
@@ -34,6 +33,7 @@ import {
 } from "@/ui/form";
 import { useToast } from "@/ui/use-toast";
 import { cn } from "@/lib/utils";
+import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
 import { formatDate } from "@/lib/date";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { buildDocsUrl } from "@/v2/lib/utils";
@@ -47,7 +47,9 @@ import ResizableSidePanelTopBar from "@/shared/ResizableSidePanel/ResizableSideP
 import useGuardrailModelById from "@/api/guardrail-models/useGuardrailModelById";
 import useGuardrailModelUpdateMutation from "@/api/guardrail-models/useGuardrailModelUpdateMutation";
 import useGuardrailTrainingRunCancelMutation from "@/api/guardrail-models/useGuardrailTrainingRunCancelMutation";
+import ModelActiveTag from "@/v2/pages-shared/guardrails/GuardrailModel/ModelActiveTag";
 import TrainingRunStatusPill from "@/v2/pages-shared/guardrails/GuardrailModel/TrainingRunStatusPill";
+import WarningCallout from "@/v2/pages-shared/guardrails/WarningCallout";
 import TrainingRunsList from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingRunsList";
 import DeleteGuardrailModelDialog from "@/v2/pages-shared/guardrails/GuardrailModelPanel/DeleteGuardrailModelDialog";
 import RetrainGuardrailModelDialog from "@/v2/pages-shared/guardrails/GuardrailModelPanel/RetrainGuardrailModelDialog";
@@ -76,9 +78,6 @@ import {
 } from "@/v2/constants/guardrails";
 
 const DOCS_URL = buildDocsUrl("/guardrails/guardrails");
-
-const ERROR_FIELD_CLASS =
-  "!border-destructive focus-visible:!border-destructive";
 
 type GuardrailModelPanelProps = {
   /** The row as the list has it; the panel reads the model by id while open, to follow its runs. */
@@ -155,6 +154,17 @@ const GuardrailModelPanel: React.FunctionComponent<
   useEffect(() => {
     if (!open) setIsEditing(false);
   }, [open]);
+
+  // The panel is reused for whichever model the member opens next, so a draft never carries over
+  // to another model. Keyed on the id: a refetch of the same model must not wipe an edit.
+  useEffect(() => {
+    setIsEditing(false);
+    reset({
+      description: model.description ?? "",
+      prompt: model.config.prompt,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model.id, reset]);
 
   const startEditing = useCallback(() => {
     reset({
@@ -253,9 +263,7 @@ const GuardrailModelPanel: React.FunctionComponent<
           {/* Two facts side by side, since a model has no status of its own: whether a rule can
               use it, and what its latest run is doing. */}
           <div className="flex flex-wrap items-center gap-2">
-            <Tag size="md" variant={isUsable ? "green" : "gray"}>
-              {isUsable ? "Active" : "Not active"}
-            </Tag>
+            <ModelActiveTag model={model} size="md" />
             {model.latest_run && (
               <TrainingRunStatusPill run={model.latest_run} />
             )}
@@ -282,7 +290,7 @@ const GuardrailModelPanel: React.FunctionComponent<
                           {...field}
                           className={cn(
                             "min-h-24 text-sm",
-                            fieldState.error && ERROR_FIELD_CLASS,
+                            fieldState.error && FORM_ERROR_FIELD_CLASS,
                           )}
                           maxLength={GUARDRAIL_MODEL_PROMPT_MAX_LENGTH}
                         />
@@ -297,15 +305,12 @@ const GuardrailModelPanel: React.FunctionComponent<
                       )}
                       {isTrainedOnPrompt &&
                         field.value.trim() !== model.config.prompt && (
-                          <div className="comet-body-xs flex items-start gap-2 rounded-md bg-warning-box-bg p-2 text-warning-box-text">
-                            <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning-box-icon-text" />
-                            <span>
-                              This model was fine-tuned with its current prompt.
-                              Judging with a different one can change how well
-                              it performs; retrain on the new prompt to be sure
-                              of it.
-                            </span>
-                          </div>
+                          <WarningCallout>
+                            This model was fine-tuned with its current prompt.
+                            Judging with a different one can change how well it
+                            performs; retrain on the new prompt to be sure of
+                            it.
+                          </WarningCallout>
                         )}
                     </FormItem>
                   )}
@@ -326,7 +331,7 @@ const GuardrailModelPanel: React.FunctionComponent<
                           {...field}
                           className={cn(
                             "min-h-16 text-sm",
-                            fieldState.error && ERROR_FIELD_CLASS,
+                            fieldState.error && FORM_ERROR_FIELD_CLASS,
                           )}
                           maxLength={GUARDRAIL_MODEL_DESCRIPTION_MAX_LENGTH}
                         />
@@ -465,19 +470,15 @@ const GuardrailModelPanel: React.FunctionComponent<
                   )}
                 </StatCard>
               </div>
+              {/* Ours, not the platform's: nothing gates a model on its metrics. */}
               {accuracy.measured && accuracy.isLow && (
-                <div className="comet-body-xs mt-2 flex items-start gap-2 rounded-md bg-warning-box-bg p-2 text-warning-box-text">
-                  <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning-box-icon-text" />
-                  {/* Ours, not the platform's: nothing gates a model on its metrics. */}
-                  <span>
-                    We would not rely on this model in production. It scored{" "}
-                    {formatAccuracy(accuracy.value)} on held-out data, at or
-                    below the{" "}
-                    {formatAccuracy(GUARDRAIL_MODEL_LOW_ACCURACY_THRESHOLD)} we
-                    treat as the point where a result stops being much better
-                    than a coin flip. Nothing prevents you from using it.
-                  </span>
-                </div>
+                <WarningCallout className="mt-2">
+                  We would not rely on this model in production. It scored{" "}
+                  {formatAccuracy(accuracy.value)} on held-out data, at or below
+                  the {formatAccuracy(GUARDRAIL_MODEL_LOW_ACCURACY_THRESHOLD)}{" "}
+                  we treat as the point where a result stops being much better
+                  than a coin flip. Nothing prevents you from using it.
+                </WarningCallout>
               )}
             </>
           ) : (

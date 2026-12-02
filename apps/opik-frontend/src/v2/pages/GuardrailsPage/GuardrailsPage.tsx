@@ -2,8 +2,7 @@ import React, { useEffect } from "react";
 import { StringParam, useQueryParam } from "use-query-params";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/ui/tabs";
-import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
-import { FeatureToggleKeys } from "@/types/feature-toggles";
+import useGuardrailsFineTuningEnabled from "@/api/feature-toggle/useGuardrailsFineTuningEnabled";
 import {
   GUARDRAILS_DEFAULT_TAB,
   GUARDRAILS_TABS,
@@ -17,9 +16,8 @@ import ModelsTab from "@/v2/pages/GuardrailsPage/ModelsTab/ModelsTab";
  * Without fine-tuning on the deployment there is nothing but policies, and no tabs.
  */
 const GuardrailsPage: React.FunctionComponent = () => {
-  const isFineTuningEnabled = useIsFeatureEnabled(
-    FeatureToggleKeys.GUARDRAILS_FINE_TUNING_ENABLED,
-  );
+  const { isEnabled: isFineTuningEnabled, isLoaded } =
+    useGuardrailsFineTuningEnabled();
   const [tab, setTab] = useQueryParam("tab", StringParam);
 
   const activeTab =
@@ -28,14 +26,15 @@ const GuardrailsPage: React.FunctionComponent = () => {
       : GUARDRAILS_DEFAULT_TAB;
 
   // A link to the Models tab on a deployment without fine-tuning lands on the policies, and says
-  // so in the URL.
+  // so in the URL. Not before the toggles have answered: on a hard load they read as off first.
   useEffect(() => {
+    if (!isLoaded) return;
     if (isFineTuningEnabled && !tab) {
       setTab(GUARDRAILS_DEFAULT_TAB, "replaceIn");
     } else if (!isFineTuningEnabled && tab) {
       setTab(undefined, "replaceIn");
     }
-  }, [isFineTuningEnabled, tab, setTab]);
+  }, [isLoaded, isFineTuningEnabled, tab, setTab]);
 
   if (!isFineTuningEnabled) {
     return (

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { HttpStatusCode } from "axios";
 import get from "lodash/get";
 
@@ -18,6 +18,7 @@ import { getApiErrorMessage } from "@/lib/api-error";
 import { validateTrainingDatasetFile } from "@/lib/file";
 import useGuardrailModelRetrainMutation from "@/api/guardrail-models/useGuardrailModelRetrainMutation";
 import TrainingDatasetDropzone from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingDatasetDropzone";
+import { FILE_REQUIRED_MESSAGE } from "@/v2/pages-shared/guardrails/GuardrailModelPanel/guardrailModelFormSchema";
 import {
   GUARDRAIL_MODEL_DATASET_MAX_SIZE_MB,
   GUARDRAIL_MODEL_DATASET_MAX_TEXT_LENGTH,
@@ -52,13 +53,21 @@ const RetrainGuardrailModelDialog: React.FunctionComponent<
     setFormError(undefined);
   }, [open]);
 
+  // Each pick is numbered, so the check of a file picked earlier cannot land on a later one; the
+  // file is cleared at once, so Start training waits for the check.
+  const pickRef = useRef(0);
+  const [isValidating, setIsValidating] = useState(false);
+
   const handleFileSelect = useCallback(async (picked: File | undefined) => {
+    const pick = ++pickRef.current;
+    setFile(undefined);
+    setFileErrors(undefined);
     if (!picked) {
-      setFile(undefined);
-      setFileErrors(undefined);
+      setIsValidating(false);
       return;
     }
 
+    setIsValidating(true);
     const { file: accepted, errors } = await validateTrainingDatasetFile(
       picked,
       {
@@ -66,13 +75,15 @@ const RetrainGuardrailModelDialog: React.FunctionComponent<
         maxTextLength: GUARDRAIL_MODEL_DATASET_MAX_TEXT_LENGTH,
       },
     );
+    if (pick !== pickRef.current) return;
+    setIsValidating(false);
     setFile(accepted);
     setFileErrors(errors);
   }, []);
 
   const handleSubmit = useCallback(() => {
     if (!file) {
-      setFileErrors(["A labelled .jsonl file is required"]);
+      setFileErrors([FILE_REQUIRED_MESSAGE]);
       return;
     }
     setFormError(undefined);
@@ -136,7 +147,9 @@ const RetrainGuardrailModelDialog: React.FunctionComponent<
           <Button
             type="button"
             onClick={handleSubmit}
-            disabled={isPending || !file || Boolean(fileErrors?.length)}
+            disabled={
+              isPending || isValidating || !file || Boolean(fileErrors?.length)
+            }
           >
             {isPending && <Spinner size="small" className="mr-2" />}
             Start training

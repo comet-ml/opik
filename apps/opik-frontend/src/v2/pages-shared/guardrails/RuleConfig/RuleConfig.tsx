@@ -11,6 +11,7 @@ import { Tag } from "@/ui/tag";
 import { TEXT_AREA_CLASSES, Textarea } from "@/ui/textarea";
 import { FormErrorSkeleton } from "@/ui/form";
 import { cn } from "@/lib/utils";
+import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
 import { GuardrailPolicyRuleType } from "@/types/guardrails";
 import {
   GuardrailRuleTypeDescriptionMap,
@@ -22,10 +23,6 @@ import {
 import { GUARDRAIL_MODEL_PROMPT_MAX_LENGTH } from "@/constants/guardrail-models";
 import ClassifierModelSelect from "@/v2/pages-shared/guardrails/RuleConfig/ClassifierModelSelect";
 import { CUSTOM_CLASSIFIER_MODE } from "@/v2/pages-shared/guardrails/GuardrailPolicyPanel/rulesState";
-
-/** The border treatment the rest of the app puts on a field in error. */
-const ERROR_FIELD_CLASS =
-  "!border-destructive focus-visible:!border-destructive";
 
 /** Widened so an entity stored through the API but absent from the offered list can be labelled. */
 const PII_ENTITY_LABELS: Record<string, string> = PIIEntitiesLabelMap;
@@ -150,7 +147,7 @@ const TopicsList: React.FC<TopicsListProps> = ({
         className={cn(
           TEXT_AREA_CLASSES,
           "min-h-[70px] cursor-text flex-wrap content-start gap-1 focus-within:border-primary",
-          error && ERROR_FIELD_CLASS,
+          error && FORM_ERROR_FIELD_CLASS,
         )}
         onClick={() => inputRef.current?.focus()}
       >
@@ -204,8 +201,11 @@ type CustomClassifierProps = {
   modelId: string;
   promptError?: string;
   modelError?: string;
-  /** Whether the deployment fine-tunes models; without it the rule is a prompt and nothing else. */
-  fineTuningEnabled: boolean;
+  /**
+   * Whether the deployment fine-tunes models; undefined while the toggles have not answered. Off, the
+   * rule is a prompt and nothing else, and a stored model rule is edited as a prompt rule.
+   */
+  fineTuningEnabled: boolean | undefined;
   onModeChange: (mode: CUSTOM_CLASSIFIER_MODE) => void;
   onPromptChange: (prompt: string) => void;
   onModelChange: (modelId: string) => void;
@@ -246,11 +246,20 @@ const CustomClassifier: React.FC<CustomClassifierProps> = ({
   onPromptChange,
   onModelChange,
 }) => {
-  const isModel = fineTuningEnabled && mode === CUSTOM_CLASSIFIER_MODE.MODEL;
+  // What the form sends follows the mode, so the mode follows what the member can see: with
+  // fine-tuning off, a model rule becomes a prompt rule they have to fill in.
+  useEffect(() => {
+    if (fineTuningEnabled === false && mode === CUSTOM_CLASSIFIER_MODE.MODEL) {
+      onModeChange(CUSTOM_CLASSIFIER_MODE.PROMPT);
+    }
+  }, [fineTuningEnabled, mode, onModeChange]);
+
+  const isModel =
+    fineTuningEnabled !== false && mode === CUSTOM_CLASSIFIER_MODE.MODEL;
 
   return (
     <>
-      {fineTuningEnabled && (
+      {fineTuningEnabled === true && (
         <div className="grid w-full gap-1.5">
           <Label>Judged by</Label>
           {/* Radios rather than a segmented control: each choice carries what it costs, and both
@@ -291,7 +300,10 @@ const CustomClassifier: React.FC<CustomClassifierProps> = ({
             id="custom-classifier-prompt"
             value={prompt}
             placeholder="e.g. Does the text promise a refund or a discount the company does not offer?"
-            className={cn("min-h-20 text-sm", promptError && ERROR_FIELD_CLASS)}
+            className={cn(
+              "min-h-20 text-sm",
+              promptError && FORM_ERROR_FIELD_CLASS,
+            )}
             maxLength={GUARDRAIL_MODEL_PROMPT_MAX_LENGTH}
             onChange={(event) => onPromptChange(event.target.value)}
           />
