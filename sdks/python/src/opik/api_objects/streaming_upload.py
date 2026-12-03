@@ -24,7 +24,7 @@ import pydantic
 
 from .. import config
 from .. import json_helpers
-from ..jsonable_encoder import _stringify_key
+from ..jsonable_encoder import stringify_key
 from ..rest_api.core.jsonable_encoder import jsonable_encoder
 
 LOGGER = logging.getLogger(__name__)
@@ -52,6 +52,19 @@ _FLEXIBLE_LEAVES = (
     decimal.Decimal,
     uuid.UUID,
     pathlib.PurePath,
+)
+
+
+# Non-string mapping keys supported by orjson with OPT_NON_STR_KEYS.
+_ENCODER_KEY_TYPES = (
+    str,
+    int,
+    float,
+    bool,
+    enum.Enum,
+    datetime.date,  # also covers datetime.datetime
+    datetime.time,
+    uuid.UUID,
 )
 
 
@@ -131,12 +144,12 @@ def stringify_unencodable_keys(value: Any) -> Any:
         result: Dict[Any, Any] = {}
         stringified = []
         for key, member in value.items():
-            if key is None or isinstance(key, (str, int, float, bool)):
+            if key is None or isinstance(key, _ENCODER_KEY_TYPES):
                 result[key] = stringify_unencodable_keys(member)
             else:
                 stringified.append((key, member))
         for key, member in stringified:
-            text = _stringify_key(key)
+            text = stringify_key(key)
             while text in result:
                 text = f"{text} [{type(key).__name__}]"
             result[text] = stringify_unencodable_keys(member)

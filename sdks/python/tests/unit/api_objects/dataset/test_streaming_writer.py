@@ -15,6 +15,7 @@ import pydantic
 import pytest
 
 from opik import config
+from opik import json_helpers
 from opik.api_objects import streaming_upload
 from opik.api_objects.dataset import streaming_writer
 from opik.rest_api.types.dataset_item_write import DatasetItemWrite
@@ -1041,3 +1042,22 @@ def test_dumps__non_json_mapping_key__stringified(value, expected):
 def test_dumps__unserialisable_value__still_raises():
     with pytest.raises(TypeError):
         streaming_upload.dumps({"a": {(1, 2): object()}})
+
+
+@pytest.mark.skipif(
+    not json_helpers.ACCELERATED, reason="requires orjson support for non-string keys"
+)
+@pytest.mark.parametrize("unsupported_key", [("doc", 1), frozenset({1})])
+def test_dumps__mixed_mapping_keys__preserves_native_keys_on_retry(unsupported_key):
+    native = {
+        Color.RED: "enum",
+        datetime.date(2024, 1, 2): "date",
+        datetime.datetime(2024, 1, 2, 3, 4, 5): "datetime",
+        datetime.time(3, 4, 5): "time",
+        uuid.UUID(int=1): "uuid",
+    }
+    expected = json.loads(streaming_upload.dumps({"input": native}))
+    expected["input"][str(unsupported_key)] = "unsupported"
+
+    mixed = {"input": {**native, unsupported_key: "unsupported"}}
+    assert json.loads(streaming_upload.dumps(mixed)) == expected

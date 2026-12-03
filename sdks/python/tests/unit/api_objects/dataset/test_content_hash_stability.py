@@ -351,3 +351,32 @@ def test_content_hash__preserves_flexible_digest_with_supported_mapping_key(
     )
 
     assert item.content_hash() == hashlib.sha256(previous_encoding).hexdigest()
+
+
+@pytest.mark.skipif(
+    orjson is None, reason="requires orjson support for non-string keys"
+)
+def test_insert__enum_key_with_datetime_value__deduplicates_after_hash_sync(
+    monkeypatch,
+):
+    monkeypatch.setattr(json_helpers, "_orjson", orjson)
+    value = datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
+    item = {"input": {_InputKey.LABEL: value}}
+    capture = UploadCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+    dataset.insert([item])
+
+    assert len(capture.items) == 1
+    uploaded = capture.items[0]
+    assert uploaded["data"]["input"] == {"label": "2024-01-02T03:04:05Z"}
+
+    # Simulate a new client reading the JSON row stored by the backend.
+    dataset = make_dataset(Dataset, Mock(), capture)
+    backend_item = dataset_item.DatasetItem(id=uploaded["id"], **uploaded["data"])
+    dataset.__internal_api__stream_items_as_dataclasses__ = lambda *_, **__: iter(
+        [backend_item]
+    )
+    dataset.__internal_api__hashes_synced__ = False
+    dataset.insert([item])
+
+    assert len(capture.items) == 1
