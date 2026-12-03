@@ -22,7 +22,7 @@ SCAN_SCRIPT = ".github/scripts/check_reports_for_secrets.py"
 SCAN_STEP_ID = "secret-scan"
 SCAN_PREFIX = "SCAN_SECRET_"
 CACHE_ACTIONS = ("actions/cache@", "actions/cache/save@")
-GATE = re.compile(r"steps\.secret-scan\.outcome\s*==\s*['\"]success['\"]")
+SCAN_PASSED = f"steps.{SCAN_STEP_ID}.outcome == 'success'"
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 SECRET_REFERENCE = re.compile(r"(?<![\w.])secrets\.([A-Za-z_][A-Za-z0-9_]*)")
 # The automatic token expires with the job, and nearly every job uses it.
@@ -64,6 +64,22 @@ def upload_paths(step: dict) -> list[str]:
         for line in str(path).splitlines()
         if line.strip() and not line.strip().startswith("!")
     ]
+
+
+def normalized(condition) -> str:
+    return " ".join(str(condition or "").split())
+
+
+def has_top_level_or(condition: str) -> bool:
+    depth, quoted = 0, False
+    for index, char in enumerate(condition):
+        if char == "'":
+            quoted = not quoted
+        elif not quoted and char in "()":
+            depth += 1 if char == "(" else -1
+        elif not quoted and depth == 0 and condition.startswith("||", index):
+            return True
+    return False
 
 
 def without_expression_spaces(text: str) -> str:
@@ -153,20 +169,21 @@ def check_job(
                 f"`{SCAN_PREFIX}{name}: ${{{{ secrets.{name} }}}}` in its env"
             )
     scanned = scanned_paths(scan)
-    scan_condition = str(scan.get("if", "")).strip()
+    scan_condition = normalized(scan.get("if"))
+    if not scan_condition:
+        errors.append(
+            f"{key}: give the `{SCAN_STEP_ID}` step an `if:` such as `failure()` or "
+            "`always()`, or it is skipped when the job fails and so are the uploads"
+        )
+    gate = f"{scan_condition} && {SCAN_PASSED}"
     for _, step, paths in uploads:
         label = step.get("name") or step.get("uses")
-        condition = str(step.get("if", "")).strip()
-        if not GATE.search(condition):
+        condition = normalized(step.get("if"))
+        gated = condition == gate or condition.startswith(f"{gate} && ")
+        if scan_condition and (not gated or has_top_level_or(condition)):
             errors.append(
-                f"{key}: upload '{label}' needs "
-                f"`steps.{SCAN_STEP_ID}.outcome == 'success'` in its `if:`"
-            )
-        if not scan_condition or not condition.startswith(scan_condition):
-            errors.append(
-                f"{key}: give the `{SCAN_STEP_ID}` step an `if:` such as `failure()` or "
-                f"`always()` and start upload '{label}'s `if:` with it, "
-                "or the upload is skipped whenever the scan is"
+                f"{key}: upload '{label}' needs `if: {gate}`, with any other "
+                "conditions after it joined by `&&`, so it runs only when the scan ran and passed"
             )
         for path in paths:
             if not is_scanned(path, scanned):

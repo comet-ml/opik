@@ -57,6 +57,11 @@ class CheckWorkflowArtifactSecretsTest(unittest.TestCase):
 
     def test_guarded_job_passes(self) -> None:
         self.assertEqual(self.errors(GUARDED), [])
+        narrowed = GUARDED.replace(
+            "== 'success'\n",
+            "== 'success' && (github.event_name == 'push' || inputs.upload)\n",
+        )
+        self.assertEqual(self.errors(narrowed), [])
 
     def test_job_without_scan_step_fails(self) -> None:
         workflow = f"""
@@ -83,7 +88,17 @@ class CheckWorkflowArtifactSecretsTest(unittest.TestCase):
             "upload not gated": (
                 "if: always() && steps.secret-scan.outcome == 'success'",
                 "if: always()",
-                "in its `if:`",
+                "needs `if: always() && steps.secret-scan.outcome == 'success'`",
+            ),
+            "gate ORed away": (
+                "always() && steps.secret-scan",
+                "always() || steps.secret-scan",
+                "needs `if: always() && ",
+            ),
+            "condition ORed after the gate": (
+                "== 'success'\n",
+                "== 'success' || github.event_name == 'push'\n",
+                "needs `if: always() && ",
             ),
             "path not scanned": (
                 "reports/results.json",
@@ -93,12 +108,12 @@ class CheckWorkflowArtifactSecretsTest(unittest.TestCase):
             "scan skipped when the job fails": (
                 "id: secret-scan\n        if: always()\n",
                 "id: secret-scan\n",
-                "skipped whenever the scan is",
+                "give the `secret-scan` step an `if:`",
             ),
             "scan runs on fewer outcomes than the upload": (
                 "id: secret-scan\n        if: always()\n",
                 "id: secret-scan\n        if: failure()\n",
-                "skipped whenever the scan is",
+                "needs `if: failure() && steps.secret-scan.outcome == 'success'`",
             ),
         }
         for label, (old, new, message) in cases.items():
