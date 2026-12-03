@@ -56,7 +56,6 @@ export function useAcceptWorkspaceInviteMutation() {
       toast({
         description: `You joined the ${invite.workspaceName} workspace`,
       });
-      queryClient.invalidateQueries({ queryKey: [PENDING_INVITES_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: ["user-workspaces-lite"] });
       queryClient.invalidateQueries({ queryKey: ["user-invited-workspaces"] });
       queryClient.invalidateQueries({ queryKey: ["organizations"] });
@@ -67,6 +66,9 @@ export function useAcceptWorkspaceInviteMutation() {
         variant: "destructive",
       });
     },
+    // also after a failure: an invite that is gone (cancelled, already answered) must leave the list
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: [PENDING_INVITES_QUERY_KEY] }),
   });
 }
 
@@ -89,7 +91,6 @@ export function useDeclineWorkspaceInviteMutation() {
       toast({
         description: `Invite to ${invite.workspaceName} declined`,
       });
-      queryClient.invalidateQueries({ queryKey: [PENDING_INVITES_QUERY_KEY] });
     },
     onError: (error) => {
       toast({
@@ -97,5 +98,8 @@ export function useDeclineWorkspaceInviteMutation() {
         variant: "destructive",
       });
     },
+    // also after a failure: an invite that is gone (cancelled, already answered) must leave the list
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: [PENDING_INVITES_QUERY_KEY] }),
   });
 }

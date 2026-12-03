@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 import uniqBy from "lodash/uniqBy";
 import useUserWorkspacesLite from "@/plugins/comet/useUserWorkspacesLite";
 import useUserInvitedWorkspaces from "@/plugins/comet/useUserInvitedWorkspaces";
@@ -18,38 +18,19 @@ export default function useAllWorkspaces(options?: UseAllWorkspacesOptions) {
   const adminOrg = useAdminOrganizationWorkspaces({
     enabled: fallbackEnabled,
   });
-  const userInvitedWorkspaces = invited.data;
-  const adminOrgWorkspaces = adminOrg.data;
 
-  const hasLite = lite.data !== undefined;
-  const hasFallback =
-    lite.isError && !!userInvitedWorkspaces && !!adminOrgWorkspaces;
+  // computed from the lists above, so refreshing one of them is all it takes to refresh this one
+  const data = useMemo(() => {
+    if (lite.data !== undefined) return lite.data;
+    if (lite.isError && invited.data && adminOrg.data) {
+      return uniqBy([...adminOrg.data, ...invited.data], "workspaceId");
+    }
+    return undefined;
+  }, [lite.data, lite.isError, invited.data, adminOrg.data]);
 
-  return useQuery({
-    // the result is computed from the lists above, so the key follows them: invalidating this query alone
-    // would recompute from the lists it already has
-    queryKey: [
-      "all-user-workspaces",
-      {
-        enabled: true,
-        sourcesUpdatedAt: [
-          lite.dataUpdatedAt,
-          invited.dataUpdatedAt,
-          adminOrg.dataUpdatedAt,
-        ],
-      },
-    ],
-    queryFn: async () => {
-      if (hasLite) return lite.data;
-      if (hasFallback) {
-        return uniqBy(
-          [...adminOrgWorkspaces, ...userInvitedWorkspaces],
-          "workspaceId",
-        );
-      }
-      return undefined;
-    },
-    enabled: hasLite || hasFallback,
-    placeholderData: keepPreviousData,
-  });
+  const isLoading =
+    lite.isLoading ||
+    (fallbackEnabled && (invited.isLoading || adminOrg.isLoading));
+
+  return { data, isLoading, isPending: data === undefined };
 }

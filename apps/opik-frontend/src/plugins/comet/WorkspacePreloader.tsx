@@ -20,6 +20,11 @@ import { identifyReoUser } from "./analytics/reo";
 import useSegment from "./analytics/useSegment";
 import { ORGANIZATION_ROLE_TYPE, Organization, Workspace } from "./types";
 import { isAiSpendWorkspace, isHiddenSpendWorkspace } from "./lib/aiSpend";
+import usePendingWorkspaceInvites from "./api/usePendingWorkspaceInvites";
+import {
+  PendingInviteActions,
+  PendingInviteMessage,
+} from "./PendingInviteAnswer";
 import useOrganizations from "./useOrganizations";
 import useUser from "./useUser";
 import { buildUrl } from "./utils";
@@ -74,6 +79,10 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
   });
 
   const { data: organizations } = useOrganizations({
+    enabled: canLoadWorkspaces,
+  });
+
+  const { data: pendingInvites = [] } = usePendingWorkspaceInvites({
     enabled: canLoadWorkspaces,
   });
 
@@ -212,6 +221,11 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
         return null;
       }
 
+      // an invite to the workspace in the URL can be answered right here: this screen has no user menu
+      const inviteForUrl = pendingInvites.find(
+        (invite) => invite.workspaceName === workspaceNameFromURL,
+      );
+
       if (isRootPath) {
         useAppStore
           .getState()
@@ -238,9 +252,23 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
           </nav>
 
           <div className="flex flex-col items-center gap-4 px-10 py-24">
-            <div className="comet-title-m text-muted-slate">
-              This is a private project
-            </div>
+            {inviteForUrl ? (
+              <>
+                <div className="comet-title-m">
+                  Join the {inviteForUrl.workspaceName} workspace?
+                </div>
+                <div className="comet-body text-muted-slate">
+                  <PendingInviteMessage invite={inviteForUrl} />
+                </div>
+                <div className="flex gap-2">
+                  <PendingInviteActions invite={inviteForUrl} />
+                </div>
+              </>
+            ) : (
+              <div className="comet-title-m text-muted-slate">
+                This is a private project
+              </div>
+            )}
             <Link
               to="/$workspaceName"
               params={{ workspaceName: defaultWorkspace.workspaceName }}

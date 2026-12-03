@@ -81,15 +81,13 @@ const UserMenu = () => {
     setInviteSearchQuery("");
   };
 
-  if (
-    !user ||
-    !user.loggedIn ||
-    isLoading ||
-    !organizations ||
-    !userPermissions ||
-    !allWorkspaces
-  ) {
+  if (!user || !user.loggedIn) {
     return null;
+  }
+
+  // invites only need a logged-in user: they show before, and without, the rest of the menu
+  if (isLoading || !organizations || !userPermissions || !allWorkspaces) {
+    return <PendingInvites />;
   }
 
   const organization = organizations.find((org) => {
