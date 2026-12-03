@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.events;
 
 import com.comet.opik.api.events.TracesCreated;
+import com.comet.opik.domain.WorkspaceNameService;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.eventbus.Subscribe;
@@ -21,22 +22,29 @@ import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 public class TracesLoggedListener {
 
     private final LongCounter logged;
+    private final WorkspaceNameService workspaceNameService;
 
     @Inject
-    public TracesLoggedListener() {
-        this(GlobalOpenTelemetry.get().getMeter("opik.traces"));
+    public TracesLoggedListener(@NonNull WorkspaceNameService workspaceNameService) {
+        this(GlobalOpenTelemetry.get().getMeter("opik.traces"), workspaceNameService);
     }
 
+    // No Meter binding exists to override in tests.
     @VisibleForTesting
-    TracesLoggedListener(@NonNull Meter meter) {
+    TracesLoggedListener(@NonNull Meter meter, @NonNull WorkspaceNameService workspaceNameService) {
         this.logged = meter.counterBuilder("opik.traces.logged")
-                .setDescription("Traces written by trace create calls, by workspace; a re-sent trace counts again")
+                .setDescription("Traces written by trace create calls, by workspace; a re-sent trace counts again,"
+                        + " a trace first written by an update (PATCH on an unknown id) is not counted")
                 .build();
+        this.workspaceNameService = workspaceNameService;
     }
 
     @Subscribe
     public void onTracesCreated(@NonNull TracesCreated event) {
-        var name = StringUtils.defaultIfBlank(event.workspaceName(), event.workspaceId());
+        // Some create paths carry no name; resolve it so one workspace never splits into two series.
+        var name = StringUtils.isNotBlank(event.workspaceName())
+                ? event.workspaceName()
+                : workspaceNameService.nameOrId(event.workspaceId());
         logged.add(event.traces().size(), Attributes.of(
                 ErrorMetricsResolver.WORKSPACE_ID_KEY, event.workspaceId(), ErrorMetricsResolver.WORKSPACE_NAME_KEY,
                 name));
