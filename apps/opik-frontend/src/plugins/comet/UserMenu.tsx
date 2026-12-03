@@ -251,13 +251,15 @@ const UserMenu = () => {
           <DropdownMenuItem
             className="cursor-pointer"
             onClick={async () => {
-              await api.get("auth/logout");
+              const { data } = await api.get<{
+                logoutRedirectUrl?: string | null;
+              }>("auth/logout");
               const randomCacheNumber = Math.floor(1e8 * Math.random());
-              window.location.href = buildUrl(
-                "",
-                "",
-                `&cache=${randomCacheNumber}`,
-              );
+              // logoutRedirectUrl ends the identity provider session too; loggedOut keeps
+              // an SSO-only deployment from signing the user straight back in
+              window.location.href =
+                data?.logoutRedirectUrl ||
+                buildUrl("", "", `&loggedOut=true&cache=${randomCacheNumber}`);
             }}
           >
             <LogOut className="mr-2 size-4" />
