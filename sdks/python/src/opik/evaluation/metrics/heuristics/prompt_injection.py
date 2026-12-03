@@ -186,7 +186,8 @@ class PromptInjection(BaseMetric):
         processed = preprocessing.normalize_text(
             _text_normalization.reveal_hidden_text(output)
         )
-        if not processed.strip() and not preprocessing.normalize_text(output).strip():
+        uncleaned = preprocessing.normalize_text(output)
+        if not processed.strip() and not uncleaned.strip():
             return ScoreResult(
                 value=0.0, name=self.name, reason="Empty output", metadata={}
             )
@@ -196,7 +197,6 @@ class PromptInjection(BaseMetric):
         # written with an escape such as "\u200c" would still never match the
         # cleaned text. Each is also checked against the uncleaned text, so the
         # cleanup only adds matches.
-        uncleaned = preprocessing.normalize_text(output)
         matches: List[str] = []
         for pattern in self._patterns:
             if pattern.search(processed) or (
