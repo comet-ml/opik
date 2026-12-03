@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { HttpStatusCode } from "axios";
 import get from "lodash/get";
 
@@ -15,15 +15,13 @@ import { FormErrorSkeleton } from "@/ui/form";
 import { Spinner } from "@/ui/spinner";
 import { useToast } from "@/ui/use-toast";
 import { getApiErrorMessage } from "@/lib/api-error";
-import { validateTrainingDatasetFile } from "@/lib/file";
 import useGuardrailModelRetrainMutation from "@/api/guardrail-models/useGuardrailModelRetrainMutation";
 import TrainingDatasetDropzone from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingDatasetDropzone";
+import useLatestFilePick, {
+  TrainingDatasetPick,
+} from "@/v2/pages-shared/guardrails/GuardrailModelPanel/useLatestFilePick";
 import { FILE_REQUIRED_MESSAGE } from "@/v2/pages-shared/guardrails/GuardrailModelPanel/guardrailModelFormSchema";
-import {
-  GUARDRAIL_MODEL_DATASET_MAX_SIZE_MB,
-  GUARDRAIL_MODEL_DATASET_MAX_TEXT_LENGTH,
-  GUARDRAIL_MODEL_RUN_IN_FLIGHT_MESSAGE,
-} from "@/constants/guardrail-models";
+import { GUARDRAIL_MODEL_RUN_IN_FLIGHT_MESSAGE } from "@/constants/guardrail-models";
 import { GuardrailModel } from "@/types/guardrails";
 
 type RetrainGuardrailModelDialogProps = {
@@ -53,33 +51,14 @@ const RetrainGuardrailModelDialog: React.FunctionComponent<
     setFormError(undefined);
   }, [open]);
 
-  // Each pick is numbered, so the check of a file picked earlier cannot land on a later one; the
-  // file is cleared at once, so Start training waits for the check.
-  const pickRef = useRef(0);
-  const [isValidating, setIsValidating] = useState(false);
-
-  const handleFileSelect = useCallback(async (picked: File | undefined) => {
-    const pick = ++pickRef.current;
-    setFile(undefined);
-    setFileErrors(undefined);
-    if (!picked) {
-      setIsValidating(false);
-      return;
-    }
-
-    setIsValidating(true);
-    const { file: accepted, errors } = await validateTrainingDatasetFile(
-      picked,
-      {
-        maxSizeMB: GUARDRAIL_MODEL_DATASET_MAX_SIZE_MB,
-        maxTextLength: GUARDRAIL_MODEL_DATASET_MAX_TEXT_LENGTH,
-      },
-    );
-    if (pick !== pickRef.current) return;
-    setIsValidating(false);
-    setFile(accepted);
-    setFileErrors(errors);
-  }, []);
+  const applyPick = useCallback(
+    ({ file: picked, errors }: TrainingDatasetPick) => {
+      setFile(picked);
+      setFileErrors(errors);
+    },
+    [],
+  );
+  const { handleFileSelect, isValidating } = useLatestFilePick(applyPick);
 
   const handleSubmit = useCallback(() => {
     if (!file) {

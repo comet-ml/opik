@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { HttpStatusCode } from "axios";
@@ -23,19 +23,19 @@ import { useToast } from "@/ui/use-toast";
 import { cn } from "@/lib/utils";
 import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
 import { getApiErrorMessage } from "@/lib/api-error";
-import { validateTrainingDatasetFile } from "@/lib/file";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import ResizableSidePanel from "@/shared/ResizableSidePanel/ResizableSidePanel";
 import ResizableSidePanelTopBar from "@/shared/ResizableSidePanel/ResizableSidePanelTopBar";
 import useGuardrailModelCreateMutation from "@/api/guardrail-models/useGuardrailModelCreateMutation";
 import {
-  GUARDRAIL_MODEL_DATASET_MAX_SIZE_MB,
-  GUARDRAIL_MODEL_DATASET_MAX_TEXT_LENGTH,
   GUARDRAIL_MODEL_DESCRIPTION_MAX_LENGTH,
   GUARDRAIL_MODEL_NAME_MAX_LENGTH,
   GUARDRAIL_MODEL_PROMPT_MAX_LENGTH,
 } from "@/constants/guardrail-models";
 import TrainingDatasetDropzone from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingDatasetDropzone";
+import useLatestFilePick, {
+  TrainingDatasetPick,
+} from "@/v2/pages-shared/guardrails/GuardrailModelPanel/useLatestFilePick";
 import {
   GuardrailModelFormValues,
   guardrailModelFormSchema,
@@ -83,36 +83,10 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
   const formError = form.formState.errors.root?.message;
   const isSubmitting = form.formState.isSubmitting;
 
-  // Each pick is numbered, so the check of a file picked earlier cannot land on a later one; the
-  // field is cleared at once, so a submit during the check has nothing to send.
-  const pickRef = useRef(0);
-  const [isValidating, setIsValidating] = useState(false);
-
-  const handleFileSelect = useCallback(
-    async (picked: File | undefined) => {
-      const pick = ++pickRef.current;
-      form.setValue("file", undefined as unknown as File, {
-        shouldDirty: true,
-      });
-      clearErrors("file");
-      if (!picked) {
-        setIsValidating(false);
-        return;
-      }
-
-      setIsValidating(true);
-      const { file: accepted, errors } = await validateTrainingDatasetFile(
-        picked,
-        {
-          maxSizeMB: GUARDRAIL_MODEL_DATASET_MAX_SIZE_MB,
-          maxTextLength: GUARDRAIL_MODEL_DATASET_MAX_TEXT_LENGTH,
-        },
-      );
-      if (pick !== pickRef.current) return;
-      setIsValidating(false);
-
-      form.setValue("file", accepted as File, {
-        shouldValidate: Boolean(accepted),
+  const applyPick = useCallback(
+    ({ file: picked, errors }: TrainingDatasetPick) => {
+      form.setValue("file", picked as File, {
+        shouldValidate: Boolean(picked),
         shouldDirty: true,
       });
       if (errors) {
@@ -123,6 +97,7 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
     },
     [form, setError, clearErrors],
   );
+  const { handleFileSelect, isValidating } = useLatestFilePick(applyPick);
 
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
 

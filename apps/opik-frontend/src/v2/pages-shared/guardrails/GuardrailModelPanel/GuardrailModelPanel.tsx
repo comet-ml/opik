@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useMemo,
+  useState,
+} from "react";
 import { Link } from "@tanstack/react-router";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -155,24 +161,28 @@ const GuardrailModelPanel: React.FunctionComponent<
     if (!open) setIsEditing(false);
   }, [open]);
 
+  // The form's values for the model as it is now, read through a ref so the reset below can stay
+  // keyed on the id alone: a refetch of the same model must not wipe an edit.
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  const resetToModel = useCallback(() => {
+    reset({
+      description: modelRef.current.description ?? "",
+      prompt: modelRef.current.config.prompt,
+    });
+  }, [reset]);
+
   // The panel is reused for whichever model the member opens next, so a draft never carries over
-  // to another model. Keyed on the id: a refetch of the same model must not wipe an edit.
+  // to another model.
   useEffect(() => {
     setIsEditing(false);
-    reset({
-      description: model.description ?? "",
-      prompt: model.config.prompt,
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model.id, reset]);
+    resetToModel();
+  }, [model.id, resetToModel]);
 
   const startEditing = useCallback(() => {
-    reset({
-      description: model.description ?? "",
-      prompt: model.config.prompt,
-    });
+    resetToModel();
     setIsEditing(true);
-  }, [reset, model]);
+  }, [resetToModel]);
 
   const saveHandler = form.handleSubmit(async (values) => {
     const update = {
