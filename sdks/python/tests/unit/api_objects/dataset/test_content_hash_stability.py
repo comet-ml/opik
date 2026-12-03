@@ -17,6 +17,7 @@ standard-library path explicitly rather than taking whatever the test machine in
 import dataclasses
 import datetime
 import decimal
+import enum
 import hashlib
 import json
 from unittest.mock import Mock
@@ -325,3 +326,28 @@ def test_insert__tuple_mapping_key__hashed_and_uploaded_by_default():
 
     assert len(capture.items) == 1
     assert capture.items[0]["data"]["input"] == {"('doc', 1)": "v"}
+
+
+class _InputKey(enum.Enum):
+    LABEL = "label"
+
+
+@pytest.mark.skipif(
+    orjson is None, reason="requires orjson support for non-string keys"
+)
+@pytest.mark.parametrize(
+    "key",
+    [_InputKey.LABEL, datetime.datetime(2024, 1, 2, tzinfo=datetime.timezone.utc)],
+)
+def test_content_hash__preserves_flexible_digest_with_supported_mapping_key(
+    key, monkeypatch
+):
+    monkeypatch.setattr(json_helpers, "_orjson", orjson)
+    item = dataset_item.DatasetItem(
+        input={key: "value"}, date=datetime.date(2024, 1, 3)
+    )
+    previous_encoding = json_helpers.dumps(
+        item.get_content(), default=streaming_upload.encode_flexible, sort_keys=True
+    )
+
+    assert item.content_hash() == hashlib.sha256(previous_encoding).hexdigest()

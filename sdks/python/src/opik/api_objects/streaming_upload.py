@@ -120,33 +120,33 @@ def encode_flexible(value: Any) -> Any:
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
-def _stringify_unencodable_keys(value: Any) -> Any:
+def stringify_unencodable_keys(value: Any) -> Any:
     """`value` with every mapping key JSON cannot carry replaced by its text.
 
     `default=` is only consulted for values, never for keys, so a tuple or frozenset key
     -- legal in Python, and stringified on the trace path -- ends the serialiser with a
-    `TypeError`. Only the retry in `dumps` pays for this walk.
+    `TypeError`. Call this only after encoding raises.
     """
     if isinstance(value, dict):
         result: Dict[Any, Any] = {}
         stringified = []
         for key, member in value.items():
             if key is None or isinstance(key, (str, int, float, bool)):
-                result[key] = _stringify_unencodable_keys(member)
+                result[key] = stringify_unencodable_keys(member)
             else:
                 stringified.append((key, member))
         for key, member in stringified:
             text = _stringify_key(key)
             while text in result:
                 text = f"{text} [{type(key).__name__}]"
-            result[text] = _stringify_unencodable_keys(member)
+            result[text] = stringify_unencodable_keys(member)
         return result
     if isinstance(value, (list, tuple)):
-        return [_stringify_unencodable_keys(member) for member in value]
+        return [stringify_unencodable_keys(member) for member in value]
     if isinstance(value, (set, frozenset, pydantic.BaseModel)) or (
         dataclasses.is_dataclass(value) and not isinstance(value, type)
     ):
-        return _stringify_unencodable_keys(encode_flexible(value))
+        return stringify_unencodable_keys(encode_flexible(value))
     return value
 
 
@@ -160,7 +160,7 @@ def dumps(value: Any) -> bytes:
     try:
         return json_helpers.dumps(value, default=encode_flexible, sort_keys=False)
     except TypeError:
-        normalised = _stringify_unencodable_keys(value)
+        normalised = stringify_unencodable_keys(value)
         return json_helpers.dumps(normalised, default=encode_flexible, sort_keys=False)
 
 
