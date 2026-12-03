@@ -15,6 +15,7 @@ Key concepts:
 - Pass/fail is determined by: runs_passed >= pass_threshold
 """
 
+import json
 from typing import Dict, Any
 
 import pytest
@@ -1010,3 +1011,32 @@ def test_test_suite__items_count__returns_correct_count_after_insert(
         max_try_seconds=30,
     )
     assert success, f"Expected items_count=2, got {suite.items_count}"
+
+
+def test_sync__from_file__suite_matches_file(
+    opik_client: opik.Opik, dataset_name: str, tmp_path
+):
+    suite = opik_client.create_test_suite(name=dataset_name)
+    sync_file = tmp_path / "suite.json"
+
+    def sync(global_assertions, items):
+        sync_file.write_text(
+            json.dumps({"global_assertions": global_assertions, "items": items})
+        )
+        suite.sync(sync_file)
+
+    kept = {"data": {"persona": "A"}, "assertions": ["A1"]}
+    sync(["G1"], [kept, {"data": {"persona": "B"}}])
+    kept_id = next(i["id"] for i in suite.get_items() if i["data"] == kept["data"])
+    version = suite.get_current_version_name()
+
+    sync(["G1"], [kept, {"data": {"persona": "B"}}])
+    assert suite.get_current_version_name() == version
+
+    sync(["G2"], [{**kept, "assertions": ["A2"]}, {"data": {"persona": "C"}}])
+
+    items = {item["data"]["persona"]: item for item in suite.get_items()}
+    assert set(items) == {"A", "C"}
+    assert items["A"]["id"] == kept_id
+    assert items["A"]["assertions"] == ["A2"]
+    assert suite.get_global_assertions() == ["G2"]

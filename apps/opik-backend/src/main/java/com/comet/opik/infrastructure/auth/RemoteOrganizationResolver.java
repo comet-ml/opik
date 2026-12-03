@@ -48,6 +48,9 @@ class RemoteOrganizationResolver implements OrganizationResolver {
     static final String ADMIN_CHECK_FAILED = """
             Could not check whether you are an organization admin, please try again\
             """;
+    static final String ORGANIZATION_LOOKUP_FAILED = """
+            Could not find the organization of this workspace, please try again\
+            """;
 
     private static final String METRIC_NAMESPACE = "organization_lookup";
     private static final AttributeKey<String> SOURCE_KEY = AttributeKey.stringKey("source");
@@ -103,6 +106,11 @@ class RemoteOrganizationResolver implements OrganizationResolver {
 
     @Override
     public Mono<String> organizationId() {
+        return organizationIdOrError().onErrorResume(alreadyLogged -> Mono.empty());
+    }
+
+    @Override
+    public Mono<String> organizationIdOrError() {
         return Mono.deferContextual(ctx -> {
             Optional<String> carried = ctx.getOrEmpty(RequestContext.ORGANIZATION_ID);
             if (carried.isPresent()) {
@@ -115,8 +123,7 @@ class RemoteOrganizationResolver implements OrganizationResolver {
             }
             String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, null);
             return ctx.<CometCredentials>getOrEmpty(RequestContext.COMET_CREDENTIALS)
-                    .filter(credentials -> StringUtils.isNotBlank(workspaceName)
-                            && !ProjectService.DEFAULT_WORKSPACE_NAME.equalsIgnoreCase(workspaceName))
+                    .filter(credentials -> isCometWorkspace(workspaceName))
                     .map(credentials -> resolve(Caller.builder()
                             .workspaceId(workspaceId.get())
                             .workspaceName(workspaceName)
@@ -124,7 +131,30 @@ class RemoteOrganizationResolver implements OrganizationResolver {
                             .context(ctx)
                             .build()))
                     .orElseGet(() -> cache.organizationId(workspaceId.get()));
-        }).filter(organizationId -> !ProjectService.DEFAULT_ORGANIZATION_ID.equals(organizationId));
+        }).filter(RemoteOrganizationResolver::isNotDefaultOrganization);
+    }
+
+    @Override
+    public Mono<String> fetchOrganizationId() {
+        return Mono.deferContextual(ctx -> {
+            String workspaceId = ctx.getOrDefault(RequestContext.WORKSPACE_ID, null);
+            String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, null);
+            Optional<CometCredentials> credentials = ctx.<CometCredentials>getOrEmpty(RequestContext.COMET_CREDENTIALS)
+                    .filter(present -> organizationIdLookupEnabled
+                            && StringUtils.isNotBlank(workspaceId)
+                            && isCometWorkspace(workspaceName));
+            if (credentials.isEmpty()) {
+                return organizationId();
+            }
+            return client.fetch(credentials.get(), workspaceName)
+                    .onErrorMap(error -> {
+                        logCometFailed(ORGANIZATION_LOOKUP, workspaceId, error);
+                        return new ServiceUnavailableException(ORGANIZATION_LOOKUP_FAILED);
+                    })
+                    .flatMap(lookup -> remember(workspaceId, lookup).thenReturn(lookup))
+                    .flatMap(RemoteOrganizationResolver::organizationOf)
+                    .filter(RemoteOrganizationResolver::isNotDefaultOrganization);
+        });
     }
 
     @Override
@@ -160,10 +190,9 @@ class RemoteOrganizationResolver implements OrganizationResolver {
                 .flatMap(cached -> cached
                         .map(entry -> fromCache(entry, caller))
                         .orElseGet(() -> lookUp(caller)))
-                .onErrorResume(error -> {
-                    log.warn("Could not resolve the organization, workspace '{}'", caller.workspaceId(), error);
-                    return Mono.empty();
-                });
+                .doOnError(error -> !(error instanceof ServiceUnavailableException),
+                        error -> log.warn("Could not resolve the organization, workspace '{}'", caller.workspaceId(),
+                                error));
     }
 
     private Mono<String> fromCache(WorkspaceOrganizationCache.Entry entry, Caller caller) {
@@ -183,6 +212,7 @@ class RemoteOrganizationResolver implements OrganizationResolver {
      */
     private void refreshInBackground(Caller caller) {
         lookupFor(caller, false)
+                .onErrorResume(ServiceUnavailableException.class, alreadyLogged -> Mono.empty())
                 .contextWrite(caller.context())
                 .subscribe(null, error -> log.warn("Could not refresh the organization, workspace '{}'",
                         caller.workspaceId(), error));
@@ -193,7 +223,7 @@ class RemoteOrganizationResolver implements OrganizationResolver {
                 .flatMap(failed -> {
                     countAnswer(caller, failed ? AnswerSource.FAILURE_MARKER : AnswerSource.COMET);
                     return failed
-                            ? Mono.<String>empty()
+                            ? Mono.<String>error(RemoteOrganizationResolver::lookupFailed)
                             : lookupFor(caller, false).flatMap(RemoteOrganizationResolver::organizationOf);
                 });
     }
@@ -251,7 +281,7 @@ class RemoteOrganizationResolver implements OrganizationResolver {
                     return delay.onErrorResume(error -> {
                         log.warn("Could not delay the next Comet call, workspace '{}'", caller.workspaceId(), error);
                         return Mono.empty();
-                    }).then(Mono.empty());
+                    }).then(Mono.error(RemoteOrganizationResolver::lookupFailed));
                 });
     }
 
@@ -282,6 +312,19 @@ class RemoteOrganizationResolver implements OrganizationResolver {
         return Attributes.builder()
                 .put(ErrorMetricsResolver.WORKSPACE_ID_KEY, caller.workspaceId())
                 .put(ErrorMetricsResolver.WORKSPACE_NAME_KEY, caller.workspaceName());
+    }
+
+    private static ServiceUnavailableException lookupFailed() {
+        return new ServiceUnavailableException(ORGANIZATION_LOOKUP_FAILED);
+    }
+
+    private static boolean isCometWorkspace(String workspaceName) {
+        return StringUtils.isNotBlank(workspaceName)
+                && !ProjectService.DEFAULT_WORKSPACE_NAME.equalsIgnoreCase(workspaceName);
+    }
+
+    private static boolean isNotDefaultOrganization(String organizationId) {
+        return !ProjectService.DEFAULT_ORGANIZATION_ID.equals(organizationId);
     }
 
     private static Mono<String> organizationOf(Lookup lookup) {

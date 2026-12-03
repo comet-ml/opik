@@ -99,7 +99,7 @@ const GuardrailsPage: React.FunctionComponent = () => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   const { toast } = useToast();
   const {
-    permissions: { canConfigureWorkspaceSettings },
+    permissions: { canUpdateGuardrailPolicies },
   } = usePermissions();
 
   const [openCreatePanel, setOpenCreatePanel] = useState(false);
@@ -331,7 +331,7 @@ const GuardrailsPage: React.FunctionComponent = () => {
 
   const columns = useMemo(
     () => [
-      ...(canConfigureWorkspaceSettings
+      ...(canUpdateGuardrailPolicies
         ? [generateSelectColumDef<GuardrailPolicy>()]
         : []),
       ...convertColumnDataToColumn<GuardrailPolicy, GuardrailPolicy>(
@@ -342,7 +342,7 @@ const GuardrailsPage: React.FunctionComponent = () => {
           sortableColumns: sortableBy,
         },
       ),
-      ...(canConfigureWorkspaceSettings
+      ...(canUpdateGuardrailPolicies
         ? [
             generateActionsColumDef({
               cell: GuardrailPolicyRowActionsCell,
@@ -359,7 +359,7 @@ const GuardrailsPage: React.FunctionComponent = () => {
       columnsOrder,
       selectedColumns,
       sortableBy,
-      canConfigureWorkspaceSettings,
+      canUpdateGuardrailPolicies,
       handleOpenPolicy,
       handleDuplicatePolicy,
     ],
@@ -402,7 +402,7 @@ const GuardrailsPage: React.FunctionComponent = () => {
     <div className="flex min-h-full flex-col pt-4">
       <div className="mb-4 flex items-center justify-between gap-4">
         <h1 className="comet-body-accented truncate break-words">Policies</h1>
-        {!isEmpty && canConfigureWorkspaceSettings && (
+        {!isEmpty && canUpdateGuardrailPolicies && (
           <Button variant="default" size="xs" onClick={handleCreateClick}>
             <Plus className="mr-1 size-4" />
             Create policy
@@ -426,7 +426,7 @@ const GuardrailsPage: React.FunctionComponent = () => {
           description={
             "A policy is a named group of rules, checks such as PII detection or restricted topics,\nthat your applications reference by name, so the same protection applies everywhere."
           }
-          {...(canConfigureWorkspaceSettings && {
+          {...(canUpdateGuardrailPolicies && {
             primaryActionLabel: "Create your first policy",
             onPrimaryAction: handleCreateClick,
           })}
@@ -443,7 +443,7 @@ const GuardrailsPage: React.FunctionComponent = () => {
               dimension="xs"
             ></SearchInput>
             <div className="flex flex-1 shrink-0 items-center justify-end gap-2">
-              {canConfigureWorkspaceSettings && (
+              {canUpdateGuardrailPolicies && (
                 <>
                   <GuardrailPoliciesActionsPanel policies={selectedPolicies} />
                   <Separator orientation="vertical" className="mx-[2px] h-4" />
