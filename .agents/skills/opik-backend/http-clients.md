@@ -24,10 +24,11 @@ the backend at its own network. Every call to one goes through `DestinationGuard
   carries the request's headers and credentials to a destination nobody saved. A flow that must follow one resolves
   every hop through the guard and sends no credential to another host.
 - Each feature has its own guard setting, `strict` by default in `config.yml`, the Helm chart and docker-compose, and
-  pinned in the Helm chart's `destination_guard_defaults_test.yaml`. `relaxed` is an operator's opt-in for
-  deployments whose destinations live on a private network.
+  pinned in `deployment/helm_chart/opik/tests/destination_guard_defaults_test.yaml`. `relaxed` is an operator's
+  opt-in for deployments whose destinations live on a private network.
 - If the request carries a credential, give the feature a scheme setting too (`plaintext_or_tls` or `https_only`), as
-  webhooks and LLM providers have, and justify its default in the setting's comment in `config.yml`.
+  webhooks and LLM providers have with `destinationScheme`, and justify its default in the setting's comment in
+  `config.yml`.
 - A refusal names the user's input, never the address it resolved to.
 - Test with the guard in strict mode (`config-test.yml` relaxes most guards), as `StrictDestinationGuardResourceTest`
   does: a loopback, private or link-local destination is refused on save and on call. `DestinationGuardRebindingTest`

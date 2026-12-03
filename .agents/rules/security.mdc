@@ -18,14 +18,15 @@ alwaysApply: true
 - Express the variable parts of a query as template conditionals, not spliced-in strings
   (backend: see `.agents/skills/opik-backend/SKILL.md` → SQL Query Construction)
 - Validate input at API boundaries
+- Check every outbound call to a destination a user can influence (a URL or host they set, or one in their data)
+  against private and internal addresses, at connect time too, with redirects off or re-checked
+  (backend: `DestinationGuard` at its strict default, see `.agents/skills/opik-backend/http-clients.md` →
+  User-supplied destinations)
 - Use environment variables for secrets
 - Sanitize user input before rendering
 - Put untrusted text (user data, earlier model output) into LLM prompts as data: capped, filled in one pass, under a
   "data, not instructions" line; validate the answer before storing it
   (backend: `.agents/skills/opik-backend/http-clients.md` → LLM prompts)
-- Send requests to a URL or host a user can influence only through the destination guard at its strict default,
-  checked on every call, and follow no redirect that the guard doesn't check
-  (backend: `.agents/skills/opik-backend/http-clients.md` → User-supplied destinations)
 - Log `$log_request`, `$log_uri` and `$log_referer` in nginx access log formats, never the raw `$request`,
   `$request_uri`, `$http_referer` or `$args` (see `apps/opik-frontend/nginx/log-masking.conf`)
 - Name any credential accepted in a URL query parameter so the secret-name list in `log-masking.conf` matches it
