@@ -985,6 +985,9 @@ navigation:
               - page: TrueFoundry
                 path: ./docs-v2/integrations/truefoundry.mdx
                 slug: truefoundry
+              - page: UncensoredLabs
+                path: ./docs-v2/integrations/uncensoredlabs.mdx
+                slug: uncensoredlabs
               - page: Vercel AI Gateway
                 path: ./docs-v2/integrations/vercel-ai-gateway.mdx
                 slug: vercel-ai-gateway
