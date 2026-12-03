@@ -637,6 +637,37 @@ areas:
       diagnostics-list:   { covered: false, state: default }
       diagnostics-empty:  { covered: false, state: empty }
 
+  # NOT cloud_only, deliberately. The nav gate is `showTopics: topicsEnabled`
+  # (SideBarMenuItems.tsx) — a FeatureToggleKey and no plugin component, so a
+  # self-hosted deployment with topics_enabled on has the whole surface. The
+  # flag is recorded per capability instead, as the EXPORT_ENABLED keys do.
+  # It is the one area here with no docs page of its own yet (fern docs.yml has
+  # no Topics section), so names below follow the nav label and the page's own
+  # copy: "Topics groups the last 30 days of user requests into up to 10
+  # topics, with traffic and trend for each."
+  topics:
+    label: Topics
+    nav_group: Observability
+    routes: ["/projects/$projectId/topics"]
+    specs: []
+    capabilities:
+      topics-map:           { covered: false, note: "TopicsMap treemap of a project's live topics, cells sized by share; Other and zero-count topics are not on it" }
+      select-topic:         { covered: false, note: "the ?topic= param — next to the map the first by rank is selected by default, below WIDE_MIN_WIDTH a click opens TopicPanelSheet instead" }
+      sort-topics:          { covered: false, note: "TopicsSortMenu — Volume / Growth / First seen, held in ?sort=" }
+      topic-panel:          { covered: false, note: "TopicPanel — the topic's definition as Summary, plus its rank-by-current-sort and first-seen chips" }
+      topic-weekly-change:  { covered: false, note: "TopicChanges — share of traffic, and the share change in points for the last 7 full days against the 7 before" }
+      topic-occurrence:     { covered: false, note: "TopicOccurrence — the topic's per-day counts across the labelled window" }
+      topic-sample-traces:  { covered: false, note: "TopicSampleTraces — 3 traces read through the same filter the Logs link carries, so the sample is a slice of what the link opens" }
+      view-topic-logs:      { covered: false, note: "TopicsLogsLink — Logs opened on buildTopicFilters(topic.id) and the window start" }
+      first-build-progress: { covered: false, note: "TopicsFirstRun — the building steps while a first run is in flight (polled), a failed build, and a run that saved no topics" }
+      collecting-traces:    { covered: false, note: "TopicsEmptyState — TracesProgress against min_vectors before a project has enough traces for its first build" }
+      topics-nav-badge:     { covered: false, note: "TopicsNavBadge — Ready on the nav item (a dot on the collapsed rail) until the map has been opened" }
+      topics-off-redirect:  { covered: false, note: "topics_enabled off, or the read answering status disabled, redirects to project home rather than rendering an empty page" }
+
+    visual:
+      topics-page:  { covered: false, state: default }
+      topics-empty: { covered: false, state: empty }
+
   dashboards:
     label: Dashboards
     nav_group: Observability
@@ -1594,6 +1625,39 @@ areas:
     visual:
       projects-page: { covered: true,  state: default, spec: "visual-comparison.spec.ts 01" }
       project-home:  { covered: false, state: default }
+
+  # The workspace-level Guardrails page (nav: workspace sidebar), which is where
+  # stored POLICIES are managed. Distinct from traces.set-guardrail /
+  # traces.guardrail-results, which are the per-trace guardrail controls inside
+  # Logs behind a different flag (guardrails_enabled); this page is behind
+  # guardrails_validations_enabled.
+  #
+  # NOT cloud_only, despite reading usePluginsStore: getGuardrailsEnabled is an
+  # extra ORGANIZATION check the plugin adds, and useGuardrailsEnabled returns
+  # enabled on the toggle alone when the plugin is absent ("Without the plugin
+  # (OSS) the toggle alone decides"). So the surface exists self-hosted.
+  guardrails:
+    label: Guardrails
+    nav_group: Workspace
+    routes: ["/$workspaceName/guardrails"]
+    specs: []
+    capabilities:
+      list-policies:          { covered: false, note: "the Policies table — Rules, Execution scope and the audit columns; sorting is taken from the listing's own sortable_by, and paging is server-side" }
+      search-policies:        { covered: false, note: "the SearchInput, which narrows server-side through the listing's `search` param" }
+      create-policy:          { covered: false, note: "GuardrailPolicyPanel mode=create — name, description, execution scope, rules" }
+      edit-policy:            { covered: false, note: "a row click, or the row menu's Edit, on the same panel at mode=edit; a rename warns that applications still naming the policy break, since the name is the SDK's handle on it" }
+      duplicate-policy:       { covered: false, note: "the row menu's Duplicate — opens at mode=duplicate under a name that does not collide with the ones on this page" }
+      delete-policy:          { covered: false, note: "the row menu and the bulk actions panel, both through ConfirmDialog; one batch-delete endpoint behind both" }
+      policy-rules:           { covered: false, note: "the three STORED rule types and their config — PII entity classes, Topic allowed/restricted lists, Prompt injection with nothing to configure — at most one rule per type. LLM judge and custom classifier are code-only and not in a policy" }
+      policy-rule-validation: { covered: false, note: "schema.ts: a policy needs at least one rule, PII at least one entity, Topic at least one topic" }
+      execution-scope:        { covered: false, note: "On request vs Global — a Global policy runs for an application that names no policy at all" }
+      policy-code-snippet:    { covered: false, note: "GuardrailPolicyCodeSection — the Guardrail.from_stored_policies snippet for this policy's name" }
+      policy-deep-link:       { covered: false, note: "?policyId= opens the panel, which is what makes a policy linkable (it has no route of its own); an id that cannot be loaded is dropped from the URL with a toast" }
+      guardrails-not-enabled: { covered: false, note: "GuardrailsPageGuard — guardrails_validations_enabled off, or no canViewGuardrailPolicies, each with its own message" }
+
+    visual:
+      guardrails-list:  { covered: false, state: default }
+      guardrails-empty: { covered: false, state: empty }
 
   configuration:
     label: Configuration
