@@ -50,7 +50,7 @@ jobs:
       - name: Run sync script
         id: sync
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_MODEL_CHECKS }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_E2E_TESTS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FORCE_REGEN_FLAG: ${{ inputs.force_regen == true && '--force-regen' || '' }}
