@@ -143,6 +143,8 @@ class HealthCheckIntegrationTest {
             // target and the connection failure there is ignored, so an alive pool reports healthy.
             var sharedHttpClientResponse = HealthCheckResponse.builder()
                     .name("shared_http_client").healthy(true).critical(true).type(ALIVE).build();
+            var boundedElasticResponse = HealthCheckResponse.builder()
+                    .name("bounded_elastic").healthy(true).critical(true).type(ALIVE).build();
             var all = List.of(
                     clickHouseResponse,
                     clickhouseFreeformSqlResponse,
@@ -155,7 +157,8 @@ class HealthCheckIntegrationTest {
                     redisResponse,
                     dbResponse,
                     deadlocks,
-                    sharedHttpClientResponse);
+                    sharedHttpClientResponse,
+                    boundedElasticResponse);
             return Stream.of(
                     arguments("clickhouse", List.of(clickHouseResponse)),
                     arguments("mysql", List.of(mysqlResponse)),
@@ -168,6 +171,7 @@ class HealthCheckIntegrationTest {
                     arguments("clickhouse-traces-topology", List.of(clickhouseTracesTopologyResponse)),
                     arguments("clickhouse-spans-topology", List.of(clickhouseSpansTopologyResponse)),
                     arguments("shared_http_client", List.of(sharedHttpClientResponse)),
+                    arguments("bounded_elastic", List.of(boundedElasticResponse)),
                     arguments("all", all));
         }
 

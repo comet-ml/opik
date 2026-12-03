@@ -28,6 +28,7 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.sql.SQLIntegrityConstraintViolationException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -130,7 +131,7 @@ class EnvironmentServiceImpl implements EnvironmentService {
                         throw e;
                     }
                 }).subscribeOn(Schedulers.boundedElastic()))
-                .block();
+                .block(createTimeout());
 
         trackEnvironmentCreatedEvent(saved, workspaceId, userName, SOURCE_MANUAL, Instant.now());
 
@@ -149,25 +150,20 @@ class EnvironmentServiceImpl implements EnvironmentService {
             return;
         }
 
+        // Ingestion repeats the same few names on every batch, so nearly every call ends at this read, with no lock
+        // and no write transaction
+        boolean nothingToCreate = template.inTransaction(READ_ONLY,
+                handle -> findNamesToCreate(handle.attach(EnvironmentDAO.class), workspaceId, validNames).isEmpty());
+        if (nothingToCreate) {
+            return;
+        }
+
         List<Environment> created = lockService.executeWithLock(
                 new LockService.Lock(workspaceId, ENVIRONMENT_CREATE_LOCK),
                 Mono.fromCallable(() -> template.inTransaction(WRITE, handle -> {
                     var repository = handle.attach(EnvironmentDAO.class);
 
-                    Set<String> existingLowercaseNames = repository.findAllNames(workspaceId).stream()
-                            .map(name -> name.toLowerCase(Locale.ROOT))
-                            .collect(Collectors.toSet());
-
-                    long availableSlots = (long) environmentConfig.getMaxPerWorkspace() - existingLowercaseNames.size();
-                    if (availableSlots <= 0) {
-                        log.info("Skipping environment auto-create for workspace_id '{}': cap '{}' reached",
-                                workspaceId, environmentConfig.getMaxPerWorkspace());
-                        return List.<Environment>of();
-                    }
-
-                    List<Environment> environments = validNames.stream()
-                            .filter(name -> !existingLowercaseNames.contains(name.toLowerCase(Locale.ROOT)))
-                            .limit(availableSlots)
+                    List<Environment> environments = findNamesToCreate(repository, workspaceId, validNames).stream()
                             .map(name -> Environment.builder()
                                     .id(idGenerator.generateId())
                                     .name(name)
@@ -182,7 +178,7 @@ class EnvironmentServiceImpl implements EnvironmentService {
                     repository.saveBatch(workspaceId, userName, environments);
                     return environments;
                 })).subscribeOn(Schedulers.boundedElastic()))
-                .block();
+                .block(createTimeout());
 
         if (created == null || created.isEmpty()) {
             return;
@@ -192,6 +188,32 @@ class EnvironmentServiceImpl implements EnvironmentService {
 
         Instant now = Instant.now();
         created.forEach(env -> trackEnvironmentCreatedEvent(env, workspaceId, userName, SOURCE_INGESTION, now));
+    }
+
+    private List<String> findNamesToCreate(EnvironmentDAO repository, String workspaceId, List<String> names) {
+        Set<String> existingLowercaseNames = repository.findAllNames(workspaceId).stream()
+                .map(name -> name.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+
+        long availableSlots = (long) environmentConfig.getMaxPerWorkspace() - existingLowercaseNames.size();
+        if (availableSlots <= 0) {
+            log.info("Skipping environment auto-create for workspace_id '{}': cap '{}' reached",
+                    workspaceId, environmentConfig.getMaxPerWorkspace());
+            return List.of();
+        }
+
+        return names.stream()
+                .filter(name -> !existingLowercaseNames.contains(name.toLowerCase(Locale.ROOT)))
+                .limit(availableSlots)
+                .toList();
+    }
+
+    /**
+     * Bounds the wait for the create lock and the insert. Without a bound, a caller that can never get them (a
+     * stuck lock, or a thread pool with no free thread for the insert) keeps its own thread forever (OPIK-9508).
+     */
+    private Duration createTimeout() {
+        return environmentConfig.getCreateTimeout().toJavaDuration();
     }
 
     @Override

@@ -304,6 +304,11 @@ health:
       type: alive
       initialState: false
       schedule: { initialDelay: 0ms, checkInterval: 100ms, downtimeInterval: 100ms, failureAttempts: 1, successAttempts: 1 }
+    - name: bounded_elastic
+      critical: true
+      type: alive
+      initialState: false
+      schedule: { initialDelay: 0ms, checkInterval: 100ms, downtimeInterval: 100ms, failureAttempts: 1, successAttempts: 1 }
     - name: db
       critical: true
       type: ready
@@ -490,6 +495,14 @@ authentication:
 
 sharedHttpClientHealthCheck:
   timeout: 1s
+
+# Liveness health check for Reactor's boundedElastic pool (see bounded_elastic under healthChecks)
+boundedElasticHealthCheck:
+  # Default: 20s
+  # Description: How long one check waits for the pool to run a no-op task before it counts as failed. Between 1s
+  #   and 5m. Keep it well above the longest stretch a healthy but busy pool can go without a free thread: a lower
+  #   value restarts pods under load.
+  timeout: 20s
 
 modelPrices:
   # Default: 2s
@@ -1666,6 +1679,20 @@ optimizationStalledReaper:
 environment:
   # Low ceiling for tests so cap-related scenarios don't need to insert many environments.
   maxPerWorkspace: 5
+  # Default: 30s
+  # Description: The longest a caller waits for the per-workspace create lock plus the insert. A call that gets
+  #   neither in time fails and gives its thread back, so a stuck lock or thread pool can't hold callers forever.
+  createTimeout: 30s
+
+# Span and trace ingestion
+ingestion:
+  # Default: 1m
+  # Description: The longest a request thread waits for a span or trace create, single or batch. After that the
+  #   request fails with a 5xx, which the SDKs retry, and the thread is free again, so a write that can't finish
+  #   doesn't hold request threads until none are left. Between 1s and 10m. Keep it above the ClickHouse driver's
+  #   30s socket timeout, so a slow insert fails with its own error first, and below the SDKs' request timeout
+  #   (100s in the Python SDK), so the client gets the answer.
+  writeTimeout: 1m
 
 annotationQueueRouting:
   # Mechanics only. Whether the feature runs at all is serviceToggles.annotationQueueAutomationEnabled.

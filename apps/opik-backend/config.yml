@@ -391,6 +391,14 @@ health:
     - name: shared_http_client
       critical: true
       type: alive
+    # Gates liveness (type: alive) so a pod whose boundedElastic pool runs nothing gets restarted: a pool whose
+    # threads all wait on work that needs the same pool never recovers, and every MySQL, S3 and sync HTTP call hangs
+    # behind it. A pool that is only busy must not restart the pod, so the check waits boundedElasticHealthCheck.timeout
+    # for one no-op task, and reports unhealthy only after the default 3 failed checks in a row, about 70s with the
+    # default timeout. The Kubernetes liveness probe adds its own failureThreshold x periodSeconds on top.
+    - name: bounded_elastic
+      critical: true
+      type: alive
     - name: db
       critical: true
       type: ready
@@ -617,6 +625,14 @@ sharedHttpClientHealthCheck:
   # Default: 1s
   # Description: Probe timeout (connect + read) for the shared_http_client liveness health check.
   timeout: ${SHARED_HTTP_CLIENT_HEALTH_CHECK_TIMEOUT:-1s}
+
+# Liveness health check for Reactor's boundedElastic pool (see bounded_elastic under healthChecks)
+boundedElasticHealthCheck:
+  # Default: 20s
+  # Description: How long one check waits for the pool to run a no-op task before it counts as failed. Between 1s
+  #   and 5m. Keep it well above the longest stretch a healthy but busy pool can go without a free thread: a lower
+  #   value restarts pods under load.
+  timeout: ${BOUNDED_ELASTIC_HEALTH_CHECK_TIMEOUT:-20s}
 
 modelPrices:
   # Default: 2s
@@ -1637,6 +1653,20 @@ optimizationStalledReaper:
 environment:
   # Maximum number of environments allowed per workspace.
   maxPerWorkspace: ${OPIK_ENVIRONMENT_MAX_PER_WORKSPACE:-100}
+  # Default: 30s
+  # Description: The longest a caller waits for the per-workspace create lock plus the insert. A call that gets
+  #   neither in time fails and gives its thread back, so a stuck lock or thread pool can't hold callers forever.
+  createTimeout: ${OPIK_ENVIRONMENT_CREATE_TIMEOUT:-30s}
+
+# Span and trace ingestion
+ingestion:
+  # Default: 1m
+  # Description: The longest a request thread waits for a span or trace create, single or batch. After that the
+  #   request fails with a 5xx, which the SDKs retry, and the thread is free again, so a write that can't finish
+  #   doesn't hold request threads until none are left. Between 1s and 10m. Keep it above the ClickHouse driver's
+  #   30s socket timeout, so a slow insert fails with its own error first, and below the SDKs' request timeout
+  #   (100s in the Python SDK), so the client gets the answer.
+  writeTimeout: ${INGESTION_WRITE_TIMEOUT:-1m}
 
 # Data retention policy enforcement
 # Spans gate (OPIK-8364): unlike the trace sweeps, the spans retention sweeps cannot prune to partitions - their range

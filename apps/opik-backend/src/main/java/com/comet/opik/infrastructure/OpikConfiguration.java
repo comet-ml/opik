@@ -55,6 +55,9 @@ public class OpikConfiguration extends JobConfiguration {
     private SharedHttpClientHealthCheckConfig sharedHttpClientHealthCheck = new SharedHttpClientHealthCheckConfig();
 
     @Valid @NotNull @JsonProperty
+    private BoundedElasticHealthCheckConfig boundedElasticHealthCheck = new BoundedElasticHealthCheckConfig();
+
+    @Valid @NotNull @JsonProperty
     private ModelPricesConfig modelPrices = new ModelPricesConfig();
 
     @Valid @NotNull @JsonProperty
@@ -223,6 +226,9 @@ public class OpikConfiguration extends JobConfiguration {
 
     @Valid @NotNull @JsonProperty
     private EnvironmentConfig environment = new EnvironmentConfig();
+
+    @Valid @NotNull @JsonProperty
+    private IngestionConfig ingestion = new IngestionConfig();
 
     @Valid @NotNull @JsonProperty
     private ReportGenerationConfig reportGeneration = new ReportGenerationConfig();
