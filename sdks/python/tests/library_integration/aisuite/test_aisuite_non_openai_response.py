@@ -11,7 +11,7 @@ from aisuite.framework.message import (
 import opik
 from opik.integrations.aisuite import track_aisuite
 
-from .... import llm_constants
+from ... import llm_constants
 
 
 class _FakeProvider:
