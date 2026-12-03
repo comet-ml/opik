@@ -3,13 +3,7 @@ from typing import Dict, Any, Set, List, Literal
 import opik.hooks
 
 from .. import jsonable_encoder
-from ..anonymizer import anonymizer, recursive_anonymizer
-
-# ``encode()`` has already resolved cycles, so the SDK-internal path can
-# allow payloads far deeper than the conservative default used for direct
-# ``anonymize()`` calls. At this cap the anonymizer still replaces the
-# remaining subtree with a placeholder rather than storing it raw.
-ENCODER_ANONYMIZER_MAX_DEPTH = 128
+from ..anonymizer import anonymizer
 
 
 def encode_and_anonymize(
@@ -80,17 +74,8 @@ def anonymize_encoded_obj(
                         "field_name": field_name,
                         "object_type": object_type,
                     }
-                    if isinstance(
-                        anonymizer_instance, recursive_anonymizer.RecursiveAnonymizer
-                    ):
-                        obj[field_name] = anonymizer_instance._anonymize_with_max_depth(
-                            obj[field_name],
-                            max_depth=ENCODER_ANONYMIZER_MAX_DEPTH,
-                            **anonymize_kwargs,
-                        )
-                    else:
-                        obj[field_name] = anonymizer_instance.anonymize(
-                            obj[field_name], **anonymize_kwargs
-                        )
+                    obj[field_name] = anonymizer_instance.anonymize(
+                        obj[field_name], **anonymize_kwargs
+                    )
 
     return obj

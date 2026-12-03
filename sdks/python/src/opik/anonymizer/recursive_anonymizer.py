@@ -32,23 +32,8 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
     ) -> anonymizer.AnonymizerDataType:
         return self._recursive_anonymize(
             data,
-            max_depth=self.max_depth,
             _depth_warning=[False],
             **kwargs,
-        )
-
-    def _anonymize_with_max_depth(
-        self,
-        data: anonymizer.AnonymizerDataType,
-        max_depth: int,
-        **kwargs: Any,
-    ) -> anonymizer.AnonymizerDataType:
-        """Internal entry point for callers that already resolved cycles.
-
-        Kept private so the public ``anonymize()`` API keeps one depth rule.
-        """
-        return self._recursive_anonymize(
-            data, max_depth=max_depth, _depth_warning=[False], **kwargs
         )
 
     @abc.abstractmethod
@@ -60,12 +45,10 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
         data: anonymizer.AnonymizerDataType,
         depth: int = 0,
         field_name: Optional[str] = None,
-        max_depth: Optional[int] = None,
         _depth_warning: Optional[list] = None,
         **kwargs: Any,
     ) -> anonymizer.AnonymizerDataType:
-        effective_max_depth = self.max_depth if max_depth is None else max_depth
-        if depth >= effective_max_depth:
+        if depth >= self.max_depth:
             # Never return the raw subtree here: it may contain PII, and this
             # method's contract is that only anonymized data reaches Opik.
             # Warn once per top-level call, not once per capped subtree.
@@ -74,7 +57,7 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
                     "Anonymizer reached max_depth=%d; replacing the remaining "
                     "subtree with %r so it is not stored raw. Raise max_depth "
                     "if this payload is legitimate.",
-                    effective_max_depth,
+                    self.max_depth,
                     MAX_DEPTH_PLACEHOLDER,
                 )
                 _depth_warning[0] = True
@@ -91,7 +74,6 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
                     value,
                     depth + 1,
                     field_name=f"{field_name}.{key}",
-                    max_depth=effective_max_depth,
                     _depth_warning=_depth_warning,
                     **kwargs,
                 )
@@ -103,7 +85,6 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
                     item,
                     depth + 1,
                     field_name=f"{field_name}.{i}",
-                    max_depth=effective_max_depth,
                     _depth_warning=_depth_warning,
                     **kwargs,
                 )
