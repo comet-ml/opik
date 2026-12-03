@@ -70,6 +70,7 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
      * returned: it may name internal hosts.
      */
     static final String UNAVAILABLE_MESSAGE = "Guardrail checks are unavailable, retry later";
+    static final String REFUSED_MESSAGE = "Guardrail checks are unavailable: opik-inference refused the request";
     /** What a caller is told when opik-inference refused the question that names a model: no cell serves them yet. */
     static final String MODEL_CHECKS_UNAVAILABLE_MESSAGE = "Checks with a fine-tuned model are not served yet";
     /** How opik-inference names the refused field, in the message of its {@code invalid_request}. */
@@ -113,18 +114,21 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
     }
 
     /**
-     * The stable message for the caller. A question that names a model is refused by a cell that serves no fine-tuned
-     * models, or has no model at the run's folder, as an {@code invalid_request} naming the field: that one says so,
-     * since retrying will not help until the cell serves them.
+     * The stable message for the caller. An outage is to be retried. A refusal, a code opik-inference marks as not
+     * retryable, is not: a question that names a model is refused by a cell that serves no fine-tuned models, or has
+     * no model at the run's folder, as an {@code invalid_request} naming the field, and that one says so; any other
+     * refusal says a retry will not help either.
      */
     private static String unavailableMessage(Throwable error) {
-        if (error instanceof InferenceException exception
-                && InferenceErrorCode.INVALID_REQUEST.getValue().equals(exception.getCode())
+        if (!(error instanceof InferenceException exception) || exception.isRetryable()) {
+            return UNAVAILABLE_MESSAGE;
+        }
+        if (InferenceErrorCode.INVALID_REQUEST.getValue().equals(exception.getCode())
                 && exception.getServiceMessage() != null
                 && exception.getServiceMessage().contains(FINE_TUNED_MODEL_FIELD)) {
             return MODEL_CHECKS_UNAVAILABLE_MESSAGE;
         }
-        return UNAVAILABLE_MESSAGE;
+        return REFUSED_MESSAGE;
     }
 
     private static DecideRequest decideRequest(String workspaceId, String text,
