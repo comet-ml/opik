@@ -320,11 +320,18 @@ test.describe('OTLP span type override — CUJ', { tag: ['@t2-cuj', '@area:trace
           operator: '=',
           value: 'tool',
         });
-        await expect(
-          logs.traceRows,
-          'the filtered table has settled on three rows before their ids are read — the row ' +
+        // Through `waitForSpanRowCount` rather than a bare `toHaveCount`: the
+        // Spans listing is rate limited per workspace, and a read shed with a
+        // 429 leaves this table painted empty with nothing to refetch it — the
+        // shape this step failed in on staging for 2.4.5 under two workers. The
+        // helper reloads ONLY on an empty table (the filter lives in the URL,
+        // so the reload re-issues the same filtered read) and rethrows at once
+        // on a wrong non-zero count, which is the disagreement this asserts.
+        await logs.waitForSpanRowCount(toolVectors.length, {
+          message:
+            'the filtered table has settled on three rows before their ids are read — the row ' +
             'locator is shared by all three Logs tabs, see its own comment',
-        ).toHaveCount(toolVectors.length);
+        });
 
         const rendered = await logs.readRowIdsOnPage();
         expect(

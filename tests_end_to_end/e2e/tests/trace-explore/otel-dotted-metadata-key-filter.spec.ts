@@ -205,6 +205,18 @@ test.describe('Logs quick filter — a dotted metadata key', { tag: ['@t2-cuj', 
         // still show both carriers; the overriding span's exclusion is what
         // says the filter discriminated on the value, and the id set is what
         // says it did not also admit something else.
+        // Settle the row COUNT before reading ids, through
+        // `waitForSpanRowCount`. The Spans listing is rate limited per
+        // workspace, and a read shed with a 429 leaves this table painted empty
+        // with nothing to refetch it — the shape this step failed in on staging
+        // for 2.4.5 under two workers, where `readRowIdsOnPage` waited out its
+        // budget on a table that had already settled on nothing. The helper
+        // reloads ONLY on an empty table (the filter lives in the URL, so the
+        // reload re-issues the same filtered read) and rethrows at once on a
+        // wrong non-zero count, which is what the id set below asserts.
+        await logs.waitForSpanRowCount(expectedIds.length, {
+          message: 'the filtered table has settled on its two rows before their ids are read',
+        });
         await expect(logs.spanRow(overriderId), 'the overriding span is excluded').toHaveCount(0);
         // Sorted on both sides. The claim is WHICH rows the filter admitted,
         // not the order the table draws them in — that is the Spans table's own
@@ -265,6 +277,12 @@ test.describe('Logs quick filter — a dotted metadata key', { tag: ['@t2-cuj', 
         });
 
         await opened.close();
+        // Settled before the ids are read, for the reason the dotted step
+        // above gives: a shed Spans read paints this table empty and nothing
+        // refetches it.
+        await logs.waitForSpanRowCount(allIds.length, {
+          message: 'the filtered table has settled on every span of the export',
+        });
         expect(
           (await logs.readRowIdsOnPage()).sort(),
           'the flat key holds every span of the export',

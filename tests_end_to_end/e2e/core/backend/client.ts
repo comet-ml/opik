@@ -10215,19 +10215,30 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * filter in the UI needs to know what the SAME filter returns server-side,
      * or "the table narrowed to one row" says nothing about whether it narrowed
      * to the right one.
+     *
+     * `withRateLimitRetry` for the reason `listTraceIds` and `listTracePage`
+     * take it: the spans listing is limited per WORKSPACE (`getSpans:{workspaceId}`),
+     * so the budget is shared with every other worker and with the browser's
+     * own reads of the same endpoint — a caller's own call rate says nothing
+     * about whether it will be shed. Added for 2.4.5: this was the one listing
+     * reader of the three without it, and a raw 429 surfaced here as
+     * `otel-dotted-metadata-key-filter` failing on a staging run under two
+     * workers while passing alone.
      */
     async listSpanIds(
       args: { projectId: string; filters?: BackendFilter[]; size?: number } & ReadWindow,
     ): Promise<string[]> {
-      const page = await opik.api.spans.getSpansByProject({
-        projectId: args.projectId,
-        size: args.size ?? 200,
-        page: 1,
-        truncate: true,
-        ...(args.filters?.length ? { filters: JSON.stringify(args.filters) } : {}),
-        ...(args.fromTime ? { fromTime: args.fromTime } : {}),
-        ...(args.toTime ? { toTime: args.toTime } : {}),
-      });
+      const page = await withRateLimitRetry(() =>
+        opik.api.spans.getSpansByProject({
+          projectId: args.projectId,
+          size: args.size ?? 200,
+          page: 1,
+          truncate: true,
+          ...(args.filters?.length ? { filters: JSON.stringify(args.filters) } : {}),
+          ...(args.fromTime ? { fromTime: args.fromTime } : {}),
+          ...(args.toTime ? { toTime: args.toTime } : {}),
+        }),
+      );
       return (page.content ?? []).map((s) => String(s.id));
     },
 

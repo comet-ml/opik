@@ -282,6 +282,79 @@ export class LogsPage {
   }
 
   /**
+   * Every rendered span row.
+   *
+   * The same locator as {@link traceRows} and {@link threadRows} — one shared
+   * `DataTable` stamps `data-row-id` on whichever entity it is rendering — but
+   * named for the Spans tab, for the reason `threadRows` gives: which table is
+   * on screen is `activeLogsTab()`'s business, and a spans spec asserts that
+   * first.
+   */
+  get spanRows(): Locator {
+    return this.page.locator('tr[data-row-id]');
+  }
+
+  /**
+   * Wait until the Spans table has settled on exactly `expected` rows,
+   * reloading (at most `attempts - 1` times) if it settled on an EMPTY table
+   * instead.
+   *
+   * The Spans listing is rate limited per workspace (`getSpans:{workspaceId}`).
+   * When parallel workers have spent the budget, the browser's read is shed
+   * with a 429, React Query KEEPS the empty answer, and nothing refetches — so
+   * the table paints zero rows and a DOM wait of any length cannot succeed.
+   * Observed on staging for 2.4.5 on `otel-span-type-override` and
+   * `otel-dotted-metadata-key-filter`, both of which pass immediately on their
+   * own; the same pathology, and the same remedy, as {@link waitForReady} and
+   * `ThreadPanelPage.waitForFullyLoaded`.
+   *
+   * The reload is what makes it recoverable: every Logs filter chip writes its
+   * filter into the URL (with `replaceIn`), so remounting from the current URL
+   * re-issues the SAME filtered read rather than reading the cache that holds
+   * the shed answer.
+   *
+   * This is not a loosened assertion, and deliberately so in two ways:
+   *
+   *  - it only reloads when the table is EMPTY, which is the shed-read
+   *    signature. A table that settled on the wrong NON-ZERO count is a real
+   *    disagreement between the filter and the seed, so that rethrows at once
+   *    rather than being retried into a different answer.
+   *  - the last attempt rethrows the locator's own failure, so a filter that
+   *    genuinely matches nothing still fails, with the same message as before.
+   *
+   * Refuses `expected === 0`: for a caller whose claim IS an empty table, the
+   * empty state is the expected answer and reloading past it would be the
+   * loosening this avoids. Assert {@link noMatchingResults} instead.
+   */
+  async waitForSpanRowCount(
+    expected: number,
+    opts: { message?: string; attempts?: number; timeout?: number } = {},
+  ): Promise<void> {
+    if (!Number.isInteger(expected) || expected < 1) {
+      throw new Error(
+        `LogsPage.waitForSpanRowCount: expected must be a positive integer, got ${expected} — ` +
+          'a spec asserting an EMPTY table wants noMatchingResults, not this',
+      );
+    }
+    const attempts = opts.attempts ?? 3;
+    return test.step(`Wait for the Spans table to settle on ${expected} row(s)`, async () => {
+      for (let attempt = 1; attempt <= attempts; attempt++) {
+        const isLast = attempt === attempts;
+        try {
+          await expect(this.spanRows, opts.message).toHaveCount(expected, {
+            ...(opts.timeout ? { timeout: opts.timeout } : {}),
+          });
+          return;
+        } catch (error) {
+          if (isLast || (await this.spanRows.count()) !== 0) throw error;
+          await this.page.reload();
+          await this.waitForSpansReady({ timeout: 60_000 });
+        }
+      }
+    });
+  }
+
+  /**
    * The ids rendered on the current page of the table, in table order.
    *
    * A span row's `data-row-id` is the span id, the same contract the traces
