@@ -442,7 +442,7 @@ class AiLabelRendererTest {
                     + AiLabelRenderer.canonicalJson(rendered.state()) + "\n"
                     + (rendered.history() == null ? "" : AiLabelRenderer.canonicalJson(rendered.history()) + "\n");
             case RenderOutcome.OverBudget overBudget -> "over_budget\n" + overBudget.bytes() + "\n";
-            case RenderOutcome.Skipped skipped -> "skipped\n" + skipped.reason() + "\n";
+            case RenderOutcome.Skipped skipped -> "skipped\n" + skipped.reason().getValue() + "\n";
         };
     }
 

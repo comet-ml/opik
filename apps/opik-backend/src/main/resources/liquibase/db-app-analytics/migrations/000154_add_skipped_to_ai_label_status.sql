@@ -6,4 +6,4 @@
 ALTER TABLE ${ANALYTICS_DB_DATABASE_NAME}.ai_label_status ON CLUSTER '{cluster}'
     MODIFY COLUMN status Enum8('done' = 2, 'failed' = 3, 'skipped' = 4) CODEC(ZSTD(1));
 
---rollback ALTER TABLE ${ANALYTICS_DB_DATABASE_NAME}.ai_label_status ON CLUSTER '{cluster}' MODIFY COLUMN status Enum8('done' = 2, 'failed' = 3) CODEC(ZSTD(1));
+--rollback empty

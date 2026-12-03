@@ -835,7 +835,7 @@ public class AiLabelsTickService {
                             OVER_BUDGET_LEVEL));
                 }
                 case RenderOutcome.Skipped skipped -> failures.addAll(statuses(workspaceId, candidate, missing,
-                        AiLabelStatus.Status.SKIPPED, skipped.reason(), false, ""));
+                        AiLabelStatus.Status.SKIPPED, skipped.reason().getValue(), false, ""));
                 case RenderOutcome.Rendered rendered -> {
                     compactionLevels.add(1, Attributes.of(stringKey("level"), levelOf(rendered.compactionLevel())));
                     renderedBytes.record(rendered.bytes());

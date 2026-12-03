@@ -73,9 +73,6 @@ public class AiLabelRenderer {
             SpanType.guardrail, "guardrails",
             SpanType.general, "other_spans");
 
-    /** The skip reason of a trace with no input or output anywhere: {@link #hasContent} is false. */
-    public static final String SKIPPED_EMPTY = "empty";
-
     private static final String INPUT = "input";
     private static final String OUTPUT = "output";
     private static final int MIN_VECTOR_LENGTH = 64;
@@ -292,7 +289,11 @@ public class AiLabelRenderer {
         var state = toState(trace, tree);
         if (!hasContent(state)) {
             // The history isn't this trace: a label from it alone would describe the earlier turns.
-            return new RenderOutcome.Skipped(ref, history != null, SKIPPED_EMPTY);
+            return RenderOutcome.Skipped.builder()
+                    .trace(ref)
+                    .withHistory(history != null)
+                    .reason(AiLabelSkipReason.EMPTY)
+                    .build();
         }
         var fit = AiLabelStateFitter.fit(state, history == null ? null : toHistory(history),
                 spansSummary(tree), budgetBytes);

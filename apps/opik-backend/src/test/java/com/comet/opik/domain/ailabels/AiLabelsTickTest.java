@@ -663,7 +663,7 @@ class AiLabelsTickTest {
     @DisplayName("a trace with no input or output in it or its spans is skipped, never submitted, and not swept again")
     void emptyTraceIsSkipped() {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = ID_GENERATOR.generateId();
         var empty = trace(workspaceId, projectId, "", "{}", "{\"answer\":\"\"}", "{\"prompt\":null}", "");
         var emptyInThread = trace(workspaceId, projectId, "thread-1", "", "[]");
         var spanContent = trace(workspaceId, projectId, "", "{}", "{}", "", "{\"text\":\"done\"}");
@@ -676,13 +676,13 @@ class AiLabelsTickTest {
                         AiLabelStatus::retryable, AiLabelStatus::attempt, AiLabelStatus::errorCode)
                 .containsExactlyInAnyOrder(
                         tuple(empty, DECIDE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
-                                AiLabelRenderer.SKIPPED_EMPTY),
+                                "empty"),
                         tuple(empty, GENERATE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
-                                AiLabelRenderer.SKIPPED_EMPTY),
+                                "empty"),
                         tuple(emptyInThread, DECIDE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
-                                AiLabelRenderer.SKIPPED_EMPTY),
+                                "empty"),
                         tuple(emptyInThread, GENERATE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
-                                AiLabelRenderer.SKIPPED_EMPTY));
+                                "empty"));
         assertThat(labels(workspaceId, List.of(empty, emptyInThread))).isEmpty();
         assertThat(inFlight(workspaceId)).extracting(AiLabelJobItem::traceId).containsOnly(spanContent);
         assertThat(submits(DECIDE_PATH, workspaceId)).singleElement()

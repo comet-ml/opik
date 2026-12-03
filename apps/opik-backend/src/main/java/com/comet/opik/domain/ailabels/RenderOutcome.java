@@ -2,6 +2,7 @@ package com.comet.opik.domain.ailabels;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.annotation.Nullable;
+import lombok.Builder;
 import lombok.NonNull;
 
 /**
@@ -28,10 +29,10 @@ public sealed interface RenderOutcome {
     record OverBudget(@NonNull TraceRef trace, boolean withHistory, int bytes) implements RenderOutcome {
     }
 
-    /**
-     * A trace that is never submitted because a label of it would say nothing about it: {@code reason} is the status's
-     * error code.
-     */
-    record Skipped(@NonNull TraceRef trace, boolean withHistory, @NonNull String reason) implements RenderOutcome {
+    /** A trace that is never submitted because a label of it would say nothing about it. */
+    @Builder(toBuilder = true)
+    record Skipped(@NonNull TraceRef trace, boolean withHistory, @NonNull AiLabelSkipReason reason)
+            implements
+                RenderOutcome {
     }
 }
