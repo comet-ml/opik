@@ -1,13 +1,16 @@
 import React from "react";
 import { ChartTooltipRenderHeaderArguments } from "@/shared/Charts/ChartTooltipContent/ChartTooltipContent";
+import { TODAY_SO_FAR } from "@/v2/pages/TopicsPage/constants";
 import { formatTopicDate } from "@/v2/pages/TopicsPage/helpers/format";
 
-type XTickProps = {
+export type XTickProps = {
   x?: number;
   y?: number;
   index?: number;
   visibleTicksCount?: number;
   payload?: { value: string };
+  // The day of today's point, when the chart shows it; its label is TODAY_SO_FAR.
+  todayDay?: string;
 };
 
 const getTickAnchor = (index: number, count: number) => {
@@ -23,6 +26,7 @@ export const renderOccurrenceXTick = ({
   index = 0,
   visibleTicksCount = 0,
   payload,
+  todayDay,
 }: XTickProps) => (
   <text
     x={x}
@@ -33,18 +37,23 @@ export const renderOccurrenceXTick = ({
     fontSize={10}
     fontWeight={300}
   >
-    {payload ? formatTopicDate(payload.value) : null}
+    {payload
+      ? payload.value === todayDay
+        ? TODAY_SO_FAR
+        : formatTopicDate(payload.value)
+      : null}
   </text>
 );
 
-// The tooltip names the day as the x-axis does ("Nov 09"), not as the raw YYYY-MM-DD.
+// The tooltip names the day as the x-axis does ("Nov 09"), not as the raw YYYY-MM-DD; today's point is TODAY_SO_FAR.
 export const renderOccurrenceTooltipHeader = ({
   payload,
-}: ChartTooltipRenderHeaderArguments) => {
+  todayDay,
+}: ChartTooltipRenderHeaderArguments & { todayDay?: string }) => {
   const day = payload?.[0]?.payload?.day;
   return (
     <div className="comet-body-xs-accented truncate pb-1.5">
-      {day ? formatTopicDate(day) : null}
+      {day ? (day === todayDay ? TODAY_SO_FAR : formatTopicDate(day)) : null}
     </div>
   );
 };
