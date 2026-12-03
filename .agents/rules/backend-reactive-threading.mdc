@@ -11,8 +11,10 @@ its "Validate" steps.
 - A blocking or I/O call that returns a plain value (S3 and other AWS SDK calls, JDBI, sync Redisson, `@Cacheable`
   getters, sync HTTP, file I/O) runs in its own `Offload.blocking(...)`.
 - CPU that grows with the input runs in `Offload.cpu(...)`, never on `boundedElastic` or a client thread.
-- Per-item blocking on a `Flux` (chunk writes, per-item S3 or lookups): one `Offload.blockingEach(...)` right before it.
+- Per-item blocking on a `Flux` (chunk writes, per-item S3 or lookups): one `resumeOriginal` (resource streams) or
+  `Offload.blockingEach(...)` right before it.
 - Never block on `ClickHouseWorker`, `chc-operation`, `redisson-netty` or `parallel`; `block()` only at the edge.
 - An entry point (resource, job, subscriber, listener) runs its chain on its own scheduler and records it with
-  `Offload.originalOn`.
+  `Offload.originalOn`. A resource chain ends in `.transform(Offload::subscribeOnOriginal)` then
+  `.contextWrite(ctx -> setRequestContext(ctx, requestContext))`.
 - Light work gets no hop.

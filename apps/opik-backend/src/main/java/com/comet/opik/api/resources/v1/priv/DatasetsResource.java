@@ -51,6 +51,7 @@ import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.utils.FileNameUtils;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.jackson.annotation.JsonView;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -352,6 +353,7 @@ public class DatasetsResource {
 
         log.info("Finding dataset item by id '{}' on workspace_id '{}'", itemId, workspaceId);
         DatasetItem datasetItem = itemService.get(itemId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -382,6 +384,7 @@ public class DatasetsResource {
                 emptyIfNull(validatedBatchUpdate.filters()).size());
 
         itemService.batchUpdate(validatedBatchUpdate)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -408,6 +411,7 @@ public class DatasetsResource {
 
         log.info("Patching dataset item by id '{}' on workspace_id '{}'", itemId, workspaceId);
         itemService.patch(itemId, item)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();
@@ -448,6 +452,7 @@ public class DatasetsResource {
                 .build();
 
         var datasetItemPage = itemService.getItems(page, size, datasetItemSearchCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -488,6 +493,8 @@ public class DatasetsResource {
                     .build());
 
             var items = itemService.getItems(request, queryFilters)
+                    .transform(Offload::resumeOriginal)
+                    .transform(Offload::subscribeOnOriginal)
                     .contextWrite(ctx -> setRequestContext(ctx, ctxSnapshot));
 
             ChunkedOutput<JsonNode> outputStream = streamer.getOutputStream(items);
@@ -551,6 +558,8 @@ public class DatasetsResource {
                 datasetId, request.datasetVersions(), request.limit(), workspaceId);
 
         var items = itemService.streamExperimentItems(datasetId, request, queryFilters, workspaceId)
+                .transform(Offload::resumeOriginal)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, ctxSnapshot));
 
         return streamer.getOutputStream(items);
@@ -598,6 +607,7 @@ public class DatasetsResource {
                 .build();
 
         itemService.save(batchWithIds)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();
@@ -626,6 +636,7 @@ public class DatasetsResource {
 
         itemService.createFromTraces(datasetId, request.traceIds(), request.enrichmentOptions(),
                 request.evaluators(), request.executionPolicy(), request.fieldMappings())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();
@@ -654,6 +665,7 @@ public class DatasetsResource {
 
         itemService.createFromSpans(datasetId, request.spanIds(), request.enrichmentOptions(),
                 request.evaluators(), request.executionPolicy(), request.fieldMappings())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();
@@ -769,7 +781,8 @@ public class DatasetsResource {
                 datasetId, changes.baseVersion(), override, workspaceId);
 
         DatasetVersion newVersion = itemService.applyDeltaChanges(datasetId, changes, override)
-                .contextWrite(ctx -> ctx
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads())
                         .put(RequestContext.WORKSPACE_ID, workspaceId)
                         .put(RequestContext.USER_NAME, userName))
                 .block();
@@ -818,6 +831,7 @@ public class DatasetsResource {
                 request.batchGroupId());
 
         itemService.delete(request.itemIds(), request.datasetId(), queryFilters, request.batchGroupId())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -903,6 +917,7 @@ public class DatasetsResource {
                 datasetItemSearchCriteria, page, size, workspaceId);
 
         var datasetItemPage = itemService.getItems(page, size, datasetItemSearchCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -956,6 +971,7 @@ public class DatasetsResource {
         log.info("Getting experiment items stats for dataset '{}' and experiments '{}' with filters '{}'",
                 datasetId, experimentIds, filters);
         var stats = itemService.getExperimentItemsStats(datasetId, experimentIds, queryFilters)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -985,6 +1001,7 @@ public class DatasetsResource {
                 datasetId, experimentIds, workspaceId);
 
         PageColumns columns = itemService.getOutputColumns(datasetId, experimentIds)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -1027,6 +1044,7 @@ public class DatasetsResource {
         service.findById(datasetId);
 
         DatasetExportJob job = csvExportService.startExport(datasetId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -1056,6 +1074,7 @@ public class DatasetsResource {
         log.info("Getting export job '{}' on workspaceId '{}'", jobId, workspaceId);
 
         DatasetExportJob job = csvExportService.getJob(jobId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -1078,6 +1097,7 @@ public class DatasetsResource {
         log.info("Marking export job '{}' as viewed on workspaceId '{}'", jobId, workspaceId);
 
         csvExportService.markJobAsViewed(jobId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -1100,6 +1120,7 @@ public class DatasetsResource {
         log.info("Getting export jobs for workspaceId '{}'", workspaceId);
 
         var jobs = csvExportService.findAllJobs()
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -1125,10 +1146,12 @@ public class DatasetsResource {
 
         // Get job to extract dataset name for filename
         DatasetExportJob job = csvExportService.getJob(jobId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
         var inputStream = csvExportService.downloadExport(jobId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 

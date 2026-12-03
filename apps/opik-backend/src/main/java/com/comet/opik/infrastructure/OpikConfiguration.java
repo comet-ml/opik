@@ -164,6 +164,9 @@ public class OpikConfiguration extends JobConfiguration {
     private JacksonConfig jacksonConfig = new JacksonConfig();
 
     @Valid @NotNull @JsonProperty
+    private OffloadConfig offload = new OffloadConfig();
+
+    @Valid @NotNull @JsonProperty
     private AttachmentsConfig attachmentsConfig = new AttachmentsConfig();
 
     @Valid @NotNull @JsonProperty
