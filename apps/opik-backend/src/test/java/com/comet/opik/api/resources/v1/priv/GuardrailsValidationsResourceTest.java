@@ -300,6 +300,24 @@ class GuardrailsValidationsResourceTest {
     }
 
     @Test
+    @DisplayName("a decide that gets no answer in time fails closed as an outage: 503, retry later")
+    void validate__whenInferenceIsSlow__thenRetryLater() {
+        // Longer than the realtime decide deadline (5s here): the client gives up before this answer arrives.
+        wireMock.server().stubFor(post(urlPathEqualTo(DECIDE_PATH)).willReturn(aResponse().withStatus(200)
+                .withFixedDelay(15_000)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{}")));
+        var request = request(descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+
+        try (var response = guardrailsResourceClient.validate(request, API_KEY, TEST_WORKSPACE)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_SERVICE_UNAVAILABLE);
+            // Out of time is this side's verdict, not a refusal by opik-inference: a retry may well help.
+            assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
+                    .isEqualTo("Guardrail checks are unavailable, retry later");
+        }
+    }
+
+    @Test
     @DisplayName("a threshold in the config is rejected")
     void validate__whenThresholdInConfig__thenBadRequest() {
         var request = request(descriptor(GuardrailType.PII, "{\"entities\":[\"EMAIL_ADDRESS\"],\"threshold\":0.5}"));
