@@ -6,11 +6,13 @@ hold archives, including zips embedded as base64 data URIs, so a plain grep of
 the folder is not enough. Screenshots and videos cannot be checked this way: keys
 stay out of them because the tests never type real keys into the UI.
 
-Usage: SCAN_SECRET_<NAME>=<value> ... check_reports_for_secrets.py DIR [DIR ...]
+Usage: SCAN_SECRET_<NAME>=<value> ... check_reports_for_secrets.py PATH [PATH ...]
+Each PATH is a file, a directory or a glob pattern, as in an upload-artifact `path`.
 Every SCAN_SECRET_* variable is checked, under the name that follows the prefix.
 """
 
 import base64
+import glob
 import io
 import os
 import re
@@ -89,7 +91,21 @@ def scan(
             found.add((name, path))
 
 
-def main(dirs: list[str]) -> int:
+def report_files(paths: list[str]):
+    for path in paths:
+        matches = (
+            [path] if os.path.exists(path) else sorted(glob.glob(path, recursive=True))
+        )
+        for match in matches:
+            if os.path.isdir(match):
+                for dirpath, _, filenames in os.walk(match):
+                    for filename in filenames:
+                        yield os.path.join(dirpath, filename)
+            elif os.path.isfile(match):
+                yield match
+
+
+def main(paths: list[str]) -> int:
     watched = load_watched_values()
     if not watched:
         print("No secret values to look for; skipping.")
@@ -97,13 +113,10 @@ def main(dirs: list[str]) -> int:
     found: set[tuple[str, str]] = set()
     files = 0
     try:
-        for root_dir in dirs:
-            for dirpath, _, filenames in os.walk(root_dir):
-                for filename in filenames:
-                    path = os.path.join(dirpath, filename)
-                    with open(path, "rb") as f:
-                        scan(path, f.read(), watched, found)
-                    files += 1
+        for path in report_files(paths):
+            with open(path, "rb") as f:
+                scan(path, f.read(), watched, found)
+            files += 1
     except NestedTooDeep as err:
         print(
             f"::error::{err} is nested more than {MAX_DEPTH} archives deep, so it was not checked."
