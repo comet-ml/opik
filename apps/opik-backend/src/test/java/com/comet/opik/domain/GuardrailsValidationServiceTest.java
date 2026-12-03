@@ -47,18 +47,129 @@ class GuardrailsValidationServiceTest {
     private static final String WORKSPACE_ID = "workspace-1";
     private static final String TEXT = "My email is a@b.c";
 
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
+
     private final InferenceClient inference = Mockito.mock(InferenceClient.class);
+    private final GuardrailModelService models = Mockito.mock(GuardrailModelService.class);
     private OpikConfiguration configuration;
     private GuardrailsValidationServiceImpl service;
 
     @BeforeEach
     void setUp() {
         configuration = new OpikConfiguration();
+        // The thresholds default in config.yml alone: config-test.yml mirrors them.
+        configuration.setGuardrails(TestConfigUtils.loadConfigTest().getGuardrails());
         configuration.setInference(TestConfigUtils.loadConfigTest().getInference());
         var realtime = configuration.getInference().getRealtime();
         realtime.setDecideDeadline(Duration.milliseconds(RandomUtils.secure().randomLong(1, 5_001)));
         realtime.setDecideMargin(Duration.milliseconds(RandomUtils.secure().randomLong(0, 5_001)));
-        service = new GuardrailsValidationServiceImpl(inference, configuration);
+        service = new GuardrailsValidationServiceImpl(inference, models, configuration);
+    }
+
+    @Test
+    void promptRuleAsksThePromptAsItIsAndAppliesTheThreshold() {
+        var request = request(
+                descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"prompt\":\"  Does the text promise a refund?  \"}"),
+                descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+        when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of(
+                "0.custom", noul(0.5),
+                "1.injection", noul(0.1)))));
+
+        var response = validate(request);
+
+        assertThat(response.validationPassed()).isFalse();
+        var custom = response.validations().get(0);
+        assertThat(custom.type()).isEqualTo(GuardrailType.CUSTOM_CLASSIFIER);
+        // At the threshold fails, as for the other yes/no checks.
+        assertThat(custom.validationPassed()).isFalse();
+        assertThat(custom.error()).isNull();
+        assertThat(custom.validationConfig()).isEqualTo(request.validations().get(0).config());
+        assertThat(custom.validationDetails().path("score").asDouble()).isEqualTo(0.5);
+        assertThat(response.validations().get(1).validationPassed()).isTrue();
+
+        var captor = ArgumentCaptor.forClass(DecideRequest.class);
+        verify(inference).decide(captor.capture(), any());
+        assertThat(captor.getValue().questions().keySet()).containsExactly("0.custom", "1.injection");
+        assertThat(captor.getValue().questions().get("0.custom"))
+                .isInstanceOfSatisfying(Question.NoulQuestion.class, question -> {
+                    assertThat(question.instructions().asText()).isEqualTo("Does the text promise a refund?");
+                    assertThat(question.criteria()).isNull();
+                });
+        verifyNoInteractions(models);
+    }
+
+    @Test
+    void promptRuleJustBelowTheThresholdPasses() {
+        var request = request(descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"prompt\":\"Is this spam?\"}"));
+        when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of("0.custom", noul(0.49)))));
+
+        var response = validate(request);
+
+        assertThat(response.validationPassed()).isTrue();
+        assertThat(response.validations().getFirst().validationDetails().path("score").asDouble()).isEqualTo(0.49);
+    }
+
+    // The model is read from the models cache, never MySQL, and only a usable one reaches the check, which fails
+    // closed while opik-inference serves no fine-tuned models.
+    @Test
+    void modelRuleNeedsAUsableModelOfTheWorkspaceAndFailsClosedUntilServed() {
+        var modelId = ID_GENERATOR.generateId();
+        var request = request(
+                descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId)),
+                descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+
+        when(models.findForCheck(WORKSPACE_ID, modelId)).thenReturn(null);
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Guardrail model not found in the workspace, field 'validations[0].config.model_id'");
+
+        when(models.findForCheck(WORKSPACE_ID, modelId))
+                .thenReturn(
+                        GuardrailModelCheck.builder().id(modelId).prompt("Does the text promise a refund?").build());
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(
+                        "Guardrail model has no completed training run yet, field 'validations[0].config.model_id'");
+
+        when(models.findForCheck(WORKSPACE_ID, modelId))
+                .thenReturn(GuardrailModelCheck.builder()
+                        .id(modelId)
+                        .prompt("Does the text promise a refund?")
+                        .servingRunId(ID_GENERATOR.generateId())
+                        .build());
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessage(GuardrailsValidationServiceImpl.MODEL_CHECKS_UNAVAILABLE_MESSAGE);
+
+        verifyNoInteractions(inference);
+    }
+
+    static Stream<Arguments> rejectedCustomClassifierConfigs() {
+        return Stream.of(
+                Arguments.of("neither a prompt nor a model", "{}",
+                        "validations[0].config needs prompt or model_id"),
+                Arguments.of("both a prompt and a model",
+                        "{\"prompt\":\"Is this spam?\",\"model_id\":\"%s\"}".formatted(ID_GENERATOR.generateId()),
+                        "validations[0].config needs prompt or model_id, not both"),
+                Arguments.of("a blank prompt", "{\"prompt\":\"  \"}",
+                        "validations[0].config.prompt must be a non-blank string"),
+                Arguments.of("a prompt that is not a string", "{\"prompt\":[\"Is this spam?\"]}",
+                        "validations[0].config.prompt must be a non-blank string"),
+                Arguments.of("a prompt over the length limit", "{\"prompt\":\"" + "p".repeat(10_001) + "\"}",
+                        "validations[0].config.prompt cannot exceed 10,000 characters"),
+                Arguments.of("a model id that is not a UUID", "{\"model_id\":\"the-model\"}",
+                        "validations[0].config.model_id must be a UUID"),
+                Arguments.of("a key the rule does not take", "{\"prompt\":\"Is this spam?\",\"language\":\"en\"}",
+                        "Custom classifier config has unsupported keys, config 'validations[0].config', keys 'language'"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("rejectedCustomClassifierConfigs")
+    void customClassifierConfigIsRejected(String scenario, String config, String expectedMessage) {
+        assertThatThrownBy(() -> validate(request(descriptor(GuardrailType.CUSTOM_CLASSIFIER, config))))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(expectedMessage);
+        verifyNoInteractions(inference, models);
     }
 
     @Test

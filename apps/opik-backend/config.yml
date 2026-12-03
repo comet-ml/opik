@@ -1905,6 +1905,10 @@ cacheManager:
     # Default: PT30M
     # Description: Cache TTL for the max(timeout_mark_thread_as_inactive) across all workspaces, used to compute the closing job lookback window
     max_timeout_mark_thread_as_inactive: ${CACHE_MANAGER_MAX_TIMEOUT_MARK_THREAD_AS_INACTIVE_DURATION:-PT30M}
+    # Default: PT5M
+    # Description: Cache TTL for what a guardrail check reads of a custom classifier model, its prompt and its
+    #   serving run. The writes that change them evict the entry, so the TTL only bounds an eviction that was missed.
+    guardrail_model_checks: ${CACHE_MANAGER_GUARDRAIL_MODEL_CHECKS_DURATION:-PT5M}
     # Default: PT10S
     # Description: Cache TTL for the compare-view target projects, whose answer doesn't depend on page/size.
     # One read of a large experiment is dozens of requests that differ only by page, so the entry only has to
@@ -3364,6 +3368,9 @@ guardrails:
   # Default: 0.4
   # Description: A prompt injection check fails when the probability is at or above this
   promptInjectionThreshold: ${GUARDRAILS_PROMPT_INJECTION_THRESHOLD:-0.4}
+  # Default: 0.5
+  # Description: A custom classifier check fails at this probability of a yes and above, as a PII check does
+  customClassifierThreshold: ${GUARDRAILS_CUSTOM_CLASSIFIER_THRESHOLD:-0.5}
 
 # Training data of the guardrail models a workspace trains (the guardrail models API): the limits a member's JSONL upload
 # is held to. The trainer on opik-inference applies the same rules and reads the same variables.

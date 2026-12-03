@@ -1,5 +1,6 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.api.GuardrailModelConfig;
 import com.comet.opik.infrastructure.inference.Question;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.NullNode;
@@ -8,16 +9,20 @@ import jakarta.ws.rs.BadRequestException;
 import lombok.NonNull;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
  * The questions the guardrails checks ask the decision model, fixed by the evaluation of 2026-10-21 (design
- * OPIK-8803, section 04). Users never see or edit them: a policy carries only PII classes and topics.
+ * OPIK-8803, section 04). Users never see or edit them: a policy carries only PII classes and topics. A custom
+ * classifier is the exception: its question is the prompt the user wrote, asked as it is.
  * <p>
  * It also checks the settings those questions take, for both the policies and the validations APIs, so a policy
  * that can be saved is one the checks accept.
@@ -46,6 +51,20 @@ public final class GuardrailQuestions {
     public static final int MAX_TOPIC_LENGTH = 256;
     public static final String ALLOWED_TOPICS = "allowed_topics";
     public static final String RESTRICTED_TOPICS = "restricted_topics";
+    /** A custom classifier rule's settings: exactly one of these two keys. */
+    public static final String PROMPT = "prompt";
+    public static final String MODEL_ID = "model_id";
+
+    /**
+     * A custom classifier rule's settings: the prompt the classifier is asked directly, or the fine-tuned model of
+     * the workspace it is asked through. Exactly one is set.
+     */
+    public record CustomClassifier(String prompt, UUID modelId) {
+
+        public boolean isModel() {
+            return modelId != null;
+        }
+    }
 
     /** A topic rule's lists, trimmed; one of them may be empty. */
     public record TopicLists(@NonNull List<String> allowed, @NonNull List<String> restricted) {
@@ -110,6 +129,72 @@ public final class GuardrailQuestions {
         return Question.NoulQuestion.builder()
                 .instructions(TextNode.valueOf(PII_QUESTION.formatted(PII_DESCRIPTIONS.get(entity))))
                 .build();
+    }
+
+    /**
+     * A custom classifier's question: the prompt as the user wrote it, a yes/no question where yes means the text
+     * violates, like a model's prompt is asked when the model is trained and served.
+     */
+    public static Question custom(@NonNull String prompt) {
+        return Question.NoulQuestion.builder()
+                .instructions(TextNode.valueOf(prompt))
+                .build();
+    }
+
+    /**
+     * A custom classifier rule's {@code prompt} or {@code model_id}: exactly one of them, and nothing else. The prompt
+     * is trimmed and held to a model prompt's length; the model id has to be a UUID, and whether it names a usable
+     * model of the workspace is for the caller to check.
+     *
+     * @param path names the config in error messages, such as {@code rules[0].config}
+     * @throws BadRequestException naming the first problem
+     */
+    public static CustomClassifier customClassifier(@NonNull String path, @NonNull JsonNode config) {
+        var unsupported = new ArrayList<String>();
+        config.fieldNames().forEachRemaining(field -> {
+            if (!PROMPT.equals(field) && !MODEL_ID.equals(field)) {
+                unsupported.add(field);
+            }
+        });
+        if (!unsupported.isEmpty()) {
+            throw new BadRequestException("Custom classifier config has unsupported keys, config '%s', keys '%s'"
+                    .formatted(path, String.join(", ", unsupported)));
+        }
+        boolean hasPrompt = isSet(config, PROMPT);
+        boolean hasModel = isSet(config, MODEL_ID);
+        if (hasPrompt && hasModel) {
+            throw new BadRequestException("%s needs %s or %s, not both".formatted(path, PROMPT, MODEL_ID));
+        }
+        if (!hasPrompt && !hasModel) {
+            throw new BadRequestException("%s needs %s or %s".formatted(path, PROMPT, MODEL_ID));
+        }
+        if (hasPrompt) {
+            var node = config.get(PROMPT);
+            if (!node.isTextual() || StringUtils.isBlank(node.asText())) {
+                throw new BadRequestException("%s.%s must be a non-blank string".formatted(path, PROMPT));
+            }
+            var prompt = node.asText().trim();
+            if (prompt.length() > GuardrailModelConfig.PROMPT_MAX_LENGTH) {
+                throw new BadRequestException("%s.%s cannot exceed %s characters".formatted(path, PROMPT,
+                        String.format(Locale.ROOT, "%,d", GuardrailModelConfig.PROMPT_MAX_LENGTH)));
+            }
+            return new CustomClassifier(prompt, null);
+        }
+        var node = config.get(MODEL_ID);
+        if (!node.isTextual()) {
+            throw new BadRequestException("%s.%s must be a UUID".formatted(path, MODEL_ID));
+        }
+        try {
+            return new CustomClassifier(null, UUID.fromString(node.asText()));
+        } catch (IllegalArgumentException exception) {
+            throw new BadRequestException("%s.%s must be a UUID".formatted(path, MODEL_ID));
+        }
+    }
+
+    /** An explicit null is as absent: a form that clears a field sends one. */
+    private static boolean isSet(JsonNode config, String field) {
+        var node = config.get(field);
+        return node != null && !node.isNull();
     }
 
     /**
