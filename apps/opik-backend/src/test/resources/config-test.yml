@@ -1113,6 +1113,13 @@ inference:
     decideDeadline: 5s
     decideMargin: 1s
 
+aiLabels:
+  # Same values as config.yml's aiLabels block; see it for what each key means. Only the keys without a Java default.
+  #  Default: 8589934592 (8 GiB)
+  #  Description: Each render query's max_memory_usage on ClickHouse, in bytes. One row's read reads its whole
+  #  granule, so this must cover the largest granule's input column
+  renderMaxMemoryUsage: 8589934592
+
 topics:
   # Same values as config.yml's topics block; see it for what each key means.
   arrival:
@@ -1740,9 +1747,37 @@ annotationQueueRouting:
   # Description: Number of entries trimmed at a time when the stream exceeds streamMaxLen
   streamTrimLimit: 1000
 
+# Guardrail checks the backend runs on opik-inference (url and credential: inference). Thresholds are
+# server-side only; the validations endpoint rejects a threshold sent by the caller.
+guardrails:
+  # Default: 0.5
+  # Description: A PII check fails when any selected class scores at or above this
+  piiThreshold: 0.5
+  # Default: 0.3
+  # Description: A topic counts as matched when its probability is at or above this
+  topicThreshold: 0.3
+  # Default: 0.4
+  # Description: A prompt injection check fails when the probability is at or above this
+  promptInjectionThreshold: 0.4
+  # Default: 0.5
+  # Description: A custom classifier check fails at this probability of a yes and above, as a PII check does
+  customClassifierThreshold: 0.5
+
+# Training data of the guardrail models a workspace trains (the guardrail models API): the limits a member's JSONL upload
+# is held to. The trainer on opik-inference applies the same rules and reads the same variables.
 guardrailsTrainingDataset:
+  # Default: 50
+  # Description: Largest training data file, in MB
   maxFileSizeMb: 50
+  # Default: 20
+  # Description: Fewest valid rows a file can train on
   minRows: 20
+  # Default: 50000
+  # Description: Most valid rows a file can hold
   maxRows: 50000
+  # Default: 5
+  # Description: Fewest rows of each label, yes and no
   minRowsPerLabel: 5
+  # Default: 12000
+  # Description: Longest text of a row, in characters (Unicode code points, as Python's len() counts them); at most 100000
   maxTextLength: 12000

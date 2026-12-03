@@ -57,6 +57,9 @@ Non-negotiables (each blocks a review):
 - **MySQL query plans**: every new or changed query has an index serving it, with `EXPLAIN` evidence in the PR
   (`mysql.md`).
 - **Secure defaults**: security-relevant settings ship strict; relaxing one is an operator opt-in (`config.md`).
+- **SSRF guard**: every outbound call to a destination a user can influence goes through `DestinationGuard` on every
+  call, follows no unchecked redirect and has its own guard setting, `strict` by default (`http-clients.md` →
+  User-supplied destinations).
 - **Public repository**: no customer names, workspace ids or production figures in code, comments, docs, PRs,
   commits or issues.
 

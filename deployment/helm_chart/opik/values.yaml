@@ -31,7 +31,7 @@ chartMigration:
   # Enable this for the first upgrade that includes a migration from Bitnami charts and images
   # After successful migration, set this back to false
   enabled: true
-  image: "alpine/kubectl:1.37.2"
+  image: "alpine/kubectl:1.37.3"
   # Service account name (must have permissions to delete StatefulSets and Deployments)
   serviceAccountName: ""
   # Node selector for the migration job pod (falls back to global nodeSelector if not specified)
@@ -804,7 +804,7 @@ altinity-clickhouse-operator:
   crdHook:
     image:
       repository: alpine/kubectl
-      tag: "1.37.2"
+      tag: "1.37.3"
   metrics:
     enabled: false
   serviceMonitor:
@@ -920,6 +920,10 @@ clickhouse:
   # shardsCount is.
   sharding:
     enabled: false
+  # -- (object) Interserver secret for the cluster, rendered as `clusters[].secret`. With one, a replica
+  # runs a forwarded query as the user who sent it. `{auto: "true"}` lets the operator generate and
+  # store it; `{valueFrom: {secretKeyRef: {name, key}}}` uses your own. Changing it restarts ClickHouse.
+  clusterSecret: {}
   # Rendered into the ClickHouseInstallation's `spec.configuration.profiles`. The Altinity
   # operator turns these into `users.d/chop-generated-profiles.xml`, the last file the server
   # reads, so a value here wins over both the chart's `conf.d/profiles.xml` below and the
@@ -968,7 +972,7 @@ clickhouse:
   # clones the schema to the new replicas. Installing directly on >= 2 replicas prevents the analytics
   # migrations from completing on a fresh cluster. See the self-host/scaling docs.
   replicasCount: 1
-  image: clickhouse/clickhouse-server:26.3.62.3
+  image: clickhouse/clickhouse-server:26.8.53.10
   storage: 50Gi
   logsLevel: information
   # -- Rotation cap for the ClickHouse file logs. No volume is mounted for them, so they land on the node's root disk
@@ -1180,7 +1184,7 @@ clickhouse:
       # nameOverride or fullnameOverride: the job is namespace-scoped and finds the
       # operator by its default app.kubernetes.io/name, so it could not bounce it.
       enabled: true
-      image: "alpine/kubectl:1.37.2"
+      image: "alpine/kubectl:1.37.3"
       # Total budget for the whole run (all replicas: operator bounce + rebuild +
       # reschedule + wait Ready), shared across migration and readiness.
       pollTimeoutSeconds: 1200
@@ -1248,7 +1252,7 @@ clickhouse:
       # Backups written by the SQL-based CronJob above cannot be restored by it.
       backupName: ""
       # Override with any image that has bash and curl — the job needs nothing else.
-      image: "amazon/aws-cli:2.39.3"
+      image: "amazon/aws-cli:2.43.2"
       # Hard cap on the job runtime (seconds) so a stuck restore whose status
       # never resolves cannot run forever. Default: 24h.
       activeDeadlineSeconds: 86400
@@ -1387,7 +1391,7 @@ zookeeper:
   image:
     registry: docker.io
     repository: zookeeper
-    tag: "3.9.7"
+    tag: "3.10.0"
     imagePullPolicy: IfNotPresent
   replicaCount: 1
   podDisruptionBudget:

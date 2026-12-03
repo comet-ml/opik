@@ -6,6 +6,7 @@ import com.comet.opik.api.GuardrailModel.GuardrailModelPage;
 import com.comet.opik.api.GuardrailModelConfig;
 import com.comet.opik.api.GuardrailModelUpdate;
 import com.comet.opik.api.GuardrailPolicy;
+import com.comet.opik.api.GuardrailPolicyRule;
 import com.comet.opik.api.GuardrailTrainingRun;
 import com.comet.opik.api.GuardrailTrainingRun.GuardrailTrainingRunPage;
 import com.comet.opik.api.GuardrailTrainingRunStatus;
@@ -23,6 +24,8 @@ import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.sorting.Direction;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.GuardrailPolicyDAO;
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
@@ -94,6 +97,7 @@ class GuardrailModelsResourceTest {
     private static final String RESOURCE_PATH = "%s/v1/private/guardrails/models";
     private static final String USER = randomUUID().toString();
     private static final String VALID_DATASET = dataset(10, 10);
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL_CONTAINER = MySQLContainerUtils.newMySQLContainer();
@@ -366,20 +370,40 @@ class GuardrailModelsResourceTest {
     }
 
     /** Writes a policy rule that uses the model, in the workspace. */
-    private void useInPolicy(Workspace workspace, UUID modelId) {
-        // The policies API does not take custom classifier rules yet, so the rule is written directly.
+    /**
+     * A policy rule of the workspace naming a model, written directly: the policies API refuses another workspace's
+     * model, and the delete guard has to hold even for a rule that slipped past it.
+     */
+    private void useInPolicyDirectly(Workspace workspace, UUID modelId) {
         var policy = GuardrailPolicy.builder()
-                .id(randomUUID())
+                .id(ID_GENERATOR.generateId())
                 .name(randomUUID().toString())
                 .executionScope(GuardrailExecutionScope.ON_REQUEST)
                 .build();
         template.inTransaction(WRITE, handle -> {
             var policies = handle.attach(GuardrailPolicyDAO.class);
             policies.save(policy, workspace.id(), USER);
-            policies.saveRules(List.of(randomUUID()), policy.id(), List.of(GuardrailType.CUSTOM_CLASSIFIER),
+            policies.saveRules(List.of(ID_GENERATOR.generateId()), policy.id(),
+                    List.of(GuardrailType.CUSTOM_CLASSIFIER),
                     List.of(JsonUtils.createObjectNode().put("model_id", modelId.toString())), USER);
             return null;
         });
+    }
+
+    /** A policy rule that names the model, through the policies API: it takes a model with a completed run. */
+    private void useInPolicy(Workspace workspace, UUID modelId) {
+        move(workspace, get(workspace, modelId).latestRun(), COMPLETED);
+        var policy = GuardrailPolicy.builder()
+                .name(randomUUID().toString())
+                .rules(List.of(GuardrailPolicyRule.builder()
+                        .type(GuardrailType.CUSTOM_CLASSIFIER)
+                        .config(JsonUtils.createObjectNode().put("model_id", modelId.toString()))
+                        .build()))
+                .build();
+        try (var response = request(workspace, client.target(baseURI + "/v1/private/guardrails/policies"))
+                .post(Entity.json(policy))) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_CREATED);
+        }
     }
 
     /** One endpoint, called on a model and a run that may not exist. */
@@ -774,8 +798,8 @@ class GuardrailModelsResourceTest {
     void deleteWhenReferencedReturnsConflict() {
         var workspace = newWorkspace();
         var id = create(workspace, newName());
-        var model = get(workspace, id);
         useInPolicy(workspace, id);
+        var model = get(workspace, id);
 
         try (var response = request(workspace, "/" + id).delete()) {
             assertErrors(response, HttpStatus.SC_CONFLICT, "Guardrail model is used by a policy rule");
@@ -1053,7 +1077,7 @@ class GuardrailModelsResourceTest {
         var other = newWorkspace();
         var otherModel = get(other, create(other, newName()));
         var id = create(workspace, newName());
-        useInPolicy(other, id);
+        useInPolicyDirectly(other, id);
 
         try (var response = request(workspace, "/" + otherModel.id()).delete()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);

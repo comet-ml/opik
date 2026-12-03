@@ -381,6 +381,39 @@ throw new ConflictException("Already exists");
 throw new InternalServerErrorException("System error", cause);
 ```
 
+### Retries
+
+Retry with Reactor `retryWhen` and a spec from `RetryUtils`. Each spec retries only the errors that can pass on a
+second try, with backoff:
+
+| Source | Spec |
+|--------|------|
+| ClickHouse | `RetryUtils.handleClickHouseErrors(maxAttempts, minBackoff, maxBackoff)` |
+| HTTP client | `RetryUtils.handleHttpErrors(...)`: see [http-clients.md](http-clients.md#deadlines-and-retries) |
+| A call with a deadline | `RetryUtils.untilDeadline(...)`: see [http-clients.md](http-clients.md#deadlines-and-retries) |
+| MySQL deadlock | `RetryUtils.handleOnDeadLocks()` around the whole `inTransaction(...)`: MySQL rolls back all of it |
+| Dropped connection (`SocketException`, pool shut down) | `RetryUtils.handleConnectionError()` |
+| Any other source | No spec yet: add one to `RetryUtils` with an explicit filter, taking its policy as parameters |
+
+Why: a bare `Retry.backoff(...)` has no filter, so it retries permanent errors (bad SQL, a memory limit, a 4xx)
+through every backoff before they surface. A hand-written loop has no jitter and no cap.
+
+Retry only an idempotent operation: a read, or a write that lands the same way when repeated (an upsert on a stable
+key, a ReplacingMergeTree row with the same sorting and partition key, a request carrying an idempotency key). A
+timeout or a dropped connection can arrive after the server applied the call, so a non-idempotent one (a create
+without a stable id, an increment, a message the receiver doesn't deduplicate) can land twice: don't retry it, or make
+it idempotent first. See the Javadoc of `handleClickHouseErrors`.
+
+```java
+// ✅ GOOD - retries only transient ClickHouse errors, with the policy from the feature's config block
+return dao.findByIds(workspaceId, ids)
+        .retryWhen(RetryUtils.handleClickHouseErrors(config.getMaxRetries(),
+                config.getMinBackoff().toJavaDuration(), config.getMaxBackoff().toJavaDuration()));
+
+// ❌ BAD - retries every error, permanent ones included
+return dao.findByIds(workspaceId, ids).retryWhen(Retry.backoff(3, Duration.ofMillis(500)));
+```
+
 ### Error Response Classes
 
 - Simple: `io.dropwizard.jersey.errors.ErrorMessage`
@@ -452,6 +485,6 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - [reactive.md](reactive.md) - Execution model, schedulers and pools, Reactor context, cancellation, loop guards
 - [config.md](config.md) - Tunables in `config.yml`, `*Config` classes, `config-test.yml`
 - [filter-field-types.md](filter-field-types.md) - Adding or changing a filter `FieldType`: every file to update
-- [http-clients.md](http-clients.md) - External services: client factory, deadlines, retries, bodies, contracts, LLM prompts
+- [http-clients.md](http-clients.md) - External services: client factory, user-supplied destinations, deadlines, retries, bodies, contracts, LLM prompts
 - [performance.md](performance.md) - Java-side memory, CPU and I/O of heavy methods; libraries; benchmarks
 - [reactive-threading](../reactive-threading/SKILL.md) skill - Which thread each step runs on; `Offload.blocking/cpu/blockingEach` for blocking calls, CPU steps and streams
