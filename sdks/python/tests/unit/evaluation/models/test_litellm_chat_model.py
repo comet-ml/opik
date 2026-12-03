@@ -1,4 +1,5 @@
 import asyncio
+import importlib.metadata
 import json
 import logging
 import sys
@@ -84,6 +85,14 @@ def test_litellm_chat_model__litellm_not_installed__error_names_the_extra(
     monkeypatch.setitem(sys.modules, "litellm", None)
 
     with pytest.raises(ImportError, match=r'pip install "opik\[evaluation\]"'):
+        litellm_chat_model.LiteLLMChatModel(model_name="gpt-4o")
+
+
+def test_litellm_chat_model__litellm_too_old__error_asks_to_upgrade(monkeypatch):
+    monkeypatch.setitem(sys.modules, "litellm", types.ModuleType("litellm"))
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "1.70.0")
+
+    with pytest.raises(ImportError, match=r"requires litellm>=.*1\.70\.0 is installed"):
         litellm_chat_model.LiteLLMChatModel(model_name="gpt-4o")
 
 
