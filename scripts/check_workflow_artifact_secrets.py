@@ -5,7 +5,9 @@ GitHub masks secrets in job logs only, not inside uploaded artifacts. A job that
 references `secrets.*` and uploads artifacts must run
 .github/scripts/check_reports_for_secrets.py in a step with id `secret-scan`
 first, pass it every secret as SCAN_SECRET_<NAME>, pass it every upload path, and
-gate each upload on that step. Opt-outs live in .github/artifact-secret-scan.yml.
+gate each upload on that step. Such a job may only cache paths listed with a reason,
+because the scan can't gate a cache save and pull requests can restore caches saved
+on main. Opt-outs live in .github/artifact-secret-scan.yml.
 
 Usage: check_workflow_artifact_secrets.py [REPO_ROOT]
 """
@@ -19,6 +21,7 @@ import yaml
 SCAN_SCRIPT = ".github/scripts/check_reports_for_secrets.py"
 SCAN_STEP_ID = "secret-scan"
 SCAN_PREFIX = "SCAN_SECRET_"
+CACHE_ACTIONS = ("actions/cache@", "actions/cache/save@")
 GATE = re.compile(r"steps\.secret-scan\.outcome\s*==\s*['\"]success['\"]")
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 SECRET_REFERENCE = re.compile(r"(?<![\w.])secrets\.([A-Za-z_][A-Za-z0-9_]*)")
@@ -40,8 +43,18 @@ def referenced_secrets(node) -> set[str]:
     return set()
 
 
+def job_secrets(job: dict, workflow_env: dict) -> set[str]:
+    return (
+        referenced_secrets(job) | referenced_secrets(workflow_env)
+    ) - IGNORED_SECRETS
+
+
 def is_upload(step: dict) -> bool:
     return str(step.get("uses", "")).startswith("actions/upload-artifact@")
+
+
+def is_cache(step: dict) -> bool:
+    return str(step.get("uses", "")).startswith(CACHE_ACTIONS)
 
 
 def upload_paths(step: dict) -> list[str]:
@@ -72,30 +85,36 @@ def is_scanned(path: str, scanned: list[str]) -> bool:
     return any(path == token or path.startswith(token + "/") for token in scanned)
 
 
-def composite_uploads(root: Path, step: dict) -> list[dict]:
+def composite_steps(root: Path, step: dict) -> list[dict]:
     uses = str(step.get("uses", ""))
     if not uses.startswith("./"):
         return []
     for name in ("action.yml", "action.yaml"):
         action = root / uses / name
         if action.is_file():
-            steps = ((yaml.safe_load(action.read_text()) or {}).get("runs") or {}).get(
+            return ((yaml.safe_load(action.read_text()) or {}).get("runs") or {}).get(
                 "steps"
             ) or []
-            return [s for s in steps if is_upload(s)]
     return []
 
 
+def cached_paths(root: Path, job: dict) -> list[str]:
+    return [
+        path
+        for step in job.get("steps") or []
+        for inner in [step, *composite_steps(root, step)]
+        if is_cache(inner)
+        for path in upload_paths(inner)
+    ]
+
+
 def check_job(
-    root: Path, key: str, job: dict, workflow_env: dict, not_credentials: set[str]
+    root: Path, key: str, job: dict, secrets: set[str], not_credentials: set[str]
 ) -> list[str]:
     steps = job.get("steps") or []
-    secrets = (
-        referenced_secrets(job) | referenced_secrets(workflow_env)
-    ) - IGNORED_SECRETS
     uploads = []
     for index, step in enumerate(steps):
-        inner = [step] if is_upload(step) else composite_uploads(root, step)
+        inner = [s for s in [step, *composite_steps(root, step)] if is_upload(s)]
         if inner:
             paths = [p for upload in inner for p in upload_paths(upload)]
             uploads.append((index, step, paths))
@@ -134,12 +153,20 @@ def check_job(
                 f"`{SCAN_PREFIX}{name}: ${{{{ secrets.{name} }}}}` in its env"
             )
     scanned = scanned_paths(scan)
+    scan_condition = str(scan.get("if", "")).strip()
     for _, step, paths in uploads:
         label = step.get("name") or step.get("uses")
-        if not GATE.search(str(step.get("if", ""))):
+        condition = str(step.get("if", "")).strip()
+        if not GATE.search(condition):
             errors.append(
                 f"{key}: upload '{label}' needs "
                 f"`steps.{SCAN_STEP_ID}.outcome == 'success'` in its `if:`"
+            )
+        if not scan_condition or not condition.startswith(scan_condition):
+            errors.append(
+                f"{key}: give the `{SCAN_STEP_ID}` step an `if:` such as `failure()` or "
+                f"`always()` and start upload '{label}'s `if:` with it, "
+                "or the upload is skipped whenever the scan is"
             )
         for path in paths:
             if not is_scanned(path, scanned):
@@ -155,27 +182,44 @@ def check_repo(root: Path) -> list[str]:
         or {}
     )
     exempt = config.get("exempt_jobs") or {}
+    caches = config.get("caches") or {}
     not_credentials = set(config.get("not_credentials") or {})
     errors = [
         f".github/artifact-secret-scan.yml: `{name}` needs a reason"
-        for section in (exempt, config.get("not_credentials") or {})
+        for section in (exempt, caches, config.get("not_credentials") or {})
         for name, reason in section.items()
         if not str(reason or "").strip()
     ]
-    seen = set()
+    seen_jobs, seen_caches = set(), set()
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         workflow = yaml.safe_load(path.read_text()) or {}
         for job_id, job in (workflow.get("jobs") or {}).items():
             key = f"{path.name}:{job_id}"
-            seen.add(key)
+            seen_jobs.add(key)
             if key in exempt:
                 continue
-            errors += check_job(
-                root, key, job or {}, workflow.get("env") or {}, not_credentials
-            )
+            job = job or {}
+            secrets = job_secrets(job, workflow.get("env") or {})
+            errors += check_job(root, key, job, secrets, not_credentials)
+            if not secrets:
+                continue
+            for cached in cached_paths(root, job):
+                cache_key = f"{key}:{cached}"
+                seen_caches.add(cache_key)
+                if cache_key not in caches:
+                    errors.append(
+                        f"{key}: caches `{cached}` while it uses secrets. The scan can't "
+                        "gate a cache save, and pull requests can restore caches saved on "
+                        f"main. Keep secrets out of that path and list `{cache_key}` "
+                        "under `caches` in .github/artifact-secret-scan.yml with a reason."
+                    )
     errors += [
         f".github/artifact-secret-scan.yml: exempt job `{key}` does not exist"
-        for key in sorted(set(exempt) - seen)
+        for key in sorted(set(exempt) - seen_jobs)
+    ]
+    errors += [
+        f".github/artifact-secret-scan.yml: cache `{key}` is not cached by a job that uses secrets"
+        for key in sorted(set(caches) - seen_caches)
     ]
     return errors
 

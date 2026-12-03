@@ -90,6 +90,16 @@ class CheckWorkflowArtifactSecretsTest(unittest.TestCase):
                 "other/results.json",
                 "`other/results.json` is not passed",
             ),
+            "scan skipped when the job fails": (
+                "id: secret-scan\n        if: always()\n",
+                "id: secret-scan\n",
+                "skipped whenever the scan is",
+            ),
+            "scan runs on fewer outcomes than the upload": (
+                "id: secret-scan\n        if: always()\n",
+                "id: secret-scan\n        if: failure()\n",
+                "skipped whenever the scan is",
+            ),
         }
         for label, (old, new, message) in cases.items():
             with self.subTest(label):
@@ -110,11 +120,12 @@ class CheckWorkflowArtifactSecretsTest(unittest.TestCase):
           e2e:
             steps:
               - name: Upload logs
-                if: steps.secret-scan.outcome == 'success'
+                if: always() && steps.secret-scan.outcome == 'success'
                 uses: {UPLOAD}
                 with:
                   path: logs
               - id: secret-scan
+                if: always()
                 env:
                   SCAN_SECRET_API_TOKEN: ${{{{ secrets.API_TOKEN }}}}
                 run: python3 .github/scripts/check_reports_for_secrets.py logs
@@ -183,6 +194,31 @@ class CheckWorkflowArtifactSecretsTest(unittest.TestCase):
         """
         [error] = self.errors(workflow, actions={"save-logs": action})
         self.assertIn("no `secret-scan` step", error)
+
+    def test_caches_in_jobs_with_secrets_need_a_reason(self) -> None:
+        cached = GUARDED.replace(
+            "      - run: npm test\n",
+            "      - uses: actions/cache@v6\n"
+            "        with:\n"
+            "          path: ~/.npm\n"
+            "          key: npm\n"
+            "      - run: npm test\n",
+        )
+        entry = "ci.yml:e2e:~/.npm"
+        [error] = self.errors(cached)
+        self.assertIn(f"list `{entry}` under `caches`", error)
+        self.assertEqual(
+            self.errors(cached, f"caches:\n  {entry}: npm downloads\n"), []
+        )
+        self.assertIn(
+            "needs a reason", self.errors(cached, f"caches:\n  {entry}: ''\n")[0]
+        )
+        self.assertIn(
+            "not cached by a job that uses secrets",
+            self.errors(GUARDED, f"caches:\n  {entry}: npm downloads\n")[0],
+        )
+        without_secrets = cached.replace("secrets.OPENAI_API_KEY_E2E", "vars.KEY")
+        self.assertEqual(self.errors(without_secrets), [])
 
     def test_repository_workflows_pass(self) -> None:
         self.assertEqual(hook.check_repo(Path(__file__).resolve().parent.parent), [])

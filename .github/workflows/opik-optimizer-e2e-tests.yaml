@@ -130,14 +130,6 @@ jobs:
             restore-keys: |
               hf-datasets-
 
-        - name: Cache LiteLLM cache
-          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-          with:
-            path: ~/.litellm_cache
-            key: litellm-cache-${{ hashFiles('**/requirements.txt', '**/pyproject.toml', '**/setup.py') }}
-            restore-keys: |
-              litellm-cache-
-
         - name: Install opik_optimizer
           run: uv pip install --system .[dev]
 
