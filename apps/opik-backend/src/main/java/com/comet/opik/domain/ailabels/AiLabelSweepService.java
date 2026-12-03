@@ -55,6 +55,7 @@ public class AiLabelSweepService {
     private final DoubleHistogram duration;
     private final LongCounter guardTrips;
     private final LongCounter errors;
+    private final LongCounter sweptWorkspaces;
     // Null until a refresh completes: the gauges report nothing rather than a backlog of 0 that was never measured.
     private final AtomicReference<HealthSnapshot> health = new AtomicReference<>();
 
@@ -79,6 +80,9 @@ public class AiLabelSweepService {
                 .build();
         this.errors = meter.counterBuilder("ai_labels.sweep.errors")
                 .setDescription("Sweep queries that failed for a reason other than a guard")
+                .build();
+        this.sweptWorkspaces = meter.counterBuilder("ai_labels.sweep.workspaces")
+                .setDescription("Enabled workspaces whose bucket a sweep query ran for, once per run, per workspace")
                 .build();
         meter.gaugeBuilder("ai_labels.unsettled_past_slo")
                 .ofLongs()
@@ -133,8 +137,11 @@ public class AiLabelSweepService {
                 handle -> handle.attach(AiLabelJobDAO.class).inFlightTraceIds(bucket)))
                 .flatMapMany(inFlight -> sweepDAO.sweep(bucket, tasks, index, inFlight))
                 // On error too, so the slowest queries (those a guard stopped) stay in the distribution.
-                .doOnTerminate(() -> duration.record((System.nanoTime() - start) / 1e9,
-                        Attributes.of(longKey("bucket"), (long) index)))
+                .doOnTerminate(() -> {
+                    duration.record((System.nanoTime() - start) / 1e9, Attributes.of(longKey("bucket"), (long) index));
+                    bucket.forEach(workspaceId -> sweptWorkspaces.add(1,
+                            Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, workspaceId)));
+                })
                 .onErrorResume(error -> skipBucket("sweep", index, error));
     }
 

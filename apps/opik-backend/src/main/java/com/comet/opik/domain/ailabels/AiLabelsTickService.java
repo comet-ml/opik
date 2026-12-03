@@ -14,6 +14,7 @@ import com.comet.opik.infrastructure.inference.InferenceErrorCode;
 import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.inference.JobView;
 import com.comet.opik.infrastructure.lock.LockService;
+import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import com.google.common.collect.Lists;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
@@ -1170,10 +1171,14 @@ public class AiLabelsTickService {
 
     private void countOutcomes(AiLabelEndpoint endpoint, List<AiLabelStatus> statuses) {
         for (var status : statuses) {
-            var attributes = endpoint == null
-                    ? Attributes.of(stringKey("error_code"), status.errorCode())
-                    : Attributes.of(stringKey("endpoint"), endpoint.getValue(), stringKey("error_code"),
-                            status.errorCode());
+            var builder = Attributes.builder()
+                    .put(ErrorMetricsResolver.WORKSPACE_ID_KEY, status.workspaceId())
+                    .put("task", status.task())
+                    .put("error_code", status.errorCode());
+            if (endpoint != null) {
+                builder.put("endpoint", endpoint.getValue());
+            }
+            var attributes = builder.build();
             switch (status.status()) {
                 case DONE -> itemsDone.add(1, attributes);
                 case FAILED -> itemsFailed.add(1, attributes);
