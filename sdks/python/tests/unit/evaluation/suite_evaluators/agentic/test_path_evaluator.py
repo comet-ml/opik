@@ -293,7 +293,6 @@ class TestRecursiveDescent:
         }
         assert ids == {"root", "err"}
 
-
     @pytest.mark.parametrize(
         "expression,expected_ids",
         [
