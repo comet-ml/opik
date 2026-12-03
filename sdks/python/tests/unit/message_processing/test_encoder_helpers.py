@@ -4,6 +4,8 @@ from opik.anonymizer import anonymizer, recursive_anonymizer
 
 from opik.message_processing import encoder_helpers
 
+EMAIL_REGEX = r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+
 
 class MockAnonymizer(anonymizer.Anonymizer):
     """Mock anonymizer for testing purposes."""
@@ -178,12 +180,7 @@ class TestEncodeAndAnonymize:
         from opik.anonymizer import create_anonymizer
 
         anonymizer = create_anonymizer(
-            [
-                {
-                    "regex": r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
-                    "replace": "[EMAIL]",
-                }
-            ],
+            [{"regex": EMAIL_REGEX, "replace": "[EMAIL]"}],
             max_depth=200,
         )
 
@@ -208,12 +205,7 @@ class TestEncodeAndAnonymize:
         from opik.anonymizer import create_anonymizer
 
         anonymizer = create_anonymizer(
-            [
-                {
-                    "regex": r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
-                    "replace": "[EMAIL]",
-                }
-            ]
+            [{"regex": EMAIL_REGEX, "replace": "[EMAIL]"}]
         )  # default max_depth=10
 
         value = "jane.doe@example.com"
@@ -252,7 +244,7 @@ class TestEncodeAndAnonymize:
 
         override = OverridingAnonymizer()
 
-        encoder_helpers.anonymize_encoded_obj(
+        result = encoder_helpers.anonymize_encoded_obj(
             obj={"input": {"nested": "value"}},
             anonymizers=[override],
             fields_to_anonymize={"input"},
@@ -260,6 +252,7 @@ class TestEncodeAndAnonymize:
         )
 
         assert override.calls == 1
+        assert result["input"] == {"nested": "[TEXT]"}
 
     def test_anonymize_encoded_obj__nested_dict_in_encoded_result(self):
         """Test that only top-level fields are anonymized in nested structures."""
