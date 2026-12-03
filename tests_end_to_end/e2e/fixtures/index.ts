@@ -1,4 +1,4 @@
-export { test, expect } from './syncable-test-suite.fixture';
+export { test, expect } from './deletable-threads.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -983,3 +983,8 @@ export type {
   SyncableTestSuiteRef,
   SyncableTestSuiteFixtures,
 } from './syncable-test-suite.fixture';
+export type {
+  DeletableThreadRef,
+  DeletableThreadsRef,
+  DeletableThreadsFixtures,
+} from './deletable-threads.fixture';

@@ -1873,6 +1873,103 @@ export class LogsPage {
   }
 
   /**
+   * Tick the selection checkbox on a thread's row.
+   *
+   * The threads sibling of {@link selectTrace}. Separate rather than shared
+   * because the two tables key their rows on different things — a trace row's
+   * `data-row-id` is a UUID the server minted, a thread row's is the
+   * producer-chosen `thread_id` string — so a caller passing one where the
+   * other was meant would silently select nothing.
+   */
+  async selectThread(threadId: string): Promise<void> {
+    return test.step(`Select thread ${threadId}`, async () => {
+      const row = this.threadRow(threadId);
+      await expect(row, 'exactly one row for this thread').toHaveCount(1);
+      await row.getByRole('checkbox', { name: 'Select row' }).click();
+    });
+  }
+
+  /**
+   * The bulk-delete (trash) button in the THREADS actions panel.
+   *
+   * Not {@link bulkDeleteButton}: that one is `traces-bulk-delete-button`, a
+   * testid `TracesActionsPanel` carries and `ThreadsActionsPanel` does not.
+   * The threads control is an icon-only `Button` with no accessible name (its
+   * "Delete" label lives in a hover tooltip portal) and no testid, so the
+   * rendered lucide class is the only handle — the same compromise, and the
+   * same `svg.lucide-*` form, as the estate's other icon-only controls.
+   *
+   * Deliberately page-wide rather than scoped to the actions panel:
+   * `SelectionActionBar` exposes no testid, no role and no accessible name of
+   * its own, so any "scope" would be a structural walk up from the one child
+   * that does. The panel is the only thing on the Logs page that renders a
+   * trash icon, and it renders at all only while a row is ticked — so callers
+   * assert `toHaveCount(1)` before clicking, which is what makes the
+   * unambiguity a check rather than an assumption.
+   */
+  get threadsBulkDeleteButton(): Locator {
+    return this.page.locator('button:has(svg.lucide-trash)');
+  }
+
+  /**
+   * The "Delete threads" confirmation dialog of the threads actions panel.
+   *
+   * Addressed through its heading, exactly: the thread DETAILS panel's own
+   * confirm dialog is titled "Delete thread", and a `hasText` filter for the
+   * singular would also match the plural. The heading is `DialogTitle`, which
+   * Radix renders as an `<h2>`.
+   */
+  get deleteThreadsDialog(): Locator {
+    return this.page
+      .getByRole('dialog')
+      .filter({ has: this.page.getByRole('heading', { name: 'Delete threads', exact: true }) });
+  }
+
+  /**
+   * The copy {@link deleteThreadsDialog} carries, pinned so a spec can assert
+   * the warning a user reads before confirming an irreversible delete.
+   *
+   * It names the CASCADE ("will also remove all linked traces"), which is the
+   * half of this action a user cannot see from the Threads table — the table
+   * shows no trace at all — so the sentence is the only warning there is.
+   */
+  static readonly DELETE_THREADS_DIALOG_DESCRIPTION =
+    'Deleting threads will also remove all linked traces and their data. ' +
+    'This action cannot be undone. Are you sure you want to continue?';
+
+  /**
+   * Accept {@link deleteThreadsDialog}, answering with the HTTP status the
+   * batch-delete call returned.
+   *
+   * The status is returned rather than swallowed because the endpoint behind
+   * this button — `POST /v1/private/traces/threads/delete` — is the one
+   * opik#10001 put a `TRACE_DELETE` permission on, and `ConfirmDialog`'s
+   * confirm button is wrapped in a `DialogClose`: the dialog closes on the
+   * click itself, before the mutation answers. So a 403 and a 204 look
+   * identical in the browser, and reading the response is the only way a spec
+   * can tell "the delete was refused" from "the delete worked".
+   *
+   * Callers open the dialog themselves — via {@link threadsBulkDeleteButton} —
+   * so they can assert on it before confirming; a combined "select, open,
+   * confirm" helper would hide the conditionally-mounted dialog, which is the
+   * thing opik#9920 put at risk.
+   */
+  async confirmDeleteThreads(): Promise<number> {
+    return test.step('Confirm the thread bulk delete', async () => {
+      const dialog = this.deleteThreadsDialog;
+      const deleted = this.page.waitForResponse(
+        (res) =>
+          new URL(res.url()).pathname.endsWith('/v1/private/traces/threads/delete') &&
+          res.request().method() === 'POST',
+      );
+      await dialog.getByRole('button', { name: 'Delete threads', exact: true }).click();
+      const status = (await deleted).status();
+      await dialog.waitFor({ state: 'hidden' });
+      return status;
+    });
+  }
+
+  /**
    * Every rendered thread row.
    *
    * The same locator as {@link traceRows} — one shared `DataTable` stamps

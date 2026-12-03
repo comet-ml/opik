@@ -676,4 +676,115 @@ export class ThreadPanelPage {
       return parsed;
     });
   }
+
+  // --- Actions menu ---
+
+  /**
+   * The panel header's "Actions menu" trigger — an icon-only `Button` whose
+   * accessible name comes from an `sr-only` span, which is why this is a role
+   * lookup rather than another `svg.lucide-*` one.
+   */
+  get actionsMenuTrigger(): Locator {
+    return this.page.getByRole('button', { name: 'Actions menu' });
+  }
+
+  /**
+   * The menu's "Delete" item.
+   *
+   * Exact: the same menu offers "Export as CSV" and "Export as JSON", and the
+   * list is the kind that grows. Rendered only when `canDeleteTraces` holds —
+   * which is the condition opik#9920 introduced, and the reason a spec asserts
+   * its presence rather than assuming it.
+   */
+  get deleteMenuItem(): Locator {
+    return this.page.getByRole('menuitem', { name: 'Delete', exact: true });
+  }
+
+  /**
+   * The panel's own "Delete thread" confirmation dialog — a SEPARATE
+   * `ConfirmDialog` from the threads actions panel's "Delete threads" one, and
+   * separately gated on `canDeleteTraces`.
+   *
+   * Addressed through its heading, exactly, so the singular cannot match the
+   * plural title of the actions-panel dialog.
+   */
+  get deleteThreadDialog(): Locator {
+    return this.page
+      .getByRole('dialog')
+      .filter({ has: this.page.getByRole('heading', { name: 'Delete thread', exact: true }) });
+  }
+
+  /**
+   * Accept {@link deleteThreadDialog}, answering with the HTTP status the
+   * batch-delete call returned.
+   *
+   * The status is returned for the reason `LogsPage.confirmDeleteThreads`
+   * gives: this control reaches the same
+   * `POST /v1/private/traces/threads/delete` that opik#10001 gated, the
+   * confirm button sits inside a `DialogClose`, and `handleThreadDelete` calls
+   * `onClose()` before firing the mutation — so panel and dialog are both gone
+   * before the call answers, and a 403 is indistinguishable from a 204 unless
+   * the response itself is read.
+   *
+   * Deliberately does not wait for the panel to close: that is the caller's
+   * claim to make, not a precondition of this one.
+   */
+  async confirmDeleteThread(): Promise<number> {
+    return test.step(`Confirm the delete of thread ${this.threadId}`, async () => {
+      const dialog = this.deleteThreadDialog;
+      const deleted = this.page.waitForResponse(
+        (res) =>
+          new URL(res.url()).pathname.endsWith('/v1/private/traces/threads/delete') &&
+          res.request().method() === 'POST',
+      );
+      await dialog.getByRole('button', { name: 'Delete thread', exact: true }).click();
+      return (await deleted).status();
+    });
+  }
+
+  /**
+   * Wait until the panel has closed: the `thread` param gone from the URL and
+   * the panel's own content unmounted.
+   *
+   * Deliberately NOT `expect(root).toBeHidden()`. `ResizableSidePanel` keeps
+   * the `data-testid="thread"` element in the DOM and empties it — it is an
+   * `absolute inset-0` div that slides out by transform — so it stays
+   * *visible* to Playwright with no children at all. A spec asserting the root
+   * hidden waits out its budget against a panel that has in fact closed, which
+   * is what this exists to stop other specs rediscovering.
+   *
+   * Both halves matter and neither implies the other. The param is how the
+   * panel is addressed, so one left naming a thread reopens the panel on the
+   * next render — on a thread that may no longer exist. The content is what
+   * the user sees. Asserted content-first so the failure names what is still
+   * on screen rather than a URL.
+   *
+   * The param test is FALSY rather than `=== null`, because `ThreadsTab`'s
+   * `handleClose` calls `setThreadId("")` with `updateType: 'replaceIn'`: the
+   * key stays in the query string carrying an empty value, so a strict null
+   * check waits forever on a panel that has in fact closed. The same reading
+   * `TracePanelPage.close()` takes of its own `trace` param, and the claim is
+   * the same one either way — the URL no longer names a thread.
+   */
+  async waitForClosed(): Promise<void> {
+    return test.step(`Wait for thread panel ${this.threadId} to close`, async () => {
+      await expect(this.turns, 'the panel rendered no conversation turn').toHaveCount(0);
+      await expect(
+        this.actionsMenuTrigger,
+        'the panel header, and so its Actions menu, is gone',
+      ).toHaveCount(0);
+      await this.page.waitForURL((url) => !url.searchParams.get('thread'));
+    });
+  }
+
+  /**
+   * The copy the panel's confirm dialog carries, pinned here so the spec can
+   * assert the warning a user reads before confirming an irreversible delete.
+   *
+   * Note the typographic apostrophe in "can’t" — the FE string uses U+2019, so
+   * a spec typing an ASCII `'` would not match.
+   */
+  static readonly DELETE_DIALOG_DESCRIPTION =
+    'Deleting a thread will also remove all traces linked to it and their data. ' +
+    'This action can’t be undone. Are you sure you want to continue?';
 }
