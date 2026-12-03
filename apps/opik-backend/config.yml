@@ -618,6 +618,14 @@ sharedHttpClientHealthCheck:
   # Description: Probe timeout (connect + read) for the shared_http_client liveness health check.
   timeout: ${SHARED_HTTP_CLIENT_HEALTH_CHECK_TIMEOUT:-1s}
 
+modelPrices:
+  # Default: 2s
+  # Description: How long a span write, or an LLM-as-judge spend limit, waits for the workspace's organization and its
+  #   custom model prices. After that the spans are priced with built-in prices and stamped 1.1;fb, so they can be
+  #   found later. It sits on the span write path, so it also bounds how much a slow Comet or MySQL can add to a span
+  #   batch. Between 100ms and 30s.
+  loadTimeout: ${MODEL_PRICES_LOAD_TIMEOUT:-2s}
+
 # OAuth 2.1 Authorization Server for hosted/local Opik MCP
 mcpOAuth:
   # Default: false
@@ -1884,6 +1892,10 @@ cacheManager:
     #   comment and guardrail event. Kept short because a stale negative is silent: the events it turns away
     #   are dropped at the guard and there is no backfill, so this is the floor under the eviction on rule writes.
     annotation_queue_automations: ${CACHE_MANAGER_ANNOTATION_QUEUE_AUTOMATIONS_DURATION:-PT1S}
+    # Default: PT60S
+    # Description: Cache TTL for an organization's custom model prices, read once per span batch. A save evicts
+    #   the entry, so this only bounds how long a stale entry written back by a read that raced the save can live.
+    model_prices: ${CACHE_MANAGER_MODEL_PRICES_DURATION:-PT60S}
     # Default: PT1H
     # Description: Cache TTL for the per-project size estimate (ScopeMetadata) gating dynamic sorting.
     # The estimate scans all of the project's spans, so cache misses are expensive by design.
@@ -2810,6 +2822,10 @@ aiLabels:
   #  Description: Each render query's max_execution_time on ClickHouse, as a duration (e.g. 20s), at least 1s and sent
   #  in whole seconds; at most tickBudget, so a slow read can't hold a tick
   renderMaxExecutionTime: ${AI_LABELS_RENDER_MAX_EXECUTION_TIME:-20s}
+  #  Default: 8589934592 (8 GiB)
+  #  Description: Each render query's max_memory_usage on ClickHouse, in bytes. One row's read reads its whole
+  #  granule, so this must cover the largest granule's input column
+  renderMaxMemoryUsage: ${AI_LABELS_RENDER_MAX_MEMORY_USAGE:-8589934592}
   #  Default: 1048576 (1 MiB)
   #  Description: A larger trace or span field is replaced whole in SQL, before it reaches the JVM
   maxFieldBytes: ${AI_LABELS_MAX_FIELD_BYTES:-1048576}

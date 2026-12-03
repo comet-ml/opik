@@ -38,7 +38,7 @@ jobs:
           python-version: '3.12'
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Install dependencies
         run: uv pip install --system requests pyyaml==6.0.3
@@ -50,7 +50,7 @@ jobs:
       - name: Run sync script
         id: sync
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_MODEL_CHECKS }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_E2E_TESTS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FORCE_REGEN_FLAG: ${{ inputs.force_regen == true && '--force-regen' || '' }}

@@ -69,10 +69,8 @@ class WorkspaceOrganizationCache {
     Mono<String> organizationId(@NonNull String workspaceId) {
         return find(workspaceId)
                 .mapNotNull(Entry::organizationId)
-                .onErrorResume(error -> {
-                    log.warn("Could not read the cached organization, workspace '{}'", workspaceId, error);
-                    return Mono.empty();
-                });
+                .doOnError(error -> log.warn("Could not read the cached organization, workspace '{}'", workspaceId,
+                        error));
     }
 
     Mono<Void> save(@NonNull String workspaceId, String organizationId) {
