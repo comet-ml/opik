@@ -157,7 +157,7 @@
     "dependency-cruiser": "^18.0.0",
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.0",
-    "lint-staged": "^15.2.7",
+    "lint-staged": "^17.0.0",
     "oxfmt": "0.75.0",
     "oxlint": "1.90.0",
     "postcss": "^8.4.38",
