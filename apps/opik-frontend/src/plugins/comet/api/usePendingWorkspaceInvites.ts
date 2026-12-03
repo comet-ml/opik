@@ -57,7 +57,6 @@ export function useAcceptWorkspaceInviteMutation() {
         description: `You joined the ${invite.workspaceName} workspace`,
       });
       queryClient.invalidateQueries({ queryKey: [PENDING_INVITES_QUERY_KEY] });
-      queryClient.invalidateQueries({ queryKey: ["all-user-workspaces"] });
       queryClient.invalidateQueries({ queryKey: ["user-workspaces-lite"] });
       queryClient.invalidateQueries({ queryKey: ["user-invited-workspaces"] });
       queryClient.invalidateQueries({ queryKey: ["organizations"] });

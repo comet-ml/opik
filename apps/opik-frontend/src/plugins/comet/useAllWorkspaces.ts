@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import uniqBy from "lodash/uniqBy";
 import useUserWorkspacesLite from "@/plugins/comet/useUserWorkspacesLite";
 import useUserInvitedWorkspaces from "@/plugins/comet/useUserInvitedWorkspaces";
@@ -26,7 +26,12 @@ export default function useAllWorkspaces(options?: UseAllWorkspacesOptions) {
     lite.isError && !!userInvitedWorkspaces && !!adminOrgWorkspaces;
 
   return useQuery({
-    queryKey: ["all-user-workspaces", { enabled: true }],
+    // the result is computed from the lite list, so the key follows it: invalidating this query alone
+    // would recompute from the list it already has
+    queryKey: [
+      "all-user-workspaces",
+      { enabled: true, liteUpdatedAt: lite.dataUpdatedAt },
+    ],
     queryFn: async () => {
       if (hasLite) return lite.data;
       if (hasFallback) {
@@ -38,5 +43,6 @@ export default function useAllWorkspaces(options?: UseAllWorkspacesOptions) {
       return undefined;
     },
     enabled: hasLite || hasFallback,
+    placeholderData: keepPreviousData,
   });
 }
