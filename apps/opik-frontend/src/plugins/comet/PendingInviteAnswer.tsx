@@ -44,3 +44,18 @@ export const PendingInviteActions = ({ invite }: PendingInviteProps) => {
     </>
   );
 };
+
+// the whole question, for a page that has no dialog to put it in
+export const PendingInviteQuestion = ({ invite }: PendingInviteProps) => (
+  <>
+    <div className="comet-title-m">
+      Join the {invite.workspaceName} workspace?
+    </div>
+    <div className="comet-body text-muted-slate">
+      <PendingInviteMessage invite={invite} />
+    </div>
+    <div className="flex gap-2">
+      <PendingInviteActions invite={invite} />
+    </div>
+  </>
+);

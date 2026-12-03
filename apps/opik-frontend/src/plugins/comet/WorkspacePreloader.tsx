@@ -21,10 +21,7 @@ import useSegment from "./analytics/useSegment";
 import { ORGANIZATION_ROLE_TYPE, Organization, Workspace } from "./types";
 import { isAiSpendWorkspace, isHiddenSpendWorkspace } from "./lib/aiSpend";
 import usePendingWorkspaceInvites from "./api/usePendingWorkspaceInvites";
-import {
-  PendingInviteActions,
-  PendingInviteMessage,
-} from "./PendingInviteAnswer";
+import { PendingInviteQuestion } from "./PendingInviteAnswer";
 import useOrganizations from "./useOrganizations";
 import useUser from "./useUser";
 import { buildUrl } from "./utils";
@@ -253,17 +250,7 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
 
           <div className="flex flex-col items-center gap-4 px-10 py-24">
             {inviteForUrl ? (
-              <>
-                <div className="comet-title-m">
-                  Join the {inviteForUrl.workspaceName} workspace?
-                </div>
-                <div className="comet-body text-muted-slate">
-                  <PendingInviteMessage invite={inviteForUrl} />
-                </div>
-                <div className="flex gap-2">
-                  <PendingInviteActions invite={inviteForUrl} />
-                </div>
-              </>
+              <PendingInviteQuestion invite={inviteForUrl} />
             ) : (
               <div className="comet-title-m text-muted-slate">
                 This is a private project

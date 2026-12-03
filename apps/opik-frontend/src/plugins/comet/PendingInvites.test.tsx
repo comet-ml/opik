@@ -1,6 +1,6 @@
+import type { ReactNode } from "react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
 import PendingInvites from "./PendingInvites";
 
 const hooks = vi.hoisted(() => ({

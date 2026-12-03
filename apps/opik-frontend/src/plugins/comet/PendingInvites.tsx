@@ -32,15 +32,16 @@ const PendingInvites = () => {
 
   // one invite at a time: answering it brings up the next one
   const invite = invites[0];
+  const label = `Workspace invites (${invites.length})`;
 
   return (
     <>
-      <TooltipWrapper content={`Workspace invites (${invites.length})`}>
+      <TooltipWrapper content={label}>
         <Button
           variant="ghost"
           size="icon-xs"
           className="relative mr-2"
-          aria-label={`Workspace invites (${invites.length})`}
+          aria-label={label}
           onClick={() => setOpen(true)}
         >
           <Mail />
