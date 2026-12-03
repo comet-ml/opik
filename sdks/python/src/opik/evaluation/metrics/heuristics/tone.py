@@ -117,19 +117,18 @@ class Tone(BaseMetric):
         ]
 
     def score(self, output: str, **ignored_kwargs: Any) -> ScoreResult:
-        if output:
-            output = _text_normalization.reveal_hidden_text(output)
-        if not output or not output.strip():
+        revealed = _text_normalization.reveal_hidden_text(output)
+        if not revealed or not revealed.strip():
             raise MetricComputationError("Text is empty (Tone metric).")
 
-        tokens = re.findall(r"\b\w+\b", output.lower())
+        tokens = re.findall(r"\b\w+\b", revealed.lower())
         if not tokens:
             raise MetricComputationError("Unable to tokenize text for Tone metric.")
 
         sentiment_score = self._compute_sentiment(tokens)
         upper_ratio = _uppercase_ratio(output)
         exclamation_count = output.count("!")
-        forbidden_hit = any(phrase in output.lower() for phrase in self._forbidden)
+        forbidden_hit = any(phrase in revealed.lower() for phrase in self._forbidden)
 
         passes = (
             sentiment_score >= self._min_sentiment

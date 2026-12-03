@@ -186,7 +186,7 @@ class PromptInjection(BaseMetric):
         processed = preprocessing.normalize_text(
             _text_normalization.reveal_hidden_text(output)
         )
-        if not processed.strip():
+        if not processed.strip() and not preprocessing.normalize_text(output).strip():
             return ScoreResult(
                 value=0.0, name=self.name, reason="Empty output", metadata={}
             )

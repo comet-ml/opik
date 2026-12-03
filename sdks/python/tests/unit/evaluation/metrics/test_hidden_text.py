@@ -194,3 +194,31 @@ def test_tone__positive_lexicon_word_containing_zwnj__counts_as_positive():
         with_word.score(text).metadata["sentiment_score"]
         > neutral.score(text).metadata["sentiment_score"]
     )
+
+
+def test_tone__subdivision_flag_emoji__uppercase_ratio_unchanged():
+    england_flag = "\U0001f3f4" + _as_tag_characters("gbeng") + "\U000e007f"
+    metric = tone.Tone(track=False)
+
+    result = metric.score(f"OK {england_flag}")
+
+    assert result.metadata["uppercase_ratio"] == 1.0
+    assert result.value == 0.0
+
+
+def test_tone__exclamation_marks_in_tag_characters__not_counted():
+    metric = tone.Tone(track=False)
+
+    result = metric.score("Thanks for your patience." + _as_tag_characters("!!!!"))
+
+    assert result.metadata["exclamation_count"] == 0
+
+
+def test_prompt_injection__custom_pattern_for_invisible_characters__still_matches():
+    metric = prompt_injection.PromptInjection(
+        patterns=[r"[\u200b-\u200f]"], keywords=[], track=False
+    )
+
+    result = metric.score("\u200b\u200c")
+
+    assert result.value == 1.0
