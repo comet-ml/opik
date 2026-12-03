@@ -58,7 +58,8 @@ import java.util.stream.Collectors;
  * Spans are read in two steps: their sizes for the whole chunk, then their content in batches of traces bounded by
  * {@code renderReadBytes}, streamed one trace at a time so memory holds one trace's spans rather than the chunk's.
  * Rendering runs on its own {@code renderThreads} pool. A trace that is gone (deleted, or never found) yields no
- * outcome.
+ * outcome. A trace with no input or output in it or any of its spans is {@link RenderOutcome.Skipped}: a label of it
+ * could only restate its name.
  */
 @Slf4j
 @Singleton
@@ -71,6 +72,9 @@ public class AiLabelRenderer {
             SpanType.tool, "tool_calls",
             SpanType.guardrail, "guardrails",
             SpanType.general, "other_spans");
+
+    /** The skip reason of a trace with no input or output anywhere: {@link #hasContent} is false. */
+    public static final String SKIPPED_EMPTY = "empty";
 
     private static final String INPUT = "input";
     private static final String OUTPUT = "output";
@@ -285,7 +289,12 @@ public class AiLabelRenderer {
 
     private static RenderOutcome fit(TraceRef ref, TraceRow trace, List<AiLabelSpan> tree,
             @Nullable List<ThreadTurnRow> history, long budgetBytes) {
-        var fit = AiLabelStateFitter.fit(toState(trace, tree), history == null ? null : toHistory(history),
+        var state = toState(trace, tree);
+        if (!hasContent(state)) {
+            // The history isn't this trace: a label from it alone would describe the earlier turns.
+            return new RenderOutcome.Skipped(ref, history != null, SKIPPED_EMPTY);
+        }
+        var fit = AiLabelStateFitter.fit(state, history == null ? null : toHistory(history),
                 spansSummary(tree), budgetBytes);
         return switch (fit) {
             case AiLabelStateFitter.Fitted fitted -> new RenderOutcome.Rendered(ref, fitted.state(), fitted.history(),
@@ -297,6 +306,48 @@ public class AiLabelRenderer {
                 yield new RenderOutcome.OverBudget(ref, history != null, toInt(overBudget.bytes()));
             }
         };
+    }
+
+    /**
+     * Whether the state has any input or output to label, in the trace or in any of its spans: a name alone is not
+     * content. A span's input or output equal to its parent's is left out of the state, so it is checked through the
+     * parent's.
+     */
+    static boolean hasContent(@NonNull JsonNode state) {
+        if (isFilled(state.get(INPUT)) || isFilled(state.get(OUTPUT))) {
+            return true;
+        }
+        var spans = state.get("spans");
+        if (spans != null) {
+            for (var span : spans) {
+                if (hasContent(span)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether {@code node} holds a value: a number, a boolean, or a non-blank string, at any depth. Null, a blank string,
+     * and an object or array holding only those are empty; an object's keys are not values.
+     */
+    static boolean isFilled(@Nullable JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return false;
+        }
+        if (node.isTextual()) {
+            return StringUtils.isNotBlank(node.textValue());
+        }
+        if (node.isContainerNode()) {
+            for (var child : node) {
+                if (isFilled(child)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return true;
     }
 
     static ObjectNode toState(TraceRow trace, List<AiLabelSpan> spans) {

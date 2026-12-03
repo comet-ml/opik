@@ -407,6 +407,7 @@ class AiLabelRendererClickHouseTest {
             case RenderOutcome.Rendered rendered -> rendered.compactionLevel() + "\n" + rendered.bytes() + "\n"
                     + AiLabelRenderer.canonicalJson(rendered.state());
             case RenderOutcome.OverBudget overBudget -> "over_budget\n" + overBudget.bytes();
+            case RenderOutcome.Skipped skipped -> "skipped\n" + skipped.reason();
         };
     }
 

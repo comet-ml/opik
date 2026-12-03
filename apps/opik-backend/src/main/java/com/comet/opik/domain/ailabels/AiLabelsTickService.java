@@ -165,6 +165,7 @@ public class AiLabelsTickService {
     private final LongCounter itemsSubmitted;
     private final LongCounter itemsDone;
     private final LongCounter itemsFailed;
+    private final LongCounter itemsSkipped;
     private final LongCounter throttled;
     private final LongCounter rejected;
     private final LongCounter orphanSuspected;
@@ -255,6 +256,9 @@ public class AiLabelsTickService {
         this.itemsSubmitted = meter.counterBuilder("ai_labels.items.submitted").build();
         this.itemsDone = meter.counterBuilder("ai_labels.items.done").build();
         this.itemsFailed = meter.counterBuilder("ai_labels.items.failed").build();
+        this.itemsSkipped = meter.counterBuilder("ai_labels.items.skipped")
+                .setDescription("(trace, task) pairs never submitted because the trace has nothing to label, by reason")
+                .build();
         this.throttled = meter.counterBuilder("ai_labels.submit.throttled").build();
         this.rejected = meter.counterBuilder("ai_labels.submit.rejected")
                 .setDescription("Submits rejected with 400: a renderer or task bug")
@@ -806,7 +810,7 @@ public class AiLabelsTickService {
     /**
      * Renders a chunk and builds its items, in candidate order. A trace rendered for both kinds of task (with and
      * without {@code {{history}}}) is admitted with all its items together. Traces that can't be labeled become
-     * failures.
+     * failures, and traces with nothing to label skipped statuses, both in {@code failures}.
      */
     private List<Admissible> renderChunk(String workspaceId, List<Candidate> chunk,
             Map<String, AiLabelTask> tasksByName, List<AiLabelStatus> failures, Instant deadline) {
@@ -830,6 +834,8 @@ public class AiLabelsTickService {
                     failures.addAll(failedStatuses(workspaceId, candidate, missing, RENDER_OVER_BUDGET, false,
                             OVER_BUDGET_LEVEL));
                 }
+                case RenderOutcome.Skipped skipped -> failures.addAll(statuses(workspaceId, candidate, missing,
+                        AiLabelStatus.Status.SKIPPED, skipped.reason(), false, ""));
                 case RenderOutcome.Rendered rendered -> {
                     compactionLevels.add(1, Attributes.of(stringKey("level"), levelOf(rendered.compactionLevel())));
                     renderedBytes.record(rendered.bytes());
@@ -911,7 +917,10 @@ public class AiLabelsTickService {
         private long cost;
     }
 
-    /** The tick's open jobs, one per (workspace, job key), and the failures to write at the end of submit. */
+    /**
+     * The tick's open jobs, one per (workspace, job key), and the failed and skipped statuses to write at the end of
+     * submit.
+     */
     private class Jobs {
 
         private final Instant start;
@@ -1140,6 +1149,12 @@ public class AiLabelsTickService {
 
     private static List<AiLabelStatus> failedStatuses(String workspaceId, Candidate candidate,
             List<AiLabelTask> tasks, String errorCode, boolean retryable, String compactionLevel) {
+        return statuses(workspaceId, candidate, tasks, AiLabelStatus.Status.FAILED, errorCode, retryable,
+                compactionLevel);
+    }
+
+    private static List<AiLabelStatus> statuses(String workspaceId, Candidate candidate, List<AiLabelTask> tasks,
+            AiLabelStatus.Status status, String errorCode, boolean retryable, String compactionLevel) {
         return tasks.stream()
                 .map(task -> AiLabelStatus.builder()
                         .workspaceId(workspaceId)
@@ -1149,7 +1164,7 @@ public class AiLabelsTickService {
                         .traceCreatedAt(candidate.createdAt())
                         .taskVersion(task.version())
                         .rendererVersion(AiLabelRenderer.RENDERER_VERSION)
-                        .status(AiLabelStatus.Status.FAILED)
+                        .status(status)
                         .retryable(retryable)
                         .attempt(candidate.missing().get(task.name()) + 1)
                         .errorCode(errorCode)
@@ -1177,6 +1192,8 @@ public class AiLabelsTickService {
             switch (status.status()) {
                 case DONE -> itemsDone.add(1, attributes);
                 case FAILED -> itemsFailed.add(1, attributes);
+                case SKIPPED -> itemsSkipped.add(1, Attributes.of(stringKey("workspace_id"), status.workspaceId(),
+                        stringKey("reason"), status.errorCode()));
             }
         }
     }

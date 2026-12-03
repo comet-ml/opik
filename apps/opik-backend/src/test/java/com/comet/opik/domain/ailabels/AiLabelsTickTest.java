@@ -659,6 +659,38 @@ class AiLabelsTickTest {
         assertThat(sweptBuckets).containsExactly(0, 1, 1, 0);
     }
 
+    @Test
+    @DisplayName("a trace with no input or output in it or its spans is skipped, never submitted, and not swept again")
+    void emptyTraceIsSkipped() {
+        var workspaceId = enabledWorkspace();
+        var projectId = UUID.randomUUID();
+        var empty = trace(workspaceId, projectId, "", "{}", "{\"answer\":\"\"}", "{\"prompt\":null}", "");
+        var emptyInThread = trace(workspaceId, projectId, "thread-1", "", "[]");
+        var spanContent = trace(workspaceId, projectId, "", "{}", "{}", "", "{\"text\":\"done\"}");
+
+        tick();
+        tick();
+
+        assertThat(statuses(workspaceId, List.of(empty, emptyInThread)))
+                .extracting(AiLabelStatus::traceId, AiLabelStatus::task, AiLabelStatus::status,
+                        AiLabelStatus::retryable, AiLabelStatus::attempt, AiLabelStatus::errorCode)
+                .containsExactlyInAnyOrder(
+                        tuple(empty, DECIDE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                AiLabelRenderer.SKIPPED_EMPTY),
+                        tuple(empty, GENERATE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                AiLabelRenderer.SKIPPED_EMPTY),
+                        tuple(emptyInThread, DECIDE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                AiLabelRenderer.SKIPPED_EMPTY),
+                        tuple(emptyInThread, GENERATE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                AiLabelRenderer.SKIPPED_EMPTY));
+        assertThat(labels(workspaceId, List.of(empty, emptyInThread))).isEmpty();
+        assertThat(inFlight(workspaceId)).extracting(AiLabelJobItem::traceId).containsOnly(spanContent);
+        assertThat(submits(DECIDE_PATH, workspaceId)).singleElement()
+                .satisfies(body -> assertThat(items(body)).hasSize(1));
+        assertThat(submits(GENERATE_PATH, workspaceId)).singleElement()
+                .satisfies(body -> assertThat(items(body)).hasSize(1));
+    }
+
     @Nested
     @DisplayName("failures")
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -1413,6 +1445,30 @@ class AiLabelsTickTest {
     }
 
     /** An ended trace, created a minute ago, with {@code spans} spans. Inserted into the shard to read back at once. */
+    /** A trace with the given input and output, and one span per pair of {@code spanInputsAndOutputs}. */
+    private UUID trace(String workspaceId, UUID projectId, String threadId, String input, String output,
+            String... spanInputsAndOutputs) {
+        var traceId = ID_GENERATOR.generateId();
+        execute("""
+                INSERT INTO %s.%s (workspace_id, project_id, id, name, start_time, end_time, input, output, metadata,
+                    thread_id, created_at, last_updated_at, is_deleted)
+                VALUES ('%s', '%s', '%s', 'workspace.exec', now64(6) - toIntervalSecond(60),
+                    now64(6) - toIntervalSecond(2), '%s', '%s', '{}', '%s', now64(6) - toIntervalSecond(60),
+                    now64(6) - toIntervalSecond(1), 0)
+                """.formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, projectId, traceId, input, output,
+                threadId));
+        for (int i = 0; i < spanInputsAndOutputs.length; i += 2) {
+            execute("""
+                    INSERT INTO %s.spans (id, workspace_id, project_id, trace_id, name, type, start_time, end_time,
+                        input, output)
+                    VALUES ('%s', '%s', '%s', '%s', 'step %d', 'general', now64(9) - toIntervalSecond(50),
+                        now64(9) - toIntervalSecond(40), '%s', '%s')
+                    """.formatted(DATABASE_NAME, ID_GENERATOR.generateId(), workspaceId, projectId, traceId, i,
+                    spanInputsAndOutputs[i], spanInputsAndOutputs[i + 1]));
+        }
+        return traceId;
+    }
+
     private UUID trace(String workspaceId, UUID projectId, int spans) {
         return trace(workspaceId, projectId, spans, "");
     }
