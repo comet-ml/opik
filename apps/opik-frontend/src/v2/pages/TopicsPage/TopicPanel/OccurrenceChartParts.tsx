@@ -13,6 +13,10 @@ export type XTickProps = {
   todayDay?: string;
 };
 
+// The x-axis and the tooltip name a day the same way: "Nov 09", or TODAY_SO_FAR for today's point.
+const formatOccurrenceDay = (day: string, todayDay?: string) =>
+  day === todayDay ? TODAY_SO_FAR : formatTopicDate(day);
+
 const getTickAnchor = (index: number, count: number) => {
   if (index === 0) return "start";
   if (index === count - 1) return "end";
@@ -37,15 +41,11 @@ export const renderOccurrenceXTick = ({
     fontSize={10}
     fontWeight={300}
   >
-    {payload
-      ? payload.value === todayDay
-        ? TODAY_SO_FAR
-        : formatTopicDate(payload.value)
-      : null}
+    {payload ? formatOccurrenceDay(payload.value, todayDay) : null}
   </text>
 );
 
-// The tooltip names the day as the x-axis does ("Nov 09"), not as the raw YYYY-MM-DD; today's point is TODAY_SO_FAR.
+// The tooltip names the day as the x-axis does, not as the raw YYYY-MM-DD.
 export const renderOccurrenceTooltipHeader = ({
   payload,
   todayDay,
@@ -53,7 +53,7 @@ export const renderOccurrenceTooltipHeader = ({
   const day = payload?.[0]?.payload?.day;
   return (
     <div className="comet-body-xs-accented truncate pb-1.5">
-      {day ? (day === todayDay ? TODAY_SO_FAR : formatTopicDate(day)) : null}
+      {day ? formatOccurrenceDay(day, todayDay) : null}
     </div>
   );
 };
