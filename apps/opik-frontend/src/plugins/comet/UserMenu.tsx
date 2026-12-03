@@ -42,6 +42,7 @@ import useAllWorkspaces from "@/plugins/comet/useAllWorkspaces";
 import InviteUsersPopover from "@/plugins/comet/InviteUsersPopover";
 import useUserPermission from "@/plugins/comet/useUserPermission";
 import UserMenuAppLinks from "@/plugins/comet/UserMenuAppLinks";
+import PendingInvites from "@/plugins/comet/PendingInvites";
 
 const UserMenu = () => {
   const { toast } = useToast();
@@ -285,7 +286,12 @@ const UserMenu = () => {
     );
   };
 
-  return renderUserMenu();
+  return (
+    <>
+      <PendingInvites />
+      {renderUserMenu()}
+    </>
+  );
 };
 
 export default UserMenu;

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import uniqBy from "lodash/uniqBy";
 import useUserWorkspacesLite from "@/plugins/comet/useUserWorkspacesLite";
 import useUserInvitedWorkspaces from "@/plugins/comet/useUserInvitedWorkspaces";
@@ -14,19 +14,31 @@ export default function useAllWorkspaces(options?: UseAllWorkspacesOptions) {
 
   const fallbackEnabled = enabled && lite.isError;
 
-  const { data: userInvitedWorkspaces } = useUserInvitedWorkspaces({
+  const invited = useUserInvitedWorkspaces({ enabled: fallbackEnabled });
+  const adminOrg = useAdminOrganizationWorkspaces({
     enabled: fallbackEnabled,
   });
-  const { data: adminOrgWorkspaces } = useAdminOrganizationWorkspaces({
-    enabled: fallbackEnabled,
-  });
+  const userInvitedWorkspaces = invited.data;
+  const adminOrgWorkspaces = adminOrg.data;
 
   const hasLite = lite.data !== undefined;
   const hasFallback =
     lite.isError && !!userInvitedWorkspaces && !!adminOrgWorkspaces;
 
   return useQuery({
-    queryKey: ["all-user-workspaces", { enabled: true }],
+    // the result is computed from the lists above, so the key follows them: invalidating this query alone
+    // would recompute from the lists it already has
+    queryKey: [
+      "all-user-workspaces",
+      {
+        enabled: true,
+        sourcesUpdatedAt: [
+          lite.dataUpdatedAt,
+          invited.dataUpdatedAt,
+          adminOrg.dataUpdatedAt,
+        ],
+      },
+    ],
     queryFn: async () => {
       if (hasLite) return lite.data;
       if (hasFallback) {
@@ -38,5 +50,6 @@ export default function useAllWorkspaces(options?: UseAllWorkspacesOptions) {
       return undefined;
     },
     enabled: hasLite || hasFallback,
+    placeholderData: keepPreviousData,
   });
 }
