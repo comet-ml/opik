@@ -218,6 +218,29 @@ class GuardrailsValidationServiceTest {
                 .hasCause(refusal);
     }
 
+    // Any other refusal, a code opik-inference marks as not retryable, says a retry will not help either, without the
+    // model wording; an outage, a retryable code, keeps the message that says to retry.
+    @Test
+    void refusalAndOutageFailClosedWithTheirOwnMessages() {
+        var request = request(descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+        var refusal = Mockito.mock(InferenceException.class);
+        when(refusal.getCode()).thenReturn("input_too_long");
+        when(inference.decide(any(), any())).thenReturn(Mono.error(refusal));
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessage(GuardrailsValidationServiceImpl.REFUSED_MESSAGE)
+                .hasCause(refusal);
+
+        var outage = Mockito.mock(InferenceException.class);
+        when(outage.getCode()).thenReturn("overloaded");
+        when(outage.isRetryable()).thenReturn(true);
+        when(inference.decide(any(), any())).thenReturn(Mono.error(outage));
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessage(GuardrailsValidationServiceImpl.UNAVAILABLE_MESSAGE)
+                .hasCause(outage);
+    }
+
     static Stream<Arguments> rejectedCustomClassifierConfigs() {
         return Stream.of(
                 Arguments.of("neither a prompt nor a model", "{}",
