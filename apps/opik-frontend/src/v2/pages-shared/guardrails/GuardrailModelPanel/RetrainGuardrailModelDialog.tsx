@@ -17,9 +17,8 @@ import { useToast } from "@/ui/use-toast";
 import { getApiErrorMessage } from "@/lib/api-error";
 import useGuardrailModelRetrainMutation from "@/api/guardrail-models/useGuardrailModelRetrainMutation";
 import TrainingDatasetDropzone from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingDatasetDropzone";
-import useLatestFilePick, {
-  TrainingDatasetPick,
-} from "@/v2/pages-shared/guardrails/GuardrailModelPanel/useLatestFilePick";
+import { TrainingDatasetValidation } from "@/lib/file";
+import useLatestFilePick from "@/v2/pages-shared/guardrails/GuardrailModelPanel/useLatestFilePick";
 import { FILE_REQUIRED_MESSAGE } from "@/v2/pages-shared/guardrails/GuardrailModelPanel/guardrailModelFormSchema";
 import { GUARDRAIL_MODEL_RUN_IN_FLIGHT_MESSAGE } from "@/constants/guardrail-models";
 import { GuardrailModel } from "@/types/guardrails";
@@ -52,7 +51,7 @@ const RetrainGuardrailModelDialog: React.FunctionComponent<
   }, [open]);
 
   const applyPick = useCallback(
-    ({ file: picked, errors }: TrainingDatasetPick) => {
+    ({ file: picked, errors }: TrainingDatasetValidation) => {
       setFile(picked);
       setFileErrors(errors);
     },

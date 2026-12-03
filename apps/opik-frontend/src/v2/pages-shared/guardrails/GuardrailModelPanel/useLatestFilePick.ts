@@ -1,14 +1,13 @@
 import { useCallback, useRef, useState } from "react";
 
-import { validateTrainingDatasetFile } from "@/lib/file";
+import {
+  TrainingDatasetValidation,
+  validateTrainingDatasetFile,
+} from "@/lib/file";
 import {
   GUARDRAIL_MODEL_DATASET_MAX_SIZE_MB,
   GUARDRAIL_MODEL_DATASET_MAX_TEXT_LENGTH,
 } from "@/constants/guardrail-models";
-
-export type TrainingDatasetPick = Awaited<
-  ReturnType<typeof validateTrainingDatasetFile>
->;
 
 /**
  * A training dataset as it is picked: checked, then kept through `apply`. Each pick is numbered,
@@ -16,7 +15,7 @@ export type TrainingDatasetPick = Awaited<
  * pick, so a submit during the check has nothing to send.
  */
 export default function useLatestFilePick(
-  apply: (pick: TrainingDatasetPick) => void,
+  apply: (pick: TrainingDatasetValidation) => void,
 ) {
   const pickRef = useRef(0);
   const [isValidating, setIsValidating] = useState(false);

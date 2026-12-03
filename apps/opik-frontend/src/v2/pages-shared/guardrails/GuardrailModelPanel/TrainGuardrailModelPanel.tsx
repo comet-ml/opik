@@ -33,9 +33,8 @@ import {
   GUARDRAIL_MODEL_PROMPT_MAX_LENGTH,
 } from "@/constants/guardrail-models";
 import TrainingDatasetDropzone from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingDatasetDropzone";
-import useLatestFilePick, {
-  TrainingDatasetPick,
-} from "@/v2/pages-shared/guardrails/GuardrailModelPanel/useLatestFilePick";
+import { TrainingDatasetValidation } from "@/lib/file";
+import useLatestFilePick from "@/v2/pages-shared/guardrails/GuardrailModelPanel/useLatestFilePick";
 import {
   GuardrailModelFormValues,
   guardrailModelFormSchema,
@@ -84,7 +83,7 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
   const isSubmitting = form.formState.isSubmitting;
 
   const applyPick = useCallback(
-    ({ file: picked, errors }: TrainingDatasetPick) => {
+    ({ file: picked, errors }: TrainingDatasetValidation) => {
       form.setValue("file", picked as File, {
         shouldValidate: Boolean(picked),
         shouldDirty: true,
