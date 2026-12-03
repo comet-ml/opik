@@ -38,6 +38,12 @@ FORK_SCRIPT = textwrap.dedent(
         def log_message(self, *args):
             pass
 
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     os.environ["OPIK_URL_OVERRIDE"] = (
