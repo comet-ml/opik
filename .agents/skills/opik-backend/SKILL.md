@@ -485,6 +485,6 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - [reactive.md](reactive.md) - Execution model, schedulers and pools, Reactor context, cancellation, loop guards
 - [config.md](config.md) - Tunables in `config.yml`, `*Config` classes, `config-test.yml`
 - [filter-field-types.md](filter-field-types.md) - Adding or changing a filter `FieldType`: every file to update
-- [http-clients.md](http-clients.md) - External services: client factory, deadlines, retries, bodies, contracts, LLM prompts
+- [http-clients.md](http-clients.md) - External services: client factory, user-supplied destinations, deadlines, retries, bodies, contracts, LLM prompts
 - [performance.md](performance.md) - Java-side memory, CPU and I/O of heavy methods; libraries; benchmarks
 - [reactive-threading](../reactive-threading/SKILL.md) skill - Which thread each step runs on; `Offload.blocking/cpu/blockingEach` for blocking calls, CPU steps and streams
