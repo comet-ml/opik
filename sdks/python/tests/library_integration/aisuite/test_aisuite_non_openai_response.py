@@ -12,6 +12,7 @@ import opik
 from opik.integrations.aisuite import track_aisuite
 
 from ... import llm_constants
+from ...testlib import ANY_BUT_NONE, SpanModel, TraceModel, assert_equal
 
 
 class _FakeProvider:
@@ -54,26 +55,79 @@ def test_aisuite_non_openai_provider__tool_calls_and_usage_logged(fake_backend, 
     client.providers["anthropic"] = _FakeProvider(usage)
     wrapped_client = track_aisuite(client)
 
+    messages = [{"role": "user", "content": "What's the weather in Paris?"}]
     wrapped_client.chat.completions.create(
         model=llm_constants.AISUITE_ANTHROPIC_CLAUDE_HAIKU,
-        messages=[{"role": "user", "content": "What's the weather in Paris?"}],
+        messages=messages,
     )
 
     opik.flush_tracker()
 
-    assert len(fake_backend.trace_trees) == 1
-    llm_span = fake_backend.trace_trees[0].spans[0]
+    expected_output = {
+        "choices": [
+            {
+                "message": {
+                    "content": None,
+                    "reasoning_content": None,
+                    "tool_calls": [
+                        {
+                            "id": "toolu_1",
+                            "type": "function",
+                            "function": {
+                                "name": "get_weather",
+                                "arguments": '{"city": "Paris"}',
+                            },
+                        }
+                    ],
+                    "role": "assistant",
+                    "refusal": None,
+                },
+                "finish_reason": "tool_calls",
+            }
+        ]
+    }
+    expected_usage = {"prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17}
+    expected_metadata = {
+        "model": llm_constants.AISUITE_ANTHROPIC_CLAUDE_HAIKU,
+        "created_from": "aisuite",
+        "type": "aisuite_chat",
+    }
 
-    choice = llm_span.output["choices"][0]
-    assert choice["message"]["tool_calls"] == [
-        {
-            "id": "toolu_1",
-            "type": "function",
-            "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
-        }
-    ]
-    assert choice["finish_reason"] == "tool_calls"
-    assert llm_span.provider == "anthropic"
-    assert llm_span.usage["prompt_tokens"] == 12
-    assert llm_span.usage["completion_tokens"] == 5
-    assert llm_span.usage["total_tokens"] == 17
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="chat_completion_create",
+        input={"messages": messages},
+        output=expected_output,
+        tags=["aisuite"],
+        metadata=expected_metadata,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                type="llm",
+                name="chat_completion_create",
+                input={"messages": messages},
+                output=expected_output,
+                tags=["aisuite"],
+                metadata={**expected_metadata, "usage": expected_usage},
+                usage={
+                    **expected_usage,
+                    "original_usage.prompt_tokens": 12,
+                    "original_usage.completion_tokens": 5,
+                    "original_usage.total_tokens": 17,
+                },
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[],
+                model=llm_constants.ANTHROPIC_CLAUDE_HAIKU,
+                provider="anthropic",
+                source="sdk",
+            )
+        ],
+        source="sdk",
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
