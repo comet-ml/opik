@@ -4,6 +4,7 @@ export_experiment_by_name_or_id is also checked for leftover -wal/-shm files, an
 export_experiment_by_id for logging a failed close without masking its own error.
 """
 
+import concurrent.futures
 import sqlite3
 from unittest.mock import MagicMock, patch
 
@@ -60,9 +61,16 @@ def _make_client(*experiments):
     return client
 
 
-def _assert_closed(manifest):
-    with pytest.raises(sqlite3.ProgrammingError):
+def _is_open(manifest):
+    try:
         manifest.get_format()
+    except sqlite3.ProgrammingError:
+        return False
+    return True
+
+
+def _assert_closed(manifest):
+    assert not _is_open(manifest)
 
 
 class TestExportExperimentByIdClosesManifest:
@@ -77,12 +85,17 @@ class TestExportExperimentByIdClosesManifest:
         (manifest,) = opened_manifests
         _assert_closed(manifest)
 
+    @pytest.mark.parametrize(
+        "items_error",
+        [RuntimeError("no items"), KeyboardInterrupt()],
+        ids=["error", "ctrl_c"],
+    )
     def test_export_experiment_by_id__get_items_raises__manifest_closed(
-        self, tmp_path, opened_manifests
+        self, tmp_path, opened_manifests, items_error
     ):
-        client = _make_client(_make_experiment("e1", "t1", RuntimeError("no items")))
+        client = _make_client(_make_experiment("e1", "t1", items_error))
 
-        with pytest.raises(RuntimeError, match="no items"):
+        with pytest.raises(type(items_error)):
             experiment_module.export_experiment_by_id(
                 client, tmp_path, "proj", "e1", None, False, False, "json"
             )
@@ -229,13 +242,13 @@ class TestExportExperimentByNameClosesManifests:
 
 
 class TestExportAllExperimentsClosesManifests:
-    def test_export_all_experiments__experiments_exported__manifests_closed(
-        self, tmp_path, opened_manifests
-    ):
+    def _export_all(self, tmp_path, as_completed):
+        """Export e1 and e2, reading results through *as_completed*; return the
+        result and the trace export mock."""
         experiments = [_make_experiment("e1", "t1"), _make_experiment("e2", "t2")]
-
         with (
             patch.object(all_module, "_paginate_experiments", return_value=experiments),
+            patch.object(all_module, "as_completed", side_effect=as_completed),
             patch.object(
                 all_module, "export_collected_trace_ids", return_value=(2, 0, 0)
             ) as mock_export,
@@ -251,10 +264,38 @@ class TestExportAllExperimentsClosesManifests:
                 debug=False,
                 format="json",
             )
+        return result, mock_export
+
+    def test_export_all_experiments__results_not_read_yet__manifests_already_closed(
+        self, tmp_path, opened_manifests
+    ):
+        open_before_results_read = []
+
+        def read_results_after_all_exports_end(futures):
+            concurrent.futures.wait(futures)
+            open_before_results_read.extend(m for m in opened_manifests if _is_open(m))
+            return concurrent.futures.as_completed(futures)
+
+        result, mock_export = self._export_all(
+            tmp_path, as_completed=read_results_after_all_exports_end
+        )
 
         assert result == (2, 0, 2, 0, 0, False)
         # The trace IDs are read from each manifest before it is closed.
         assert mock_export.call_args.args[3] == {"t1", "t2"}
+        assert len(opened_manifests) == 2
+        assert open_before_results_read == []
+
+    def test_export_all_experiments__ctrl_c_before_results_read__manifests_closed(
+        self, tmp_path, opened_manifests
+    ):
+        def ctrl_c(futures):
+            raise KeyboardInterrupt
+
+        with pytest.raises(KeyboardInterrupt):
+            self._export_all(tmp_path, as_completed=ctrl_c)
+
+        # Leaving the executor waits for the exports already submitted.
         assert len(opened_manifests) == 2
         for manifest in opened_manifests:
             _assert_closed(manifest)

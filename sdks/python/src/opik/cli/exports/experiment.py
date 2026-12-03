@@ -618,6 +618,11 @@ def export_experiment_by_id(
         console.print(f"[red]Error exporting experiment {experiment_id}: {e}[/red]")
         close_experiment_manifest(manifest)
         raise
+    except BaseException:
+        # Ctrl+C (KeyboardInterrupt): a notebook keeps running after it, so the
+        # manifest has to be closed here too.
+        close_experiment_manifest(manifest)
+        raise
 
 
 def export_experiment_by_name(
