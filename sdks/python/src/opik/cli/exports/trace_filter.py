@@ -30,7 +30,11 @@ def _find_feedback_score_value(scores: Any, name: str) -> Any:
         return scores.get(name)
     if isinstance(scores, list):
         for score in scores:
-            if isinstance(score, dict) and score.get("name") == name:
+            # The backend compares score names ignoring case.
+            if (
+                isinstance(score, dict)
+                and str(score.get("name", "")).lower() == name.lower()
+            ):
                 return score.get("value")
     return None
 

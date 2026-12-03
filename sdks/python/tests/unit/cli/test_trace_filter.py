@@ -580,6 +580,14 @@ class TestMatchesTraceFilterFeedbackScores:
             pytest.param(
                 "feedback_scores.missing is_empty", True, id="missing_is_empty__matches"
             ),
+            pytest.param(
+                "feedback_scores.Accuracy > 0.5", True, id="name_in_other_case__matches"
+            ),
+            pytest.param(
+                "feedback_scores.Accuracy is_empty",
+                False,
+                id="name_in_other_case__is_empty__excludes",
+            ),
         ],
     )
     def test_matches_trace_filter__feedback_score(self, filter_string, expected):
