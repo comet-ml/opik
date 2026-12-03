@@ -59,6 +59,52 @@ _REQUEST_KEYWORDS = {
 # or "?" before whitespace, or at a line break.
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 
+# Inside a sentence, a request can also follow a fact after a comma or a
+# semicolon ("I'm vegan, can you plan my dinners?").
+_CLAUSE_BOUNDARY = re.compile(r"[,;]\s+")
+
+# "May" is a month as well as a request word, so it only marks a request right
+# before "I" or "we" ("May I ...", "... may we ...").
+_AMBIGUOUS_REQUEST_KEYWORDS = {"may"}
+_FIRST_PERSON = {"i", "we"}
+
+# Words that open a question, used only for clauses of a sentence that ends
+# with "?", so that a relative clause ("..., which is cold.") is not a question.
+_QUESTION_OPENERS = {
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "whom",
+    "whose",
+    "why",
+    "how",
+    "do",
+    "does",
+    "did",
+    "is",
+    "are",
+    "was",
+    "were",
+    "will",
+}
+
+# In a turn that makes a request, a sentence made only of these words ("Hello
+# there.", "Thanks!") is a greeting or an acknowledgement, not a fact to retain.
+_GREETING_WORDS = {
+    "hello",
+    "thanks",
+    "thank",
+    "okay",
+    "good",
+    "morning",
+    "afternoon",
+    "evening",
+    "greetings",
+    "cheers",
+}
+
 
 class KnowledgeRetentionMetric(ConversationThreadMetric):
     """
@@ -174,20 +220,67 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
         return tokens
 
     def _drop_request_sentences(self, text: str) -> str:
-        """Return the turn without the sentences that ``_is_user_request`` flags,
-        so a question in one sentence no longer discards the facts stated in
-        another."""
-        statements = [
-            sentence
-            for sentence in _SENTENCE_BOUNDARY.split(text)
-            if sentence.strip() and not self._is_user_request(sentence)
-        ]
+        """Return the facts stated in a user turn: each sentence loses the part
+        from where a request starts, so a question in one sentence or clause no
+        longer discards the facts stated next to it. In a turn that made a
+        request, a greeting-only sentence ("Hello there.") is dropped too, as
+        the whole turn used to be."""
+        statements = []
+        made_request = False
+        for sentence in _SENTENCE_BOUNDARY.split(text):
+            statement = self._drop_request_clauses(sentence)
+            if statement.strip() != sentence.strip():
+                made_request = True
+            if statement:
+                statements.append(statement)
+        if made_request:
+            statements = [
+                statement
+                for statement in statements
+                if not self._is_greeting(statement)
+            ]
         return " ".join(statements)
+
+    def _drop_request_clauses(self, sentence: str) -> str:
+        """Return the clauses before the one that opens a request, the whole
+        sentence if it has no request, or nothing if it is a request throughout
+        ("Italian food, please.")."""
+        if not sentence.strip():
+            return ""
+        is_question = "?" in sentence
+        clauses = _CLAUSE_BOUNDARY.split(sentence)
+        for index, clause in enumerate(clauses):
+            if self._opens_request(clause, is_question):
+                statement = ", ".join(clauses[:index])
+                return "" if self._is_user_request(statement) else statement
+        return "" if self._is_user_request(sentence) else sentence
+
+    def _opens_request(self, clause: str, is_question: bool) -> bool:
+        tokens = self._normalizer(clause).split()
+        if len(tokens) < 2:
+            return False
+        if _is_request_word(tokens, 0) or (
+            is_question and tokens[0] in _QUESTION_OPENERS
+        ):
+            return True
+        return tokens[0] in _FIRST_PERSON and _is_request_word(tokens, 1)
+
+    def _is_greeting(self, statement: str) -> bool:
+        terms = self._extract_terms([statement])
+        return bool(terms) and terms <= _GREETING_WORDS
 
     def _is_user_request(self, text: str) -> bool:
         if "?" in text:
             return True
 
-        normalized = self._normalizer(text)
-        tokens = set(normalized.split())
-        return any(token in _REQUEST_KEYWORDS for token in tokens)
+        tokens = self._normalizer(text).split()
+        return any(_is_request_word(tokens, index) for index in range(len(tokens)))
+
+
+def _is_request_word(tokens: List[str], index: int) -> bool:
+    token = tokens[index]
+    if token not in _REQUEST_KEYWORDS:
+        return False
+    if token not in _AMBIGUOUS_REQUEST_KEYWORDS:
+        return True
+    return index + 1 < len(tokens) and tokens[index + 1] in _FIRST_PERSON
