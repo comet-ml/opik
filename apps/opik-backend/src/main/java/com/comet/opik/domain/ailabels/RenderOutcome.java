@@ -7,8 +7,8 @@ import lombok.NonNull;
 
 /**
  * The renderer's result for one trace and one kind of task: a budget-fitted state, a trace that stays over budget
- * after every step and is never submitted, or a trace skipped because it has nothing to label. {@link #withHistory()} says which tasks it is for: those whose prompt has
- * {@code {{history}}}, or the rest.
+ * after every step and is never submitted, or a trace skipped because it has nothing to label.
+ * {@link #withHistory()} says which tasks it is for: those whose prompt has {@code {{history}}}, or the rest.
  */
 public sealed interface RenderOutcome {
 

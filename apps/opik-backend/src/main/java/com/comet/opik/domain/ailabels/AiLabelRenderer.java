@@ -330,8 +330,8 @@ public class AiLabelRenderer {
     }
 
     /**
-     * Whether {@code node} holds a value: a number, a boolean, or a non-blank string, at any depth. Null, a blank string,
-     * and an object or array holding only those are empty; an object's keys are not values.
+     * Whether {@code node} holds a value: a number, a boolean, or a non-blank string, at any depth. Null, a blank
+     * string, and an object or array holding only those are empty; an object's keys are not values.
      */
     static boolean isFilled(@Nullable JsonNode node) {
         if (node == null || node.isNull() || node.isMissingNode()) {

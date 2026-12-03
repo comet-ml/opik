@@ -30,6 +30,12 @@ import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.stubbing.StubMapping;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jobs.GuiceJobManager;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -94,6 +100,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
@@ -665,7 +672,8 @@ class AiLabelsTickTest {
         var workspaceId = enabledWorkspace();
         var projectId = ID_GENERATOR.generateId();
         var empty = trace(workspaceId, projectId, "", "{}", "{\"answer\":\"\"}", "{\"prompt\":null}", "");
-        var emptyInThread = trace(workspaceId, projectId, "thread-1", "", "[]");
+        var threadId = RandomStringUtils.secure().nextAlphanumeric(32);
+        var emptyInThread = trace(workspaceId, projectId, threadId, "", "[]");
         var spanContent = trace(workspaceId, projectId, "", "{}", "{}", "", "{\"text\":\"done\"}");
 
         tick();
@@ -689,6 +697,56 @@ class AiLabelsTickTest {
                 .satisfies(body -> assertThat(items(body)).hasSize(1));
         assertThat(submits(GENERATE_PATH, workspaceId)).singleElement()
                 .satisfies(body -> assertThat(items(body)).hasSize(1));
+    }
+
+    @Test
+    @DisplayName("an empty trace after a turn with content is skipped: its thread's history is not its content")
+    void emptyTraceWithHistoryIsSkipped() {
+        var workspaceId = enabledWorkspace();
+        var projectId = ID_GENERATOR.generateId();
+        var threadId = RandomStringUtils.secure().nextAlphanumeric(32);
+        var earlier = trace(workspaceId, projectId, 0, threadId);
+        var empty = trace(workspaceId, projectId, threadId, "", "{}");
+
+        tick();
+
+        assertThat(statuses(workspaceId, List.of(empty)))
+                .extracting(AiLabelStatus::task, AiLabelStatus::status, AiLabelStatus::errorCode)
+                .containsExactlyInAnyOrder(
+                        tuple(DECIDE_TASK, AiLabelStatus.Status.SKIPPED, "empty"),
+                        tuple(GENERATE_TASK, AiLabelStatus.Status.SKIPPED, "empty"));
+        assertThat(inFlight(workspaceId)).extracting(AiLabelJobItem::traceId).containsOnly(earlier);
+    }
+
+    @Test
+    @DisplayName("skipped pairs are counted per workspace and reason")
+    void skippedPairsAreCounted() {
+        var reader = InMemoryMetricReader.create();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build()).build());
+        try {
+            var workspaceId = enabledWorkspace();
+            var projectId = ID_GENERATOR.generateId();
+            trace(workspaceId, projectId, "", "{}", "{}");
+            var service = tickService(template, statusDAO);
+
+            tick(service);
+
+            assertThat(reader.collectAllMetrics())
+                    .filteredOn(metric -> metric.getName().equals("ai_labels.items.skipped"))
+                    .singleElement()
+                    .satisfies(metric -> assertThat(metric.getLongSumData().getPoints())
+                            .singleElement()
+                            .satisfies(point -> {
+                                assertThat(point.getValue()).isEqualTo(2);
+                                assertThat(point.getAttributes().asMap()).containsOnly(
+                                        entry(AttributeKey.stringKey("workspace_id"), workspaceId),
+                                        entry(AttributeKey.stringKey("reason"), "empty"));
+                            }));
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
     }
 
     @Nested
@@ -1444,8 +1502,11 @@ class AiLabelsTickTest {
         });
     }
 
-    /** An ended trace, created a minute ago, with {@code spans} spans. Inserted into the shard to read back at once. */
-    /** A trace with the given input and output, and one span per pair of {@code spanInputsAndOutputs}. */
+    /**
+     * An ended trace, created a minute ago, with the given input and output and one span per pair of
+     * {@code spanInputsAndOutputs}. Inserted into the shard to read back at once: the API can't backdate a trace into
+     * the window the sweep reads.
+     */
     private UUID trace(String workspaceId, UUID projectId, String threadId, String input, String output,
             String... spanInputsAndOutputs) {
         var traceId = ID_GENERATOR.generateId();
@@ -1469,6 +1530,7 @@ class AiLabelsTickTest {
         return traceId;
     }
 
+    /** An ended trace, created a minute ago, with {@code spans} spans. Inserted into the shard to read back at once. */
     private UUID trace(String workspaceId, UUID projectId, int spans) {
         return trace(workspaceId, projectId, spans, "");
     }
