@@ -533,7 +533,7 @@ def test_get_items__read_stops_at_max_results__warns_only_when_items_are_left_ou
     assert warnings == (
         [
             "Stopped reading experiment items at max_results=10000 and the "
-            "experiment has more; pass a larger max_results, or None to read all "
+            "experiment has more; raise max_results to read all "
             "of them."
         ]
         if warned

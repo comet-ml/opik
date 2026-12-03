@@ -150,7 +150,7 @@ def find_experiment_items_for_dataset(
     if truncated:
         LOGGER.warning(
             "Stopped reading experiment items at max_results=%d and the experiment "
-            "has more; pass a larger max_results, or None to read all of them.",
+            "has more; raise max_results to read all of them.",
             max_results,
         )
     return collected_items
