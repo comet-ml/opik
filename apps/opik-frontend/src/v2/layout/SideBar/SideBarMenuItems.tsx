@@ -25,6 +25,7 @@ const SideBarMenuItems: React.FC<SideBarMenuItemsProps> = ({ expanded }) => {
   const projectHomepageEnabled = useIsFeatureEnabled(
     FeatureToggleKeys.PROJECT_HOMEPAGE_ENABLED,
   );
+  const topicsEnabled = useIsFeatureEnabled(FeatureToggleKeys.TOPICS_ENABLED);
   const {
     permissions: {
       canViewExperiments,
@@ -53,6 +54,7 @@ const SideBarMenuItems: React.FC<SideBarMenuItemsProps> = ({ expanded }) => {
     showHomePage: projectHomepageEnabled,
     showOlliePage: !!AssistantSidebar && ollieEnabled,
     showDiagnostics: !!AssistantSidebar && ollieEnabled && agentInsightsEnabled,
+    showTopics: topicsEnabled,
   });
 
   const renderItems = (items: MenuItem[]) => {

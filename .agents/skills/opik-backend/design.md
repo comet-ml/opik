@@ -22,7 +22,8 @@ Read before adding a service, a component or a set of records. Execution model a
 - A stateless holder of constants, instruments or pure functions is a plain object or static utility, not a Guice
   `@Singleton`. Use DI only for classes that need injected dependencies, lifecycle or test replacement.
 - No test-only constructors or seams: inject a `Clock` or other default through one binding that tests override, so
-  tests run the production wiring.
+  tests run the production wiring. When no binding fits, mark the member Guava `@VisibleForTesting`, so it reads as a
+  test seam rather than an API.
 
 ## Types
 
@@ -47,6 +48,14 @@ Read before adding a service, a component or a set of records. Execution model a
 
 - Enablement (toggle, workspace allow-list, opt-in) lives in one service; callers ask it one question.
 - A definition (name, limit, size, model) has one home, referenced elsewhere (see [config.md](config.md)).
+- Before adding a constant, use a standard one when it exists: the JDK and the libraries already on the classpath
+  (Jakarta, Guava, Apache Commons, HttpCore) cover most typical values, e.g. `StandardCharsets.UTF_8`,
+  `MediaType.APPLICATION_JSON`, `HttpHeaders.RETRY_AFTER`, `Response.Status.TOO_MANY_REQUESTS`. Otherwise search for
+  an existing domain one: `grep -rn '"the-value"\|THE_NAME' apps/opik-backend/src/main/java`.
+- Don't redeclare an existing constant under a new name (`private static final int MAX_LENGTH =
+  Project.NAME_MAX_LENGTH;`). Use `Project.NAME_MAX_LENGTH`.
+- Compare against the named constant, not its encoding: `endTime.equals(SentinelTranslation.EPOCH_SENTINEL)`, not
+  `endTime.toEpochMilli() == 0`.
 - Depend on another feature's artifact through a shared constant or a startup check; a bare string breaks silently
   when that artifact changes.
 - A rule implemented twice (Java and SQL, Java and Python, regex engines) has one owner and a test that runs each
@@ -61,6 +70,11 @@ Read before adding a service, a component or a set of records. Execution model a
 - Store a mode flag only when the other mode can return something different; otherwise it is dead state to migrate.
 - A sweep, reconciler or new entry point ships with its scheduler or caller in the same PR; without one it does
   nothing after merge.
+- The same holds for every method, constant and config key a PR adds: it has a production caller in that PR, and
+  tests don't count. A `config.yml` key lands with the code that reads it, so config never describes behaviour that
+  isn't there yet. Before pushing, grep `apps/opik-backend/src/main/java` for each name you added: it needs a use
+  besides its declaration.
+- When you delete the last caller of a method, type or query, delete it in the same change.
 
 ## Failure handling
 

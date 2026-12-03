@@ -3,10 +3,15 @@ import useAppStore from "@/store/AppStore";
 const EVENT_PREFIX = "opik_";
 
 export const OpikEvent = {
-  ONBOARDING_INTENT_SELECTED: "opik_onboarding_intent_selected",
   ONBOARDING_AGENT_NAME_SUBMITTED: "opik_onboarding_agent_name_submitted",
   ONBOARDING_FIRST_TRACE_RECEIVED: "opik_onboarding_first_trace_received",
   ONBOARDING_SKIPPED: "opik_onboarding_skipped",
+  ONBOARDING_PROMPT_ACTION: "opik_onboarding_prompt_action",
+  ONBOARDING_API_KEY_COPIED: "opik_onboarding_api_key_copied",
+  ONBOARDING_TAB_CHANGED: "opik_onboarding_tab_changed",
+  ONBOARDING_BACK_CLICKED: "opik_onboarding_back_clicked",
+  ONBOARDING_EXPLORE_CLICKED: "opik_onboarding_explore_clicked",
+  ONBOARDING_DEMO_PROJECT_CLICKED: "opik_onboarding_demo_project_clicked",
   MOBILE_ONBOARDING_ABANDONED: "opik_mobile_onboarding_abandoned",
   MOBILE_ONBOARDING_EMAIL_SENT: "opik_mobile_onboarding_email_sent",
   EVAL_SUITE_UI_CONFIGURED: "opik_eval_suite_ui_configured",
@@ -36,6 +41,8 @@ export const OpikEvent = {
   DIAGNOSTICS_ISSUE_RESOLVED: "opik_diagnostics_issue_resolved",
   DIAGNOSTICS_ISSUE_REOPENED: "opik_diagnostics_issue_reopened",
   DIAGNOSTICS_CONTINUE_WITH_OLLIE: "opik_diagnostics_continue_with_ollie",
+  TOPICS_SORT_CHANGED: "opik_topics_sort_changed",
+  TOPICS_VIEW_ALL_LOGS_CLICKED: "opik_topics_view_all_logs_clicked",
   TRACE_ERROR_EXPANDED: "opik_trace_error_expanded",
   // Named after the surface they come from, not the control they sit on: the
   // MCP entry points will multiply, and `opik_mcp_popover_opened` would not say
