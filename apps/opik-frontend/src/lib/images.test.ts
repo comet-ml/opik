@@ -72,6 +72,40 @@ describe("processInputData", () => {
     ]);
   });
 
+  it("turns a base64 PDF in a message file part into one PDF", () => {
+    const url = "data:application/pdf;base64,JVBERi0xLjcKJcfsj6IKMSAwIG9iago=";
+    const content = [
+      { type: "text", text: "Summarize this file" },
+      { type: "file", file: { filename: "report.pdf", file_data: url } },
+    ];
+    const expected = {
+      media: [
+        {
+          url,
+          name: "Base64 PDF: [pdf_0]",
+          type: ATTACHMENT_TYPE.PDF,
+          hasPlaceholder: true,
+        },
+      ],
+      formattedData: {
+        messages: [
+          {
+            content: [
+              content[0],
+              {
+                type: "file",
+                file: { filename: "report.pdf", file_data: "[pdf_0]" },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const input = { messages: [{ content }] };
+    expect(processInputDataInternal(input)).toEqual(expected);
+    expect(processInputData(input)).toEqual(expected);
+  });
+
   it("recognizes PDF data URIs with MIME parameters", () => {
     const url = "data:application/pdf;name=x.pdf;charset=utf-8;base64,JVBERg==";
     expect(parsePdfValue(url)).toEqual({ url, name: "Base64 PDF" });
