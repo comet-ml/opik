@@ -40,6 +40,10 @@ describe("buildTopicFilters", () => {
     expect(applied).toEqual(expect.arrayContaining(summary(filters)));
   };
 
+  it("builds the same filters for the same topic, so the sample query stays cached", () => {
+    expect(buildTopicFilters("t1")).toEqual(filters);
+  });
+
   // The Logs page turns its URL filters into chips and drops what no chip can hold.
   it("survives the Logs chips when Topics are on", () => {
     expectApplied(
