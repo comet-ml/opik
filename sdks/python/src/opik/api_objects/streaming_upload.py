@@ -55,19 +55,6 @@ _FLEXIBLE_LEAVES = (
 )
 
 
-# Non-string mapping keys supported by orjson with OPT_NON_STR_KEYS.
-_ENCODER_KEY_TYPES = (
-    str,
-    int,
-    float,
-    bool,
-    enum.Enum,
-    datetime.date,  # also covers datetime.datetime
-    datetime.time,
-    uuid.UUID,
-)
-
-
 def _ordered_set_members(value: Any) -> list:
     """A set's members in an order that does not vary between processes.
 
@@ -144,7 +131,7 @@ def stringify_unencodable_keys(value: Any) -> Any:
         result: Dict[Any, Any] = {}
         stringified = []
         for key, member in value.items():
-            if key is None or isinstance(key, _ENCODER_KEY_TYPES):
+            if json_helpers.supports_mapping_key(key):
                 result[key] = stringify_unencodable_keys(member)
             else:
                 stringified.append((key, member))
