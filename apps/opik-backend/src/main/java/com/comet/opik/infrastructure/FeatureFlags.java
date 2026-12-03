@@ -78,4 +78,8 @@ public class FeatureFlags {
             throw new ForbiddenException("Guardrail fine-tuning is not enabled");
         }
     }
+
+    public boolean isModelPricesEnabled() {
+        return config.getServiceToggles() != null && config.getServiceToggles().isModelPricesEnabled();
+    }
 }

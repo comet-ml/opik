@@ -219,7 +219,7 @@ describe("GuardrailsPage", () => {
       ...DEFAULT_PERMISSIONS,
       permissions: {
         ...DEFAULT_PERMISSIONS.permissions,
-        canConfigureWorkspaceSettings: false,
+        canUpdateGuardrailPolicies: false,
       },
     });
 
