@@ -100,7 +100,7 @@ setup(
         "rich",
         "rich<=15.0.0",
         "sentry_sdk>=2.0.0",
-        "sentry_sdk<=3.0.1",
+        "sentry_sdk<=3.0.2",
         "tenacity",
         "tenacity<=9.2.1",
         "tqdm",
