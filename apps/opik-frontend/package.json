@@ -89,7 +89,7 @@
     "linkify-react": "^4.3.2",
     "linkifyjs": "^4.3.2",
     "lodash": "^4.17.21",
-    "lucide-react": "^0.461.0",
+    "lucide-react": "^1.0.0",
     "md5": "^2.3.0",
     "mermaid": "^11.4.1",
     "mustache": "^4.2.0",
