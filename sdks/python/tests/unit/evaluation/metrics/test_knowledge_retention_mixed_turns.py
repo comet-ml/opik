@@ -106,3 +106,23 @@ def test_knowledge_retention__statement_and_request_on_separate_lines__statement
     reference_terms = set(result.metadata["reference_terms"])
     assert {"account", "acme", "bank"} <= reference_terms
     assert "november" not in reference_terms
+
+
+@pytest.mark.parametrize(
+    "filler_turn", ["Ok. Can you add bread?", "Yes. Please continue."]
+)
+def test_knowledge_retention__turns_without_fact_words__do_not_use_up_the_window(
+    filler_turn,
+):
+    metric = KnowledgeRetentionMetric(track=False)
+    conversation = []
+    for _ in range(5):
+        conversation.append({"role": "user", "content": filler_turn})
+        conversation.append({"role": "assistant", "content": "Done."})
+    conversation.append({"role": "user", "content": "I am allergic to peanuts."})
+    conversation.append({"role": "assistant", "content": "Try the peanut sauce."})
+
+    result = metric.score(conversation)
+
+    assert result.value == 0.0
+    assert {"allergic", "peanuts"} <= set(result.metadata["reference_terms"])

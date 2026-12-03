@@ -125,7 +125,9 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
                 continue
             if role == "user":
                 statements = self._drop_request_sentences(content)
-                if not statements:
+                # A turn with no fact words left ("Ok. Can you add bread?")
+                # must not take one of the ``turns_to_consider`` slots.
+                if not self._extract_terms([statements]):
                     continue
                 user_turns.append(statements)
             elif role == "assistant":
