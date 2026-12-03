@@ -229,6 +229,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "aion-labs/aion-rp-llama-3.1-8b",
     },
     {
+      value: PROVIDER_MODEL_TYPE.AMAZON_ERGO_1_0,
+      label: "amazon/ergo-1.0",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.AMAZON_NOVA_2_LITE_V1,
       label: "amazon/nova-2-lite-v1",
     },
@@ -418,6 +422,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "deepseek/deepseek-v4.1-flash-1017",
     },
     {
+      value: PROVIDER_MODEL_TYPE.DEEPSEEK_DEEPSEEK_V4_1_FLASH_1017_TEE,
+      label: "deepseek/deepseek-v4.1-flash-1017:tee",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.ELORIAN_GLIMPSE,
       label: "elorian/glimpse",
     },
@@ -580,10 +588,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_2_AIR,
       label: "inclusionai/ling-3.2-air",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_2_FLASH,
-      label: "inclusionai/ling-3.2-flash",
     },
     {
       value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LINGSANTE_3_1_AIR_VL,
@@ -772,10 +776,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.MISTRALAI_VOXTRAL_SMALL_24B_2507,
       label: "mistralai/voxtral-small-24b-2507",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_K2_0905,
-      label: "moonshotai/kimi-k2-0905",
     },
     {
       value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_K2_5,
@@ -1111,10 +1111,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "particle-ai/particle-1",
     },
     {
-      value: PROVIDER_MODEL_TYPE.PARTICLE_AI_PARTICLE_1_FREE,
-      label: "particle-ai/particle-1:free",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.PERCEPTRON_PERCEPTRON_MK1,
       label: "perceptron/perceptron-mk1",
     },
@@ -1311,8 +1307,8 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "radixark/daisyrose-27b",
     },
     {
-      value: PROVIDER_MODEL_TYPE.RECURSIVE_FLINT_V1_0_FREE,
-      label: "recursive/flint-v1.0:free",
+      value: PROVIDER_MODEL_TYPE.RECURSIVE_FLINT_V1_1_FREE,
+      label: "recursive/flint-v1.1:free",
     },
     {
       value: PROVIDER_MODEL_TYPE.REFLECTION_BEAM_1_0_501B_A23B,
@@ -1351,20 +1347,16 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "sakana/sakana-namazu",
     },
     {
-      value: PROVIDER_MODEL_TYPE.SAO10K_L3_LUNARIS_8B,
-      label: "sao10k/l3-lunaris-8b",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.SAO10K_L3_1_EURYALE_70B,
-      label: "sao10k/l3.1-euryale-70b",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.SCALEDOWN_EXTRACT,
       label: "scaledown/extract",
     },
     {
       value: PROVIDER_MODEL_TYPE.SCALEDOWN_SUMMARIZE,
       label: "scaledown/summarize",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.SCALEDOWN_TOOLCALL_FREE,
+      label: "scaledown/toolcall:free",
     },
     {
       value: PROVIDER_MODEL_TYPE.STEPFUN_STEP_3_7_FLASH,
@@ -1449,10 +1441,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.UPSTAGE_SOLAR_MINI_4_5,
       label: "upstage/solar-mini-4-5",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.UPSTAGE_SOLAR_MINI4,
-      label: "upstage/solar-mini4",
     },
     {
       value: PROVIDER_MODEL_TYPE.UPSTAGE_SOLAR_PRO_4_CONTRIBUTOR,
@@ -1559,6 +1547,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "z-ai/glm-5.3-flash",
     },
     {
+      value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5_3_FLASH_TEE,
+      label: "z-ai/glm-5.3-flash:tee",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5_3_FLASHX,
       label: "z-ai/glm-5.3-flashx",
     },
@@ -1569,6 +1561,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5_3_PRIME,
       label: "z-ai/glm-5.3-prime",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5_4,
+      label: "z-ai/glm-5.4",
     },
     {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5V_TURBO,
@@ -1593,6 +1589,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.DEEPSEEK_DEEPSEEK_FLASH_LATEST,
       label: "~deepseek/deepseek-flash-latest",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.DEEPSEEK_DEEPSEEK_FLASH_LATEST_TEE,
+      label: "~deepseek/deepseek-flash-latest:tee",
     },
     {
       value: PROVIDER_MODEL_TYPE.DEEPSEEK_DEEPSEEK_PRO_LATEST,
@@ -1651,6 +1651,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "~openai/gpt-terra-latest",
     },
     {
+      value: PROVIDER_MODEL_TYPE.RECURSIVE_FLINT_LATEST_FREE,
+      label: "~recursive/flint-latest:free",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.UNBIASED_PARETO_LATEST,
       label: "~unbiased/pareto-latest",
     },
@@ -1661,6 +1665,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_FLASH_LATEST,
       label: "~z-ai/glm-flash-latest",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.Z_AI_GLM_FLASH_LATEST_TEE,
+      label: "~z-ai/glm-flash-latest:tee",
     },
     {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_LATEST,
