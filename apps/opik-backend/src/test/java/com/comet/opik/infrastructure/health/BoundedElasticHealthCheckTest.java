@@ -54,7 +54,8 @@ class BoundedElasticHealthCheckTest {
             var actualHeldResult = newHealthCheck(Duration.milliseconds(200)).check();
 
             assertThat(actualHeldResult.isHealthy()).isFalse();
-            assertThat(actualHeldResult.getMessage()).isEqualTo("boundedElastic ran no task for 200 ms");
+            assertThat(actualHeldResult.getMessage())
+                    .isEqualTo("boundedElastic ran no task in time, timeoutMillis '200'");
 
             releaseThread.countDown();
             assertThat(threadReleased.await(5, TimeUnit.SECONDS)).isTrue();

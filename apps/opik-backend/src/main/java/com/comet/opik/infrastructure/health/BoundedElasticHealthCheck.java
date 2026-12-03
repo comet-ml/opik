@@ -49,7 +49,8 @@ public class BoundedElasticHealthCheck extends NamedHealthCheck {
             return Result.healthy();
         }
         task.dispose();
-        log.error("boundedElastic ran no task for '{}' ms; reporting unhealthy to trigger restart", timeoutMillis);
-        return Result.unhealthy("boundedElastic ran no task for %d ms".formatted(timeoutMillis));
+        log.error("boundedElastic ran no task in time, reporting unhealthy to trigger restart, timeoutMillis '{}'",
+                timeoutMillis);
+        return Result.unhealthy("boundedElastic ran no task in time, timeoutMillis '%d'".formatted(timeoutMillis));
     }
 }
