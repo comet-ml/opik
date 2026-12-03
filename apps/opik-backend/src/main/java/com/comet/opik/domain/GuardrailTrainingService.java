@@ -84,7 +84,8 @@ public interface GuardrailTrainingService {
      * Submits the run to opik-inference, with the model's config, which the trainer renders the adapter's question
      * from, and records the run's view. Called once the row and the dataset are in place, outside any transaction. A
      * submit that fails leaves the run QUEUED: the poll submits it again with the same run id, which opik-inference
-     * treats as the same run, so nothing trains twice.
+     * treats as the same run, so nothing trains twice. A submit opik-inference refuses for good, with a code it marks
+     * as not retryable, fails the run with its reason instead: a retrain is the way on.
      */
     void submit(UUID runId, GuardrailModelConfig config);
 
@@ -120,6 +121,7 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     static final String STORAGE_UNAVAILABLE_MESSAGE = "Could not store the training data; retry later";
     static final String LOST_MESSAGE = "Lost by opik-inference: it stopped reporting the run";
     static final String FAILED_MESSAGE = "Failed on opik-inference";
+    static final String REFUSED_MESSAGE = "Refused by opik-inference";
     /** Runs in flight read per poll: a bound, not a page, since runs in flight are a handful. */
     private static final int POLL_LIMIT = 5_000;
 
@@ -353,7 +355,10 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
         return written;
     }
 
-    /** One submit of a QUEUED run, with its view recorded; whether opik-inference accepted it. */
+    /**
+     * One submit of a QUEUED run; whether its row was written: accepted, with its view recorded, or refused for good
+     * and failed.
+     */
     private boolean submit(GuardrailTrainingRun run, GuardrailModelConfig config, String userName) {
         if (run.status() != GuardrailTrainingRunStatus.QUEUED) {
             return false;
@@ -369,6 +374,9 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
         try {
             view = inferenceClient.submitTrainingRun(request, deadline()).block();
         } catch (InferenceException exception) {
+            if (!exception.isRetryable()) {
+                return refuse(run, exception, userName);
+            }
             log.warn("Submitting guardrail training run failed, it stays queued for the poll, runId '{}', "
                     + "workspaceId '{}', code '{}'", run.id(), run.workspaceId(), exception.getCode(), exception);
             return false;
@@ -390,6 +398,24 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
             cancelOnInference(run.id(), run.workspaceId());
         }
         return true;
+    }
+
+    /**
+     * A submit opik-inference refused for good: the run fails with the cell's reason and is not submitted again, since
+     * the same request would be refused again. The reason is on the run for the caller, and a retrain is the way on.
+     */
+    private boolean refuse(GuardrailTrainingRun run, InferenceException exception, String userName) {
+        var metadata = metadata(run).toBuilder().retryable(false).build();
+        var message = Optional.ofNullable(exception.getServiceMessage())
+                .filter(reason -> !reason.isBlank())
+                .map(reason -> "%s: %s".formatted(REFUSED_MESSAGE, reason))
+                .orElseGet(() -> "%s, code '%s'".formatted(REFUSED_MESSAGE, exception.getCode()));
+        int written = template.inTransaction(WRITE, handle -> handle.attach(GuardrailTrainingRunDAO.class)
+                .updateInFlight(run.id(), run.workspaceId(), GuardrailTrainingRunStatus.FAILED, message,
+                        JsonUtils.valueToTree(metadata), true, null, userName));
+        log.warn("Guardrail training run refused by opik-inference, failed, runId '{}', workspaceId '{}', code '{}'",
+                run.id(), run.workspaceId(), exception.getCode(), exception);
+        return written > 0;
     }
 
     /**

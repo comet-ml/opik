@@ -143,6 +143,12 @@ class GuardrailsFineTuningToggleOffResourceTest {
         return withCredentials(client.target(baseURI + path).request()).put(Entity.json(body));
     }
 
+    private static void assertFineTuningDisabled(Response response) {
+        assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+        assertThat(response.readEntity(ErrorMessage.class).getMessage())
+                .isEqualTo("Guardrail fine-tuning is not enabled");
+    }
+
     private static Map<String, Object> customClassifier(String key, String value) {
         return Map.of("type", "CUSTOM_CLASSIFIER", "config", Map.of(key, value));
     }
@@ -216,9 +222,7 @@ class GuardrailsFineTuningToggleOffResourceTest {
     void endpointIsForbiddenWhileTheToggleIsOff(String endpoint,
             Function<GuardrailsFineTuningToggleOffResourceTest, Response> call) {
         try (var response = call.apply(this)) {
-            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-            assertThat(response.readEntity(ErrorMessage.class).getMessage())
-                    .isEqualTo("Guardrail fine-tuning is not enabled");
+            assertFineTuningDisabled(response);
         }
     }
 
@@ -228,9 +232,7 @@ class GuardrailsFineTuningToggleOffResourceTest {
         var modelRule = Map.of("name", randomUUID().toString(),
                 "rules", List.of(customClassifier("model_id", randomUUID().toString())));
         try (var response = postJson("/v1/private/guardrails/policies", modelRule)) {
-            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-            assertThat(response.readEntity(ErrorMessage.class).getMessage())
-                    .isEqualTo("Guardrail fine-tuning is not enabled");
+            assertFineTuningDisabled(response);
         }
 
         var promptRule = Map.of("name", randomUUID().toString(),
@@ -243,9 +245,7 @@ class GuardrailsFineTuningToggleOffResourceTest {
 
         // An update is gated as a create is.
         try (var response = putJson("/v1/private/guardrails/policies/" + policyId, modelRule)) {
-            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-            assertThat(response.readEntity(ErrorMessage.class).getMessage())
-                    .isEqualTo("Guardrail fine-tuning is not enabled");
+            assertFineTuningDisabled(response);
         }
     }
 
@@ -255,9 +255,7 @@ class GuardrailsFineTuningToggleOffResourceTest {
         var request = Map.of("text", "some text",
                 "validations", List.of(customClassifier("model_id", randomUUID().toString())));
         try (var response = postJson("/v1/private/guardrails/validations", request)) {
-            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-            assertThat(response.readEntity(ErrorMessage.class).getMessage())
-                    .isEqualTo("Guardrail fine-tuning is not enabled");
+            assertFineTuningDisabled(response);
         }
         wireMock.server().verify(0, postRequestedFor(urlPathEqualTo("/v1/decide")));
     }

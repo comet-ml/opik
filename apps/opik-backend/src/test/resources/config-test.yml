@@ -1315,7 +1315,8 @@ serviceToggles:
   # Description: Whether or not the backend runs guardrails itself
   guardrailsValidationsEnabled: "false"
   # Default: false
-  # Description: Whether or not workspaces fine-tune their own guardrail models
+  # Description: Whether or not workspaces fine-tune their own guardrail models: the guardrail models API, their training runs on opik-inference, and the policy rules and checks that name a model. Needs guardrailsValidationsEnabled
+  # Off, as config.yml defaults it; a test that needs it on sets serviceToggles.guardrailsFineTuningEnabled in its config
   guardrailsFineTuningEnabled: "false"
   # Default: false
   # Description: Whether or not to enable the trace thread Python evaluator
