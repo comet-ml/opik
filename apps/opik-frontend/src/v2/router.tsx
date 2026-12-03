@@ -1,4 +1,5 @@
 import React, { lazy } from "react";
+import * as Sentry from "@sentry/react";
 import {
   createRootRoute,
   createRoute,
@@ -33,6 +34,7 @@ import RedirectDatasets from "@/v2/redirect/RedirectDatasets";
 import { createV1RedirectRoutes } from "@/v2/redirect/v1RedirectConfig";
 import usePluginsStore from "@/store/PluginsStore";
 import RouteErrorFallback from "@/v2/layout/RouteErrorFallback/RouteErrorFallback";
+import useChunkReloadStore from "@/store/ChunkReloadStore";
 const PlaygroundPage = lazy(
   () => import("@/v2/pages/PlaygroundPage/PlaygroundPage"),
 );
@@ -751,6 +753,13 @@ export const router = createRouter({
   basepath: import.meta.env.VITE_BASE_URL || "/",
   routeTree,
   defaultErrorComponent: RouteErrorFallback,
+  defaultOnCatch: (error, errorInfo) => {
+    // chunk-load-recovery reports chunk errors itself
+    if (useChunkReloadStore.getState().reloadPending) return;
+    Sentry.captureException(error, {
+      contexts: { react: { componentStack: errorInfo.componentStack } },
+    });
+  },
 });
 
 export type AppRouter = typeof router;
