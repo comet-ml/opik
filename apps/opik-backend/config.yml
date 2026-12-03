@@ -3412,7 +3412,7 @@ guardrailsTraining:
   lockDuration: ${GUARDRAILS_TRAINING_LOCK_DURATION:-25s}
   # Default: 2m
   # Description: How long a run opik-inference does not report is left alone, counted from the row's last write, before
-  #   a QUEUED one is submitted again and a RUNNING one is failed as lost
+  #   a QUEUED one is submitted again and a RUNNING one is failed as lost; at least three pollIntervals
   lostGracePeriod: ${GUARDRAILS_TRAINING_LOST_GRACE_PERIOD:-2m}
   # Default: 20s
   # Description: The deadline of each call to opik-inference about a run (submit, status, cancel), retries included

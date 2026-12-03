@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit;
  * @param startupDelay how long after startup the first poll runs
  * @param lockDuration how long the poll holds its lock, below the interval so the next poll is never skipped
  * @param lostGracePeriod how long a run opik-inference doesn't report is left alone before it is submitted again
- *                        (QUEUED) or failed as lost (RUNNING), counted from the row's last write
+ *                        (QUEUED) or failed as lost (RUNNING), counted from the row's last write; at least three
+ *                        poll intervals, so one status answer that misses a run does not lose it
  * @param callDeadline the deadline of each call to opik-inference about a run, retries included
  * @param maxAttempts how many attempts one training gets: a run that fails with {@code retryable} true is trained
  *                    again as a new attempt until this many were made
@@ -51,5 +52,11 @@ public record GuardrailsTrainingConfig(
     @AssertTrue(message = "guardrailsTraining.lockDuration must be less than pollInterval") public boolean isLockDurationBelowPollInterval() {
         return lockDuration == null || pollInterval == null
                 || lockDuration.toMilliseconds() < pollInterval.toMilliseconds();
+    }
+
+    @JsonIgnore
+    @AssertTrue(message = "guardrailsTraining.lostGracePeriod must be at least three times pollInterval") public boolean isLostGracePeriodAtLeastThreePolls() {
+        return lostGracePeriod == null || pollInterval == null
+                || lostGracePeriod.toMilliseconds() >= 3 * pollInterval.toMilliseconds();
     }
 }
