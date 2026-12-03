@@ -1,11 +1,7 @@
 import { createFilter } from "@/lib/filters";
 import { COLUMN_TYPE } from "@/types/shared";
 import { Filters } from "@/types/filters";
-import { LOGS_TYPE } from "@/constants/traces";
-import {
-  DATE_RANGE_PRESET_PAST_30_DAYS,
-  DEFAULT_DATE_URL_KEY,
-} from "@/v2/pages-shared/traces/MetricDateRangeSelect/constants";
+import { DATE_RANGE_PRESET_PAST_30_DAYS } from "@/v2/pages-shared/traces/MetricDateRangeSelect/constants";
 
 export const buildTopicFilters = (topicId: string): Filters => [
   createFilter({
@@ -16,10 +12,6 @@ export const buildTopicFilters = (topicId: string): Filters => [
   }),
 ];
 
-// The Logs search for a topic's traces. Logs keeps the user's last range; "Past 30 days" starts at the UTC midnight 29
-// days back, the Topics window.
-export const buildTopicLogsSearch = (filters?: Filters) => ({
-  logsType: LOGS_TYPE.traces,
-  ...(filters && { traces_filters: filters }),
-  [DEFAULT_DATE_URL_KEY]: DATE_RANGE_PRESET_PAST_30_DAYS,
-});
+// The range the logs panel opens on. "Past 30 days" starts at the UTC midnight 29 days back, the Topics window, so the
+// panel's total matches a topic's count.
+export const TOPICS_LOGS_DATE_RANGE = DATE_RANGE_PRESET_PAST_30_DAYS;
