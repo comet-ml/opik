@@ -1,4 +1,4 @@
-import type OpenAI from "openai";
+import OpenAI from "openai";
 import type { Opik } from "opik";
 import { trackOpenAI } from "../src";
 
@@ -284,5 +284,117 @@ describe("trackOpenAI errors", () => {
     expect(parent.span).toHaveBeenCalledTimes(1);
     expect(parent.span.mock.calls[0][0].errorInfo.message).toBe(message);
     expect(parent.span.mock.calls[0][0].type).toBe("llm");
+  });
+});
+
+describe("trackOpenAI withResponse", () => {
+  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+    { role: "user", content: "hi" },
+  ];
+  const usage = { prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 };
+
+  const trackedClient = (body: string, contentType: string) => {
+    const requestId = `req_${crypto.randomUUID()}`;
+    const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
+    const client = { flush: vi.fn(), trace: vi.fn() };
+    const openai = new OpenAI({
+      apiKey: "test",
+      maxRetries: 0,
+      fetch: async () =>
+        new Response(body, {
+          status: 200,
+          headers: { "content-type": contentType, "x-request-id": requestId },
+        }),
+    });
+    const tracked = trackOpenAI(openai, {
+      parent: parent as never,
+      client: client as unknown as Opik,
+    });
+
+    return { tracked, parent, client, requestId };
+  };
+
+  // the span goes to the given parent, not to a new trace
+  const expectOneChildSpan = (
+    parent: { span: ReturnType<typeof vi.fn> },
+    client: { trace: ReturnType<typeof vi.fn> },
+    output: Record<string, unknown>
+  ) => {
+    expect(client.trace).not.toHaveBeenCalled();
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0]).toMatchObject({
+      name: "OpenAI.chat",
+      provider: "openai",
+      model: "gpt-5.5",
+      input: { messages },
+      output,
+      usage,
+    });
+  };
+
+  it("returns the data and the raw response of a completion", async () => {
+    const answer = crypto.randomUUID();
+    const completion: OpenAI.Chat.Completions.ChatCompletion = {
+      id: "chatcmpl-1",
+      object: "chat.completion",
+      created: 0,
+      model: "gpt-5.5",
+      choices: [
+        {
+          index: 0,
+          finish_reason: "stop",
+          logprobs: null,
+          message: { role: "assistant", content: answer, refusal: null },
+        },
+      ],
+      usage,
+    };
+    const { tracked, parent, client, requestId } = trackedClient(
+      JSON.stringify(completion),
+      "application/json"
+    );
+
+    const { data, response, request_id } = await tracked.chat.completions
+      .create({ model: "gpt-5.5", messages })
+      .withResponse();
+
+    expect(data.choices[0].message.content).toBe(answer);
+    expect(response.headers.get("x-request-id")).toBe(requestId);
+    expect(request_id).toBe(requestId);
+    expectOneChildSpan(parent, client, { content: answer });
+  });
+
+  it("returns a traced stream with the raw response", async () => {
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    // with include_usage, the last chunk has no choices and carries the usage
+    const usageChunk = { ...chunk({}), choices: [], usage };
+    const sse = [chunk({ content: first }), chunk({ content: second })]
+      .concat(usageChunk)
+      .map((item) => `data: ${JSON.stringify(item)}\n\n`)
+      .concat("data: [DONE]\n\n")
+      .join("");
+    const { tracked, parent, client, requestId } = trackedClient(
+      sse,
+      "text/event-stream"
+    );
+
+    const { data, request_id } = await tracked.chat.completions
+      .create({
+        model: "gpt-5.5",
+        messages,
+        stream: true,
+        stream_options: { include_usage: true },
+      })
+      .withResponse();
+    for await (const item of data) {
+      expect(item).toBeDefined();
+    }
+
+    expect(request_id).toBe(requestId);
+    expectOneChildSpan(parent, client, { message: `${first}${second}` });
+    expect(parent.span.mock.calls[0][0].output).toEqual({
+      message: `${first}${second}`,
+    });
   });
 });
