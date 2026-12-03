@@ -51,6 +51,7 @@ This repository is a multi-module Opik codebase. Main areas:
   - Python: `test_*.py` grouped under `tests/unit`, `tests/integration`, `tests/e2e`.
   - TypeScript/JS: `*.test.ts` under `tests`.
 - Cover changed behavior with unit tests first; add integration/E2E when cross-layer behavior changes.
+  - Backend exception: test black box first, at the entry points (see `.agents/skills/opik-backend/testing.md`).
 - For SDK integration tests requiring external services, document any required keys in the PR.
 - For end-to-end execution across backend/frontend, use:
   - `./opik.sh` or `scripts/dev-runner.sh` to start local services

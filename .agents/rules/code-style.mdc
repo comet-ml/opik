@@ -7,14 +7,14 @@ alwaysApply: true
 
 ## Comments
 - Don't add comments that restate what code does
-- Don't add JSDoc/docstrings unless required by the codebase
-- Only comment **why**, not **what**
+- Comment only **why**, not **what**
+- Don't add JSDoc/docstrings beyond what the module's conventions require
 - No "Added by Claude" or attribution comments
 - No placeholder TODOs like `// TODO: implement`
 
 ## Don't Over-Engineer
 - No helper functions for one-time operations
-- No abstractions for single use cases
+- No abstractions for single use cases; a generic loader, registry or framework needs a design doc or ADR first
 - No extra error handling "just in case"
 - No backwards-compatibility shims when changing code directly works
 

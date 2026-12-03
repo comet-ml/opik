@@ -12,6 +12,8 @@ import com.comet.opik.api.sorting.SortingFactoryGuardrailModels;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.sorting.SortingQueryBuilder;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.cache.CacheEvict;
+import com.comet.opik.infrastructure.cache.Cacheable;
 import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -65,6 +67,17 @@ public interface GuardrailModelService {
 
     /** 409 while a policy rule references the model. Deletes its runs with it. */
     void delete(UUID id);
+
+    /**
+     * What a check with the model reads: its current prompt and its serving run, cached under
+     * {@link GuardrailModelCheck#CACHE} so no check reads MySQL. Null for a model the workspace does not have, which
+     * is never cached. The writes that change the prompt or the serving run call {@link #evictCheck}; the cache's TTL
+     * is the safety net for one they miss.
+     */
+    GuardrailModelCheck findForCheck(String workspaceId, UUID id);
+
+    /** Drops the model's cached {@link #findForCheck} entry, after a write that changes its prompt or serving run. */
+    void evictCheck(String workspaceId, UUID id);
 }
 
 @Slf4j
@@ -158,6 +171,9 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
         if (updated == 0) {
             throw new NotFoundException(MODEL_NOT_FOUND);
         }
+        if (newConfig != null) {
+            evictCheck(workspaceId, id);
+        }
         log.info("Updated guardrail model, id '{}', workspaceId '{}'", id, workspaceId);
     }
 
@@ -200,9 +216,9 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
     public void delete(@NonNull UUID id) {
         String workspaceId = requestContext.get().getWorkspaceId();
 
-        // Under the model row's lock, so no retrain starts a run between the runs' delete and the model's. Writing a
-        // policy rule that names a model, which policies do not accept yet, has to take it too: otherwise a rule
-        // committed between the check below and the model's delete names a deleted model.
+        // Under the model row's lock, so no retrain starts a run between the runs' delete and the model's, and no
+        // policy rule that names the model is committed between the check below and the delete: the policies
+        // service takes the same lock before it writes such a rule.
         template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(GuardrailModelDAO.class);
             if (dao.lock(id, workspaceId).isEmpty()) {
@@ -217,7 +233,27 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
             dao.delete(id, workspaceId);
             return null;
         });
+        evictCheck(workspaceId, id);
         log.info("Deleted guardrail model, id '{}', workspaceId '{}'", id, workspaceId);
+    }
+
+    @Override
+    @Cacheable(name = GuardrailModelCheck.CACHE, key = "$workspaceId + '-' + $id", returnType = GuardrailModelCheck.class)
+    public GuardrailModelCheck findForCheck(@NonNull String workspaceId, @NonNull UUID id) {
+        return template.inTransaction(READ_ONLY, handle -> handle.attach(GuardrailModelDAO.class)
+                .findById(id, workspaceId))
+                .map(model -> GuardrailModelCheck.builder()
+                        .id(model.id())
+                        .prompt(model.config().prompt())
+                        .servingRunId(model.servingRunId())
+                        .build())
+                .orElse(null);
+    }
+
+    @Override
+    @CacheEvict(name = GuardrailModelCheck.CACHE, key = "$workspaceId + '-' + $id")
+    public void evictCheck(@NonNull String workspaceId, @NonNull UUID id) {
+        // The interceptor evicts the entry; there is nothing else to do.
     }
 
     /** The models with their serving and latest runs, read in one query. */

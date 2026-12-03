@@ -53,6 +53,8 @@ interface SingleSelectOption {
 export interface SingleSelectChipDefinition extends ChipDefinitionBase {
   kind: "single-select";
   options: SingleSelectOption[];
+  // Shown instead of "No search results" while there are no options at all (loading, failed, nothing yet).
+  emptyMessage?: string;
   columnType?: COLUMN_TYPE;
   operator?: FilterOperator;
 }

@@ -14,15 +14,14 @@ import {
   AgentInsightsIssue,
 } from "@/types/signals";
 import { Button } from "@/ui/button";
-import { Card } from "@/ui/card";
 import { ToastAction } from "@/ui/toast";
 import { useToast } from "@/ui/use-toast";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { formatDate } from "@/lib/date";
-import { cn } from "@/lib/utils";
 import IssueSeverityBadge from "@/v2/pages/SignalsPage/IssuesTab/IssueSeverityBadge";
 import OccurrenceChart from "@/v2/pages/SignalsPage/IssuesTab/OccurrenceChart";
 import AffectedTracesSample from "@/v2/pages/SignalsPage/IssuesTab/AffectedTracesSample";
+import SectionCard from "@/v2/pages-shared/SectionCard/SectionCard";
 import CloseIssueDialog, {
   CloseIssueStatus,
 } from "@/v2/pages/SignalsPage/IssuesTab/CloseIssueDialog";
@@ -56,21 +55,6 @@ const MetaItem: React.FC<{
     <Icon className="size-3.5 text-light-slate" />
     {label}: <span className="text-foreground">{value}</span>
   </span>
-);
-
-const SectionCard: React.FC<{
-  title: React.ReactNode;
-  children: React.ReactNode;
-  className?: string;
-  style?: React.CSSProperties;
-}> = ({ title, children, className, style }) => (
-  <Card
-    className={cn("flex flex-col gap-2 p-3 shadow-none", className)}
-    style={style}
-  >
-    <div className="comet-body-xs-accented text-muted-slate">{title}</div>
-    {children}
-  </Card>
 );
 
 const ClosedInfoRow: React.FC<{
@@ -335,21 +319,20 @@ const IssueDetail: React.FC<IssueDetailProps> = ({
         </div>
 
         {issue.description && (
-          <SectionCard title="Summary">
+          <SectionCard>
+            <SectionCard.Title>Summary</SectionCard.Title>
             <p className="comet-body-xs text-foreground">{issue.description}</p>
           </SectionCard>
         )}
 
         {isOpen && (issue.cause || issue.suggested_fix) && (
-          <SectionCard
-            style={{ borderColor: "var(--color-ollie)" }}
-            title={
+          <SectionCard style={{ borderColor: "var(--color-ollie)" }}>
+            <SectionCard.Title>
               <span className="flex items-center gap-1.5 text-muted-slate">
                 <OllieOwl className="size-4 text-[var(--color-ollie)]" />
                 Ollie fix
               </span>
-            }
-          >
+            </SectionCard.Title>
             {issue.cause && (
               <p className="comet-body-xs text-foreground">{issue.cause}</p>
             )}
@@ -366,12 +349,14 @@ const IssueDetail: React.FC<IssueDetailProps> = ({
         )}
 
         {details.length > 0 && (
-          <SectionCard title="Occurrence over time">
+          <SectionCard>
+            <SectionCard.Title>Occurrence over time</SectionCard.Title>
             <OccurrenceChart data={details} />
           </SectionCard>
         )}
 
-        <SectionCard title="Affected traces sample">
+        <SectionCard>
+          <SectionCard.Title>Affected traces sample</SectionCard.Title>
           <AffectedTracesSample
             projectId={projectId}
             traceIds={exampleTraceIds}
