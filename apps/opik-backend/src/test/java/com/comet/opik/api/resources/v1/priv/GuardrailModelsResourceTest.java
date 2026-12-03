@@ -923,6 +923,34 @@ class GuardrailModelsResourceTest {
     }
 
     @Test
+    @DisplayName("A submit opik-inference refuses for good fails the run with its reason; the poll leaves it, a retrain is allowed")
+    void createWhenSubmitIsRefusedTheRunFails() {
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_PATH)).willReturn(aResponse().withStatus(400)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"invalid_request\","
+                        + "\"message\":\"dataset_uri: outside the training prefixes\",\"retryable\":false}}")));
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        assertThat(run.status()).isEqualTo(FAILED);
+        assertThat(run.statusMessage())
+                .isEqualTo("Refused by opik-inference: dataset_uri: outside the training prefixes");
+        assertThat(run.metadata().path("retryable").asBoolean()).isFalse();
+        assertThat(run.finishedAt()).isNotNull();
+
+        stubSubmit();
+        wireMock.server().resetRequests();
+        trainingService.poll();
+        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString()))));
+        assertThat(getRun(workspace, id, run.id()).status()).isEqualTo(FAILED);
+
+        // Nothing is in flight, so the model can be trained again.
+        var second = retrain(workspace, id);
+        assertThat(getRun(workspace, id, second).status()).isEqualTo(QUEUED);
+    }
+
+    @Test
     @DisplayName("The poll follows a run to its end: running, then completed with its metrics, the model's serving run")
     void pollFollowsTheRunToCompletion() {
         var workspace = newWorkspace();
