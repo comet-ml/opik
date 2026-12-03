@@ -1,0 +1,6 @@
+interface:
+  display_name: "work-on-github-issue"
+  short_description: "Plan work on a GitHub issue"
+  default_prompt: "Use $work-on-github-issue for my current branch."
+policy:
+  allow_implicit_invocation: false

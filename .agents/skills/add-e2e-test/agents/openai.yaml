@@ -1,0 +1,6 @@
+interface:
+  display_name: "add-e2e-test"
+  short_description: "Add and verify a Playwright E2E test"
+  default_prompt: "Use $add-e2e-test for my current branch."
+policy:
+  allow_implicit_invocation: false

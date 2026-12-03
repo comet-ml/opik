@@ -65,7 +65,7 @@ Read before adding a service, a component or a set of records. Execution model a
 
 ## Scope
 
-- A generic loader, registry or framework needs a design doc before it lands (see `.agents/rules/code-style.mdc`).
+- A generic loader, registry or framework needs a design doc before it lands (see the root `AGENTS.md`, Coding Style).
 - Don't add an override, bypass or escape hatch no deployment sets: it skips review and nothing uses it.
 - Store a mode flag only when the other mode can return something different; otherwise it is dead state to migrate.
 - A sweep, reconciler or new entry point ships with its scheduler or caller in the same PR; without one it does

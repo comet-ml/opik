@@ -110,7 +110,7 @@ A job that uses secrets and uploads artifacts must run that check first. The `�
 
 ## SQL query construction (Java backend)
 
-Production Java under `apps/opik-backend/src/main/java/` is scanned with [semgrep](https://semgrep.dev/) for SQL assembled by string formatting, as a hook in the unified `🐙 Code Quality` workflow (and locally via pre-commit). The rules live in [`.semgrep/`](.semgrep/), with the conventions they enforce documented in [`.agents/rules/security.mdc`](.agents/rules/security.mdc) and the backend skill.
+Production Java under `apps/opik-backend/src/main/java/` is scanned with [semgrep](https://semgrep.dev/) for SQL assembled by string formatting, as a hook in the unified `🐙 Code Quality` workflow (and locally via pre-commit). The rules live in [`.semgrep/`](.semgrep/), with the conventions they enforce documented in the root [`AGENTS.md`](AGENTS.md) (Security & Configuration) and the backend skill.
 
 ## OpenAPI spec resolution (Java backend)
 
@@ -174,7 +174,26 @@ from the single root `.pre-commit-config.yaml` (the source of truth for which ch
 
 ## Agent/editor setup
 
-- Cursor compatibility: `make cursor` (`.cursor -> .agents`)
-- Codex compatibility: `make codex` (`.codex -> .agents`, generates `AGENTS.override.md` from `.agents/rules/*.mdc`)
-- Claude sync: `make claude` (syncs `.agents` to `.claude`)
+Claude Code, Cursor, Codex and other coding agents read the committed files below directly. There is nothing to
+install, generate or sync, and it works the same in every clone and git worktree.
+
+| What | Where | Read by |
+|---|---|---|
+| Guidance | `AGENTS.md` at the root and in each module; `CLAUDE.md` beside each is a symlink to it | every agent (Claude Code through `CLAUDE.md`) |
+| Skills, including workflows run by name (`/create-pr`) | `.agents/skills/<name>/SKILL.md`; `.claude/skills` is a symlink to it | Codex, Cursor, Copilot and others natively, Claude Code through the link |
+| Subagents | `.claude/agents/` | Claude Code and Cursor |
+| MCP servers | `.mcp.json`; `.cursor/mcp.json` is a symlink to it | Claude Code and Cursor |
+
+- Adding a module guide: create `AGENTS.md`, then `ln -s AGENTS.md CLAUDE.md` beside it. The `claude-md-links`
+  pre-commit hook checks the pair. Symlinks need `git config core.symlinks true` (on Windows, Developer Mode too).
+- MCP servers: Atlassian (Jira), Sentry and Notion are the vendors' remote servers with OAuth: sign in once with
+  `/mcp` in Claude Code (Cursor asks on first use). Slack's official server needs a registered Slack app, so it is
+  not in `.mcp.json`: connect it in your agent (Claude Code: the Slack plugin), see `.agents/docs/SLACK_MCP_SETUP.md`.
+  GitHub goes through the `gh` CLI. No MCP server needs a token; never write one into `.mcp.json`: it is committed. For a personal server or override, use
+  `claude mcp add --scope local` or your own `~/.cursor/mcp.json`.
+- Personal skills, agents and instructions do not go in the repo: use `~/.claude/` (or your tool's user folder)
+  and `CLAUDE.local.md`, which is git-ignored.
+- **Upgrading a clone that used the old `make claude` / `make codex`:** before you pull, copy anything personal out
+  of `.claude/` and `.mcp.json` (the pull replaces them without asking). After the pull, delete the leftovers that
+  agents would still load: `rm -rf .claude/rules .claude/commands .agents/generated AGENTS.override.md`.
 - Git hooks: `make hooks` (installs the pre-commit framework hook; see Code quality above)

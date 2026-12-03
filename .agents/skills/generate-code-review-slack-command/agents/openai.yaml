@@ -1,0 +1,6 @@
+interface:
+  display_name: "generate-code-review-slack-command"
+  short_description: "Draft the #code-review Slack message"
+  default_prompt: "Use $generate-code-review-slack-command for my current branch."
+policy:
+  allow_implicit_invocation: false

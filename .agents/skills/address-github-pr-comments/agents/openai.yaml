@@ -1,0 +1,6 @@
+interface:
+  display_name: "address-github-pr-comments"
+  short_description: "Address open review comments on my PR"
+  default_prompt: "Use $address-github-pr-comments for my current branch."
+policy:
+  allow_implicit_invocation: false
