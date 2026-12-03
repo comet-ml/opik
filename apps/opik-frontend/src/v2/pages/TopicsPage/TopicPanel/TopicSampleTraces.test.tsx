@@ -1,6 +1,8 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryParamProvider } from "use-query-params";
+import { WindowHistoryAdapter } from "use-query-params/adapters/window";
 import { Filter } from "@/types/filters";
 import { makeTopic } from "@/v2/pages/TopicsPage/__fixtures__/topics";
 
@@ -22,21 +24,8 @@ vi.mock("@/api/traces/useTracesList", () => ({
   },
 }));
 
-// The link's target as attributes, to check what Logs opens.
-vi.mock("@tanstack/react-router", () => ({
-  Link: ({
-    to,
-    search,
-    children,
-  }: {
-    to: string;
-    search: object;
-    children: React.ReactNode;
-  }) => (
-    <a data-to={to} data-search={JSON.stringify(search)}>
-      {children}
-    </a>
-  ),
+vi.mock("@/store/AppStore", () => ({
+  useActiveProjectId: () => "p1",
 }));
 
 vi.mock("@/lib/analytics/tracking", () => ({
@@ -52,12 +41,16 @@ import TopicSampleTraces from "./TopicSampleTraces";
 
 const renderSample = (count = 1200) =>
   render(
-    <TopicSampleTraces
-      topic={makeTopic({ id: "t1", count })}
-      projectId="p1"
-      windowFrom="2026-10-06"
-    />,
+    <QueryParamProvider adapter={WindowHistoryAdapter}>
+      <TopicSampleTraces
+        topic={makeTopic({ id: "t1", name: "Plan a garden layout", count })}
+        projectId="p1"
+        windowFrom="2026-10-06"
+      />
+    </QueryParamProvider>,
   );
+
+const readParams = () => new URLSearchParams(window.location.search);
 
 const summary = (filters: Filter[]) =>
   filters.map(({ field, operator, value }) => [field, operator, value]);
@@ -70,25 +63,28 @@ describe("TopicSampleTraces", () => {
       isError: false,
     };
     traces.params = undefined;
+    window.history.replaceState({}, "", "/topics");
   });
 
-  it("links to the topic's traces in Logs, with the sample's filter and the past 30 days", () => {
+  it("opens the logs panel locked to the topic, with the sample's filter and the past 30 days", () => {
+    // Left over from the last open.
+    window.history.replaceState({}, "", "/topics?tls_search=key&tls_page=3");
     renderSample();
-    const link = screen.getByText("View all 1,200 logs").closest("a")!;
-    expect(link).toHaveAttribute(
-      "data-to",
-      "/$workspaceName/projects/$projectId/logs",
+    fireEvent.click(
+      screen.getByRole("button", { name: "View all 1,200 logs" }),
     );
 
-    const search = JSON.parse(link.getAttribute("data-search")!);
-    expect(search).toMatchObject({
-      logsType: "traces",
-      time_range: "past30days",
-    });
-    expect(summary(search.traces_filters)).toEqual([["topic_id", "=", "t1"]]);
-    expect(summary(traces.params!.filters)).toEqual(
-      summary(search.traces_filters),
-    );
+    const params = readParams();
+    expect(params.get("tls_open")).toBe("1");
+    expect(params.get("tls_scopeLabel")).toBe("Plan a garden layout");
+    expect(params.get("tls_time_range")).toBe("past30days");
+    // Locked, so nothing lands in the editable filters.
+    expect(params.get("tls_filters")).toBeNull();
+    expect(params.get("tls_search")).toBeNull();
+    expect(params.get("tls_page")).toBeNull();
+    const scope = JSON.parse(params.get("tls_scope")!);
+    expect(summary(scope)).toEqual([["topic_id", "=", "t1"]]);
+    expect(summary(traces.params!.filters)).toEqual(summary(scope));
     expect(traces.params!.fromTime).toBe("2026-10-06T00:00:00Z");
   });
 });

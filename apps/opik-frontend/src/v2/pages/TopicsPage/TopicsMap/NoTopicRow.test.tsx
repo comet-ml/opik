@@ -1,23 +1,9 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
-
-// The link's target as attributes, to check what Logs opens.
-vi.mock("@tanstack/react-router", () => ({
-  Link: ({
-    to,
-    search,
-    children,
-  }: {
-    to: string;
-    search: object;
-    children: React.ReactNode;
-  }) => (
-    <a data-to={to} data-search={JSON.stringify(search)}>
-      {children}
-    </a>
-  ),
-}));
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryParamProvider } from "use-query-params";
+import { WindowHistoryAdapter } from "use-query-params/adapters/window";
+import { trackEvent } from "@/lib/analytics/tracking";
 
 vi.mock("@/lib/analytics/tracking", () => ({
   OpikEvent: { TOPICS_VIEW_ALL_LOGS_CLICKED: "topics_view_all_logs_clicked" },
@@ -26,7 +12,6 @@ vi.mock("@/lib/analytics/tracking", () => ({
 
 vi.mock("@/store/AppStore", () => ({
   useActiveProjectId: () => "p1",
-  useActiveWorkspaceName: () => "ws",
 }));
 
 import NoTopicRow from "./NoTopicRow";
@@ -37,15 +22,21 @@ const renderRow = (
   overrides: Partial<React.ComponentProps<typeof NoTopicRow>> = {},
 ) =>
   render(
-    <NoTopicRow
-      count={240}
-      totalTraces={2000}
-      topicCount={10}
-      {...overrides}
-    />,
+    <QueryParamProvider adapter={WindowHistoryAdapter}>
+      <NoTopicRow
+        count={240}
+        totalTraces={2000}
+        topicCount={10}
+        {...overrides}
+      />
+    </QueryParamProvider>,
   );
 
+const readParams = () => new URLSearchParams(window.location.search);
+
 describe("NoTopicRow", () => {
+  beforeEach(() => window.history.replaceState({}, "", "/topics"));
+
   it("says how many traces fit none of the topics, with their share", () => {
     const { container } = renderRow();
     expect(container).toHaveTextContent(
@@ -53,20 +44,21 @@ describe("NoTopicRow", () => {
     );
   });
 
-  it("opens Logs on the past 30 days, filtered to traces with no topic", () => {
+  it("opens the logs panel on the past 30 days, locked to traces with no topic as Other", () => {
     renderRow();
-    const link = screen.getByText("View logs").closest("a")!;
-    expect(link).toHaveAttribute(
-      "data-to",
-      "/$workspaceName/projects/$projectId/logs",
-    );
-    const search = JSON.parse(link.getAttribute("data-search")!);
-    expect(search).toMatchObject({
-      logsType: "traces",
-      time_range: "past30days",
-    });
-    expect(search.traces_filters).toMatchObject([
+    fireEvent.click(screen.getByRole("button", { name: "View logs" }));
+
+    const params = readParams();
+    expect(params.get("tls_open")).toBe("1");
+    expect(params.get("tls_scopeLabel")).toBe("Other");
+    expect(params.get("tls_time_range")).toBe("past30days");
+    expect(params.get("tls_filters")).toBeNull();
+    expect(JSON.parse(params.get("tls_scope")!)).toMatchObject([
       { field: "topic_id", operator: "=", value: NO_TOPIC_ID },
     ]);
+    expect(trackEvent).toHaveBeenCalledWith("topics_view_all_logs_clicked", {
+      project_id: "p1",
+      topic_id: NO_TOPIC_ID,
+    });
   });
 });
