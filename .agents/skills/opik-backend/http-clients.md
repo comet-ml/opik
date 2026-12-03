@@ -10,6 +10,33 @@ cancellation are in [reactive.md](reactive.md); settings in [config.md](config.m
 - Create the client once, not per call (see [reactive.md](reactive.md#schedulers-and-pools)).
 - Timeouts, retries, body caps and pool sizes come from the service's own config block.
 
+## User-supplied destinations
+
+A destination a user can influence (a URL, host or base URL they set, or a URL found in trace or media data) can point
+the backend at its own network. Every call to one goes through `DestinationGuard`:
+
+- Where the destination is saved, validate it then and turn a refusal into a 400, as `ProviderBaseUrlGuard` does;
+  `DestinationGuardException` has no dedicated mapper, so the catch-all renders it as a 500.
+- Check again on every call, at connect time: set `DestinationGuardDnsResolver.PROPERTY` on the request through the
+  shared Jersey client, or build the OkHttp client with `DestinationGuardDns`. A save-time check alone passes a host
+  whose DNS answer changes later.
+- Don't follow redirects (`ClientProperties.FOLLOW_REDIRECTS` false, OkHttp `followRedirects(false)`): a redirect
+  carries the request's headers and credentials to a destination nobody saved. A flow that must follow one resolves
+  every hop through the guard and sends no credential to another host.
+- Each feature has its own guard setting, `strict` by default in `config.yml`, the Helm chart and docker-compose, and
+  pinned in the Helm chart's `destination_guard_defaults_test.yaml`. `relaxed` is an operator's opt-in for
+  deployments whose destinations live on a private network.
+- If the request carries a credential, give the feature a scheme setting too (`plaintext_or_tls` or `https_only`), as
+  webhooks and LLM providers have, and justify its default in the setting's comment in `config.yml`.
+- A refusal names the user's input, never the address it resolved to.
+- Test with the guard in strict mode (`config-test.yml` relaxes most guards), as `StrictDestinationGuardResourceTest`
+  does: a loopback, private or link-local destination is refused on save and on call. `DestinationGuardRebindingTest`
+  covers a DNS answer that changes after the check.
+- Precedents: `WebhookHttpClient`, `RemoteMediaInliner`, `ProviderBaseUrlGuard`, `CustomLlmModule`.
+
+Calls to services the operator configures (the auth service, inference, the Python backend) don't take a user's
+destination and need no guard.
+
 ## Deadlines and retries
 
 - Every call frees its caller at its deadline: apply `.timeout(remaining)` once, in the client's shared request method.
