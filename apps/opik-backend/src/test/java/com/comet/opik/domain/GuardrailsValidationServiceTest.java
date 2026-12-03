@@ -60,6 +60,8 @@ class GuardrailsValidationServiceTest {
     @BeforeEach
     void setUp() {
         configuration = new OpikConfiguration();
+        // The thresholds default in config.yml alone: config-test.yml mirrors them.
+        configuration.setGuardrails(TestConfigUtils.loadConfigTest().getGuardrails());
         configuration.setInference(TestConfigUtils.loadConfigTest().getInference());
         var realtime = configuration.getInference().getRealtime();
         realtime.setDecideDeadline(Duration.milliseconds(RandomUtils.secure().randomLong(1, 5_001)));
