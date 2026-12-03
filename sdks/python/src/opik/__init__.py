@@ -42,6 +42,7 @@ from .evaluation import (
     evaluate_on_dict_items,
     evaluate_prompt,
     evaluate_resume,
+    run_multi_turn_tests,
     run_tests,
 )
 from .integrations.sagemaker import auth as sagemaker_auth
@@ -77,6 +78,7 @@ __all__ = [
     "evaluate_experiment",
     "evaluate_on_dict_items",
     "evaluate_resume",
+    "run_multi_turn_tests",
     "run_tests",
     "ExperimentItemBulkRecord",
     "ExperimentItemBulkSpan",
