@@ -29,6 +29,12 @@ pip install opik
 uv pip install opik
 ```
 
+LLM-as-a-judge metrics, test suites with assertions, `evaluate_prompt` and the simulated user call LLMs through LiteLLM, which is optional. To use them, install the `evaluation` extra:
+
+```bash
+pip install "opik[evaluation]"
+```
+
 ## Configuration
 
 Configure the Python SDK by running the `opik configure` command. This will prompt you for your Opik server address (for self-hosted instances) or your API key and workspace (for Comet.com):

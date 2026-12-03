@@ -131,6 +131,6 @@ await metric4.score({
 
 </CodeBlocks>
 
-For **Python**, this functionality is based on LiteLLM framework. You can find a full list of supported LLM providers and how to configure them in the [LiteLLM Providers](https://docs.litellm.ai/docs/providers) guide.
+For **Python**, this functionality is based on LiteLLM framework. LiteLLM is an optional dependency of the SDK, so install it with `pip install "opik[evaluation]"` before you use LLM-as-a-judge metrics. You can find a full list of supported LLM providers and how to configure them in the [LiteLLM Providers](https://docs.litellm.ai/docs/providers) guide.
 
 For **TypeScript**, the SDK integrates with the Vercel AI SDK. You can use model ID strings for simplicity or LanguageModel instances for advanced configuration. See the [Models documentation](/reference/typescript-sdk/evaluation/models) for more details.
