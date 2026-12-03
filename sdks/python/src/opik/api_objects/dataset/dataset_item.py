@@ -1,6 +1,7 @@
 from typing import Optional, Dict, Any, List
 import pydantic
 import hashlib
+import json
 
 from ... import json_helpers
 from .. import constants, helpers, streaming_upload
@@ -111,10 +112,11 @@ class DatasetItem(pydantic.BaseModel):
                     content, default=streaming_upload.encode_flexible, sort_keys=True
                 )
             except TypeError:
+                # Sort the JSON object keys as stored by the backend. The standard
+                # encoder cannot sort mixed Python key types before converting them.
+                uploaded_content = json.loads(streaming_upload.dumps(content))
                 encoded = json_helpers.dumps(
-                    streaming_upload.stringify_unencodable_keys(content),
-                    default=streaming_upload.encode_flexible,
-                    sort_keys=True,
+                    uploaded_content, default=None, sort_keys=True
                 )
         hash_object = hashlib.sha256(encoded)
 

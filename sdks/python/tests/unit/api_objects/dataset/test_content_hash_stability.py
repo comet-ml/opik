@@ -380,3 +380,32 @@ def test_insert__enum_key_with_datetime_value__deduplicates_after_hash_sync(
     dataset.insert([item])
 
     assert len(capture.items) == 1
+
+
+def test_insert__mixed_mapping_keys_without_orjson__deduplicates_after_hash_sync(
+    monkeypatch,
+):
+    monkeypatch.setattr(json_helpers, "_orjson", None)
+    item = {"input": {("doc", 1): "tuple", 2: "int", None: "null", True: "bool"}}
+    capture = UploadCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+    dataset.insert([item])
+
+    assert len(capture.items) == 1
+    uploaded = capture.items[0]
+    assert uploaded["data"]["input"] == {
+        "('doc', 1)": "tuple",
+        "2": "int",
+        "null": "null",
+        "true": "bool",
+    }
+
+    dataset = make_dataset(Dataset, Mock(), capture)
+    backend_item = dataset_item.DatasetItem(id=uploaded["id"], **uploaded["data"])
+    dataset.__internal_api__stream_items_as_dataclasses__ = lambda *_, **__: iter(
+        [backend_item]
+    )
+    dataset.__internal_api__hashes_synced__ = False
+    dataset.insert([item])
+
+    assert len(capture.items) == 1
