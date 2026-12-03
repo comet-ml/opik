@@ -55,7 +55,7 @@ public class AiLabelSweepService {
     private final DoubleHistogram duration;
     private final LongCounter guardTrips;
     private final LongCounter errors;
-    private final LongCounter enabledWorkspaces;
+    private final LongCounter enabledWorkspaceReads;
     // Null until a refresh completes: the gauges report nothing rather than a backlog of 0 that was never measured.
     private final AtomicReference<HealthSnapshot> health = new AtomicReference<>();
 
@@ -81,7 +81,7 @@ public class AiLabelSweepService {
         this.errors = meter.counterBuilder("ai_labels.sweep.errors")
                 .setDescription("Sweep queries that failed for a reason other than a guard")
                 .build();
-        this.enabledWorkspaces = meter.counterBuilder("ai_labels.workspaces.enabled")
+        this.enabledWorkspaceReads = meter.counterBuilder("ai_labels.enabled_workspace.reads")
                 .setDescription("+1 per enabled workspace each time the enabled list is read: every sweep and every"
                         + " health refresh, so it keeps counting while a full budget skips the sweep")
                 .build();
@@ -118,7 +118,7 @@ public class AiLabelSweepService {
                 .toList();
         workspaceIds.forEach(workspaceId -> {
             buckets.get(bucketOf(workspaceId, count)).add(workspaceId);
-            enabledWorkspaces.add(1, Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, workspaceId));
+            enabledWorkspaceReads.add(1, Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, workspaceId));
         });
         return buckets.stream().map(List::copyOf).toList();
     }
