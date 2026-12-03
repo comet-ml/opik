@@ -23,10 +23,10 @@ describe("modelsFactory", () => {
   });
 
   describe("default model", () => {
-    it("resolveModel without a model uses gpt-5.6-luna", () => {
+    it("resolveModel without a model uses gpt-6-luna", () => {
       const model = resolveModel(undefined);
 
-      expect(model.modelName).toBe("gpt-5.6-luna");
+      expect(model.modelName).toBe("gpt-6-luna");
     });
   });
 
