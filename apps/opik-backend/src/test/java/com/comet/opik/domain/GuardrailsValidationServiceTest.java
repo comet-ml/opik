@@ -239,6 +239,16 @@ class GuardrailsValidationServiceTest {
                 .isInstanceOf(ServiceUnavailableException.class)
                 .hasMessage(GuardrailsValidationServiceImpl.UNAVAILABLE_MESSAGE)
                 .hasCause(outage);
+
+        // The client marks a call that ran out of time as not retryable, but it is no refusal: retry later.
+        var timeout = Mockito.mock(InferenceException.class);
+        when(timeout.getCode()).thenReturn(InferenceException.OUT_OF_TIME);
+        when(timeout.isOutOfTime()).thenReturn(true);
+        when(inference.decide(any(), any())).thenReturn(Mono.error(timeout));
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessage(GuardrailsValidationServiceImpl.UNAVAILABLE_MESSAGE)
+                .hasCause(timeout);
     }
 
     static Stream<Arguments> rejectedCustomClassifierConfigs() {

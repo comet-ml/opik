@@ -120,7 +120,8 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
      * refusal says a retry will not help either.
      */
     private static String unavailableMessage(Throwable error) {
-        if (!(error instanceof InferenceException exception) || exception.isRetryable()) {
+        // A call that ran out of time is a local verdict, not the service's answer, so a retry may well help.
+        if (!(error instanceof InferenceException exception) || exception.isRetryable() || exception.isOutOfTime()) {
             return UNAVAILABLE_MESSAGE;
         }
         if (InferenceErrorCode.INVALID_REQUEST.getValue().equals(exception.getCode())
