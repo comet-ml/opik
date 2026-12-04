@@ -963,6 +963,13 @@ start_backend() {
         log_debug "  TOGGLE_OLLIE_ENABLED=true (read-only CH user: ${ANALYTICS_DB_READ_ONLY_FREEFORM_SQL_USER})"
     fi
 
+    # CIPX Mac apps send per-device tokens; the backend only accepts them when cost-api can validate them.
+    if cost_api_enabled; then
+        export CIPX_TOKEN_VALIDATION_ENABLED="${CIPX_TOKEN_VALIDATION_ENABLED:-true}"
+        export CIPX_TOKEN_VALIDATION_URL="${CIPX_TOKEN_VALIDATION_URL:-http://localhost:${AI_COST_BACKEND_PORT}}"
+        log_debug "  CIPX_TOKEN_VALIDATION_URL=$CIPX_TOKEN_VALIDATION_URL"
+    fi
+
     log_debug "Backend configured with:"
     log_debug "  SERVER_APPLICATION_PORT=$SERVER_APPLICATION_PORT"
     log_debug "  SERVER_ADMIN_PORT=$SERVER_ADMIN_PORT"
