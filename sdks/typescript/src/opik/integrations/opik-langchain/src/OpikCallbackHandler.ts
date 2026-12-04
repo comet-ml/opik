@@ -166,11 +166,13 @@ export class OpikCallbackHandler
       const now = Date.now();
       this.pruneStaleRoots(now);
 
+      const rootMetadata = { ...this.options.metadata, ...metadata };
+
       const trace = this.client.trace({
         name,
         input,
         tags: this.options.tags,
-        metadata,
+        metadata: rootMetadata,
         threadId: this.options.metadata?.threadId as string | undefined,
       });
 
@@ -181,7 +183,7 @@ export class OpikCallbackHandler
         name,
         input,
         tags,
-        metadata,
+        metadata: rootMetadata,
         model,
         provider,
       });
@@ -389,13 +391,6 @@ export class OpikCallbackHandler
         ...extractCallArgs(chain, {}, metadata),
       },
     };
-
-    if (!parentRunId) {
-      tracingData.metadata = {
-        ...metadata,
-        ...this.options.metadata,
-      };
-    }
 
     this.startTracing(tracingData);
   }

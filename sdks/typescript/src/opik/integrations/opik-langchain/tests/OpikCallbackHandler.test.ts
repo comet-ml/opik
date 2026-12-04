@@ -231,6 +231,203 @@ describe("OpikCallbackHandler", () => {
     });
   });
 
+  describe("handler metadata and threadId on root runs", () => {
+    const serialized = (kind: string, name: string) => ({
+      lc: 1 as const,
+      type: "not_implemented" as const,
+      id: ["langchain", kind, name],
+    });
+
+    type RootStarter = (
+      handler: OpikCallbackHandler,
+      runMetadata?: Record<string, unknown>
+    ) => Promise<void>;
+
+    const starters: Array<[string, RootStarter]> = [
+      [
+        "handleChatModelStart",
+        (h, m) =>
+          h.handleChatModelStart(
+            serialized("chat_models", "ChatTest"),
+            [[new HumanMessage("hi")]],
+            "run-1",
+            undefined,
+            undefined,
+            undefined,
+            m
+          ),
+      ],
+      [
+        "handleLLMStart",
+        (h, m) =>
+          h.handleLLMStart(
+            serialized("llms", "LlmTest"),
+            ["hi"],
+            "run-1",
+            undefined,
+            undefined,
+            undefined,
+            m
+          ),
+      ],
+      [
+        "handleToolStart",
+        (h, m) =>
+          h.handleToolStart(
+            serialized("tools", "ToolTest"),
+            "{}",
+            "run-1",
+            undefined,
+            undefined,
+            m
+          ),
+      ],
+      [
+        "handleRetrieverStart",
+        (h, m) =>
+          h.handleRetrieverStart(
+            serialized("retrievers", "RetrieverTest"),
+            "query",
+            "run-1",
+            undefined,
+            undefined,
+            m
+          ),
+      ],
+      [
+        "handleChainStart",
+        (h, m) =>
+          h.handleChainStart(
+            serialized("chains", "ChainTest"),
+            { query: "q" },
+            "run-1",
+            undefined,
+            undefined,
+            m
+          ),
+      ],
+    ];
+
+    const traceArgs = () =>
+      (mockOpikClient.trace as ReturnType<typeof vi.fn>).mock.calls[0][0];
+
+    it.each(starters)(
+      "%s merges the handler metadata into the root trace",
+      async (_name, start) => {
+        handler = new OpikCallbackHandler({
+          client: mockOpikClient,
+          metadata: { env: "prod" },
+        });
+
+        await start(handler);
+
+        expect(traceArgs().metadata).toEqual(
+          expect.objectContaining({ env: "prod" })
+        );
+        expect(traceArgs().threadId).toBeUndefined();
+      }
+    );
+
+    it.each(starters)(
+      "%s keeps the run metadata next to the handler metadata",
+      async (_name, start) => {
+        handler = new OpikCallbackHandler({
+          client: mockOpikClient,
+          metadata: { env: "prod" },
+        });
+
+        await start(handler, { run_key: "run" });
+
+        expect(traceArgs().metadata).toEqual(
+          expect.objectContaining({ env: "prod", run_key: "run" })
+        );
+      }
+    );
+
+    it.each(starters)(
+      "%s lets the run metadata win over the handler metadata for the same key",
+      async (_name, start) => {
+        handler = new OpikCallbackHandler({
+          client: mockOpikClient,
+          metadata: { env: "prod", only_handler: "h" },
+        });
+
+        await start(handler, { env: "staging" });
+
+        expect(traceArgs().metadata).toEqual(
+          expect.objectContaining({ env: "staging", only_handler: "h" })
+        );
+      }
+    );
+
+    it.each(starters)(
+      "%s applies the threadId option to the root trace",
+      async (_name, start) => {
+        handler = new OpikCallbackHandler({
+          client: mockOpikClient,
+          threadId: "thread-123",
+        });
+
+        await start(handler);
+
+        expect(traceArgs().threadId).toBe("thread-123");
+        expect(traceArgs().metadata).toEqual(
+          expect.objectContaining({ threadId: "thread-123" })
+        );
+      }
+    );
+
+    it("applies the handler metadata to the root span as well", async () => {
+      const mockTrace = createMockTrace();
+      (mockOpikClient.trace as ReturnType<typeof vi.fn>).mockReturnValue(
+        mockTrace
+      );
+      handler = new OpikCallbackHandler({
+        client: mockOpikClient,
+        metadata: { env: "prod" },
+      });
+
+      await starters[0][1](handler, { run_key: "run" });
+
+      const spanArgs = (mockTrace.span as ReturnType<typeof vi.fn>).mock
+        .calls[0][0];
+      expect(spanArgs.metadata).toEqual(
+        expect.objectContaining({ env: "prod", run_key: "run" })
+      );
+    });
+
+    it("does not add the handler metadata to a child span", async () => {
+      const mockTrace = createMockTrace();
+      const mockRootSpan = createMockSpan();
+      (mockTrace.span as ReturnType<typeof vi.fn>).mockReturnValue(
+        mockRootSpan
+      );
+      (mockOpikClient.trace as ReturnType<typeof vi.fn>).mockReturnValue(
+        mockTrace
+      );
+      handler = new OpikCallbackHandler({
+        client: mockOpikClient,
+        metadata: { env: "prod" },
+      });
+
+      await handler.handleChainStart(
+        serialized("chains", "Parent"),
+        { query: "q" },
+        "parent-1"
+      );
+      await handler.handleToolStart(
+        serialized("tools", "ToolTest"),
+        "{}",
+        "child-1",
+        "parent-1"
+      );
+
+      const childArgs = (mockRootSpan.span as ReturnType<typeof vi.fn>).mock
+        .calls[0][0];
+      expect(childArgs.metadata).not.toHaveProperty("env");
+    });
+  });
+
   describe("handleChainEnd", () => {
     beforeEach(() => {
       handler = new OpikCallbackHandler({ client: mockOpikClient });
