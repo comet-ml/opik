@@ -60,7 +60,7 @@ setup(
         "httpx",  # some older version of openai/litellm are broken with httpx>=0.28.0
         "httpx<=0.29.0",
         "rapidfuzz>=3.0.0,<4.0.0",
-        "rapidfuzz<=3.14.6",
+        "rapidfuzz<=3.14.7",
         # LiteLLM dependency comments:
         # Please keep this list in sync with the one in sdks/opik_optimizer/pyproject.toml
         # - Exclude 1.82.7, 1.82.8: compromised in supply chain attack (TeamPCP)
