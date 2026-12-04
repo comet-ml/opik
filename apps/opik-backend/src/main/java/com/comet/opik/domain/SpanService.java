@@ -464,13 +464,13 @@ public class SpanService {
     private Mono<PriceLayers> priceLayersFor(List<Span> spans) {
         boolean anyToPrice = spans.stream()
                 .anyMatch(span -> span.totalEstimatedCost() == null && MapUtils.isNotEmpty(span.usage()));
-        return anyToPrice ? modelPriceService.layersFor() : Mono.just(PriceLayers.BUILT_IN_ONLY);
+        return anyToPrice ? modelPriceService.layersFor() : Mono.just(PriceLayers.NOT_NEEDED);
     }
 
     private Mono<PriceLayers> priceLayersFor(SpanUpdate spanUpdate) {
         boolean toPrice = spanUpdate.totalEstimatedCost() == null
                 && (spanUpdate.usage() != null || spanUpdate.model() != null || spanUpdate.provider() != null);
-        return toPrice ? modelPriceService.layersFor() : Mono.just(PriceLayers.BUILT_IN_ONLY);
+        return toPrice ? modelPriceService.layersFor() : Mono.just(PriceLayers.NOT_NEEDED);
     }
 
     private Mono<List<Span>> stripAttachmentsFromSpanBatch(List<Span> spans) {

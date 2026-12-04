@@ -88,7 +88,7 @@ class DashboardServiceImpl implements DashboardService {
         // Generate ID if not provided
         var dashboardId = dashboard.id() != null ? dashboard.id() : idGenerator.generateId();
         IdGenerator.validateVersion(dashboardId, "dashboard");
-        validateOllieCharts(dashboard.config());
+        validateWidgets(dashboard.config());
 
         final UUID resolvedProjectId;
         if (StringUtils.isNotBlank(dashboard.projectName()) && dashboard.projectId() == null) {
@@ -231,7 +231,7 @@ class DashboardServiceImpl implements DashboardService {
         log.info("Updating dashboard with id '{}' and scope '{}' in workspace '{}'", id, scope, workspaceId);
 
         if (dashboardUpdate.config() != null) {
-            validateOllieCharts(dashboardUpdate.config());
+            validateWidgets(dashboardUpdate.config());
         }
 
         return template.inTransaction(WRITE, handle -> {
@@ -294,8 +294,9 @@ class DashboardServiceImpl implements DashboardService {
                 ids.size(), scope, workspaceId);
     }
 
-    private void validateOllieCharts(JsonNode config) {
+    private void validateWidgets(JsonNode config) {
         var errors = new ArrayList<>(OllieChartWidgets.validate(config));
+        errors.addAll(ViewWidgets.validate(config));
         var queryIds = OllieChartWidgets.queryIds(config);
         var existing = dashboardSavedQueryService.findExistingIds(queryIds);
         queryIds.stream()

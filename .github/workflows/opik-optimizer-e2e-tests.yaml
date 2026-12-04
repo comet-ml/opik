@@ -37,7 +37,7 @@ env:
   HF_HUB_DISABLE_TELEMETRY: "1"
   OPIK_URL_OVERRIDE: http://localhost:8080
   OPIK_CONSOLE_LOGGING_LEVEL: DEBUG
-  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_OPTIMIZER_TESTS }}
   OPENAI_ORG_ID: ${{ secrets.OPENAI_ORG_ID }}
 
 jobs:
@@ -98,7 +98,7 @@ jobs:
             python-version: ${{matrix.python_version}}
 
         - name: Set up uv
-          uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+          uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
         - name: Run latest Opik server
           env:
@@ -130,14 +130,6 @@ jobs:
             restore-keys: |
               hf-datasets-
 
-        - name: Cache LiteLLM cache
-          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-          with:
-            path: ~/.litellm_cache
-            key: litellm-cache-${{ hashFiles('**/requirements.txt', '**/pyproject.toml', '**/setup.py') }}
-            restore-keys: |
-              litellm-cache-
-
         - name: Install opik_optimizer
           run: uv pip install --system .[dev]
 
@@ -149,8 +141,18 @@ jobs:
         - name: Run E2E tests
           run: pytest tests/e2e -vv  --junitxml=${{ github.workspace }}/test_results_${{matrix.python_version}}.xml
 
-        - name: Upload test artifacts on failure
+        # GitHub masks secrets in logs, not in uploaded artifacts.
+        - name: Check test logs for secrets
+          id: secret-scan
           if: failure()
+          # upload-artifact resolves paths from the workspace, not from the job's run directory.
+          working-directory: ${{ github.workspace }}
+          env:
+            SCAN_SECRET_OPENAI_API_KEY_OPTIMIZER_TESTS: ${{ secrets.OPENAI_API_KEY_OPTIMIZER_TESTS }}
+          run: python3 .github/scripts/check_reports_for_secrets.py '*.log' 'tests/**/*.log'
+
+        - name: Upload test artifacts on failure
+          if: failure() && steps.secret-scan.outcome == 'success'
           uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
           with:
               name: opik-optimizer-e2e-logs-p${{matrix.python_version}}
@@ -187,7 +189,7 @@ jobs:
             python-version: "3.12"
 
         - name: Set up uv
-          uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+          uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
         - name: Cache HuggingFace datasets
           uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

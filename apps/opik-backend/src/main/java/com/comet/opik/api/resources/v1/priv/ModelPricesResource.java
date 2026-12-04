@@ -17,6 +17,7 @@ import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
+import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -90,7 +91,9 @@ public class ModelPricesResource {
             @ApiResponse(responseCode = "403", description = "Not an admin of the organization, or the organization is unknown", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "The list changed since expected_version", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "422", description = "Invalid rows, each problem listed", content = @Content(schema = @Schema(implementation = CustomModelPriceProblems.class))),
+            @ApiResponse(responseCode = "429", description = "Too many requests", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = "Custom model prices are disabled", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RateLimited
     public Response replace(
             @QueryParam("dry_run") @DefaultValue("false") boolean dryRun,
             @RequestBody(content = @Content(schema = @Schema(implementation = CustomModelPriceReplace.class))) @NotNull @Valid CustomModelPriceReplace replace) {
@@ -153,7 +156,7 @@ public class ModelPricesResource {
     @Path("/resolve")
     @Operation(operationId = "resolveModelPrice", summary = "Resolve a model price", description = "Which price applies to a model in this workspace, and what a span with the given usage would cost", responses = {
             @ApiResponse(responseCode = "200", description = "The price that applies", content = @Content(schema = @Schema(implementation = CustomModelPriceResolution.class))),
-            @ApiResponse(responseCode = "503", description = "Custom model prices are disabled", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+            @ApiResponse(responseCode = "503", description = "Custom model prices are disabled, or the organization could not be looked up", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
     public Response resolve(
             @RequestBody(content = @Content(schema = @Schema(implementation = CustomModelPriceResolveRequest.class))) @NotNull @Valid CustomModelPriceResolveRequest request) {
         return whenEnabled(() -> {

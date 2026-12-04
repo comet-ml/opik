@@ -6,11 +6,13 @@ import com.comet.opik.domain.ailabels.AiLabelSweepDAO.WorkspaceHealth;
 import com.comet.opik.infrastructure.AiLabelsConfig;
 import com.comet.opik.infrastructure.db.ClickHouseErrorCodes;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.hash.Hashing;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.LongCounter;
+import io.opentelemetry.api.metrics.Meter;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
@@ -55,6 +57,7 @@ public class AiLabelSweepService {
     private final DoubleHistogram duration;
     private final LongCounter guardTrips;
     private final LongCounter errors;
+    private final LongCounter enabledWorkspaceReads;
     // Null until a refresh completes: the gauges report nothing rather than a backlog of 0 that was never measured.
     private final AtomicReference<HealthSnapshot> health = new AtomicReference<>();
 
@@ -65,11 +68,17 @@ public class AiLabelSweepService {
     @Inject
     public AiLabelSweepService(@NonNull AiLabelSweepDAO sweepDAO, @NonNull TransactionTemplate template,
             @NonNull @Config("aiLabels") AiLabelsConfig config) {
+        this(sweepDAO, template, config, GlobalOpenTelemetry.get().getMeter("opik.ai_labels"));
+    }
+
+    // No Meter binding exists to override in tests.
+    @VisibleForTesting
+    AiLabelSweepService(@NonNull AiLabelSweepDAO sweepDAO, @NonNull TransactionTemplate template,
+            @NonNull AiLabelsConfig config, @NonNull Meter meter) {
         this.sweepDAO = sweepDAO;
         this.template = template;
         this.config = config;
 
-        var meter = GlobalOpenTelemetry.get().getMeter("opik.ai_labels");
         this.duration = meter.histogramBuilder("ai_labels.sweep.duration_seconds")
                 .setDescription("Duration of one bucket's sweep query")
                 .setUnit("s")
@@ -79,6 +88,12 @@ public class AiLabelSweepService {
                 .build();
         this.errors = meter.counterBuilder("ai_labels.sweep.errors")
                 .setDescription("Sweep queries that failed for a reason other than a guard")
+                .build();
+        this.enabledWorkspaceReads = meter.counterBuilder("ai_labels.enabled_workspace.reads")
+                .setDescription("+1 per enabled workspace each time the enabled list is read: every sweep and every"
+                        + " health refresh, so it keeps counting while a full budget skips the sweep. One pod reads"
+                        + " at a time and a series' first increment is invisible to increase(), so read it over a"
+                        + " window longer than 2 x healthInterval x replicas")
                 .build();
         meter.gaugeBuilder("ai_labels.unsettled_past_slo")
                 .ofLongs()
@@ -111,7 +126,10 @@ public class AiLabelSweepService {
         List<List<String>> buckets = IntStream.range(0, count)
                 .<List<String>>mapToObj(i -> new ArrayList<>())
                 .toList();
-        workspaceIds.forEach(workspaceId -> buckets.get(bucketOf(workspaceId, count)).add(workspaceId));
+        workspaceIds.forEach(workspaceId -> {
+            buckets.get(bucketOf(workspaceId, count)).add(workspaceId);
+            enabledWorkspaceReads.add(1, Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, workspaceId));
+        });
         return buckets.stream().map(List::copyOf).toList();
     }
 

@@ -362,10 +362,12 @@ class RawInsightsViewsClient:
         *,
         interval_start: typing.Optional[dt.datetime] = OMIT,
         interval_end: typing.Optional[dt.datetime] = OMIT,
+        input: typing.Optional[str] = OMIT,
+        version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[AnalyticsQueryResponse]:
         """
-        Runs the query saved on an Ollie chart widget of this insights view over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
+        Runs the query saved on an Ollie chart widget of this insights view, or the query of the given input of the view version a view widget pins, over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
 
         Parameters
         ----------
@@ -378,6 +380,12 @@ class RawInsightsViewsClient:
 
         interval_end : typing.Optional[dt.datetime]
             End of the date range, bound to {{window_end}} in the dashboard saved query. Omit for now.
+
+        input : typing.Optional[str]
+            For a view widget: the name of the view input whose saved query to run.
+
+        version : typing.Optional[int]
+            For a view widget: the version of the widget's view to read the input from. Omit for the version the saved widget pins.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -393,6 +401,8 @@ class RawInsightsViewsClient:
             json={
                 "interval_start": interval_start,
                 "interval_end": interval_end,
+                "input": input,
+                "version": version,
             },
             headers={
                 "content-type": "application/json",
@@ -806,10 +816,12 @@ class AsyncRawInsightsViewsClient:
         *,
         interval_start: typing.Optional[dt.datetime] = OMIT,
         interval_end: typing.Optional[dt.datetime] = OMIT,
+        input: typing.Optional[str] = OMIT,
+        version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[AnalyticsQueryResponse]:
         """
-        Runs the query saved on an Ollie chart widget of this insights view over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
+        Runs the query saved on an Ollie chart widget of this insights view, or the query of the given input of the view version a view widget pins, over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
 
         Parameters
         ----------
@@ -822,6 +834,12 @@ class AsyncRawInsightsViewsClient:
 
         interval_end : typing.Optional[dt.datetime]
             End of the date range, bound to {{window_end}} in the dashboard saved query. Omit for now.
+
+        input : typing.Optional[str]
+            For a view widget: the name of the view input whose saved query to run.
+
+        version : typing.Optional[int]
+            For a view widget: the version of the widget's view to read the input from. Omit for the version the saved widget pins.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -837,6 +855,8 @@ class AsyncRawInsightsViewsClient:
             json={
                 "interval_start": interval_start,
                 "interval_end": interval_end,
+                "input": input,
+                "version": version,
             },
             headers={
                 "content-type": "application/json",

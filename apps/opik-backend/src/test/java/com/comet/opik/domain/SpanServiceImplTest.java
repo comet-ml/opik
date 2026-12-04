@@ -315,12 +315,12 @@ class SpanServiceImplTest {
             when(spanDAO.getPartialById(span.id())).thenReturn(Mono.empty());
             when(attachmentStripperService.stripAttachments(expectedSpan, BYPASS_WORKSPACE_ID, DEFAULT_USER,
                     PROJECT_NAME)).thenReturn(Mono.just(expectedSpan));
-            when(spanDAO.insert(expectedSpan, PriceLayers.BUILT_IN_ONLY)).thenReturn(Mono.empty());
+            when(spanDAO.insert(expectedSpan, PriceLayers.NOT_NEEDED)).thenReturn(Mono.empty());
 
             var actualSpanId = create(span, BYPASS_WORKSPACE_ID).block();
 
             assertThat(actualSpanId).isEqualTo(span.id());
-            verify(spanDAO).insert(expectedSpan, PriceLayers.BUILT_IN_ONLY);
+            verify(spanDAO).insert(expectedSpan, PriceLayers.NOT_NEEDED);
         }
 
         @Test
