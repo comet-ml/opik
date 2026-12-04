@@ -126,9 +126,11 @@ const HistorySheet: React.FC<HistorySheetProps> = ({
                 disabled={isLoadingOlder}
                 onClick={onLoadOlder}
               >
-                {isLoadingOlder
-                  ? "Loading older versions…"
-                  : "Load older versions"}
+                <span>
+                  {isLoadingOlder
+                    ? "Loading older versions…"
+                    : "Load older versions"}
+                </span>
               </Button>
             </div>
           )}

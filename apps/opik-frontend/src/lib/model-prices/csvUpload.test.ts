@@ -72,6 +72,14 @@ describe("parsePriceCsv", () => {
     ]);
   });
 
+  it("reads Any provider in any case as no provider, like the drawer", () => {
+    const upload = parsePriceCsv(
+      "model,provider,input_price_per_1m\nacme-llama,any PROVIDER,1",
+    );
+
+    expect(upload.rows[0].provider).toBe("");
+  });
+
   it("keeps tiny prices exact instead of turning them into 1e-7", () => {
     const upload = parsePriceCsv(
       "model,provider,input_price_per_1m\ncheap,acme,0.0000001",

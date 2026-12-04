@@ -1,15 +1,18 @@
 import type { ModelPriceAliasOf, ModelPriceRow } from "./types";
 import { PRICE_FIELDS } from "./types";
 import { canonicalPrice, isDecimal } from "./rows";
-import { ANY_PROVIDER_LABEL, CATALOG_TYPE_LABELS } from "./catalog";
+import {
+  ANY_PROVIDER_LABEL,
+  CATALOG_TYPE_LABELS,
+  emptyIfLabel,
+} from "./catalog";
+import { SPANS_OWN_PROVIDER_SUFFIX } from "./describe";
 import { LiteLlmUpload, parseLiteLlmUpload } from "./litellm";
-
-const SPANS_OWN_PROVIDER = " on the span's own provider";
 
 // Reads back what describeAliasTarget writes into an export's priced_like column.
 const aliasTargetOf = (text: string): ModelPriceAliasOf => {
-  if (text.endsWith(SPANS_OWN_PROVIDER)) {
-    return { model: text.slice(0, -SPANS_OWN_PROVIDER.length).trim() };
+  if (text.endsWith(SPANS_OWN_PROVIDER_SUFFIX)) {
+    return { model: text.slice(0, -SPANS_OWN_PROVIDER_SUFFIX.length).trim() };
   }
   const at = text.lastIndexOf(" on ");
   return at > 0
@@ -130,8 +133,7 @@ const parseRecords = (
       skippedDefaults += 1;
       return;
     }
-    const providerText = cell(record, "provider");
-    const provider = providerText === ANY_PROVIDER_LABEL ? "" : providerText;
+    const provider = emptyIfLabel(cell(record, "provider"), ANY_PROVIDER_LABEL);
     const note = cell(record, "note");
     const pricedLike = cell(record, "priced_like");
     if (pricedLike) {

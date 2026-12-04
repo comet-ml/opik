@@ -28,12 +28,14 @@ export const describeRemoval = (fallsBackToBuiltIn: boolean) =>
     ? "Spans saved after this use Opik's built-in price for this model. Spans already saved keep their cost."
     : "Spans saved after this won't have a price for this model. Spans already saved keep their cost.";
 
+export const SPANS_OWN_PROVIDER_SUFFIX = " on the span's own provider";
+
 export const describeAliasTarget = (row: ModelPriceRow) => {
   const model = row.alias_of?.model?.trim() ?? "";
   const provider = row.alias_of?.provider?.trim();
   return provider
     ? `${model} on ${provider}`
-    : `${model} on the span's own provider`;
+    : `${model}${SPANS_OWN_PROVIDER_SUFFIX}`;
 };
 
 export const describePrices = (row: ModelPriceRow) => {

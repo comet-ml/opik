@@ -7,7 +7,7 @@ import type {
   ModelPriceRow,
   PriceField,
 } from "./types";
-import { PRICE_FIELDS } from "./types";
+import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 import { perMillionToPerToken } from "./litellm";
 import {
   canonicalPrice,
@@ -190,8 +190,6 @@ export const describePerToken = (
 };
 
 type DrawerLine = { field: PriceField; value: string; edited?: boolean };
-
-const CACHE_FIELDS: PriceField[] = ["cache_read_price", "cache_write_price"];
 
 // A cache box filled from the built-in price, and not edited since, keeps
 // showing what the row inherits: 0 once input is free. Otherwise typing a free

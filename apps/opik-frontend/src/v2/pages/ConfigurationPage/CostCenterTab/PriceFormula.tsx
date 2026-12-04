@@ -2,7 +2,9 @@ import React from "react";
 import { Lightbulb } from "lucide-react";
 import {
   BuiltInPrice,
+  CACHE_FIELDS,
   ModelPriceRow,
+  PRICE_FIELDS,
   PriceField,
   canonicalPrice,
   inheritedPrice,
@@ -12,12 +14,14 @@ import {
 import { formatPrice } from "./format";
 import ExpandableHint from "./ExpandableHint";
 
-const TERMS: { field: PriceField; sub: string; tokens: string }[] = [
-  { field: "input_price", sub: "in", tokens: "input tokens, not cached" },
-  { field: "output_price", sub: "out", tokens: "output tokens" },
-  { field: "cache_read_price", sub: "cr", tokens: "cache read tokens" },
-  { field: "cache_write_price", sub: "cw", tokens: "cache write tokens" },
-];
+const TERM_LABELS: Record<PriceField, { sub: string; tokens: string }> = {
+  input_price: { sub: "in", tokens: "input tokens, not cached" },
+  output_price: { sub: "out", tokens: "output tokens" },
+  cache_read_price: { sub: "cr", tokens: "cache read tokens" },
+  cache_write_price: { sub: "cw", tokens: "cache write tokens" },
+};
+
+type Prices = Partial<Record<PriceField, string>>;
 
 type Term = { price?: string; source?: string };
 
@@ -27,11 +31,9 @@ type Term = { price?: string; source?: string };
 // back to the input price.
 const termOf = (
   field: PriceField,
-  prices: Partial<Record<PriceField, string>>,
+  saved: Prices,
   builtIn?: BuiltInPrice,
-  savedRow?: ModelPriceRow,
 ): Term => {
-  const saved = builtIn ? overrideFields(builtIn, prices, savedRow) : prices;
   const own = canonicalPrice(saved[field]);
   if (own && isDecimal(own)) return { price: own };
   const inherited = inheritedPrice(builtIn, saved, field);
@@ -41,9 +43,9 @@ const termOf = (
       source: inherited === builtIn?.[field] ? "built-in" : "free input",
     };
   }
-  if (field === "cache_read_price" || field === "cache_write_price") {
+  if (CACHE_FIELDS.includes(field)) {
     return {
-      price: termOf("input_price", prices, builtIn, savedRow).price,
+      price: termOf("input_price", saved, builtIn).price,
       source: "input price",
     };
   }
@@ -61,7 +63,7 @@ const Variable: React.FC<{ letter: string; sub: string }> = ({
 );
 
 type PriceFormulaProps = {
-  prices: Partial<Record<PriceField, string>>;
+  prices: Prices;
   builtIn?: BuiltInPrice;
   savedRow?: ModelPriceRow;
 };
@@ -78,9 +80,11 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
   builtIn,
   savedRow,
 }) => {
-  const terms = TERMS.map((term) => ({
-    ...term,
-    ...termOf(term.field, prices, builtIn, savedRow),
+  const saved = builtIn ? overrideFields(builtIn, prices, savedRow) : prices;
+  const terms = PRICE_FIELDS.map((field) => ({
+    field,
+    ...TERM_LABELS[field],
+    ...termOf(field, saved, builtIn),
   }));
 
   return (
@@ -116,7 +120,7 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
             </math>
             <span>
               {tokens}
-              {source && ` · ${SOURCES[source]}`}
+              {source && <span>{` · ${SOURCES[source]}`}</span>}
             </span>
           </React.Fragment>
         ))}

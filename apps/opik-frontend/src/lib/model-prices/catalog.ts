@@ -1,5 +1,5 @@
 import type { BuiltInPrice, ModelPriceRow, PriceField } from "./types";
-import { PRICE_FIELDS } from "./types";
+import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 import {
   canonicalPrice,
   identityOf,
@@ -41,8 +41,6 @@ export interface CatalogEntry {
   shadowsBuiltIn?: boolean;
   lastUpdatedAt?: string;
 }
-
-const EXTRA_FIELDS: PriceField[] = ["cache_read_price", "cache_write_price"];
 
 const identityOfPrice = (price: BuiltInPrice) =>
   identityOf({ model: price.model, provider: price.provider, kind: "fixed" });
@@ -189,9 +187,14 @@ export const builtInLookup = (builtIns: BuiltInPrice[]): BuiltInOf => {
 };
 
 export const extraFields = (entry: CatalogEntry): PriceField[] =>
-  EXTRA_FIELDS.filter((field) => entry.prices[field]);
+  CACHE_FIELDS.filter((field) => entry.prices[field]);
 
 export const ANY_PROVIDER_LABEL = "Any provider";
+
+// Typing a placeholder's words means the empty provider; saved as text it
+// would be a provider no span reports.
+export const emptyIfLabel = (value: string, label: string) =>
+  value.trim().toLowerCase() === label.toLowerCase() ? "" : value;
 
 export interface CatalogFieldFilter {
   field: string;
@@ -226,7 +229,7 @@ const textOf = (entry: CatalogEntry, field: string): string | undefined => {
 const normalizedValue = (field: string, value: string | number): string => {
   const text = String(value).trim();
   if (field === "provider") {
-    return text === ANY_PROVIDER_LABEL ? "" : text;
+    return emptyIfLabel(text, ANY_PROVIDER_LABEL);
   }
   if (field === "type") {
     return TYPE_BY_LABEL[text.toLowerCase()] ?? text.toLowerCase();

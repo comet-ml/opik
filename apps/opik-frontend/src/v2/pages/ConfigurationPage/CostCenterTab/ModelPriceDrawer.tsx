@@ -30,6 +30,7 @@ import { formatDate } from "@/lib/date";
 import {
   ANY_PROVIDER_LABEL,
   BuiltInPrice,
+  CACHE_FIELDS,
   CATALOG_TYPE_LABELS,
   CatalogEntry,
   CatalogType,
@@ -46,6 +47,7 @@ import {
   describePerToken,
   describeRemoval,
   drawerValuesOf,
+  emptyIfLabel,
   findBuiltIn,
   followInheritedCache,
   identityOf,
@@ -60,7 +62,9 @@ import {
   validateRow,
 } from "@/lib/model-prices";
 import {
+  DELETE_MODEL_LABEL,
   PRICE_UNIT_SUFFIX,
+  RESTORE_DEFAULTS_LABEL,
   TYPE_DESCRIPTIONS,
   TYPE_TAG_VARIANT,
   providerIconOf,
@@ -70,6 +74,7 @@ import useSaveModelPrices, {
   failureMessageOf,
 } from "./useSaveModelPrices";
 import PriceFormula from "./PriceFormula";
+import SaveWarnings from "./SaveWarnings";
 import WarningCallout from "./WarningCallout";
 
 export type DrawerTarget = {
@@ -109,12 +114,16 @@ const ALIAS_TARGET_EMPTY_MESSAGE =
 const SPANS_OWN_PROVIDER_LABEL = "The span's own provider";
 const MAX_MODEL_SUGGESTIONS = 50;
 
+const PROVIDER_LABEL_ID = "model-price-provider";
+const MODEL_LABEL_ID = "model-price-model";
+const ALIAS_PROVIDER_LABEL_ID = "model-price-alias-provider";
+const ALIAS_MODEL_LABEL_ID = "model-price-alias-model";
+
 // A grid, not flex-1: the field picker's padding would widen its column, and
 // the line under each price has to start where the boxes above it start.
 const PRICE_ROW_GRID =
   "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] gap-2";
 
-const CACHE_FIELDS: PriceField[] = ["cache_read_price", "cache_write_price"];
 const CACHE_HINTS: Record<string, string> = {
   "cache_read_price,cache_write_price":
     "Cache reads and writes are billed at the input price unless you add their own price.",
@@ -132,11 +141,6 @@ const matching = (names: string[], typed: string) => {
     ...matches.filter((name) => !name.toLowerCase().startsWith(query)),
   ];
 };
-
-// Typing the placeholder's words means the empty provider, as in CSV import;
-// saved as text it would be a provider no span reports.
-const emptyIfLabel = (value: string, emptyLabel: string) =>
-  value.trim().toLowerCase() === emptyLabel.toLowerCase() ? "" : value;
 
 type ModelPriceDrawerProps = {
   open: boolean;
@@ -520,6 +524,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const cacheHint = CACHE_HINTS[unpricedCache.join(",")];
 
   const title = entry ? entry.model : "New custom model";
+  const pinLabel = isPinned ? "Unpin" : "Pin to the top";
   const lastUpdated =
     loaded.row?.last_updated_at ??
     loaded.row?.created_at ??
@@ -554,15 +559,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         title={title}
         titleSuffix={
           onTogglePin && (
-            <TooltipWrapper
-              hoverOnly
-              content={isPinned ? "Unpin" : "Pin to the top"}
-            >
+            <TooltipWrapper hoverOnly content={pinLabel}>
               <Button
                 variant="ghost"
                 size="icon-2xs"
                 className="group/pin"
-                aria-label={isPinned ? "Unpin" : "Pin to the top"}
+                aria-label={pinLabel}
                 aria-pressed={isPinned}
                 onClick={onTogglePin}
               >
@@ -633,9 +635,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         {isNew && (
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label id="model-price-provider">Provider</Label>
+              <Label id={PROVIDER_LABEL_ID}>Provider</Label>
               <Autocomplete
-                aria-labelledby="model-price-provider"
+                aria-labelledby={PROVIDER_LABEL_ID}
                 dimension="sm"
                 placeholder={ANY_PROVIDER_LABEL}
                 value={provider}
@@ -651,9 +653,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               </p>
             </div>
             <div className="space-y-1.5">
-              <Label id="model-price-model">Model name</Label>
+              <Label id={MODEL_LABEL_ID}>Model name</Label>
               <Autocomplete
-                aria-labelledby="model-price-model"
+                aria-labelledby={MODEL_LABEL_ID}
                 dimension="sm"
                 placeholder="e.g. acme-finetune-v3"
                 value={model}
@@ -700,10 +702,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         {kind === "alias" ? (
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label id="model-price-alias-provider">On provider</Label>
+              <Label id={ALIAS_PROVIDER_LABEL_ID}>On provider</Label>
               {readOnly ? (
                 <Input
-                  aria-labelledby="model-price-alias-provider"
+                  aria-labelledby={ALIAS_PROVIDER_LABEL_ID}
                   dimension="sm"
                   className={READ_ONLY_INPUT}
                   placeholder={SPANS_OWN_PROVIDER_LABEL}
@@ -712,7 +714,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 />
               ) : (
                 <Autocomplete
-                  aria-labelledby="model-price-alias-provider"
+                  aria-labelledby={ALIAS_PROVIDER_LABEL_ID}
                   dimension="sm"
                   placeholder={SPANS_OWN_PROVIDER_LABEL}
                   value={aliasProvider}
@@ -731,10 +733,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               </p>
             </div>
             <div className="space-y-1.5">
-              <Label id="model-price-alias-model">Priced like</Label>
+              <Label id={ALIAS_MODEL_LABEL_ID}>Priced like</Label>
               {readOnly ? (
                 <Input
-                  aria-labelledby="model-price-alias-model"
+                  aria-labelledby={ALIAS_MODEL_LABEL_ID}
                   dimension="sm"
                   className={READ_ONLY_INPUT}
                   placeholder="e.g. gpt-4o"
@@ -743,7 +745,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 />
               ) : (
                 <Autocomplete
-                  aria-labelledby="model-price-alias-model"
+                  aria-labelledby={ALIAS_MODEL_LABEL_ID}
                   dimension="sm"
                   placeholder="e.g. gpt-4o"
                   value={aliasModel}
@@ -971,14 +973,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         )}
 
         {warnings.length > 0 && (
-          <WarningCallout data-testid="model-price-warnings">
-            <p className="comet-body-xs-accented">Check these before saving</p>
-            <ul className="list-disc space-y-1 pl-5">
-              {warnings.map((warning, i) => (
-                <li key={i}>{warning.message}</li>
-              ))}
-            </ul>
-          </WarningCallout>
+          <SaveWarnings
+            data-testid="model-price-warnings"
+            warnings={warnings.map((warning) => warning.message)}
+          />
         )}
         {notes.length > 0 && (
           <Alert variant="callout" size="sm" data-testid="model-price-notes">
@@ -1012,7 +1010,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 onClick={() => save(true)}
               >
                 <RotateCcw className="mr-1.5 size-3.5" />
-                Restore all defaults
+                {RESTORE_DEFAULTS_LABEL}
               </Button>
             )}
             {isOrganizationOnly && loaded.row && (
@@ -1023,7 +1021,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 onClick={() => setConfirming("remove")}
               >
                 <Trash className="mr-1.5 size-3.5" />
-                Delete model
+                {DELETE_MODEL_LABEL}
               </Button>
             )}
             <div className="ml-auto flex items-center gap-2">
@@ -1065,7 +1063,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         onConfirm={() => save(true)}
         title={`Delete ${title}`}
         description={describeRemoval(Boolean(identityBuiltIn))}
-        confirmText="Delete model"
+        confirmText={DELETE_MODEL_LABEL}
         confirmButtonVariant="destructive"
       />
     </>

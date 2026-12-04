@@ -5,6 +5,9 @@ import { PROVIDER_TYPE } from "@/types/providers";
 
 export const PRICE_UNIT_SUFFIX = "/1M tok";
 
+export const RESTORE_DEFAULTS_LABEL = "Restore all defaults";
+export const DELETE_MODEL_LABEL = "Delete model";
+
 export const formatPrice = (perMillion?: string) => {
   if (!perMillion) {
     return undefined;

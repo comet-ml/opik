@@ -32,7 +32,7 @@ import useSaveModelPrices, {
   failureMessageOf,
 } from "./useSaveModelPrices";
 import ExpandableHint from "./ExpandableHint";
-import WarningCallout from "./WarningCallout";
+import SaveWarnings from "./SaveWarnings";
 
 type BatchUpdateDrawerProps = {
   open: boolean;
@@ -333,16 +333,10 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                 </Alert>
               )}
               {preview && preview.warnings.length > 0 && (
-                <WarningCallout data-testid="batch-preview-warnings">
-                  <p className="comet-body-xs-accented">
-                    Check these before saving
-                  </p>
-                  <ul className="list-disc space-y-1 pl-5">
-                    {preview.warnings.map((warning, i) => (
-                      <li key={i}>{warning}</li>
-                    ))}
-                  </ul>
-                </WarningCallout>
+                <SaveWarnings
+                  data-testid="batch-preview-warnings"
+                  warnings={preview.warnings}
+                />
               )}
             </TabsContent>
             <TabsContent value="skill" className="mt-4 space-y-4">
