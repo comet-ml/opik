@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { Stream } from "openai/streaming";
 import type { Opik } from "opik";
 import { trackOpenAI } from "../src";
 
@@ -393,6 +394,103 @@ describe("trackOpenAI withResponse", () => {
 
     expect(request_id).toBe(requestId);
     expectOneChildSpan(parent, client, { message: `${first}${second}` });
+    expect(parent.span.mock.calls[0][0].output).toEqual({
+      message: `${first}${second}`,
+    });
+  });
+});
+
+describe("trackOpenAI stream object", () => {
+  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+    { role: "user", content: "hi" },
+  ];
+
+  const streamingClient = (contents: string[]) => {
+    const sse = contents
+      .map((content) => `data: ${JSON.stringify(chunk({ content }))}\n\n`)
+      .concat("data: [DONE]\n\n")
+      .join("");
+    const signals: AbortSignal[] = [];
+    const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
+    const openai = new OpenAI({
+      apiKey: "test",
+      maxRetries: 0,
+      fetch: async (_url, init) => {
+        if (init?.signal) signals.push(init.signal);
+        return new Response(sse, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    });
+    const tracked = trackOpenAI(openai, {
+      parent: parent as never,
+      client: { flush: vi.fn(), trace: vi.fn() } as unknown as Opik,
+    });
+    const createStream = () =>
+      tracked.chat.completions.create({
+        model: "gpt-5.5",
+        messages,
+        stream: true,
+      });
+
+    return { createStream, parent, signals };
+  };
+
+  const readContents = async (
+    stream: AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>
+  ) => {
+    const contents: unknown[] = [];
+    for await (const item of stream) {
+      contents.push(item.choices[0].delta.content);
+    }
+    return contents;
+  };
+
+  it("keeps the controller that aborts the request", async () => {
+    const { createStream, signals } = streamingClient(["hi"]);
+
+    const stream = await createStream();
+    expect(stream).toBeInstanceOf(Stream);
+    stream.controller.abort();
+
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(true);
+  });
+
+  it("traces the chunks read through toReadableStream()", async () => {
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    const { createStream, parent } = streamingClient([first, second]);
+
+    const stream = await createStream();
+    const text = await new Response(stream.toReadableStream()).text();
+    const contents = text
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).choices[0].delta.content);
+
+    expect(contents).toEqual([first, second]);
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0].output).toEqual({
+      message: `${first}${second}`,
+    });
+  });
+
+  it("traces the chunks read through tee()", async () => {
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    const { createStream, parent } = streamingClient([first, second]);
+
+    const [left, right] = (await createStream()).tee();
+    const [leftContents, rightContents] = await Promise.all([
+      readContents(left),
+      readContents(right),
+    ]);
+
+    expect(leftContents).toEqual([first, second]);
+    expect(rightContents).toEqual([first, second]);
+    expect(parent.span).toHaveBeenCalledTimes(1);
     expect(parent.span.mock.calls[0][0].output).toEqual({
       message: `${first}${second}`,
     });
