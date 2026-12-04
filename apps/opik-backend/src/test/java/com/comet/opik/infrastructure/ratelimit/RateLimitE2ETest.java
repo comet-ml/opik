@@ -296,7 +296,7 @@ class RateLimitE2ETest {
         List<String> keys = redisClient.getKeys().getKeys().collectList().block();
 
         assertThat(keys)
-                .anyMatch(key -> key.contains("rate-limit:general_events-" + sha256Hex(apiKey)))
+                .anyMatch(key -> key.contains("rate-limit:general_events-%s".formatted(sha256Hex(apiKey))))
                 .noneMatch(key -> key.contains(apiKey));
     }
 

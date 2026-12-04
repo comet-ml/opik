@@ -55,7 +55,7 @@ class JsonUtilsTest {
 
     @Test
     void readValueIgnoringUnknownPropertiesThrowsUncheckedOnMalformedContent() {
-        var json = "{\"name\":" + RandomStringUtils.secure().nextAlphabetic(8);
+        var json = "{\"name\":%s".formatted(RandomStringUtils.secure().nextAlphabetic(8));
 
         assertThatThrownBy(() -> JsonUtils.readValueIgnoringUnknownProperties(json, Outer.class))
                 .isExactlyInstanceOf(UncheckedIOException.class);

@@ -323,7 +323,7 @@ class RateLimitInterceptorTest {
             when(requestContext.getApiKey()).thenReturn(apiKey);
 
             assertThat(replaceLimitVariables("ollieStateUpload:{apiKey}"))
-                    .isEqualTo("ollieStateUpload" + sha256Hex(apiKey));
+                    .isEqualTo("ollieStateUpload%s".formatted(sha256Hex(apiKey)));
         }
     }
 
