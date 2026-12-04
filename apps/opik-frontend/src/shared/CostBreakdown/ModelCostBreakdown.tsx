@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import {
   ModelCostGroup,
+  SpanCostGroups,
   costsMatch,
   describeMismatch,
   describeVersionChange,
@@ -24,6 +25,12 @@ import PriceTypeBadge from "./PriceTypeBadge";
 const ROW_GRID =
   "grid grid-cols-[minmax(0,1fr)_2.5rem_4rem_4rem_5.5rem] items-start gap-x-2";
 
+const NO_GROUPS: SpanCostGroups = {
+  groups: [],
+  sentByApp: { spans: 0, cost: 0 },
+  total: 0,
+};
+
 const plural = (count: number, word: string) =>
   `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
 
@@ -32,6 +39,7 @@ type ModelGroupDetailsProps = {
 };
 
 const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
+  const usage = useMemo(() => usageForPrices(group.spans), [group]);
   const {
     data: resolution,
     isPending,
@@ -41,13 +49,17 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
     {
       model: group.model,
       provider: group.provider || undefined,
-      usage: usageForPrices(group.spans),
+      usage,
     },
     { enabled: Boolean(group.model) },
   );
   const { data: builtIns } = useBuiltInPrices({
     enabled: Boolean(resolution && needsBuiltInPrices(resolution)),
   });
+  const breakdown = useMemo(
+    () => (resolution ? priceGroup(group, resolution) : undefined),
+    [group, resolution],
+  );
 
   if (!group.model) {
     return (
@@ -59,11 +71,10 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
   if (isError) {
     return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
   }
-  if (isPending || isRevalidating || !resolution) {
+  if (isPending || isRevalidating || !resolution || !breakdown) {
     return <CostLinesSkeleton />;
   }
 
-  const breakdown = priceGroup(group, resolution);
   const spanCount = group.spans.length;
   const changedScope =
     breakdown.changedSpans === spanCount
@@ -187,11 +198,16 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
   isError,
   scopeNote,
 }) => {
+  // A thread's spans arrive one trace at a time, and the card shows a skeleton until all of them are in, so
+  // grouping before that would read every span's usage again for each trace that resolves.
   const {
     groups,
     sentByApp,
     total: spansTotal,
-  } = useMemo(() => groupSpanCosts(spans), [spans]);
+  } = useMemo(
+    () => (isPending || isError ? NO_GROUPS : groupSpanCosts(spans)),
+    [spans, isPending, isError],
+  );
   const spanCount =
     groups.reduce((count, group) => count + group.spans.length, 0) +
     sentByApp.spans;

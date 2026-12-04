@@ -64,11 +64,18 @@ export type PriceTypeTag =
   | { kind: "alias"; target: string }
   | { kind: "none" };
 
+export interface SpanReading {
+  tokens: Record<CostLineName, number>;
+  sources: Record<CostLineName, string>;
+  hints: UsageHint[];
+}
+
 export interface ModelCostGroup {
   key: string;
   model: string;
   provider: string;
   spans: CostedSpan[];
+  readings: SpanReading[];
   inputTokens: number;
   outputTokens: number;
   cost: number;
@@ -157,12 +164,11 @@ export const usageRequestOf = (usage: unknown): Record<string, number> => {
 
 // Usage with no tokens makes the backend report cost_source "none", which would hide the prices of the whole group.
 export const usageForPrices = (spans: CostedSpan[]): Record<string, number> => {
-  const usages = spans.map((span) => usageRequestOf(span.usage));
-  return (
-    usages.find((usage) => Object.values(usage).some((count) => count > 0)) ??
-    usages[0] ??
-    {}
-  );
+  for (const span of spans) {
+    const usage = usageRequestOf(span.usage);
+    if (Object.values(usage).some((count) => count > 0)) return usage;
+  }
+  return spans.length ? usageRequestOf(spans[0].usage) : {};
 };
 
 export const spanModelOf = (span: CostedSpan): string => {
@@ -224,7 +230,7 @@ const linesOf = (
   });
 };
 
-const readSpan = (span: CostedSpan) => {
+const readSpan = (span: CostedSpan): SpanReading => {
   const reading = readSpanUsage(span.usage, span.provider, spanModelOf(span));
   const tokens = {} as Record<CostLineName, number>;
   const sources = {} as Record<CostLineName, string>;
@@ -392,12 +398,15 @@ export const groupSpanCosts = (spans: CostedSpan[]): SpanCostGroups => {
       model,
       provider,
       spans: [],
+      readings: [],
       inputTokens: 0,
       outputTokens: 0,
       cost: 0,
     };
-    const { tokens } = readSpan(span);
+    const reading = readSpan(span);
+    const { tokens } = reading;
     group.spans.push(span);
+    group.readings.push(reading);
     group.inputTokens += tokens.input + tokens.cache_read + tokens.cache_write;
     group.outputTokens += tokens.output;
     group.cost += cost;
@@ -428,8 +437,8 @@ export const priceGroup = (
   let unrecordedSpans = 0;
   let unexplainedSpans = 0;
   let today = 0;
-  group.spans.forEach((span) => {
-    const read = readSpan(span);
+  group.spans.forEach((span, index) => {
+    const read = group.readings[index];
     const spanLines = linesOf(read.tokens, read.sources, resolution);
     const spanToday = sumOf(spanLines.map((line) => line.cost));
     today += spanToday;
