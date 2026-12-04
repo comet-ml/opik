@@ -26,8 +26,10 @@ class BaseBatcher(abc.ABC):
 
     def flush(self) -> None:
         if len(self._accumulated_messages) > 0:
-            batch_messages = self._create_batches_from_accumulated_messages()
-            self._accumulated_messages = []
+            try:
+                batch_messages = self._create_batches_from_accumulated_messages()
+            finally:
+                self._accumulated_messages = []
 
             for batch_message in batch_messages:
                 self._flush_callback(batch_message)

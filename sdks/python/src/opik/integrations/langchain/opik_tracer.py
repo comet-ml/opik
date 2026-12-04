@@ -362,6 +362,8 @@ class OpikTracer(BaseTracer):
             parent_span_id_when_langgraph_started
         )
         detected_thread_id = run_metadata.get("thread_id")
+        if detected_thread_id is not None:
+            detected_thread_id = str(detected_thread_id)
         thread_id = self._thread_id or detected_thread_id
 
         start_span_arguments = arguments_helpers.StartSpanParameters(

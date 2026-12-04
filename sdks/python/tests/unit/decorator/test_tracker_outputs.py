@@ -3149,3 +3149,124 @@ def test_track__slots_dataclass_input_and_output__encoded_as_dicts(fake_backend)
     assert len(fake_backend.trace_trees) == 1
 
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_track__trace_with_int_thread_id__thread_id_sent_as_string(fake_backend):
+    @tracker.track
+    def f(x, thread_id):
+        opik_context.update_current_trace(thread_id=thread_id)
+        return f"output-{x}"
+
+    f("input-1", thread_id=42)
+    tracker.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f",
+        input={"x": "input-1", "thread_id": 42},
+        output={"output": "output-input-1"},
+        thread_id="42",
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f",
+                input={"x": "input-1", "thread_id": 42},
+                output={"output": "output-input-1"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_track__span_with_non_string_tags__tags_sent_as_strings(fake_backend):
+    @tracker.track
+    def f(x):
+        opik_context.update_current_span(tags=[1, None, "tag"])
+        return f"output-{x}"
+
+    f("input-1")
+    tracker.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f",
+        input={"x": "input-1"},
+        output={"output": "output-input-1"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f",
+                input={"x": "input-1"},
+                output={"output": "output-input-1"},
+                tags=["1", "tag"],
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_track__span_with_invalid_model__only_that_span_is_dropped(fake_backend):
+    @tracker.track
+    def f_inner(x, model):
+        opik_context.update_current_span(model=model)
+        return f"inner-output-{x}"
+
+    @tracker.track
+    def f_outer():
+        f_inner("input-1", model=123)
+        f_inner("input-2", model="gpt-4o")
+        return "outer-output"
+
+    f_outer()
+    tracker.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f_outer",
+        input={},
+        output={"output": "outer-output"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f_outer",
+                input={},
+                output={"output": "outer-output"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_inner",
+                        input={"x": "input-2", "model": "gpt-4o"},
+                        output={"output": "inner-output-input-2"},
+                        model="gpt-4o",
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        spans=[],
+                    )
+                ],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])

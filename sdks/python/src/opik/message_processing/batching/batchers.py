@@ -1,10 +1,25 @@
+import logging
 from typing import Union, cast, List
+
+import pydantic
 
 from opik.rest_api.types import span_write, trace_write
 import opik.dict_utils as dict_utils
 
 from . import base_batcher, sequence_splitter
 from .. import messages, encoder_helpers
+
+LOGGER = logging.getLogger(__name__)
+
+
+def _log_dropped_item(
+    item: messages.BaseMessage, validation_error: pydantic.ValidationError
+) -> None:
+    LOGGER.error(
+        "Failed to process message: '%s' due to input data validation error:\n%s\n",
+        type(item).__name__,
+        validation_error,
+    )
 
 
 class CreateSpanMessageBatcher(base_batcher.BaseBatcher):
@@ -23,7 +38,10 @@ class CreateSpanMessageBatcher(base_batcher.BaseBatcher):
                 fields_to_anonymize=messages.CreateSpansBatchMessage.fields_to_anonymize(),
                 object_type="span",
             )
-            rest_spans.append(span_write.SpanWrite(**cleaned_span_write_kwargs))
+            try:
+                rest_spans.append(span_write.SpanWrite(**cleaned_span_write_kwargs))
+            except pydantic.ValidationError as validation_error:
+                _log_dropped_item(item, validation_error)
 
         memory_limited_batches = sequence_splitter.split_into_batches(
             items=rest_spans,
@@ -60,7 +78,10 @@ class CreateTraceMessageBatcher(base_batcher.BaseBatcher):
                 fields_to_anonymize=messages.CreateTraceBatchMessage.fields_to_anonymize(),
                 object_type="trace",
             )
-            rest_traces.append(trace_write.TraceWrite(**cleaned_trace_write_kwargs))
+            try:
+                rest_traces.append(trace_write.TraceWrite(**cleaned_trace_write_kwargs))
+            except pydantic.ValidationError as validation_error:
+                _log_dropped_item(item, validation_error)
 
         memory_limited_batches = sequence_splitter.split_into_batches(
             items=rest_traces,
