@@ -146,6 +146,34 @@ describe("parsePriceCsv", () => {
     ]);
   });
 
+  it("takes off the quote an export puts before a formula, and only that one", () => {
+    const upload = parsePriceCsv(
+      [
+        "model,provider,input_price_per_1m,note",
+        `'-acme,'@gateway,1,"'=HYPERLINK(""https://example.com"")"`,
+        "quoted,acme,1,''=already quoted",
+        "plain,acme,1,'not a formula",
+      ].join("\n"),
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(
+      upload.rows.map(({ model, provider, note }) => ({
+        model,
+        provider,
+        note,
+      })),
+    ).toEqual([
+      {
+        model: "-acme",
+        provider: "@gateway",
+        note: '=HYPERLINK("https://example.com")',
+      },
+      { model: "quoted", provider: "acme", note: "'=already quoted" },
+      { model: "plain", provider: "acme", note: "'not a formula" },
+    ]);
+  });
+
   it("says when a quote is never closed", () => {
     expect(parsePriceCsv('model,input_price_per_1m\n"gpt-4o,1').errors).toEqual(
       ["This isn't valid CSV. A quote is opened but never closed."],

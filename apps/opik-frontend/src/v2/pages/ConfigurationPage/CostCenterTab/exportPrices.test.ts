@@ -8,7 +8,7 @@ import {
   parsePriceUpload,
   upsertMany,
 } from "@/lib/model-prices";
-import { toExportRows } from "./exportPrices";
+import { toCsvExportRows, toExportRows } from "./exportPrices";
 
 const BUILT_INS = [
   {
@@ -125,6 +125,61 @@ describe("toExportRows", () => {
     expect(request.rows).toHaveLength(LIST.rows.length);
     request.rows.forEach((row, index) =>
       expect(isSameRow(row, LIST.rows[index])).toBe(true),
+    );
+  });
+});
+
+describe("toCsvExportRows", () => {
+  const FORMULA_NOTE = '=HYPERLINK("https://example.com","Open")';
+  const formulaList: ModelPriceList = {
+    version: 7,
+    rows: [
+      {
+        model: "-acme",
+        provider: "@gateway",
+        kind: "fixed",
+        input_price: "0.6",
+        note: FORMULA_NOTE,
+      },
+      {
+        model: "quoted",
+        provider: "",
+        kind: "fixed",
+        input_price: "1",
+        note: "'=already quoted",
+      },
+    ],
+  };
+  const formulaCatalog = buildCatalog([], formulaList.rows);
+  const csvRowOf = (model: string) =>
+    toCsvExportRows(formulaCatalog).find(
+      (row) => row.model.replace(/^'/, "") === model,
+    )!;
+
+  it("quotes cells a spreadsheet would run as a formula", () => {
+    expect(csvRowOf("-acme")).toMatchObject({
+      model: "'-acme",
+      provider: "'@gateway",
+      note: `'${FORMULA_NOTE}`,
+      input_price_per_1m: "0.6",
+    });
+    expect(csvRowOf("quoted").note).toBe("''=already quoted");
+  });
+
+  it("leaves the JSON export as it is", () => {
+    expect(
+      toExportRows(formulaCatalog).find((row) => row.model === "-acme"),
+    ).toMatchObject({ model: "-acme", note: FORMULA_NOTE });
+  });
+
+  it("gives back the exact values when the CSV is imported again", () => {
+    const upload = parsePriceCsv(toCsv(toCsvExportRows(formulaCatalog)));
+    const { request } = upsertMany(formulaList, upload.rows);
+
+    expect(upload.errors).toEqual([]);
+    expect(request.rows).toHaveLength(formulaList.rows.length);
+    request.rows.forEach((row, index) =>
+      expect(isSameRow(row, formulaList.rows[index])).toBe(true),
     );
   });
 });

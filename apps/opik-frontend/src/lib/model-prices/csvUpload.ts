@@ -20,6 +20,19 @@ const aliasTargetOf = (text: string): ModelPriceAliasOf => {
     : { model: text.trim() };
 };
 
+// Excel and Google Sheets run a cell that starts with one of these as a formula, so a note like
+// =HYPERLINK(...) would run when an exported file is opened. A leading quote keeps it text there. The quotes
+// before the character are counted too, so taking one quote off on upload gives back the exact value.
+const FORMULA_START = /^'*[=+\-@\t\r]/;
+
+export const escapeCsvFormula = (value: string) =>
+  FORMULA_START.test(value) ? `'${value}` : value;
+
+const unescapeCsvFormula = (value: string) =>
+  value.startsWith("'") && FORMULA_START.test(value.slice(1))
+    ? value.slice(1)
+    : value;
+
 const cell = (record: Record<string, string>, key: string) =>
   (record[key] ?? "").trim();
 
@@ -111,7 +124,9 @@ export const parsePriceCsv = (text: string): LiteLlmUpload => {
     };
   }
   const records = lines.map(({ values }) =>
-    Object.fromEntries(columns.map((name, i) => [name, values[i] ?? ""])),
+    Object.fromEntries(
+      columns.map((name, i) => [name, unescapeCsvFormula(values[i] ?? "")]),
+    ),
   );
   return parseRecords(records, (index) => `Line ${lines[index].line}`);
 };
