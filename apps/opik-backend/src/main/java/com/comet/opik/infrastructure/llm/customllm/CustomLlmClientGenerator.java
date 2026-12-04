@@ -72,7 +72,9 @@ public class CustomLlmClientGenerator implements LlmProviderClientGenerator<Open
                 modelParameters.name(), actualModelName, providerName);
 
         var maxRetries = llmProviderClientConfig.getJudgeMaxRetries();
-        var timeout = Optional.ofNullable(llmProviderClientConfig.getConnectTimeout())
+        var connectTimeout = Optional.ofNullable(llmProviderClientConfig.getConnectTimeout())
+                .map(Duration::toJavaDuration);
+        var readTimeout = Optional.ofNullable(llmProviderClientConfig.getReadTimeout())
                 .map(Duration::toJavaDuration);
         var builder = OpikOpenAiChatModel.builder()
                 .baseUrl(baseUrl)
@@ -83,10 +85,10 @@ public class CustomLlmClientGenerator implements LlmProviderClientGenerator<Open
                 .logRequests(llmProviderClientConfig.getLogRequests())
                 .logResponses(llmProviderClientConfig.getLogResponses());
 
-        timeout.ifPresent(builder::timeout);
+        readTimeout.or(() -> connectTimeout).ifPresent(builder::timeout);
 
         // The parent builds its own client from the builder above but keeps it private, so the judge's client is built
-        // here as the parent builds its own: the same timeout for connecting and reading, and the parent's user agent.
+        // here with the configured connect/read timeouts and the parent's user agent.
         var clientBuilder = OpenAiClient.builder()
                 .baseUrl(baseUrl)
                 .httpClientBuilder(newHttpClientBuilder(config))
@@ -94,7 +96,8 @@ public class CustomLlmClientGenerator implements LlmProviderClientGenerator<Open
                 .logRequests(llmProviderClientConfig.getLogRequests())
                 .logResponses(llmProviderClientConfig.getLogResponses())
                 .userAgent(DEFAULT_USER_AGENT);
-        timeout.ifPresent(duration -> clientBuilder.connectTimeout(duration).readTimeout(duration));
+        connectTimeout.ifPresent(clientBuilder::connectTimeout);
+        readTimeout.ifPresent(clientBuilder::readTimeout);
 
         Optional.ofNullable(modelParameters.temperature()).ifPresent(builder::temperature);
         Optional.ofNullable(modelParameters.seed()).ifPresent(builder::seed);
