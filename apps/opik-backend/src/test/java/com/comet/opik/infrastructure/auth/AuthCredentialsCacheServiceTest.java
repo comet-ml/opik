@@ -490,10 +490,13 @@ public class AuthCredentialsCacheServiceTest {
         doReturn(Mono.error(redisFailure)).when(batch).execute();
         var failingCacheService = new AuthCredentialsCacheService(failingRedis, CACHE_TTL_IN_SECONDS);
 
-        ThrowingConsumer<Throwable> carriesNoCommandDetails = failure -> assertThat(
-                Throwables.getStackTraceAsString(failure))
-                .contains(RedisTimeoutException.class.getName())
-                .doesNotContain(sha256Hex(apiKey), workspaceName, userName);
+        ThrowingConsumer<Throwable> carriesNoCommandDetails = failure -> {
+            assertThat(Throwables.getStackTraceAsString(failure))
+                    .contains(RedisTimeoutException.class.getName())
+                    .doesNotContain(sha256Hex(apiKey), workspaceName, userName);
+            assertThat(failure.getStackTrace()[0].getClassName())
+                    .isEqualTo(AuthCredentialsCacheService.class.getName());
+        };
 
         assertThatThrownBy(() -> failingCacheService.resolve(API_KEY, apiKey, workspaceName, List.of()))
                 .satisfies(carriesNoCommandDetails);

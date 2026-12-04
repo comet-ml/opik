@@ -88,8 +88,9 @@ class AuthCredentialsCacheService implements CacheService {
     }
 
     /**
-     * Redisson puts a command's keys and values in its exception messages, so a failure is rethrown as its type
-     * and stack only, with no message, cause or suppressed exceptions of the original.
+     * Redisson puts a command's keys and values in its exception messages, so a failure is rethrown naming only
+     * its type, with no message, cause, stack or suppressed exceptions of the original. The stack is the caller's:
+     * the original's is mostly Netty event-loop frames.
      */
     private static <T> T withoutCommandDetails(Supplier<T> redisCall) {
         try {
@@ -98,7 +99,6 @@ class AuthCredentialsCacheService implements CacheService {
             Throwable root = Throwables.getRootCause(exception);
             var stripped = new IllegalStateException(
                     "Auth cache call failed, exception '%s'".formatted(root.getClass().getName()));
-            stripped.setStackTrace(root.getStackTrace());
             throw stripped;
         }
     }
