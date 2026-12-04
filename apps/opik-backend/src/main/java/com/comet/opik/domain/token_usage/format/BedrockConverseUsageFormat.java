@@ -6,12 +6,18 @@ import com.comet.opik.domain.token_usage.model.NativeUsage;
 import java.util.List;
 
 /**
- * Bedrock Converse usage: {@code inputTokens} excludes the cache. Names match ignoring case, so the Converse names and
+ * Bedrock Converse usage: {@code inputTokens} excludes the cache, unlike the OTel GenAI usage that counts it inside. Names match ignoring case, so the Converse names and
  * the InvokeModel bodies that use Anthropic's snake_case spelling of them fall into the same variant.
  */
 final class BedrockConverseUsageFormat implements UsageFormat {
 
     private static final List<InputVariant> INPUT_VARIANTS = List.of(
+            // Checked first: it shares input_tokens with Converse but counts the cache inside it. OTel ingestion stores
+            // input_tokens and output_tokens as prompt_tokens and completion_tokens, so it reads either name.
+            new InputVariant("otel_genai",
+                    keys -> keys.hasAny("input_tokens", "prompt_tokens")
+                            && keys.hasAny("cache_read.input_tokens", "cache_creation.input_tokens"),
+                    BedrockConverseUsageFormat::fromOtelGenAi),
             new InputVariant("converse",
                     keys -> keys.hasAny("input_tokens", "output_tokens"),
                     BedrockConverseUsageFormat::fromConverse),
@@ -30,6 +36,20 @@ final class BedrockConverseUsageFormat implements UsageFormat {
     @Override
     public List<InputVariant> inputVariants() {
         return INPUT_VARIANTS;
+    }
+
+    private static NativeUsage fromOtelGenAi(VariantInput input) {
+        var keys = input.keys();
+        long cacheRead = keys.get("cache_read.input_tokens");
+        long cacheWrite = keys.get("cache_creation.input_tokens");
+        long outputTokens = keys.first("output_tokens", "completion_tokens");
+        return builder(input)
+                .inputTokens(input.excludingCache(keys.first("input_tokens", "prompt_tokens"), cacheRead + cacheWrite,
+                        outputTokens))
+                .cacheReadInputTokens(cacheRead)
+                .cacheWriteInputTokens(cacheWrite)
+                .outputTokens(outputTokens)
+                .build();
     }
 
     private static NativeUsage fromConverse(VariantInput input) {
