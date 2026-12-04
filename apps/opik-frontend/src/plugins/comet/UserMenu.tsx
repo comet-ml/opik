@@ -101,6 +101,11 @@ const UserMenu = () => {
   const isLLMOnlyOrganization =
     organization?.role === ORGANIZATION_ROLE_TYPE.opik;
 
+  // the Comet backend refuses api keys for read-only roles
+  const isReadOnlyRole =
+    organization?.role === ORGANIZATION_ROLE_TYPE.viewOnly ||
+    organization?.role === ORGANIZATION_ROLE_TYPE.auditor;
+
   const renderAvatar = (clickable = false) => {
     return (
       <Avatar className={cn("size-6", clickable && "cursor-pointer")}>
@@ -175,7 +180,7 @@ const UserMenu = () => {
                 </DropdownMenuItem>
               </a>
             ) : null}
-            {organization?.role !== ORGANIZATION_ROLE_TYPE.viewOnly ? (
+            {!isReadOnlyRole ? (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger className="cursor-pointer">
                   <KeyRound className="mr-2 size-4" />
