@@ -196,7 +196,8 @@ install, generate or sync, and it works the same in every clone and git worktree
   `claude mcp add --scope local` or your own `~/.cursor/mcp.json`.
 - Personal skills, agents and instructions do not go in the repo: use `~/.claude/` (or your tool's user folder)
   and `CLAUDE.local.md`, which is git-ignored.
-- **Upgrading a clone that used the old `make claude` / `make codex`:** before you pull, copy anything personal out
-  of `.claude/` and `.mcp.json` (the pull replaces them without asking). After the pull, delete the leftovers that
+- **Before you pull this change:** move any `CLAUDE.md` you wrote yourself to `CLAUDE.local.md` (it was git-ignored;
+  the pull replaces it with a symlink). If you used the old `make claude` / `make codex`, also copy anything personal
+  out of `.claude/` and `.mcp.json` (the pull replaces them without asking). After the pull, delete the leftovers that
   agents would still load: `rm -rf .claude/rules .claude/commands .agents/generated AGENTS.override.md`.
 - Git hooks: `make hooks` (installs the pre-commit framework hook; see Code quality above)
