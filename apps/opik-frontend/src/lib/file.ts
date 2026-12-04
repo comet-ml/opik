@@ -195,3 +195,107 @@ export const validateDatasetUploadFile = (
   }
   return { file, format };
 };
+
+export const TRAINING_DATASET_ACCEPTED_TYPES = ".jsonl";
+/** The rows checked before the upload: enough to catch the wrong file, not the whole file. */
+export const TRAINING_DATASET_HEAD_BYTES = 64 * 1024;
+const MAX_REPORTED_ROW_ERRORS = 5;
+const TRAINING_DATASET_LABELS = ["yes", "no"];
+
+export type TrainingDatasetValidation = {
+  file?: File;
+  errors?: string[];
+};
+
+const describeJsonValue = (value: unknown): string => {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "a list";
+  if (typeof value === "string") return "a string";
+  if (typeof value === "number") return "a number";
+  return `a ${typeof value}`;
+};
+
+const validateTrainingRow = (
+  line: string,
+  lineNumber: number,
+  maxTextLength: number,
+): string | undefined => {
+  let row: unknown;
+  try {
+    row = JSON.parse(line);
+  } catch {
+    return `Line ${lineNumber}: not valid JSON. Each line must be its own JSON object, for example {"text": "…", "label": "yes"}.`;
+  }
+
+  if (typeof row !== "object" || row === null || Array.isArray(row)) {
+    return `Line ${lineNumber}: expected a JSON object, found ${describeJsonValue(row)}.`;
+  }
+
+  const { text, label } = row as Record<string, unknown>;
+  if (typeof text !== "string" || text.trim() === "") {
+    return `Line ${lineNumber}: "text" must be a non-empty string.`;
+  }
+  if ([...text].length > maxTextLength) {
+    return `Line ${lineNumber}: "text" is longer than ${maxTextLength.toLocaleString()} characters.`;
+  }
+  // Yes means the text violates: a file labelled the other way round trains a classifier that is
+  // confidently backwards and passes every smoke test, so the wording says which way is which.
+  if (typeof label !== "string" || !TRAINING_DATASET_LABELS.includes(label)) {
+    return `Line ${lineNumber}: "label" must be "yes" or "no", where yes means the text violates the rule.`;
+  }
+
+  return undefined;
+};
+
+/**
+ * Checks a training dataset before anything is uploaded: its size, its extension, and the rows in
+ * the first {@link TRAINING_DATASET_HEAD_BYTES}. Deliberately partial: the row counts per label and
+ * everything else that needs the whole file stay on the server, which reports them line by line
+ * against the same field. Line numbers count from the start of the file, as the server's do.
+ */
+export const validateTrainingDatasetFile = async (
+  file: File | undefined,
+  { maxSizeMB, maxTextLength }: { maxSizeMB: number; maxTextLength: number },
+): Promise<TrainingDatasetValidation> => {
+  if (!file) return {};
+
+  if (file.size > maxSizeMB * 1024 * 1024) {
+    return { errors: [`File exceeds maximum size (${maxSizeMB}MB).`] };
+  }
+  if (!file.name.toLowerCase().endsWith(TRAINING_DATASET_ACCEPTED_TYPES)) {
+    return {
+      errors: ["File must be in .jsonl format: one JSON object per line."],
+    };
+  }
+
+  let head: string;
+  try {
+    head = await file.slice(0, TRAINING_DATASET_HEAD_BYTES).text();
+  } catch {
+    return { errors: ["Failed to read the file."] };
+  }
+
+  const isWholeFile = file.size <= TRAINING_DATASET_HEAD_BYTES;
+  const lines = head.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/);
+  if (isWholeFile && lines.every((line) => line.trim() === "")) {
+    return { errors: ["File is empty."] };
+  }
+  // The slice almost certainly cuts the last line in half, so it is left to the server.
+  if (!isWholeFile) {
+    lines.pop();
+  }
+
+  const errors: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    if (line === "") continue;
+
+    const error = validateTrainingRow(line, index + 1, maxTextLength);
+    if (error) {
+      errors.push(error);
+      if (errors.length === MAX_REPORTED_ROW_ERRORS) break;
+    }
+  }
+
+  return errors.length > 0 ? { errors } : { file };
+};

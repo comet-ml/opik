@@ -5,11 +5,13 @@ import { CheckedState } from "@radix-ui/react-checkbox";
 import { Checkbox } from "@/ui/checkbox";
 import { Description } from "@/ui/description";
 import { Label } from "@/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/ui/radio-group";
 import { Switch } from "@/ui/switch";
 import { Tag } from "@/ui/tag";
-import { TEXT_AREA_CLASSES } from "@/ui/textarea";
+import { TEXT_AREA_CLASSES, Textarea } from "@/ui/textarea";
 import { FormErrorSkeleton } from "@/ui/form";
 import { cn } from "@/lib/utils";
+import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
 import { GuardrailPolicyRuleType } from "@/types/guardrails";
 import {
   GuardrailRuleTypeDescriptionMap,
@@ -18,10 +20,9 @@ import {
   PIIEntitiesLabelMap,
   POLICY_PII_ENTITIES,
 } from "@/constants/guardrails";
-
-/** The border treatment the rest of the app puts on a field in error. */
-const ERROR_FIELD_CLASS =
-  "!border-destructive focus-visible:!border-destructive";
+import { GUARDRAIL_MODEL_PROMPT_MAX_LENGTH } from "@/constants/guardrail-models";
+import ClassifierModelSelect from "@/v2/pages-shared/guardrails/RuleConfig/ClassifierModelSelect";
+import { CUSTOM_CLASSIFIER_MODE } from "@/v2/pages-shared/guardrails/GuardrailPolicyPanel/rulesState";
 
 /** Widened so an entity stored through the API but absent from the offered list can be labelled. */
 const PII_ENTITY_LABELS: Record<string, string> = PIIEntitiesLabelMap;
@@ -146,7 +147,7 @@ const TopicsList: React.FC<TopicsListProps> = ({
         className={cn(
           TEXT_AREA_CLASSES,
           "min-h-[70px] cursor-text flex-wrap content-start gap-1 focus-within:border-primary",
-          error && ERROR_FIELD_CLASS,
+          error && FORM_ERROR_FIELD_CLASS,
         )}
         onClick={() => inputRef.current?.focus()}
       >
@@ -194,9 +195,136 @@ const TopicsList: React.FC<TopicsListProps> = ({
   );
 };
 
+type CustomClassifierProps = {
+  mode: CUSTOM_CLASSIFIER_MODE;
+  prompt: string;
+  modelId: string;
+  promptError?: string;
+  modelError?: string;
+  /**
+   * Whether the deployment fine-tunes models; undefined while the toggles have not answered. Off, the
+   * rule is a prompt and nothing else, and a stored model rule is edited as a prompt rule.
+   */
+  fineTuningEnabled: boolean | undefined;
+  onModeChange: (mode: CUSTOM_CLASSIFIER_MODE) => void;
+  onPromptChange: (prompt: string) => void;
+  onModelChange: (modelId: string) => void;
+};
+
+const JUDGES: {
+  value: CUSTOM_CLASSIFIER_MODE;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: CUSTOM_CLASSIFIER_MODE.PROMPT,
+    label: "Opik's model",
+    description:
+      "Asks your prompt as a yes/no question, with no training. Ready as soon as the policy is saved.",
+  },
+  {
+    value: CUSTOM_CLASSIFIER_MODE.MODEL,
+    label: "A fine-tuned model",
+    description:
+      "A model fine-tuned on your own labelled examples, asked with its prompt. Pick one, or fine-tune one on the Models tab.",
+  },
+];
+
+/**
+ * The custom classifier rule: what the check should flag, and which model judges it. The rule
+ * holds exactly one of a prompt and a model id, so the fields swap with the choice, but what was
+ * typed for the other is kept until the policy is saved.
+ */
+const CustomClassifier: React.FC<CustomClassifierProps> = ({
+  mode,
+  prompt,
+  modelId,
+  promptError,
+  modelError,
+  fineTuningEnabled,
+  onModeChange,
+  onPromptChange,
+  onModelChange,
+}) => {
+  // What the form sends follows the mode, so the mode follows what the member can see: with
+  // fine-tuning off, a model rule becomes a prompt rule they have to fill in.
+  useEffect(() => {
+    if (fineTuningEnabled === false && mode === CUSTOM_CLASSIFIER_MODE.MODEL) {
+      onModeChange(CUSTOM_CLASSIFIER_MODE.PROMPT);
+    }
+  }, [fineTuningEnabled, mode, onModeChange]);
+
+  const isModel =
+    fineTuningEnabled !== false && mode === CUSTOM_CLASSIFIER_MODE.MODEL;
+
+  return (
+    <>
+      {fineTuningEnabled === true && (
+        <div className="grid w-full gap-1.5">
+          <Label>Judged by</Label>
+          {/* Radios rather than a segmented control: each choice carries what it costs, and both
+              being visible at once is what makes the choice obvious. */}
+          <RadioGroup
+            value={mode}
+            onValueChange={(value) =>
+              onModeChange(value as CUSTOM_CLASSIFIER_MODE)
+            }
+          >
+            {JUDGES.map(({ value, label, description }) => (
+              <Label
+                key={value}
+                className="flex cursor-pointer items-start gap-2 font-normal"
+              >
+                <RadioGroupItem value={value} className="mt-0.5" />
+                <div>
+                  <div className="comet-body-s-accented text-foreground">
+                    {label}
+                  </div>
+                  <Description>{description}</Description>
+                </div>
+              </Label>
+            ))}
+          </RadioGroup>
+        </div>
+      )}
+      {isModel ? (
+        <ClassifierModelSelect
+          value={modelId}
+          error={modelError}
+          onChange={onModelChange}
+        />
+      ) : (
+        <div className="grid w-full gap-1">
+          <Label htmlFor="custom-classifier-prompt">What to flag</Label>
+          <Textarea
+            id="custom-classifier-prompt"
+            value={prompt}
+            placeholder="e.g. Does the text promise a refund or a discount the company does not offer?"
+            className={cn(
+              "min-h-20 text-sm",
+              promptError && FORM_ERROR_FIELD_CLASS,
+            )}
+            maxLength={GUARDRAIL_MODEL_PROMPT_MAX_LENGTH}
+            onChange={(event) => onPromptChange(event.target.value)}
+          />
+          {promptError ? (
+            <FormErrorSkeleton>{promptError}</FormErrorSkeleton>
+          ) : (
+            <Description>
+              Asked as a yes/no question about the text; yes fails the check.
+              Examples are welcome.
+            </Description>
+          )}
+        </div>
+      )}
+    </>
+  );
+};
+
 type RuleConfigComponents = {
   PIIEntities: typeof PIIEntities;
   TopicsList: typeof TopicsList;
+  CustomClassifier: typeof CustomClassifier;
 };
 
 type RuleConfigProps = {
@@ -242,5 +370,6 @@ const RuleConfig: RuleConfigComponents & React.FC<RuleConfigProps> = ({
 
 RuleConfig.PIIEntities = PIIEntities;
 RuleConfig.TopicsList = TopicsList;
+RuleConfig.CustomClassifier = CustomClassifier;
 
 export default RuleConfig;

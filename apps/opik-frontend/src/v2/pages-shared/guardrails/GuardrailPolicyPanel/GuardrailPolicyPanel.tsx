@@ -1,5 +1,5 @@
 import React, { useCallback, useId } from "react";
-import { ArrowUpRight, TriangleAlert } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 
 import { Button } from "@/ui/button";
 import { Description } from "@/ui/description";
@@ -19,7 +19,10 @@ import {
   FormMessage,
 } from "@/ui/form";
 import { cn } from "@/lib/utils";
+import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
+import WarningCallout from "@/v2/pages-shared/guardrails/WarningCallout";
 import { usePermissions } from "@/contexts/PermissionsContext";
+import useGuardrailsFineTuningEnabled from "@/api/feature-toggle/useGuardrailsFineTuningEnabled";
 import { formatDate } from "@/lib/date";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import ResizableSidePanel from "@/shared/ResizableSidePanel/ResizableSidePanel";
@@ -91,6 +94,9 @@ const GuardrailPolicyPanel: React.FunctionComponent<
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
   // One per panel: a closed panel stays in the page, and a shared id would let Save submit its form.
   const formId = useId();
+  // Without fine-tuning on the deployment a custom classifier rule is a prompt and nothing else.
+  const { isEnabled: isFineTuningEnabled, isLoaded: isFineTuningKnown } =
+    useGuardrailsFineTuningEnabled();
 
   const policyName = form.watch("name");
 
@@ -149,22 +155,18 @@ const GuardrailPolicyPanel: React.FunctionComponent<
                           placeholder="Name your policy..."
                           maxLength={POLICY_NAME_MAX_LENGTH}
                           className={cn(
-                            fieldState.error &&
-                              "!border-destructive focus-visible:!border-destructive",
+                            fieldState.error && FORM_ERROR_FIELD_CLASS,
                           )}
                           {...field}
                         />
                       </FormControl>
                       <FormMessage />
                       {isRenamed && (
-                        <div className="comet-body-xs flex items-start gap-2 rounded-md bg-warning-box-bg p-2 text-warning-box-text">
-                          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning-box-icon-text" />
-                          <span>
-                            Applications reference a policy by name. Renaming
-                            this one breaks any application still using &quot;
-                            {policy?.name}&quot;.
-                          </span>
-                        </div>
+                        <WarningCallout>
+                          Applications reference a policy by name. Renaming this
+                          one breaks any application still using &quot;
+                          {policy?.name}&quot;.
+                        </WarningCallout>
                       )}
                     </FormItem>
                   )}
@@ -312,6 +314,58 @@ const GuardrailPolicyPanel: React.FunctionComponent<
                     enabled={field.value}
                     toggleEnabled={() => field.onChange(!field.value)}
                   />
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.enabled`}
+                render={({ field }) => (
+                  <RuleConfig
+                    type={GuardrailTypes.CUSTOM_CLASSIFIER}
+                    enabled={field.value}
+                    toggleEnabled={() => field.onChange(!field.value)}
+                  >
+                    <FormField
+                      control={form.control}
+                      name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.mode`}
+                      render={({ field: mode }) => (
+                        <FormField
+                          control={form.control}
+                          name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.prompt`}
+                          render={({
+                            field: prompt,
+                            fieldState: promptState,
+                          }) => (
+                            <FormField
+                              control={form.control}
+                              name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.modelId`}
+                              render={({
+                                field: model,
+                                fieldState: modelState,
+                              }) => (
+                                <RuleConfig.CustomClassifier
+                                  mode={mode.value}
+                                  prompt={prompt.value}
+                                  modelId={model.value}
+                                  promptError={promptState.error?.message}
+                                  modelError={modelState.error?.message}
+                                  fineTuningEnabled={
+                                    isFineTuningKnown
+                                      ? isFineTuningEnabled
+                                      : undefined
+                                  }
+                                  onModeChange={mode.onChange}
+                                  onPromptChange={prompt.onChange}
+                                  onModelChange={model.onChange}
+                                />
+                              )}
+                            />
+                          )}
+                        />
+                      )}
+                    />
+                  </RuleConfig>
                 )}
               />
             </fieldset>
