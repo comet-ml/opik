@@ -7,9 +7,19 @@ import {
   inputFromChainValues,
   extractCallArgs,
   usageFromLLMResult,
+  getMessageContent,
+  outputFromToolOutput,
+  inputFromMessages,
 } from "../src/utils";
 import { Serialized } from "@langchain/core/load/serializable";
-import { AIMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  ChatMessage,
+  FunctionMessage,
+  HumanMessage,
+  SystemMessage,
+  ToolMessage,
+} from "@langchain/core/messages";
 
 describe("Utils", () => {
   describe("cleanObject", () => {
@@ -292,6 +302,121 @@ describe("Utils", () => {
 
     it("should return no usage when there is none", () => {
       expect(usageFromLLMResult([[{ text: "Hi" }]], {})).toEqual({});
+    });
+  });
+
+  describe("getMessageContent", () => {
+    it("should log a tool message with role tool and tool_call_id", () => {
+      const message = new ToolMessage({
+        content: "42",
+        tool_call_id: "call_1",
+        name: "get_weather",
+      });
+
+      expect(getMessageContent(message)).toEqual({
+        content: "42",
+        role: "tool",
+        name: "get_weather",
+        tool_call_id: "call_1",
+      });
+    });
+
+    it("should log a tool message without a name", () => {
+      const message = new ToolMessage({
+        content: "42",
+        tool_call_id: "call_1",
+      });
+
+      expect(getMessageContent(message)).toEqual({
+        content: "42",
+        role: "tool",
+        tool_call_id: "call_1",
+      });
+    });
+
+    it("should keep status and artifact of a tool message", () => {
+      const message = new ToolMessage({
+        content: "boom",
+        tool_call_id: "call_2",
+        name: "get_weather",
+        status: "error",
+        artifact: { raw: [1, 2] },
+      });
+
+      expect(getMessageContent(message)).toEqual({
+        content: "boom",
+        role: "tool",
+        name: "get_weather",
+        tool_call_id: "call_2",
+        status: "error",
+        artifact: { raw: [1, 2] },
+      });
+    });
+
+    it("should use the chat message role for generic messages", () => {
+      expect(
+        getMessageContent(new ChatMessage({ content: "hi", role: "critic" }))
+      ).toEqual({ content: "hi", role: "critic" });
+    });
+
+    it("should keep the name of generic messages as its own field", () => {
+      expect(
+        getMessageContent(
+          new ChatMessage({ content: "hi", role: "critic", name: "reviewer" })
+        )
+      ).toEqual({ content: "hi", role: "critic", name: "reviewer" });
+    });
+
+    it("should keep the output of human messages", () => {
+      expect(getMessageContent(new HumanMessage("hi"))).toEqual({
+        content: "hi",
+        role: "user",
+      });
+    });
+
+    it("should keep the output of ai messages", () => {
+      const message = new AIMessage({
+        content: "",
+        tool_calls: [{ id: "call_1", name: "get_weather", args: { a: 1 } }],
+      });
+
+      expect(getMessageContent(message)).toEqual({
+        content: "",
+        role: "assistant",
+        tool_calls: [{ id: "call_1", name: "get_weather", args: { a: 1 } }],
+      });
+    });
+
+    it("should keep the output of system messages", () => {
+      expect(getMessageContent(new SystemMessage("be brief"))).toEqual({
+        content: "be brief",
+        role: "system",
+      });
+    });
+
+    it("should keep the output of function messages", () => {
+      expect(
+        getMessageContent(
+          new FunctionMessage({ content: "ok", name: "lookup" })
+        )
+      ).toEqual({ content: "ok", role: "lookup" });
+    });
+
+    it("should log tool messages in model inputs and tool outputs", () => {
+      const message = new ToolMessage({
+        content: "42",
+        tool_call_id: "call_1",
+        name: "get_weather",
+      });
+      const expected = {
+        content: "42",
+        role: "tool",
+        name: "get_weather",
+        tool_call_id: "call_1",
+      };
+
+      expect(inputFromMessages([[message]])).toEqual({ messages: [expected] });
+      expect(outputFromToolOutput(message)).toEqual(expected);
     });
   });
 });

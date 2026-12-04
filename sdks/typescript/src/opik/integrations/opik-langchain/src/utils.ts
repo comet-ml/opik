@@ -1,6 +1,11 @@
 import { Serialized } from "@langchain/core/load/serializable";
 import { Generation, ChatGeneration, LLMResult } from "@langchain/core/outputs";
-import { AIMessage, BaseMessage, ToolMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  BaseMessage,
+  ChatMessage,
+  ToolMessage,
+} from "@langchain/core/messages";
 import { ChainValues } from "@langchain/core/utils/types";
 import {
   ContentContainer,
@@ -60,14 +65,19 @@ export const safeParseSerializedJson = (value: string) => {
 export const getMessageContent = (
   message: BaseMessage,
 ): Record<string, unknown> => {
-  let role = message.name ?? message.getType();
+  const type = message.getType();
+  let role: string = message.name ?? type;
 
-  if (message.getType() === "human") {
+  if (type === "human") {
     role = "user";
-  } else if (message.getType() === "ai") {
+  } else if (type === "ai") {
     role = "assistant";
-  } else if (message.getType() === "system") {
+  } else if (type === "system") {
     role = "system";
+  } else if (type === "tool") {
+    role = "tool";
+  } else if (type === "generic") {
+    role = (message as ChatMessage).role;
   }
 
   const additionalProps: Record<string, unknown> = {};
@@ -76,6 +86,12 @@ export const getMessageContent = (
   if ("tool_calls" in msg) additionalProps.tool_calls = msg.tool_calls;
   if ("status" in msg) additionalProps.status = msg.status;
   if ("artifact" in msg) additionalProps.artifact = msg.artifact;
+  if (type === "tool" || type === "generic") {
+    additionalProps.name = message.name;
+  }
+  if (type === "tool") {
+    additionalProps.tool_call_id = msg.tool_call_id;
+  }
 
   return cleanObject({
     content: message.content,
