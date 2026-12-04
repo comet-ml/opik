@@ -153,7 +153,7 @@ def setup_logging(
         )
         try:
             banner.encode(console.encoding)
-        except UnicodeEncodeError:
+        except (UnicodeEncodeError, LookupError):
             banner = version_line
         console.print(banner)
 

@@ -68,19 +68,25 @@ def test_setup_logging_honours_env_override(monkeypatch: pytest.MonkeyPatch) -> 
     assert package_logger.level == logging.ERROR
 
 
-@pytest.mark.parametrize("encoding, show_art", [("cp1252", False), ("utf-8", True)])
+@pytest.mark.parametrize(
+    "encoding, show_art",
+    [("cp1252", False), ("utf-8", True), ("utf-8:replace", False)],
+)
 def test_setup_logging_banner__output_encoding__prints_compatible_banner(
     monkeypatch: pytest.MonkeyPatch, encoding: str, show_art: bool
 ) -> None:
     monkeypatch.delenv(OPIK_OPTIMIZER_NO_BANNER_ENV, raising=False)
-    with TextIOWrapper(BytesIO(), encoding=encoding) as stream:
+    codec = encoding.partition(":")[0]
+    output = BytesIO()
+    with TextIOWrapper(output, encoding=codec) as stream:
         console = Console(file=stream, color_system=None)
         with monkeypatch.context() as patch_console:
             patch_console.setattr(optimizer_logging, "get_console", lambda: console)
+            patch_console.setattr(Console, "encoding", property(lambda _: encoding))
             setup_logging(force=True)
 
         stream.flush()
-        banner = stream.buffer.getvalue().decode(encoding)
+        banner = output.getvalue().decode(codec)
 
     assert "Opik Optimizer SDK Version:" in banner
     assert ("░██" in banner) is show_art
