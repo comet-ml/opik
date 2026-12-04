@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import * as utils from "@/lib/utils";
 import {
+  detectBase64MimeType,
   extractWrappedAttachmentPlaceholder,
   isBackendAttachmentPlaceholder,
   isImageBase64String,
@@ -964,5 +965,39 @@ describe("isBackendAttachmentPlaceholder", () => {
         "data:image/jpeg;base64,[input-attachment-1-2-sdk.jpg]",
       ),
     ).toBe(false);
+  });
+});
+
+describe("detectBase64MimeType", () => {
+  it.each([
+    ["png", "iVBORw0KGgoAAAAAAAAAAA==", "image/png"],
+    ["jpeg", "/9j/4AAAAAAAAAAA", "image/jpeg"],
+    ["gif", "R0lGODlhAAAAAAAA", "image/gif"],
+    ["webp (RIFF WEBP)", "UklGRiQAAABXRUJQVlA4IA==", "image/webp"],
+    ["wav (RIFF WAVE)", "UklGRiQAAABXQVZFZm10IA==", "audio/wav"],
+    ["mp3 with an ID3 tag", "SUQzBAAAAAAAAAAA", "audio/mpeg"],
+    ["mp3 frame", "//uQxAAAAAAAAAAA", "audio/mpeg"],
+    ["ogg", "T2dnUwACAAAAAAAA", "audio/ogg"],
+    ["flac", "ZkxhQwAAAAAAAAAA", "audio/flac"],
+    ["webm", "GkXfowAAAAAAAAAA", "audio/webm"],
+    ["MPEG-2 mp3 frame without an ID3 tag", "//NkxAAAAAAAAAAA", "audio/mpeg"],
+    ["MPEG-2.5 mp3 frame", "/+NkxAAAAAAAAAAA", "audio/mpeg"],
+    ["AAC ADTS (MPEG-4)", "//FQgAIf/AAAAAAA", "audio/aac"],
+    ["AAC ADTS (MPEG-2)", "//lQgAIf/AAAAAAA", "audio/aac"],
+    ["m4a (ftyp M4A)", "AAAAIGZ0eXBNNEEgAAAAAA==", "audio/mp4"],
+    ["mp4 (ftyp isom)", "AAAAIGZ0eXBpc29tAAACAA==", "video/mp4"],
+  ])("detects %s", (_, base64, expected) => {
+    expect(detectBase64MimeType(base64)).toBe(expected);
+  });
+
+  it.each([
+    ["an unknown RIFF format (AVI)", "UklGRiQAAABBVkkgTElTVA=="],
+    ["an unknown signature", "aGVsbG8gd29ybGQh"],
+    ["an empty string", ""],
+    ["an undecodable RIFF payload", "UklGR!!!"],
+    ["an undecodable payload", "!!!!"],
+    ["a frame sync with the reserved layer bits", "/+FQgAIf/AAAAAAA"],
+  ])("returns undefined for %s", (_, base64) => {
+    expect(detectBase64MimeType(base64)).toBeUndefined();
   });
 });
