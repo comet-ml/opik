@@ -58,9 +58,9 @@ public class GuardrailTrainingRunsJob extends Job implements InterruptableJob {
         Disposable disposable = lockService.bestEffortLock(
                 LEADER_LOCK,
                 Mono.fromRunnable(() -> {
-                    int written = trainingService.poll();
-                    if (written > 0) {
-                        log.info("Guardrail training runs poll wrote '{}' runs", written);
+                    int moved = trainingService.poll();
+                    if (moved > 0) {
+                        log.info("Guardrail training runs poll moved '{}' runs", moved);
                     }
                 }),
                 Mono.fromRunnable(

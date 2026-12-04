@@ -108,7 +108,8 @@ public interface GuardrailTrainingService {
      * One poll of the runs in flight, by the poll job: reads their views from opik-inference in one status call per
      * {@code inference.limits.maxStatusRunIds} runs and writes what changed; submits again a QUEUED run opik-inference
      * does not know, fails as lost a RUNNING one it stopped reporting, both after the grace period; and trains a
-     * retryable failure again as a new attempt. Returns how many runs it wrote.
+     * retryable failure again as a new attempt. Returns how many runs moved: changed status, were submitted again or
+     * failed as lost.
      */
     int poll();
 }
@@ -329,7 +330,8 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
                 var view = views.get(run.id());
                 if (view != null) {
                     var status = apply(run, view, metadata(run), RequestContext.SYSTEM_USER);
-                    if (status.isPresent()) {
+                    // Written every poll, as the grace period counts from the row's last write; counted when it moved.
+                    if (status.filter(moved -> moved != run.status()).isPresent()) {
                         written++;
                     }
                     if (status.filter(GuardrailTrainingRunStatus::isFinal).isPresent()) {
