@@ -2,6 +2,7 @@ package com.comet.opik.infrastructure.ratelimit;
 
 import com.comet.opik.infrastructure.RateLimitConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.google.common.hash.Hashing;
 import com.google.common.net.HttpHeaders;
 import jakarta.inject.Provider;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,6 +16,7 @@ import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import org.aopalliance.intercept.MethodInvocation;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -28,6 +30,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Mono;
 
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -306,9 +309,22 @@ class RateLimitInterceptorTest {
         }
 
         static Stream<Arguments> invokeUsesDeviceIdWhenPresentAndApiKeyOtherwise() {
+            String apiKey = RandomStringUtils.secure().nextAlphanumeric(32);
             return Stream.of(
-                    Arguments.of("device-id", "api-key", "device-id"),
-                    Arguments.of(null, "api-key", "api-key"));
+                    Arguments.of("device-id", apiKey, "device-id"),
+                    Arguments.of(null, apiKey, sha256Hex(apiKey)),
+                    // A caller authenticated without an API key keeps the bucket it always had.
+                    Arguments.of(null, null, "null"));
+        }
+
+        @Test
+        void replaceLimitVariables_resolvesApiKeyPlaceholderToItsDigest() throws Exception {
+            String apiKey = RandomStringUtils.secure().nextAlphanumeric(32);
+            when(requestContextProvider.get()).thenReturn(requestContext);
+            when(requestContext.getApiKey()).thenReturn(apiKey);
+
+            assertThat(replaceLimitVariables("ollieStateUpload:{apiKey}"))
+                    .isEqualTo("ollieStateUpload" + sha256Hex(apiKey));
         }
     }
 
@@ -317,6 +333,10 @@ class RateLimitInterceptorTest {
         Method method = RateLimitInterceptor.class.getDeclaredMethod("getClientIp");
         method.setAccessible(true);
         return (String) method.invoke(interceptor);
+    }
+
+    private static String sha256Hex(String value) {
+        return Hashing.sha256().hashString(value, StandardCharsets.UTF_8).toString();
     }
 
     // Helper method to access private replaceLimitVariables method

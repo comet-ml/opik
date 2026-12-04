@@ -27,6 +27,7 @@ import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.RateLimitConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.google.common.hash.Hashing;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.reactivex.rxjava3.internal.operators.single.SingleDelay;
@@ -65,6 +66,7 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -279,6 +281,27 @@ class RateLimitE2ETest {
     }
 
     @Test
+    @DisplayName("Rate limit: When using apiKey, Then the bucket is named after its digest and no Redis key holds the apiKey")
+    void rateLimit__whenUsingApiKey__thenNoRedisKeyHoldsIt(RedissonReactiveClient redisClient) {
+
+        String apiKey = UUID.randomUUID().toString();
+        String user = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        String workspaceName = UUID.randomUUID().toString();
+
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId, user);
+
+        assertThat(triggerBatchCallsWithApiKey(1, UUID.randomUUID().toString(), apiKey, workspaceName))
+                .isEqualTo(Map.of(HttpStatus.SC_NO_CONTENT, 1L));
+
+        List<String> keys = redisClient.getKeys().getKeys().collectList().block();
+
+        assertThat(keys)
+                .anyMatch(key -> key.contains("rate-limit:general_events-" + sha256Hex(apiKey)))
+                .noneMatch(key -> key.contains(apiKey));
+    }
+
+    @Test
     @DisplayName("Rate limit: When the counter is left without a TTL and the permits set is empty, Then fail open and self-heal")
     void rateLimit__whenCounterHasNoTtlAndPermitsAreEmpty__thenFailOpenAndSelfHeal(
             RedissonReactiveClient redisClient) {
@@ -297,7 +320,7 @@ class RateLimitE2ETest {
 
         // No API produces this state: the old header path's SET dropped the counter's TTL, then the permits set
         // expired first. The acquire script errors on it before its own pexpire, so only expireIfNotSet heals it.
-        String generalBucket = "{rate-limit:%s-%s}".formatted(RateLimited.GENERAL_EVENTS, apiKey);
+        String generalBucket = "{rate-limit:%s-%s}".formatted(RateLimited.GENERAL_EVENTS, sha256Hex(apiKey));
         redisClient.getBucket(generalBucket + ":value", LongCodec.INSTANCE).set(0L).block();
         redisClient.getKeys().delete(generalBucket + ":permits").block();
 
@@ -1037,4 +1060,7 @@ class RateLimitE2ETest {
         assertThat(responseMap.get(HttpStatus.SC_NO_CONTENT)).isEqualTo(SINGLE_TRACING_OPS_LIMIT_VALUE - 1); // 2 successes
     }
 
+    private static String sha256Hex(String value) {
+        return Hashing.sha256().hashString(value, StandardCharsets.UTF_8).toString();
+    }
 }
