@@ -1,20 +1,9 @@
+import { escapePromptData, fillPromptTemplate } from "../promptHelpers";
 import { FewShotExampleHallucination } from "../types";
 
 /**
  * Context hallucination template - evaluates if output is faithful to provided context
  */
-/**
- * Escapes caller-provided wrapper-closing tags so caller content cannot close
- * the data wrapper and inject instructions into the judge prompt. The rest of
- * the value is passed through verbatim so the judged content is unchanged.
- */
-const WRAPPER_CLOSE_TAG_PATTERN =
-  /<\/(opik_(?:input|context|output|solution))\s*>/gi;
-
-function escapePromptData(value: string): string {
-  return value.replace(WRAPPER_CLOSE_TAG_PATTERN, "&lt;/$1&gt;");
-}
-
 const CONTEXT_HALLUCINATION_TEMPLATE = `You are an expert judge tasked with evaluating the faithfulness of an AI-generated answer to the given context. Analyze the provided INPUT, CONTEXT, and OUTPUT to determine if the OUTPUT contains any hallucinations or unfaithful information.
 
 Guidelines:
@@ -148,10 +137,12 @@ export function generateQueryWithContext(
 ): string {
   const examplesStr = formatExamples(fewShotExamples, true);
 
-  return CONTEXT_HALLUCINATION_TEMPLATE.replace("{examples_str}", examplesStr)
-    .replace("{input}", escapePromptData(input))
-    .replace("{context}", escapePromptData(JSON.stringify(context)))
-    .replace("{output}", escapePromptData(output));
+  return fillPromptTemplate(CONTEXT_HALLUCINATION_TEMPLATE, {
+    examples_str: examplesStr,
+    input: escapePromptData(input),
+    context: escapePromptData(JSON.stringify(context)),
+    output: escapePromptData(output),
+  });
 }
 
 /**
@@ -169,7 +160,9 @@ export function generateQueryWithoutContext(
 ): string {
   const examplesStr = formatExamples(fewShotExamples, false);
 
-  return OUTPUT_HALLUCINATION_TEMPLATE.replace("{examples_str}", examplesStr)
-    .replace("{input}", escapePromptData(input))
-    .replace("{output}", escapePromptData(output));
+  return fillPromptTemplate(OUTPUT_HALLUCINATION_TEMPLATE, {
+    examples_str: examplesStr,
+    input: escapePromptData(input),
+    output: escapePromptData(output),
+  });
 }

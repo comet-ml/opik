@@ -1,14 +1,4 @@
-/**
- * Escapes caller-provided wrapper-closing tags so caller content cannot close
- * the data wrapper and inject instructions into the judge prompt. The rest of
- * the value is passed through verbatim so the judged content is unchanged.
- */
-const WRAPPER_CLOSE_TAG_PATTERN =
-  /<\/(opik_(?:input|context|output|solution))\s*>/gi;
-
-function escapePromptData(value: string): string {
-  return value.replace(WRAPPER_CLOSE_TAG_PATTERN, "&lt;/$1&gt;");
-}
+import { escapePromptData, fillPromptTemplate } from "../promptHelpers";
 
 const G_EVAL_COT_TEMPLATE = `*** TASK:
 Based on the following task description and evaluation criteria,
@@ -49,10 +39,10 @@ export function generateCoTPrompt(
   taskIntroduction: string,
   evaluationCriteria: string,
 ): string {
-  return G_EVAL_COT_TEMPLATE.replace(
-    "{task_introduction}",
-    taskIntroduction,
-  ).replace("{evaluation_criteria}", evaluationCriteria);
+  return fillPromptTemplate(G_EVAL_COT_TEMPLATE, {
+    task_introduction: taskIntroduction,
+    evaluation_criteria: evaluationCriteria,
+  });
 }
 
 export function generateQueryPrompt(
@@ -61,8 +51,10 @@ export function generateQueryPrompt(
   chainOfThought: string,
   output: string,
 ): string {
-  return G_EVAL_QUERY_TEMPLATE.replace("{task_introduction}", taskIntroduction)
-    .replace("{evaluation_criteria}", evaluationCriteria)
-    .replace("{chain_of_thought}", chainOfThought)
-    .replace("{input}", escapePromptData(output));
+  return fillPromptTemplate(G_EVAL_QUERY_TEMPLATE, {
+    task_introduction: taskIntroduction,
+    evaluation_criteria: evaluationCriteria,
+    chain_of_thought: chainOfThought,
+    input: escapePromptData(output),
+  });
 }
