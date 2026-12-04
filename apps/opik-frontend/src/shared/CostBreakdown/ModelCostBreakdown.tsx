@@ -35,6 +35,7 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
   const {
     data: resolution,
     isPending,
+    isRevalidating,
     isError,
   } = useModelPriceResolve(
     {
@@ -58,7 +59,9 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
   if (isError) {
     return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
   }
-  if (isPending || !resolution) return <CostLinesSkeleton />;
+  if (isPending || isRevalidating || !resolution) {
+    return <CostLinesSkeleton />;
+  }
 
   const breakdown = priceGroup(group, resolution);
   const spanCount = group.spans.length;

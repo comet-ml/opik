@@ -100,6 +100,7 @@ const SpanCostBreakdown: React.FC<SpanCostBreakdownProps> = ({ span }) => {
   const {
     data: resolution,
     isPending,
+    isRevalidating,
     isError,
   } = useModelPriceResolve(
     {
@@ -128,7 +129,9 @@ const SpanCostBreakdown: React.FC<SpanCostBreakdownProps> = ({ span }) => {
     if (isError) {
       return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
     }
-    if (isPending || !resolution) return <CostLinesSkeleton />;
+    if (isPending || isRevalidating || !resolution) {
+      return <CostLinesSkeleton />;
+    }
     return <SpanPrices span={span} origin={origin} resolution={resolution} />;
   };
 

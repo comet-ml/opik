@@ -86,6 +86,18 @@ describe("SpanCostBreakdown", () => {
     });
   });
 
+  it("holds a cached answer back while it is being checked again", () => {
+    resolve.mockReturnValue({
+      data: OVERRIDE,
+      isPending: false,
+      isRevalidating: true,
+    });
+    render(<SpanCostBreakdown span={span} />);
+
+    expect(screen.queryByText("· Still current")).toBeNull();
+    expect(screen.queryByText("Calculation details")).toBeNull();
+  });
+
   it("shows a rate with enough decimals to check the cost by hand", () => {
     resolve.mockReturnValue({
       data: {
