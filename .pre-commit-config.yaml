@@ -87,6 +87,7 @@ repos:
             --disable-error-code,
             misc,
           ]
+        additional_dependencies: [types-PyYAML]
       - id: mypy
         name: 🤖 mypy — optimizer
         files: ^sdks/opik_optimizer
@@ -449,6 +450,29 @@ repos:
         # workflow / composite action to this leg by path. Covers both workflows
         # and composite `action.yml`/`action.yaml` files (zizmor audits both).
         files: (^\.github/workflows/.+\.(yml|yaml)$)|((^|/)action\.(yml|yaml)$)
+
+  - repo: local
+    hooks:
+      - id: report-secret-check-tests
+        name: 🧪 report secret check tests
+        entry: python3 .github/scripts/test_check_reports_for_secrets.py
+        language: system
+        files: ^\.github/scripts/(test_)?check_reports_for_secrets\.py$
+        pass_filenames: false
+      - id: workflow-artifact-secret-scan
+        name: 🔒 artifact secret scan — github workflows
+        entry: python scripts/check_workflow_artifact_secrets.py
+        language: python
+        additional_dependencies: [pyyaml==6.0.3]
+        files: ^\.github/(workflows|actions)/.+\.(yml|yaml)$|^\.github/artifact-secret-scan\.yml$|^scripts/check_workflow_artifact_secrets\.py$
+        pass_filenames: false
+      - id: workflow-artifact-secret-scan-tests
+        name: 🧪 artifact secret scan tests
+        entry: python scripts/test_check_workflow_artifact_secrets.py
+        language: python
+        additional_dependencies: [pyyaml==6.0.3]
+        files: ^scripts/(test_)?check_workflow_artifact_secrets\.py$
+        pass_filenames: false
 
   # ---------------------------------------------------------------------------
   # Java backend — semgrep, running this repo's own rules from .semgrep/ (no

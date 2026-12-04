@@ -209,7 +209,7 @@ export class GuardrailModelsClient {
     }
 
     /**
-     * Create a guardrail model and start its first training run from a labelled JSONL file
+     * Create a guardrail model from its config and start its first training run from a labelled JSONL file; a rule can use the model once a training run completes
      *
      * @param {OpikApi.CreateGuardrailModelRequest} request
      * @param {GuardrailModelsClient.RequestOptions} requestOptions - Request-specific configuration.
@@ -224,7 +224,9 @@ export class GuardrailModelsClient {
      *     import { createReadStream } from "fs";
      *     await client.guardrailModels.createGuardrailModel({
      *         name: "name",
-     *         description: "description",
+     *         config: {
+     *             prompt: "prompt"
+     *         },
      *         file: {
      *             "key": "value"
      *         }
@@ -243,7 +245,19 @@ export class GuardrailModelsClient {
     ): Promise<core.WithRawResponse<void>> {
         const _body = await core.newFormData();
         _body.append("name", request.name);
-        _body.append("description", request.description);
+        if (request.description != null) {
+            _body.append("description", request.description);
+        }
+
+        _body.append(
+            "config",
+            toJson(
+                serializers.GuardrailModelConfig.jsonOrThrow(request.config, {
+                    unrecognizedObjectKeys: "strip",
+                    omitUndefined: true,
+                }),
+            ),
+        );
         _body.append("file", toJson(request.file));
         const _maybeEncodedRequest = await _body.getRequest();
         const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
@@ -477,7 +491,7 @@ export class GuardrailModelsClient {
     }
 
     /**
-     * Update a guardrail model's description; its name never changes
+     * Update a guardrail model's description, its config or both; what is absent stays as it is, a blank description removes it, and the name never changes. A new config applies from the next check, with no retrain
      *
      * @param {string} id
      * @param {OpikApi.GuardrailModelUpdate} request
@@ -489,13 +503,11 @@ export class GuardrailModelsClient {
      * @throws {@link OpikApi.ServiceUnavailableError}
      *
      * @example
-     *     await client.guardrailModels.updateGuardrailModel("id", {
-     *         description: "description"
-     *     })
+     *     await client.guardrailModels.updateGuardrailModel("id")
      */
     public updateGuardrailModel(
         id: string,
-        request: OpikApi.GuardrailModelUpdate,
+        request: OpikApi.GuardrailModelUpdate = {},
         requestOptions?: GuardrailModelsClient.RequestOptions,
     ): core.HttpResponsePromise<void> {
         return core.HttpResponsePromise.fromPromise(this.__updateGuardrailModel(id, request, requestOptions));
@@ -503,7 +515,7 @@ export class GuardrailModelsClient {
 
     private async __updateGuardrailModel(
         id: string,
-        request: OpikApi.GuardrailModelUpdate,
+        request: OpikApi.GuardrailModelUpdate = {},
         requestOptions?: GuardrailModelsClient.RequestOptions,
     ): Promise<core.WithRawResponse<void>> {
         const _headers: core.Fetcher.Args["headers"] = mergeHeaders(

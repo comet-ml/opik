@@ -121,6 +121,11 @@ Add individual items or batches. Items can include item-level assertions that ar
   ```
 </CodeBlocks>
 
+<Tip>
+  To keep your test items in a JSON or YAML file next to your code, see
+  [Sync test suites from a file](/evaluation/advanced/sync_test_suites).
+</Tip>
+
 ### Define the task and run
 
 The task function receives each item's `data` and must return an object with `input` and `output` keys:
@@ -259,6 +264,9 @@ Each run creates a separate experiment in Opik, making it easy to compare result
   await suite.delete([items[0].id]);
   ```
 </CodeBlocks>
+
+If you keep the test items in a file, `suite.sync` adds, updates and deletes items so that the suite matches the
+file. See [Sync test suites from a file](/evaluation/advanced/sync_test_suites).
 
 ## How assertions are judged
 

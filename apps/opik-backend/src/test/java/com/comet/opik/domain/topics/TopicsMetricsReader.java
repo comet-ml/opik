@@ -62,7 +62,7 @@ public final class TopicsMetricsReader {
     }
 
     /** The metric's total over the points whose attributes hold every given key and value pair. */
-    static double sum(InMemoryMetricReader reader, String name, String... pairs) {
+    public static double sum(InMemoryMetricReader reader, String name, String... pairs) {
         return points(reader, name).stream()
                 .filter(point -> IntStream.range(0, pairs.length / 2)
                         .allMatch(i -> pairs[2 * i + 1].equals(point.get(pairs[2 * i]))))

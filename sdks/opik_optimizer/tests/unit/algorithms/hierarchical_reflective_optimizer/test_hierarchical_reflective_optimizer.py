@@ -3,7 +3,9 @@
 from unittest.mock import MagicMock
 
 import pytest
+from opik.evaluation import test_case, test_result
 from opik.evaluation.evaluation_result import EvaluationResult
+from opik.evaluation.metrics.score_result import ScoreResult
 
 from opik_optimizer import (
     ChatPrompt,
@@ -26,6 +28,24 @@ def _mock_experiment_result(score: float) -> MagicMock:
     score_result = MagicMock(value=score)
     test_result = MagicMock(score_results=[score_result])
     return MagicMock(spec=EvaluationResult, test_results=[test_result])
+
+
+def _evaluation_result(score: float, metric_name: str) -> EvaluationResult:
+    item_result = test_result.TestResult(
+        test_case=test_case.TestCase(
+            trace_id="trace", dataset_item_id="item", task_output={}
+        ),
+        score_results=[ScoreResult(name=metric_name, value=score)],
+        trial_id=0,
+    )
+    return EvaluationResult(
+        experiment_id="experiment",
+        dataset_id="dataset",
+        experiment_name=None,
+        test_results=[item_result],
+        experiment_url=None,
+        trial_count=1,
+    )
 
 
 class TestHierarchicalReflectiveOptimizerOptimizePrompt:
@@ -229,3 +249,76 @@ class TestHierarchicalReflectiveOptimizerCounters:
         assert result.details["trials_completed"] == 1
         assert len(result.history) == 1
         assert result.history[0]["trials_completed"] == 1
+
+
+class TestHierarchicalReflectiveOptimizerEarlyStop:
+    @pytest.mark.parametrize(
+        "skip_perfect_score,max_trials,improved_score,finish_reason",
+        [
+            (True, 5, 1.0, "perfect_score"),
+            (False, 1, 0.7, "max_trials"),
+            # A gain below convergence_threshold must not relabel the stop.
+            (False, 1, 0.502, "max_trials"),
+            # The same gain with trials left converges and keeps the winner.
+            (False, 5, 0.502, "no_improvement"),
+        ],
+    )
+    def test_winning_candidate_ends_run__returns_winning_prompt(
+        self,
+        mock_optimization_context,
+        monkeypatch: pytest.MonkeyPatch,
+        simple_chat_prompt,
+        mock_dataset,
+        sample_dataset_items,
+        sample_metric,
+        skip_perfect_score,
+        max_trials,
+        improved_score,
+        finish_reason,
+    ) -> None:
+        mock_optimization_context()
+        optimizer = HierarchicalReflectiveOptimizer(
+            model="gpt-4o-mini", verbose=0, skip_perfect_score=skip_perfect_score
+        )
+        analysis = HierarchicalRootCauseAnalysis(
+            total_test_cases=1,
+            num_batches=1,
+            unified_failure_modes=[
+                FailureMode(name="Failure", description="desc", root_cause="cause")
+            ],
+            synthesis_notes="Test",
+        )
+        improved = ChatPrompt(name="test-prompt", system="Improved.", user="{question}")
+
+        # Scored through evaluate_with_result, as in production.
+        def evaluate_prompt(**kwargs):
+            score = improved_score if improved in kwargs["prompt"].values() else 0.5
+            return _evaluation_result(score, sample_metric.__name__)
+
+        monkeypatch.setattr(optimizer, "evaluate_prompt", evaluate_prompt)
+        monkeypatch.setattr(
+            optimizer,
+            "_hierarchical_root_cause_analysis",
+            lambda evaluation_result: analysis,
+        )
+        monkeypatch.setattr(optimizer, "_improve_prompt", lambda **kwargs: None)
+        monkeypatch.setattr(
+            optimizer,
+            "_build_improved_candidates",
+            lambda response, original, best_prompts, context: [
+                {name: improved for name in best_prompts}
+            ],
+        )
+
+        result = optimizer.optimize_prompt(
+            prompt=simple_chat_prompt,
+            dataset=mock_dataset(sample_dataset_items),
+            metric=sample_metric,
+            max_trials=max_trials,
+        )
+
+        assert isinstance(result.prompt, ChatPrompt)
+        assert result.prompt.system == "Improved."
+        assert result.score == improved_score
+        assert result.history[-1]["best_score"] == improved_score
+        assert result.details["finish_reason"] == finish_reason

@@ -49,6 +49,7 @@ export enum WIDGET_TYPE {
   EXPERIMENTS_FEEDBACK_SCORES = "experiments_feedback_scores",
   EXPERIMENT_LEADERBOARD = "experiment_leaderboard",
   OLLIE_CHART = "ollie_chart",
+  VIEW = "view",
 }
 
 export enum WIDGET_CATEGORY {
@@ -173,9 +174,19 @@ export interface OllieChartWidgetType {
   } & Record<string, unknown>;
 }
 
+export interface ViewWidgetType {
+  type: WIDGET_TYPE.VIEW;
+  config: {
+    view_id?: string;
+    version?: number;
+    view_state?: { version: number; state: Record<string, unknown> };
+  } & Record<string, unknown>;
+}
+
 type WidgetConfigUnion =
   | ProjectMetricsWidget
   | OllieChartWidgetType
+  | ViewWidgetType
   | TextMarkdownWidget
   | ProjectStatsCardWidget
   | ExperimentsFeedbackScoresWidgetType

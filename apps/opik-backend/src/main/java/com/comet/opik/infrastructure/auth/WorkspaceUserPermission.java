@@ -21,6 +21,7 @@ public enum WorkspaceUserPermission {
 
     ONLINE_EVALUATION_RULE_UPDATE("online_evaluation_rule_update"),
     ALERT_UPDATE("alert_update"),
+    GUARDRAIL_POLICY_UPDATE("guardrail_policy_update"),
 
     /**
      * Reading stored content rather than a redacted view of it. Not named for traces: it gates every stored
