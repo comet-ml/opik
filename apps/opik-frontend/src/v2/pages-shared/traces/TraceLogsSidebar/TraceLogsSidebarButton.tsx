@@ -10,7 +10,6 @@ import { TraceLogsViewConfig } from "@/v2/pages-shared/traces/TraceLogsView/Trac
 import { useTraceLogsSidebarControls } from "./useTraceLogsSidebarControls";
 import { LOGS_SOURCE } from "@/types/traces";
 import { Filter } from "@/types/filters";
-import { DateRangePreset } from "@/shared/DateRangeSelect";
 
 type TraceLogsSidebarButtonProps = {
   projectId: string;
@@ -34,11 +33,7 @@ type TraceLogsSidebarButtonProps = {
   // mounted once for the page instead of once per row (which would race on the shared tls_* state).
   renderSidebar?: boolean;
   stopClickPropagation?: boolean;
-  // Date range the view opens on, overriding the range it last kept.
-  dateRange?: DateRangePreset;
   onOpen?: () => void;
-  // Applied to the "link" trigger, for hosts whose link sits in denser text.
-  className?: string;
 };
 
 const TraceLogsSidebarButton: React.FunctionComponent<
@@ -56,9 +51,7 @@ const TraceLogsSidebarButton: React.FunctionComponent<
   viewConfig,
   renderSidebar = true,
   stopClickPropagation = false,
-  dateRange,
   onOpen,
-  className,
 }) => {
   const { open, openSidebar, closeSidebar } = useTraceLogsSidebarControls();
 
@@ -68,7 +61,6 @@ const TraceLogsSidebarButton: React.FunctionComponent<
       openSidebar(
         sourceFilters,
         lockScope ? { locked: true, label: scopeLabel } : undefined,
-        dateRange,
       );
       onOpen?.();
     },
@@ -78,7 +70,6 @@ const TraceLogsSidebarButton: React.FunctionComponent<
       lockScope,
       scopeLabel,
       stopClickPropagation,
-      dateRange,
       onOpen,
     ],
   );
@@ -90,13 +81,8 @@ const TraceLogsSidebarButton: React.FunctionComponent<
 
   const trigger =
     variant === "link" ? (
-      <Button
-        variant="tableLink"
-        size="sm"
-        className={className}
-        onClick={handleOpen}
-      >
-        <span>{label}</span>
+      <Button variant="tableLink" size="sm" onClick={handleOpen}>
+        {label}
         <ArrowUpRight className="ml-1 size-3.5 shrink-0" />
       </Button>
     ) : variant === "icon" ? (

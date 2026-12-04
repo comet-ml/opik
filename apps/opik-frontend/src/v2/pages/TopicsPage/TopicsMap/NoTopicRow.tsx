@@ -49,7 +49,7 @@ const NoTopicRow: React.FC<NoTopicRowProps> = ({
             topic_id: NO_TOPIC_ID,
           })
         }
-        className="h-4 shrink-0"
+        className="shrink-0"
       >
         View logs
       </TopicsLogsLink>
