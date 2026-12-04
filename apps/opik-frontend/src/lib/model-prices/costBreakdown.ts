@@ -8,7 +8,7 @@ import type { CatalogType } from "./catalog";
 import { CATALOG_TYPE_LABELS, findBuiltIn } from "./catalog";
 import { isFreeCache } from "./rows";
 import type { CostLineName, UsageHint } from "./spanUsage";
-import { COST_LINE_NAMES, readSpanUsage } from "./spanUsage";
+import { COST_LINE_NAMES, numbersOf, readSpanUsage } from "./spanUsage";
 
 export const COST_LINE_LABELS: Record<CostLineName, string> = {
   input: "Input",
@@ -152,15 +152,8 @@ export const spanCostOrigin = (span: CostedSpan): CostOrigin => {
     : origin;
 };
 
-export const usageRequestOf = (usage: unknown): Record<string, number> => {
-  const request: Record<string, number> = {};
-  Object.entries(objectOf(usage) ?? {}).forEach(([key, value]) => {
-    if (typeof value === "number" && Number.isInteger(value)) {
-      request[key] = value;
-    }
-  });
-  return request;
-};
+export const usageRequestOf = (usage: unknown): Record<string, number> =>
+  numbersOf(objectOf(usage), Number.isInteger);
 
 // Usage with no tokens makes the backend report cost_source "none", which would hide the prices of the whole group.
 export const usageForPrices = (spans: CostedSpan[]): Record<string, number> => {
