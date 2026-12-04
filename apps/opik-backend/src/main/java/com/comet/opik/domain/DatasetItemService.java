@@ -1812,17 +1812,26 @@ class DatasetItemServiceImpl implements DatasetItemService {
                                 .map(DatasetItem::datasetItemId)
                                 .collect(Collectors.toSet());
 
-                        return versionDao.countExistingItemIds(datasetId, versionId, incomingItemIds)
-                                .flatMap(existingCount -> {
-                                    int finalUpdatedItemsCount = existingCount.intValue();
+                        return versionDao.findExistingRowIds(datasetId, versionId, incomingItemIds)
+                                .flatMap(existingRowIds -> {
+                                    int finalUpdatedItemsCount = existingRowIds.size();
                                     int finalNewItemsCount = incomingItemIds.size() - finalUpdatedItemsCount;
 
                                     log.info("Inserting into version '{}': new='{}', updated='{}'",
                                             versionId, finalNewItemsCount, finalUpdatedItemsCount);
 
+                                    // An updated item is written on its existing row, which the version then
+                                    // replaces. A second row would not merge with it, and the copy into the next
+                                    // version, which keeps the highest row id, could keep the old values.
+                                    List<DatasetItem> rowItems = normalizedItems.stream()
+                                            .map(item -> Optional.ofNullable(existingRowIds.get(item.datasetItemId()))
+                                                    .map(rowId -> item.toBuilder().id(rowId).build())
+                                                    .orElse(item))
+                                            .toList();
+
                                     // Insert items directly into the existing version
                                     return versionDao
-                                            .insertItems(datasetId, versionId, normalizedItems, workspaceId, userName)
+                                            .insertItems(datasetId, versionId, rowItems, workspaceId, userName)
                                             .then(Mono.fromRunnable(() -> updateVersionCountsForInsert(versionId,
                                                     workspaceId, finalNewItemsCount, finalUpdatedItemsCount, userName))
                                                     .subscribeOn(Schedulers.boundedElastic()))
