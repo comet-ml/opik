@@ -1,6 +1,5 @@
-import type { ModelPriceRow, PriceField } from "./types";
-import { PRICE_FIELDS } from "./types";
-import type { BuiltInPrice } from "./litellm";
+import type { BuiltInPrice, ModelPriceRow, PriceField } from "./types";
+import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 
 const DECIMAL = /^-?(\d+\.?\d*|\.\d+)$/;
 
@@ -125,8 +124,6 @@ export const vendorPriceKeyOf = (
 };
 
 type RowPrices = Partial<Record<PriceField, string | null>>;
-
-const CACHE_FIELDS: PriceField[] = ["cache_read_price", "cache_write_price"];
 
 // The backend bills a cache rate that a row with a free input leaves out at 0,
 // not at the built-in rate: a cache rate of 0 can't be saved, so this is how a

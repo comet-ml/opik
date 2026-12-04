@@ -8,8 +8,8 @@ import React, {
 import useLocalStorageState from "use-local-storage-state";
 import { JsonParam } from "use-query-params";
 import { ColumnSort, OnChangeFn } from "@tanstack/react-table";
-import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStorageState";
 import { History as HistoryIcon, Layers, Plus } from "lucide-react";
+import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStorageState";
 import useModelPrices from "@/api/model-prices/useModelPrices";
 import useModelPriceHistory from "@/api/model-prices/useModelPriceHistory";
 import { useModelPricesAccess } from "@/contexts/ModelPricesAccessContext";

@@ -6,6 +6,7 @@ import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import CellWrapper from "@/shared/DataTableCells/CellWrapper";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { CatalogEntry, describeRemoval } from "@/lib/model-prices";
+import { DELETE_MODEL_LABEL, RESTORE_DEFAULTS_LABEL } from "./format";
 
 export type PriceRowActions = {
   onRemove: (entry: CatalogEntry) => void;
@@ -19,7 +20,7 @@ const PriceRowActionsCell: React.FC<CellContext<CatalogEntry, unknown>> = (
   const { custom } = context.column.columnDef.meta ?? {};
   const { onRemove } = (custom ?? {}) as PriceRowActions;
   const isOverride = entry.type === "override";
-  const actionLabel = isOverride ? "Restore all defaults" : "Delete";
+  const actionLabel = isOverride ? RESTORE_DEFAULTS_LABEL : "Delete";
   const Icon = isOverride ? RotateCcw : Trash;
 
   return (
@@ -43,7 +44,9 @@ const PriceRowActionsCell: React.FC<CellContext<CatalogEntry, unknown>> = (
             description={describeRemoval(
               isOverride || Boolean(entry.shadowsBuiltIn),
             )}
-            confirmText={isOverride ? "Restore all defaults" : "Delete model"}
+            confirmText={
+              isOverride ? RESTORE_DEFAULTS_LABEL : DELETE_MODEL_LABEL
+            }
             confirmButtonVariant="destructive"
           />
           <TooltipWrapper content={actionLabel}>

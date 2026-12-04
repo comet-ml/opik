@@ -1,15 +1,18 @@
 import type { ModelPriceAliasOf, ModelPriceRow } from "./types";
 import { PRICE_FIELDS } from "./types";
 import { canonicalPrice, isDecimal } from "./rows";
-import { ANY_PROVIDER_LABEL, CATALOG_TYPE_LABELS } from "./catalog";
+import {
+  ANY_PROVIDER_LABEL,
+  CATALOG_TYPE_LABELS,
+  emptyIfLabel,
+} from "./catalog";
+import { SPANS_OWN_PROVIDER_SUFFIX } from "./describe";
 import { LiteLlmUpload, parseLiteLlmUpload } from "./litellm";
-
-const SPANS_OWN_PROVIDER = " on the span's own provider";
 
 // Reads back what describeAliasTarget writes into an export's priced_like column.
 const aliasTargetOf = (text: string): ModelPriceAliasOf => {
-  if (text.endsWith(SPANS_OWN_PROVIDER)) {
-    return { model: text.slice(0, -SPANS_OWN_PROVIDER.length).trim() };
+  if (text.endsWith(SPANS_OWN_PROVIDER_SUFFIX)) {
+    return { model: text.slice(0, -SPANS_OWN_PROVIDER_SUFFIX.length).trim() };
   }
   const at = text.lastIndexOf(" on ");
   return at > 0
@@ -34,18 +37,26 @@ const describeSkippedDefaults = (count: number) =>
     CATALOG_TYPE_LABELS.override
   }.`;
 
+type CsvRecord = { values: string[]; line: number };
+
+const isLineBreak = (input: string, i: number) =>
+  input[i] === "\n" || (input[i] === "\r" && input[i + 1] !== "\n");
+
 // RFC 4180: a quoted field may hold commas, line breaks and "" for a quote.
-const readCsv = (text: string): { records: string[][]; isClosed: boolean } => {
+const readCsv = (text: string): { records: CsvRecord[]; isClosed: boolean } => {
   const input = text.replace(/^\uFEFF/, "");
-  const records: string[][] = [];
-  let record: string[] = [];
+  const records: CsvRecord[] = [];
+  let values: string[] = [];
   let field = "";
   let inQuotes = false;
+  let line = 1;
+  let recordLine = 1;
   for (let i = 0; i < input.length; i += 1) {
     const char = input[i];
     if (inQuotes) {
       if (char !== '"') {
         field += char;
+        if (isLineBreak(input, i)) line += 1;
       } else if (input[i + 1] === '"') {
         field += '"';
         i += 1;
@@ -55,24 +66,28 @@ const readCsv = (text: string): { records: string[][]; isClosed: boolean } => {
     } else if (char === '"') {
       inQuotes = true;
     } else if (char === ",") {
-      record.push(field);
+      values.push(field);
       field = "";
     } else if (char === "\n" || char === "\r") {
       if (char === "\r" && input[i + 1] === "\n") i += 1;
-      record.push(field);
-      records.push(record);
-      record = [];
+      values.push(field);
+      records.push({ values, line: recordLine });
+      values = [];
       field = "";
+      line += 1;
+      recordLine = line;
     } else {
       field += char;
     }
   }
-  if (field || record.length) {
-    record.push(field);
-    records.push(record);
+  if (field || values.length) {
+    values.push(field);
+    records.push({ values, line: recordLine });
   }
   return {
-    records: records.filter((values) => values.some((value) => value.trim())),
+    records: records.filter((record) =>
+      record.values.some((value) => value.trim()),
+    ),
     isClosed: !inQuotes,
   };
 };
@@ -85,8 +100,8 @@ export const parsePriceCsv = (text: string): LiteLlmUpload => {
       errors: ["This isn't valid CSV. A quote is opened but never closed."],
     };
   }
-  const [header = [], ...lines] = csv;
-  const columns = header.map((name) => name.trim());
+  const [header, ...lines] = csv;
+  const columns = (header?.values ?? []).map((name) => name.trim());
   if (!columns.includes("model")) {
     return {
       rows: [],
@@ -95,10 +110,10 @@ export const parsePriceCsv = (text: string): LiteLlmUpload => {
       ],
     };
   }
-  const records = lines.map((values) =>
+  const records = lines.map(({ values }) =>
     Object.fromEntries(columns.map((name, i) => [name, values[i] ?? ""])),
   );
-  return parseRecords(records, (index) => `Line ${index + 2}`);
+  return parseRecords(records, (index) => `Line ${lines[index].line}`);
 };
 
 const parseRecords = (
@@ -118,8 +133,7 @@ const parseRecords = (
       skippedDefaults += 1;
       return;
     }
-    const providerText = cell(record, "provider");
-    const provider = providerText === ANY_PROVIDER_LABEL ? "" : providerText;
+    const provider = emptyIfLabel(cell(record, "provider"), ANY_PROVIDER_LABEL);
     const note = cell(record, "note");
     const pricedLike = cell(record, "priced_like");
     if (pricedLike) {
