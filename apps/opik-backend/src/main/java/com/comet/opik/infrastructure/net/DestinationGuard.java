@@ -147,7 +147,7 @@ public class DestinationGuard {
         if (mode == Mode.STRICT && Arrays.stream(addresses).anyMatch(DestinationGuard::isNonPublic)) {
             // deliberately not echoing the resolved address: the hostname is the user's own
             // input, the address it maps to inside our network is not theirs to learn
-            throw new DestinationGuardException(
+            throw new NonPublicDestinationException(
                     "destination was refused, it resolves to a private or internal address, host '%s'"
                             .formatted(host));
         }
