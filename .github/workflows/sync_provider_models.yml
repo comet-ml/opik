@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 10
     env:
       BRANCH_PREFIX: github-actions/NA-sync-provider-models-
+      PARTIAL_SYNC_NOTE: Some provider API calls failed in this run
 
     steps:
       - name: Checkout Repository
@@ -133,7 +134,7 @@ jobs:
 
             Automated sync of LLM provider model definitions from source APIs and prices JSON.
 
-            ${{ steps.sync.outputs.exit_code == '3' && format('**Some provider API calls failed in this run, so those providers kept their current models ([run log]({0}/{1}/actions/runs/{2})).**', github.server_url, github.repository, github.run_id) || '' }}
+            ${{ steps.sync.outputs.exit_code == '3' && format('**{0}, so those providers kept their current models ([run log]({1}/{2}/actions/runs/{3})).**', env.PARTIAL_SYNC_NOTE, github.server_url, github.repository, github.run_id) || '' }}
 
             **Sync summary:**
             ```
@@ -174,7 +175,9 @@ jobs:
           GH_TOKEN: ${{ secrets.COMET_ACTION_CREATE_PR }}
           PR_OPERATION: ${{ steps.create_pr.outputs.pull-request-operation }}
           NEW_PR: ${{ steps.create_pr.outputs.pull-request-number }}
-          KEEP_OPEN_REASON: ${{ steps.sync.outputs.exit_code == '3' && 'some provider API calls failed in this run, so the new PR may be missing models that an older PR still has' || '' }}
+          # A partial run kept the failed providers' models from main. An older PR from a full run may have
+          # newer models for them, so only older PRs that were partial too are closed.
+          CLOSE_ONLY_IF_BODY_HAS: ${{ steps.sync.outputs.exit_code == '3' && env.PARTIAL_SYNC_NOTE || '' }}
         run: .github/scripts/close-superseded-bot-prs.sh "$BRANCH_PREFIX"
 
       - name: Fail if a provider API call failed
