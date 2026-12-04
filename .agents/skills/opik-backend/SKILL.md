@@ -341,7 +341,7 @@ try {
 
 Write a method-level comment as Javadoc (`/** ... */`), not `//` above the signature, especially on
 protected extension points, where it documents the contract for overriders. Inline `//` comments
-stay for the *why* of a specific line. Comment only why, never what (see `.agents/rules/code-style.mdc`).
+stay for the *why* of a specific line. Comment only why, never what.
 
 ## API Design
 
