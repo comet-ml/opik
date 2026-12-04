@@ -302,7 +302,8 @@ class TopicsNightlyIntegrationTest {
                             .ignoringFields(RUN_FIELDS).isEqualTo(expected));
             var listRunId = data.topicProject(projectId).listRunId();
             assertThat(listRunId).isNotEqualTo(before.get(projectId).listRunId());
-            data.assertArrivalEqualsTheLabels(windowDAO, algorithm, workspaceId, projectId, todayStart());
+            data.assertArrivalEqualsTheLabels(windowDAO, algorithm, workspaceId, projectId,
+                    todayStart().minus(opikConfig.getTopics().getRun().getWindowDays(), ChronoUnit.DAYS), todayStart());
         }
         assertThat(data.topicProject(small)).isEqualTo(smallBefore.toBuilder().lastNight(today()).build());
 
