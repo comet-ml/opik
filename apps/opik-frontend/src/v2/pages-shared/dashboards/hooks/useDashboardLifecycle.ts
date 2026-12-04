@@ -10,6 +10,7 @@ import { widgetResolver } from "@/v2/pages-shared/dashboards/widgets/widgetRegis
 import {
   useDashboardPersistence,
   DashboardSaveStatus,
+  trackDashboardOpened,
 } from "./useDashboardPersistence";
 import {
   Dashboard,
@@ -26,6 +27,7 @@ interface UseDashboardLifecycleParams {
   enabled?: boolean;
   scope?: DASHBOARD_SCOPE;
   readOnly?: boolean;
+  projectId?: string;
 }
 
 interface UseDashboardLifecycleReturn {
@@ -39,6 +41,7 @@ export const useDashboardLifecycle = ({
   enabled = true,
   scope,
   readOnly = false,
+  projectId,
 }: UseDashboardLifecycleParams): UseDashboardLifecycleReturn => {
   const isTemplate = isTemplateId(dashboardId);
 
@@ -106,6 +109,14 @@ export const useDashboardLifecycle = ({
     setReadOnly,
     clearDashboard,
   ]);
+
+  useEffect(() => {
+    if (!enabled || !templateDashboard) return;
+    trackDashboardOpened(
+      { ...templateDashboard, project_id: projectId },
+      templateDashboard.config,
+    );
+  }, [enabled, templateDashboard, projectId]);
 
   useEffect(() => {
     setWidgetResolver(widgetResolver);
