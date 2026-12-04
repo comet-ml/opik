@@ -25,9 +25,13 @@ import static com.comet.opik.infrastructure.lock.LockService.Lock;
 
 /**
  * Follows the guardrail training runs in flight on opik-inference. Every replica fires it every
- * {@code guardrailsTraining.pollInterval}; only the one holding the leader lock polls, and holds it for
- * {@code lockDuration} so no other replica polls in the same interval. The poll itself is
- * {@link GuardrailTrainingService#poll()}.
+ * {@code guardrailsTraining.pollInterval}, and the leader lock, leased for {@code lockDuration}, lets one poll through
+ * per interval across the replicas. The poll itself is {@link GuardrailTrainingService#poll()}. The lease bounds the
+ * lock, not the poll: {@code doJob} returns once subscribed, so a poll slower than the lease overlaps the next one, on
+ * this replica or another. An overlap is harmless: the rows are written from in flight only, so a final status is
+ * never stepped back, a second lost mark writes nothing and retries nothing, and a submit under the same run id is the
+ * same run on opik-inference. At most a run is submitted twice, or a RUNNING row reads QUEUED from an older view until
+ * the next poll.
  */
 @Slf4j
 @Singleton
@@ -58,9 +62,9 @@ public class GuardrailTrainingRunsJob extends Job implements InterruptableJob {
         Disposable disposable = lockService.bestEffortLock(
                 LEADER_LOCK,
                 Mono.fromRunnable(() -> {
-                    int written = trainingService.poll();
-                    if (written > 0) {
-                        log.info("Guardrail training runs poll wrote '{}' runs", written);
+                    int moved = trainingService.poll();
+                    if (moved > 0) {
+                        log.info("Guardrail training runs poll moved '{}' runs", moved);
                     }
                 }),
                 Mono.fromRunnable(

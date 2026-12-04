@@ -12,6 +12,7 @@ import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.InferenceErrorCode;
 import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.inference.TrainingRunRequest;
+import com.comet.opik.infrastructure.inference.TrainingRunStatus;
 import com.comet.opik.infrastructure.inference.TrainingRunView;
 import com.comet.opik.utils.JsonUtils;
 import com.google.common.collect.Lists;
@@ -85,7 +86,8 @@ public interface GuardrailTrainingService {
      * from, and records the run's view. Called once the row and the dataset are in place, outside any transaction. A
      * submit that fails leaves the run QUEUED: the poll submits it again with the same run id, which opik-inference
      * treats as the same run, so nothing trains twice. A submit opik-inference refuses for good, with a code it marks
-     * as not retryable, fails the run with its reason instead: a retrain is the way on.
+     * as not retryable about the request, fails the run with its reason instead: a retrain is the way on. A 401 is
+     * this deployment's credential, not an answer about the run, so it stays queued like a transport failure.
      */
     void submit(UUID runId, GuardrailModelConfig config);
 
@@ -108,7 +110,8 @@ public interface GuardrailTrainingService {
      * One poll of the runs in flight, by the poll job: reads their views from opik-inference in one status call per
      * {@code inference.limits.maxStatusRunIds} runs and writes what changed; submits again a QUEUED run opik-inference
      * does not know, fails as lost a RUNNING one it stopped reporting, both after the grace period; and trains a
-     * retryable failure again as a new attempt. Returns how many runs it wrote.
+     * retryable failure again as a new attempt. Returns how many runs moved: changed status, were submitted again or
+     * failed as lost.
      */
     int poll();
 }
@@ -328,8 +331,15 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
             try {
                 var view = views.get(run.id());
                 if (view != null) {
+                    if (view.status() == TrainingRunStatus.UNKNOWN) {
+                        // Reported, with a status this side does not know: left as it is, neither moved nor lost.
+                        log.warn("Guardrail training run reported with an unknown status, left as it is, runId '{}', "
+                                + "workspaceId '{}'", run.id(), run.workspaceId());
+                        continue;
+                    }
                     var status = apply(run, view, metadata(run), RequestContext.SYSTEM_USER);
-                    if (status.isPresent()) {
+                    // Written every poll, as the grace period counts from the row's last write; counted when it moved.
+                    if (status.filter(moved -> moved != run.status()).isPresent()) {
                         written++;
                     }
                     if (status.filter(GuardrailTrainingRunStatus::isFinal).isPresent()) {
@@ -375,11 +385,12 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
         try {
             view = inferenceClient.submitTrainingRun(request, deadline()).block();
         } catch (InferenceException exception) {
-            // Out of time is this side's verdict, not an answer: opik-inference may well have taken the run, so it
-            // stays queued and the poll submits it again under the same id once the grace period has passed.
-            if (!exception.isRetryable() && !exception.isOutOfTime()) {
+            if (exception.isRefusal()) {
                 return refuse(run, exception, userName);
             }
+            // Not the service's answer about this run: a failure of the moment, a credential this deployment has to
+            // fix, or this side's own verdict. It stays queued, and the poll submits it again under the same id once
+            // the grace period has passed.
             log.warn("Submitting guardrail training run failed, it stays queued for the poll, runId '{}', "
                     + "workspaceId '{}', code '{}'", run.id(), run.workspaceId(), exception.getCode(), exception);
             return false;
@@ -387,6 +398,12 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
         if (view == null || !run.id().equals(view.runId())) {
             log.error("opik-inference answered a submit with another run, runId '{}', answered '{}'", run.id(),
                     view == null ? null : view.runId());
+            return false;
+        }
+        if (view.status() == TrainingRunStatus.UNKNOWN) {
+            // Taken, with a status this side does not know: the row stays QUEUED, and the poll follows the run.
+            log.warn("opik-inference answered a submit with an unknown status, the run stays queued, runId '{}', "
+                    + "workspaceId '{}'", run.id(), run.workspaceId());
             return false;
         }
         log.info("Submitted guardrail training run, runId '{}', workspaceId '{}', attempt '{}', status '{}'", run.id(),
@@ -433,7 +450,7 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     /**
      * Writes what the view says onto the run's row, from in flight only: the status it reached, the failure reason as
      * its message, and the rest of the view in the metadata. Empty when the row had already ended here, cancelled for
-     * one, and was left as it was.
+     * one, and was left as it was. The view's status is one this side knows: the callers skip an UNKNOWN one.
      */
     private Optional<GuardrailTrainingRunStatus> apply(GuardrailTrainingRun run, TrainingRunView view,
             GuardrailTrainingRunMetadata metadata, String userName) {
