@@ -15,6 +15,7 @@ import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import org.aopalliance.intercept.MethodInvocation;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -32,6 +33,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.RandomTestUtils.randomIp;
+import static org.apache.commons.codec.digest.DigestUtils.sha256Hex;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -306,9 +308,22 @@ class RateLimitInterceptorTest {
         }
 
         static Stream<Arguments> invokeUsesDeviceIdWhenPresentAndApiKeyOtherwise() {
+            String apiKey = RandomStringUtils.secure().nextAlphanumeric(32);
             return Stream.of(
-                    Arguments.of("device-id", "api-key", "device-id"),
-                    Arguments.of(null, "api-key", "api-key"));
+                    Arguments.of("device-id", apiKey, "device-id"),
+                    Arguments.of(null, apiKey, sha256Hex(apiKey)),
+                    // A caller authenticated without an API key keeps the bucket it always had.
+                    Arguments.of(null, null, "null"));
+        }
+
+        @Test
+        void replaceLimitVariables_resolvesApiKeyPlaceholderToItsDigest() throws Exception {
+            String apiKey = RandomStringUtils.secure().nextAlphanumeric(32);
+            when(requestContextProvider.get()).thenReturn(requestContext);
+            when(requestContext.getApiKey()).thenReturn(apiKey);
+
+            assertThat(replaceLimitVariables("ollieStateUpload:{apiKey}"))
+                    .isEqualTo("ollieStateUpload%s".formatted(sha256Hex(apiKey)));
         }
     }
 
