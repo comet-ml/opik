@@ -13,6 +13,12 @@ if [ "${PR_OPERATION:-}" != "created" ] || [ -z "${NEW_PR:-}" ]; then
   exit 0
 fi
 
+if [ -n "${KEEP_OPEN_REASON:-}" ]; then
+  echo "Kept the older ${branch_prefix}* PRs open: $KEEP_OPEN_REASON."
+  echo "Kept the older PRs open: $KEEP_OPEN_REASON." >>"$summary_file"
+  exit 0
+fi
+
 # Only PRs with a lower number: if two runs overlap, neither may close the other's newer PR.
 older_prs=$(gh pr list --repo "$repo" --state open --limit 1000 --json number,headRefName,isCrossRepository |
   jq -r --arg prefix "$branch_prefix" --argjson new_pr "$NEW_PR" '
@@ -26,11 +32,16 @@ if [ -z "$older_prs" ]; then
 fi
 
 for pr in $older_prs; do
-  human_commits=$(gh pr view "$pr" --repo "$repo" --json commits |
-    jq -r --arg bot "$bot_email" --arg main_merge "Merge branch 'main'" '
-      .commits[]
-      | select(any(.authors[]; .email != $bot) and (.messageHeadline | startswith($main_merge) | not))
-      | "- \(.oid[0:10]) \(.messageHeadline)"')
+  head_sha=$(gh api "repos/$repo/pulls/$pr" --jq .head.sha)
+  human_commits=$(gh api --paginate "repos/$repo/pulls/$pr/commits" |
+    jq -rs --arg bot "$bot_email" --arg main_merge "Merge branch 'main' into " '
+      add[]
+      | select(.commit.author.email != $bot)
+      # Only the "Update branch" button counts as safe: GitHub commits that merge itself. A merge a person
+      # made locally can carry a hand-resolved conflict, so it counts as their work.
+      | select(((.parents | length) == 2 and .commit.committer.email == "noreply@github.com"
+          and (.commit.message | startswith($main_merge))) | not)
+      | "- \(.sha[0:10]) \(.commit.message | split("\n")[0])"')
 
   if [ -n "$human_commits" ]; then
     echo "::warning::Left #$pr open: someone pushed commits to it. Move them to #$NEW_PR, or close #$pr by hand."
@@ -48,5 +59,9 @@ for pr in $older_prs; do
     continue
   fi
 
+  if [ "$(gh api "repos/$repo/pulls/$pr" --jq .head.sha)" != "$head_sha" ]; then
+    echo "::warning::Left #$pr open: it got new commits while this step was checking it."
+    continue
+  fi
   gh pr close "$pr" --repo "$repo" --delete-branch --comment "Superseded by #$NEW_PR, which has the latest data."
 done
