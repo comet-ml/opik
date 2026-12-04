@@ -31,7 +31,7 @@ MarkupSafe==3.0.3
 mdurl==0.1.2
 multidict==6.9.1
 mypy-boto3-bedrock-runtime==1.42.42
-openai==2.24.0
+openai==3.61.0
 opik==1.11.10
 packaging==26.0
 pluggy==1.6.0
