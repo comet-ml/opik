@@ -21,6 +21,14 @@ export const buildUrl = (
   return `${BASE_URL}${path}${FROM_PARAM}${workspaceNameParameter}${search}`;
 };
 
+// The Comet logout response may carry the identity provider logout URL to continue to.
+export const getLogoutRedirectUrl = (data: unknown): string | undefined => {
+  const url = (data as { logoutRedirectUrl?: unknown } | null | undefined)
+    ?.logoutRedirectUrl;
+
+  return typeof url === "string" && url ? url : undefined;
+};
+
 export const loadScript = (url: string) => {
   return new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
