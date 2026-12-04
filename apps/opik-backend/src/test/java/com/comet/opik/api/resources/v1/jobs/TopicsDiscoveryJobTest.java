@@ -2,8 +2,8 @@ package com.comet.opik.api.resources.v1.jobs;
 
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.api.resources.utils.LogCaptureUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
@@ -22,10 +22,13 @@ import com.comet.opik.domain.topics.TopicsFixture;
 import com.comet.opik.domain.topics.TopicsMetricsReader;
 import com.comet.opik.domain.topics.TopicsRunPlanner;
 import com.comet.opik.domain.topics.TopicsRunsTestSupport;
+import com.comet.opik.domain.topics.TopicsTestContainers;
 import com.comet.opik.domain.topics.TopicsTestData;
+import com.comet.opik.domain.topics.TraceTopic;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.TopicsStage;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.comet.opik.infrastructure.lock.LockService;
@@ -40,6 +43,7 @@ import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -54,7 +58,6 @@ import org.quartz.impl.matchers.GroupMatcher;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
-import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
@@ -81,10 +84,13 @@ import static com.comet.opik.domain.topics.TopicsRunsTestSupport.tomorrow;
 import static com.comet.opik.domain.topics.TopicsRunsTestSupport.tomorrowStart;
 import static com.comet.opik.domain.topics.TopicsTestData.GENERATE_PATH;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * The discovery job and the project delete against real ClickHouse, MySQL and Redis, with opik-inference's
@@ -115,11 +121,9 @@ class TopicsDiscoveryJobTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redis, mysql, zookeeper, clickHouse).join();
         wireMock = new WireMockServer(wireMockConfig().dynamicPort());
         wireMock.start();
-        MigrationUtils.runMysqlDbMigration(mysql);
-        PostCutoverTraces.migrate(clickHouse);
+        TopicsTestContainers.startAndMigrate(redis, mysql, clickHouse, PostCutoverTraces::migrate);
 
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
                 .jdbcUrl(mysql.getJdbcUrl())
@@ -133,7 +137,7 @@ class TopicsDiscoveryJobTest {
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true"),
                         new CustomConfig("aiLabels.enabled", "true"),
                         new CustomConfig("inference.url", wireMock.baseUrl()),
-                        new CustomConfig("inference.credential", "test-credential"),
+                        new CustomConfig("inference.credential", RandomStringUtils.secure().nextAlphanumeric(32)),
                         new CustomConfig("aiLabels.tickInterval", "1h"),
                         new CustomConfig("aiLabels.healthInterval", "1h"),
                         new CustomConfig("topics.enabled", "true"),
@@ -152,6 +156,7 @@ class TopicsDiscoveryJobTest {
     private TransactionTemplate template;
     private TopicsTestData data;
     private TopicsRunsTestSupport support;
+    private final ConfigOverrides overrides = new ConfigOverrides();
     private GuiceJobManager jobManager;
     private TopicsDiscoveryJob job;
     private TopicsSweepJob sweepJob;
@@ -192,16 +197,15 @@ class TopicsDiscoveryJobTest {
 
     @BeforeEach
     void setUp() {
-        // Each test opts in its own workspaces. Topics takes a workspace only while it is listed here too, so clearing
-        // the list keeps the earlier tests' workspaces from being planned again. Their runs still in flight would take
-        // the slots of topics.runs.maxInFlight, so a job fire would take the plan lock and queue nothing for an hour.
-        support.failRunsInFlight();
-        opikConfig.getTopics().setEnabledWorkspaces("");
-        opikConfig.getTopics().getRuns().setMaxInFlight(2);
-        opikConfig.getTopics().getRuns().setPlanAfterRun(false);
         wireMock.resetAll();
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer(),
                 0)));
+    }
+
+    @AfterEach
+    void tearDown() {
+        overrides.restoreAll();
+        support.releaseAll();
     }
 
     @Test
@@ -222,37 +226,33 @@ class TopicsDiscoveryJobTest {
     }
 
     @Test
-    @DisplayName("an interrupted discovery job plans nothing, even when a plan is due")
+    @DisplayName("an interrupted discovery job plans nothing, even when a plan is due: it takes no lock")
     void interruptedJobPlansNothing() throws Exception {
-        var workspaceId = support.enabledWorkspace();
-        var projectId = TopicsTestData.newId();
-        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-        lockService.unlockUsingToken(PLAN_LOCK).block();
-        var stopped = new TopicsDiscoveryJob(opikConfig.getTopics(), planner, lockService, Clock.systemUTC());
+        var stoppedPlanner = mock(TopicsRunPlanner.class);
+        var stoppedLocks = mock(LockService.class);
+        var stopped = new TopicsDiscoveryJob(opikConfig.getTopics(), stoppedPlanner, stoppedLocks, Clock.systemUTC());
 
         stopped.interrupt();
         stopped.doJob(null);
 
-        Awaitility.await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(5))
-                .untilAsserted(() -> support.assertNoRun(projectId));
+        verifyNoInteractions(stoppedPlanner, stoppedLocks);
     }
 
     @Test
-    @DisplayName("a job fire plans: the opted-in project's discovery run is queued and run; another fire within the "
+    @DisplayName("a job fire plans: the opted-in project's discovery run is queued and run; another plan within the "
             + "interval plans nothing")
     void jobPlans() {
         var workspaceId = support.enabledWorkspace();
         var projectId = TopicsTestData.newId();
+        var other = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
 
         fireUntilPlanned(projectId);
         var savedRun = support.awaitSaved(projectId);
 
-        var other = TopicsTestData.newId();
         data.seed(workspaceId, other, 0, FIXTURE.size(), tomorrowStart());
-        job.doJob(null);
-        Awaitility.await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(5))
-                .untilAsserted(() -> support.assertNoRun(other));
+        job.planIfDue(Instant.now()).block();
+        support.assertNoRun(other);
         assertThat(data.topicProject(projectId).listRunId()).isEqualTo(savedRun);
     }
 
@@ -300,8 +300,8 @@ class TopicsDiscoveryJobTest {
                 .isEqualTo(FIXTURE.size());
         assertThat(sum(metricReader, "topics.save.rows", "table", "topics", "workspace_id", workspaceId))
                 .isEqualTo(topics.size());
-        assertThat(sum(metricReader, "topics.trace_topics.inserts", "result", "success", "workspace_id", workspaceId))
-                .isEqualTo(1);
+        assertThat(sum(metricReader, "topics.trace_topics.inserts", "result", "success", "workspace_id",
+                workspaceId)).isEqualTo(1);
         data.assertArrivalEqualsTheLabels(windowDAO, algorithm, workspaceId, built, tomorrowStart());
         skipped.forEach(support::assertNoRun);
         assertThat(data.topicProject(withList).runId()).isEqualTo(withListRun);
@@ -318,41 +318,43 @@ class TopicsDiscoveryJobTest {
 
     @Test
     @DisplayName("a fire queues no more than topics.runs.maxInFlight runs across the cluster; a later fire queues the "
-            + "rest once slots are free")
+            + "rest once the runs end and free their slots")
     void capsTheRunsInFlight() {
+        var runs = opikConfig.getTopics().getRuns();
         var workspaceId = support.enabledWorkspace();
+        overrides.set(runs::getMaxInFlight, runs::setMaxInFlight, 2);
         var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId(), TopicsTestData.newId());
-        for (var projectId : projects) {
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-        }
+        seed(workspaceId, projects);
+        refuseTheCalls();
+        // The cap counts every run in flight, of any workspace: none may take a slot here.
+        assertThat(support.runsInFlight()).isEmpty();
 
         support.plan(job);
 
-        assertThat(support.withRun(projects)).hasSize(2);
-        Awaitility.await().atMost(WAIT.multipliedBy(2)).untilAsserted(() -> {
-            lockService.unlockUsingToken(PLAN_LOCK).block();
-            job.doJob(null);
-            for (var projectId : projects) {
-                var project = data.topicProject(projectId);
-                assertThat(project).isNotNull();
-                assertThat(project.listRunId()).isNotNull();
-            }
-        });
+        var first = support.withRun(projects);
+        assertThat(first).hasSize(2);
+        first.forEach(support::awaitFailed);
+        support.plan(job);
+        assertThat(support.withRun(projects)).containsExactlyElementsOf(projects);
     }
 
     @Test
     @DisplayName("the discovery phase counts a workspace only when its turn comes: with five workspaces of two "
             + "projects and two free slots, a fire counts two of them and queues one run in each")
     void discoveryCountsLazily() {
+        var runs = opikConfig.getTopics().getRuns();
         var workspaces = IntStream.range(0, 5).mapToObj(i -> support.enabledWorkspace()).toList();
+        overrides.set(runs::getMaxInFlight, runs::setMaxInFlight, 2);
         var projects = new HashMap<UUID, String>();
         for (var workspaceId : workspaces) {
             for (int i = 0; i < 2; i++) {
-                var projectId = TopicsTestData.newId();
-                data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-                projects.put(projectId, workspaceId);
+                projects.put(TopicsTestData.newId(), workspaceId);
             }
         }
+        projects.entrySet().parallelStream().forEach(project -> data.seed(project.getValue(), project.getKey(),
+                0, FIXTURE.size(), tomorrowStart()));
+        refuseTheCalls();
+        assertThat(support.runsInFlight()).isEmpty();
 
         support.plan(job);
 
@@ -362,26 +364,25 @@ class TopicsDiscoveryJobTest {
     }
 
     @Test
-    @DisplayName("a run that ends frees its slot at once: with one slot, one fire builds the first project, and the "
-            + "plan its end starts builds the second, well within one interval")
+    @DisplayName("a run that ends frees its slot at once: with one slot, one fire queues the first project's run, and "
+            + "the plan its end starts queues the second's, well within one interval")
     void endedRunPlansAgain() {
-        opikConfig.getTopics().getRuns().setMaxInFlight(1);
-        opikConfig.getTopics().getRuns().setPlanAfterRun(true);
+        var runs = opikConfig.getTopics().getRuns();
         var workspaceId = support.enabledWorkspace();
+        overrides.set(runs::getMaxInFlight, runs::setMaxInFlight, 1);
+        overrides.set(runs::isPlanAfterRun, runs::setPlanAfterRun, true);
         var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId());
-        for (var projectId : projects) {
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-        }
+        seed(workspaceId, projects);
+        refuseTheCalls();
+        assertThat(support.runsInFlight()).isEmpty();
 
         support.plan(job);
 
-        assertThat(support.withRun(projects)).hasSize(1);
-        // No fire from here: each run's end plans the next, its build's labelling pass, then the other build.
-        Awaitility.await().atMost(WAIT).untilAsserted(() -> {
-            for (var projectId : projects) {
-                assertThat(data.topicProject(projectId)).isNotNull().extracting(TopicProject::listRunId).isNotNull();
-            }
-        });
+        var first = support.withRun(projects);
+        assertThat(first).hasSize(1);
+        // No fire from here: the first run's end plans the other project's run.
+        Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100))
+                .untilAsserted(() -> assertThat(support.withRun(projects)).containsExactlyElementsOf(projects));
     }
 
     @Test
@@ -389,7 +390,7 @@ class TopicsDiscoveryJobTest {
             + "with no plan between, and the answer's text reaches no log line")
     void badAnswerFailsTheRunAtOnce() {
         var workspaceId = support.enabledWorkspace();
-        var marker = "SECRET-" + UUID.randomUUID();
+        var marker = "SECRET-" + RandomStringUtils.secure().nextAlphanumeric(32);
         var offSchema = InferenceJson.MAPPER.createObjectNode().put("topics", marker);
         offSchema.putArray("assignment");
         var answers = List.<JsonNode>of(
@@ -407,8 +408,10 @@ class TopicsDiscoveryJobTest {
             });
 
             var failed = data.topicProject(projectId);
-            assertThat(failed.runErrorCode()).isEqualTo(TopicProject.RunError.LLM_BAD_ANSWER);
-            assertThat(failed.failedRuns()).isEqualTo(1);
+            support.assertProject(projectId, TopicProject.builder().workspaceId(workspaceId).projectId(projectId)
+                    .runId(failed.runId()).runMode(TopicProject.RunMode.DISCOVERY)
+                    .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.LLM_BAD_ANSWER)
+                    .failedRuns(1).build());
             assertThat(logs).noneMatch(line -> line.contains(marker));
             assertThat(sum(metricReader, "topics.llm.calls", "call", "author", "outcome", "bad_answer",
                     "workspace_id", workspaceId)).isEqualTo(answers.indexOf(answer) + 1);
@@ -436,8 +439,8 @@ class TopicsDiscoveryJobTest {
         assertThat(data.topicProject(failedAnHourAgo).firstFailedAt()).isNull();
         support.assertProject(failedRecently, TopicProject.builder().workspaceId(workspaceId)
                 .projectId(failedRecently).runId(failedRecentlyRun).runMode(TopicProject.RunMode.DISCOVERY)
-                .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.LLM_ERROR).failedRuns(1)
-                .build());
+                .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.LLM_ERROR)
+                .failedRuns(1).build());
 
         var runId = support.runByHand(workspaceId, failedRecently, tomorrow(), false);
 
@@ -450,6 +453,7 @@ class TopicsDiscoveryJobTest {
             + "workspace, or with a run in flight is refused")
     void backfillGateAndRunsByHand() {
         var workspaceId = support.enabledWorkspace();
+        var otherWorkspace = support.enabledWorkspace();
         var waiting = TopicsTestData.newId();
         var drained = TopicsTestData.newId();
         var small = TopicsTestData.newId();
@@ -458,18 +462,21 @@ class TopicsDiscoveryJobTest {
         data.seed(workspaceId, small, 0, SMALL, tomorrowStart());
         support.backfill(workspaceId, waiting, false);
         support.backfill(workspaceId, drained, true);
+        refuseTheCalls();
 
         fireUntilPlanned(drained);
 
-        support.awaitSaved(drained);
         support.assertNoRun(waiting);
 
         assertRefused(workspaceId, waiting, false, "vectors backfill");
         assertRefused(workspaceId, small, false, "vectors in the window");
-        assertRefused(support.enabledWorkspace(), waiting, false, "");
+        assertRefused(otherWorkspace, waiting, false, "");
         assertRefused(support.aiLabelsOnlyWorkspace(), waiting, false, "not opted in");
         support.assertNoRun(waiting);
 
+        // A build this time, so its run is still in flight at the second call.
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(
+                FIXTURE.discoveryAnswer(), 0)));
         var runId = support.runByHand(workspaceId, waiting, tomorrow(), true);
         assertRefused(workspaceId, waiting, true, "");
 
@@ -514,18 +521,22 @@ class TopicsDiscoveryJobTest {
         var logs = LogCaptureUtils.logEventsOf(() -> support.plan(atNow));
 
         var project = TopicProject.builder().workspaceId(workspaceId).runMode(TopicProject.RunMode.DISCOVERY);
-        support.assertProject(stale, project.projectId(stale).runId(staleRun).runStatus(TopicProject.RunStatus.FAILED)
-                .runErrorCode(TopicProject.RunError.ABANDONED).failedRuns(1).build());
-        assertThat(logs).anyMatch(line -> line.startsWith("Topics run '%s' abandoned, workspace '%s', project '%s', "
-                .formatted(staleRun, workspaceId, stale) + "mode 'discovery', silent for 'PT10M'"));
+        support.assertProject(stale, project.projectId(stale).runId(staleRun)
+                .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.ABANDONED)
+                .failedRuns(1).build());
+        assertThat(logs).anyMatch(line -> line.startsWith("Topics run '%s' abandoned, workspace '%s', project "
+                .formatted(staleRun, workspaceId) + "'%s', mode 'discovery', silent for 'PT10M'".formatted(stale)));
         support.assertProject(late, project.projectId(late).runId(lateRun)
                 .runStatus(TopicProject.RunStatus.CANCELLING).runErrorCode(null).failedRuns(0)
                 .cancelReason(TopicProject.CancelReason.DEADLINE).build());
         // A delete whose topic_projects cleanup failed: the planner still drops its queued run, not counted.
         support.assertProject(deleted, project.projectId(deleted).runId(deletedRun)
-                .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.CANCELLED).failedRuns(0)
-                .cancelReason(TopicProject.CancelReason.PROJECT_DELETED).build());
+                .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.CANCELLED)
+                .failedRuns(0).cancelReason(TopicProject.CancelReason.PROJECT_DELETED).build());
         assertThat(support.awaitSaved(lost)).isEqualTo(lostRun);
+        // No pod runs the late run: end it as its pod would.
+        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).endCancelled(workspaceId,
+                late, lateRun, Instant.now()));
     }
 
     @Test
@@ -541,17 +552,18 @@ class TopicsDiscoveryJobTest {
         data.seed(notOptedInWorkspace, notOptedIn, 0, FIXTURE.size(), tomorrowStart());
         data.savedList(notOptedInWorkspace, notOptedIn, tomorrowStart(), FIXTURE.size());
         var runId = data.topicProject(unfinished).listRunId();
-        var notOptedInRun = data.topicProject(notOptedIn).runId();
+        var notOptedInRow = data.topicProject(notOptedIn);
 
         support.plan(job);
 
         assertThat(data.topicProject(unfinished).runMode()).isEqualTo(TopicProject.RunMode.LABELS);
-        assertThat(data.topicProject(notOptedIn).runId()).isEqualTo(notOptedInRun);
         support.awaitLabelsComplete(unfinished);
-        assertThat(data.traceTopics(workspaceId, unfinished)).hasSize(FIXTURE.size())
-                .allSatisfy(row -> assertThat(row.runId()).isEqualTo(runId));
+        var rows = data.traceTopics(workspaceId, unfinished);
+        assertThat(rows).extracting(TraceTopic::traceId)
+                .containsExactlyInAnyOrderElementsOf(FIXTURE.traces().traceIds());
+        assertThat(rows).allSatisfy(row -> assertThat(row.runId()).isEqualTo(runId));
         assertThat(data.topicProject(unfinished).runMode()).isEqualTo(TopicProject.RunMode.LABELS);
-        assertThat(data.topicProject(notOptedIn).labelsComplete()).isFalse();
+        TopicsTestData.assertRecursively(data.topicProject(notOptedIn), notOptedInRow);
         assertThat(data.traceTopics(notOptedInWorkspace, notOptedIn)).isEmpty();
     }
 
@@ -566,13 +578,13 @@ class TopicsDiscoveryJobTest {
         data.project(workspaceId, kept);
         deleted.forEach(projectId -> data.savedList(workspaceId, projectId, tomorrowStart(), FIXTURE.size()));
         data.savedList(workspaceId, kept, tomorrowStart(), FIXTURE.size());
+        var keptTopics = data.topics(kept);
         // A fire can skip while the startup fire still holds the lock: fire until one sweeps.
-        Awaitility.await().atMost(WAIT).untilAsserted(() -> {
+        Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(200)).untilAsserted(() -> {
             sweepJob.doJob(null);
             assertThat(deleted).allSatisfy(projectId -> assertThat(data.topics(projectId)).isEmpty());
         });
-        assertThat(data.topics(kept)).singleElement()
-                .satisfies(topic -> assertThat(topic.vectors().vectors()).hasSize(1));
+        TopicsTestData.assertRecursively(data.topics(kept), keptTopics);
     }
 
     @Test
@@ -606,16 +618,17 @@ class TopicsDiscoveryJobTest {
     void stageBeforeBuildIsSkipped() {
         var vectorsOnly = support.aiLabelsOnlyWorkspace();
         var atBuild = support.aiLabelsOnlyWorkspace();
-        opikConfig.getTopics().setEnabledWorkspaces(vectorsOnly + ":vectors," + atBuild + ":build");
+        support.optIn(vectorsOnly, TopicsStage.VECTORS);
+        support.optIn(atBuild, TopicsStage.BUILD);
         var skipped = TopicsTestData.newId();
         var planned = TopicsTestData.newId();
         data.seed(vectorsOnly, skipped, 0, FIXTURE.size(), tomorrowStart());
         data.seed(atBuild, planned, 0, FIXTURE.size(), tomorrowStart());
         support.backfill(vectorsOnly, TopicsTestData.newId(), true);
         support.backfill(atBuild, TopicsTestData.newId(), true);
+        refuseTheCalls();
 
         fireUntilPlanned(planned);
-        support.awaitSaved(planned);
         support.assertNoRun(skipped);
         assertRefused(vectorsOnly, skipped, false, "not opted in");
     }
@@ -626,11 +639,27 @@ class TopicsDiscoveryJobTest {
      */
     private void fireUntilPlanned(UUID projectId) {
         lockService.unlockUsingToken(PLAN_LOCK).block();
-        Awaitility.await().atMost(WAIT).untilAsserted(() -> {
+        Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100)).untilAsserted(() -> {
             job.doJob(null);
             assertThat(data.topicProject(projectId)).isNotNull()
                     .satisfies(project -> assertThat(project.runId()).isNotNull());
         });
+    }
+
+    private void seed(String workspaceId, List<UUID> projectIds) {
+        projectIds.parallelStream().forEach(projectId -> data.seed(workspaceId, projectId, 0, FIXTURE.size(),
+                tomorrowStart()));
+    }
+
+    /**
+     * Stubs opik-inference to refuse every call, so a run fails at its first call: for the tests about which runs are
+     * queued, which need no build.
+     */
+    private void refuseTheCalls() {
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(aResponse().withStatus(429)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"quota_exceeded\",\"message\":\"over quota\","
+                        + "\"retryable\":true}}")));
     }
 
     /** The internal endpoint refuses the project's run by hand (409), its answer holding {@code text}. */
