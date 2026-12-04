@@ -219,6 +219,47 @@ describe("parseLiteLlmUpload", () => {
     ]);
   });
 
+  it("leaves out a cache price of 0 and says so, instead of a row the backend refuses", () => {
+    const upload = parseLiteLlmUpload(
+      JSON.stringify({
+        "gpt-5": {
+          litellm_provider: "openai",
+          input_cost_per_token: 0.000001,
+          cache_read_input_token_cost: 0,
+          cache_creation_input_token_cost: 0,
+        },
+        free: { input_cost_per_token: 0, cache_read_input_token_cost: 0 },
+      }),
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.rows).toEqual([
+      { model: "gpt-5", provider: "openai", kind: "fixed", input_price: "1" },
+      { model: "free", provider: "", kind: "fixed", input_price: "0" },
+    ]);
+    expect(upload.notes).toEqual([
+      "Left out 3 cache prices of 0. Opik reads a cache price of 0 as no cache price, so those cached tokens use the built-in cache price, or the input price when there is none.",
+    ]);
+  });
+
+  it("rounds a per-token price to the 10 decimals per 1M tokens a price can have", () => {
+    const upload = parseLiteLlmUpload(
+      JSON.stringify({
+        thirds: {
+          input_cost_per_token: 1.0416666666666667e-7,
+          output_cost_per_token: 1 / 30_000_000,
+        },
+      }),
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.rows[0]).toMatchObject({
+      input_price: "0.1041666667",
+      output_price: "0.0333333333",
+    });
+    expect(upload.notes).toEqual([]);
+  });
+
   it("keeps every entry of a model listed twice, which JSON.parse would drop", () => {
     const upload = parseLiteLlmUpload(`{
       "json-dup": {"litellm_provider": "acme", "input_cost_per_token": 0.000001, "note": "a \\"quoted\\" {note}"},

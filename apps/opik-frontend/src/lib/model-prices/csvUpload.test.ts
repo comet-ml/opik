@@ -114,6 +114,42 @@ describe("parsePriceCsv", () => {
     expect(upload.rows[0].input_price).toBe("0.0000001");
   });
 
+  it("reads the exponent Excel writes for small numbers", () => {
+    const upload = parsePriceCsv(
+      [
+        "model,provider,input_price_per_1m,output_price_per_1m,cache_read_price_per_1m",
+        "cheap,acme,1E-07,2.5e-3,1.5E+02",
+        "tiny,acme,1.25E-12,0E+00,",
+      ].join("\n"),
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(
+      upload.rows.map((row) => [
+        row.input_price,
+        row.output_price,
+        row.cache_read_price,
+      ]),
+    ).toEqual([
+      ["0.0000001", "0.0025", "150"],
+      ["0.00000000000125", "0", null],
+    ]);
+  });
+
+  it("still refuses a negative or absurd exponent", () => {
+    const upload = parsePriceCsv(
+      "model,provider,input_price_per_1m\nneg,acme,-1E-07\nhuge,acme,1E-400",
+    );
+
+    expect(upload.rows).toEqual([]);
+    expect(upload.errors).toEqual([
+      "neg: input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
+      "neg: no price columns found.",
+      "huge: input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
+      "huge: no price columns found.",
+    ]);
+  });
+
   it("explains rows it can't use", () => {
     const upload = parsePriceCsv(
       [

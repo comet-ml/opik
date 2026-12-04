@@ -36,6 +36,23 @@ const unescapeCsvFormula = (value: string) =>
 const cell = (record: Record<string, string>, key: string) =>
   (record[key] ?? "").trim();
 
+const EXPONENT = /^(-?)(\d+)(?:\.(\d*))?[eE]([+-]?\d+)$/;
+const MAX_EXPONENT = 30;
+
+// Excel saves a small number like 0.0000001 as 1E-07. The digits are moved as text, so none are lost to floats.
+const withoutExponent = (text: string) => {
+  const match = EXPONENT.exec(text);
+  if (!match || Math.abs(Number(match[4])) > MAX_EXPONENT) return text;
+  const [, sign, integer, fraction = "", exponent] = match;
+  const digits = integer + fraction;
+  const point = integer.length + Number(exponent);
+  if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length) {
+    return `${sign}${digits}${"0".repeat(point - digits.length)}`;
+  }
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+};
+
 // An upload is merged into the saved row, so an empty cell has to clear the saved value: otherwise exporting,
 // emptying a price or note and uploading again changes nothing. A column the file leaves out keeps it.
 const cleared = (record: Record<string, string>, key: string) =>
@@ -177,7 +194,7 @@ const parseRecords = (
         if (value !== undefined) row[field] = value;
         return;
       }
-      const value = canonicalPrice(raw);
+      const value = canonicalPrice(withoutExponent(raw));
       if (!isDecimal(value) || value.startsWith("-")) {
         errors.push(
           `${model}: ${field}_per_1m must be a number of dollars per 1M tokens, 0 or more.`,
