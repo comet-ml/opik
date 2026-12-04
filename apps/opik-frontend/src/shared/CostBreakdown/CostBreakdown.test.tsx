@@ -255,7 +255,68 @@ describe("SpanCostBreakdown", () => {
   });
 });
 
+const threadOf = (spans: object[]) =>
+  threadSpans.mockReturnValue({
+    spans,
+    isPending: false,
+    isError: false,
+    isTruncated: false,
+    tracesShown: 1,
+    tracesTotal: 1,
+  });
+
+const changedSpan = {
+  ...span,
+  total_estimated_cost: 0.00002,
+  total_estimated_cost_version: "1.1;o4",
+};
+
 describe("ThreadCostBreakdown", () => {
+  it("speaks of one span as this span and it", () => {
+    resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
+    threadOf([changedSpan]);
+
+    render(<ThreadCostBreakdown projectId="p" threadId="t" cost={0.00002} />);
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(screen.getByText("· Changed since it ran")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Prices changed since this span ran (price list v4 → v6). The rates below are today's: this span would cost $0.0000114 now.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("says prices were used when this span ran for a model with one current span", () => {
+    resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
+    threadOf([span]);
+
+    render(<ThreadCostBreakdown projectId="p" threadId="t" cost={0.0000114} />);
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(screen.getByText("Prices used when this span ran")).toBeTruthy();
+    expect(screen.getByText("· Still current")).toBeTruthy();
+  });
+
+  it("counts the changed spans of a model with several", () => {
+    resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
+    threadOf([
+      span,
+      { ...span, id: "span-2" },
+      { ...changedSpan, id: "span-3" },
+    ]);
+
+    render(<ThreadCostBreakdown projectId="p" threadId="t" cost={0.0000428} />);
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(screen.getByText("· Changed since they ran")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Prices changed since 1 of these 3 spans ran (price list v4 → v6). The rates below are today's: these spans would cost $0.0000342 now.",
+      ),
+    ).toBeTruthy();
+  });
+
   it("groups the thread's spans by model and says when traces were left out", () => {
     resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
     threadSpans.mockReturnValue({

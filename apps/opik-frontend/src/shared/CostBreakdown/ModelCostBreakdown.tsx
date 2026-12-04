@@ -4,23 +4,16 @@ import {
   ModelCostGroup,
   SpanCostGroups,
   costsMatch,
-  describeMismatch,
-  describeVersionChange,
   groupSpanCosts,
-  needsBuiltInPrices,
   priceGroup,
-  priceTypeOf,
   usageForPrices,
-  visibleLines,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
 import { formatTokens } from "./format";
 import { Span } from "@/types/traces";
 import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
-import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
 import CostCard, { CostLinesSkeleton, CostNote } from "./CostCard";
-import CostLinesTable from "./CostLinesTable";
-import PriceTypeBadge from "./PriceTypeBadge";
+import PriceDetails from "./PriceDetails";
 
 const ROW_GRID =
   "grid grid-cols-[minmax(0,1fr)_2.5rem_4rem_4rem_5.5rem] items-start gap-x-2";
@@ -53,9 +46,6 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
     },
     { enabled: Boolean(group.model) },
   );
-  const { data: builtIns } = useBuiltInPrices({
-    enabled: Boolean(resolution && needsBuiltInPrices(resolution)),
-  });
   const breakdown = useMemo(
     () => (resolution ? priceGroup(group, resolution) : undefined),
     [group, resolution],
@@ -64,7 +54,9 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
   if (!group.model) {
     return (
       <CostNote>
-        These spans have no model, so there are no prices to show.
+        {`${
+          group.spans.length === 1 ? "This span has" : "These spans have"
+        } no model, so there are no prices to show.`}
       </CostNote>
     );
   }
@@ -75,68 +67,20 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
     return <CostLinesSkeleton />;
   }
 
-  const spanCount = group.spans.length;
-  const changedScope =
-    breakdown.changedSpans === spanCount
-      ? spanCount === 1
-        ? "this span"
-        : "these spans"
-      : `${breakdown.changedSpans} of these ${spanCount} spans`;
-  const versionChange = describeVersionChange(
-    breakdown.fromVersions,
-    resolution,
-  );
-  const hasPrice = resolution.cost_source !== "none";
-
   return (
-    <div className="flex flex-col gap-2">
-      <div className="comet-body-xs flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-muted-slate">
-          {breakdown.changedSpans || breakdown.unrecordedSpans
-            ? "Today's prices"
-            : "Prices used when these spans ran"}
-        </span>
-        <PriceTypeBadge tag={priceTypeOf(resolution, builtIns)} />
-        <span className="text-muted-slate">
-          ·{" "}
-          {breakdown.changedSpans
-            ? "Changed since they ran"
-            : breakdown.unrecordedSpans
-              ? "Not recorded when they ran"
-              : "Still current"}
-        </span>
-      </div>
-      {breakdown.changedSpans > 0 && (
-        <CostNote variant="warning">
-          {`Prices changed since ${changedScope} ran${
-            versionChange ? ` (${versionChange})` : ""
-          }. The rates below are today's: ${
-            spanCount === 1 ? "it" : "these spans"
-          } would cost ${formatExactCost(breakdown.today)} now.`}
-        </CostNote>
-      )}
-      {breakdown.unrecordedSpans > 0 && !breakdown.changedSpans && (
-        <CostNote variant="warning">
-          {`Opik didn't record which prices ${
-            breakdown.unrecordedSpans === spanCount
-              ? spanCount === 1
-                ? "this span"
-                : "these spans"
-              : `${breakdown.unrecordedSpans} of these ${spanCount} spans`
-          } used. The rates below are today's: ${
-            spanCount === 1 ? "it" : "these spans"
-          } would cost ${formatExactCost(breakdown.today)} now.`}
-        </CostNote>
-      )}
-      {hasPrice && resolution.lines.length > 0 ? (
-        <CostLinesTable lines={visibleLines(breakdown.lines)} />
-      ) : (
-        <CostNote>No price applies to this model today.</CostNote>
-      )}
-      {hasPrice && breakdown.unexplainedSpans > 0 && (
-        <CostNote>{describeMismatch(breakdown.hints)}</CostNote>
-      )}
-    </div>
+    <PriceDetails
+      resolution={resolution}
+      lines={breakdown.lines}
+      today={breakdown.today}
+      spans={{
+        total: group.spans.length,
+        changed: breakdown.changedSpans,
+        unrecorded: breakdown.unrecordedSpans,
+      }}
+      fromVersions={breakdown.fromVersions}
+      showsPricesUsed={!breakdown.changedSpans && !breakdown.unrecordedSpans}
+      mismatch={breakdown.unexplainedSpans > 0 ? breakdown.hints : undefined}
+    />
   );
 };
 
