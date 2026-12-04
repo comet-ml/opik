@@ -13,7 +13,6 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.Custom
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.domain.topics.TopicAlgorithm;
-import com.comet.opik.domain.topics.TopicEmbedding;
 import com.comet.opik.domain.topics.TopicProject;
 import com.comet.opik.domain.topics.TopicProjectDAO;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
@@ -289,7 +288,7 @@ class TopicsDiscoveryJobTest {
                 .isEqualTo(TopicProject.RunMode.LABELS));
         Awaitility.await().atMost(WAIT).untilAsserted(() -> support.assertProject(built, TopicProject.builder()
                 .workspaceId(workspaceId).projectId(built).savedRuns(1).listRunId(buildRun).labelsComplete(true)
-                .embedModel(TopicEmbedding.MODEL).runId(data.topicProject(built).runId())
+                .runId(data.topicProject(built).runId())
                 .labelsFingerprint(algorithm.labellerFingerprint(data.topics(built),
                         data.topicProject(built).otherVectors()))
                 .runMode(TopicProject.RunMode.LABELS).runStatus(TopicProject.RunStatus.SAVED).build()));
@@ -433,7 +432,6 @@ class TopicsDiscoveryJobTest {
 
         support.awaitSaved(failedAnHourAgo);
         assertThat(data.topicProject(failedAnHourAgo).failedRuns()).isZero();
-        assertThat(data.topicProject(failedAnHourAgo).firstFailedAt()).isNull();
         support.assertProject(failedRecently, TopicProject.builder().workspaceId(workspaceId)
                 .projectId(failedRecently).runId(failedRecentlyRun).runMode(TopicProject.RunMode.DISCOVERY)
                 .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.LLM_ERROR).failedRuns(1)

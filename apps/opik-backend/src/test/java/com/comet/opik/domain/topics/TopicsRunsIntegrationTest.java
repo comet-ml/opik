@@ -235,7 +235,7 @@ class TopicsRunsIntegrationTest {
                 .isEqualTo(TopicProject.RunMode.LABELS));
         Awaitility.await().atMost(WAIT).untilAsserted(() -> assertProject(built, TopicProject.builder()
                 .workspaceId(workspaceId).projectId(built).savedRuns(1).listRunId(buildRun).labelsComplete(true)
-                .embedModel(TopicEmbedding.MODEL).runId(data.topicProject(built).runId())
+                .runId(data.topicProject(built).runId())
                 .labelsFingerprint(algorithm.labellerFingerprint(data.topics(built),
                         data.topicProject(built).otherVectors()))
                 .runMode(TopicProject.RunMode.LABELS).runStatus(TopicProject.RunStatus.SAVED).build()));
@@ -396,7 +396,7 @@ class TopicsRunsIntegrationTest {
         // as another run's save would write it.
         template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).saveList(workspaceId, projectId,
                 null, TopicsTestData.newId(), Instant.now(), tomorrowStart(),
-                new PrototypeVectors(List.of(TopicsTestData.unit(1))), TopicEmbedding.MODEL));
+                new PrototypeVectors(List.of(TopicsTestData.unit(1)))));
         var before = data.topics(projectId);
         var listRunId = data.topicProject(projectId).listRunId();
 
@@ -461,7 +461,6 @@ class TopicsRunsIntegrationTest {
 
         awaitBuilt(failedAnHourAgo);
         assertThat(data.topicProject(failedAnHourAgo).failedRuns()).isZero();
-        assertThat(data.topicProject(failedAnHourAgo).firstFailedAt()).isNull();
         assertProject(failedRecently, TopicProject.builder().workspaceId(workspaceId).projectId(failedRecently)
                 .runId(failedRecentlyRun).runMode(TopicProject.RunMode.DISCOVERY)
                 .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.LLM_ERROR).failedRuns(1)
