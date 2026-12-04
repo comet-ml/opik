@@ -1637,6 +1637,18 @@ optimizationStalledReaper:
 environment:
   # Maximum number of environments allowed per workspace.
   maxPerWorkspace: ${OPIK_ENVIRONMENT_MAX_PER_WORKSPACE:-100}
+  # Default: 10
+  # Description: Trace batches one pod auto-creates environments for at once. A batch over the cap skips auto-create
+  #   and logs a warning; the next batch with the same name creates it.
+  autoCreateConcurrency: ${OPIK_ENVIRONMENT_AUTO_CREATE_CONCURRENCY:-10}
+  # Default: 2s
+  # Description: How long auto-create waits for the workspace's create lock before it skips the batch. Between 100ms
+  #   and 1m.
+  autoCreateLockWait: ${OPIK_ENVIRONMENT_AUTO_CREATE_LOCK_WAIT:-2s}
+  # Default: 10s
+  # Description: How long auto-create holds the workspace's create lock at most. Between 100ms and 5m. One insert of
+  #   the new names takes milliseconds.
+  autoCreateLockLease: ${OPIK_ENVIRONMENT_AUTO_CREATE_LOCK_LEASE:-10s}
 
 # Data retention policy enforcement
 # Spans gate (OPIK-8364): unlike the trace sweeps, the spans retention sweeps cannot prune to partitions - their range

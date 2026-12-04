@@ -1666,6 +1666,18 @@ optimizationStalledReaper:
 environment:
   # Low ceiling for tests so cap-related scenarios don't need to insert many environments.
   maxPerWorkspace: 5
+  # Default: 10
+  # Description: Trace batches one pod auto-creates environments for at once. A batch over the cap skips auto-create
+  #   and logs a warning; the next batch with the same name creates it.
+  autoCreateConcurrency: 10
+  # Default: 2s
+  # Description: How long auto-create waits for the workspace's create lock before it skips the batch. Between 100ms
+  #   and 1m.
+  autoCreateLockWait: 2s
+  # Default: 10s
+  # Description: How long auto-create holds the workspace's create lock at most. Between 100ms and 5m. One insert of
+  #   the new names takes milliseconds.
+  autoCreateLockLease: 10s
 
 annotationQueueRouting:
   # Mechanics only. Whether the feature runs at all is serviceToggles.annotationQueueAutomationEnabled.

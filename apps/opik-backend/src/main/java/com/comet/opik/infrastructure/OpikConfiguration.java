@@ -222,7 +222,7 @@ public class OpikConfiguration extends JobConfiguration {
     private AgentConfigConfiguration agentConfig = new AgentConfigConfiguration();
 
     @Valid @NotNull @JsonProperty
-    private EnvironmentConfig environment = new EnvironmentConfig();
+    private EnvironmentConfig environment = EnvironmentConfig.builder().build();
 
     @Valid @NotNull @JsonProperty
     private ReportGenerationConfig reportGeneration = new ReportGenerationConfig();
