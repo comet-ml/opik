@@ -27,6 +27,7 @@ interface UseDashboardLifecycleParams {
   enabled?: boolean;
   scope?: DASHBOARD_SCOPE;
   readOnly?: boolean;
+  projectId?: string;
 }
 
 interface UseDashboardLifecycleReturn {
@@ -40,6 +41,7 @@ export const useDashboardLifecycle = ({
   enabled = true,
   scope,
   readOnly = false,
+  projectId,
 }: UseDashboardLifecycleParams): UseDashboardLifecycleReturn => {
   const isTemplate = isTemplateId(dashboardId);
 
@@ -110,8 +112,11 @@ export const useDashboardLifecycle = ({
 
   useEffect(() => {
     if (!enabled || !templateDashboard) return;
-    trackDashboardOpened(templateDashboard, templateDashboard.config, true);
-  }, [enabled, templateDashboard]);
+    trackDashboardOpened(
+      { ...templateDashboard, project_id: projectId },
+      templateDashboard.config,
+    );
+  }, [enabled, templateDashboard, projectId]);
 
   useEffect(() => {
     setWidgetResolver(widgetResolver);

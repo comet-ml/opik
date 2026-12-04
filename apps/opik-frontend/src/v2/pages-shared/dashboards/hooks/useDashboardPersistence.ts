@@ -20,6 +20,7 @@ import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import {
   DASHBOARD_EXTERNAL_UPDATE_EVENT,
   isDashboardChanged,
+  isTemplateId,
 } from "@/lib/dashboard/utils";
 import {
   loadLocal,
@@ -65,7 +66,6 @@ const publishSavedWidgets = (config: DashboardState | null) =>
 export const trackDashboardOpened = (
   dashboard: Dashboard,
   config: DashboardState,
-  isTemplate: boolean,
 ) => {
   const widgets = config.sections.flatMap((section) => section.widgets);
   trackEvent(OpikEvent.DASHBOARD_OPENED, {
@@ -74,7 +74,7 @@ export const trackDashboardOpened = (
     dashboard_scope: dashboard.scope,
     project_id: dashboard.project_id,
     dashboard_created_at: dashboard.created_at || null,
-    is_template: isTemplate,
+    is_template: isTemplateId(dashboard.id),
     section_count: config.sections.length,
     widget_count: widgets.length,
     ...Object.fromEntries(
@@ -149,7 +149,7 @@ export const useDashboardPersistence = ({
         isDashboardChanged(localEntry.config, currentDashboard.config)
       ) {
         setResolvedConfig(localEntry.config);
-        trackDashboardOpened(currentDashboard, localEntry.config, false);
+        trackDashboardOpened(currentDashboard, localEntry.config);
         syncToServer(
           {
             dashboard: {
@@ -168,7 +168,7 @@ export const useDashboardPersistence = ({
         );
       } else {
         setResolvedConfig(currentDashboard.config);
-        trackDashboardOpened(currentDashboard, currentDashboard.config, false);
+        trackDashboardOpened(currentDashboard, currentDashboard.config);
         if (localEntry) {
           clearLocal(currentDashboard.id);
         }
