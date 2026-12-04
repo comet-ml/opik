@@ -1171,18 +1171,22 @@ public class AiLabelsTickService {
 
     private void countOutcomes(AiLabelEndpoint endpoint, List<AiLabelStatus> statuses) {
         for (var status : statuses) {
-            var builder = Attributes.builder()
-                    .put(ErrorMetricsResolver.WORKSPACE_ID_KEY, status.workspaceId())
-                    .put("task", status.task())
-                    .put("error_code", status.errorCode());
-            if (endpoint != null) {
-                builder.put("endpoint", endpoint.getValue());
-            }
-            var attributes = builder.build();
+            var attributes = outcomeAttributes(endpoint, status);
             switch (status.status()) {
                 case DONE -> itemsDone.add(1, attributes);
                 case FAILED -> itemsFailed.add(1, attributes);
             }
         }
+    }
+
+    static Attributes outcomeAttributes(AiLabelEndpoint endpoint, AiLabelStatus status) {
+        var builder = Attributes.builder()
+                .put(ErrorMetricsResolver.WORKSPACE_ID_KEY, status.workspaceId())
+                .put("task", status.task())
+                .put("error_code", status.errorCode());
+        if (endpoint != null) {
+            builder.put("endpoint", endpoint.getValue());
+        }
+        return builder.build();
     }
 }
