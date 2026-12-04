@@ -4,22 +4,26 @@ import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.infrastructure.RedisConfig;
 import com.comet.opik.infrastructure.usagelimit.Quota;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.google.common.base.Throwables;
 import com.redis.testcontainers.RedisContainer;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.assertj.core.api.ThrowingConsumer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.redisson.Redisson;
+import org.redisson.api.RBatchReactive;
+import org.redisson.api.RBucketsReactive;
 import org.redisson.api.RedissonClient;
 import org.redisson.api.RedissonReactiveClient;
+import org.redisson.client.RedisTimeoutException;
 import org.redisson.client.codec.StringCodec;
 import org.testcontainers.lifecycle.Startables;
+import reactor.core.publisher.Mono;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.nio.charset.StandardCharsets;
@@ -33,17 +37,22 @@ import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.stream.Stream;
 
-import static com.comet.opik.infrastructure.auth.CacheService.CredentialType.API_KEY;
-import static com.comet.opik.infrastructure.auth.CacheService.CredentialType.CIPX_DEVICE_TOKEN;
+import static com.comet.opik.infrastructure.auth.CredentialType.API_KEY;
+import static com.comet.opik.infrastructure.auth.CredentialType.CIPX_DEVICE_TOKEN;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class AuthCredentialsCacheServiceTest {
 
-    private static final int CACHE_TTL_IN_SECONDS = 1;
+    private static final int CACHE_TTL_IN_SECONDS = 60;
 
     private final AuthCredentialsCacheService cacheService;
     private final RedissonClient redissonClient;
@@ -188,7 +197,7 @@ public class AuthCredentialsCacheServiceTest {
     }
 
     @Test
-    void permissionsRequireBothV3AndV2CachePresent() {
+    void permissionsRequireBothPermissionAndWorkspaceEntries() {
         String apiKey = getRandomId();
         String workspaceName = getRandomId();
         String userName = getRandomId();
@@ -207,7 +216,7 @@ public class AuthCredentialsCacheServiceTest {
     }
 
     @Test
-    void v2CacheWorksWithoutPermissions() {
+    void workspaceEntryWorksWithoutPermissions() {
         String apiKey = getRandomId();
         String workspaceName = getRandomId();
         String userName = getRandomId();
@@ -304,16 +313,15 @@ public class AuthCredentialsCacheServiceTest {
 
     @Test
     void cache__whenEntriesAreWritten__thenKeysHoldTheDigestAndEveryKeyExpires() {
-        var longLivedCacheService = new AuthCredentialsCacheService(redisClient, 60);
         String apiKey = getRandomId();
         String token = getRandomId();
         String workspaceName = getRandomId();
         var credentials = CacheService.AuthCredentials.builder()
                 .userName(getRandomId()).workspaceId(getRandomId()).build();
 
-        longLivedCacheService.cache(API_KEY, apiKey, workspaceName, List.of("dashboard_view", "trace_delete"),
+        cacheService.cache(API_KEY, apiKey, workspaceName, List.of("dashboard_view", "trace_delete"),
                 credentials);
-        longLivedCacheService.cache(CIPX_DEVICE_TOKEN, token, workspaceName, List.of(), credentials);
+        cacheService.cache(CIPX_DEVICE_TOKEN, token, workspaceName, List.of(), credentials);
 
         List<String> keys = redissonClient.getKeys().getKeysStream()
                 .filter(key -> key.endsWith(workspaceName))
@@ -325,16 +333,16 @@ public class AuthCredentialsCacheServiceTest {
                 "authV4:ws:cipx:%s:%s".formatted(sha256Hex(token), workspaceName));
         assertThat(keys).noneMatch(key -> key.contains(apiKey) || key.contains(token));
         assertThat(keys).allSatisfy(key -> assertThat(redissonClient.getBucket(key).remainTimeToLive())
-                .isBetween(1L, 60_000L));
+                .isBetween(1L, CACHE_TTL_IN_SECONDS * 1000L));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource
     void resolve__whenAnyKeyComponentDiffers__thenMiss(
             String difference,
-            CacheService.CredentialType cachedType, String cachedCredential, String cachedWorkspaceName,
+            CredentialType cachedType, String cachedCredential, String cachedWorkspaceName,
             List<String> cachedPermissions,
-            CacheService.CredentialType type, String credential, String workspaceName, List<String> permissions) {
+            CredentialType type, String credential, String workspaceName, List<String> permissions) {
         cacheService.cache(cachedType, cachedCredential, cachedWorkspaceName, cachedPermissions,
                 CacheService.AuthCredentials.builder()
                         .userName(getRandomId()).workspaceId(getRandomId()).build());
@@ -423,32 +431,78 @@ public class AuthCredentialsCacheServiceTest {
                 .isPresent();
     }
 
-    @ParameterizedTest
-    @EnumSource(WorkspaceUserPermission.class)
-    void cacheAndResolve__whenAnyWorkspaceUserPermissionIsRequired__thenHit(WorkspaceUserPermission permission) {
-        String apiKey = getRandomId();
-        String workspaceName = getRandomId();
-        List<String> requiredPermissions = List.of(permission.getValue());
-
-        cacheService.cache(API_KEY, apiKey, workspaceName, requiredPermissions,
-                CacheService.AuthCredentials.builder()
-                        .userName(getRandomId()).workspaceId(getRandomId()).build());
-
-        assertThat(cacheService.resolve(API_KEY, apiKey, workspaceName, requiredPermissions)).isPresent();
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"dashboard:view", "Dashboard_View", "dashboard-view", ""})
-    void cacheAndResolve__whenPermissionNameIsNotSupported__thenRejected(String permission) {
+    @Test
+    void cacheAndResolve__whenEveryFieldIsSet__thenTheWholeEntryIsReturned() {
         String apiKey = getRandomId();
         String workspaceName = getRandomId();
         var credentials = CacheService.AuthCredentials.builder()
-                .userName(getRandomId()).workspaceId(getRandomId()).build();
+                .userName(getRandomId())
+                .workspaceId(getRandomId())
+                .quotas(List.of(Quota.builder().type(Quota.QuotaType.OPIK_SPAN_COUNT).limit(25_000).used(1).build()))
+                .permissions(List.of("original_data_view", "dataset_view"))
+                .deviceId(UUID.randomUUID().toString())
+                .build();
 
-        assertThatThrownBy(() -> cacheService.cache(API_KEY, apiKey, workspaceName, List.of(permission), credentials))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> cacheService.resolve(API_KEY, apiKey, workspaceName, List.of(permission)))
-                .isInstanceOf(IllegalArgumentException.class);
+        cacheService.cache(API_KEY, apiKey, workspaceName, List.of("dashboard_view"), credentials);
+
+        // The auth service did not name the workspace, so the requested name stands in for it.
+        assertThat(cacheService.resolve(API_KEY, apiKey, workspaceName, List.of("dashboard_view")))
+                .contains(credentials.toBuilder().workspaceName(workspaceName).build());
+    }
+
+    @Test
+    void resolve__whenEntryHasPropertiesThisVersionDoesNotKnow__thenTheyAreIgnored() {
+        String apiKey = getRandomId();
+        String workspaceName = getRandomId();
+        String userName = getRandomId();
+        String workspaceId = getRandomId();
+        // What a newer instance could write during a rolling upgrade.
+        redisClient.getBucket("authV4:ws:apikey:%s:%s".formatted(sha256Hex(apiKey), workspaceName),
+                StringCodec.INSTANCE)
+                .set("""
+                        {"user_name":"%s","workspace_id":"%s","workspace_name":"%s","added_later":{"a":1},
+                        "quotas":[{"limit":3,"used":1,"type":"OPIK_SPAN_COUNT","added_later":true}],"permissions":[]}
+                        """.formatted(userName, workspaceId, workspaceName))
+                .block();
+
+        assertThat(cacheService.resolve(API_KEY, apiKey, workspaceName, List.of()))
+                .contains(CacheService.AuthCredentials.builder()
+                        .userName(userName)
+                        .workspaceId(workspaceId)
+                        .workspaceName(workspaceName)
+                        .quotas(List.of(
+                                Quota.builder().type(Quota.QuotaType.OPIK_SPAN_COUNT).limit(3).used(1).build()))
+                        .permissions(List.of())
+                        .build());
+    }
+
+    @Test
+    void resolveAndCache__whenRedisFails__thenTheFailureCarriesNoCommandDetails() {
+        String apiKey = getRandomId();
+        String workspaceName = getRandomId();
+        String userName = getRandomId();
+        // Shaped like the client's own messages, which list the command's keys and values.
+        var redisFailure = new RedisTimeoutException("command: (PSETEX), params: [authV4:ws:apikey:%s:%s, %s]"
+                .formatted(sha256Hex(apiKey), workspaceName, userName));
+        var failingRedis = mock(RedissonReactiveClient.class);
+        var buckets = mock(RBucketsReactive.class);
+        var batch = mock(RBatchReactive.class, RETURNS_DEEP_STUBS);
+        when(failingRedis.getBuckets(StringCodec.INSTANCE)).thenReturn(buckets);
+        doReturn(Mono.error(redisFailure)).when(buckets).get(any(String[].class));
+        when(failingRedis.createBatch()).thenReturn(batch);
+        doReturn(Mono.error(redisFailure)).when(batch).execute();
+        var failingCacheService = new AuthCredentialsCacheService(failingRedis, CACHE_TTL_IN_SECONDS);
+
+        ThrowingConsumer<Throwable> carriesNoCommandDetails = failure -> assertThat(
+                Throwables.getStackTraceAsString(failure))
+                .contains(RedisTimeoutException.class.getName())
+                .doesNotContain(sha256Hex(apiKey), workspaceName, userName);
+
+        assertThatThrownBy(() -> failingCacheService.resolve(API_KEY, apiKey, workspaceName, List.of()))
+                .satisfies(carriesNoCommandDetails);
+        assertThatThrownBy(() -> failingCacheService.cache(API_KEY, apiKey, workspaceName, List.of(),
+                CacheService.AuthCredentials.builder().userName(userName).workspaceId(getRandomId()).build()))
+                .satisfies(carriesNoCommandDetails);
     }
 
     // Computed with the JDK alone, so the expectation does not share an implementation with the code under test.

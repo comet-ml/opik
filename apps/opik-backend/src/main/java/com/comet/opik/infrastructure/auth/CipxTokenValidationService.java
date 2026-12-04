@@ -73,7 +73,7 @@ public class CipxTokenValidationService {
             throw new ClientErrorException(NOT_AN_INGEST_ENDPOINT, Response.Status.FORBIDDEN);
         }
 
-        var cached = cacheService.resolve(CacheService.CredentialType.CIPX_DEVICE_TOKEN, token, StringUtils.EMPTY,
+        var cached = cacheService.resolve(CredentialType.CIPX_DEVICE_TOKEN, token, StringUtils.EMPTY,
                 List.of());
         if (cached.isPresent()) {
             setCredentialIntoContext(cached.get());
@@ -90,7 +90,7 @@ public class CipxTokenValidationService {
                 .deviceId(validated.deviceId())
                 .build();
         setCredentialIntoContext(credentials);
-        cacheService.cache(CacheService.CredentialType.CIPX_DEVICE_TOKEN, token, StringUtils.EMPTY, List.of(),
+        cacheService.cache(CredentialType.CIPX_DEVICE_TOKEN, token, StringUtils.EMPTY, List.of(),
                 credentials);
     }
 

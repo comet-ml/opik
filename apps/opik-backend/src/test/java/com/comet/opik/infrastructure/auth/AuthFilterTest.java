@@ -269,13 +269,13 @@ class AuthFilterTest {
             filter.filter(requestContext("something-else-entirely"));
 
             // Same key both times, so a client varying the header cannot force a cold validate per variant.
-            verify(cacheService, times(2)).resolve(CacheService.CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "",
+            verify(cacheService, times(2)).resolve(CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "",
                     List.of());
             verify(cacheService, never()).cache(any(), any(), any(), any(), any());
         }
 
         private void cacheHit() {
-            when(cacheService.resolve(CacheService.CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "", List.of()))
+            when(cacheService.resolve(CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "", List.of()))
                     .thenReturn(Optional.of(CacheService.AuthCredentials.builder()
                             .userName(MDM_EMAIL)
                             .workspaceId(WORKSPACE_ID)

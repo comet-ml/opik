@@ -91,7 +91,7 @@ class CipxTokenValidationServiceTest {
     void acceptsIngestEndpoints(String method, String path) {
         // Served from cache, so the accepted case needs no validator: what is under test is the allowlist.
         // The cache key carries no workspace: a device's workspace is derived from its enrollment.
-        when(cacheService.resolve(CacheService.CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "", List.of()))
+        when(cacheService.resolve(CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "", List.of()))
                 .thenReturn(Optional.of(CacheService.AuthCredentials.builder()
                         .userName(MDM_EMAIL)
                         .workspaceId(WORKSPACE_ID)
@@ -141,7 +141,7 @@ class CipxTokenValidationServiceTest {
                 .deviceId(DEVICE_ID)
                 .build();
 
-        when(cacheService.resolve(CacheService.CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "", List.of()))
+        when(cacheService.resolve(CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "", List.of()))
                 .thenReturn(Optional.empty());
         when(client.target(URI.create("http://ai-cost-backend/v1/internal/cipx-device-tokens/validate")))
                 .thenReturn(target);
@@ -161,7 +161,7 @@ class CipxTokenValidationServiceTest {
         assertThat(requestContext.getQuotas()).isEmpty();
         assertThat(requestContext.getPermissions()).isEmpty();
         assertThat(requestContext.getCipxDeviceId()).isEqualTo(DEVICE_ID);
-        verify(cacheService).cache(CacheService.CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "", List.of(),
+        verify(cacheService).cache(CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "", List.of(),
                 expectedCredentials);
     }
 
@@ -173,7 +173,7 @@ class CipxTokenValidationServiceTest {
         WebTarget target = mock(WebTarget.class);
         Invocation.Builder request = mock(Invocation.Builder.class);
         Response response = mock(Response.class);
-        when(cacheService.resolve(CacheService.CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "", List.of()))
+        when(cacheService.resolve(CredentialType.CIPX_DEVICE_TOKEN, TOKEN, "", List.of()))
                 .thenReturn(Optional.empty());
         when(client.target(URI.create("http://ai-cost-backend/v1/internal/cipx-device-tokens/validate")))
                 .thenReturn(target);
