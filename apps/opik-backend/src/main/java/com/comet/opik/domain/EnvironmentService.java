@@ -251,7 +251,7 @@ class EnvironmentServiceImpl implements EnvironmentService {
                 "workspace_id", workspaceId,
                 "user_name", userName,
                 "source", source,
-                "date", date.toString()));
+                "date", date.toString()), userName);
     }
 
     @Override

@@ -177,6 +177,7 @@ import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABA
 import static com.comet.opik.api.resources.utils.CommentAssertionUtils.assertComment;
 import static com.comet.opik.api.resources.utils.CommentAssertionUtils.assertComments;
 import static com.comet.opik.api.resources.utils.CommentAssertionUtils.assertUpdatedComment;
+import static com.comet.opik.api.resources.utils.EnvironmentAssertionUtils.assertEnvironments;
 import static com.comet.opik.api.resources.utils.FeedbackScoreAssertionUtils.assertFeedbackScoreNames;
 import static com.comet.opik.api.resources.utils.QuotaLimitTestUtils.ERR_USAGE_LIMIT_EXCEEDED;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KEY_MESSAGE;
@@ -3286,23 +3287,25 @@ class TracesResourceTest {
 
         Stream<Arguments> batchCreateWhenEnvironmentsExistCreatesOnlyNewOnes() {
             var existingName = newEnvironmentName();
+            var newName = newEnvironmentName();
             var seededNames = IntStream.range(0, ENVIRONMENT_CAP - 1)
                     .mapToObj(i -> newEnvironmentName())
                     .toList();
+            var overflowNames = List.of(newEnvironmentName(), newEnvironmentName());
             return Stream.of(
                     // An existing name and a new one: only the new one is created
-                    arguments(List.of(existingName), List.of(existingName, newEnvironmentName()), 1),
+                    arguments(List.of(existingName), List.of(existingName, newName), List.of(newName)),
                     // A different-case variant of an existing name is the same environment
-                    arguments(List.of(existingName),
-                            List.of(existingName.toUpperCase(Locale.ROOT), newEnvironmentName()), 1),
-                    // Fewer free slots than new names: only the free slots are filled
-                    arguments(seededNames, List.of(newEnvironmentName(), newEnvironmentName()), 1));
+                    arguments(List.of(existingName), List.of(existingName.toUpperCase(Locale.ROOT), newName),
+                            List.of(newName)),
+                    // One free slot and two new names: either one takes the slot, depending on set order
+                    arguments(seededNames, overflowNames, overflowNames));
         }
 
         @ParameterizedTest
         @MethodSource
         void batchCreateWhenEnvironmentsExistCreatesOnlyNewOnes(List<String> existingNames, List<String> batchNames,
-                int expectedCreatedCount) {
+                List<String> createdCandidates) {
             var apiKey = UUID.randomUUID().toString();
             var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
             var workspaceId = UUID.randomUUID().toString();
@@ -3314,14 +3317,22 @@ class TracesResourceTest {
             var traces = batchNames.stream().map(this::traceWithEnvironment).toList();
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
 
-            var allowedNames = Stream.concat(existingNames.stream(), batchNames.stream()).toList();
             Awaitility.await()
                     .pollInterval(200, TimeUnit.MILLISECONDS)
                     .atMost(10, TimeUnit.SECONDS)
-                    .untilAsserted(() -> assertThat(findEnvironmentNames(apiKey, workspaceName))
-                            .hasSize(existingNames.size() + expectedCreatedCount)
-                            .containsAll(existingNames)
-                            .isSubsetOf(allowedNames));
+                    .untilAsserted(() -> {
+                        var actualEnvironments = findEnvironments(apiKey, workspaceName);
+                        var createdNames = actualEnvironments.stream()
+                                .map(Environment::name)
+                                .filter(name -> !existingNames.contains(name))
+                                .toList();
+                        assertThat(createdNames).hasSize(1).isSubsetOf(createdCandidates);
+
+                        var expectedEnvironments = Stream.concat(existingNames.stream(), createdNames.stream())
+                                .map(this::expectedEnvironment)
+                                .toList();
+                        assertEnvironments(expectedEnvironments, actualEnvironments, USER);
+                    });
         }
 
         /**
@@ -3360,8 +3371,8 @@ class TracesResourceTest {
                 Awaitility.await()
                         .pollInterval(200, TimeUnit.MILLISECONDS)
                         .atMost(30, TimeUnit.SECONDS)
-                        .untilAsserted(() -> assertThat(findEnvironmentNames(apiKey, workspaceName))
-                                .containsExactly(environmentName));
+                        .untilAsserted(() -> assertEnvironments(List.of(expectedEnvironment(environmentName)),
+                                findEnvironments(apiKey, workspaceName), USER));
 
                 // In a deadlocked pool no task ever runs, this one included
                 var actualPoolFree = Mono.fromCallable(() -> true)
@@ -3388,11 +3399,17 @@ class TracesResourceTest {
                     .build();
         }
 
-        private List<String> findEnvironmentNames(String apiKey, String workspaceName) {
+        private Environment expectedEnvironment(String name) {
+            return Environment.builder()
+                    .name(name)
+                    .color(EnvironmentService.pickAutoColor(name))
+                    .position(0)
+                    .build();
+        }
+
+        private List<Environment> findEnvironments(String apiKey, String workspaceName) {
             try (var response = environmentsResourceClient.callFind(apiKey, workspaceName)) {
-                return response.readEntity(Environment.EnvironmentPage.class).content().stream()
-                        .map(Environment::name)
-                        .toList();
+                return response.readEntity(Environment.EnvironmentPage.class).content();
             }
         }
     }

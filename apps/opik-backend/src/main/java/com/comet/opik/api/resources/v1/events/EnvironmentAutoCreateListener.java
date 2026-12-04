@@ -47,10 +47,10 @@ public class EnvironmentAutoCreateListener implements Managed {
             @NonNull @Config("environment") EnvironmentConfig config) {
         this.environmentService = environmentService;
         this.concurrency = config.autoCreateConcurrency();
-        // A batch holds its permit until its chain ends. The chain gives its thread back while it waits for MySQL or
-        // Redis, so the threads alone wouldn't bound the batches in flight
+        // A batch holds its permit until its chain ends, so the permits bound auto-create's use of boundedElastic, where
+        // bulkCreate runs its MySQL read and insert: at most `concurrency` tasks per pod
         this.permits = new Semaphore(concurrency);
-        // As many threads as permits, so no task waits in the queue. Kept apart from the pools requests run on
+        // Runs only the chain's steps between those calls. As many threads as permits, so no task waits in the queue
         this.workers = Schedulers.newBoundedElastic(concurrency, concurrency, "environment-auto-create",
                 WORKERS_TTL_SECONDS, true);
 
