@@ -10,7 +10,7 @@ import {
   getTopicChipOptions,
   getTopicFilterIds,
 } from "@/v2/pages-shared/traces/topicChipOptions";
-import { buildTopicFilters, buildTopicLogsSearch } from "./topicFilter";
+import { buildTopicFilters, TOPICS_LOGS_DATE_RANGE } from "./topicFilter";
 
 const options = { items: [], isLoading: false };
 
@@ -40,6 +40,10 @@ describe("buildTopicFilters", () => {
     expect(applied).toEqual(expect.arrayContaining(summary(filters)));
   };
 
+  it("builds the same filters for the same topic, so the sample query stays cached", () => {
+    expect(buildTopicFilters("t1")).toEqual(filters);
+  });
+
   // The Logs page turns its URL filters into chips and drops what no chip can hold.
   it("survives the Logs chips when Topics are on", () => {
     expectApplied(
@@ -65,7 +69,7 @@ describe("buildTopicFilters", () => {
   });
 });
 
-describe("buildTopicLogsSearch", () => {
+describe("TOPICS_LOGS_DATE_RANGE", () => {
   const realTz = process.env.TZ;
 
   afterEach(() => {
@@ -90,21 +94,21 @@ describe("buildTopicLogsSearch", () => {
     vi.resetModules();
     const { calculateIntervalConfig } =
       await import("@/v2/pages-shared/traces/MetricDateRangeSelect/utils");
-    const { DEFAULT_DATE_URL_KEY } =
-      await import("@/v2/pages-shared/traces/MetricDateRangeSelect/constants");
-    const search = buildTopicLogsSearch(buildTopicFilters("t1"));
-    return calculateIntervalConfig(search[DEFAULT_DATE_URL_KEY]);
+    return calculateIntervalConfig(TOPICS_LOGS_DATE_RANGE);
   };
 
-  // A topic's count is over window_from to now, so the Logs total matches it only on that range.
+  // A topic's count is over window_from to now, so the logs panel's total matches it only on that range.
   it.each([
     ["2026-12-01T12:00:00Z", "UTC"],
     ["2026-11-30T23:30:00Z", "Europe/Kyiv"],
     ["2026-12-01T00:30:00Z", "America/Los_Angeles"],
     ["2026-12-01T03:00:00Z", "Pacific/Kiritimati"],
-  ])("opens Logs on window_from to now at %s in %s", async (now, tz) => {
-    const { intervalStart, intervalEnd } = await logsRangeAt(now, tz);
-    expect(intervalStart).toBe(windowFrom(now));
-    expect(intervalEnd).toBeUndefined();
-  });
+  ])(
+    "opens the logs panel on window_from to now at %s in %s",
+    async (now, tz) => {
+      const { intervalStart, intervalEnd } = await logsRangeAt(now, tz);
+      expect(intervalStart).toBe(windowFrom(now));
+      expect(intervalEnd).toBeUndefined();
+    },
+  );
 });
