@@ -965,6 +965,48 @@ class GuardrailModelsResourceTest {
     }
 
     @Test
+    @DisplayName("A submit the cell does not authorize leaves the run queued with its dataset; the poll submits it again once the credential works")
+    void createWhenSubmitIsNotAuthorizedTheRunStaysQueued() {
+        // This deployment's credential is refused: about this side, never about the run.
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_PATH)).willReturn(aResponse().withStatus(401)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"unauthorized\",\"message\":\"unknown credential\","
+                        + "\"retryable\":false}}")));
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        assertThat(run.status()).isEqualTo(QUEUED);
+        assertThat(run.statusMessage()).isNull();
+        assertThat(run.metadata().has("submitted_at")).isFalse();
+        assertThat(object(datasetKey(workspace, run.id()))).isEqualTo(VALID_DATASET + "\n");
+
+        stubSubmit();
+        wireMock.server().resetRequests();
+        pastGrace(run);
+        trainingService.poll();
+
+        var submitted = getRun(workspace, id, run.id());
+        assertThat(submitted.status()).isEqualTo(QUEUED);
+        assertThat(submitted.metadata().path("submitted_at").asText()).isNotBlank();
+        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString()))));
+    }
+
+    @Test
+    @DisplayName("A submit answered with a redirect, this side's own verdict, leaves the run queued with its dataset")
+    void createWhenSubmitIsRedirectedTheRunStaysQueued() {
+        // Not followed, and no answer about the run: an inference.url to fix on this side.
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_PATH)).willReturn(aResponse().withStatus(302)
+                .withHeader("Location", "https://example.invalid/login")));
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        assertThat(run.status()).isEqualTo(QUEUED);
+        assertThat(run.metadata().has("submitted_at")).isFalse();
+        assertThat(object(datasetKey(workspace, run.id()))).isEqualTo(VALID_DATASET + "\n");
+    }
+
+    @Test
     @DisplayName("A submit that gets no answer in time leaves the run queued: opik-inference may have taken it, and the poll submits it again")
     void createWhenSubmitTimesOutTheRunStaysQueued() {
         // Longer than the call deadline: the client gives up before this answer arrives.

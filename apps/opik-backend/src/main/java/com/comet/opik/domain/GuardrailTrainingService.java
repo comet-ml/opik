@@ -86,7 +86,8 @@ public interface GuardrailTrainingService {
      * from, and records the run's view. Called once the row and the dataset are in place, outside any transaction. A
      * submit that fails leaves the run QUEUED: the poll submits it again with the same run id, which opik-inference
      * treats as the same run, so nothing trains twice. A submit opik-inference refuses for good, with a code it marks
-     * as not retryable, fails the run with its reason instead: a retrain is the way on.
+     * as not retryable about the request, fails the run with its reason instead: a retrain is the way on. A 401 is
+     * this deployment's credential, not an answer about the run, so it stays queued like a transport failure.
      */
     void submit(UUID runId, GuardrailModelConfig config);
 
@@ -384,11 +385,12 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
         try {
             view = inferenceClient.submitTrainingRun(request, deadline()).block();
         } catch (InferenceException exception) {
-            // Out of time is this side's verdict, not an answer: opik-inference may well have taken the run, so it
-            // stays queued and the poll submits it again under the same id once the grace period has passed.
-            if (!exception.isRetryable() && !exception.isOutOfTime()) {
+            if (exception.isRefusal()) {
                 return refuse(run, exception, userName);
             }
+            // Not the service's answer about this run: a failure of the moment, a credential this deployment has to
+            // fix, or this side's own verdict. It stays queued, and the poll submits it again under the same id once
+            // the grace period has passed.
             log.warn("Submitting guardrail training run failed, it stays queued for the poll, runId '{}', "
                     + "workspaceId '{}', code '{}'", run.id(), run.workspaceId(), exception.getCode(), exception);
             return false;
