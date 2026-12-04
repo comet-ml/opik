@@ -35,7 +35,7 @@ These skills run only when you ask for them by name: `/create-pr` in Claude Code
 |-------|------|-------------|
 | add-e2e-test | `add-e2e-test/` | Add a Playwright end-to-end test for an Opik feature in tests_end_to_end/e2e: analyze the feature, explore the live UI, write the page object and spec, and run it locally until it passes. |
 | address-github-pr-comments | `address-github-pr-comments/` | Fetch the open GitHub PR for the current branch, list the review comments not yet addressed, and propose how to address or close each one. |
-| analyze-sentry-issue | `analyze-sentry-issue/` | Triage a Sentry issue end to end: pull its events from the Sentry API, aggregate them, find the emitting code, diagnose the root cause and observability gaps, and propose fixes. |
+| analyze-sentry-issue | `analyze-sentry-issue/` | Triage a Sentry issue end to end through the Sentry MCP: aggregate its events, find the emitting code, diagnose the root cause and observability gaps, and propose fixes. |
 | build-opik-external-integration | `build-opik-external-integration/` | Start building or updating an Opik integration that lives outside this repo (a standalone opik-* package or Opik support in a third-party project); collects the inputs, then runs the opik-external-integrations skill. |
 | build-opik-integration | `build-opik-integration/` | Start building or updating an Opik SDK integration (Python or TypeScript) inside this repo; collects the inputs, then runs the opik-integrations skill. |
 | create-and-run-tests | `create-and-run-tests/` | Write tests for new or changed code and run only the relevant ones (new, updated or affected). |

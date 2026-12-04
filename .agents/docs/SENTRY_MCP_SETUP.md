@@ -6,7 +6,7 @@ Claude Code and Cursor both read it (Cursor through `.cursor/mcp.json`). There i
 ## Setup
 
 1. Start the agent in the repo.
-2. Sign in: run `/mcp` in Claude Code and choose **Sentry**; Cursor asks on first use. A browser window opens for
+2. Sign in: run `/mcp` in Claude Code and choose **opik-sentry**; Cursor asks on first use. A browser window opens for
    Sentry's OAuth and lets you pick the organization.
 3. Ask something like "list the latest unresolved issues in project opik-backend". The agent should call a Sentry tool.
 

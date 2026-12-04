@@ -22,8 +22,11 @@ This is the canonical entry point for Sentry analysis in this repo. It uses only
 
 1. The Sentry MCP tools must be available. If they are not, ask the engineer to sign in (`/mcp` in Claude Code, see
    [.agents/docs/SENTRY_MCP_SETUP.md](../../../.agents/docs/SENTRY_MCP_SETUP.md)) and stop.
-2. Pass the issue URL as-is to the tools that accept `issueUrl`. With a short ID, get the organization slug and region
-   URL from `find_organizations`.
+2. Resolve the issue once and keep the result for every later step:
+   - **organization slug**: the host prefix of the URL (`<org>.sentry.io`), or `find_organizations` when only a short
+     ID was given; take the region URL from `find_organizations` too;
+   - **short ID** (e.g. `OPIK-PYTHON-SDK-KCB`): the `shortId` returned by `get_issue_details` (pass it the URL as-is).
+   Every step below uses this organization slug and short ID.
 
 ### Phase 2 — Gather
 

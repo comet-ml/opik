@@ -1,34 +1,34 @@
 {
   "mcpServers": {
-    "Atlassian": {
+    "opik-atlassian": {
       "type": "http",
       "url": "https://mcp.atlassian.com/v2/mcp"
     },
-    "chrome-devtools": {
+    "opik-chrome-devtools": {
       "command": "npx",
       "args": [
-        "chrome-devtools-mcp@latest"
+        "chrome-devtools-mcp@1.15.0"
       ]
     },
-    "context7": {
+    "opik-context7": {
       "command": "npx",
       "args": [
         "-y",
-        "@upstash/context7-mcp@latest"
+        "@upstash/context7-mcp@4.9.4"
       ]
     },
-    "Notion": {
+    "opik-notion": {
       "type": "http",
       "url": "https://mcp.notion.com/mcp"
     },
-    "Playwright": {
+    "opik-playwright": {
       "command": "npx",
       "args": [
-        "@playwright/mcp@latest"
+        "@playwright/mcp@0.0.86"
       ],
       "env": {}
     },
-    "playwright-test": {
+    "opik-playwright-test": {
       "command": "npx",
       "args": [
         "--prefix",
@@ -39,7 +39,7 @@
         "tests_end_to_end/e2e"
       ]
     },
-    "Sentry": {
+    "opik-sentry": {
       "type": "http",
       "url": "https://mcp.sentry.dev/mcp"
     }
