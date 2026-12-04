@@ -160,12 +160,21 @@ export const groupHistory = (
 
 // One version's changes can run onto the next page, so while older pages are
 // not loaded, the oldest version so far may be missing some and is held back.
+// Pages are read by offset: a save between two page loads pushes the end of
+// one page onto the next, so an entry can arrive twice.
 export const groupLoadedHistory = (
   entries: ModelPriceHistoryEntry[],
   hasOlder: boolean,
   builtInOf: BuiltInOf,
 ): HistoryVersion[] => {
-  const versions = groupHistory(entries, builtInOf);
+  const seen = new Set<string>();
+  const unique = entries.filter((entry) => {
+    const key = `${entry.list_version}|${entry.row_id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const versions = groupHistory(unique, builtInOf);
   return hasOlder ? versions.slice(0, -1) : versions;
 };
 

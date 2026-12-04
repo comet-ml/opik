@@ -271,4 +271,24 @@ describe("groupLoadedHistory", () => {
       ],
     );
   });
+
+  it("counts an entry once when a save between page loads repeats it on the next page", () => {
+    const versions = groupLoadedHistory(
+      [...firstPage, entry(4, "b"), entry(3, "d")],
+      false,
+      () => undefined,
+    );
+
+    expect(
+      versions.map((version) => [
+        version.version,
+        version.added,
+        version.lines.length,
+      ]),
+    ).toEqual([
+      [5, 1, 1],
+      [4, 1, 1],
+      [3, 1, 1],
+    ]);
+  });
 });

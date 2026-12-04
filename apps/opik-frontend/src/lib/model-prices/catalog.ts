@@ -300,8 +300,8 @@ const matchesFieldFilters = (
   });
 };
 
-const searchRank = (entry: CatalogEntry, needle: string): number => {
-  const model = entry.model.toLowerCase();
+const nameRank = (name: string, needle: string): number => {
+  const model = name.toLowerCase();
   const bareModel = model.includes("/")
     ? model.slice(model.indexOf("/") + 1)
     : model;
@@ -311,6 +311,12 @@ const searchRank = (entry: CatalogEntry, needle: string): number => {
   if (model.includes(needle)) return 3;
   return 4;
 };
+
+const searchRank = (entry: CatalogEntry, needle: string): number =>
+  Math.min(
+    nameRank(entry.model, needle),
+    entry.builtIn ? nameRank(entry.builtIn.model, needle) : 4,
+  );
 
 const matchesSearch = (entry: CatalogEntry, needle: string): boolean =>
   !needle ||

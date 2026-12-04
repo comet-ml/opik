@@ -99,6 +99,29 @@ describe("parsePriceCsv", () => {
     ]);
   });
 
+  it("names the file's own line when blank lines or quoted line breaks come first", () => {
+    const upload = parsePriceCsv(
+      [
+        "model,provider,input_price_per_1m,note",
+        "",
+        'gpt-4o,openai,1,"Contract A,\r\nsigned"',
+        "",
+        ",openai,1,",
+      ].join("\r\n"),
+    );
+
+    expect(upload.errors).toEqual(["Line 6: model is empty."]);
+  });
+
+  it("asks for a model column when the file is empty", () => {
+    const expected = [
+      'Expected a header row with a "model" column, like the one Export as CSV writes.',
+    ];
+
+    expect(parsePriceCsv("").errors).toEqual(expected);
+    expect(parsePriceCsv("  \n\t\n").errors).toEqual(expected);
+  });
+
   it("reads quoted fields with commas, quotes and line breaks", () => {
     const upload = parsePriceCsv(
       'model,provider,input_price_per_1m,note\r\n"acme, large",acme,1,"Contract ""A"",\nsigned"',
