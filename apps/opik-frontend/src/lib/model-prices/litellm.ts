@@ -223,8 +223,10 @@ export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
       }
       // A price is saved with at most 10 decimals per 1M tokens, so a longer conversion is rounded to fit.
       const price = perTokenToPerMillion(value, MAX_DECIMALS);
-      // The backend refuses a cache price of 0, and reads a built-in one as no cache price, as toBuiltInPrice does.
+      // The backend refuses a cache price of 0 and reads a built-in one as no cache price, as toBuiltInPrice does.
+      // null, not left out, so the upload also clears a cache price the saved row has.
       if (CACHE_FIELDS.includes(field) && price === "0") {
+        row[field] = null;
         zeroCachePrices += 1;
         return;
       }

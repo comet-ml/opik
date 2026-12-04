@@ -4,6 +4,7 @@ import {
   perMillionToPerToken,
   perTokenToPerMillion,
 } from "./litellm";
+import { upsertMany } from "./single";
 
 describe("price units", () => {
   it("turns dollars per token into dollars per 1M without float noise", () => {
@@ -219,7 +220,7 @@ describe("parseLiteLlmUpload", () => {
     ]);
   });
 
-  it("leaves out a cache price of 0 and says so, instead of a row the backend refuses", () => {
+  it("sends no cache price for a cache price of 0 and says so, instead of a row the backend refuses", () => {
     const upload = parseLiteLlmUpload(
       JSON.stringify({
         "gpt-5": {
@@ -234,11 +235,55 @@ describe("parseLiteLlmUpload", () => {
 
     expect(upload.errors).toEqual([]);
     expect(upload.rows).toEqual([
-      { model: "gpt-5", provider: "openai", kind: "fixed", input_price: "1" },
-      { model: "free", provider: "", kind: "fixed", input_price: "0" },
+      {
+        model: "gpt-5",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "1",
+        cache_read_price: null,
+        cache_write_price: null,
+      },
+      {
+        model: "free",
+        provider: "",
+        kind: "fixed",
+        input_price: "0",
+        cache_read_price: null,
+      },
     ]);
     expect(upload.notes).toEqual([
       "Left out 3 cache prices of 0. Opik reads a cache price of 0 as no cache price, so those cached tokens use the built-in cache price, or the input price when there is none.",
+    ]);
+  });
+
+  it("clears a saved cache price when the file sets it to 0", () => {
+    const upload = parseLiteLlmUpload(
+      JSON.stringify({
+        "gpt-5": {
+          litellm_provider: "openai",
+          input_cost_per_token: 0.000001,
+          cache_read_input_token_cost: 0,
+        },
+      }),
+    );
+    const { request } = upsertMany(
+      {
+        version: 3,
+        rows: [
+          {
+            model: "gpt-5",
+            provider: "openai",
+            kind: "fixed",
+            input_price: "1.25",
+            cache_read_price: "0.5",
+          },
+        ],
+      },
+      upload.rows,
+    );
+
+    expect(request.rows).toEqual([
+      { model: "gpt-5", provider: "openai", kind: "fixed", input_price: "1" },
     ]);
   });
 
