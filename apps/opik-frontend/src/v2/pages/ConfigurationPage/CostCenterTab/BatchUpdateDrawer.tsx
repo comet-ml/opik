@@ -8,7 +8,6 @@ import CodeMirror from "@/shared/CodeMirrorEditor/CodeMirrorEditor";
 import { useCodemirrorTheme } from "@/hooks/useCodemirrorTheme";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
 import TimelineStep from "@/shared/TimelineStep/TimelineStep";
-import { INSTALL_OPIK_SKILLS_COMMAND } from "@/constants/shared";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import UploadField from "@/shared/UploadField/UploadField";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
@@ -55,6 +54,9 @@ const EXAMPLE = `{
     "output_cost_per_token": 0.000008
   }
 }`;
+
+const INSTALL_OPIK_SKILLS_COMMAND =
+  "npx skills add comet-ml/opik-skills -g --all";
 
 const ASK =
   "Upload the model prices in ./acme-llm-contract.xlsx to my Opik organization. Include custom price fields. Show me what will change and any errors, then ask me to confirm before saving.";
