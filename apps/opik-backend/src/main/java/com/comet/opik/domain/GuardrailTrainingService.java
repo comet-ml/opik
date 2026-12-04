@@ -109,8 +109,9 @@ public interface GuardrailTrainingService {
     /**
      * One poll of the runs in flight, by the poll job: reads their views from opik-inference in one status call per
      * {@code inference.limits.maxStatusRunIds} runs and writes what changed; submits again a QUEUED run opik-inference
-     * does not know, fails as lost a RUNNING one it stopped reporting, both after the grace period; and trains a
-     * retryable failure again as a new attempt. Returns how many runs moved: changed status, were submitted again or
+     * does not know, fails as lost a RUNNING one it stopped reporting, both after the grace period; fails as not
+     * accepted a QUEUED one opik-inference has not taken within {@code guardrailsTraining.acceptDeadline} of its
+     * creation; and trains a retryable failure again as a new attempt. Returns how many runs moved: changed status, were submitted again or
      * failed as lost.
      */
     int poll();
@@ -125,6 +126,7 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     static final String LOST_MESSAGE = "Lost by opik-inference: it stopped reporting the run";
     static final String FAILED_MESSAGE = "Failed on opik-inference";
     static final String REFUSED_MESSAGE = "Refused by opik-inference";
+    static final String NOT_ACCEPTED_MESSAGE = "Not accepted by opik-inference within %s";
     /** Runs in flight read per poll: a bound, not a page, since runs in flight are a handful. */
     private static final int POLL_LIMIT = 5_000;
 
@@ -326,6 +328,7 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
             return 0;
         }
         var seenSince = Instant.now().minus(config.lostGracePeriod().toJavaDuration());
+        var acceptedBy = Instant.now().minus(config.acceptDeadline().toJavaDuration());
         int written = 0;
         for (var run : runs) {
             try {
@@ -351,7 +354,12 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
                     // once the period has passed.
                     log.debug("Guardrail training run not reported yet, runId '{}'", run.id());
                 } else if (run.status() == GuardrailTrainingRunStatus.QUEUED) {
-                    if (resubmit(run)) {
+                    if (metadata(run).submittedAt() == null && run.createdAt().isBefore(acceptedBy)) {
+                        if (failNotAccepted(run)) {
+                            written++;
+                            ended(run, false);
+                        }
+                    } else if (resubmit(run)) {
                         written++;
                     }
                 } else if (markLost(run)) {
@@ -500,6 +508,21 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
         }
         log.info("Submitting guardrail training run again, runId '{}', workspaceId '{}'", run.id(), run.workspaceId());
         return submit(run, config.get(), RequestContext.SYSTEM_USER);
+    }
+
+    /**
+     * A QUEUED run opik-inference has not accepted within the accept deadline of its creation: failed for good, so the
+     * model can be trained again once whatever kept the run out, this deployment's fault, is fixed.
+     */
+    private boolean failNotAccepted(GuardrailTrainingRun run) {
+        boolean written = fail(run, NOT_ACCEPTED_MESSAGE.formatted(config.acceptDeadline()), false,
+                RequestContext.SYSTEM_USER);
+        if (written) {
+            log.warn("Guardrail training run not accepted by opik-inference within '{}', failed, runId '{}', "
+                    + "modelId '{}', workspaceId '{}'", config.acceptDeadline(), run.id(), run.modelId(),
+                    run.workspaceId());
+        }
+        return written;
     }
 
     /** A RUNNING run opik-inference stopped reporting past the grace period: failed as lost, which a retry may redo. */

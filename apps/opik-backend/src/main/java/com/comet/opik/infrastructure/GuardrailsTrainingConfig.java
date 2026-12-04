@@ -27,6 +27,10 @@ import java.util.concurrent.TimeUnit;
  * @param lostGracePeriod how long a run opik-inference doesn't report is left alone before it is submitted again
  *                        (QUEUED) or failed as lost (RUNNING), counted from the row's last write; at least three
  *                        poll intervals, so one status answer that misses a run does not lose it
+ * @param acceptDeadline how long a QUEUED run opik-inference has not accepted (every submit refused, or unanswered
+ *                       in time) is submitted again, counted from the run's creation, before it is failed as not
+ *                       accepted; at least lostGracePeriod. A run opik-inference accepted and holds in its own queue
+ *                       is not subject to it
  * @param callDeadline the deadline of each call to opik-inference about a run, retries included
  * @param maxAttempts how many attempts one training gets: a run that fails with {@code retryable} true is trained
  *                    again as a new attempt until this many were made
@@ -39,6 +43,7 @@ public record GuardrailsTrainingConfig(
         @NotNull @MinDuration(value = 0, unit = TimeUnit.SECONDS) @MaxDuration(value = 30, unit = TimeUnit.MINUTES) Duration startupDelay,
         @NotNull @MinDuration(value = 1, unit = TimeUnit.SECONDS) @MaxDuration(value = 1, unit = TimeUnit.HOURS) Duration lockDuration,
         @NotNull @MinDuration(value = 0, unit = TimeUnit.SECONDS) @MaxDuration(value = 1, unit = TimeUnit.DAYS) Duration lostGracePeriod,
+        @NotNull @MinDuration(value = 1, unit = TimeUnit.MINUTES) @MaxDuration(value = 30, unit = TimeUnit.DAYS) Duration acceptDeadline,
         @NotNull @MinDuration(value = 1, unit = TimeUnit.SECONDS) @MaxDuration(value = 5, unit = TimeUnit.MINUTES) Duration callDeadline,
         @Min(1) @Max(10) int maxAttempts,
         boolean pollEnabled) {
@@ -58,5 +63,11 @@ public record GuardrailsTrainingConfig(
     @AssertTrue(message = "guardrailsTraining.lostGracePeriod must be at least three times pollInterval") public boolean isLostGracePeriodAtLeastThreePolls() {
         return lostGracePeriod == null || pollInterval == null
                 || lostGracePeriod.toMilliseconds() >= 3 * pollInterval.toMilliseconds();
+    }
+
+    @JsonIgnore
+    @AssertTrue(message = "guardrailsTraining.acceptDeadline must be at least lostGracePeriod") public boolean isAcceptDeadlineAtLeastLostGracePeriod() {
+        return acceptDeadline == null || lostGracePeriod == null
+                || acceptDeadline.toMilliseconds() >= lostGracePeriod.toMilliseconds();
     }
 }
