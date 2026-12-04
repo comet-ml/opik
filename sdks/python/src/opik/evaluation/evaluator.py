@@ -32,6 +32,7 @@ from . import (
     report,
     rest_operations,
     samplers,
+    test_result,
 )
 from . import resume as resume_module
 from .resume import integration as resume_integration
@@ -630,6 +631,7 @@ def _evaluate_task(
     experiment_scoring_functions: List[ExperimentScoreFunction],
     source: TraceSource,
     error_tolerance: ErrorTolerance,
+    previous_test_results: Optional[List[test_result.TestResult]] = None,
 ) -> evaluation_result.EvaluationResult:
     start_time = time.time()
 
@@ -660,20 +662,38 @@ def _evaluate_task(
 
     total_time = time.time() - start_time
 
-    # Compute experiment scores
-    computed_experiment_scores = evaluation_result.compute_experiment_scores(
-        experiment_scoring_functions=experiment_scoring_functions,
-        test_results=test_results,
-    )
-
-    if verbose >= 1:
-        report.display_experiment_results(
-            dataset.name, total_time, test_results, computed_experiment_scores
-        )
-
     experiment_url = _get_experiment_url(
         client, experiment_id=experiment.id, dataset_id=dataset.id
     )
+    evaluation_result_ = evaluation_result.EvaluationResult(
+        dataset_id=dataset.id,
+        experiment_id=experiment.id,
+        experiment_name=experiment.name,
+        test_results=test_results,
+        experiment_url=experiment_url,
+        trial_count=trial_count,
+    )
+    if previous_test_results:
+        evaluation_result_ = evaluation_result.merge_resume_results(
+            new_result=evaluation_result_,
+            previous_test_results=previous_test_results,
+        )
+
+    computed_experiment_scores = evaluation_result.compute_experiment_scores(
+        experiment_scoring_functions=experiment_scoring_functions,
+        test_results=evaluation_result_.test_results,
+    )
+    evaluation_result_.experiment_scores = computed_experiment_scores
+
+    if verbose >= 1:
+        report.display_experiment_results(
+            dataset.name,
+            total_time,
+            evaluation_result_.test_results,
+            computed_experiment_scores,
+            resumed=previous_test_results is not None,
+        )
+
     if experiment_url is not None:
         report.display_experiment_link(experiment_url=experiment_url)
 
@@ -684,16 +704,6 @@ def _evaluate_task(
     # Log experiment scores to backend
     if computed_experiment_scores:
         experiment.log_experiment_scores(score_results=computed_experiment_scores)
-
-    evaluation_result_ = evaluation_result.EvaluationResult(
-        dataset_id=dataset.id,
-        experiment_id=experiment.id,
-        experiment_name=experiment.name,
-        test_results=test_results,
-        experiment_url=experiment_url,
-        trial_count=trial_count,
-        experiment_scores=computed_experiment_scores,
-    )
 
     if verbose >= 2:
         report.display_evaluation_scores_statistics(
@@ -1612,7 +1622,7 @@ def evaluate_resume(
         dataset_=context.dataset,
     )
 
-    new_result = _evaluate_task(
+    return _evaluate_task(
         client=client,
         experiment=context.experiment,
         dataset=context.dataset,
@@ -1631,28 +1641,8 @@ def evaluate_resume(
         # resume state, so a resumed run does not silently become stricter than
         # the run it continues.
         error_tolerance=context.error_tolerance,
-    )
-
-    merged = evaluation_result.merge_resume_results(
-        new_result=new_result,
         previous_test_results=previous_test_results,
     )
-
-    # ``_evaluate_task`` already logged ``experiment_scoring_functions``
-    # over the freshly-replayed slice. Recompute over the merged set and
-    # overwrite — the final write reflects the whole experiment, which
-    # is what the user (and downstream readers) actually want. We're OK
-    # with a brief slice-only window on the backend between the two
-    # writes; rate-limit / concurrent-read risk is negligible here.
-    merged_scores = evaluation_result.compute_experiment_scores(
-        experiment_scoring_functions=experiment_scoring_functions,
-        test_results=merged.test_results,
-    )
-    if merged_scores:
-        context.experiment.log_experiment_scores(score_results=merged_scores)
-    merged.experiment_scores = merged_scores
-
-    return merged
 
 
 def _resolve_resume_items(
