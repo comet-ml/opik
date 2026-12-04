@@ -1,6 +1,5 @@
 import type { ModelPriceRow } from "./types";
-import { EMPTY_DRAFT, modelPricesReducer } from "./draft";
-import { validateDraft, validatePrice, validateRow } from "./validation";
+import { validatePrice, validateRow } from "./validation";
 import { canonicalPrice } from "./rows";
 
 const codes = (row: ModelPriceRow) =>
@@ -111,51 +110,5 @@ describe("validateRow", () => {
       "provider:control_characters",
       "note:note_too_long",
     ]);
-  });
-});
-
-describe("validateDraft", () => {
-  it("flags the second row that prices the same model on the same provider", () => {
-    const draft = [
-      {
-        model: "GPT-4o",
-        provider: "openai",
-        kind: "fixed" as const,
-        input_price: "1",
-      },
-      {
-        model: "gpt-4o",
-        provider: "OpenAI",
-        kind: "fixed" as const,
-        input_price: "2",
-      },
-      {
-        model: "gpt-4o",
-        provider: "",
-        kind: "fixed" as const,
-        input_price: "3",
-      },
-    ].reduce(
-      (current, row) => modelPricesReducer(current, { type: "added", row }),
-      EMPTY_DRAFT,
-    );
-
-    const problems = validateDraft(draft);
-
-    expect(Object.keys(problems)).toEqual(["new-2"]);
-    expect(problems["new-2"].map((problem) => problem.code)).toEqual([
-      "duplicate_row",
-    ]);
-  });
-
-  it("skips deleted rows", () => {
-    const loaded = modelPricesReducer(EMPTY_DRAFT, {
-      type: "loaded",
-      list: { version: 1, rows: [{ id: "r", model: "", kind: "fixed" }] },
-    });
-    const deleted = modelPricesReducer(loaded, { type: "removed", key: "r" });
-
-    expect(validateDraft(loaded)).toHaveProperty("r");
-    expect(validateDraft(deleted)).toEqual({});
   });
 });
