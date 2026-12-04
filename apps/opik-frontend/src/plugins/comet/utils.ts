@@ -1,3 +1,5 @@
+import isString from "lodash/isString";
+
 const BASE_URL = import.meta.env.VITE_BASE_COMET_URL || "/";
 const FROM_PARAM = "?from=llm";
 
@@ -26,7 +28,7 @@ export const getLogoutRedirectUrl = (data: unknown): string | undefined => {
   const url = (data as { logoutRedirectUrl?: unknown } | null | undefined)
     ?.logoutRedirectUrl;
 
-  return typeof url === "string" && url ? url : undefined;
+  return isString(url) && url ? url : undefined;
 };
 
 export const loadScript = (url: string) => {
