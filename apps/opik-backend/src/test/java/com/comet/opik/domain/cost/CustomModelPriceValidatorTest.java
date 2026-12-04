@@ -3,7 +3,6 @@ package com.comet.opik.domain.cost;
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Code;
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Problem;
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Result;
-import com.comet.opik.domain.cost.CustomModelPriceValidator.ValidRow;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -102,8 +101,8 @@ class CustomModelPriceValidatorTest {
                 .build();
     }
 
-    private static ValidRow valid(CustomModelPrice price) {
-        return ValidRow.builder().price(price).build();
+    private static ModelPriceDraft valid(CustomModelPrice price) {
+        return ModelPriceDraft.builder().price(price).build();
     }
 
     private static Problem problem(Integer row, String field, Code code, String message) {
@@ -131,10 +130,10 @@ class CustomModelPriceValidatorTest {
     }
 
     private static PriceLayers layersOf(Result saved) {
-        return PriceLayers.of("org-1", 1, saved.rows().stream().map(ValidRow::price).toList());
+        return PriceLayers.of("org-1", 1, saved.rows().stream().map(ModelPriceDraft::price).toList());
     }
 
-    private static Result accepted(List<ValidRow> rows, Problem... warnings) {
+    private static Result accepted(List<ModelPriceDraft> rows, Problem... warnings) {
         return Result.builder().rows(rows).errors(List.of()).warnings(List.of(warnings)).build();
     }
 
@@ -390,7 +389,7 @@ class CustomModelPriceValidatorTest {
         var result = validate(row("model", model, "provider", "openai", "kind", "fixed", "input_price",
                 input.toPlainString(), "output_price", outputText, "note", note));
 
-        assertResult(result, accepted(List.of(ValidRow.builder().price(fixed(model, "openai", input, output))
+        assertResult(result, accepted(List.of(ModelPriceDraft.builder().price(fixed(model, "openai", input, output))
                 .note(note).build()), problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(model, "'openai'"))));
     }
 
@@ -724,14 +723,15 @@ class CustomModelPriceValidatorTest {
                         List.of(row("id", id, "created_at", at, "created_by", user, "last_updated_at", at,
                                 "last_updated_by", user, "model", "gpt-5-mini", "provider", "openai", "kind", "fixed",
                                 "input_price", gpt5MiniInput, "note", note)),
-                        List.of(ValidRow.builder().price(fixed("gpt-5-mini", "openai", gpt5MiniInput, null)).note(note)
+                        List.of(ModelPriceDraft.builder().price(fixed("gpt-5-mini", "openai", gpt5MiniInput, null))
+                                .note(note)
                                 .build()),
                         List.of()));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("validLists")
-    void validateAcceptsAValidList(String description, List<Map<String, Object>> rows, List<ValidRow> expected,
+    void validateAcceptsAValidList(String description, List<Map<String, Object>> rows, List<ModelPriceDraft> expected,
             List<Problem> warnings) {
         assertResult(validate(rows), accepted(expected, warnings.toArray(Problem[]::new)));
     }

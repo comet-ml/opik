@@ -338,6 +338,23 @@ customCharts:
   #  Description: Cap on distinct ids resolved to names in one result. Above it no row gets a name column, rather
   #   than labelling some and not others.
   maxNameLookupIds: ${CUSTOM_CHARTS_MAX_NAME_LOOKUP_IDS:-5000}
+  #  Default: 3
+  #  Description: How many dashboard and Insights Views widget queries one workspace may run at once, across every
+  #   backend pod. A widget query that finds every slot taken waits up to widgetSlotWait, then answers 429 with
+  #   Retry-After. Ollie's chart authoring (POST /v1/internal/analytics-queries) is not counted: our internal model
+  #   runs those queries.
+  #   Keep it plus maxConcurrentPublicQueriesPerWorkspace below the EXTENDED account's per-replica
+  #   max_concurrent_queries_for_user.
+  #   If Redis is unreachable the limit is skipped and only that ClickHouse cap applies.
+  maxConcurrentWidgetQueriesPerWorkspace: ${CUSTOM_CHARTS_MAX_CONCURRENT_WIDGET_QUERIES_PER_WORKSPACE:-3}
+  #  Default: 1
+  #  Description: How many public analytics-queries calls (API keys and the Opik MCP server) one workspace may run at
+  #   once, across every backend pod. Its own pool, so these callers cannot starve the widgets. Above it the call
+  #   answers 429 with Retry-After at once.
+  maxConcurrentPublicQueriesPerWorkspace: ${CUSTOM_CHARTS_MAX_CONCURRENT_PUBLIC_QUERIES_PER_WORKSPACE:-1}
+  #  Default: 30s
+  #  Description: How long a widget query waits for a free slot before answering 429. Between 0s and 120s.
+  widgetSlotWait: ${CUSTOM_CHARTS_WIDGET_SLOT_WAIT:-30s}
 
 # Description: the free-form SQL post-run check, defense in depth on top of the row policies. It verifies from each
 #   query's system.query_log entries and plan that every table it read was read under a row policy.
@@ -578,8 +595,9 @@ authentication:
   requestRetryMaxBackoff: ${AUTH_REQUEST_RETRY_MAX_BACKOFF:-1s}
   # Default: 10m
   # Description: How long a workspace's organization, as Comet reported it, is reused before Comet is asked again.
-  #   Used for organization settings such as custom model prices. A workspace moved to another organization picks
-  #   up the new one within this time. Between 1m and 60m.
+  #   Used for organization settings such as custom model prices. After this time, requests still get the old
+  #   answer at once while Comet is asked again in the background, so a workspace moved to another organization
+  #   picks up the new one shortly after this time. Between 1m and 60m.
   organizationCacheTTL: ${AUTH_ORGANIZATION_CACHE_TTL:-10m}
   # Default: 60m
   # Description: How long the last known organization of a workspace is kept, for when Comet can't be reached and
@@ -588,8 +606,10 @@ authentication:
   organizationCacheStaleTTL: ${AUTH_ORGANIZATION_CACHE_STALE_TTL:-60m}
   # Default: 30s
   # Description: While Comet fails, how long the last known organization is served before Comet is asked again.
-  #   Each attempt already retries per requestMaxRetries with backoff, so this is the pause between those rounds:
-  #   shorter notices recovery sooner but sends more calls to a failing Comet. Between 1s and 5m.
+  #   When Comet itself fails (a 5xx, or no answer in time), a workspace with no known organization gets none for
+  #   this time, without asking Comet. Each attempt already retries per requestMaxRetries with backoff, so this is
+  #   the pause between those rounds: shorter notices recovery sooner but sends more calls to a failing Comet.
+  #   Between 1s and 5m; a value above organizationCacheStaleTTL is capped at it.
   organizationCacheRetryAfterFailure: ${AUTH_ORGANIZATION_CACHE_RETRY_AFTER_FAILURE:-30s}
 
 # Liveness health check for the shared outbound HTTP client (see shared_http_client under healthChecks)
@@ -597,6 +617,14 @@ sharedHttpClientHealthCheck:
   # Default: 1s
   # Description: Probe timeout (connect + read) for the shared_http_client liveness health check.
   timeout: ${SHARED_HTTP_CLIENT_HEALTH_CHECK_TIMEOUT:-1s}
+
+modelPrices:
+  # Default: 2s
+  # Description: How long a span write, or an LLM-as-judge spend limit, waits for the workspace's organization and its
+  #   custom model prices. After that the spans are priced with built-in prices and stamped 1.1;fb, so they can be
+  #   found later. It sits on the span write path, so it also bounds how much a slow Comet or MySQL can add to a span
+  #   batch. Between 100ms and 30s.
+  loadTimeout: ${MODEL_PRICES_LOAD_TIMEOUT:-2s}
 
 # OAuth 2.1 Authorization Server for hosted/local Opik MCP
 mcpOAuth:
@@ -1173,6 +1201,11 @@ onlineScoring:
   # Description: Delay between attachment-lookup retries (see attachmentFetchMaxRetries). Worst-case added
   #   latency ≈ attachmentFetchMaxRetries × this, and only for entities that expect an attachment. 50ms-5s.
   attachmentFetchRetryDelay: ${ONLINE_SCORING_ATTACHMENT_FETCH_RETRY_DELAY:-300ms}
+  # Default: 1d
+  # Description: How long the UI can read why a rule has not scored an experiment trace yet; after it the rule's
+  #   logs remain the record. Every status written renews it. 1h-1d, and at least twice every stream's
+  #   pendingMessageDuration, so a retrying status outlasts the wait for the next delivery.
+  scoringStatusTtl: ${ONLINE_SCORING_STATUS_TTL:-1d}
   ## scorer: options from AutomationRuleEvaluatorType
   ## streamName: the name of the stream in redis
   ## codec: 'json' when there are non-java consumers, 'java' for java consumers only
@@ -1477,6 +1510,11 @@ annotationQueueRouting:
   # Description: Maximum number of buffer members read per page when flushing, and therefore the most entities one
   #   stream message can carry (100-5000)
   jobBatchSize: ${ANNOTATION_QUEUE_ROUTING_JOB_BATCH_SIZE:-1000}
+  # Default: 4
+  # Description: Automation filter searches one routing message runs at once (1-16). Each is a ClickHouse query,
+  #   and up to consumerBatchSize messages are processed at once per replica, so the ceiling on concurrent searches
+  #   per replica is the product of the two.
+  searchConcurrency: ${ANNOTATION_QUEUE_ROUTING_SEARCH_CONCURRENCY:-4}
   # Default: 1s
   # Description: How often to poll Redis for new routing work. Together with consumerBatchSize and
   #   claimIntervalRatio this sets the throughput ceiling: new messages per second per replica is about
@@ -1677,9 +1715,8 @@ llmProviderTokenAuth:
   #     link-local (including the cloud metadata endpoint 169.254.169.254), RFC 1918 private
   #     ranges, IPv6 unique-local (fc00::/7), multicast, wildcard, and unresolvable hosts
   #   - relaxed: no destination restrictions, for deployments whose auth service is internal
-  # Description: SSRF guard applied to the customer-supplied token URL before each fetch. This
-  # strict default protects cloud; note that the docker-compose and Helm distributions ship
-  # 'relaxed' explicitly, so self-hosted installs are NOT covered by this default
+  # Description: SSRF guard applied to the customer-supplied token URL before each fetch. The Helm
+  # chart and docker-compose ship this strict default too
   destinationGuard: ${LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD:-strict}
 
 llmProviderClient:
@@ -1802,7 +1839,9 @@ llmProviderClient:
   # Default: https://openrouter.ai/api/alpha/decisions
   # Description: OpenRouter Decisions API URL, used by decisions models such as TypeSafe Jev. It lives outside
   #   /api/v1, so it can't be derived from openRouterUrl. Also used when a workspace's OpenRouter provider sets a
-  #   custom base URL: that URL only applies to chat models
+  #   custom base URL: that URL only applies to chat models. OpenRouter serves TypeSafe Jev only on openrouter.ai, so
+  #   Jev evaluations are refused, without a call, when this URL, openRouterUrl or the workspace's base URL is on
+  #   eu.openrouter.ai or us.openrouter.ai
   openRouterDecisionsUrl: ${LLM_PROVIDER_OPENROUTER_DECISIONS_URL:-https://openrouter.ai/api/alpha/decisions}
 
   vertexAIClient:
@@ -1849,10 +1888,14 @@ cacheManager:
     # Description: Dynamically created caches with their respective time to live in seconds
     automationRules: ${CACHE_MANAGER_AUTOMATION_RULES_DURATION:-PT1S}
     # Default: PT1S
-    # Description: Cache TTL for the annotation queue routing guard, read once per feedback score
-    #   event. Kept short because a stale negative is silent: the events it turns away are dropped
-    #   at the guard and there is no backfill, so this is the floor under the eviction on rule writes.
+    # Description: Cache TTL for the annotation queue routing guard, read on every trace, span, score,
+    #   comment and guardrail event. Kept short because a stale negative is silent: the events it turns away
+    #   are dropped at the guard and there is no backfill, so this is the floor under the eviction on rule writes.
     annotation_queue_automations: ${CACHE_MANAGER_ANNOTATION_QUEUE_AUTOMATIONS_DURATION:-PT1S}
+    # Default: PT60S
+    # Description: Cache TTL for an organization's custom model prices, read once per span batch. A save evicts
+    #   the entry, so this only bounds how long a stale entry written back by a read that raced the save can live.
+    model_prices: ${CACHE_MANAGER_MODEL_PRICES_DURATION:-PT60S}
     # Default: PT1H
     # Description: Cache TTL for the per-project size estimate (ScopeMetadata) gating dynamic sorting.
     # The estimate scans all of the project's spans, so cache misses are expensive by design.
@@ -1862,6 +1905,10 @@ cacheManager:
     # Default: PT30M
     # Description: Cache TTL for the max(timeout_mark_thread_as_inactive) across all workspaces, used to compute the closing job lookback window
     max_timeout_mark_thread_as_inactive: ${CACHE_MANAGER_MAX_TIMEOUT_MARK_THREAD_AS_INACTIVE_DURATION:-PT30M}
+    # Default: PT5M
+    # Description: Cache TTL for what a guardrail check reads of a custom classifier model, its prompt and its
+    #   serving run. The writes that change them evict the entry, so the TTL only bounds an eviction that was missed.
+    guardrail_model_checks: ${CACHE_MANAGER_GUARDRAIL_MODEL_CHECKS_DURATION:-PT5M}
     # Default: PT10S
     # Description: Cache TTL for the compare-view target projects, whose answer doesn't depend on page/size.
     # One read of a large experiment is dozens of requests that differ only by page, so the entry only has to
@@ -2371,11 +2418,11 @@ webhook:
   # Default: 5s
   # Description: HTTP connection timeout for webhook calls
   connectionTimeout: ${WEBHOOK_CONNECTION_TIMEOUT:-5s}
-  # Default: relaxed
+  # Default: strict
   # Description: Outbound destination policy for webhook URLs. 'strict' refuses loopback,
-  #   link-local, private and unresolvable destinations; 'relaxed' allows them, as self-hosted
-  #   deployments legitimately point webhooks at internal services
-  destinationGuard: ${WEBHOOK_DESTINATION_GUARD:-relaxed}
+  #   link-local, private and unresolvable destinations; 'relaxed' allows them, for deployments
+  #   that point webhooks at internal services
+  destinationGuard: ${WEBHOOK_DESTINATION_GUARD:-strict}
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https
@@ -2775,6 +2822,10 @@ aiLabels:
   #  Description: Each render query's max_execution_time on ClickHouse, as a duration (e.g. 20s), at least 1s and sent
   #  in whole seconds; at most tickBudget, so a slow read can't hold a tick
   renderMaxExecutionTime: ${AI_LABELS_RENDER_MAX_EXECUTION_TIME:-20s}
+  #  Default: 8589934592 (8 GiB)
+  #  Description: Each render query's max_memory_usage on ClickHouse, in bytes. One row's read reads its whole
+  #  granule, so this must cover the largest granule's input column
+  renderMaxMemoryUsage: ${AI_LABELS_RENDER_MAX_MEMORY_USAGE:-8589934592}
   #  Default: 1048576 (1 MiB)
   #  Description: A larger trace or span field is replaced whole in SQL, before it reaches the JVM
   maxFieldBytes: ${AI_LABELS_MAX_FIELD_BYTES:-1048576}
@@ -2813,7 +2864,8 @@ topics:
     #  Description: Fewest k-means groups a discovery run makes (never more than its unique texts)
     minGroups: ${TOPICS_ALGORITHM_MIN_GROUPS:-30}
     #  Default: 50
-    #  Description: Most k-means groups a discovery run makes; the author prompt lists every group. At least minGroups
+    #  Description: Most k-means groups a discovery run makes; the author prompt lists every group. At least minGroups.
+    #  The author answer names a topic per group: see authorTokensPerTopic and authorTokensPerGroup
     maxGroups: ${TOPICS_ALGORITHM_MAX_GROUPS:-50}
     #  Default: 30
     #  Description: Unique texts per group: k = unique texts / textsPerGroup, within minGroups and maxGroups
@@ -2845,6 +2897,11 @@ topics:
     #  Description: A known-Other prototype within this cosine of a topic prototype is dropped, so it cannot pull the
     #  topic's traces into Other. Depends on the embedding model's cosine spread
     otherGate: ${TOPICS_ALGORITHM_OTHER_GATE:-0.95}
+    #  Default: 0.96
+    #  Description: Two topics whose centres (the normalised mean of their members' vectors) have at least this cosine
+    #  are one theme split in two: a first build and every night fold the smaller into the larger. Above 1 never merges.
+    #  Depends on the embedding model's cosine spread
+    mergeCosine: ${TOPICS_ALGORITHM_MERGE_COSINE:-0.96}
     #  Default: 10
     #  Description: Most topics in a project's list. At most 100
     maxTopics: ${TOPICS_ALGORITHM_MAX_TOPICS:-10}
@@ -2880,22 +2937,34 @@ topics:
     #  Default: 3
     #  Description: Low nights in a row that retire a topic. A topic that holds no trace retires the same night
     retireNights: ${TOPICS_ALGORITHM_RETIRE_NIGHTS:-3}
-    #  Default: 0.80
-    #  Description: Nightly: a candidate group whose tightness is below this is known Other without a naming call
-    nightlyMinTightness: ${TOPICS_ALGORITHM_NIGHTLY_MIN_TIGHTNESS:-0.80}
-    #  Default: 0.02
+    #  Default: 0.77
+    #  Description: Nightly: a candidate group whose tightness is below this is known Other without a naming call.
+    #  A little above assignMinCosine: a group must be tighter than a topic's loosest members to be named
+    nightlyMinTightness: ${TOPICS_ALGORITHM_NIGHTLY_MIN_TIGHTNESS:-0.77}
+    #  Default: 0.01
     #  Description: Nightly: a candidate whose share of the window is at least this is big, and a new topic needs its
-    #  groups' share to be at least this
-    nightlyBigShare: ${TOPICS_ALGORITHM_NIGHTLY_BIG_SHARE:-0.02}
+    #  groups' share to be at least this. Twice retireShare, so a new topic is not retired the nights after its birth
+    nightlyBigShare: ${TOPICS_ALGORITHM_NIGHTLY_BIG_SHARE:-0.01}
     #  Default: 0.95
     #  Description: Nightly: a known-Other prototype within this cosine of one already kept is not kept again
     nightlySameMemory: ${TOPICS_ALGORITHM_NIGHTLY_SAME_MEMORY:-0.95}
     #  Default: 25
     #  Description: Nightly: the verify call's tokens per pair it checks, on top of the max_tokens of
-    #  topics/tasks/verify.yaml
+    #  topics/tasks/verify.yaml. That max_tokens + this x nightlyMaxGroups must be at most 4096, the inference
+    #  service's limit: checked at startup
     nightlyVerifyTokensPerPair: ${TOPICS_ALGORITHM_NIGHTLY_VERIFY_TOKENS_PER_PAIR:-25}
+    #  Default: 60
+    #  Description: Upper estimate of the author answer's tokens per topic (its name and definition).
+    #  maxTopics x this + maxGroups x authorTokensPerGroup must be at most the max_tokens of
+    #  topics/tasks/author.yaml (2500): checked at startup, as a cut-off answer cannot be read
+    authorTokensPerTopic: ${TOPICS_ALGORITHM_AUTHOR_TOKENS_PER_TOPIC:-60}
+    #  Default: 20
+    #  Description: Upper estimate of the author answer's tokens per group (its cluster id and topic name). See
+    #  authorTokensPerTopic
+    authorTokensPerGroup: ${TOPICS_ALGORITHM_AUTHOR_TOKENS_PER_GROUP:-20}
     #  Default: 4
-    #  Description: Nightly: member texts a live topic shows in the naming prompt
+    #  Description: Member texts a topic shows in a prompt: a live topic in the nightly naming prompt, a merged topic in
+    #  the rename prompt of a first build or a night
     nightlyTopicExamples: ${TOPICS_ALGORITHM_NIGHTLY_TOPIC_EXAMPLES:-4}
     #  Default: 3
     #  Description: Nightly: how many of a live topic's nightlyTopicExamples texts the verify prompt shows per pair
@@ -2922,10 +2991,10 @@ topics:
     #  Default: 120s
     #  Description: The deadline of the LLM call that names the groups. At most 300s, under projectTimeout
     llmDeadline: ${TOPICS_RUN_LLM_DEADLINE:-120s}
-    #  Default: 30s
+    #  Default: 120s
     #  Description: The deadline of a nightly update's naming calls (the groups left in Other). At most 300s, under
     #  projectTimeout
-    namingDeadline: ${TOPICS_RUN_NAMING_DEADLINE:-30s}
+    namingDeadline: ${TOPICS_RUN_NAMING_DEADLINE:-120s}
     #  Default: 60s
     #  Description: The deadline of a nightly update's verify call. At most 300s, under projectTimeout
     verifyDeadline: ${TOPICS_RUN_VERIFY_DEADLINE:-60s}
@@ -2956,6 +3025,10 @@ topics:
     #  Description: Added to a run's longest trace_topics insert (every attempt and backoff) in its deadline. At most
     #  10m
     insertSlack: ${TOPICS_RUN_INSERT_SLACK:-30s}
+    #  Default: 1000
+    #  Description: Trace ids per read of the check that deletes the trace_topics rows of traces deleted while a run or
+    #  its labelling pass ran. The ids go into the query text, which ClickHouse's max_query_size bounds. From 1 to 5000
+    deletedCheckBatchSize: ${TOPICS_RUN_DELETED_CHECK_BATCH_SIZE:-1000}
     #  The ClickHouse guards of the run's reads (window count, window read, unlabelled read, topic counts), apart
     #  from the vectors tick's: the run reads a whole window, the window read about three times
     read:
@@ -2994,6 +3067,25 @@ topics:
     #  Description: The wait after a project's first, second, ... failed discovery run; the last applies to every later
     #  one. The first is also the wait after a failed labelling pass. 1 to 10 comma-separated entries
     retryDelays: ${TOPICS_DISCOVERY_RETRY_DELAYS:-1h,6h,1d}
+  #  The nightly update of each project that has a topic list, for the workspaces listed at stage nightly or later.
+  #  Each plan of topics.runs queues the night's updates as runs; to stop it for a workspace, list it at an earlier
+  #  stage
+  nightly:
+    #  Default: 0 0 2 * * ? (02:00 UTC)
+    #  Description: Quartz cron in UTC. The night is the UTC date it fires on and starts at its first fire that day;
+    #  from then each plan of topics.runs queues the night's nightly updates
+    schedule: ${TOPICS_NIGHTLY_SCHEDULE:-0 0 2 * * ?}
+    #  Default: 2h
+    #  Description: No project is queued after this much of the night, from its start; the rest run the next night,
+    #  first. Nightly updates share topics.runs.maxInFlight with discovery runs. At most 20h
+    budget: ${TOPICS_NIGHTLY_BUDGET:-2h}
+    #  Default: 3
+    #  Description: A project whose last this many discovery runs or nightly updates failed in a row is paused for
+    #  pauseNights. From 1 to 100
+    pauseFailures: ${TOPICS_NIGHTLY_PAUSE_FAILURES:-3}
+    #  Default: 7
+    #  Description: How many nights a paused project waits, from the night its last failed run started. From 1 to 90
+    pauseNights: ${TOPICS_NIGHTLY_PAUSE_NIGHTS:-7}
   #  Topics runs across pods. The leader plans: it queues runs on topic_projects and publishes each on the stream
   #  below. Any pod claims a run with a compare-and-set on its row and runs it
   runs:
@@ -3046,7 +3138,8 @@ topics:
     #  Description: A run queued this long ago and not claimed is published again: its message was lost. At most 1h
     republishAfter: ${TOPICS_RUNS_REPUBLISH_AFTER:-10m}
     #  Default: 2m
-    #  Description: The planner stops counting discovery candidates after this and queues what it found. At most 30m
+    #  Description: One plan's deadline, for its nightly and discovery phases together: past it, the planner cuts the
+    #  count still running and queues nothing more. At most 30m
     planBudget: ${TOPICS_RUNS_PLAN_BUDGET:-2m}
     #  Default: 5m
     #  Description: How often the leader plans: the discovery job fires on every pod this often, and one of them
@@ -3059,6 +3152,10 @@ topics:
     #  Default: 5s
     #  Description: How long a stopping pod waits for each of its runs to be put back to queued. At most 1m
     requeueWait: ${TOPICS_RUNS_REQUEUE_WAIT:-5s}
+    #  Default: true
+    #  Description: Whether a run that ends starts a plan at once, under the leader lock, so its slot is filled before
+    #  the next planInterval. When false, a freed slot waits for the next interval's plan
+    planAfterRun: ${TOPICS_RUNS_PLAN_AFTER_RUN:-true}
   # Guards of a trace query filtered by topic (trace list, count and stats, trace KPI cards, trace metrics). ClickHouse
   # settings on the whole query, only when the filters have a topic. A trip answers 503 with Retry-After
   filter:
@@ -3070,6 +3167,18 @@ topics:
     #  Description: ClickHouse max_memory_usage of the query, in bytes; the trace read and the topic subquery together.
     #  At most 68719476736 (64 GiB)
     maxMemoryUsage: ${TOPICS_FILTER_MAX_MEMORY_USAGE:-4294967296}
+    #  Default: 1h
+    #  Description: The trace list filtered by topic, in its default order, first reads the newest traces of this span,
+    #  then of longer spans (spanGrowth, maxSpans), until a read fills the page; then the whole range. 0s reads the
+    #  whole range at once
+    firstPageWindow: ${TOPICS_FILTER_FIRST_PAGE_WINDOW:-1h}
+    #  Default: 1
+    #  Description: Span reads at most before the whole range. Each span read costs about the fixed part of a whole
+    #  range read, so a topic the spans miss (sparse, or only in old traces) pays one such read per span. From 1 to 4
+    maxSpans: ${TOPICS_FILTER_MAX_SPANS:-1}
+    #  Default: 8
+    #  Description: Each span after the first is this many times longer than the one before. From 2 to 64
+    spanGrowth: ${TOPICS_FILTER_SPAN_GROWTH:-8}
   #  The ClickHouse guards of the read API's reads (counts per topic and day, the collecting count), apart from the
   #  run's: a page request, not a background job. A rows, bytes or memory trip answers status too_large; a time
   #  trip or a spent budget answers 503 with Retry-After
@@ -3087,10 +3196,10 @@ topics:
     #  Description: ClickHouse priority of the collecting count; a higher number yields to lower ones, 0 is none. The
     #  counts per day run at the server's default priority. From 0 to 1000
     priority: ${TOPICS_READ_PRIORITY:-0}
-    #  Default: 8192
+    #  Default: 1024
     #  Description: Rows per block of the collecting count; its in-flight per-trace arrays grow with it. From 1024 to
     #  1048576
-    maxBlockSize: ${TOPICS_READ_MAX_BLOCK_SIZE:-8192}
+    maxBlockSize: ${TOPICS_READ_MAX_BLOCK_SIZE:-1024}
     #  Default: 10s
     #  Description: A request's ClickHouse reads end within this. From 1s to 60s
     budget: ${TOPICS_READ_BUDGET:-10s}
@@ -3120,11 +3229,26 @@ topics:
   #  workspace runs only while it is also enabled in the ai_label_workspaces table. Set in Helm, so a change needs a
   #  deploy
   enabledWorkspaces: ${TOPICS_ENABLED_WORKSPACES:-""}
+  #  Topic on arrival: after the vectors of one workspace read are written, every live trace of a project with a
+  #  saved topic list gets the topic of its nearest saved prototype (trace_topics, source arrival, no run_id). The
+  #  next run's row for the trace wins. Only for a workspace listed at the arrival stage or a later one in
+  #  enabledWorkspaces
+  arrival:
+    #  Default: 5s
+    #  Description: The arrival steps of one workspace in one vectors tick (the saved lists read and the trace_topics
+    #  insert after each workspace read's vectors) take this in total, and each ends before the tick's budget ends.
+    #  Any failure stops arrival for the workspace for the rest of the tick
+    timeout: ${TOPICS_ARRIVAL_TIMEOUT:-5s}
+    #  Default: 1s
+    #  Description: A step starts only with at least this much left of topics.arrival.timeout and of the tick's
+    #  budget; otherwise its traces count as over_budget. Must not be above topics.arrival.timeout
+    minStepTime: ${TOPICS_ARRIVAL_MIN_STEP_TIME:-1s}
   vectors:
     #  Default: 1m
     #  Description: How often the leader ticks: finds labeled traces without a vector, embeds and stores them. Each
     #  tick runs the fresh phase (window), or the daily pass in its place when that is due (longWindow, in slices),
-    #  then the backfill phase (longWindow or backfillWindow, progress in the MySQL table topic_projects).
+    #  then project discovery for the workspaces due for it, then the backfill phase (longWindow or backfillWindow,
+    #  progress in the MySQL table topic_projects).
     #  At most 1h
     tickInterval: ${TOPICS_VECTORS_TICK_INTERVAL:-1m}
     #  Default: 50s
@@ -3145,17 +3269,24 @@ topics:
     #  window
     longWindow: ${TOPICS_VECTORS_LONG_WINDOW:-7d}
     #  Default: 1d
-    #  Description: How often the daily pass starts (a cluster-wide Redis lock). A pass that cannot read everything
-    #  runs every second tick until one tick drains it; the interval runs from that tick. Also how often the tick
-    #  discovers each workspace's projects for the backfill. At most 7d
+    #  Description: How often each workspace's daily pass is due, counted from its last complete long read
+    #  (topic_vector_watermarks.long_window_read_at). A long read that does not finish sets a per-workspace Redis key
+    #  for 1.5 tick intervals; while it lasts the workspace takes its fresh read, then its long read again. Also how
+    #  often the tick discovers each workspace's projects for the backfill. At most 7d
     longWindowInterval: ${TOPICS_VECTORS_LONG_WINDOW_INTERVAL:-1d}
     #  Default: 0 (off)
     #  Description: When above zero, the backfill phase and the daily pass use this window instead of longWindow, to
-    #  embed the traces summarised before topics were enabled. 0 or at least window; at most 365d
+    #  embed the traces summarised before topics were enabled. 0 or at least window; at most 365d. A workspace's
+    #  project discovery reads it in slices of find.discoverySliceSize, two reads per slice, and must finish within one
+    #  tick, in at least discoveryMinShare and at most half of tickBudget: one cut short starts again next tick
+    #  (topics.vectors.discoveries_total, outcome cut).
+    #  With a large window, raise find.discoverySliceSize (for example 30d for 365d)
     backfillWindow: ${TOPICS_VECTORS_BACKFILL_WINDOW:-0s}
     #  Default: 5000
-    #  Description: The most traces one tick embeds per workspace in the fresh phase or the daily pass, and per project
-    #  in the backfill phase; the tick budget bounds the total. At most 100000: the find guards bound each read
+    #  Description: The most traces one read finds: one workspace read in the fresh phase or the daily pass (one per
+    #  workspace per tick), one project read in the backfill phase. A backfill project that wrote vectors and has more
+    #  left takes its workspace's next turn, so one large project can use the whole tick; the tick budget bounds the
+    #  total. At most 100000: the find guards bound each read
     maxTracesPerTick: ${TOPICS_VECTORS_MAX_TRACES_PER_TICK:-5000}
     #  Default: 256 (inference.limits.maxEmbedInputs)
     #  Description: Texts per embed call, at most inference.limits.maxEmbedInputs
@@ -3174,13 +3305,35 @@ topics:
     #  Description: How much longer than the rest the leader lock lasts, for the insert after the last embed call,
     #  which has no deadline of its own. The tick is cancelled when the lock's lease ends. At most 1m
     leaseSlack: ${TOPICS_VECTORS_LEASE_SLACK:-5s}
+    #  Default: 2000
+    #  Description: The most projects in backfill a workspace's fresh read leaves out by id. A workspace with more is
+    #  not read by the fresh phase until its backfill brings it under. At most 10000
+    maxExcludedProjects: ${TOPICS_VECTORS_MAX_EXCLUDED_PROJECTS:-2000}
+    #  Default: 5
+    #  Description: The most workspaces whose projects one tick discovers for the backfill. At most 1000
+    maxDiscoveriesPerTick: ${TOPICS_VECTORS_MAX_DISCOVERIES_PER_TICK:-5}
+    #  Default: 0.5
+    #  Description: The share of tickBudget the fresh phase leaves to project discovery, which runs after it, on a tick
+    #  with a workspace due for discovery. On other ticks the fresh phase may use the whole budget. At most 0.5
+    discoveryMinShare: ${TOPICS_VECTORS_DISCOVERY_MIN_SHARE:-0.5}
+    #  Default: 250000
+    #  Description: A project with at most this many traces in the backfill window is read in one query; a larger one
+    #  in find.sliceSize slices. Lower it with find.maxMemoryUsage: at the default, one such read uses about an eighth
+    #  of it. At most 10000000
+    oneSliceMaxTraces: ${TOPICS_VECTORS_ONE_SLICE_MAX_TRACES:-250000}
     find:
       #  Default: 30000000
-      #  Description: Per window read; a trip fails that workspace's read for the tick. At most 1000000000
+      #  Description: Per window read. A fresh read over it is read again over the older half of its status
+      #  span, down to minNarrowedSpan; other reads fail for the tick. At most 1000000000
       maxRowsToRead: ${TOPICS_VECTORS_FIND_MAX_ROWS_TO_READ:-30000000}
       #  Default: 1073741824 (1 GiB)
-      #  Description: Per window read; a trip fails that workspace's read for the tick. At most 8589934592 (8 GiB)
+      #  Description: Per window read. A fresh read over it is read again over the older half of its status
+      #  span, down to minNarrowedSpan; other reads fail for the tick. At most 8589934592 (8 GiB)
       maxMemoryUsage: ${TOPICS_VECTORS_FIND_MAX_MEMORY_USAGE:-1073741824}
+      #  Default: 1m
+      #  Description: The shortest status span a fresh read over a find guard is narrowed to; a read still over the
+      #  guard at this span fails for the tick. From 1s to 1h
+      minNarrowedSpan: ${TOPICS_VECTORS_FIND_MIN_NARROWED_SPAN:-1m}
       #  Default: 30s
       #  Description: Per window read, cut to the time left in the tick. Adds to the leader lock's lease. At most
       #  tickBudget
@@ -3199,7 +3352,8 @@ topics:
       sliceSize: ${TOPICS_VECTORS_FIND_SLICE_SIZE:-1d}
       #  Default: 7d
       #  Description: The backfill's discovery and vector count read in slices of this much trace creation time. Their
-      #  memory stays small, so the slices are wide: each slice re-reads the granules across its edges. From 1h to 365d
+      #  memory stays small, so the slices are wide: each slice re-reads the granules across its edges. A discovery
+      #  reads all its slices within one tick (see backfillWindow). From 1h to 365d
       discoverySliceSize: ${TOPICS_VECTORS_FIND_DISCOVERY_SLICE_SIZE:-7d}
 
 # Guardrail checks the backend runs on opik-inference (url and credential: inference). Thresholds are
@@ -3214,6 +3368,9 @@ guardrails:
   # Default: 0.4
   # Description: A prompt injection check fails when the probability is at or above this
   promptInjectionThreshold: ${GUARDRAILS_PROMPT_INJECTION_THRESHOLD:-0.4}
+  # Default: 0.5
+  # Description: A custom classifier check fails at this probability of a yes and above, as a PII check does
+  customClassifierThreshold: ${GUARDRAILS_CUSTOM_CLASSIFIER_THRESHOLD:-0.5}
 
 # Training data of the guardrail models a workspace trains (the guardrail models API): the limits a member's JSONL upload
 # is held to. The trainer on opik-inference applies the same rules and reads the same variables.

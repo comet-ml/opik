@@ -8,6 +8,8 @@ import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OpikConfiguration;
@@ -16,12 +18,15 @@ import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.fasterxml.uuid.Generators;
 import com.redis.testcontainers.RedisContainer;
 import io.r2dbc.spi.ConnectionFactory;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
@@ -39,7 +44,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -47,9 +52,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
-import static com.comet.opik.domain.topics.TopicsTestData.RUN_ID;
 import static com.comet.opik.domain.topics.TopicsTestData.newId;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
@@ -68,6 +73,7 @@ import static org.assertj.core.api.Assertions.within;
 @ExtendWith(DropwizardAppExtensionProvider.class)
 class TopicsDaoStorageTest {
 
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
     private static final int BUILT = 120;
     private static final int WINDOW_DAYS = 30;
     private static final Instant NIGHT = Instant.parse("2026-10-15T00:00:00Z");
@@ -141,33 +147,6 @@ class TopicsDaoStorageTest {
     }
 
     @Test
-    @DisplayName("a trace_topics read drops a trace whose latest row is a tombstone, and keeps one whose tombstone is older")
-    void traceTopicsReadsSkipTombstones() {
-        var workspaceId = newId().toString();
-        var projectId = newId();
-        var tombstoned = TRACES.traceIds().get(0);
-        var revived = TRACES.traceIds().get(1);
-        var untouched = TRACES.traceIds().get(2);
-        var topicId = newId();
-        var createdAt = Instant.parse("2026-11-01T10:00:00Z");
-        var earlier = Instant.parse("2026-11-02T00:00:00Z");
-        var later = Instant.parse("2026-11-03T00:00:00Z");
-        // The tombstone comes after the live row, so the trace is gone.
-        data.insertTraceTopic(workspaceId, projectId, tombstoned, createdAt, topicId, earlier, 0);
-        data.insertTraceTopic(workspaceId, projectId, tombstoned, createdAt, topicId, later, 1);
-        // The tombstone comes before the live row: the dedup keeps the live row, so the trace stays.
-        data.insertTraceTopic(workspaceId, projectId, revived, createdAt, topicId, earlier, 1);
-        data.insertTraceTopic(workspaceId, projectId, revived, createdAt, topicId, later, 0);
-        data.insertTraceTopic(workspaceId, projectId, untouched, createdAt, TraceTopic.OTHER, earlier, 0);
-
-        var row = TraceTopic.builder().workspaceId(workspaceId).projectId(projectId).traceCreatedAt(createdAt)
-                .source(TraceTopic.Source.RUN).runId(RUN_ID);
-        assertThat(data.traceTopics(workspaceId, projectId)).containsExactlyInAnyOrder(
-                row.traceId(revived).topicId(topicId).build(),
-                row.traceId(untouched).topicId(TraceTopic.OTHER).build());
-    }
-
-    @Test
     @DisplayName("the window count runs under topics.run.read: 2 threads, its row guard, a background priority; the window read "
             + "stops after 120 s")
     void readsCarryTheirGuards() {
@@ -176,9 +155,8 @@ class TopicsDaoStorageTest {
         data.seed(workspaceId, projectId, 0, BUILT);
 
         // As a discovery run reads: the count of its projects under 60 s, a run's window under 120 s.
-        assertThat(windowDAO.countByProject(workspaceId, Set.of(projectId), from(), to(), 60)
-                .collectList().block())
-                .containsExactly(count(projectId, BUILT));
+        assertThat(windowDAO.countByProject(workspaceId, Set.of(projectId), from(), to(), 60).block())
+                .isEqualTo(Map.of(projectId, (long) BUILT));
         assertThat(windowDAO.readWindow(projectId, from(), to(), BUILT, 120)
                 .contextWrite(TopicsTestData.context(workspaceId)).collectList().block())
                 .hasSize(BUILT);
@@ -211,8 +189,8 @@ class TopicsDaoStorageTest {
                         .put(RequestContext.USER_NAME, RequestContext.SYSTEM_USER))
                 .block();
 
-        assertThat(windowDAO.countByProject(workspaceId, Set.of(projectId), from(), to(), 60).collectList().block())
-                .containsExactly(count(projectId, BUILT - deleted.size()));
+        assertThat(windowDAO.countByProject(workspaceId, Set.of(projectId), from(), to(), 60).block())
+                .isEqualTo(Map.of(projectId, (long) BUILT - deleted.size()));
         assertThat(windowDAO.readWindow(projectId, from(), to(), BUILT, 60)
                 .contextWrite(TopicsTestData.context(workspaceId)).collectList().block())
                 .extracting(TopicWindowDAO.WindowRow::traceId)
@@ -232,8 +210,8 @@ class TopicsDaoStorageTest {
         // The tombstone comes before the live row: the dedup keeps the live row, so the key stays.
         data.insertVectorTombstones(workspaceId, projectId, revived, -3_600);
 
-        assertThat(windowDAO.countByProject(workspaceId, Set.of(projectId), from(), to(), 60).collectList().block())
-                .containsExactly(count(projectId, BUILT - tombstoned.size()));
+        assertThat(windowDAO.countByProject(workspaceId, Set.of(projectId), from(), to(), 60).block())
+                .isEqualTo(Map.of(projectId, (long) BUILT - tombstoned.size()));
         assertThat(windowDAO.readWindow(projectId, from(), to(), BUILT, 60)
                 .contextWrite(TopicsTestData.context(workspaceId)).collectList().block())
                 .extracting(TopicWindowDAO.WindowRow::traceId)
@@ -251,46 +229,68 @@ class TopicsDaoStorageTest {
         data.withoutMerges(() -> {
             data.insertTiedVectorTombstones(workspaceId, projectId, tied);
 
-            assertThat(windowDAO.countByProject(workspaceId, Set.of(projectId), from(), to(), 60).collectList()
-                    .block()).containsExactly(count(projectId, BUILT));
+            assertThat(windowDAO.countByProject(workspaceId, Set.of(projectId), from(), to(), 60).block())
+                    .isEqualTo(Map.of(projectId, (long) BUILT));
             assertThat(windowDAO.readWindow(projectId, from(), to(), BUILT, 60)
                     .contextWrite(TopicsTestData.context(workspaceId)).collectList().block())
                     .extracting(TopicWindowDAO.WindowRow::traceId).containsAll(tied).hasSize(BUILT);
-            assertThat(windowDAO.readUnlabelled(projectId, newId(), from(), to(), "", BUILT,
-                    60).contextWrite(TopicsTestData.context(workspaceId)).collectList().block())
+            assertThat(page(workspaceId, projectId, "", BUILT, false))
                     .extracting(TopicWindowDAO.WindowVector::traceId).containsAll(tied).hasSize(BUILT);
         });
     }
 
     @Test
-    @DisplayName("the unlabelled read skips the traces with a row of the run, and only of that run")
-    void unlabelledSkipsTheRunsRowsOnly() {
+    @DisplayName("the page reads tell a trace's current topic and whether its label is stale: no label, a tombstoned "
+            + "label or a label older than the vector; the stale read returns only the stale traces")
+    void pageReadsTellTheLabelState() {
         var workspaceId = newId().toString();
         var projectId = newId();
         data.seed(workspaceId, projectId, 0, BUILT);
-        var runId = newId();
-        var labelled = TRACES.traceIds().subList(0, 10);
-        insertRunRows(workspaceId, projectId, runId, labelled, labelled.stream().map(id -> TraceTopic.OTHER).toList());
+        var ids = TRACES.traceIds();
+        var topicId = newId();
+        // Labelled after the vectors were written: current.
+        var labelled = ids.subList(0, 10);
+        insertRunRows(workspaceId, projectId, newId(), labelled, labelled.stream().map(id -> topicId).toList());
+        // The latest label is a tombstone.
+        for (var traceId : ids.subList(10, 12)) {
+            data.insertTraceTopic(workspaceId, projectId, traceId, createdAt(traceId), topicId,
+                    Instant.now().plusSeconds(3_600), 1);
+        }
+        // Labelled before the vector was written: a re-embed since.
+        for (var traceId : ids.subList(12, 14)) {
+            data.insertTraceTopic(workspaceId, projectId, traceId, createdAt(traceId), topicId,
+                    Instant.now().minusSeconds(3_600), 0);
+        }
 
-        assertThat(unlabelledIds(workspaceId, projectId, runId, "", BUILT))
-                .containsExactlyInAnyOrderElementsOf(TRACES.traceIds().subList(labelled.size(), BUILT));
-        assertThat(unlabelledIds(workspaceId, projectId, newId(), "", BUILT))
-                .containsExactlyInAnyOrderElementsOf(TRACES.traceIds());
+        var all = page(workspaceId, projectId, "", BUILT, false);
+        assertThat(all).hasSize(BUILT);
+        assertThat(all).filteredOn(row -> !row.stale()).extracting(TopicWindowDAO.WindowVector::traceId)
+                .containsExactlyInAnyOrderElementsOf(labelled);
+        assertThat(all).filteredOn(row -> !row.stale()).extracting(TopicWindowDAO.WindowVector::topicId)
+                .containsOnly(topicId);
+        assertThat(all).filteredOn(row -> ids.subList(10, 12).contains(row.traceId()))
+                .extracting(TopicWindowDAO.WindowVector::topicId).containsOnlyNulls();
+        assertThat(all).filteredOn(row -> ids.subList(12, 14).contains(row.traceId()))
+                .extracting(TopicWindowDAO.WindowVector::topicId).containsOnly(topicId);
+        assertThat(page(workspaceId, projectId, "", BUILT, true))
+                .allMatch(TopicWindowDAO.WindowVector::stale)
+                .extracting(TopicWindowDAO.WindowVector::traceId)
+                .containsExactlyInAnyOrderElementsOf(ids.subList(labelled.size(), BUILT));
     }
 
-    @Test
-    @DisplayName("the unlabelled read pages by trace id: each page starts after the last one, and the pages cover the "
-            + "slice once")
-    void unlabelledPagesByTraceId() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("the page reads page by trace id: each page starts after the last one, and the pages cover the slice "
+            + "once")
+    void pagesByTraceId(boolean staleOnly) {
         var workspaceId = newId().toString();
         var projectId = newId();
         data.seed(workspaceId, projectId, 0, BUILT);
-        var runId = newId();
-        int page = 50;
+        int size = 50;
 
-        var first = unlabelledIds(workspaceId, projectId, runId, "", page);
-        var second = unlabelledIds(workspaceId, projectId, runId, first.getLast().toString(), page);
-        var third = unlabelledIds(workspaceId, projectId, runId, second.getLast().toString(), page);
+        var first = pageIds(workspaceId, projectId, "", size, staleOnly);
+        var second = pageIds(workspaceId, projectId, first.getLast().toString(), size, staleOnly);
+        var third = pageIds(workspaceId, projectId, second.getLast().toString(), size, staleOnly);
 
         var pages = new ArrayList<UUID>();
         pages.addAll(first);
@@ -326,14 +326,15 @@ class TopicsDaoStorageTest {
         data.insertVersionOneTombstones(workspaceId, mixed, List.of(ids.get(6)), -3_600);
 
         assertThat(windowDAO.countByProject(workspaceId, Set.of(below, at, above, gone, mixed), from(), to(), 60)
-                .collectList().block())
-                .containsExactlyInAnyOrder(
-                        count(below, MIN_VECTORS - 1),
-                        count(at, MIN_VECTORS),
-                        count(above, MIN_VECTORS + 1),
-                        count(mixed, 12 - 3));
-        assertThat(windowDAO.countByProject(workspaceId, Set.of(below, gone), from(), to(), 60).collectList().block())
-                .containsExactly(count(below, MIN_VECTORS - 1));
+                .block())
+                .isEqualTo(Map.of(
+                        below, (long) MIN_VECTORS - 1,
+                        at, (long) MIN_VECTORS,
+                        above, (long) MIN_VECTORS + 1,
+                        gone, 0L,
+                        mixed, 12L - 3));
+        assertThat(windowDAO.countByProject(workspaceId, Set.of(below, gone), from(), to(), 60).block())
+                .isEqualTo(Map.of(below, (long) MIN_VECTORS - 1, gone, 0L));
     }
 
     @Test
@@ -409,92 +410,6 @@ class TopicsDaoStorageTest {
     }
 
     @Test
-    @DisplayName("the topic counts take each inserted trace's latest row, per topic and Other, among the traces Logs "
-            + "lists: an experiment trace, a hidden trace and a tombstoned row are left out")
-    void insertedRowsAreCountedByTopic() {
-        var workspaceId = newId().toString();
-        var projectId = newId();
-        var topicId = newId();
-        var ids = TRACES.traceIds().subList(0, 6);
-        var experiment = ids.get(2);
-        var hidden = ids.get(3);
-        var tombstoned = ids.get(4);
-        var topics = List.of(topicId, TraceTopic.OTHER, topicId, topicId, topicId, topicId);
-        insertRunRows(workspaceId, projectId, newId(), ids, topics);
-        data.insertTraceTopic(workspaceId, projectId, tombstoned, TRACES.createdAt().get(4), topicId,
-                Instant.now().plus(Duration.ofHours(1)), 1);
-        PostCutoverTraces.insertTraces(connectionFactory, IntStream.range(0, ids.size())
-                .mapToObj(i -> PostCutoverTraces.TraceRow.shown(workspaceId, projectId, ids.get(i),
-                        TRACES.createdAt().get(i)))
-                .map(row -> row.id().equals(experiment) ? row.toBuilder().source("experiment").build() : row)
-                .map(row -> row.id().equals(hidden) ? row.toBuilder().visibilityMode("hidden").build() : row)
-                .toList());
-
-        var counts = traceTopicsDAO.countByTopic(workspaceId, projectId, from(), to(), 60).collectList().block();
-
-        assertThat(counts).containsExactlyInAnyOrder(
-                TraceTopicsDAO.TopicCount.builder().topicId(topicId).traces(2).build(),
-                TraceTopicsDAO.TopicCount.builder().topicId(TraceTopic.OTHER).traces(1).build());
-    }
-
-    @Test
-    @DisplayName("the topic counts sum the window's days, the last one cut at the window's end")
-    void countsSumTheWindowsDays() {
-        var workspaceId = newId().toString();
-        var projectId = newId();
-        var topicIds = List.of(newId(), newId(), TraceTopic.OTHER);
-        traceTopicsDAO.insert(IntStream.range(0, SPREAD)
-                .mapToObj(i -> TraceTopic.builder()
-                        .workspaceId(workspaceId)
-                        .projectId(projectId)
-                        .traceId(SPREAD_TRACES.traceIds().get(i))
-                        .traceCreatedAt(SPREAD_TRACES.createdAt().get(i))
-                        .topicId(topicIds.get(i % topicIds.size()))
-                        .source(TraceTopic.Source.RUN)
-                        .runId(newId())
-                        .build())
-                .toList()).block();
-        PostCutoverTraces.insertTraces(connectionFactory, IntStream.range(0, SPREAD)
-                .mapToObj(i -> PostCutoverTraces.TraceRow.shown(workspaceId, projectId, SPREAD_TRACES.traceIds().get(i),
-                        SPREAD_TRACES.createdAt().get(i)))
-                .toList());
-        var to = to().minus(Duration.ofHours(30));
-        var expected = new HashMap<UUID, Long>();
-        IntStream.range(0, SPREAD)
-                .filter(i -> SPREAD_TRACES.createdAt().get(i).isBefore(to))
-                .forEach(i -> expected.merge(topicIds.get(i % topicIds.size()), 1L, Long::sum));
-
-        var counts = traceTopicsDAO.countByTopic(workspaceId, projectId, from(), to, 60).collectList().block();
-
-        assertThat(counts).containsExactlyInAnyOrderElementsOf(expected.entrySet().stream()
-                .map(entry -> TraceTopicsDAO.TopicCount.builder().topicId(entry.getKey()).traces(entry.getValue())
-                        .build())
-                .toList());
-    }
-
-    @Test
-    @DisplayName("the topic counts take a trace's run row over its arrival row stamped at the same time")
-    void runRowWinsATie() {
-        var workspaceId = newId().toString();
-        var projectId = newId();
-        var runTopic = newId();
-        var arrivalTopic = newId();
-        var traceId = TRACES.traceIds().getFirst();
-        var createdAt = TRACES.createdAt().getFirst();
-        var stamped = Instant.now();
-        data.insertTraceTopic(workspaceId, projectId, traceId, createdAt, arrivalTopic, TraceTopic.Source.ARRIVAL,
-                stamped, 0);
-        data.insertTraceTopic(workspaceId, projectId, traceId, createdAt, runTopic, TraceTopic.Source.RUN, stamped,
-                0);
-        PostCutoverTraces.insertTraces(connectionFactory,
-                List.of(PostCutoverTraces.TraceRow.shown(workspaceId, projectId, traceId, createdAt)));
-
-        var counts = traceTopicsDAO.countByTopic(workspaceId, projectId, from(), to(), 60).collectList().block();
-
-        assertThat(counts).containsExactly(TraceTopicsDAO.TopicCount.builder().topicId(runTopic).traces(1).build());
-    }
-
-    @Test
     @DisplayName("the trace-delete cascade deletes the rows of the given traces of the given project only")
     void deleteByTraceIdsDeletesOnlyThoseTraces() {
         var workspaceId = newId().toString();
@@ -512,6 +427,26 @@ class TopicsDaoStorageTest {
 
         assertThat(data.traceTopics(workspaceId, projectId)).containsExactlyInAnyOrderElementsOf(rows.subList(2, 4));
         assertThat(data.traceTopics(workspaceId, otherProjectId)).containsExactlyElementsOf(otherRows);
+    }
+
+    @Test
+    @DisplayName("the deleted-traces check deletes the just-inserted rows of traces with no vector left, and keeps the "
+            + "rest")
+    void deletedTracesCheckDropsRowsWithoutVectors() {
+        var workspaceId = newId().toString();
+        var projectId = newId();
+        data.seed(workspaceId, projectId, 0, BUILT);
+        var ids = TRACES.traceIds().subList(0, 4);
+        vectorsDAO.deleteByTraceIds(Set.copyOf(ids.subList(0, 2)), projectId)
+                .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)
+                        .put(RequestContext.USER_NAME, RequestContext.SYSTEM_USER))
+                .block();
+        var topicId = newId();
+        var rows = insertRunRows(workspaceId, projectId, newId(), ids, List.of(topicId, topicId, topicId, topicId));
+
+        assertThat(traceTopicsDAO.deleteRowsOfDeletedTraces(rows).block()).isEqualTo(2);
+
+        assertThat(data.traceTopics(workspaceId, projectId)).containsExactlyInAnyOrderElementsOf(rows.subList(2, 4));
     }
 
     @Test
@@ -565,16 +500,18 @@ class TopicsDaoStorageTest {
         var lastRunId = data.topicProject(projectId).listRunId();
 
         int older = template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
-                .markLabelsComplete(workspaceId, projectId, newId()));
+                .markLabelsComplete(workspaceId, projectId, newId(), fingerprint()));
 
         assertThat(older).isZero();
         assertThat(data.topicProject(projectId).labelsComplete()).isFalse();
 
+        var fingerprint = fingerprint();
         int last = template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
-                .markLabelsComplete(workspaceId, projectId, lastRunId));
+                .markLabelsComplete(workspaceId, projectId, lastRunId, fingerprint));
 
         assertThat(last).isEqualTo(1);
         assertThat(data.topicProject(projectId).labelsComplete()).isTrue();
+        assertThat(data.topicProject(projectId).labelsFingerprint()).isEqualTo(fingerprint);
     }
 
     @Test
@@ -592,7 +529,7 @@ class TopicsDaoStorageTest {
         data.savedList(workspaceId, complete, NIGHT.minus(Duration.ofDays(4)), BUILT);
         var completeRunId = data.topicProject(complete).listRunId();
         template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
-                .markLabelsComplete(workspaceId, complete, completeRunId));
+                .markLabelsComplete(workspaceId, complete, completeRunId, fingerprint()));
         data.savedList(newId().toString(), newId(), NIGHT.minus(Duration.ofDays(5)), BUILT);
 
         var unfinished = template.inTransaction(READ_ONLY,
@@ -876,7 +813,7 @@ class TopicsDaoStorageTest {
                     dao.queue(workspaceId, listless, newId(), TopicProject.RunMode.LABELS, NIGHT),
                     dao.queue(workspaceId, listless, newId(), TopicProject.RunMode.UPDATE, NIGHT),
                     dao.queue(workspaceId, listed, newId(), TopicProject.RunMode.DISCOVERY, NIGHT));
-            dao.markLabelsComplete(workspaceId, listed, buildRun);
+            dao.markLabelsComplete(workspaceId, listed, buildRun, fingerprint());
             var labelsComplete = dao.queue(workspaceId, listed, newId(), TopicProject.RunMode.LABELS, NIGHT);
             return List.of(refused.get(0), refused.get(1), refused.get(2), labelsComplete,
                     dao.queue(workspaceId, listed, newId(), TopicProject.RunMode.UPDATE, NIGHT),
@@ -949,12 +886,24 @@ class TopicsDaoStorageTest {
         dao.markSaved(workspaceId, projectId, runId, at.plusSeconds(1));
     }
 
-    private List<UUID> unlabelledIds(String workspaceId, UUID projectId, UUID runId, String after, int limit) {
-        return windowDAO.readUnlabelled(projectId, runId, from(), to(), after, limit, 60)
+    private List<TopicWindowDAO.WindowVector> page(String workspaceId, UUID projectId, String after, int limit,
+            boolean staleOnly) {
+        return windowDAO.readPage(projectId, from(), to(), after, limit, staleOnly, 60)
                 .contextWrite(TopicsTestData.context(workspaceId))
-                .map(TopicWindowDAO.WindowVector::traceId)
                 .collectList()
                 .block();
+    }
+
+    /** The page's trace ids in order: the read itself returns them in no order. */
+    private List<UUID> pageIds(String workspaceId, UUID projectId, String after, int limit, boolean staleOnly) {
+        return page(workspaceId, projectId, after, limit, staleOnly).stream()
+                .map(TopicWindowDAO.WindowVector::traceId)
+                .sorted(Comparator.comparing(UUID::toString))
+                .toList();
+    }
+
+    private static Instant createdAt(UUID traceId) {
+        return TRACES.createdAt().get(TRACES.traceIds().indexOf(traceId));
     }
 
     private List<UUID> sampleIds(String workspaceId, UUID projectId, Instant from, Instant to, int limit) {
@@ -998,6 +947,11 @@ class TopicsDaoStorageTest {
                 .toList();
         traceTopicsDAO.insert(rows).block();
         return rows;
+    }
+
+    /** A random labels fingerprint, 64 hex characters as a pass stores it. */
+    private static String fingerprint() {
+        return RandomStringUtils.secure().next(64, "0123456789abcdef");
     }
 
     private static UUID traceId(Instant at) {
@@ -1046,8 +1000,7 @@ class TopicsDaoStorageTest {
         var updated = template.inTransaction(WRITE, handle -> handle.attach(TopicDAO.class)
                 .updateTopics(List.of(kept)));
         assertThat(updated).containsExactly(1);
-        assertThat(data.topics(projectId)).singleElement()
-                .isEqualTo(kept.toBuilder().name(topic.name()).definition(topic.definition()).build());
+        assertThat(data.topics(projectId)).singleElement().isEqualTo(kept);
 
         var savedAt = NIGHT.plus(Duration.ofDays(1));
         template.inTransaction(WRITE, handle -> {
@@ -1064,7 +1017,259 @@ class TopicsDaoStorageTest {
         assertThat(data.topicProject(other).listRunId()).isNotNull();
     }
 
-    private static TopicWindowDAO.ProjectCount count(UUID projectId, long traces) {
-        return TopicWindowDAO.ProjectCount.builder().projectId(projectId).traces(traces).build();
+    @Test
+    @DisplayName("the night's candidates are the projects with a saved list that the night has not looked at and that "
+            + "have no run in flight, of the given workspaces only, each with whether its project was deleted")
+    void nightDue() {
+        var workspaceId = newId().toString();
+        var due = newId();
+        var deleted = newId();
+        var looked = newId();
+        var inFlight = newId();
+        var listless = newId();
+        var elsewhere = newId();
+        var night = LocalDate.ofInstant(NIGHT, ZoneOffset.UTC).plusDays(1);
+        for (var projectId : List.of(due, deleted, looked, inFlight)) {
+            data.savedList(workspaceId, projectId, NIGHT, BUILT);
+        }
+        data.project(workspaceId, due);
+        data.savedList(newId().toString(), elsewhere, NIGHT, BUILT);
+        template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            dao.ensureRow(workspaceId, listless);
+            dao.markLooked(workspaceId, List.of(looked), night);
+            dao.queue(workspaceId, inFlight, newId(), TopicProject.RunMode.UPDATE, NIGHT);
+            return null;
+        });
+
+        var found = template.inTransaction(READ_ONLY, handle -> handle.attach(TopicProjectDAO.class)
+                .findNightDue(List.of(workspaceId), night, TopicsNight.windowTo(night)));
+
+        assertThat(found).containsExactlyInAnyOrder(new TopicProjectDAO.NightDue(data.topicProject(due), false),
+                new TopicProjectDAO.NightDue(data.topicProject(deleted), true));
+    }
+
+    @Test
+    @DisplayName("the night fields: a project looked at gets the night and resets its not-reached streak; one not "
+            + "reached counts each night once, however often it is written, and is found until then")
+    void nightFields() {
+        var workspaceId = newId().toString();
+        var looked = newId();
+        var starved = newId();
+        var firstNight = LocalDate.ofInstant(NIGHT, ZoneOffset.UTC).plusDays(1);
+        var secondNight = firstNight.plusDays(1);
+        for (var projectId : List.of(looked, starved)) {
+            data.savedList(workspaceId, projectId, NIGHT, BUILT);
+        }
+        var lookedBefore = data.topicProject(looked);
+        var starvedBefore = data.topicProject(starved);
+
+        assertThat(notReached(workspaceId, firstNight)).containsExactlyInAnyOrder(
+                new TopicProjectKey(workspaceId, looked), new TopicProjectKey(workspaceId, starved));
+        template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            dao.markNotReached(workspaceId, List.of(looked, starved), firstNight);
+            dao.markNotReached(workspaceId, List.of(looked, starved), firstNight);
+            return null;
+        });
+        assertThat(notReached(workspaceId, firstNight)).isEmpty();
+        template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            dao.markLooked(workspaceId, List.of(looked), secondNight);
+            dao.markNotReached(workspaceId, List.of(looked, starved), secondNight);
+            return null;
+        });
+
+        assertThat(data.topicProject(looked))
+                .isEqualTo(lookedBefore.toBuilder().lastNight(secondNight).notReachedNights(0).build());
+        assertThat(data.topicProject(starved))
+                .isEqualTo(starvedBefore.toBuilder().lastNight(null).notReachedNights(2).build());
+    }
+
+    @Test
+    @DisplayName("the nightly pause counts from the last failed update: a labelling pass queued and claimed later "
+            + "neither ends it early nor moves it, and it ends pauseNights after that failure")
+    void pauseCountsFromTheLastFailure() {
+        int pauseFailures = 3;
+        int pauseNights = 7;
+        var workspaceId = newId().toString();
+        var projectId = newId();
+        data.savedList(workspaceId, projectId, NIGHT, BUILT);
+        var failedAt = NIGHT.plus(Duration.ofDays(1));
+        template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            for (int i = 0; i < pauseFailures; i++) {
+                var runId = newId();
+                dao.queue(workspaceId, projectId, runId, TopicProject.RunMode.UPDATE, failedAt);
+                dao.claim(workspaceId, projectId, runId, failedAt, failedAt.plus(Duration.ofHours(1)));
+                dao.markFailed(workspaceId, projectId, runId, failedAt, TopicProject.RunError.LLM_ERROR);
+            }
+            return null;
+        });
+        var failedDate = LocalDate.ofInstant(failedAt, ZoneOffset.UTC);
+        var labelsAt = failedAt.plus(Duration.ofDays(2));
+        var labelsRun = newId();
+        template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            assertThat(dao.queue(workspaceId, projectId, labelsRun, TopicProject.RunMode.LABELS, labelsAt))
+                    .isEqualTo(1);
+            assertThat(dao.claim(workspaceId, projectId, labelsRun, labelsAt, labelsAt.plus(Duration.ofHours(1))))
+                    .isEqualTo(1);
+            return null;
+        });
+        assertThat(paused(workspaceId, projectId, failedDate.plusDays(3), pauseFailures, pauseNights)).isTrue();
+
+        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
+                .markFailed(workspaceId, projectId, labelsRun, labelsAt, TopicProject.RunError.LLM_ERROR));
+
+        assertThat(data.topicProject(projectId).lastFailedAt()).isEqualTo(failedAt);
+        assertThat(paused(workspaceId, projectId, failedDate.plusDays(pauseNights), pauseFailures, pauseNights))
+                .isTrue();
+        assertThat(paused(workspaceId, projectId, failedDate.plusDays(pauseNights + 1), pauseFailures, pauseNights))
+                .isFalse();
+    }
+
+    @Test
+    @DisplayName("an update queued tonight that failed with no last_night written is not due again tonight nor not "
+            + "reached; the next night it is due")
+    void failedUpdateTonightWaitsForTheNextNight() {
+        var workspaceId = newId().toString();
+        var projectId = newId();
+        data.savedList(workspaceId, projectId, NIGHT, BUILT);
+        var night = LocalDate.ofInstant(NIGHT, ZoneOffset.UTC).plusDays(1);
+        var nightStart = TopicsNight.windowTo(night).plus(Duration.ofHours(2));
+        var runId = newId();
+        template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            dao.queue(workspaceId, projectId, runId, TopicProject.RunMode.UPDATE, nightStart.plusSeconds(60));
+            dao.claim(workspaceId, projectId, runId, nightStart.plusSeconds(61), nightStart.plus(Duration.ofHours(1)));
+            dao.markFailed(workspaceId, projectId, runId, nightStart.plusSeconds(120), TopicProject.RunError.LLM_ERROR);
+            return null;
+        });
+        var next = night.plusDays(1);
+
+        var tonight = template.inTransaction(READ_ONLY, handle -> handle.attach(TopicProjectDAO.class)
+                .findNightDue(List.of(workspaceId), night, nightStart));
+        var notReached = template.inTransaction(READ_ONLY, handle -> handle.attach(TopicProjectDAO.class)
+                .findNotReached(List.of(workspaceId), night, nightStart));
+        var nextNight = template.inTransaction(READ_ONLY, handle -> handle.attach(TopicProjectDAO.class)
+                .findNightDue(List.of(workspaceId), next, nightStart.plus(Duration.ofDays(1))));
+
+        assertThat(tonight).isEmpty();
+        assertThat(notReached).isEmpty();
+        assertThat(nextNight).singleElement().extracting(TopicProjectDAO.NightDue::project)
+                .isEqualTo(data.topicProject(projectId));
+    }
+
+    /** Whether the night's triage pauses the project, as the night pass reads it. */
+    private boolean paused(String workspaceId, UUID projectId, LocalDate night, int pauseFailures, int pauseNights) {
+        var row = data.topicProject(projectId);
+        var nightOf = TopicsNight.builder().date(night).start(TopicsNight.windowTo(night)).build();
+        return NightTriage.triage(List.of(row), Set.of(new TopicProjectKey(workspaceId, projectId)), nightOf,
+                pauseFailures, pauseNights).skipped().containsKey(NightSkipReason.PAUSED);
+    }
+
+    @Test
+    @DisplayName("a list saved for the night after its budget is not reached that night; the next night it is, with a "
+            + "streak of 1")
+    void savedForTheNightIsNotReached() {
+        var workspaceId = newId().toString();
+        var projectId = newId();
+        var night = LocalDate.ofInstant(NIGHT, ZoneOffset.UTC);
+        data.savedList(workspaceId, projectId, NIGHT, BUILT);
+        var before = data.topicProject(projectId);
+
+        assertThat(notReached(workspaceId, night)).isEmpty();
+        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
+                .markNotReached(workspaceId, List.of(projectId), night));
+        assertThat(data.topicProject(projectId)).isEqualTo(before);
+
+        var next = night.plusDays(1);
+        assertThat(notReached(workspaceId, next)).containsExactly(new TopicProjectKey(workspaceId, projectId));
+        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
+                .markNotReached(workspaceId, List.of(projectId), next));
+        assertThat(data.topicProject(projectId)).isEqualTo(before.toBuilder().notReachedNights(1).build());
+    }
+
+    @Test
+    @DisplayName("a queued nightly update is claimed only while its list does not cover the night; otherwise it ends "
+            + "cancelled, not counted as a failure, and a claimed run is not skipped")
+    void updateClaim() {
+        var workspaceId = newId().toString();
+        var covered = newId();
+        var due = newId();
+        var coveredRun = newId();
+        var dueRun = newId();
+        for (var projectId : List.of(covered, due)) {
+            data.savedList(workspaceId, projectId, NIGHT, BUILT);
+        }
+        var now = NIGHT.plus(Duration.ofDays(1));
+        var deadline = now.plus(Duration.ofHours(1));
+        template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            dao.queue(workspaceId, covered, coveredRun, TopicProject.RunMode.UPDATE, now);
+            dao.queue(workspaceId, due, dueRun, TopicProject.RunMode.UPDATE, now);
+            return null;
+        });
+        var coveredBefore = data.topicProject(covered);
+
+        template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            // The list's window ends at NIGHT: a night whose window ends there is covered, the next one is not.
+            assertThat(dao.claimUpdate(workspaceId, covered, coveredRun, now, deadline, NIGHT)).isZero();
+            assertThat(dao.skipUpdate(workspaceId, covered, coveredRun, now, NIGHT)).isEqualTo(1);
+            assertThat(dao.claimUpdate(workspaceId, due, dueRun, now, deadline, now)).isEqualTo(1);
+            assertThat(dao.skipUpdate(workspaceId, due, dueRun, now, now)).isZero();
+            return null;
+        });
+
+        assertThat(data.topicProject(covered)).isEqualTo(coveredBefore.toBuilder()
+                .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.CANCELLED)
+                .runFinishedAt(now).build());
+        assertThat(data.topicProject(due).runStatus()).isEqualTo(TopicProject.RunStatus.RUNNING);
+    }
+
+    private List<TopicProjectKey> notReached(String workspaceId, LocalDate night) {
+        return template.inTransaction(READ_ONLY, handle -> handle.attach(TopicProjectDAO.class)
+                .findNotReached(List.of(workspaceId), night, TopicsNight.windowTo(night)));
+    }
+
+    @Test
+    @DisplayName("one query reads the topics of several projects of one workspace, each project's in (born, id) "
+            + "order, and nothing of a project not asked or of another workspace")
+    void topicsOfSeveralProjects() {
+        var workspaceId = ID_GENERATOR.generateId().toString();
+        var first = ID_GENERATOR.generateId();
+        var second = ID_GENERATOR.generateId();
+        var notAsked = ID_GENERATOR.generateId();
+        var otherWorkspace = ID_GENERATOR.generateId();
+        data.savedList(workspaceId, first, NIGHT, 10);
+        data.savedList(workspaceId, second, NIGHT, 10);
+        data.savedList(workspaceId, notAsked, NIGHT, 10);
+        data.savedList(ID_GENERATOR.generateId().toString(), otherWorkspace, NIGHT, 10);
+        // Born a night before the saved topic: first in its project.
+        var older = Topic.builder()
+                .id(ID_GENERATOR.generateId())
+                .workspaceId(workspaceId)
+                .projectId(second)
+                .name("Refunds")
+                .definition("Requests to get money back")
+                .born(LocalDate.ofInstant(NIGHT.minus(Duration.ofDays(1)), ZoneOffset.UTC))
+                .size(5)
+                .vectors(new PrototypeVectors(List.of(TopicsTestData.unit(2))))
+                .build();
+        template.inTransaction(WRITE, handle -> {
+            handle.attach(TopicDAO.class).insertTopics(List.of(older));
+            return null;
+        });
+
+        var rows = template.inTransaction(READ_ONLY, handle -> handle.attach(TopicDAO.class)
+                .findByProjects(workspaceId, List.of(first, second, otherWorkspace)));
+
+        assertThat(rows).containsExactlyElementsOf(Stream.of(first, second)
+                .sorted(Comparator.comparing(UUID::toString))
+                .flatMap(projectId -> data.topics(projectId).stream()).toList());
+        assertThat(rows).filteredOn(topic -> topic.projectId().equals(second)).hasSize(2).first()
+                .isEqualTo(older);
     }
 }

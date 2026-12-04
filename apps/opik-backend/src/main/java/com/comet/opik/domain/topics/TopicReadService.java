@@ -72,13 +72,6 @@ public class TopicReadService {
     @Inject
     public TopicReadService(@NonNull @Config("topics") TopicsConfig config, @NonNull TransactionTemplate template,
             @NonNull TopicWorkspaceService workspaces, @NonNull ProjectService projectService,
-            @NonNull TopicWindowDAO windowDAO, @NonNull TraceTopicsDAO traceTopicsDAO,
-            @NonNull TopicsMetrics metrics) {
-        this(config, template, workspaces, projectService, windowDAO, traceTopicsDAO, metrics, Clock.systemUTC());
-    }
-
-    TopicReadService(@NonNull TopicsConfig config, @NonNull TransactionTemplate template,
-            @NonNull TopicWorkspaceService workspaces, @NonNull ProjectService projectService,
             @NonNull TopicWindowDAO windowDAO, @NonNull TraceTopicsDAO traceTopicsDAO, @NonNull TopicsMetrics metrics,
             @NonNull Clock clock) {
         this.config = config;
@@ -131,9 +124,7 @@ public class TopicReadService {
             @NonNull Instant to) {
         var read = config.getRead();
         return windowDAO.countByProject(workspaceId, Set.of(projectId), from, to, read, read.getBudget().toSeconds())
-                .next()
-                .map(TopicWindowDAO.ProjectCount::traces)
-                .defaultIfEmpty(0L)
+                .map(counts -> counts.get(projectId))
                 .timeout(clientTimeout());
     }
 
@@ -166,6 +157,9 @@ public class TopicReadService {
                 .liveIds(live.stream().map(Topic::id).toList())
                 .maxExecutionSeconds(config.getFilter().getMaxExecutionTime().toSeconds())
                 .maxMemoryUsage(config.getFilter().getMaxMemoryUsage())
+                .firstPageWindow(config.getFilter().getFirstPageWindow().toJavaDuration())
+                .maxSpans(config.getFilter().getMaxSpans())
+                .spanGrowth(config.getFilter().getSpanGrowth())
                 .build());
     }
 

@@ -32,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Function;
 
 @ImplementedBy(GuardrailsValidationServiceImpl.class)
@@ -48,6 +49,10 @@ public interface GuardrailsValidationService {
  * Turns each check into decision questions, sends them through the shared {@link InferenceClient} in as few decide
  * calls as fit, run in parallel, and applies the server-side thresholds. The check path has no other engine: if the
  * decision service cannot answer, the request fails with 503 and no verdict is given (fail closed).
+ * <p>
+ * A custom classifier with a prompt is one more yes/no question, the prompt itself. One with a model is answered by
+ * the model's serving run, which opik-inference does not serve yet: the model is checked to be usable, then the request
+ * fails closed, so such a rule never passes on the base model's answer instead.
  */
 @Slf4j
 @Singleton
@@ -61,23 +66,28 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
      * returned: it may name internal hosts.
      */
     static final String UNAVAILABLE_MESSAGE = "Guardrail checks are unavailable, retry later";
+    /** A model rule is answered by a fine-tuned model, which no opik-inference cell serves yet. */
+    static final String MODEL_CHECKS_UNAVAILABLE_MESSAGE = "Checks with a fine-tuned model are not served yet";
 
     private final @NonNull InferenceClient inferenceClient;
+    private final @NonNull GuardrailModelService modelService;
     private final @NonNull OpikConfiguration configuration;
 
     @Override
     public Mono<GuardrailsValidationResponse> validate(@NonNull GuardrailsValidationRequest request) {
-        var rules = parseRules(request.validations());
-        var questions = new LinkedHashMap<String, Question>();
-        rules.forEach(rule -> questions.putAll(rule.questions()));
-        if (questions.size() > MAX_QUESTIONS) {
-            throw new BadRequestException("The checks need %d questions; at most %d fit in two calls"
-                    .formatted(questions.size(), MAX_QUESTIONS));
-        }
-        var batches = Lists.partition(List.copyOf(questions.entrySet()), DecideRequest.MAX_QUESTIONS);
-        var thresholds = configuration.getGuardrails();
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
+            // Parsed here, where the workspace is known: a model rule reads the workspace's models. A problem with
+            // the checks is the caller's error, thrown before anything is sent, outside the fail-closed mapping below.
+            var rules = parseRules(workspaceId, request.validations());
+            var questions = new LinkedHashMap<String, Question>();
+            rules.forEach(rule -> questions.putAll(rule.questions()));
+            if (questions.size() > MAX_QUESTIONS) {
+                throw new BadRequestException("The checks need %d questions; at most %d fit in two calls"
+                        .formatted(questions.size(), MAX_QUESTIONS));
+            }
+            var batches = Lists.partition(List.copyOf(questions.entrySet()), DecideRequest.MAX_QUESTIONS);
+            var thresholds = configuration.getGuardrails();
             var realtime = configuration.getInference().getRealtime();
             // the service's deadline, and room for its answer to arrive or for a quick retry
             var deadline = Instant.now().plus(realtime.getDecideDeadline().toJavaDuration())
@@ -116,15 +126,15 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
         return GuardrailsValidationResponse.builder().validationPassed(passed).validations(results).build();
     }
 
-    private static List<Rule> parseRules(List<ValidationDescriptor> descriptors) {
+    private List<Rule> parseRules(String workspaceId, List<ValidationDescriptor> descriptors) {
         var rules = new ArrayList<Rule>(descriptors.size());
         for (int index = 0; index < descriptors.size(); index++) {
-            rules.add(parseRule(index, descriptors.get(index)));
+            rules.add(parseRule(workspaceId, index, descriptors.get(index)));
         }
         return rules;
     }
 
-    private static Rule parseRule(int index, ValidationDescriptor descriptor) {
+    private Rule parseRule(String workspaceId, int index, ValidationDescriptor descriptor) {
         var config = descriptor.config();
         if (config.has("threshold")) {
             throw new BadRequestException(
@@ -138,9 +148,38 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
                 yield new TopicRule(index, descriptor, topics.allowed(), topics.restricted());
             }
             case PROMPT_INJECTION -> new InjectionRule(index, descriptor);
+            case CUSTOM_CLASSIFIER -> customRule(workspaceId, index, descriptor);
             default -> throw new BadRequestException("validations[%d].type '%s' is not supported by this endpoint"
                     .formatted(index, descriptor.type()));
         };
+    }
+
+    /**
+     * A prompt rule needs nothing beyond its prompt. A model rule needs the model's serving run to answer, which
+     * opik-inference does not serve yet: the model is checked to be the workspace's and usable, the caller's errors,
+     * then the request fails closed.
+     */
+    private Rule customRule(String workspaceId, int index, ValidationDescriptor descriptor) {
+        var classifier = GuardrailQuestions.customClassifier(path(index), descriptor.config());
+        if (!classifier.isModel()) {
+            return new PromptRule(index, descriptor, classifier.prompt());
+        }
+        requireUsableModel(workspaceId, index, classifier.modelId());
+        throw new ServiceUnavailableException(MODEL_CHECKS_UNAVAILABLE_MESSAGE, (Long) null);
+    }
+
+    /**
+     * The model a rule names, from the models cache, held to the rule of {@link GuardrailModelRules}: the workspace's,
+     * with a serving run to answer with.
+     */
+    private GuardrailModelCheck requireUsableModel(String workspaceId, int index, UUID modelId) {
+        var path = "%s.%s".formatted(path(index), GuardrailQuestions.MODEL_ID);
+        var model = modelService.findForCheck(workspaceId, modelId);
+        if (model == null) {
+            throw GuardrailModelRules.notFound(path);
+        }
+        GuardrailModelRules.requireServingRun(model.servingRunId(), path);
+        return model;
     }
 
     private static String path(int index) {
@@ -169,7 +208,7 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
                 "opik-inference answered question '%s' with the wrong type".formatted(questionId));
     }
 
-    private sealed interface Rule permits PiiRule, TopicRule, InjectionRule {
+    private sealed interface Rule permits PiiRule, TopicRule, InjectionRule, PromptRule {
 
         ValidationDescriptor descriptor();
 
@@ -278,6 +317,27 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
                 }
             }
             return matched;
+        }
+    }
+
+    /** A custom classifier with a prompt: the prompt is the question, yes meaning the text violates. */
+    private record PromptRule(int index, ValidationDescriptor descriptor, String prompt) implements Rule {
+
+        @Override
+        public Map<String, Question> questions() {
+            return Map.of(questionId(), GuardrailQuestions.custom(prompt));
+        }
+
+        private String questionId() {
+            return "%d.custom".formatted(index);
+        }
+
+        @Override
+        public ValidationResult evaluate(Map<String, Answer> answers, GuardrailsConfig thresholds) {
+            double score = yes(answers, questionId());
+            var details = JsonUtils.createObjectNode();
+            details.put("score", score);
+            return result(score < thresholds.getCustomClassifierThreshold(), details, null);
         }
     }
 

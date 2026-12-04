@@ -88,9 +88,17 @@ A maintainer can run the E2E suite against your branch before merging. The skip 
 
 Dockerfiles are linted with [hadolint](https://github.com/hadolint/hadolint), which runs as a hook in the unified `🐙 Code Quality` workflow (and locally via pre-commit) on changed Dockerfiles. It uses hadolint's default rule set; the handful of intentionally-suppressed rules are annotated inline in each Dockerfile with a `# hadolint ignore=` comment and a reason. The hook runs hadolint via its Docker image, so it needs only Docker — no manual install. To run it directly on a single file: `docker run --rm -i ghcr.io/hadolint/hadolint < path/to/Dockerfile`.
 
+## Shell scripts
+
+Standalone shell scripts (`*.sh`) are linted with [ShellCheck](https://github.com/koalaman/shellcheck), which runs as a hook in the unified `🐙 Code Quality` workflow (and locally via pre-commit) on changed scripts; inline `run:` shell in workflows is covered separately by actionlint. It runs at ShellCheck's default severity (every finding, down to style). No rules are disabled repo-wide; a deliberate exception is a `# shellcheck disable=SCxxxx` directive next to the code, with a reason. The hook runs ShellCheck via its Docker image, so it needs only Docker — no manual install. To run it on a single file: `pre-commit run shellcheck --files path/to/script.sh` (or `shellcheck -x -P SCRIPTDIR path/to/script.sh` with a local install).
+
 ## Secret scanning
 
 Every commit is scanned for hardcoded secrets (API keys, tokens, credentials, private keys) with [betterleaks](https://github.com/betterleaks/betterleaks), the successor to gitleaks from the same maintainers. It runs as a hook locally via pre-commit and in the unified `🐙 Code Quality` workflow on every changed file. The pre-commit framework builds the pinned version from source, so no manual install is needed. The scan is offline and prints findings redacted.
+
+E2E report folders are also checked for the job's secrets before they are uploaded as artifacts (`.github/scripts/check_reports_for_secrets.py`, which reads every `SCAN_SECRET_*` variable of the step). Its unit tests run as a pre-commit hook whenever the script changes.
+
+A job that uses secrets and uploads artifacts must run that check first. The `🔒 artifact secret scan` hook (`scripts/check_workflow_artifact_secrets.py`) enforces it on every workflow change: a step with `id: secret-scan` before the first upload, a `SCAN_SECRET_<NAME>` env entry for every secret the job references, every upload path passed to the check, an `if:` on the scan step such as `failure()`, and each upload's `if:` set to that condition `&& steps.secret-scan.outcome == 'success'` (more conditions can follow with `&&`). Such a job can't cache a path unless it is listed with a reason under `caches`, because the check can't gate a cache save and pull requests can restore caches saved on `main`. A job that should skip the check needs an entry with a reason in [`.github/artifact-secret-scan.yml`](.github/artifact-secret-scan.yml). The hook runs in the unified `🐙 Code Quality` workflow and locally via pre-commit (`make hooks` once per clone); pre-commit installs its `pyyaml` dependency itself.
 
 - **If it flags a real secret**, remove it, and rotate it if it was ever pushed anywhere. Don't allowlist it.
 - **To run it yourself**, use `pre-commit run betterleaks --files <paths>`, or `pre-commit run betterleaks --all-files` for the whole tree.

@@ -43,6 +43,8 @@ export * as llmProviderKey from "./llmProviderKey/index.js";
 export * from "./llmProviderKey/types/index.js";
 export * from "./mcpOAuth/client/requests/index.js";
 export * as mcpOAuth from "./mcpOAuth/index.js";
+export * from "./modelPrices/client/requests/index.js";
+export * as modelPrices from "./modelPrices/index.js";
 export * as ollama from "./ollama/index.js";
 export * from "./optimizations/client/requests/index.js";
 export * as optimizations from "./optimizations/index.js";

@@ -1,7 +1,5 @@
 package com.comet.opik.infrastructure;
 
-import jakarta.validation.Validation;
-import jakarta.validation.Validator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -17,8 +15,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 class TopicsConfigTest {
-
-    private static final Validator VALIDATOR = Validation.buildDefaultValidatorFactory().getValidator();
 
     static Stream<Arguments> validLists() {
         return Stream.of(
@@ -42,7 +38,6 @@ class TopicsConfigTest {
 
         assertThat(config.enabledWorkspaceStages()).isEqualTo(expected);
         assertThat(config.enabledWorkspaceIds()).isEqualTo(expected.keySet());
-        assertThat(VALIDATOR.validateProperty(config, "enabledWorkspacesValid")).isEmpty();
     }
 
     @ParameterizedTest(name = "''{0}''")
@@ -53,30 +48,23 @@ class TopicsConfigTest {
 
         assertThat(config.enabledWorkspaceStages()).isEmpty();
         assertThat(config.enabledWorkspaceIds()).isEmpty();
-        assertThat(VALIDATOR.validateProperty(config, "enabledWorkspacesValid")).isEmpty();
     }
 
     @ParameterizedTest(name = "''{0}''")
     @ValueSource(strings = {"wsA:unknown", "wsA:Build", "wsA:", "wsA:build:ui", ":build"})
-    void malformedEntryOrUnknownStageFailsValidation(String enabledWorkspaces) {
+    void malformedEntryOrUnknownStageFailsToParse(String enabledWorkspaces) {
         var config = withList(enabledWorkspaces);
 
         assertThatThrownBy(config::enabledWorkspaceStages).isInstanceOf(IllegalArgumentException.class);
-        assertThat(VALIDATOR.validateProperty(config, "enabledWorkspacesValid")).singleElement()
-                .satisfies(violation -> assertThat(violation.getMessage())
-                        .contains("topics.enabledWorkspaces", "vectors, build, arrival, nightly, ui"));
     }
 
     @ParameterizedTest(name = "''{0}''")
     @ValueSource(strings = {"wsA:vectors, wsA:build", "wsA, wsB, wsA:build"})
-    void idListedWithTwoStagesFailsValidation(String enabledWorkspaces) {
+    void idListedWithTwoStagesFailsToParse(String enabledWorkspaces) {
         var config = withList(enabledWorkspaces);
 
         assertThatThrownBy(config::enabledWorkspaceStages).isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("workspace 'wsA'").hasMessageContaining("'build'");
-        assertThat(VALIDATOR.validateProperty(config, "enabledWorkspacesValid")).singleElement()
-                .satisfies(violation -> assertThat(violation.getMessage())
-                        .contains("topics.enabledWorkspaces", "one stage per id"));
     }
 
     @Test

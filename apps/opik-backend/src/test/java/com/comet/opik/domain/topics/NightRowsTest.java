@@ -1,121 +1,164 @@
 package com.comet.opik.domain.topics;
 
 import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import static com.comet.opik.domain.topics.TopicsTestData.assertRecursively;
+import static com.comet.opik.domain.topics.TopicsTestData.newId;
+import static com.comet.opik.domain.topics.TopicsTestData.unit;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.tuple;
 
 @DisplayName("night rows")
 class NightRowsTest {
 
     private static final int OTHER = TopicAlgorithm.OTHER;
-    private static final LocalDate NIGHT = LocalDate.of(2026, 11, 20);
-    private static final TopicRun RUN = TopicRun.of(new UUID(9, 1), "workspace", "Workspace", new UUID(9, 2), NIGHT,
-            30);
-    private static final List<WindowTrace> TRACES = List.of(
-            new WindowTrace(new UUID(1, 0), Instant.parse("2026-11-01T00:00:00Z")),
-            new WindowTrace(new UUID(1, 1), Instant.parse("2026-11-01T00:00:01Z")),
-            new WindowTrace(new UUID(1, 2), Instant.parse("2026-11-01T00:00:02Z")),
-            new WindowTrace(new UUID(1, 3), Instant.parse("2026-11-01T00:00:03Z")));
-    private static final UUID KEPT = new UUID(7, 1);
-    private static final UUID RETIRED = new UUID(7, 2);
-    private static final UUID BORN = new UUID(7, 3);
+
+    private final LocalDate night = LocalDate.now(ZoneOffset.UTC).minusDays(RandomUtils.secure().randomInt(1, 365));
+    private final TopicRun run = TopicRun.of(newId(), RandomStringUtils.secure().nextAlphanumeric(10),
+            RandomStringUtils.secure().nextAlphanumeric(10), newId(), night, 30);
+    private final List<WindowTrace> traces = IntStream.range(0, 4)
+            .mapToObj(i -> new WindowTrace(newId(), run.from().plusSeconds(i)))
+            .toList();
+    private final NightTopic kept = topic(night.minusDays(9), 0).lowNights(RandomUtils.secure().randomInt(1, 3))
+            .size(2).build();
+    private final NightTopic retired = topic(night.minusDays(9), 1)
+            .retiredReason(NightState.RetiredReason.LOW_SHARE).build();
+    private final NightTopic born = topic(night, 2).size(1).build();
+    private final UUID listRunId = newId();
+    private final int algorithmStat = RandomUtils.secure().randomInt();
 
     @Test
-    @DisplayName("a stored live topic is updated, a topic born tonight inserted and a stored retired one deleted; each "
-            + "trace gets a row with its topic or Other; the stats count the births, the retired by reason, the live "
-            + "topics, the Other share and the churn")
+    @DisplayName("a stored live topic is updated, a topic born tonight inserted and a stored retired one deleted; the "
+            + "stats count the births, the retired by reason, the live topics, the Other share and the churn")
     void rows() {
-        var state = state(true);
-        var list = new NightList(state, new UUID(8, 1), Set.of(KEPT, RETIRED));
+        var list = new NightList(state(List.of(kept, retired, born)), listRunId, Set.of(kept.getId(), retired.getId()));
+        int[] before = {0, 0, OTHER, 0};
+        int[] labels = {0, 2, OTHER, 0};
 
-        var rows = NightRows.of(RUN, TRACES, list, 2, update(new int[]{0, 0, OTHER, 0}, new int[]{0, 2, OTHER, 0}));
+        var rows = NightRows.of(run, traces, list, 2, update(before, labels));
 
-        assertThat(rows.save().keep()).isTrue();
-        assertThat(rows.save().updated()).extracting(Topic::id, Topic::size, Topic::lowNights)
-                .containsExactly(tuple(KEPT, 2, 1));
-        assertThat(rows.save().inserted()).extracting(Topic::id, Topic::born).containsExactly(tuple(BORN, NIGHT));
-        assertThat(rows.save().retired()).containsExactly(RETIRED);
-        assertThat(rows.retired()).extracting(NightTopic::getId).containsExactly(RETIRED);
-        assertThat(rows.save().otherVectors()).isEqualTo(new PrototypeVectors(List.of(TopicsTestData.unit(5))));
-        assertThat(rows.traceTopics()).extracting(TraceTopic::traceId, TraceTopic::topicId, TraceTopic::runId)
-                .containsExactly(
-                        tuple(new UUID(1, 0), KEPT, RUN.runId()),
-                        tuple(new UUID(1, 1), BORN, RUN.runId()),
-                        tuple(new UUID(1, 2), TraceTopic.OTHER, RUN.runId()),
-                        tuple(new UUID(1, 3), KEPT, RUN.runId()));
-        assertThat(rows.born()).isEqualTo(1);
-        assertThat(rows.live()).isEqualTo(2);
-        assertThat(rows.otherShare()).isEqualTo(0.25);
-        assertThat(rows.churn()).isEqualTo(TopicChurn.of(new int[]{0, 0, OTHER, 0}, new int[]{0, 2, OTHER, 0}));
-        var stats = rows.stats();
-        assertThat(stats.get("algorithm_stat").asInt()).isEqualTo(7);
-        assertThat(stats.get("topics_before").asInt()).isEqualTo(2);
-        assertThat(stats.get("born").asInt()).isEqualTo(1);
-        assertThat(stats.get("topics").asInt()).isEqualTo(2);
-        assertThat(stats.get("retired").get("low_share").asInt()).isEqualTo(1);
-        assertThat(rows.discarded().traceTopics()).isEmpty();
-        assertThat(rows.discarded().save()).isEqualTo(rows.save());
+        var churn = TopicChurn.of(before, labels);
+        var expected = NightRows.builder()
+                .list(list)
+                .save(NightSave.builder()
+                        .keep(true)
+                        .inserted(List.of(stored(born)))
+                        .updated(List.of(stored(kept)))
+                        .retired(List.of(retired.getId()))
+                        .otherVectors(new PrototypeVectors(List.of(unit(5))))
+                        .build())
+                .retired(List.of(retired))
+                .born(1)
+                .live(2)
+                .otherShare(0.25)
+                .churn(churn)
+                .stats(stats(1, 2, 2, 0.25, 1, churn))
+                .build();
+        assertRecursively(rows, expected);
     }
 
     @Test
-    @DisplayName("a night that leaves no live topic clears the list: no trace rows and no Other vectors")
+    @DisplayName("a night that leaves no live topic clears the list: no Other vectors")
     void noLiveTopicClearsTheList() {
-        var state = state(false);
-        var list = new NightList(state, new UUID(8, 1), Set.of(KEPT, RETIRED));
+        var lowShare = kept.toBuilder().retiredReason(NightState.RetiredReason.LOW_SHARE).build();
+        var list = new NightList(state(List.of(lowShare, retired)), listRunId,
+                Set.of(kept.getId(), retired.getId()));
+        int[] before = {0, 0, 0, 0};
+        int[] labels = {OTHER, OTHER, OTHER, OTHER};
 
-        var rows = NightRows.of(RUN, TRACES, list, 2, update(new int[]{0, 0, 0, 0}, new int[]{OTHER, OTHER, OTHER,
-                OTHER}));
+        var rows = NightRows.of(run, traces, list, 2, update(before, labels));
 
-        assertThat(rows.save().keep()).isFalse();
-        assertThat(rows.save().retired()).containsExactlyInAnyOrder(KEPT, RETIRED);
-        assertThat(rows.save().updated()).isEmpty();
-        assertThat(rows.save().otherVectors()).isNull();
-        assertThat(rows.traceTopics()).isEmpty();
-        assertThat(rows.live()).isZero();
+        var churn = TopicChurn.of(before, labels);
+        var expected = NightRows.builder()
+                .list(list)
+                .save(NightSave.builder()
+                        .keep(false)
+                        .inserted(List.of())
+                        .updated(List.of())
+                        .retired(List.of(kept.getId(), retired.getId()))
+                        .otherVectors(null)
+                        .build())
+                .retired(List.of(lowShare, retired))
+                .born(0)
+                .live(0)
+                .otherShare(1.0)
+                .churn(churn)
+                .stats(stats(0, 0, 2, 1.0, 2, churn))
+                .build();
+        assertRecursively(rows, expected);
     }
 
     @Test
     @DisplayName("labels for another number of traces than the window has cannot be mapped")
     void labelsMustMatchTheWindow() {
-        var list = new NightList(state(true), new UUID(8, 1), Set.of(KEPT, RETIRED));
+        var list = new NightList(state(List.of(kept, retired, born)), listRunId,
+                Set.of(kept.getId(), retired.getId()));
 
-        assertThatThrownBy(() -> NightRows.of(RUN, TRACES, list, 2, update(new int[]{0}, new int[]{0})))
+        assertThatThrownBy(() -> NightRows.of(run, traces, list, 2, update(new int[]{0}, new int[]{0})))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
-    /** Kept (stored), retired (stored) and, when {@code live}, born tonight; otherwise every topic is retired. */
-    private static NightState state(boolean live) {
-        var kept = NightTopic.builder().id(KEPT).name("Kept").definition("K.").born(NIGHT.minusDays(9))
-                .prototypes(List.of(TopicsTestData.unit(0))).lowNights(1).size(2);
-        var topics = live
-                ? List.of(kept.build(), retired(), NightTopic.builder().id(BORN).name("Born").definition("B.")
-                        .born(NIGHT).prototypes(List.of(TopicsTestData.unit(2))).size(1).build())
-                : List.of(kept.retiredReason(NightState.RetiredReason.LOW_SHARE).build(), retired());
-        return NightState.builder().topics(topics).otherPrototypes(List.of(TopicsTestData.unit(5))).rebuilds(1)
-                .night(NIGHT).ids(() -> {
+    private static NightTopic.NightTopicBuilder topic(LocalDate born, int axis) {
+        return NightTopic.builder()
+                .id(newId())
+                .name(RandomStringUtils.secure().nextAlphanumeric(10))
+                .definition(RandomStringUtils.secure().nextAlphanumeric(20))
+                .born(born)
+                .prototypes(List.of(unit(axis)));
+    }
+
+    private NightState state(List<NightTopic> topics) {
+        return NightState.builder().topics(topics).otherPrototypes(List.of(unit(5))).rebuilds(1).night(night)
+                .ids(() -> {
                     throw new AssertionError("no id is made");
                 }).build();
     }
 
-    private static NightTopic retired() {
-        return NightTopic.builder().id(RETIRED).name("Retired").definition("R.").born(NIGHT.minusDays(9))
-                .prototypes(List.of(TopicsTestData.unit(1))).retiredReason(NightState.RetiredReason.LOW_SHARE)
+    /** The topic row a live night topic saves. */
+    private Topic stored(NightTopic topic) {
+        return Topic.builder()
+                .id(topic.getId())
+                .workspaceId(run.workspaceId())
+                .projectId(run.projectId())
+                .name(topic.getName())
+                .definition(topic.getDefinition())
+                .born(topic.getBorn())
+                .lowNights(topic.getLowNights())
+                .size(topic.getSize())
+                .vectors(new PrototypeVectors(topic.getPrototypes()))
                 .build();
     }
 
-    private static TopicUpdate update(int[] before, int[] labels) {
+    private TopicUpdate update(int[] before, int[] labels) {
         var stats = JsonUtils.createObjectNode();
-        stats.put("algorithm_stat", 7);
+        stats.put("algorithm_stat", algorithmStat);
         return new TopicUpdate(before, labels, stats);
+    }
+
+    private ObjectNode stats(int born, int topics, int topicsBefore, double otherShare, int lowShare,
+            TopicChurn.Churn churn) {
+        var stats = JsonUtils.createObjectNode();
+        stats.put("algorithm_stat", algorithmStat);
+        stats.put("saved_runs_before", 1);
+        stats.put("topics_before", topicsBefore);
+        stats.set("retired", JsonUtils.createObjectNode().put("low_share", lowShare));
+        stats.put("born", born);
+        stats.put("topics", topics);
+        stats.put("other_share", otherShare);
+        stats.put("other_prototypes", 1);
+        stats.put("churn", churn.churn());
+        stats.put("churn_any", churn.churnAny());
+        return stats;
     }
 }

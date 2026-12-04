@@ -1,9 +1,13 @@
 package com.comet.opik.domain.topics;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.comet.opik.api.error.ConflictException;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
+import com.comet.opik.api.resources.utils.LogCaptureUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
@@ -19,13 +23,17 @@ import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.infrastructure.inference.InferenceJson;
+import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import jakarta.ws.rs.ServiceUnavailableException;
+import jakarta.ws.rs.client.Entity;
+import jakarta.ws.rs.core.MediaType;
 import org.assertj.core.api.ThrowingConsumer;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
@@ -36,12 +44,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.redisson.api.RedissonReactiveClient;
+import org.slf4j.LoggerFactory;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
@@ -52,14 +62,21 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.domain.topics.TopicsMetricsReader.sum;
 import static com.comet.opik.domain.topics.TopicsTestData.GENERATE_PATH;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
@@ -67,6 +84,7 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 
 /**
@@ -83,7 +101,10 @@ class TopicsRunsIntegrationTest {
     private static final TopicsFixture FIXTURE = TopicsFixture.load();
     private static final int SMALL = 50;
     private static final Duration WAIT = Duration.ofSeconds(90);
+    /** How long the stub holds a run's LLM call: the time a test has to change the project meanwhile. */
+    private static final int CALL_HELD_MILLIS = 3_000;
 
+    private final InMemoryMetricReader metricReader = InMemoryMetricReader.create();
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer(false);
     private final Network network = Network.newNetwork();
@@ -108,6 +129,7 @@ class TopicsRunsIntegrationTest {
                         DATABASE_NAME))
                 .runtimeInfo(new WireMockRuntimeInfo(wireMock))
                 .redisUrl(redis.getRedisURI())
+                .modules(List.of(TopicsMetricsReader.module(metricReader)))
                 .customConfigs(List.of(
                         new CustomConfig("databaseAnalyticsDataModel.traceColumnsNonNullable", "true"),
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true"),
@@ -121,6 +143,8 @@ class TopicsRunsIntegrationTest {
                         new CustomConfig("topics.runs.poolingInterval", "200ms"),
                         new CustomConfig("topics.runs.longPollingDuration", "200ms"),
                         new CustomConfig("topics.runs.heartbeatInterval", "1s"),
+                        new CustomConfig("topics.arrival.timeout", "1s"),
+                        new CustomConfig("topics.arrival.minStepTime", "100ms"),
                         new CustomConfig("topics.runs.abandonGrace", "5s")))
                 .build());
     }
@@ -129,14 +153,26 @@ class TopicsRunsIntegrationTest {
     private TransactionTemplate template;
     private TopicsRunPlanner planner;
     private TopicRunStore store;
+    private TopicWindowDAO windowDAO;
+    private TopicAlgorithm algorithm;
     private TopicsTestData data;
     private ProjectResourceClient projects;
+    private ClientSupport client;
+    private String baseUrl;
+
+    private TopicsNightPass nightPass;
 
     @BeforeAll
     void beforeAll(OpikConfiguration opikConfig, TransactionTemplate template,
             TransactionTemplateAsync clickHouseTemplate, @Jit TopicsRunPlanner planner,
-            @Jit TopicVectorsDAO vectorsDAO, @Jit TopicRunStore store, ClientSupport client) {
+            @Jit TopicVectorsDAO vectorsDAO, @Jit TopicRunStore store, @Jit TopicsNightPass nightPass,
+            @Jit TopicWindowDAO windowDAO, @Jit TopicAlgorithm algorithm, ClientSupport client) {
+        this.nightPass = nightPass;
+        this.windowDAO = windowDAO;
+        this.algorithm = algorithm;
         ClientSupportUtils.config(client);
+        this.client = client;
+        this.baseUrl = TestUtils.getBaseUrl(client);
         this.projects = new ProjectResourceClient(client, TestUtils.getBaseUrl(client),
                 PodamFactoryUtils.newPodamFactory());
         this.opikConfig = opikConfig;
@@ -162,6 +198,7 @@ class TopicsRunsIntegrationTest {
         opikConfig.getTopics().setEnabledWorkspaces("");
         endRunsInFlight();
         opikConfig.getTopics().getRuns().setMaxInFlight(2);
+        opikConfig.getTopics().getRuns().setPlanAfterRun(false);
         wireMock.resetAll();
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer,
                 0)));
@@ -173,13 +210,13 @@ class TopicsRunsIntegrationTest {
             + "the window, one of another workspace and a deleted one get no run; the next plan queues nothing")
     void plansAndRunsADiscovery() {
         var workspaceId = enabledWorkspace();
-        var built = UUID.randomUUID();
-        var withList = UUID.randomUUID();
-        var small = UUID.randomUUID();
+        var built = TopicsTestData.newId();
+        var withList = TopicsTestData.newId();
+        var small = TopicsTestData.newId();
         // Created through the API with no trace written: its vectors are in the window, its last trace time is not.
         var quiet = createProject(workspaceId);
-        var notOptedIn = UUID.randomUUID();
-        var deleted = UUID.randomUUID();
+        var notOptedIn = TopicsTestData.newId();
+        var deleted = TopicsTestData.newId();
         for (var projectId : List.of(built, withList, deleted)) {
             data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
@@ -187,7 +224,7 @@ class TopicsRunsIntegrationTest {
         data.seed(workspaceId, small, 0, SMALL, tomorrowStart());
         data.seed(aiLabelsOnlyWorkspace(), notOptedIn, 0, FIXTURE.size(), tomorrowStart());
         data.savedList(workspaceId, withList, tomorrowStart(), FIXTURE.size());
-        store.markLabelsComplete(workspaceId, withList, data.topicProject(withList).listRunId()).block();
+        store.markLabelsComplete(workspaceId, withList, data.topicProject(withList).listRunId(), "test").block();
         deleteProject(workspaceId, deleted);
 
         assertThat(planner.plan(Instant.now()).block()).isEqualTo(1);
@@ -199,8 +236,19 @@ class TopicsRunsIntegrationTest {
         Awaitility.await().atMost(WAIT).untilAsserted(() -> assertProject(built, TopicProject.builder()
                 .workspaceId(workspaceId).projectId(built).savedRuns(1).listRunId(buildRun).labelsComplete(true)
                 .embedModel(TopicEmbedding.MODEL).runId(data.topicProject(built).runId())
+                .labelsFingerprint(algorithm.labellerFingerprint(data.topics(built),
+                        data.topicProject(built).otherVectors()))
                 .runMode(TopicProject.RunMode.LABELS).runStatus(TopicProject.RunStatus.SAVED).build()));
         assertThat(data.topicProject(built).windowUntil()).isEqualTo(tomorrowStart());
+        // The topics and labels depend on the bound algorithm: TopicsRunServiceTest.savedRun pins them.
+        var topics = data.topics(built);
+        assertThat(sum(metricReader, "topics.save.rows", "table", "trace_topics", "workspace_id", workspaceId))
+                .isEqualTo(FIXTURE.size());
+        assertThat(sum(metricReader, "topics.save.rows", "table", "topics", "workspace_id", workspaceId))
+                .isEqualTo(topics.size());
+        assertThat(sum(metricReader, "topics.trace_topics.inserts", "result", "success", "workspace_id", workspaceId))
+                .isEqualTo(1);
+        data.assertArrivalEqualsTheLabels(windowDAO, algorithm, workspaceId, built, tomorrowStart());
         for (var skipped : List.of(small, quiet, notOptedIn, deleted)) {
             assertNoRun(skipped);
         }
@@ -215,7 +263,7 @@ class TopicsRunsIntegrationTest {
             + "rest once slots are free")
     void capsTheRunsInFlight() {
         var workspaceId = enabledWorkspace();
-        var projects = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId(), TopicsTestData.newId());
         for (var projectId : projects) {
             data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
@@ -233,11 +281,176 @@ class TopicsRunsIntegrationTest {
     }
 
     @Test
+    @DisplayName("the discovery phase counts a workspace only when its turn comes: with five workspaces of two "
+            + "projects and two free slots, a plan counts two of them and queues one run in each")
+    void discoveryCountsLazily() {
+        var workspaces = IntStream.range(0, 5).mapToObj(i -> enabledWorkspace()).toList();
+        var projects = new HashMap<UUID, String>();
+        for (var workspaceId : workspaces) {
+            for (int i = 0; i < 2; i++) {
+                var projectId = TopicsTestData.newId();
+                data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+                projects.put(projectId, workspaceId);
+            }
+        }
+
+        assertThat(planner.plan(Instant.now()).block()).isEqualTo(2);
+
+        assertThat(data.finishedQueries("topics:count_window", workspaces)).isEqualTo(2);
+        assertThat(projects.entrySet().stream()
+                .filter(project -> {
+                    var row = data.topicProject(project.getKey());
+                    return row != null && row.runId() != null;
+                })
+                .map(Map.Entry::getValue)
+                .toList()).hasSize(2).doesNotHaveDuplicates();
+    }
+
+    @Test
+    @DisplayName("a run that ends frees its slot at once: with one slot, one plan builds the first project, and the "
+            + "plan its end starts builds the second, well within one interval")
+    void endedRunPlansAgain() {
+        opikConfig.getTopics().getRuns().setMaxInFlight(1);
+        opikConfig.getTopics().getRuns().setPlanAfterRun(true);
+        var workspaceId = enabledWorkspace();
+        var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId());
+        for (var projectId : projects) {
+            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        }
+
+        assertThat(planner.plan(Instant.now()).block()).isEqualTo(1);
+
+        // No plan by hand from here: each run's end plans the next, its build's labelling pass, then the other build.
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> {
+            for (var projectId : projects) {
+                assertThat(data.topicProject(projectId)).isNotNull().extracting(TopicProject::listRunId).isNotNull();
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("an author answer that is text, or an object off the schema, fails its run llm_bad_answer at once, "
+            + "with no plan between, and the answer's text reaches no log line")
+    void badAnswerFailsTheRunAtOnce() {
+        var workspaceId = enabledWorkspace();
+        var marker = "SECRET-" + UUID.randomUUID();
+        var offSchema = InferenceJson.MAPPER.createObjectNode().put("topics", marker);
+        offSchema.putArray("assignment");
+        var answers = List.<JsonNode>of(
+                InferenceJson.MAPPER.getNodeFactory().textNode("Here are the topics: " + marker),
+                offSchema);
+        for (var answer : answers) {
+            var projectId = TopicsTestData.newId();
+            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+            wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(answer, 0)));
+
+            var logs = LogCaptureUtils.logEventsOf(() -> {
+                assertThat(planner.plan(Instant.now()).block()).isEqualTo(1);
+                // No plan runs here, so no reconciler can end the row: the run's pod ends it.
+                Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).runStatus())
+                        .isEqualTo(TopicProject.RunStatus.FAILED));
+            });
+
+            var failed = data.topicProject(projectId);
+            assertThat(failed.runErrorCode()).isEqualTo(TopicProject.RunError.LLM_BAD_ANSWER);
+            assertThat(failed.failedRuns()).isEqualTo(1);
+            assertThat(logs).noneMatch(line -> line.contains(marker));
+            assertThat(sum(metricReader, "topics.llm.calls", "call", "author", "outcome", "bad_answer",
+                    "workspace_id", workspaceId)).isEqualTo(answers.indexOf(answer) + 1);
+            assertThat(logs).anyMatch(line -> line.startsWith("Topics run '%s' failed, project '%s', code "
+                    .formatted(failed.runId(), projectId) + "'llm_bad_answer'"));
+        }
+    }
+
+    @Test
+    @DisplayName("an LLM call the service refuses fails the run by hand with llm_error and saves nothing")
+    void refusedCallFailsTheRun() {
+        var workspaceId = enabledWorkspace();
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(aResponse().withStatus(429)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"quota_exceeded\",\"message\":\"over quota\","
+                        + "\"retryable\":true}}")));
+
+        var runId = runByHand(workspaceId, projectId);
+
+        assertFailedWithNothingSaved(workspaceId, projectId, runId, TopicProject.RunError.LLM_ERROR);
+        assertThat(sum(metricReader, "topics.llm.calls", "outcome", "error", "workspace_id", workspaceId))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a discovery run whose project gets a list while its LLM call is out fails its save with save, and "
+            + "leaves that list as it was")
+    void listSavedDuringTheRunIsAConflict() {
+        var workspaceId = enabledWorkspace();
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer,
+                0).withFixedDelay(CALL_HELD_MILLIS)));
+
+        var runId = runByHand(workspaceId, projectId);
+        awaitCallOut();
+        // The queue refuses a discovery run on a project with a list: here the list comes after the claim, written
+        // as another run's save would write it.
+        template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).saveList(workspaceId, projectId,
+                null, TopicsTestData.newId(), Instant.now(), tomorrowStart(),
+                new PrototypeVectors(List.of(TopicsTestData.unit(1))), TopicEmbedding.MODEL));
+        var before = data.topics(projectId);
+        var listRunId = data.topicProject(projectId).listRunId();
+
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).runStatus())
+                .isEqualTo(TopicProject.RunStatus.FAILED));
+        var project = data.topicProject(projectId);
+        assertThat(project.runId()).isEqualTo(runId);
+        assertThat(project.runErrorCode()).isEqualTo(TopicProject.RunError.SAVE);
+        assertThat(project.listRunId()).isEqualTo(listRunId);
+        TopicsTestData.assertRecursively(data.topics(projectId), before);
+        assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "save", "workspace_id",
+                workspaceId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a run whose project is deleted while its LLM call is out is stopped by its heartbeat once the "
+            + "delete removes its row, is not counted as a failure, and keeps no topics and inserts no trace_topics")
+    void projectDeletedDuringTheRun() {
+        var workspaceId = enabledWorkspace();
+        var projectId = createProject(workspaceId);
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer,
+                0).withFixedDelay(CALL_HELD_MILLIS)));
+
+        var appender = new ListAppender<ILoggingEvent>();
+        var logger = (Logger) LoggerFactory.getLogger(TopicsRunSubscriber.class);
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            var runId = runByHand(workspaceId, projectId);
+            awaitCallOut();
+            deleteProject(workspaceId, projectId);
+
+            // The delete removes the project's row: the run's next heartbeat finds it gone and stops the run.
+            var stopped = "Topics run '%s' stops, project '%s': its row is no longer running".formatted(runId,
+                    projectId);
+            Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(List.copyOf(appender.list))
+                    .extracting(ILoggingEvent::getFormattedMessage).contains(stopped));
+        } finally {
+            logger.detachAppender(appender);
+        }
+        assertThat(data.topicProject(projectId)).isNull();
+        assertThat(sum(metricReader, "topics.runs", "status", "failed", "workspace_id", workspaceId)).isZero();
+        assertThat(data.topics(projectId)).isEmpty();
+        assertThat(data.traceTopics(workspaceId, projectId)).isEmpty();
+        assertThat(sum(metricReader, "topics.trace_topics.inserts", "workspace_id", workspaceId)).isZero();
+    }
+
+    @Test
     @DisplayName("a failed discovery run waits 1 h before the next plan queues it again; a run by hand does not wait")
     void retriesAfterAFailure() {
         var workspaceId = enabledWorkspace();
-        var failedRecently = UUID.randomUUID();
-        var failedAnHourAgo = UUID.randomUUID();
+        var failedRecently = TopicsTestData.newId();
+        var failedAnHourAgo = TopicsTestData.newId();
         for (var projectId : List.of(failedRecently, failedAnHourAgo)) {
             data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
@@ -266,7 +479,7 @@ class TopicsRunsIntegrationTest {
             @Jit TopicWorkspaceService workspaceService, @Jit TopicsRunReconciler reconciler,
             @Jit TopicsDiscoveryCandidates candidates) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         // The stream took the run and a pod claimed it, then that pod stopped, before the publish call failed.
         var planner = plannerWithFailingPublish(redisson, workspaceService, reconciler, candidates,
@@ -286,7 +499,7 @@ class TopicsRunsIntegrationTest {
     void runByHandUnpublishedIsDropped(RedissonReactiveClient redisson, @Jit TopicWorkspaceService workspaceService,
             @Jit TopicsRunReconciler reconciler, @Jit TopicsDiscoveryCandidates candidates) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         var planner = plannerWithFailingPublish(redisson, workspaceService, reconciler, candidates,
                 message -> Mono.empty());
@@ -306,7 +519,7 @@ class TopicsRunsIntegrationTest {
             @Jit TopicWorkspaceService workspaceService, @Jit TopicsRunReconciler reconciler,
             @Jit TopicsDiscoveryCandidates candidates) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         // The planner of another pod dropped the queued run, its project deleted, before the publish call failed.
         var planner = plannerWithFailingPublish(redisson, workspaceService, reconciler, candidates,
@@ -334,7 +547,7 @@ class TopicsRunsIntegrationTest {
             }
         };
         return new TopicsRunPlanner(config, template, workspaceService, store, reconciler, candidates, publisher,
-                new TopicsBackfillGate(config));
+                new TopicsBackfillGate(config), nightPass, mock(LockService.class));
     }
 
     @Test
@@ -343,9 +556,9 @@ class TopicsRunsIntegrationTest {
             + "workspace, or with a run in flight is refused")
     void backfillGateAndRunsByHand() {
         var workspaceId = enabledWorkspace();
-        var waiting = UUID.randomUUID();
-        var drained = UUID.randomUUID();
-        var small = UUID.randomUUID();
+        var waiting = TopicsTestData.newId();
+        var drained = TopicsTestData.newId();
+        var small = TopicsTestData.newId();
         data.seed(workspaceId, waiting, 0, FIXTURE.size(), tomorrowStart());
         data.seed(workspaceId, drained, 0, FIXTURE.size(), tomorrowStart());
         data.seed(workspaceId, small, 0, SMALL, tomorrowStart());
@@ -374,15 +587,58 @@ class TopicsRunsIntegrationTest {
     }
 
     @Test
+    @DisplayName("a run whose CPU steps wait behind busy parallel() threads for twice topics.runs.abandonGrace keeps "
+            + "its heartbeat: the plans meanwhile do not record it abandoned, and it saves once the threads are free")
+    void heartbeatWhileTheCpuThreadsAreBusy() throws InterruptedException {
+        var workspaceId = enabledWorkspace();
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        var abandonGrace = opikConfig.getTopics().getRuns().getAbandonGrace().toJavaDuration();
+        var release = new CountDownLatch(1);
+        // One task per parallel() thread: the scheduler hands its tasks to its threads in turn.
+        var held = new CountDownLatch(Schedulers.DEFAULT_POOL_SIZE);
+        for (int i = 0; i < Schedulers.DEFAULT_POOL_SIZE; i++) {
+            Schedulers.parallel().schedule(() -> {
+                held.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        }
+        try {
+            assertThat(held.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(planner.plan(Instant.now()).block()).isEqualTo(1);
+            Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).runStatus())
+                    .isEqualTo(TopicProject.RunStatus.RUNNING));
+            var started = data.topicProject(projectId).runStartedAt();
+            // A plan every second, as the leader's would settle the run.
+            var heldUntil = Instant.now().plus(abandonGrace.multipliedBy(2));
+            while (Instant.now().isBefore(heldUntil)) {
+                planner.plan(Instant.now()).block();
+                Thread.sleep(1_000);
+            }
+            var running = data.topicProject(projectId);
+            assertThat(running.runStatus()).isEqualTo(TopicProject.RunStatus.RUNNING);
+            assertThat(running.heartbeatAt()).isAfter(started.plus(abandonGrace));
+        } finally {
+            release.countDown();
+        }
+        awaitBuilt(projectId);
+        assertThat(data.topicProject(projectId).failedRuns()).isZero();
+    }
+
+    @Test
     @DisplayName("a plan settles the runs in flight: a stale heartbeat is abandoned and counts, a run past its "
             + "deadline is cancelled, a queued run of a deleted project fails as cancelled and does not count, and a "
             + "run queued long ago is published again and runs")
     void settlesTheRunsInFlight() {
         var workspaceId = enabledWorkspace();
-        var stale = UUID.randomUUID();
-        var late = UUID.randomUUID();
-        var deleted = UUID.randomUUID();
-        var lost = UUID.randomUUID();
+        var stale = TopicsTestData.newId();
+        var late = TopicsTestData.newId();
+        var deleted = TopicsTestData.newId();
+        var lost = TopicsTestData.newId();
         for (var projectId : List.of(stale, late, lost)) {
             data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         }
@@ -405,11 +661,13 @@ class TopicsRunsIntegrationTest {
             return null;
         });
 
-        planner.plan(now).block();
+        var logs = LogCaptureUtils.logEventsOf(() -> planner.plan(now).block());
 
         var project = TopicProject.builder().workspaceId(workspaceId).runMode(TopicProject.RunMode.DISCOVERY);
         assertProject(stale, project.projectId(stale).runId(staleRun).runStatus(TopicProject.RunStatus.FAILED)
                 .runErrorCode(TopicProject.RunError.ABANDONED).failedRuns(1).build());
+        assertThat(logs).anyMatch(line -> line.startsWith("Topics run '%s' abandoned, workspace '%s', project '%s', "
+                .formatted(staleRun, workspaceId, stale) + "mode 'discovery', silent for 'PT10M'"));
         assertProject(late, project.projectId(late).runId(lateRun).runStatus(TopicProject.RunStatus.CANCELLING)
                 .runErrorCode(null).failedRuns(0).cancelReason(TopicProject.CancelReason.DEADLINE).build());
         // A delete whose topic_projects cleanup failed: the planner still drops its queued run, not counted.
@@ -424,11 +682,11 @@ class TopicsRunsIntegrationTest {
             + "and marks the labels complete; a workspace not opted in is left as it is")
     void resumesAnUnfinishedPass() {
         var workspaceId = enabledWorkspace();
-        var unfinished = UUID.randomUUID();
+        var unfinished = TopicsTestData.newId();
         data.seed(workspaceId, unfinished, 0, FIXTURE.size(), tomorrowStart());
         data.savedList(workspaceId, unfinished, tomorrowStart(), FIXTURE.size());
         var notOptedInWorkspace = aiLabelsOnlyWorkspace();
-        var notOptedIn = UUID.randomUUID();
+        var notOptedIn = TopicsTestData.newId();
         data.seed(notOptedInWorkspace, notOptedIn, 0, FIXTURE.size(), tomorrowStart());
         data.savedList(notOptedInWorkspace, notOptedIn, tomorrowStart(), FIXTURE.size());
         var runId = data.topicProject(unfinished).listRunId();
@@ -446,13 +704,15 @@ class TopicsRunsIntegrationTest {
 
     @Test
     @DisplayName("a queued nightly update of a saved list runs on a pod: it saves the list under its own run with the "
-            + "topics' ids, writes one trace_topics row per trace as its run's, and its labelling pass runs after it")
+            + "topics' ids, and its labelling pass runs after it: a trace keeps the build's row or gets one of the "
+            + "update")
     void runsANightlyUpdate(@Jit TopicsRunPublisher publisher) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-        assertThat(planner.plan(Instant.now()).block()).isEqualTo(1);
-        awaitBuilt(projectId);
+        // A list of the night before the update's: a pod skips an update whose night the list already covers.
+        planner.runByHand(workspaceId, projectId, tomorrow().minusDays(1), false).block();
+        var buildRun = awaitBuilt(projectId);
         awaitLabelsComplete(projectId);
         var before = data.topics(projectId);
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(emptyNaming(), 0)));
@@ -468,7 +728,7 @@ class TopicsRunsIntegrationTest {
         assertThat(data.topics(projectId)).isNotEmpty().extracting(Topic::id)
                 .isSubsetOf(before.stream().map(Topic::id).toList());
         assertThat(data.traceTopics(workspaceId, projectId)).hasSize(FIXTURE.size())
-                .allSatisfy(row -> assertThat(row.runId()).isEqualTo(updateRunId));
+                .allSatisfy(row -> assertThat(row.runId()).isIn(buildRun, updateRunId));
     }
 
     @Test
@@ -476,11 +736,13 @@ class TopicsRunsIntegrationTest {
             + "traces' last rows and queues no labelling pass; the next plan queues a discovery run")
     void nightlyUpdateClearsAnEmptyList(@Jit TopicsRunPublisher publisher) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         // One topic whose only vector is far from every trace: no trace tonight, so it retires.
-        data.savedList(workspaceId, projectId, tomorrowStart(), FIXTURE.size());
-        store.markLabelsComplete(workspaceId, projectId, data.topicProject(projectId).listRunId()).block();
+        // A list of the night before the update's: a pod skips an update whose night the list already covers.
+        data.savedList(workspaceId, projectId, tomorrowStart().minus(Duration.ofDays(1)), FIXTURE.size());
+        var listRows = insertListRows(workspaceId, projectId);
+        store.markLabelsComplete(workspaceId, projectId, data.topicProject(projectId).listRunId(), "test").block();
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(emptyNaming(), 0)));
 
         var updateRunId = queueUpdate(publisher, workspaceId, projectId);
@@ -492,10 +754,40 @@ class TopicsRunsIntegrationTest {
         assertThat(project.listRunId()).isNull();
         assertThat(project.savedRuns()).isEqualTo(2);
         assertThat(data.topics(projectId)).isEmpty();
-        assertThat(data.traceTopics(workspaceId, projectId)).isEmpty();
+        assertThat(data.traceTopics(workspaceId, projectId)).containsExactlyInAnyOrderElementsOf(listRows);
 
         assertThat(planner.plan(Instant.now()).block()).isEqualTo(1);
         assertThat(data.topicProject(projectId).runMode()).isEqualTo(TopicProject.RunMode.DISCOVERY);
+    }
+
+    @Test
+    @DisplayName("a stale queued nightly update on a day the schedule did not fire is dropped, not published again")
+    void staleNightlyUpdateWithNoCurrentNightIsDropped(@Jit TopicsRunReconciler reconciler) {
+        var workspaceId = enabledWorkspace();
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        data.savedList(workspaceId, projectId, tomorrowStart().minus(Duration.ofDays(1)), FIXTURE.size());
+        var runId = store.queue(workspaceId, projectId, TopicProject.RunMode.UPDATE).block();
+        var nightly = opikConfig.getTopics().getNightly();
+        var schedule = nightly.getSchedule();
+        // Only the weekday after tomorrow: neither today nor yesterday is a night.
+        nightly.setSchedule("0 0 2 ? * " + LocalDate.now(ZoneOffset.UTC).plusDays(2).getDayOfWeek().name()
+                .substring(0, 3));
+        try {
+            var later = Instant.now().plus(opikConfig.getTopics().getRuns().getRepublishAfter().toJavaDuration())
+                    .plusSeconds(60);
+            var inFlight = reconciler.reconcile(store.findInFlight().block(), List.of(workspaceId), tomorrow(), later)
+                    .block();
+
+            assertThat(inFlight).extracting(InFlightRun::runId).doesNotContain(runId);
+        } finally {
+            nightly.setSchedule(schedule);
+        }
+        assertThat(data.topicProject(projectId)).satisfies(project -> {
+            assertThat(project.runId()).isEqualTo(runId);
+            assertThat(project.runStatus()).isEqualTo(TopicProject.RunStatus.FAILED);
+            assertThat(project.cancelReason()).isEqualTo(TopicProject.CancelReason.DEADLINE);
+        });
     }
 
     /** Queues and publishes the project's nightly update for tomorrow's window, as the nightly job will. */
@@ -553,6 +845,38 @@ class TopicsRunsIntegrationTest {
     }
 
     /** Creates a project as a user does, through the projects API, and returns its id. */
+    /** Runs the project's discovery by hand for tomorrow's window, through the internal endpoint; its run id. */
+    private UUID runByHand(String workspaceId, UUID projectId) {
+        try (var response = client.target("%s/v1/internal/topics/projects/%s/run".formatted(baseUrl, projectId))
+                .queryParam("workspace_id", workspaceId)
+                .queryParam("night", tomorrow().toString())
+                .request(MediaType.APPLICATION_JSON_TYPE)
+                .post(Entity.json(""))) {
+            assertThat(response.getStatus()).isEqualTo(202);
+            return UUID.fromString(response.readEntity(JsonNode.class).path("run_id").asText());
+        }
+    }
+
+    /** Waits until the run's LLM call reached opik-inference, held there by the stub's delay. */
+    private void awaitCallOut() {
+        Awaitility.await().atMost(WAIT).until(() -> !wireMock.findAll(postRequestedFor(urlEqualTo(GENERATE_PATH)))
+                .isEmpty());
+    }
+
+    private void assertFailedWithNothingSaved(String workspaceId, UUID projectId, UUID runId,
+            TopicProject.RunError code) {
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).runStatus())
+                .isEqualTo(TopicProject.RunStatus.FAILED));
+        var project = data.topicProject(projectId);
+        assertThat(project.runId()).isEqualTo(runId);
+        assertThat(project.runErrorCode()).isEqualTo(code);
+        assertThat(project.listRunId()).isNull();
+        assertThat(data.topics(projectId)).isEmpty();
+        assertThat(data.traceTopics(workspaceId, projectId)).isEmpty();
+        assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", code.getValue(), "workspace_id",
+                workspaceId)).isEqualTo(1);
+    }
+
     private UUID createProject(String workspaceId) {
         var apiKey = TopicsTestData.newId().toString();
         var workspaceName = "topics-" + workspaceId;
@@ -585,6 +909,29 @@ class TopicsRunsIntegrationTest {
         return LocalDate.now(ZoneOffset.UTC).plusDays(1);
     }
 
+    /**
+     * The rows the saved list's run left: every trace seeded for {@link #tomorrowStart()} on the list's first topic,
+     * as that run's.
+     */
+    private List<TraceTopic> insertListRows(String workspaceId, UUID projectId) {
+        var listRunId = data.topicProject(projectId).listRunId();
+        var topicId = data.topics(projectId).getFirst().id();
+        var shift = Duration.between(FIXTURE.night, tomorrowStart());
+        var rows = IntStream.range(0, FIXTURE.size())
+                .mapToObj(i -> TraceTopic.builder()
+                        .workspaceId(workspaceId)
+                        .projectId(projectId)
+                        .traceId(FIXTURE.traceIds.get(i))
+                        .traceCreatedAt(FIXTURE.createdAt.get(i).plus(shift))
+                        .topicId(topicId)
+                        .source(TraceTopic.Source.RUN)
+                        .runId(listRunId)
+                        .build())
+                .toList();
+        store.insertTraceTopics(new TopicsMetrics.Workspace(workspaceId, workspaceId), rows).block();
+        return rows;
+    }
+
     private static Instant tomorrowStart() {
         return tomorrow().atStartOfDay(ZoneOffset.UTC).toInstant();
     }
@@ -599,7 +946,7 @@ class TopicsRunsIntegrationTest {
         var listed = new TreeSet<>(topics.enabledWorkspaceIds());
         listed.add(workspaceId);
         topics.setEnabledWorkspaces(String.join(",", listed));
-        backfill(workspaceId, UUID.randomUUID(), true);
+        backfill(workspaceId, TopicsTestData.newId(), true);
         return workspaceId;
     }
 
@@ -634,8 +981,8 @@ class TopicsRunsIntegrationTest {
             + "labels run after the save are not cut off; a cancelled run's heartbeat stops it")
     void heartbeatAfterTheSave() {
         var workspaceId = enabledWorkspace();
-        var saved = UUID.randomUUID();
-        var cancelled = UUID.randomUUID();
+        var saved = TopicsTestData.newId();
+        var cancelled = TopicsTestData.newId();
         var savedRun = TopicsTestData.newId();
         var cancelledRun = TopicsTestData.newId();
         var now = Instant.now();
@@ -658,7 +1005,7 @@ class TopicsRunsIntegrationTest {
     void stopMidRunRequeues(RedissonReactiveClient redisson, @Jit TopicsRunService runService,
             @Jit TopicWindowLabelService labelService) {
         var workspaceId = enabledWorkspace();
-        var projectId = UUID.randomUUID();
+        var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
         // The model answers after the stop: the run is mid-call when its pod stops.
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer,

@@ -18,5 +18,8 @@ public record LlmModelDefinition(
         boolean reasoning,
         @Nullable List<String> supportedParameters,
         @Nullable List<String> reasoningEfforts,
+        // The OpenRouter hosts that serve the model (global, eu, us). Null means nobody checked, which is not the
+        // same as an empty list: callers must not treat a model with null regions as unavailable anywhere.
+        @Nullable List<String> regions,
         ModelParams params) {
 }

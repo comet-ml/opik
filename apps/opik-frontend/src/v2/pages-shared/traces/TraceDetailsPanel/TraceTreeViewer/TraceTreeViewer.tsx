@@ -2,21 +2,23 @@ import React, { useCallback, useEffect, useMemo, useRef } from "react";
 
 import {
   addAllParentIds,
+  buildTraceTree,
   constructDataMapAndSearchIds,
   filterFunction,
 } from "./helpers";
 import { Span, Trace } from "@/types/traces";
 import { Filters } from "@/types/filters";
-import { SPANS_COLORS_MAP, TRACE_TYPE_FOR_TREE } from "@/constants/traces";
 import NoData from "@/shared/NoData/NoData";
 import VirtualizedTreeViewer from "@/v2/pages-shared/traces/TraceDetailsPanel/TraceTreeViewer/VirtualizedTreeViewer";
 import useTreeDetailsStore, {
-  TreeNode,
   TreeNodeConfig,
 } from "@/v2/pages-shared/traces/TraceDetailsPanel/TreeDetailsStore";
 
 type TraceTreeViewerProps = {
-  trace: Trace;
+  traceId: string;
+  // Absent when the trace was never received: a placeholder holding only the
+  // trace id then stands in as the root of its spans.
+  trace?: Trace;
   spans?: Span[];
   rowId: string;
   onSelectRow: (id: string) => void;
@@ -26,6 +28,7 @@ type TraceTreeViewerProps = {
 };
 
 const TraceTreeViewer: React.FunctionComponent<TraceTreeViewerProps> = ({
+  traceId,
   trace,
   spans,
   rowId,
@@ -85,65 +88,8 @@ const TraceTreeViewer: React.FunctionComponent<TraceTreeViewerProps> = ({
       return;
     }
 
-    const sharedData = {
-      maxStartTime: new Date(trace.start_time).getTime(),
-      maxEndTime: new Date(trace.end_time).getTime(),
-      maxDuration: trace.duration,
-    };
-
-    const lookup: Record<string, TreeNode> = {
-      [trace.id]: {
-        id: trace.id,
-        name: trace.name,
-        data: {
-          ...trace,
-          ...sharedData,
-          spanColor: SPANS_COLORS_MAP[TRACE_TYPE_FOR_TREE],
-          parent_span_id: "",
-          trace_id: trace.id,
-          type: TRACE_TYPE_FOR_TREE,
-          tokens: trace.usage?.total_tokens,
-          duration: trace.duration,
-          startTimestamp: new Date(trace.start_time).getTime(),
-          name: trace.name,
-          hasError: Boolean(trace.error_info),
-          isInSearch:
-            searchIds.size === 0 ? undefined : searchIds.has(trace.id),
-        },
-        children: [],
-      },
-    };
-
-    const retVal = [lookup[trace.id]];
-    const spans = filteredTraceSpans
-      .filter((span) => span.trace_id === trace.id)
-      .sort((s1, s2) => s1.start_time.localeCompare(s2.start_time));
-
-    spans.forEach((span) => {
-      lookup[span.id] = {
-        id: span.id,
-        name: span.name,
-        data: {
-          ...span,
-          ...sharedData,
-          spanColor: SPANS_COLORS_MAP[span.type],
-          tokens: span.usage?.total_tokens,
-          duration: span.duration,
-          startTimestamp: new Date(span.start_time).getTime(),
-          hasError: Boolean(span.error_info),
-          isInSearch: searchIds.size === 0 ? undefined : searchIds.has(span.id),
-        },
-        children: [],
-      };
-    });
-
-    spans.forEach((span: Span) => {
-      const parent = lookup[span.parent_span_id] ?? lookup[trace.id];
-      parent.children?.push(lookup[span.id]);
-    });
-
-    setTree(retVal);
-  }, [filteredTraceSpans, trace, searchIds, setTree]);
+    setTree(buildTraceTree(trace, traceId, filteredTraceSpans, searchIds));
+  }, [filteredTraceSpans, trace, traceId, searchIds, setTree]);
 
   return (
     <div

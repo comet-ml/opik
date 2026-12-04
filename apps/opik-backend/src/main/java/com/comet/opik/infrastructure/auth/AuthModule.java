@@ -4,9 +4,9 @@ import com.comet.opik.domain.LocalWorkspacePermissionsService;
 import com.comet.opik.domain.RemoteWorkspacePermissionsService;
 import com.comet.opik.domain.WorkspacePermissionsService;
 import com.comet.opik.infrastructure.AuthenticationConfig;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.RetriableHttpClient;
-import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.redaction.RedactionService;
 import com.comet.opik.utils.RetryUtils;
 import com.google.common.base.Preconditions;
@@ -107,7 +107,7 @@ public class AuthModule extends DropwizardAwareModule<OpikConfiguration> {
     @Singleton
     public OrganizationResolver organizationResolver(
             @NonNull @Config("authentication") AuthenticationConfig config,
-            @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceToggles,
+            @NonNull FeatureFlags featureFlags,
             @NonNull Provider<RequestContext> requestContext,
             @NonNull RetriableHttpClient retriableHttpClient,
             @NonNull RedissonReactiveClient redissonClient) {
@@ -125,7 +125,7 @@ public class AuthModule extends DropwizardAwareModule<OpikConfiguration> {
                 config.getOrganizationCacheStaleTTL().toJavaDuration(),
                 config.getOrganizationCacheRetryAfterFailure().toJavaDuration(), Clock.systemUTC());
         return new RemoteOrganizationResolver(requestContext, client, cache,
-                serviceToggles.isModelPricesEnabled());
+                featureFlags.isModelPricesEnabled());
     }
 
 }
