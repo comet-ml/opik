@@ -165,12 +165,22 @@ export class LLMJudge extends BaseSuiteEvaluator {
         ? customParameters.reasoning_effort
         : undefined;
 
+    // Suites saved with the previous default store "gpt-5-nano", which
+    // OpenAI shuts down on 2026-12-11; treat it as unset.
+    if (model.name === "gpt-5-nano" && options?.model === undefined) {
+      logger.warn(
+        'LLMJudge config uses the retired model "gpt-5-nano"; using "gpt-6-luna" instead.'
+      );
+    }
+    const storedModel =
+      typeof model.name === "string" && model.name !== "gpt-5-nano"
+        ? model.name
+        : undefined;
+
     return new LLMJudge({
       assertions,
       name: typeof config.name === "string" ? config.name : "llm_judge",
-      model:
-        options?.model ??
-        (typeof model.name === "string" ? model.name : "gpt-6-luna"),
+      model: options?.model ?? storedModel ?? "gpt-6-luna",
       temperature:
         typeof model.temperature === "number" ? model.temperature : undefined,
       seed: typeof model.seed === "number" ? model.seed : undefined,

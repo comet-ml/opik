@@ -316,6 +316,26 @@ describe("LLMJudge", () => {
       expect(judge.reasoningEffort).toBe("low");
     });
 
+    it("should replace a stored retired gpt-5-nano default with gpt-6-luna", () => {
+      const config: LLMJudgeConfig = {
+        version: "1.0.0",
+        name: "judge",
+        model: { name: "gpt-5-nano" },
+        messages: [
+          { role: "SYSTEM", content: "sys" },
+          { role: "USER", content: "usr" },
+        ],
+        variables: {},
+        schema: [
+          { name: "Is correct", type: "BOOLEAN", description: "Is correct" },
+        ],
+      };
+
+      const judge = LLMJudge.fromConfig(config);
+
+      expect(judge.modelName).toBe("gpt-6-luna");
+    });
+
     it("should support model override via options", () => {
       const config: LLMJudgeConfig = {
         version: "1.0.0",
