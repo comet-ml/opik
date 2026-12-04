@@ -10,6 +10,7 @@ import { widgetResolver } from "@/v2/pages-shared/dashboards/widgets/widgetRegis
 import {
   useDashboardPersistence,
   DashboardSaveStatus,
+  trackDashboardOpened,
 } from "./useDashboardPersistence";
 import {
   Dashboard,
@@ -106,6 +107,11 @@ export const useDashboardLifecycle = ({
     setReadOnly,
     clearDashboard,
   ]);
+
+  useEffect(() => {
+    if (!enabled || !templateDashboard) return;
+    trackDashboardOpened(templateDashboard, templateDashboard.config, true);
+  }, [enabled, templateDashboard]);
 
   useEffect(() => {
     setWidgetResolver(widgetResolver);

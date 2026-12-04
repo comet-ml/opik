@@ -62,37 +62,28 @@ const publishSavedWidgets = (config: DashboardState | null) =>
         : null,
     );
 
-// Once per open: whether dashboards holding Ollie charts or views keep being looked at.
-const reportGeneratedWidgets = (
+export const trackDashboardOpened = (
   dashboard: Dashboard,
   config: DashboardState,
+  isTemplate: boolean,
 ) => {
-  const countOf = (type: WIDGET_TYPE) =>
-    config.sections.reduce(
-      (total, section) =>
-        total + section.widgets.filter((widget) => widget.type === type).length,
-      0,
-    );
-  const properties = {
+  const widgets = config.sections.flatMap((section) => section.widgets);
+  trackEvent(OpikEvent.DASHBOARD_OPENED, {
     dashboard_id: dashboard.id,
     dashboard_type: dashboard.type,
     dashboard_scope: dashboard.scope,
     project_id: dashboard.project_id,
-  };
-  const ollieCount = countOf(WIDGET_TYPE.OLLIE_CHART);
-  if (ollieCount) {
-    trackEvent(OpikEvent.DASHBOARD_WITH_OLLIE_WIDGETS_OPENED, {
-      ...properties,
-      ollie_widget_count: ollieCount,
-    });
-  }
-  const viewCount = countOf(WIDGET_TYPE.VIEW);
-  if (viewCount) {
-    trackEvent(OpikEvent.DASHBOARD_WITH_VIEW_WIDGETS_OPENED, {
-      ...properties,
-      view_widget_count: viewCount,
-    });
-  }
+    dashboard_created_at: dashboard.created_at || null,
+    is_template: isTemplate,
+    section_count: config.sections.length,
+    widget_count: widgets.length,
+    ...Object.fromEntries(
+      Object.values(WIDGET_TYPE).map((type) => [
+        `${type}_widget_count`,
+        widgets.filter((widget) => widget.type === type).length,
+      ]),
+    ),
+  });
 };
 
 const getApiConfig = (scope?: DASHBOARD_SCOPE): ApiConfig => {
@@ -158,7 +149,7 @@ export const useDashboardPersistence = ({
         isDashboardChanged(localEntry.config, currentDashboard.config)
       ) {
         setResolvedConfig(localEntry.config);
-        reportGeneratedWidgets(currentDashboard, localEntry.config);
+        trackDashboardOpened(currentDashboard, localEntry.config, false);
         syncToServer(
           {
             dashboard: {
@@ -177,7 +168,7 @@ export const useDashboardPersistence = ({
         );
       } else {
         setResolvedConfig(currentDashboard.config);
-        reportGeneratedWidgets(currentDashboard, currentDashboard.config);
+        trackDashboardOpened(currentDashboard, currentDashboard.config, false);
         if (localEntry) {
           clearLocal(currentDashboard.id);
         }
