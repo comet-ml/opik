@@ -72,14 +72,14 @@ public class EnvironmentAutoCreateListener implements Managed {
                 .collect(Collectors.toSet());
 
         if (names.isEmpty()) {
-            log.debug("Skipping environment auto-create for workspace_id '{}': no environment in the batch",
+            log.debug("Skipping environment auto-create, no environment in the batch, workspace_id '{}'",
                     event.workspaceId());
             return;
         }
 
         if (!permits.tryAcquire()) {
             skipped.add(1);
-            log.warn("Skipping environment auto-create for workspace_id '{}': cap reached, concurrency '{}'",
+            log.warn("Skipping environment auto-create, concurrency cap reached, workspace_id '{}', concurrency '{}'",
                     event.workspaceId(), concurrency);
             return;
         }

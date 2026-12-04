@@ -149,7 +149,7 @@ class EnvironmentServiceImpl implements EnvironmentService {
                 .toList();
 
         if (validNames.isEmpty()) {
-            log.debug("Skipping environment auto-create for workspace_id '{}': every name invalid, nameCount '{}'",
+            log.debug("Skipping environment auto-create, every name is invalid, workspace_id '{}', nameCount '{}'",
                     workspaceId, names.size());
             return Mono.empty();
         }
@@ -160,7 +160,7 @@ class EnvironmentServiceImpl implements EnvironmentService {
                 handle -> findNamesToCreate(handle.attach(EnvironmentDAO.class), workspaceId, validNames)))
                 .flatMap(namesToCreate -> {
                     if (namesToCreate.isEmpty()) {
-                        log.debug("Skipping environment auto-create for workspace_id '{}': every name exists",
+                        log.debug("Skipping environment auto-create, every name exists, workspace_id '{}'",
                                 workspaceId);
                         return Mono.<List<Environment>>empty();
                     }
@@ -168,14 +168,14 @@ class EnvironmentServiceImpl implements EnvironmentService {
                             new LockService.Lock(workspaceId, ENVIRONMENT_CREATE_LOCK),
                             Offload.blocking(() -> saveMissing(validNames, workspaceId, userName)),
                             Mono.<Void>fromRunnable(() -> log.info(
-                                    "Skipping environment auto-create for workspace_id '{}': create lock busy",
+                                    "Skipping environment auto-create, create lock busy, workspace_id '{}'",
                                     workspaceId)),
                             environmentConfig.autoCreateLockLease().toJavaDuration(),
                             environmentConfig.autoCreateLockWait().toJavaDuration());
                 })
                 .flatMap(created -> {
                     if (created.isEmpty()) {
-                        log.debug("Skipping environment auto-create for workspace_id '{}': created by another caller",
+                        log.debug("Skipping environment auto-create, created by another caller, workspace_id '{}'",
                                 workspaceId);
                         return Mono.<Void>empty();
                     }
@@ -215,7 +215,7 @@ class EnvironmentServiceImpl implements EnvironmentService {
 
         long availableSlots = (long) environmentConfig.maxPerWorkspace() - existingLowercaseNames.size();
         if (availableSlots <= 0) {
-            log.debug("Skipping environment auto-create for workspace_id '{}': cap '{}' reached",
+            log.debug("Skipping environment auto-create, cap reached, workspace_id '{}', cap '{}'",
                     workspaceId, environmentConfig.maxPerWorkspace());
             return List.of();
         }
