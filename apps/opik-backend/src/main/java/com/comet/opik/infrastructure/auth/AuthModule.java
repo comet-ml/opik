@@ -123,7 +123,8 @@ public class AuthModule extends DropwizardAwareModule<OpikConfiguration> {
                 config.getRequestTimeout().toJavaDuration());
         var cache = new WorkspaceOrganizationCache(redissonClient, config.getOrganizationCacheTTL().toJavaDuration(),
                 config.getOrganizationCacheStaleTTL().toJavaDuration(),
-                config.getOrganizationCacheRetryAfterFailure().toJavaDuration(), Clock.systemUTC());
+                config.getOrganizationCacheRetryAfterFailure().toJavaDuration(),
+                config.getOrganizationLookupPollInterval().toJavaDuration(), Clock.systemUTC());
         return new RemoteOrganizationResolver(requestContext, client, cache,
                 featureFlags.isModelPricesEnabled());
     }
