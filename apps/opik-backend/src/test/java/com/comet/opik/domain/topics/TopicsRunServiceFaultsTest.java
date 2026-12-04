@@ -1,9 +1,11 @@
 package com.comet.opik.domain.topics;
 
 import com.comet.opik.TestConfigUtils;
+import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.WorkspaceNameService;
+import com.comet.opik.domain.topics.TopicsMetricsReader.Point;
 import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.inference.InferenceJson;
@@ -14,16 +16,19 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import io.dropwizard.util.Duration;
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.jdbi.v3.core.Handle;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.redisson.api.RedissonReactiveClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -53,6 +58,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -65,7 +71,7 @@ import static org.mockito.Mockito.when;
  * The run service when a store fails or stalls on cue, which the containers of {@link TopicsRunServiceTest}
  * can't do: a failing window read, save or mark, the retried trace_topics insert, and the run and insert timeouts on
  * virtual time. The stores are mocked; the run reads the fixture's window, so its steps are the real ones. Also the
- * prototype check and the time bounds of the window read and the insert.
+ * prototype check and the time bounds of the window read and the insert, and a labelling run whose pass fails.
  */
 @DisplayName("topics run service faults")
 class TopicsRunServiceFaultsTest {
@@ -83,6 +89,7 @@ class TopicsRunServiceFaultsTest {
     private final UUID runId = IDS.generate();
     private final LocalDate night = LocalDate.ofInstant(FIXTURE.night, ZoneOffset.UTC);
 
+    private final ConfigOverrides overrides = new ConfigOverrides();
     private InMemoryMetricReader metricReader;
     private TopicProjectDAO projectDAO;
     private TopicDAO topicDAO;
@@ -128,6 +135,11 @@ class TopicsRunServiceFaultsTest {
                 metrics, algorithm);
     }
 
+    @AfterEach
+    void tearDown() {
+        overrides.restoreAll();
+    }
+
     @Test
     @DisplayName("clustering runs on parallel(), not on the thread that emitted the window")
     void clusteringLeavesTheReadThread() {
@@ -171,6 +183,37 @@ class TopicsRunServiceFaultsTest {
             assertThat(point.get("workspace_id")).isEqualTo(workspaceId);
             assertThat(point.get("workspace_name")).isEqualTo(workspaceName);
         });
+    }
+
+    @Test
+    @DisplayName("a labelling run whose pass fails is marked failed with internal and counted failed in topics.runs, "
+            + "and is not ended saved")
+    void labelsRunWhenPassFailsFailsWithInternal() {
+        var store = spy(this.store);
+        var labelService = mock(TopicWindowLabelService.class);
+        var planner = mock(TopicsRunPlanner.class);
+        var subscriber = new TopicsRunSubscriber(TestConfigUtils.loadConfigTest().getTopics(),
+                mock(RedissonReactiveClient.class), store, mock(TopicsRunService.class), labelService, planner,
+                mock(TopicsRunPublisher.class));
+        var message = TopicsRunMessage.builder().runId(runId).workspaceId(workspaceId).projectId(projectId)
+                .mode(TopicProject.RunMode.LABELS).build();
+        doReturn(Mono.just(true)).when(store).claim(eq(message), any());
+        doReturn(Mono.just(workspace)).when(store).resolveWorkspace(workspaceId);
+        doReturn(Mono.just(true)).when(store).heartbeat(message);
+        doReturn(Mono.empty()).when(store).endCancelled(workspaceId, projectId, runId);
+        when(projectDAO.markFailed(eq(workspaceId), eq(projectId), eq(runId), any(),
+                eq(TopicProject.RunError.INTERNAL))).thenReturn(1);
+        when(labelService.labelWindow(eq(projectId), any(), eq(LabelTrigger.RESUME)))
+                .thenReturn(Mono.just(LabelPassOutcome.FAILED));
+        when(planner.planAfterRun()).thenReturn(Mono.empty());
+
+        subscriber.processEvent(message).block();
+
+        assertThat(points(metricReader, "topics.runs")).containsExactly(new Point(1, Attributes.builder()
+                .put("workspace_id", workspaceId).put("workspace_name", workspaceName).put("status", "failed")
+                .put("error_code", TopicProject.RunError.INTERNAL.getValue()).build()));
+        verify(store, never()).endLabels(any(), any());
+        verify(planner).planAfterRun();
     }
 
     @Test
@@ -290,19 +333,15 @@ class TopicsRunServiceFaultsTest {
         }));
         answer(FIXTURE.answer);
         var scheduler = VirtualTimeScheduler.getOrSet();
-        TopicRunOutcome outcome;
-        try {
-            var run = service.discover(runId, projectId, night, TRACES).contextWrite(TopicsTestData.context(workspace))
-                    .toFuture();
-            // The run reaches the insert in real time; each step of virtual time then ends a stalled attempt.
-            Awaitility.await().atMost(Duration.seconds(30).toJavaDuration()).until(() -> {
-                scheduler.advanceTimeBy(READ_TIMEOUT.toJavaDuration());
-                return run.isDone();
-            });
-            outcome = run.get();
-        } finally {
-            VirtualTimeScheduler.reset();
-        }
+        overrides.onRestore(VirtualTimeScheduler::reset);
+        var run = service.discover(runId, projectId, night, TRACES).contextWrite(TopicsTestData.context(workspace))
+                .toFuture();
+        // The run reaches the insert in real time; each step of virtual time then ends a stalled attempt.
+        Awaitility.await().atMost(Duration.seconds(30).toJavaDuration()).until(() -> {
+            scheduler.advanceTimeBy(READ_TIMEOUT.toJavaDuration());
+            return run.isDone();
+        });
+        var outcome = run.get();
 
         assertThat(outcome.status()).isEqualTo(TopicProject.RunStatus.SAVED);
         assertThat(attempts).hasValue(1 + INSERT_RETRIES);
@@ -321,18 +360,14 @@ class TopicsRunServiceFaultsTest {
                 .thenReturn(Mono.<GenerateResponse>never().doOnCancel(cancelled::incrementAndGet));
         var timeout = TestConfigUtils.loadConfigTest().getTopics().getRun().getProjectTimeout().toJavaDuration();
         var scheduler = VirtualTimeScheduler.getOrSet();
-        TopicRunOutcome outcome;
-        try {
-            var run = service.discover(runId, projectId, night, TRACES).contextWrite(TopicsTestData.context(workspace))
-                    .toFuture();
-            Awaitility.await().atMost(Duration.seconds(30).toJavaDuration()).until(() -> {
-                scheduler.advanceTimeBy(timeout);
-                return run.isDone();
-            });
-            outcome = run.get();
-        } finally {
-            VirtualTimeScheduler.reset();
-        }
+        overrides.onRestore(VirtualTimeScheduler::reset);
+        var run = service.discover(runId, projectId, night, TRACES).contextWrite(TopicsTestData.context(workspace))
+                .toFuture();
+        Awaitility.await().atMost(Duration.seconds(30).toJavaDuration()).until(() -> {
+            scheduler.advanceTimeBy(timeout);
+            return run.isDone();
+        });
+        var outcome = run.get();
 
         assertThat(outcome.errorCode()).isEqualTo("timeout");
         assertThat(outcome.stats().has("window_from")).isTrue();
