@@ -979,6 +979,9 @@ navigation:
               - page: Vercel AI Gateway
                 path: ./docs-v2/integrations/vercel-ai-gateway.mdx
                 slug: vercel-ai-gateway
+              - page: WorldRouter
+                path: ./docs-v2/integrations/worldrouter.mdx
+                slug: worldrouter
           - section: Other
             skip-slug: true
             contents:

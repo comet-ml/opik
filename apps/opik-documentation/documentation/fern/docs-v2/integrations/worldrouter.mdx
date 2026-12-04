@@ -1,0 +1,157 @@
+---
+description: Learn how to integrate WorldRouter with Opik using the OpenAI SDK wrapper to trace and evaluate LLM calls across Claude, GPT, Gemini, DeepSeek and more.
+headline: WorldRouter
+og:description: Learn how to integrate WorldRouter with Opik using the OpenAI SDK wrapper to log and evaluate LLM calls across many models.
+og:site_name: Opik Documentation
+og:title: Integrate WorldRouter with Opik for LLM Observability
+title: Observability for WorldRouter with Opik
+---
+
+[WorldRouter](https://router.worldclaw.ai/) is an AI gateway that provides one OpenAI-compatible API key and base URL for Claude, GPT, Gemini, DeepSeek, GLM, Kimi and other models.
+
+## Gateway Overview
+
+WorldRouter provides a single OpenAI-compatible endpoint for multi-model applications:
+
+- **Unified API**: Access many models through `https://inference-api.worldrouter.ai/v1` with the OpenAI SDK, or through the Anthropic Messages API at `https://inference-api.worldrouter.ai`.
+- **Drop-in migration**: Switch existing OpenAI SDK code by updating the base URL and API key.
+- **Pricing routes**: A model ID can carry a route suffix, such as `claude-opus-5-5:value-lite`, to select one of WorldRouter's pricing routes for the same model.
+- **Prepaid per-token billing**: Pay per token from a prepaid balance, with no subscription.
+
+For the full list of model IDs and prices, see the [WorldRouter models page](https://router.worldclaw.ai/models).
+
+## Account Setup
+
+[Comet](https://www.comet.com/site?from=llm&utm_source=opik&utm_medium=colab&utm_content=worldrouter&utm_campaign=opik) provides a hosted version of the Opik platform. [Simply create an account](https://www.comet.com/signup?from=llm&utm_source=opik&utm_medium=colab&utm_content=worldrouter&utm_campaign=opik) and grab your API Key.
+
+> You can also run the Opik platform locally, see the [installation guide](https://www.comet.com/docs/opik/self-host/overview/?from=llm&utm_source=opik&utm_medium=colab&utm_content=worldrouter&utm_campaign=opik) for more information.
+
+## Getting Started
+
+### Installation
+
+First, ensure you have both `opik` and `openai` packages installed:
+
+```bash wordWrap
+pip install opik openai
+```
+
+### Configuring Opik
+
+Configure the Opik Python SDK for your deployment type. See the [Python SDK Configuration guide](/tracing/advanced/sdk_configuration) for detailed instructions on:
+
+- **CLI configuration**: `opik configure`
+- **Code configuration**: `opik.configure()`
+- **Self-hosted vs Cloud vs Enterprise** setup
+- **Configuration files** and environment variables
+
+### Configuring WorldRouter
+
+You'll need a WorldRouter API key, which you can create in the [WorldRouter console](https://router.worldclaw.ai/) (see the [WorldRouter documentation](https://router.worldclaw.ai/docs)).
+
+Set your API key as an environment variable:
+
+```bash wordWrap
+export WORLDROUTER_API_KEY="YOUR_WORLDROUTER_API_KEY"
+```
+
+Or set it programmatically:
+
+```python wordWrap
+import os
+import getpass
+
+if "WORLDROUTER_API_KEY" not in os.environ:
+    os.environ["WORLDROUTER_API_KEY"] = getpass.getpass("Enter your WorldRouter API key: ")
+```
+
+## Logging LLM Calls
+
+Since WorldRouter provides an OpenAI-compatible API, you can use the [Opik OpenAI SDK wrapper](/integrations/openai) to automatically log WorldRouter calls as generations in Opik.
+
+### Simple LLM Call
+
+```python wordWrap
+import os
+from opik.integrations.openai import track_openai
+from openai import OpenAI
+
+# Create an OpenAI client pointed at WorldRouter's base URL
+client = OpenAI(
+    api_key=os.environ["WORLDROUTER_API_KEY"],
+    base_url="https://inference-api.worldrouter.ai/v1",
+)
+
+# Wrap the client with Opik tracking
+client = track_openai(client, project_name="worldrouter-integration-demo")
+
+# Make a chat completion request
+response = client.chat.completions.create(
+    model="claude-opus-5-5:value-lite",
+    messages=[
+        {"role": "system", "content": "You are a helpful AI assistant."},
+        {"role": "user", "content": "What is the largest city in France?"},
+    ],
+)
+
+print(response.choices[0].message.content)
+```
+
+## Advanced Usage
+
+### Using with the `@track` decorator
+
+If you have multiple steps in your LLM pipeline, you can use the `@track` decorator to group nested WorldRouter calls into a single trace:
+
+```python wordWrap
+import os
+from opik import track
+from opik.integrations.openai import track_openai
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["WORLDROUTER_API_KEY"],
+    base_url="https://inference-api.worldrouter.ai/v1",
+)
+client = track_openai(client)
+
+
+@track
+def generate_response(prompt: str):
+    response = client.chat.completions.create(
+        model="deepseek-v4-flash",
+        messages=[
+            {"role": "system", "content": "You are a helpful AI assistant."},
+            {"role": "user", "content": prompt},
+        ],
+    )
+    return response.choices[0].message.content
+
+
+@track
+def refine_response(initial_response: str):
+    response = client.chat.completions.create(
+        model="claude-opus-5-5:value-lite",
+        messages=[
+            {"role": "system", "content": "Summarize text clearly in one sentence."},
+            {"role": "user", "content": f"Summarize this: {initial_response}"},
+        ],
+    )
+    return response.choices[0].message.content
+
+
+@track(project_name="worldrouter-integration-demo")
+def generate_and_refine(prompt: str):
+    initial = generate_response(prompt)
+    return refine_response(initial)
+
+
+result = generate_and_refine("Explain quantum computing in two sentences.")
+print(result)
+```
+
+The trace will show both model calls as nested LLM spans under the `generate_and_refine` trace.
+
+## Further Improvements
+
+If you have suggestions for improving the WorldRouter integration, please let us know by opening an issue on [GitHub](https://github.com/comet-ml/opik/issues).
