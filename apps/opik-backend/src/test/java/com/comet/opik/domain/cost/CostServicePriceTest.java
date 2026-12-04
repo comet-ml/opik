@@ -134,19 +134,19 @@ class CostServicePriceTest {
     }
 
     private static Stream<Arguments> spansOutsideARowWithTwoSlashes() {
-        String version = customName();
+        String modelName = customName();
         return Stream.of(
-                Arguments.of("another first segment and the same last one", "some-other/" + version, version),
-                Arguments.of("the name after the first slash, sent as the whole name", "fine-tune/" + version,
-                        version));
+                Arguments.of("another first segment and the same last one", "some-other/" + modelName, modelName),
+                Arguments.of("the name after the first slash, sent as the whole name", "fine-tune/" + modelName,
+                        modelName));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("spansOutsideARowWithTwoSlashes")
     void priceOfARowWithTwoSlashesSkipsSpansWithAnotherNameAfterTheirFirstSlash(String description,
-            String spanModel, String version) {
+            String spanModel, String modelName) {
         var priced = CostService.price(spanModel, "vllm", usage(1000, 0, 500), null,
-                layers(fixed("my-org/fine-tune/" + version, "vllm", "1.00", "2.00")));
+                layers(fixed("my-org/fine-tune/" + modelName, "vllm", "1.00", "2.00")));
 
         assertPriced(priced, new PricedCost(BigDecimal.ZERO, CostSource.NONE));
     }
