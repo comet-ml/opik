@@ -947,6 +947,9 @@ llmProviderClient:
       global:
       eu:
       us:
+    # Description: Labels attached to every request Opik sends to Vertex AI
+    labels:
+      origin: opik
     # Description: the only token_uri values a service-account key may carry. The credentials refresh by posting to it,
     # and the key file is user-supplied, so any other value is refused.
     tokenUris:
