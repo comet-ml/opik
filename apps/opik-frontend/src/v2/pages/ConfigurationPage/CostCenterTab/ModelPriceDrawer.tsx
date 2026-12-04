@@ -142,6 +142,26 @@ const matching = (names: string[], typed: string) => {
   ];
 };
 
+const modelsMatching = (
+  pricedModels: PricedModel[],
+  typed: string,
+  onProvider: string,
+) =>
+  matching(
+    Array.from(
+      new Set(
+        pricedModels
+          .filter(
+            (target) =>
+              !onProvider.trim() ||
+              target.provider.toLowerCase() === onProvider.trim().toLowerCase(),
+          )
+          .map((target) => target.model),
+      ),
+    ),
+    typed,
+  ).slice(0, MAX_MODEL_SUGGESTIONS);
+
 type ModelPriceDrawerProps = {
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -535,22 +555,17 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     : "Per-token prices are shown per 1M tokens for readability. Empty = no price (not $0).";
   const providerLabel = provider.trim() || ANY_PROVIDER_LABEL;
   const ProviderIcon = providerIconOf(provider.trim());
-  const modelsMatching = (typed: string, onProvider: string) =>
-    matching(
-      Array.from(
-        new Set(
-          pricedModels
-            .filter(
-              (target) =>
-                !onProvider.trim() ||
-                target.provider.toLowerCase() ===
-                  onProvider.trim().toLowerCase(),
-            )
-            .map((target) => target.model),
-        ),
-      ),
-      typed,
-    ).slice(0, MAX_MODEL_SUGGESTIONS);
+  const modelSuggestions = useMemo(
+    () => (isNew ? modelsMatching(pricedModels, model, provider) : []),
+    [isNew, pricedModels, model, provider],
+  );
+  const aliasModelSuggestions = useMemo(
+    () =>
+      kind === "alias" && !readOnly
+        ? modelsMatching(pricedModels, aliasModel, aliasProvider)
+        : [],
+    [kind, readOnly, pricedModels, aliasModel, aliasProvider],
+  );
 
   return (
     <>
@@ -659,7 +674,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 dimension="sm"
                 placeholder="e.g. acme-finetune-v3"
                 value={model}
-                items={modelsMatching(model, provider)}
+                items={modelSuggestions}
                 emptyMessage={MODEL_EMPTY_MESSAGE}
                 onValueChange={(value) => {
                   resetFeedback();
@@ -749,7 +764,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                   dimension="sm"
                   placeholder="e.g. gpt-4o"
                   value={aliasModel}
-                  items={modelsMatching(aliasModel, aliasProvider)}
+                  items={aliasModelSuggestions}
                   emptyMessage={ALIAS_TARGET_EMPTY_MESSAGE}
                   onValueChange={(value) => {
                     resetFeedback();

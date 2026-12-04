@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { EditorView } from "@codemirror/view";
 import { jsonLanguage } from "@codemirror/lang-json";
 import { Sheet, SheetContent, SheetDescription, SheetTopBar } from "@/ui/sheet";
@@ -55,6 +55,13 @@ const EXAMPLE = `{
   }
 }`;
 
+const EDITOR_BASIC_SETUP = {
+  lineNumbers: false,
+  foldGutter: false,
+  highlightActiveLine: false,
+  highlightSelectionMatches: false,
+};
+
 const INSTALL_OPIK_SKILLS_COMMAND =
   "npx skills add comet-ml/opik-skills -g --all";
 
@@ -104,13 +111,20 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     setOpen(false);
   };
 
-  const changeText = (value: string) => {
+  const changeText = useCallback((value: string) => {
     setText(value);
     setParseErrors([]);
     setServerErrors([]);
     setSaveFailure(undefined);
     setPreview(undefined);
-  };
+  }, []);
+  const isJson = /^\s*[[{]/.test(text);
+  // CodeMirror reconfigures the editor whenever extensions, basicSetup or
+  // onChange is a new object, so these stay the same between keystrokes.
+  const extensions = useMemo(
+    () => [EditorView.lineWrapping, ...(isJson ? [jsonLanguage] : [])],
+    [isJson],
+  );
 
   const onFile = (file: File | undefined) => {
     if (!file) return;
@@ -244,17 +258,9 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                   value={text}
                   onChange={changeText}
                   minHeight="200px"
-                  extensions={[
-                    EditorView.lineWrapping,
-                    ...(/^\s*[[{]/.test(text) ? [jsonLanguage] : []),
-                  ]}
+                  extensions={extensions}
                   placeholder={EXAMPLE}
-                  basicSetup={{
-                    lineNumbers: false,
-                    foldGutter: false,
-                    highlightActiveLine: false,
-                    highlightSelectionMatches: false,
-                  }}
+                  basicSetup={EDITOR_BASIC_SETUP}
                 />
               </div>
               <ExpandableHint label="File format">
