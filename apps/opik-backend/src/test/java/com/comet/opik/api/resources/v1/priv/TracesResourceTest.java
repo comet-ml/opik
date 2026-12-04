@@ -3317,21 +3317,18 @@ class TracesResourceTest {
             var traces = batchNames.stream().map(this::traceWithEnvironment).toList();
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
 
+            var expectedOutcomes = createdCandidates.stream()
+                    .map(createdName -> Stream.concat(existingNames.stream(), Stream.of(createdName))
+                            .map(this::expectedEnvironment)
+                            .toList())
+                    .toList();
             Awaitility.await()
                     .pollInterval(200, TimeUnit.MILLISECONDS)
                     .atMost(10, TimeUnit.SECONDS)
                     .untilAsserted(() -> {
                         var actualEnvironments = findEnvironments(apiKey, workspaceName);
-                        var createdNames = actualEnvironments.stream()
-                                .map(Environment::name)
-                                .filter(name -> !existingNames.contains(name))
-                                .toList();
-                        assertThat(createdNames).hasSize(1).isSubsetOf(createdCandidates);
-
-                        var expectedEnvironments = Stream.concat(existingNames.stream(), createdNames.stream())
-                                .map(this::expectedEnvironment)
-                                .toList();
-                        assertEnvironments(expectedEnvironments, actualEnvironments, USER);
+                        assertThat(expectedOutcomes).anySatisfy(
+                                expected -> assertEnvironments(expected, actualEnvironments, USER));
                     });
         }
 
