@@ -3,6 +3,8 @@ package com.comet.opik.domain.cost;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
+import javax.annotation.Nullable;
+
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.function.UnaryOperator;
@@ -35,16 +37,12 @@ class ModelPriceMerger {
                             base.outputPrice(), output));
             tiers = withEachTier(tiers, tier -> tier.toBuilder().outputPrice(BigDecimal.ZERO).build());
         }
-        BigDecimal cacheReadPerMillion = row.cacheReadPerMillion() != null
-                ? row.cacheReadPerMillion()
-                : cacheRateOfAFreeInput(row);
+        BigDecimal cacheReadPerMillion = cacheReadPerMillion(row);
         if (cacheReadPerMillion != null) {
             merged.cacheReadInputTokenPrice(perMillionToPerToken(cacheReadPerMillion));
             tiers = withEachTier(tiers, tier -> tier.toBuilder().cacheReadInputTokenPrice(BigDecimal.ZERO).build());
         }
-        BigDecimal cacheWritePerMillion = row.cacheWritePerMillion() != null
-                ? row.cacheWritePerMillion()
-                : cacheRateOfAFreeInput(row);
+        BigDecimal cacheWritePerMillion = cacheWritePerMillion(row);
         if (cacheWritePerMillion != null) {
             BigDecimal write = perMillionToPerToken(cacheWritePerMillion);
             merged.cacheCreationInputTokenPrice(write)
@@ -60,6 +58,14 @@ class ModelPriceMerger {
         return base.calculator() == SpanCostCalculator.DEFAULT_COST_CALCULATOR && price.hasTokenPrices()
                 ? price.toBuilder().calculator(SpanCostCalculator::textGenerationCost).build()
                 : price;
+    }
+
+    @Nullable BigDecimal cacheReadPerMillion(@NonNull CustomModelPrice row) {
+        return row.cacheReadPerMillion() != null ? row.cacheReadPerMillion() : cacheRateOfAFreeInput(row);
+    }
+
+    @Nullable BigDecimal cacheWritePerMillion(@NonNull CustomModelPrice row) {
+        return row.cacheWritePerMillion() != null ? row.cacheWritePerMillion() : cacheRateOfAFreeInput(row);
     }
 
     // The validator refuses a cache rate of 0, so a row that makes input free has to make cached input free too, or
