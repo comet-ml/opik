@@ -9,6 +9,8 @@ import {
   usageForPrices,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
+import { cn, formatCount } from "@/lib/utils";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { formatTokens } from "./format";
 import { Span } from "@/types/traces";
 import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
@@ -23,9 +25,6 @@ const NO_GROUPS: SpanCostGroups = {
   sentByApp: { spans: 0, cost: 0 },
   total: 0,
 };
-
-const plural = (count: number, word: string) =>
-  `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
 
 type ModelGroupDetailsProps = {
   group: ModelCostGroup;
@@ -91,25 +90,33 @@ type ModelGroupRowProps = {
 const ModelGroupRow: React.FC<ModelGroupRowProps> = ({ group }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const ExpandIcon = isExpanded ? ChevronDown : ChevronRight;
+  const name = group.model || "Unknown model";
 
   return (
     <div className="flex flex-col gap-2">
       <button
         type="button"
-        className={`${ROW_GRID} comet-body-xs rounded-sm text-left tabular-nums hover:bg-muted`}
+        className={cn(
+          ROW_GRID,
+          "comet-body-xs rounded-sm text-left tabular-nums hover:bg-muted",
+        )}
         onClick={() => setIsExpanded((expanded) => !expanded)}
         aria-expanded={isExpanded}
       >
         <span className="flex min-w-0 items-start gap-1">
           <ExpandIcon className="mt-0.5 size-3.5 shrink-0 text-muted-slate" />
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate">{group.model || "Unknown model"}</span>
-            {group.provider && (
-              <span className="truncate text-muted-slate">
-                {group.provider}
-              </span>
-            )}
-          </span>
+          <TooltipWrapper
+            content={[name, group.provider].filter(Boolean).join(" · ")}
+          >
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate">{name}</span>
+              {group.provider && (
+                <span className="truncate text-muted-slate">
+                  {group.provider}
+                </span>
+              )}
+            </span>
+          </TooltipWrapper>
         </span>
         <span className="text-right">{group.spans.length}</span>
         <span className="text-right">{formatTokens(group.inputTokens)}</span>
@@ -156,6 +163,18 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
     groups.reduce((count, group) => count + group.spans.length, 0) +
     sentByApp.spans;
 
+  const renderTotalNote = () => {
+    if (scopeNote) return <CostNote>{scopeNote}</CostNote>;
+    if (costsMatch(spansTotal, total)) return null;
+    return (
+      <CostNote>
+        {`The spans found add up to ${formatExactCost(
+          spansTotal,
+        )}, not the ${entity}'s ${formatExactCost(total)}.`}
+      </CostNote>
+    );
+  };
+
   const renderBody = () => {
     if (isError) {
       return (
@@ -166,10 +185,22 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
     if (!spanCount) {
       return <CostNote>No spans with a cost were found.</CostNote>;
     }
+    if (!groups.length) {
+      return (
+        <div className="flex flex-col gap-2">
+          <CostNote>
+            {sentByApp.spans === 1
+              ? "Cost sent by your app; Opik didn't estimate it."
+              : "Costs sent by your app; Opik didn't estimate them."}
+          </CostNote>
+          {renderTotalNote()}
+        </div>
+      );
+    }
     return (
       <div className="flex flex-col gap-2">
         <div
-          className={`${ROW_GRID} comet-body-xs text-muted-slate`}
+          className={cn(ROW_GRID, "comet-body-xs text-muted-slate")}
           aria-hidden
         >
           <span>Model</span>
@@ -182,7 +213,7 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
           <ModelGroupRow key={group.key} group={group} />
         ))}
         {sentByApp.spans > 0 && (
-          <div className={`${ROW_GRID} comet-body-xs tabular-nums`}>
+          <div className={cn(ROW_GRID, "comet-body-xs tabular-nums")}>
             <span className="truncate pl-[18px]">Sent by your app</span>
             <span className="text-right">{sentByApp.spans}</span>
             <span className="text-right text-muted-slate">—</span>
@@ -197,14 +228,7 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
             Your app sent these costs; Opik didn&apos;t estimate them.
           </span>
         )}
-        {scopeNote && <CostNote>{scopeNote}</CostNote>}
-        {!scopeNote && !costsMatch(spansTotal, total) && (
-          <CostNote>
-            {`The spans found add up to ${formatExactCost(
-              spansTotal,
-            )}, not the ${entity}'s ${formatExactCost(total)}.`}
-          </CostNote>
-        )}
+        {renderTotalNote()}
       </div>
     );
   };
@@ -215,10 +239,12 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
       subtitle={
         isPending || isError
           ? undefined
-          : `${plural(spanCount, "span")} with a cost · ${plural(
-              groups.length,
-              "model",
-            )}`
+          : [
+              `${formatCount(spanCount, "span", formatTokens)} with a cost`,
+              groups.length > 0 && formatCount(groups.length, "model"),
+            ]
+              .filter(Boolean)
+              .join(" · ")
       }
     >
       {renderBody()}

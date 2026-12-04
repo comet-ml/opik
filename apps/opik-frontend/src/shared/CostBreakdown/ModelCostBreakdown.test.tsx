@@ -11,6 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SPANS_REST_ENDPOINT, TRACES_REST_ENDPOINT } from "@/api/api";
 import { groupSpanCosts, priceGroup } from "@/lib/model-prices";
 import { readSpanUsage } from "@/lib/model-prices/spanUsage";
+import { TooltipProvider } from "@/ui/tooltip";
 import ThreadCostBreakdown from "./ThreadCostBreakdown";
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -92,11 +93,13 @@ const renderThreadCard = () => {
   });
   const card = () => (
     <QueryClientProvider client={client}>
-      <ThreadCostBreakdown
-        projectId="project-1"
-        threadId="thread-1"
-        cost={0.0000342}
-      />
+      <TooltipProvider>
+        <ThreadCostBreakdown
+          projectId="project-1"
+          threadId="thread-1"
+          cost={0.0000342}
+        />
+      </TooltipProvider>
     </QueryClientProvider>
   );
   const view = render(card());

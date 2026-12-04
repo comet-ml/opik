@@ -2,6 +2,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ModelPriceResolution } from "@/lib/model-prices";
+import { TooltipProvider } from "@/ui/tooltip";
 import SpanCostBreakdown from "./SpanCostBreakdown";
 import ThreadCostBreakdown from "./ThreadCostBreakdown";
 
@@ -255,6 +256,11 @@ describe("SpanCostBreakdown", () => {
   });
 });
 
+const renderThread = (cost: number) =>
+  render(<ThreadCostBreakdown projectId="p" threadId="t" cost={cost} />, {
+    wrapper: TooltipProvider,
+  });
+
 const threadOf = (spans: object[]) =>
   threadSpans.mockReturnValue({
     spans,
@@ -276,7 +282,7 @@ describe("ThreadCostBreakdown", () => {
     resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
     threadOf([changedSpan]);
 
-    render(<ThreadCostBreakdown projectId="p" threadId="t" cost={0.00002} />);
+    renderThread(0.00002);
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(screen.getByText("· Changed since it ran")).toBeTruthy();
@@ -291,7 +297,7 @@ describe("ThreadCostBreakdown", () => {
     resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
     threadOf([span]);
 
-    render(<ThreadCostBreakdown projectId="p" threadId="t" cost={0.0000114} />);
+    renderThread(0.0000114);
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(screen.getByText("Prices used when this span ran")).toBeTruthy();
@@ -306,7 +312,7 @@ describe("ThreadCostBreakdown", () => {
       { ...changedSpan, id: "span-3" },
     ]);
 
-    render(<ThreadCostBreakdown projectId="p" threadId="t" cost={0.0000428} />);
+    renderThread(0.0000428);
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(screen.getByText("· Changed since they ran")).toBeTruthy();
@@ -315,6 +321,38 @@ describe("ThreadCostBreakdown", () => {
         "Prices changed since 1 of these 3 spans ran (price list v4 → v6). The rates below are today's: these spans would cost $0.0000342 now.",
       ),
     ).toBeTruthy();
+  });
+
+  it("shows a long model name in full on hover", async () => {
+    const model = "accounts/acme/models/llama-v3p1-405b-instruct-long-name";
+    resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
+    threadOf([{ ...span, model, provider: "fireworks_ai" }]);
+
+    renderThread(0.0000114);
+    fireEvent.pointerMove(screen.getByText(model), { pointerType: "mouse" });
+
+    expect(
+      await screen.findByRole("tooltip", {}, { timeout: 2000 }),
+    ).toHaveTextContent(`${model} · fireworks_ai`);
+  });
+
+  it("says the cost came from the app when no span was estimated", () => {
+    threadOf([
+      {
+        ...span,
+        total_estimated_cost: 0.002,
+        total_estimated_cost_version: "",
+      },
+    ]);
+
+    renderThread(0.002);
+
+    expect(screen.getByText("1 span with a cost")).toBeTruthy();
+    expect(
+      screen.getByText("Cost sent by your app; Opik didn't estimate it."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Model")).toBeNull();
+    expect(screen.queryByText(/0 models/)).toBeNull();
   });
 
   it("groups the thread's spans by model and says when traces were left out", () => {
@@ -345,7 +383,7 @@ describe("ThreadCostBreakdown", () => {
       tracesTotal: 57,
     });
 
-    render(<ThreadCostBreakdown projectId="p" threadId="t" cost={0.0021} />);
+    renderThread(0.0021);
 
     expect(screen.getByText("4 spans with a cost · 2 models")).toBeTruthy();
     expect(screen.getByText("claude-haiku-4-5")).toBeTruthy();
