@@ -152,6 +152,7 @@ retention deletes.
 | `ai_labels.jobs.oldest_open_seconds` | How long the oldest open job has been out, measured at scrape time. Past a few tick intervals the pipeline is stuck: the job is hung at the service, or the leader stopped ticking (the gauge then keeps growing on the last leader). 0 with none open. |
 | `ai_labels.render.traces` / `ai_labels.submit.traces` | Traces rendered vs admitted. Far apart means renders are wasted: raise `AI_LABELS_MIN_ITEM_BYTES` toward a typical item. |
 | `ai_labels.items.failed` by `error_code` | `render_over_budget`, `render_error`, `item_too_large`, `job_lost`, `missing_result`, `missing_answer`, or the service's code. |
+| `ai_labels.items.skipped` by `workspace_id`, `reason` | (trace, task) pairs never submitted because the trace has nothing to label: see "Skipped traces". |
 | `ai_labels.submit.rejected` | A submit rejected with 400: a renderer or task bug. |
 | `ai_labels.sweep.guard_trips` | A sweep query hit a ClickHouse guard: raise `AI_LABELS_SWEEP_BUCKETS`. |
 | `ai_labels.render.compaction_level`, `.bytes` | How far traces had to be compacted to fit. |
@@ -159,6 +160,34 @@ retention deletes.
 | `ai_labels.render.history_errors` | Failed reads of earlier turns. The chunk's render fails and is retried as `render_error`. |
 | `ai_labels.render.duration_seconds` by `outcome` | Wall time per chunk (ClickHouse reads + render): `ok`, or `one_at_a_time` after a chunk read failed. |
 | `ai_labels.render.cpu_seconds` | Java CPU spent rendering, excluding ClickHouse reads; its rate is cores. Spec 10 budgets about 0.25 core of Opik CPU per tick. Emitted only when the JVM supports and enables current-thread CPU time: no series means no measurement, not zero CPU or a met budget. ClickHouse's side is in `system.query_log`, where `log_comment` starts with `ai-labels:render:` (filter `log_comment LIKE 'ai-labels:render:%'`). |
+
+## Skipped traces
+
+A trace with no input or output in it or in any of its spans is never sent to opik-inference: its label could only
+restate the trace's name. Empty means null, a blank string, or an object or array that holds only those. The pair gets
+status `skipped` with the reason in `error_code`, is settled like `done`, and gets no `ai_labels` row, so Topics never
+sees it.
+
+| `error_code` | Meaning |
+|---|---|
+| `empty` | No input or output in the trace or its spans. Threaded traces too: the history is not this trace. |
+
+Skipped pairs per workspace and reason, for one day of trace creation:
+
+```sql
+SELECT workspace_id, error_code AS reason, count() AS pairs
+FROM (
+    SELECT workspace_id, error_code, status
+    FROM ai_label_status
+    WHERE trace_created_at >= '<day>' AND trace_created_at < '<day>' + INTERVAL 1 DAY
+    ORDER BY workspace_id, project_id, task, trace_id, updated_at DESC
+    LIMIT 1 BY workspace_id, project_id, task, trace_id
+)
+WHERE status = 'skipped'
+GROUP BY workspace_id, reason
+ORDER BY pairs DESC
+SETTINGS max_threads = 2, max_memory_usage = 2147483648;
+```
 
 ## Reading topics
 
