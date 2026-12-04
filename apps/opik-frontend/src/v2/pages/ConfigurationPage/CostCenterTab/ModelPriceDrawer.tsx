@@ -63,11 +63,13 @@ import {
   validateRow,
 } from "@/lib/model-prices";
 import {
-  DELETE_MODEL_LABEL,
   PRICE_UNIT_SUFFIX,
+  TYPE_TAG_VARIANT,
+} from "@/shared/CostBreakdown/format";
+import {
+  DELETE_MODEL_LABEL,
   RESTORE_DEFAULTS_LABEL,
   TYPE_DESCRIPTIONS,
-  TYPE_TAG_VARIANT,
   providerIconOf,
 } from "./format";
 import useSaveModelPrices, {
