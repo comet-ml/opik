@@ -25,6 +25,8 @@ jobs:
   sync-models:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      BRANCH_PREFIX: github-actions/NA-sync-provider-models-
 
     steps:
       - name: Checkout Repository
@@ -45,7 +47,7 @@ jobs:
 
       - name: Set branch name
         run: |
-          echo "BRANCH_NAME=github-actions/NA-sync-provider-models-$(date +%Y-%m-%d-%H-%M-%S)" >> "$GITHUB_ENV"
+          echo "BRANCH_NAME=${BRANCH_PREFIX}$(date +%Y-%m-%d-%H-%M-%S)" >> "$GITHUB_ENV"
 
       - name: Run sync script
         id: sync
@@ -119,6 +121,7 @@ jobs:
           git commit -m "[NA] [BE][FE] chore: sync provider model definitions"
 
       - name: Create Pull Request
+        id: create_pr
         if: steps.check_changes.outputs.has_changes == 'true'
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
         with:
@@ -164,6 +167,14 @@ jobs:
 
             N/A
           base: main
+
+      - name: Close the older model-sync PRs this one replaces
+        if: steps.create_pr.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.COMET_ACTION_CREATE_PR }}
+          PR_OPERATION: ${{ steps.create_pr.outputs.pull-request-operation }}
+          NEW_PR: ${{ steps.create_pr.outputs.pull-request-number }}
+        run: .github/scripts/close-superseded-bot-prs.sh "$BRANCH_PREFIX"
 
       - name: Fail if a provider API call failed
         if: steps.sync.outputs.exit_code != '0' && steps.sync.outputs.exit_code != '1'
