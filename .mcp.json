@@ -7,14 +7,14 @@
     "opik-chrome-devtools": {
       "command": "npx",
       "args": [
-        "chrome-devtools-mcp@1.15.0"
+        "chrome-devtools-mcp@1.14.0"
       ]
     },
     "opik-context7": {
       "command": "npx",
       "args": [
         "-y",
-        "@upstash/context7-mcp@4.9.4"
+        "@upstash/context7-mcp@4.8.0"
       ]
     },
     "opik-notion": {
@@ -29,14 +29,10 @@
       "env": {}
     },
     "opik-playwright-test": {
-      "command": "npx",
+      "command": "sh",
       "args": [
-        "--prefix",
-        "tests_end_to_end/e2e",
-        "playwright",
-        "run-test-mcp-server",
-        "--config",
-        "tests_end_to_end/e2e"
+        "-c",
+        "cd \"$(git rev-parse --show-toplevel)/tests_end_to_end/e2e\" && exec npx playwright run-test-mcp-server"
       ]
     },
     "opik-sentry": {

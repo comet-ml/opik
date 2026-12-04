@@ -1,6 +1,6 @@
 interface:
   display_name: "create-jira-ticket"
   short_description: "Create an OPIK Jira ticket"
-  default_prompt: "Use $create-jira-ticket for my current branch."
+  default_prompt: "Use $create-jira-ticket for <what needs to be done>."
 policy:
   allow_implicit_invocation: false

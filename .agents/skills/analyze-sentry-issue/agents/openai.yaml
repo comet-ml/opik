@@ -1,6 +1,6 @@
 interface:
   display_name: "analyze-sentry-issue"
   short_description: "Triage a Sentry issue end to end"
-  default_prompt: "Use $analyze-sentry-issue for my current branch."
+  default_prompt: "Use $analyze-sentry-issue on <Sentry issue URL or short ID>."
 policy:
   allow_implicit_invocation: false

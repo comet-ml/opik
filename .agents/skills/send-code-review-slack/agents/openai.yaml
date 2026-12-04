@@ -1,6 +1,6 @@
 interface:
   display_name: "send-code-review-slack"
   short_description: "Post the #code-review Slack message"
-  default_prompt: "Use $send-code-review-slack for my current branch."
+  default_prompt: "Use $send-code-review-slack for the PR on my current branch."
 policy:
   allow_implicit_invocation: false

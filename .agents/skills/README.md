@@ -48,7 +48,7 @@ These skills run only when you ask for them by name: `/create-pr` in Claude Code
 | send-code-review-slack | `send-code-review-slack/` | Post a #code-review Slack message for the current branch's PR with the Jira ticket, test environment link and per-component summaries. |
 | share-diagram | `share-diagram/` | Generate a self-contained HTML architecture diagram from the current branch's diff and Jira ticket. |
 | share-progress-in-jira | `share-progress-in-jira/` | Summarize the current branch's changes since main and add them as a progress comment on its Jira ticket. |
-| work-on-github-issue | `work-on-github-issue/` | Fetch a GitHub issue by link, build its full context and produce an implementation plan. |
-| work-on-jira-ticket | `work-on-jira-ticket/` | Fetch a Jira ticket by link, build its full context and produce an implementation plan. |
+| work-on-github-issue | `work-on-github-issue/` | Fetch a GitHub issue by link, build its full context, produce an implementation plan and optionally implement it. |
+| work-on-jira-ticket | `work-on-jira-ticket/` | Fetch a Jira ticket by link, build its full context, produce an implementation plan and optionally implement it. |
 
 Each skill directory contains a `SKILL.md` entry point plus supporting documents (testing, code quality, patterns, etc.).

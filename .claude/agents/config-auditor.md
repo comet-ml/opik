@@ -179,7 +179,7 @@ Scan `.agents/` (source of truth):
 - ❌ A server that depends on `cwd` or `${workspaceFolder}` (Claude Code ignores both; use paths relative to the repo root)
 - ❌ A token in `.mcp.json`, or a server that needs one when the vendor has an OAuth server
 - ✅ MCPs should be: minimal, necessary, non-overlapping
-- ✅ Server names start with `opik-`, and `npx` packages are pinned to a version (never `@latest`)
+- ✅ Server names start with `opik-`, and `npx` packages are pinned to a version at least 7 days old (never `@latest`; the `.npmrc` files set `min-release-age=7`, so a newer pin fails to start from those folders)
 - ✅ Prefer the vendor's remote server with OAuth (`{"type": "http", "url": …}`) over a local server that needs a token
 
 ### Step 4: Analyze Context Impact

@@ -74,14 +74,13 @@ Once approved, create the Epic with the Atlassian MCP's `createJiraIssue`:
 
 ```
 createJiraIssue(
+  cloudId="comet-ml.atlassian.net",
   projectKey="OPIK",
   summary="[<QUARTER>] <Initiative Name>",
   issueType="Epic",
   description="<formatted_description>",
-  additional_fields={
-    "priority": {"name": "<priority>"},
-    "labels": ["initiative", "quarterly-pillar", "<quarter-label>", ...]
-  }
+  priority="<priority>",
+  labels=["initiative", "quarterly-pillar", "<quarter-label>", ...]
 )
 ```
 

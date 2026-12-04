@@ -196,8 +196,15 @@ install, generate or sync, and it works the same in every clone and git worktree
   `claude mcp add --scope local` or your own `~/.cursor/mcp.json`.
 - Personal skills, agents and instructions do not go in the repo: use `~/.claude/` (or your tool's user folder)
   and `CLAUDE.local.md`, which is git-ignored.
-- **Before you pull this change:** move any `CLAUDE.md` you wrote yourself to `CLAUDE.local.md` (it was git-ignored;
-  the pull replaces it with a symlink). If you used the old `make claude` / `make codex`, also copy anything personal
-  out of `.claude/` and `.mcp.json` (the pull replaces them without asking). After the pull, delete the leftovers that
-  agents would still load: `rm -rf .claude/rules .claude/commands .agents/generated AGENTS.override.md`.
+- **Before you pull this change** (git treats these files as ignored, so it replaces them without a warning):
+  - a `CLAUDE.md` you wrote yourself: move it to `CLAUDE.local.md`; the pull replaces it with a symlink;
+  - personal MCP servers in `.mcp.json`: re-add them with `claude mcp add --scope local …`; the committed file replaces it;
+  - personal skills in `.claude/skills/`: move them to `~/.claude/skills/`; the folder becomes a symlink;
+  - personal agents in `.claude/agents/`: move them to `~/.claude/agents/`; they would show as untracked, and
+    `git add -A` would commit them.
+
+  After the pull, delete the leftovers that agents would still load:
+  `rm -rf .claude/rules .claude/commands .agents/generated AGENTS.override.md`.
+- Claude Code worktrees under `.claude/worktrees/` also load the main checkout's root guide, because Claude Code reads
+  `CLAUDE.md` from every parent folder. It is the same guide unless your branch changes it.
 - Git hooks: `make hooks` (installs the pre-commit framework hook; see Code quality above)

@@ -1,6 +1,6 @@
 interface:
   display_name: "work-on-jira-ticket"
   short_description: "Plan work on a Jira ticket"
-  default_prompt: "Use $work-on-jira-ticket for my current branch."
+  default_prompt: "Use $work-on-jira-ticket on <Jira ticket link>."
 policy:
   allow_implicit_invocation: false

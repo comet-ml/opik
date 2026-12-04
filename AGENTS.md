@@ -4,10 +4,10 @@
 
 - This is the canonical monorepo guide for shared contribution policy.
 - Module-level `AGENTS.md` files should keep only module-specific guidance and reference this file for shared rules.
-- Before changing files in one of these areas, read its guide too: `apps/opik-backend/AGENTS.md` (Java backend,
-  including reactive threading), `apps/opik-frontend/AGENTS.md`, `apps/opik-documentation/AGENTS.md`, `sdks/python/AGENTS.md`,
+- Before changing files in one of these areas, read its guide too: `apps/opik-backend/AGENTS.md` (Java backend;
+  reactive threading: blocking or I/O calls in a `Mono`/`Flux` go through `Offload`), `apps/opik-frontend/AGENTS.md`, `apps/opik-documentation/AGENTS.md`, `sdks/python/AGENTS.md`,
   `sdks/typescript/AGENTS.md`, `sdks/opik_optimizer/AGENTS.md`, `sdks/genui/AGENTS.md`, `.github/AGENTS.md`
-  (workflows and actions), and `tests_end_to_end/e2e/AGENTIC.md` (E2E tests).
+  (workflows and actions; a job that uses secrets runs the secret scan before uploading artifacts), and `tests_end_to_end/e2e/AGENTIC.md` (E2E tests).
 
 ## Project Structure & Module Organization
 
@@ -112,9 +112,11 @@ Follow-up commits (preferred):
 
 ### PR Body
 
-Follow `.github/pull_request_template.md` and keep every heading: CI (`pr-lint`) fails a PR that drops one, and a
-section that does not apply gets `N/A`. Fill in `## AI-WATERMARK` too. The `create-pr` skill has the full rules,
-including how to write `## Details` (short, user-visible behavior, Before / After when it helps).
+Follow `.github/pull_request_template.md`. CI (`pr-lint`) fails the PR if any of these exact headings is missing:
+`## Details`, `## Change checklist`, `## Issues`, `## Testing`, `## Documentation`. Never substitute your own
+structure (e.g. `## Summary` / `## Test Plan`); a section that does not apply gets `N/A`. Fill in `## AI-WATERMARK`
+too (Tools, Model(s), Scope, Human verification). The `create-pr` skill has the rest, including how to write
+`## Details` (short, user-visible behavior, Before / After when it helps).
 
 ### Jira Key References (commit messages & PR body)
 
@@ -139,6 +141,7 @@ Branch name, PR title, and the PR template's `## Issues` section are unaffected 
 
 ## Security & Configuration
 
+- This repository is public: no secrets, API keys or tokens in code, config or commits, and no `.env` files.
 - For local self-hosted testing, configure the dependencies (MySQL, ClickHouse, Redis) before running backend tests.
 - Prefer `opik configure --use_local` when running SDK examples against your local deployment.
 - Never log sensitive data (passwords, tokens, PII), including inside exception messages: check a throwable's

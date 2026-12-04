@@ -118,15 +118,16 @@ Once all information is gathered, create it with `createJiraIssue`:
 
 ```
 createJiraIssue(
+  cloudId="comet-ml.atlassian.net",
   projectKey="OPIK",
   summary="[PREFIX] Title of the ticket",
   issueType="Story|Task|Bug|Epic",
   description="[Formatted description using template above, in Markdown]",
+  priority="Medium",
+  labels=["label1", "label2"],
   parent="OPIK-XXXX",
-  assignToSprint="active" | <next sprint id>,
+  assignToSprint="active" | "<next sprint name or id>",
   additional_fields={
-    "priority": {"name": "Medium"},
-    "labels": ["label1", "label2"],
     "customfield_10028": <fibonacci_number>,
     "duedate": "YYYY-MM-DD"
   }
@@ -135,8 +136,10 @@ createJiraIssue(
 
 ### Field Reference
 
+- **Site**: every Atlassian MCP call takes `cloudId="comet-ml.atlassian.net"`.
+
 - **Story Points**: use `customfield_10028` directly (the `story_points` alias does NOT work at creation time)
-- **Sprint**: `assignToSprint="active"` for the active sprint. For the next one, list board `524`'s future sprints (`listJiraBoardSprints`), keep the "Opik Sprint" ones, and pass the first one's name or ID. If there is no future sprint yet, say so and ask whether to use the active sprint or leave it unset.
+- **Sprint**: `assignToSprint="active"` for the active sprint. For the next one, list board `524`'s future sprints (`listJiraBoardSprints`), keep the "Opik Sprint" ones, and pass the first one's name or ID. If there is no future sprint yet, say so and ask whether to use the active sprint or leave it unset. Then check `sprintAssignment.assigned` in the response: if it is `false`, the ticket exists without a sprint, so tell the user and do not create it again.
 - **Due Date**: use `duedate` with format `YYYY-MM-DD`. Calculate relative to today's date.
 - **Parent**: `parent="OPIK-XXX"` when creating under an epic.
 

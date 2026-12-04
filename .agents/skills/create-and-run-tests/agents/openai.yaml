@@ -1,6 +1,6 @@
 interface:
   display_name: "create-and-run-tests"
   short_description: "Write and run tests for my changes"
-  default_prompt: "Use $create-and-run-tests for my current branch."
+  default_prompt: "Use $create-and-run-tests for the changes on my current branch."
 policy:
   allow_implicit_invocation: false
