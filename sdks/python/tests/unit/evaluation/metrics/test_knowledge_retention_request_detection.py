@@ -1,12 +1,12 @@
 import pytest
 
-from opik.evaluation.metrics.conversation.heuristics.knowledge_retention.metric import (
-    KnowledgeRetentionMetric,
+from opik.evaluation.metrics.conversation.heuristics.knowledge_retention import (
+    metric as knowledge_retention_metric,
 )
 
 
 def _score_single_turn(user_turn: str):
-    metric = KnowledgeRetentionMetric(track=False)
+    metric = knowledge_retention_metric.KnowledgeRetentionMetric(track=False)
     return metric.score(
         [
             {"role": "user", "content": user_turn},
