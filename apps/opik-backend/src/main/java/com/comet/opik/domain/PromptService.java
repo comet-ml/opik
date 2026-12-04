@@ -396,7 +396,7 @@ class PromptServiceImpl implements PromptService {
                         .collect(toSet());
 
         if (!CollectionUtils.isEmpty(environments)) {
-            environmentService.bulkCreate(environments, workspaceId, userName);
+            environmentService.bulkCreate(environments, workspaceId, userName).block();
         }
 
         return withPromptVersionLock(workspaceId, prompt.id(), () -> {

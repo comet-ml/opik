@@ -9,6 +9,7 @@ import com.comet.opik.infrastructure.EnvironmentConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.infrastructure.lock.LockService;
+import com.comet.opik.utils.Offload;
 import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -23,12 +24,10 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.sql.SQLIntegrityConstraintViolationException;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -53,9 +52,13 @@ public interface EnvironmentService {
         return AUTO_COLORS.get(Math.floorMod(name.hashCode(), AUTO_COLORS.size()));
     }
 
-    Environment create(Environment environment);
+    Mono<Environment> create(Environment environment);
 
-    void bulkCreate(Set<String> names, String workspaceId, String userName);
+    /**
+     * Creates the names the workspace doesn't hold yet, case-insensitively and up to its cap. Best effort: when another
+     * caller holds the workspace's create lock past {@code environment.autoCreateLockWait}, it creates nothing.
+     */
+    Mono<Void> bulkCreate(Set<String> names, String workspaceId, String userName);
 
     boolean existsByName(String name, String workspaceId);
 
@@ -91,7 +94,7 @@ class EnvironmentServiceImpl implements EnvironmentService {
     private final @NonNull @Config("environment") EnvironmentConfig environmentConfig;
 
     @Override
-    public Environment create(@NonNull Environment environment) {
+    public Mono<Environment> create(@NonNull Environment environment) {
         UUID id = Objects.requireNonNullElseGet(environment.id(), idGenerator::generateId);
         IdGenerator.validateVersion(id, "environment");
 
@@ -109,15 +112,15 @@ class EnvironmentServiceImpl implements EnvironmentService {
                 .lastUpdatedBy(userName)
                 .build();
 
-        Environment saved = lockService.executeWithLock(
+        return lockService.executeWithLock(
                 new LockService.Lock(workspaceId, ENVIRONMENT_CREATE_LOCK),
-                Mono.fromCallable(() -> {
+                Offload.blocking(() -> {
                     try {
                         return template.inTransaction(WRITE, handle -> {
                             var repository = handle.attach(EnvironmentDAO.class);
 
                             long count = repository.countByWorkspace(workspaceId);
-                            if (count >= environmentConfig.getMaxPerWorkspace()) {
+                            if (count >= environmentConfig.maxPerWorkspace()) {
                                 throw newLimitReached();
                             }
 
@@ -130,16 +133,15 @@ class EnvironmentServiceImpl implements EnvironmentService {
                         }
                         throw e;
                     }
-                }).subscribeOn(Schedulers.boundedElastic()))
-                .block(createTimeout());
-
-        trackEnvironmentCreatedEvent(saved, workspaceId, userName, SOURCE_MANUAL, Instant.now());
-
-        return get(saved.id(), workspaceId);
+                }))
+                .flatMap(saved -> Offload.blocking(() -> {
+                    trackEnvironmentCreatedEvent(saved, workspaceId, userName, SOURCE_MANUAL, Instant.now());
+                    return get(saved.id(), workspaceId);
+                }));
     }
 
     @Override
-    public void bulkCreate(@NonNull Set<String> names, @NonNull String workspaceId, @NonNull String userName) {
+    public Mono<Void> bulkCreate(@NonNull Set<String> names, @NonNull String workspaceId, @NonNull String userName) {
         List<String> validNames = names.stream()
                 .filter(StringUtils::isNotBlank)
                 .filter(name -> name.length() <= 150)
@@ -147,47 +149,63 @@ class EnvironmentServiceImpl implements EnvironmentService {
                 .toList();
 
         if (validNames.isEmpty()) {
-            return;
+            log.debug("Skipping environment auto-create for workspace_id '{}': every name invalid, nameCount '{}'",
+                    workspaceId, names.size());
+            return Mono.empty();
         }
 
         // Ingestion repeats the same few names on every batch, so nearly every call ends at this read, with no lock
         // and no write transaction
-        boolean nothingToCreate = template.inTransaction(READ_ONLY,
-                handle -> findNamesToCreate(handle.attach(EnvironmentDAO.class), workspaceId, validNames).isEmpty());
-        if (nothingToCreate) {
-            return;
-        }
-
-        List<Environment> created = lockService.executeWithLock(
-                new LockService.Lock(workspaceId, ENVIRONMENT_CREATE_LOCK),
-                Mono.fromCallable(() -> template.inTransaction(WRITE, handle -> {
-                    var repository = handle.attach(EnvironmentDAO.class);
-
-                    List<Environment> environments = findNamesToCreate(repository, workspaceId, validNames).stream()
-                            .map(name -> Environment.builder()
-                                    .id(idGenerator.generateId())
-                                    .name(name)
-                                    .color(EnvironmentService.pickAutoColor(name))
-                                    .build())
-                            .toList();
-
-                    if (environments.isEmpty()) {
-                        return List.<Environment>of();
+        return Offload.blocking(() -> template.inTransaction(READ_ONLY,
+                handle -> findNamesToCreate(handle.attach(EnvironmentDAO.class), workspaceId, validNames)))
+                .flatMap(namesToCreate -> {
+                    if (namesToCreate.isEmpty()) {
+                        log.debug("Skipping environment auto-create for workspace_id '{}': every name exists",
+                                workspaceId);
+                        return Mono.<List<Environment>>empty();
                     }
+                    return lockService.bestEffortLock(
+                            new LockService.Lock(workspaceId, ENVIRONMENT_CREATE_LOCK),
+                            Offload.blocking(() -> saveMissing(validNames, workspaceId, userName)),
+                            Mono.<Void>fromRunnable(() -> log.info(
+                                    "Skipping environment auto-create for workspace_id '{}': create lock busy",
+                                    workspaceId)),
+                            environmentConfig.autoCreateLockLease().toJavaDuration(),
+                            environmentConfig.autoCreateLockWait().toJavaDuration());
+                })
+                .flatMap(created -> {
+                    if (created.isEmpty()) {
+                        log.debug("Skipping environment auto-create for workspace_id '{}': created by another caller",
+                                workspaceId);
+                        return Mono.<Void>empty();
+                    }
+                    log.info("Auto-created '{}' environments for workspace_id '{}'", created.size(), workspaceId);
+                    return Offload.blocking(() -> {
+                        Instant now = Instant.now();
+                        created.forEach(
+                                env -> trackEnvironmentCreatedEvent(env, workspaceId, userName, SOURCE_INGESTION, now));
+                    });
+                });
+    }
 
-                    repository.saveBatch(workspaceId, userName, environments);
-                    return environments;
-                })).subscribeOn(Schedulers.boundedElastic()))
-                .block(createTimeout());
+    /** Checks again under the lock: another caller may have created some of the names since the first read. */
+    private List<Environment> saveMissing(List<String> names, String workspaceId, String userName) {
+        return template.inTransaction(WRITE, handle -> {
+            var repository = handle.attach(EnvironmentDAO.class);
 
-        if (created == null || created.isEmpty()) {
-            return;
-        }
+            List<Environment> environments = findNamesToCreate(repository, workspaceId, names).stream()
+                    .map(name -> Environment.builder()
+                            .id(idGenerator.generateId())
+                            .name(name)
+                            .color(EnvironmentService.pickAutoColor(name))
+                            .build())
+                    .toList();
 
-        log.info("Auto-created '{}' environments for workspace_id '{}'", created.size(), workspaceId);
-
-        Instant now = Instant.now();
-        created.forEach(env -> trackEnvironmentCreatedEvent(env, workspaceId, userName, SOURCE_INGESTION, now));
+            if (!environments.isEmpty()) {
+                repository.saveBatch(workspaceId, userName, environments);
+            }
+            return environments;
+        });
     }
 
     private List<String> findNamesToCreate(EnvironmentDAO repository, String workspaceId, List<String> names) {
@@ -195,10 +213,10 @@ class EnvironmentServiceImpl implements EnvironmentService {
                 .map(name -> name.toLowerCase(Locale.ROOT))
                 .collect(Collectors.toSet());
 
-        long availableSlots = (long) environmentConfig.getMaxPerWorkspace() - existingLowercaseNames.size();
+        long availableSlots = (long) environmentConfig.maxPerWorkspace() - existingLowercaseNames.size();
         if (availableSlots <= 0) {
-            log.info("Skipping environment auto-create for workspace_id '{}': cap '{}' reached",
-                    workspaceId, environmentConfig.getMaxPerWorkspace());
+            log.debug("Skipping environment auto-create for workspace_id '{}': cap '{}' reached",
+                    workspaceId, environmentConfig.maxPerWorkspace());
             return List.of();
         }
 
@@ -206,14 +224,6 @@ class EnvironmentServiceImpl implements EnvironmentService {
                 .filter(name -> !existingLowercaseNames.contains(name.toLowerCase(Locale.ROOT)))
                 .limit(availableSlots)
                 .toList();
-    }
-
-    /**
-     * Bounds the wait for the create lock and the insert. Without a bound, a caller that can never get them (a
-     * stuck lock, or a thread pool with no free thread for the insert) keeps its own thread forever (OPIK-9508).
-     */
-    private Duration createTimeout() {
-        return environmentConfig.getCreateTimeout().toJavaDuration();
     }
 
     @Override
@@ -345,7 +355,7 @@ class EnvironmentServiceImpl implements EnvironmentService {
     }
 
     private ClientErrorException newLimitReached() {
-        String message = ENVIRONMENT_LIMIT_REACHED_TEMPLATE.formatted(environmentConfig.getMaxPerWorkspace());
+        String message = ENVIRONMENT_LIMIT_REACHED_TEMPLATE.formatted(environmentConfig.maxPerWorkspace());
         log.info(message);
         return new ClientErrorException(
                 Response.status(Response.Status.CONFLICT)

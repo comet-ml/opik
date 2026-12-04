@@ -44,7 +44,6 @@ import com.comet.opik.domain.TraceService;
 import com.comet.opik.domain.TraceThreadQueryService;
 import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.domain.workspaces.WorkspaceMetadataService;
-import com.comet.opik.infrastructure.IngestionConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
@@ -88,7 +87,6 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.glassfish.jersey.server.ChunkedOutput;
 import reactor.core.publisher.Flux;
-import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.time.Instant;
 import java.util.List;
@@ -126,7 +124,6 @@ public class TracesResource {
     private final @NonNull ProjectService projectService;
     private final @NonNull TraceThreadService traceThreadService;
     private final @NonNull InstantToUUIDMapper instantToUUIDMapper;
-    private final @NonNull @Config("ingestion") IngestionConfig ingestionConfig;
 
     @GET
     @Operation(operationId = "getTracesByProject", summary = "Get traces by project_name or project_id", description = "Get traces by project_name or project_id", responses = {
@@ -298,7 +295,7 @@ public class TracesResource {
 
         var id = service.create(trace)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
-                .block(ingestionConfig.getWriteTimeout().toJavaDuration());
+                .block();
 
         log.info("Created trace with id '{}', projectName '{}' on workspace_id '{}'",
                 id, trace.projectName(), workspaceId);
@@ -321,7 +318,7 @@ public class TracesResource {
         log.info("Creating traces batch with size '{}' on workspaceId '{}'", traces.traces().size(), workspaceId);
         service.create(traces)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
-                .block(ingestionConfig.getWriteTimeout().toJavaDuration());
+                .block();
         log.info("Created traces batch with size '{}' on workspaceId '{}'", traces.traces().size(), workspaceId);
         return Response.noContent().build();
     }

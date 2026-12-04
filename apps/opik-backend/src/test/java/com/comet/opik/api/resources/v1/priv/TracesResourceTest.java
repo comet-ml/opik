@@ -39,6 +39,7 @@ import com.comet.opik.api.attachment.Attachment;
 import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.error.InvalidUUIDException.Reason;
+import com.comet.opik.api.events.TracesCreated;
 import com.comet.opik.api.filter.Filter;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.TraceField;
@@ -95,6 +96,7 @@ import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.common.collect.Lists;
+import com.google.common.eventbus.EventBus;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.client.Entity;
@@ -131,6 +133,8 @@ import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
@@ -152,10 +156,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -264,9 +270,10 @@ class TracesResourceTest {
     private GuardrailsResourceClient guardrailsResourceClient;
     private AnnotationQueuesResourceClient annotationQueuesResourceClient;
     private final GuardrailsGenerator guardrailsGenerator = new GuardrailsGenerator();
+    private EventBus eventBus;
 
     @BeforeAll
-    void setUpAll(ClientSupport client) {
+    void setUpAll(ClientSupport client, EventBus eventBus) {
 
         this.baseURI = TestUtils.getBaseUrl(client);
         this.client = client;
@@ -285,6 +292,7 @@ class TracesResourceTest {
         this.environmentsResourceClient = new EnvironmentsResourceClient(this.client, baseURI);
         this.guardrailsResourceClient = new GuardrailsResourceClient(this.client, baseURI);
         this.annotationQueuesResourceClient = new AnnotationQueuesResourceClient(this.client, baseURI);
+        this.eventBus = eventBus;
     }
 
     private void mockTargetWorkspace(String apiKey, String workspaceName, String workspaceId) {
@@ -3274,6 +3282,118 @@ class TracesResourceTest {
                                     .doesNotContain(overflowEnvName);
                         }
                     });
+        }
+
+        Stream<Arguments> batchCreateWhenEnvironmentsExistCreatesOnlyNewOnes() {
+            var existingName = newEnvironmentName();
+            var seededNames = IntStream.range(0, ENVIRONMENT_CAP - 1)
+                    .mapToObj(i -> newEnvironmentName())
+                    .toList();
+            return Stream.of(
+                    // An existing name and a new one: only the new one is created
+                    arguments(List.of(existingName), List.of(existingName, newEnvironmentName()), 1),
+                    // A different-case variant of an existing name is the same environment
+                    arguments(List.of(existingName),
+                            List.of(existingName.toUpperCase(Locale.ROOT), newEnvironmentName()), 1),
+                    // Fewer free slots than new names: only the free slots are filled
+                    arguments(seededNames, List.of(newEnvironmentName(), newEnvironmentName()), 1));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void batchCreateWhenEnvironmentsExistCreatesOnlyNewOnes(List<String> existingNames, List<String> batchNames,
+                int expectedCreatedCount) {
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            existingNames.forEach(name -> environmentsResourceClient.createEnvironment(
+                    Environment.builder().name(name).build(), apiKey, workspaceName));
+
+            var traces = batchNames.stream().map(this::traceWithEnvironment).toList();
+            traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
+
+            var allowedNames = Stream.concat(existingNames.stream(), batchNames.stream()).toList();
+            Awaitility.await()
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
+                    .atMost(10, TimeUnit.SECONDS)
+                    .untilAsserted(() -> assertThat(findEnvironmentNames(apiKey, workspaceName))
+                            .hasSize(existingNames.size() + expectedCreatedCount)
+                            .containsAll(existingNames)
+                            .isSubsetOf(allowedNames));
+        }
+
+        /**
+         * OPIK-9508: the listener ran {@code bulkCreate} on {@code boundedElastic}, where it blocked on an insert that
+         * needs a thread of the same pool. More batches at once than the pool has threads deadlocked the pool, and
+         * with it every span and trace write.
+         */
+        @Test
+        void onTracesCreatedWhenBurstExceedsPoolKeepsPoolFree() {
+            var batches = 100;
+            var poolThreads = 8;
+
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var environmentName = newEnvironmentName();
+            var events = IntStream.range(0, batches)
+                    .mapToObj(batch -> new TracesCreated(List.of(traceWithEnvironment(environmentName)), workspaceId,
+                            USER))
+                    .toList();
+
+            // The default pool has 10 threads per core, more than a test can fill on a developer machine
+            var schedulers = Schedulers.setFactoryWithSnapshot(new Schedulers.Factory() {
+                @Override
+                public Scheduler newBoundedElastic(int threadCap, int queuedTaskCap, ThreadFactory threadFactory,
+                        int ttlSeconds) {
+                    return Schedulers.Factory.super.newBoundedElastic(poolThreads, queuedTaskCap, threadFactory,
+                            ttlSeconds);
+                }
+            });
+            try {
+                events.forEach(eventBus::post);
+
+                Awaitility.await()
+                        .pollInterval(200, TimeUnit.MILLISECONDS)
+                        .atMost(30, TimeUnit.SECONDS)
+                        .untilAsserted(() -> assertThat(findEnvironmentNames(apiKey, workspaceName))
+                                .containsExactly(environmentName));
+
+                // In a deadlocked pool no task ever runs, this one included
+                var actualPoolFree = Mono.fromCallable(() -> true)
+                        .subscribeOn(Schedulers.boundedElastic())
+                        .timeout(Duration.ofSeconds(5), Mono.just(false))
+                        .block();
+                assertThat(actualPoolFree).isTrue();
+            } finally {
+                Schedulers.resetFrom(schedulers);
+            }
+        }
+
+        private String newEnvironmentName() {
+            return "env-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        }
+
+        private Trace traceWithEnvironment(String environmentName) {
+            return factory.manufacturePojo(Trace.class).toBuilder()
+                    .projectName(DEFAULT_PROJECT)
+                    .environment(environmentName)
+                    .threadId(null)
+                    .usage(null)
+                    .feedbackScores(null)
+                    .build();
+        }
+
+        private List<String> findEnvironmentNames(String apiKey, String workspaceName) {
+            try (var response = environmentsResourceClient.callFind(apiKey, workspaceName)) {
+                return response.readEntity(Environment.EnvironmentPage.class).content().stream()
+                        .map(Environment::name)
+                        .toList();
+            }
         }
     }
 

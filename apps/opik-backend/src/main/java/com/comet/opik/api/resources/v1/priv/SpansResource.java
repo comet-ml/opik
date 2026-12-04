@@ -30,7 +30,6 @@ import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.SpanType;
 import com.comet.opik.domain.Streamer;
 import com.comet.opik.domain.workspaces.WorkspaceMetadataService;
-import com.comet.opik.infrastructure.IngestionConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
@@ -75,7 +74,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.glassfish.jersey.server.ChunkedOutput;
-import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.time.Instant;
 import java.util.List;
@@ -110,7 +108,6 @@ public class SpansResource {
 
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull Streamer streamer;
-    private final @NonNull @Config("ingestion") IngestionConfig ingestionConfig;
 
     @GET
     @Operation(operationId = "getSpansByProject", summary = "Get spans by project_name or project_id and optionally by trace_id and/or type", description = "Get spans by project_name or project_id and optionally by trace_id and/or type", responses = {
@@ -222,7 +219,7 @@ public class SpansResource {
                 span.id(), span.projectName(), span.traceId(), span.parentSpanId(), workspaceId);
         var id = spanService.create(span)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
-                .block(ingestionConfig.getWriteTimeout().toJavaDuration());
+                .block();
         var uri = uriInfo.getAbsolutePathBuilder().path("/%s".formatted(id)).build();
         log.info("Created span with id '{}', projectName '{}', traceId '{}', parentSpanId '{}', workspaceId '{}'",
                 id, span.projectName(), span.traceId(), span.parentSpanId(), workspaceId);
@@ -242,7 +239,7 @@ public class SpansResource {
         log.info("Creating spans batch with size '{}' on workspaceId '{}'", spans.spans().size(), workspaceId);
         spanService.create(spans)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
-                .block(ingestionConfig.getWriteTimeout().toJavaDuration());
+                .block();
         log.info("Created spans batch with size '{}' on workspaceId '{}'", spans.spans().size(), workspaceId);
         return Response.noContent().build();
     }
