@@ -133,6 +133,38 @@ describe("parseBuiltInPrices", () => {
     ]);
   });
 
+  it("leaves out a cache price of 0, which the backend bills at the input price", () => {
+    const prices = parseBuiltInPrices({
+      "glm-5": {
+        litellm_provider: "acme",
+        input_cost_per_token: 1e-6,
+        output_cost_per_token: 3e-6,
+        cache_read_input_token_cost: 0,
+        cache_creation_input_token_cost: 0,
+      },
+      "free-model": {
+        litellm_provider: "acme",
+        input_cost_per_token: 0,
+        output_cost_per_token: 0,
+      },
+    });
+
+    expect(prices).toEqual([
+      {
+        model: "glm-5",
+        provider: "acme",
+        input_price: "1",
+        output_price: "3",
+      },
+      {
+        model: "free-model",
+        provider: "acme",
+        input_price: "0",
+        output_price: "0",
+      },
+    ]);
+  });
+
   it("leaves out the rows the backend never loads", () => {
     const prices = parseBuiltInPrices({
       "bedrock/us-east-1/anthropic.claude-v2:1": {

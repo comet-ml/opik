@@ -1,5 +1,5 @@
 import type { BuiltInPrice, ModelPriceRow, PriceField } from "./types";
-import { PRICE_FIELDS } from "./types";
+import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 import { canonicalPrice, isDecimal } from "./rows";
 
 export const LITELLM_KEYS: Record<PriceField, string> = {
@@ -79,7 +79,12 @@ const toBuiltInPrice = (model: string, entry: JsonObject): BuiltInPrice => {
   }
   PRICE_FIELDS.forEach((field) => {
     const value = priceOf(entry, field);
-    if (value !== undefined) {
+    // The backend bills cached tokens at the input price when the cache price
+    // isn't above 0, so a built-in cache price of 0 means no cache price.
+    if (
+      value !== undefined &&
+      !(CACHE_FIELDS.includes(field) && value === "0")
+    ) {
       price[field] = value;
     }
   });
