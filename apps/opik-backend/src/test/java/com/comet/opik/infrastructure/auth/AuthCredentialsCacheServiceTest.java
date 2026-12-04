@@ -26,10 +26,6 @@ import org.testcontainers.lifecycle.Startables;
 import reactor.core.publisher.Mono;
 import uk.co.jemos.podam.api.PodamFactory;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -39,6 +35,7 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.infrastructure.auth.CredentialType.API_KEY;
 import static com.comet.opik.infrastructure.auth.CredentialType.CIPX_DEVICE_TOKEN;
+import static org.apache.commons.codec.digest.DigestUtils.sha256Hex;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Named.named;
@@ -503,15 +500,5 @@ public class AuthCredentialsCacheServiceTest {
         assertThatThrownBy(() -> failingCacheService.cache(API_KEY, apiKey, workspaceName, List.of(),
                 CacheService.AuthCredentials.builder().userName(userName).workspaceId(getRandomId()).build()))
                 .satisfies(carriesNoCommandDetails);
-    }
-
-    // Computed with the JDK alone, so the expectation does not share an implementation with the code under test.
-    private static String sha256Hex(String value) {
-        try {
-            return HexFormat.of().formatHex(
-                    MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException(exception);
-        }
     }
 }

@@ -73,6 +73,8 @@ public class CipxTokenValidationService {
             throw new ClientErrorException(NOT_AN_INGEST_ENDPOINT, Response.Status.FORBIDDEN);
         }
 
+        // The entry has no workspace to key on: a device token belongs to exactly one workspace, which this path
+        // learns from the validation response the entry holds, never from the request.
         var cached = cacheService.resolve(CredentialType.CIPX_DEVICE_TOKEN, token, StringUtils.EMPTY,
                 List.of());
         if (cached.isPresent()) {

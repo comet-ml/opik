@@ -3,6 +3,7 @@ package com.comet.opik.utils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -10,6 +11,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.FileNotFoundException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -30,6 +32,33 @@ class JsonUtilsTest {
         assertThatThrownBy(() -> JsonUtils.readJsonFile(fileName, MAP_TYPE_REFERENCE))
                 .isExactlyInstanceOf(FileNotFoundException.class)
                 .hasMessage(expectedMessage);
+    }
+
+    private record Outer(String name, Inner inner) {
+    }
+
+    private record Inner(Integer count) {
+    }
+
+    @Test
+    void readValueIgnoringUnknownPropertiesSkipsThemAtEveryLevel() {
+        var name = RandomStringUtils.secure().nextAlphanumeric(12);
+        var count = RandomUtils.secure().randomInt(0, 1000);
+        var json = """
+                {"name":"%s","added_later":true,"inner":{"count":%d,"added_later":[1,2]}}""".formatted(name, count);
+
+        assertThat(JsonUtils.readValueIgnoringUnknownProperties(json, Outer.class))
+                .isEqualTo(new Outer(name, new Inner(count)));
+        assertThatThrownBy(() -> JsonUtils.readValue(json, Outer.class))
+                .isExactlyInstanceOf(UncheckedIOException.class);
+    }
+
+    @Test
+    void readValueIgnoringUnknownPropertiesThrowsUncheckedOnMalformedContent() {
+        var json = "{\"name\":" + RandomStringUtils.secure().nextAlphabetic(8);
+
+        assertThatThrownBy(() -> JsonUtils.readValueIgnoringUnknownProperties(json, Outer.class))
+                .isExactlyInstanceOf(UncheckedIOException.class);
     }
 
     private static JsonNode node(String json) {

@@ -2,7 +2,6 @@ package com.comet.opik.infrastructure.ratelimit;
 
 import com.comet.opik.infrastructure.RateLimitConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.google.common.hash.Hashing;
 import com.google.common.net.HttpHeaders;
 import jakarta.inject.Provider;
 import jakarta.servlet.http.HttpServletRequest;
@@ -30,11 +29,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Mono;
 
 import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.RandomTestUtils.randomIp;
+import static org.apache.commons.codec.digest.DigestUtils.sha256Hex;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -333,10 +332,6 @@ class RateLimitInterceptorTest {
         Method method = RateLimitInterceptor.class.getDeclaredMethod("getClientIp");
         method.setAccessible(true);
         return (String) method.invoke(interceptor);
-    }
-
-    private static String sha256Hex(String value) {
-        return Hashing.sha256().hashString(value, StandardCharsets.UTF_8).toString();
     }
 
     // Helper method to access private replaceLimitVariables method

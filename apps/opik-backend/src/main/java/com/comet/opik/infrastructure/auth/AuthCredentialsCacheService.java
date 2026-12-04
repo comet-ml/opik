@@ -1,8 +1,6 @@
 package com.comet.opik.infrastructure.auth;
 
 import com.comet.opik.utils.JsonUtils;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectReader;
 import com.google.common.base.Throwables;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -11,7 +9,7 @@ import org.redisson.api.RBatchReactive;
 import org.redisson.api.RedissonReactiveClient;
 import org.redisson.client.codec.StringCodec;
 
-import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -39,12 +37,6 @@ class AuthCredentialsCacheService implements CacheService {
     private final @NonNull RedissonReactiveClient redissonClient;
     private final int ttlInSeconds;
 
-    // Unknown properties are ignored at every level, so that an instance still reads the entries a newer one
-    // writes during a rolling upgrade.
-    private final ObjectReader entryReader = JsonUtils.getMapper()
-            .readerFor(AuthCredentials.class)
-            .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
-
     @Override
     public Optional<AuthCredentials> resolve(@NonNull CredentialType credentialType, @NonNull String credential,
             @NonNull String workspaceName, List<String> requiredPermissions) {
@@ -59,12 +51,15 @@ class AuthCredentialsCacheService implements CacheService {
             return Optional.empty();
         }
         try {
-            return Optional.ofNullable(entryReader.readValue(entries.get(keys.workspaceKey())));
-        } catch (IOException unreadable) {
+            // Unknown properties are ignored, so that an instance still reads the entries a newer one writes
+            // during a rolling upgrade.
+            return Optional.ofNullable(JsonUtils.readValueIgnoringUnknownProperties(
+                    entries.get(keys.workspaceKey()), AuthCredentials.class));
+        } catch (UncheckedIOException unreadable) {
             // A miss sends the request through full authentication, which then overwrites the entry. The
             // exception's message quotes the entry, so only its type is logged.
             log.warn("Ignoring an unreadable auth cache entry, exception '{}'",
-                    unreadable.getClass().getSimpleName());
+                    unreadable.getCause().getClass().getSimpleName());
             return Optional.empty();
         }
     }
