@@ -112,6 +112,28 @@ describe("toExportRows", () => {
     );
   });
 
+  it("clears a price and a note emptied in the exported file", () => {
+    const edited = toExportRows(catalog).map((row) => {
+      if (row.model === "acme-llama") {
+        return { ...row, input_price_per_1m: "", output_price_per_1m: "0.8" };
+      }
+      return row.model === "gpt-4o" ? { ...row, note: "" } : row;
+    });
+    const upload = parsePriceCsv(toCsv(edited));
+    const { request } = upsertMany(LIST, upload.rows);
+
+    expect(upload.errors).toEqual([]);
+    expect(request.rows.slice(0, 2)).toEqual([
+      { model: "gpt-4o", provider: "openai", kind: "fixed", input_price: "2" },
+      {
+        model: "acme-llama",
+        provider: "",
+        kind: "fixed",
+        output_price: "0.8",
+      },
+    ]);
+  });
+
   it("changes nothing when the file Export as JSON writes is imported again", () => {
     const upload = parsePriceUpload(
       JSON.stringify(toExportRows(catalog), null, 2),

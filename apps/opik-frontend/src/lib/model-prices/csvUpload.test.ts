@@ -24,6 +24,7 @@ describe("parsePriceCsv", () => {
         input_price: "2",
         output_price: "8",
         cache_read_price: "1",
+        cache_write_price: null,
       },
       {
         model: "acme-llama",
@@ -31,6 +32,8 @@ describe("parsePriceCsv", () => {
         kind: "fixed",
         input_price: "0.6",
         output_price: "0.6",
+        cache_read_price: null,
+        cache_write_price: null,
       },
       {
         model: "team-model",
@@ -64,11 +67,34 @@ describe("parsePriceCsv", () => {
         provider: "openai",
         kind: "fixed",
         input_price: "2",
+        output_price: null,
+        cache_read_price: null,
+        cache_write_price: null,
         note: "Contract rate",
       },
     ]);
     expect(upload.notes).toEqual([
       "Skipped 2 rows of type Default: they use the built-in price. To set your own price, change the type to Override.",
+    ]);
+  });
+
+  it("reads an empty cell as cleared and a missing column as kept", () => {
+    const upload = parsePriceCsv(
+      [
+        "model,provider,input_price_per_1m,output_price_per_1m,note",
+        "gpt-4o,openai,1.9,,",
+      ].join("\n"),
+    );
+
+    expect(upload.rows).toEqual([
+      {
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "1.9",
+        output_price: null,
+        note: null,
+      },
     ]);
   });
 
@@ -218,6 +244,7 @@ describe("parsePriceUpload", () => {
         provider: "",
         kind: "alias",
         alias_of: { model: "gpt-5", provider: "openai" },
+        note: null,
       },
     ]);
     expect(upload.errors).toEqual(["Row 2: model is empty."]);

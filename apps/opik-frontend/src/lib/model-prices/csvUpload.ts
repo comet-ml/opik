@@ -36,6 +36,11 @@ const unescapeCsvFormula = (value: string) =>
 const cell = (record: Record<string, string>, key: string) =>
   (record[key] ?? "").trim();
 
+// An upload is merged into the saved row, so an empty cell has to clear the saved value: otherwise exporting,
+// emptying a price or note and uploading again changes nothing. A column the file leaves out keeps it.
+const cleared = (record: Record<string, string>, key: string) =>
+  key in record ? null : undefined;
+
 // Export as CSV also lists built-in prices. Importing those as rows would turn
 // each one into an organization price that no longer follows built-in updates.
 const isDefaultType = (type: string) =>
@@ -149,7 +154,7 @@ const parseRecords = (
       return;
     }
     const provider = emptyIfLabel(cell(record, "provider"), ANY_PROVIDER_LABEL);
-    const note = cell(record, "note");
+    const note = cell(record, "note") || cleared(record, "note");
     const pricedLike = cell(record, "priced_like");
     if (pricedLike) {
       rows.push({
@@ -157,7 +162,7 @@ const parseRecords = (
         provider,
         kind: "alias",
         alias_of: aliasTargetOf(pricedLike),
-        ...(note && { note }),
+        ...(note !== undefined && { note }),
       });
       return;
     }
@@ -165,8 +170,13 @@ const parseRecords = (
     const row: ModelPriceRow = { model, provider, kind: "fixed" };
     let priced = false;
     PRICE_FIELDS.forEach((field) => {
-      const raw = cell(record, `${field}_per_1m`);
-      if (!raw) return;
+      const column = `${field}_per_1m`;
+      const raw = cell(record, column);
+      if (!raw) {
+        const value = cleared(record, column);
+        if (value !== undefined) row[field] = value;
+        return;
+      }
       const value = canonicalPrice(raw);
       if (!isDecimal(value) || value.startsWith("-")) {
         errors.push(
@@ -177,7 +187,7 @@ const parseRecords = (
       row[field] = value;
       priced = true;
     });
-    if (note) row.note = note;
+    if (note !== undefined) row.note = note;
     if (priced) {
       rows.push(row);
     } else {
