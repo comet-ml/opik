@@ -1,6 +1,6 @@
 import warnings
 from contextlib import contextmanager
-from typing import Any, Iterator, List, Optional, Tuple, Union
+from typing import Any, Iterator, List, Optional, Sequence, Tuple, Union
 
 from opik.exceptions import MetricComputationError
 from opik.evaluation.metrics import base_metric, score_result
@@ -305,17 +305,17 @@ class CorpusBLEU(BaseBLEU):
 
     def score(
         self,
-        output: List[str],
-        reference: List[Union[str, List[str]]],
+        output: Sequence[str],
+        reference: Sequence[Union[str, Sequence[str]]],
         **ignored_kwargs: Any,
     ) -> score_result.ScoreResult:
         """
         Calculate corpus-level BLEU for multiple candidates.
 
         Args:
-            output: A list of candidate strings (one per sample).
-            reference: A list of references, each parallel to `output`. Each reference
-                       item can be a single string or a list of strings.
+            output: A sequence of candidate strings (one per sample).
+            reference: A sequence of references, parallel to `output`. Each reference
+                       item can be a single string or a sequence of strings.
 
         Returns:
             A `ScoreResult` with:
@@ -325,9 +325,23 @@ class CorpusBLEU(BaseBLEU):
 
         Raises:
             MetricComputationError:
-                - If a candidate or reference is empty.
+                - If a candidate or reference is empty or an invalid type.
                 - If the number of candidates does not match the number of references.
         """
+        if not isinstance(output, Sequence) or isinstance(
+            output, (str, bytes, bytearray)
+        ):
+            raise MetricComputationError(
+                "CorpusBLEU metric requires a sequence of strings for 'output', "
+                f"got {type(output).__name__}"
+            )
+        if not isinstance(reference, Sequence) or isinstance(
+            reference, (str, bytes, bytearray)
+        ):
+            raise MetricComputationError(
+                "CorpusBLEU metric requires a sequence of references for 'reference', "
+                f"got {type(reference).__name__}"
+            )
         if len(output) != len(reference):
             raise MetricComputationError(
                 "Mismatch: number of candidates != number of references (corpus BLEU)."
@@ -340,6 +354,11 @@ class CorpusBLEU(BaseBLEU):
         all_references: List[List[List[str]]] = []
 
         for candidate_str, ref_item in zip(output, reference):
+            if not isinstance(candidate_str, str):
+                raise MetricComputationError(
+                    "CorpusBLEU metric requires string 'output' items, "
+                    f"got {type(candidate_str).__name__}"
+                )
             if not candidate_str.strip():
                 raise MetricComputationError("Candidate is empty (corpus BLEU).")
 
@@ -350,17 +369,27 @@ class CorpusBLEU(BaseBLEU):
                 if not ref_item.strip():
                     raise MetricComputationError("Reference is empty (corpus BLEU).")
                 ref_lists = [ref_item.lower().split()]
-            else:
+            elif isinstance(ref_item, Sequence):
                 # multiple references
                 if not ref_item:
                     raise MetricComputationError("Reference is empty (corpus BLEU).")
                 ref_lists = []
                 for r_line in ref_item:
+                    if not isinstance(r_line, str):
+                        raise MetricComputationError(
+                            "CorpusBLEU metric requires string 'reference' items, "
+                            f"got {type(r_line).__name__}"
+                        )
                     if not r_line.strip():
                         raise MetricComputationError(
                             "Encountered empty reference (corpus BLEU)."
                         )
                     ref_lists.append(r_line.lower().split())
+            else:
+                raise MetricComputationError(
+                    "CorpusBLEU metric requires each 'reference' entry to be a string "
+                    f"or a sequence of strings, got {type(ref_item).__name__}"
+                )
 
             all_candidates.append(candidate_tokens)
             all_references.append(ref_lists)
