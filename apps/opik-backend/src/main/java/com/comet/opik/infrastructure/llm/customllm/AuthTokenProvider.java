@@ -116,7 +116,10 @@ public class AuthTokenProvider {
             @NonNull @Config("llmProviderTokenAuth") LlmProviderTokenAuthConfig config, @NonNull Client client) {
         this.tokenCache = tokenCache;
         this.config = config;
-        this.destinationGuard = DestinationGuard.builder().mode(config.getDestinationGuard()).build();
+        this.destinationGuard = DestinationGuard.builder()
+                .mode(config.getDestinationGuard())
+                .allowedCidrs(config.getDestinationGuardAllowedCidrs())
+                .build();
         this.client = client;
         this.fetchTimeoutMillis = Math.toIntExact(config.getFetchTimeout().toMilliseconds());
         Meter meter = GlobalOpenTelemetry.get().getMeter("opik.llm_provider_token_auth");

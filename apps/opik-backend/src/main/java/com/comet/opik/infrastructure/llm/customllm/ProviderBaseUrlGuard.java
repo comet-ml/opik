@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure.llm.customllm;
 
 import com.comet.opik.api.LlmProvider;
+import com.comet.opik.infrastructure.net.AllowedCidrs;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.infrastructure.net.DestinationGuardException;
 import jakarta.ws.rs.BadRequestException;
@@ -36,13 +37,20 @@ public class ProviderBaseUrlGuard {
 
     private final DestinationGuard.Mode mode;
     private final DestinationGuard.Scheme scheme;
+    private final AllowedCidrs allowedCidrs;
     private final DestinationGuard destinationGuard;
 
     @Builder(toBuilder = true)
-    private ProviderBaseUrlGuard(@NonNull DestinationGuard.Mode mode, @NonNull DestinationGuard.Scheme scheme) {
+    private ProviderBaseUrlGuard(@NonNull DestinationGuard.Mode mode, @NonNull DestinationGuard.Scheme scheme,
+            AllowedCidrs allowedCidrs) {
         this.mode = mode;
         this.scheme = scheme;
-        this.destinationGuard = DestinationGuard.builder().mode(mode).scheme(scheme).build();
+        this.allowedCidrs = Objects.requireNonNullElse(allowedCidrs, AllowedCidrs.NONE);
+        this.destinationGuard = DestinationGuard.builder()
+                .mode(mode)
+                .scheme(scheme)
+                .allowedCidrs(this.allowedCidrs)
+                .build();
     }
 
     /**

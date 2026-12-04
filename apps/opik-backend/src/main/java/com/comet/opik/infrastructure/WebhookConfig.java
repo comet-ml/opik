@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure;
 
+import com.comet.opik.infrastructure.net.AllowedCidrs;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.infrastructure.redis.RedisStreamCodec;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -81,6 +82,10 @@ public class WebhookConfig implements StreamConfiguration {
     @Valid @JsonProperty
     @Builder.Default
     @NotNull private DestinationGuard.Mode destinationGuard = DestinationGuard.Mode.RELAXED;
+
+    @Valid @JsonProperty
+    @Builder.Default
+    @NotNull private AllowedCidrs destinationGuardAllowedCidrs = AllowedCidrs.NONE;
 
     /** Schemes allowed for webhook URLs, checked in strict mode only. */
     @Valid @JsonProperty

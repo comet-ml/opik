@@ -336,7 +336,7 @@ Use this option to add any other OpenAI API-compliant provider such as vLLM, etc
 </Tip>
 
 <Tip>
-  **Self-hosted deployments:** Every launch path defaults to `strict`, which allows only public `http`/`https` provider URLs. Set `LLM_PROVIDER_DESTINATION_GUARD=relaxed` if your provider runs on a private network, for example a local Ollama or vLLM server. Note that `relaxed` disables the SSRF protection on provider URLs, so it is only appropriate where provider configuration is restricted to trusted administrators. On Opik Cloud, the provider URL must be publicly reachable.
+  **Self-hosted deployments:** Every launch path defaults to `strict`, which allows only public `http`/`https` provider URLs. Set `LLM_PROVIDER_DESTINATION_GUARD=relaxed` if your provider runs on a private network, for example a local Ollama or vLLM server, or keep `strict` and [allow only its private addresses](#allowing-specific-private-addresses). Note that `relaxed` disables the SSRF protection on provider URLs, so it is only appropriate where provider configuration is restricted to trusted administrators. On Opik Cloud, the provider URL must be publicly reachable.
 </Tip>
 
 | Launch path | Default | How to change it |
@@ -355,7 +355,7 @@ component:
 
 Accepted values are `strict` and `relaxed` (case-insensitive). When the variable is unset, the default for your launch path applies. Any other value, including an empty one, stops the backend at startup with a configuration error, so a typo never silently turns the check off. Docker Compose is the one exception for an empty value: it treats it as unset and uses its `strict` default.
 
-The check applies to every LLM provider call except Vertex AI, including the built-in providers' default endpoints and the free model. Vertex AI calls go to Google's endpoint for the configured location through the Google client library, which this check doesn't cover. With `strict`, a provider host that your DNS resolves to a private address, for example through a private endpoint or an egress proxy, is refused; use `relaxed` for such networks.
+The check applies to every LLM provider call except Vertex AI, including the built-in providers' default endpoints and the free model. Vertex AI calls go to Google's endpoint for the configured location through the Google client library, which this check doesn't cover. With `strict`, a provider host that your DNS resolves to a private address, for example through a private endpoint or an egress proxy, is refused; [allow those addresses](#allowing-specific-private-addresses) or use `relaxed` for such networks.
 
 `LLM_PROVIDER_DESTINATION_SCHEME` sets which schemes `strict` mode accepts: `plaintext_or_tls` (the default on every launch path) allows `http` and `https`, as self-hosted model servers commonly run without TLS, and `https_only` allows `https` only. Values are case-insensitive, and any other value stops the backend at startup. `relaxed` mode doesn't check the scheme.
 
@@ -380,6 +380,27 @@ Provider calls are bounded on the backend by the settings below. The stream read
 A value outside its range, or limits that contradict each other, stops the backend at startup with a configuration error.
 
 Changing a provider's **URL** requires re-entering its API key (or token credentials), since stored secrets are only ever sent to the endpoint they were saved for.
+
+##### Allowing Specific Private Addresses
+
+To reach a provider on your private network without turning the check off, keep `strict` and list the provider's private addresses in `LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS`, as comma-separated CIDR ranges. `strict` then accepts a provider host when every address it resolves to is either public or inside one of these ranges.
+
+```yaml
+# Helm values: keep strict, but allow a provider reached through a private endpoint
+component:
+  backend:
+    env:
+      LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS: "10.20.30.40/32,10.20.30.41/32"
+```
+
+For Docker Compose, export it before starting: `LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS=10.20.30.40/32 ./opik.sh`.
+
+- Only ranges inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` and `fc00::/7` are accepted. Loopback, link-local and cloud metadata addresses can never be allowed.
+- Write a single address as `/32` (IPv4) or `/128` (IPv6). A range with bits set past its prefix length, such as `10.20.30.40/24`, is refused rather than read as `10.20.30.0/24`.
+- An invalid entry stops the backend at startup with a configuration error.
+- Keep the ranges tight: the provider's own addresses, or a subnet that holds only them. Listing the whole network your deployment runs in would let anyone who can configure a provider reach your databases and other internal services through it.
+
+`LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD_ALLOWED_CIDRS` and `LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD_ALLOWED_CIDRS` work the same way for token URLs and media URLs, and `WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS` for [webhook URLs](/self-host/configure/webhooks-and-admin-port). Each guard has its own list, so a range allowed for providers doesn't open media downloads or webhooks. The lists have no effect in `relaxed` mode.
 
 ##### Custom Headers
 
@@ -487,7 +508,7 @@ Opik refreshes a token when 25% of its lifetime remains.
 A provider uses either a static API key or a fetched token, never both. Saving a fetched-token configuration clears any stored static key, and switching back to a static key clears the stored token configuration. Changing the **Token URL** requires re-entering the credentials, since stored secrets are only ever sent to the endpoint they were saved for.
 
 <Tip>
-  **Self-hosted deployments:** Every launch path defaults to `strict`, which allows only public `https` token URLs. Set `LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD=relaxed` if you need a private or plain-`http` token URL (in the Helm chart under `component.backend.env`, or exported before `./opik.sh` for Docker Compose). Note that `relaxed` disables the SSRF protection on token URLs, so it is only appropriate where provider configuration is restricted to trusted administrators. On Opik Cloud, the token URL must be publicly reachable.
+  **Self-hosted deployments:** Every launch path defaults to `strict`, which allows only public `https` token URLs. Set `LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD=relaxed` if you need a private or plain-`http` token URL (in the Helm chart under `component.backend.env`, or exported before `./opik.sh` for Docker Compose). For a private `https` token URL you can keep `strict` instead and list its addresses in `LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD_ALLOWED_CIDRS`, as described in [Allowing Specific Private Addresses](#allowing-specific-private-addresses). Note that `relaxed` disables the SSRF protection on token URLs, so it is only appropriate where provider configuration is restricted to trusted administrators. On Opik Cloud, the token URL must be publicly reachable.
 </Tip>
 
 The same token configuration can also be managed through the [REST API](/reference/rest-api/llm-provider-key/store-llm-provider-api-key) in the `auth_config` field.
