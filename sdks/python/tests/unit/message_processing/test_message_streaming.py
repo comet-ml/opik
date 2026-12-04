@@ -309,3 +309,39 @@ def test_streamer__bounded_queue_overflows__evicted_messages_recorded_as_dropped
         assert tested.queue_size() == 2
     finally:
         tested.close(flush=False)
+
+
+def test_streamer__batched_span_fails_validation__recorded_as_dropped_and_others_sent(
+    fake_file_upload_manager, fake_replay_manager
+):
+    tracker = data_loss.DataLossTracker()
+    mock_message_processor = mock.Mock()
+    tested = streamer_constructors.construct_streamer(
+        message_processor=mock_message_processor,
+        n_consumers=1,
+        use_batching=True,
+        use_attachment_extraction=False,
+        file_uploader=fake_file_upload_manager,
+        max_queue_size=None,
+        fallback_replay_manager=fake_replay_manager,
+        data_loss_tracker=tracker,
+    )
+    try:
+        invalid_span, valid_span = fake_message_factory.fake_span_create_message_batch(
+            count=2, approximate_span_size=fake_message_factory.ONE_KILOBYTE
+        )
+        invalid_span.model = 123
+        tested.put(invalid_span)
+        tested.put(valid_span)
+
+        assert tested.flush(timeout=5) is True
+
+        dropped_messages, dropped_items, failures = tracker.drops_since((0, 0))
+        assert (dropped_messages, dropped_items) == (1, 1)
+        assert failures[0].message_type == "CreateSpanMessage"
+        assert failures[0].reason == data_loss.FailureReason.SERIALIZATION
+
+        sent_batch = mock_message_processor.process.call_args.args[0]
+        assert [span.id for span in sent_batch.batch] == [valid_span.span_id]
+    finally:
+        tested.close(flush=False)

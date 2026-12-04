@@ -2,7 +2,7 @@ from unittest import mock
 
 import pytest
 
-from opik.message_processing import messages
+from opik.message_processing import data_loss, messages
 from opik.message_processing.batching import batchers
 
 from ....testlib import fake_message_factory
@@ -127,11 +127,13 @@ def test_create_trace_message_batcher__add_duplicated_trace__previous_trace_is_n
 
 def test_create_trace_message_batcher__batch_creation_raises__accumulated_messages_are_cleared():
     batches = []
+    data_loss_tracker = data_loss.DataLossTracker()
 
     batcher = batchers.CreateTraceMessageBatcher(
         max_batch_size=5,
         flush_callback=batches.append,
         flush_interval_seconds=NOT_USED,
+        data_loss_tracker=data_loss_tracker,
     )
     for trace_message in fake_message_factory.fake_create_trace_message_batch(
         count=2, approximate_trace_size=1
@@ -148,3 +150,4 @@ def test_create_trace_message_batcher__batch_creation_raises__accumulated_messag
 
     assert batcher.is_empty()
     assert batches == []
+    assert data_loss_tracker.marker() == (2, 2)

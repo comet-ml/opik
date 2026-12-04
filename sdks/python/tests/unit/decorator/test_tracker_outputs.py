@@ -9,7 +9,9 @@ from unittest import mock
 import pydantic
 import pytest
 
+import opik
 from opik import context_storage, opik_context, rest_api, PromptType
+from opik.anonymizer import anonymizer
 from opik.api_objects import opik_client, trace, prompt
 from opik.decorator import generator_wrappers, tracker
 from opik.guardrails import tracing as guardrails_tracing
@@ -3259,6 +3261,68 @@ def test_track__span_with_invalid_model__only_that_span_is_dropped(fake_backend)
                         input={"x": "input-2", "model": "gpt-4o"},
                         output={"output": "inner-output-input-2"},
                         model="gpt-4o",
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        spans=[],
+                    )
+                ],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+class _FailingAnonymizer(anonymizer.Anonymizer):
+    def anonymize(self, data, **kwargs):
+        if data == {"x": "unsafe"}:
+            raise RuntimeError("anonymizer failed")
+        return data
+
+
+def test_track__anonymizer_raises_on_one_span__only_that_span_is_dropped(
+    fake_backend,
+):
+    @tracker.track
+    def f_inner(x):
+        return f"inner-output-{x}"
+
+    @tracker.track
+    def f_outer():
+        f_inner("unsafe")
+        f_inner("safe")
+        return "outer-output"
+
+    opik.hooks.add_anonymizer(_FailingAnonymizer())
+    try:
+        f_outer()
+        tracker.flush_tracker()
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f_outer",
+        input={},
+        output={"output": "outer-output"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f_outer",
+                input={},
+                output={"output": "outer-output"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_inner",
+                        input={"x": "safe"},
+                        output={"output": "inner-output-safe"},
                         start_time=ANY_BUT_NONE,
                         end_time=ANY_BUT_NONE,
                         spans=[],

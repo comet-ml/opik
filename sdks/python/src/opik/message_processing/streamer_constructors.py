@@ -78,8 +78,11 @@ def construct_streamer(
         for i in range(n_consumers)
     ]
 
+    data_loss_tracker = data_loss_tracker or data_loss.DataLossTracker()
     batch_manager = (
-        batch_manager_constuctors.create_batch_manager(message_queue_)
+        batch_manager_constuctors.create_batch_manager(
+            message_queue_, data_loss_tracker
+        )
         if use_batching
         else None
     )
@@ -93,7 +96,7 @@ def construct_streamer(
             use_attachment_extraction
         ),
         fallback_replay_manager=fallback_replay_manager,
-        data_loss_tracker=data_loss_tracker or data_loss.DataLossTracker(),
+        data_loss_tracker=data_loss_tracker,
     )
 
     return streamer_
