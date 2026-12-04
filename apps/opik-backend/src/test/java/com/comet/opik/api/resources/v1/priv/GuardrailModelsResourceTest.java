@@ -441,6 +441,16 @@ class GuardrailModelsResourceTest {
      * queues and cancels runs.
      */
     /** The row's last write moved past the grace period, so the next poll acts on the run if it is not reported. */
+    /** The run is older than the accept deadline, and was last written then. */
+    private void pastAcceptDeadline(GuardrailTrainingRun run) {
+        int updated = template.inTransaction(WRITE, handle -> handle
+                .createUpdate("UPDATE guardrail_training_runs SET created_at = TIMESTAMPADD(DAY, -4, NOW(6)), "
+                        + "last_updated_at = TIMESTAMPADD(DAY, -4, NOW(6)) WHERE id = :id")
+                .bind("id", run.id().toString())
+                .execute());
+        assertThat(updated).isOne();
+    }
+
     private void pastGrace(GuardrailTrainingRun run) {
         int updated = template.inTransaction(WRITE, handle -> handle
                 .createUpdate("UPDATE guardrail_training_runs SET last_updated_at = TIMESTAMPADD(HOUR, -1, NOW(6)) "
@@ -962,6 +972,57 @@ class GuardrailModelsResourceTest {
         // Nothing is in flight, so the model can be trained again.
         var second = retrain(workspace, id);
         assertThat(getRun(workspace, id, second).status()).isEqualTo(QUEUED);
+    }
+
+    @Test
+    @DisplayName("A queued run opik-inference has not accepted within the accept deadline fails for good, its dataset freed, and the model can be trained again")
+    void pollFailsAQueuedRunNotAcceptedWithinTheDeadline() {
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_PATH)).willReturn(aResponse().withStatus(401)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"unauthorized\",\"message\":\"unknown credential\","
+                        + "\"retryable\":false}}")));
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        assertThat(run.status()).isEqualTo(QUEUED);
+        assertThat(run.metadata().has("submitted_at")).isFalse();
+
+        // Earlier tests' runs past the grace period are submitted again by this poll, not the one counted below.
+        stubSubmit();
+        trainingService.poll();
+        wireMock.server().resetRequests();
+        pastAcceptDeadline(run);
+
+        assertThat(trainingService.poll()).isOne();
+
+        var failed = getRun(workspace, id, run.id());
+        assertThat(failed.status()).isEqualTo(FAILED);
+        assertThat(failed.statusMessage()).isEqualTo("Not accepted by opik-inference within 3 days");
+        assertThat(failed.metadata().path("retryable").asBoolean()).isFalse();
+        assertThat(failed.finishedAt()).isNotNull();
+        assertThat(keys(datasetKey(workspace, run.id()))).isEmpty();
+        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString()))));
+
+        var second = retrain(workspace, id);
+        assertThat(getRun(workspace, id, second).status()).isEqualTo(QUEUED);
+    }
+
+    @Test
+    @DisplayName("A run opik-inference accepted and then stopped reporting is submitted again however old it is")
+    void pollResubmitsAnAcceptedRunHoweverOld() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        assertThat(run.metadata().path("submitted_at").asText()).isNotBlank();
+
+        wireMock.server().resetRequests();
+        pastAcceptDeadline(run);
+        trainingService.poll();
+
+        assertThat(getRun(workspace, id, run.id()).status()).isEqualTo(QUEUED);
+        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString()))));
     }
 
     @Test

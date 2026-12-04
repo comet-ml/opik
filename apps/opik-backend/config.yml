@@ -3414,6 +3414,11 @@ guardrailsTraining:
   # Description: How long a run opik-inference does not report is left alone, counted from the row's last write, before
   #   a QUEUED one is submitted again and a RUNNING one is failed as lost; at least three pollIntervals
   lostGracePeriod: ${GUARDRAILS_TRAINING_LOST_GRACE_PERIOD:-2m}
+  # Default: 3d
+  # Description: How long a QUEUED run opik-inference has not accepted (every submit refused, or unanswered in time) is
+  #   submitted again, counted from the run's creation, before it is failed as not accepted; at least lostGracePeriod.
+  #   A run opik-inference accepted and holds in its own queue is not subject to it
+  acceptDeadline: ${GUARDRAILS_TRAINING_ACCEPT_DEADLINE:-3d}
   # Default: 20s
   # Description: The deadline of each call to opik-inference about a run (submit, status, cancel), retries included
   callDeadline: ${GUARDRAILS_TRAINING_CALL_DEADLINE:-20s}
