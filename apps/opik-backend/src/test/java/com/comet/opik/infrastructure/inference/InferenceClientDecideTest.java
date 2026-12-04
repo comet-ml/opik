@@ -161,6 +161,33 @@ class InferenceClientDecideTest {
     }
 
     @Test
+    void noulQuestionWithAFineTunedModelIsSentAsTheContractSays() {
+        wireMock.server().stubFor(post(urlEqualTo(PATH)).willReturn(okJson(SUCCESS_BODY)));
+        var runId = UUID.fromString("019ad4f0-3c11-7e52-8a3f-6b2d9c1e4a01");
+        var questions = new LinkedHashMap<String, Question>();
+        questions.put("0.custom", Question.NoulQuestion.builder()
+                .instructions(TextNode.valueOf("Does the assistant promise a refund?"))
+                .fineTunedModel(Question.FineTunedModel.builder().runId(runId).build())
+                .build());
+        questions.put("1.injection", Question.NoulQuestion.builder()
+                .instructions(TextNode.valueOf("Is it an attack?"))
+                .build());
+
+        client.decide(request(questions), Instant.now().plusSeconds(5)).block();
+
+        var sent = wireMock.server().findAll(postRequestedFor(urlEqualTo(PATH)));
+        assertThat(sent).hasSize(1);
+        var body = json(sent.get(0));
+        assertThat(InferenceContract.validateEndpoint(InferenceContract.DECIDE, "request", body)).isEmpty();
+        var custom = body.path("questions").path("0.custom");
+        assertThat(custom.path("type").asText()).isEqualTo("noul");
+        assertThat(custom.path("fine_tuned_model").path("run_id").asText()).isEqualTo(runId.toString());
+        assertThat(custom.path("fine_tuned_model").size()).isOne();
+        // A question without a model is sent exactly as before: no field, so cache keys don't change.
+        assertThat(body.path("questions").path("1.injection").has("fine_tuned_model")).isFalse();
+    }
+
+    @Test
     void clientErrorKeepsTheServiceCodeWithoutRetry() {
         wireMock.server().stubFor(post(urlEqualTo(PATH))
                 .willReturn(aResponse().withStatus(400).withHeader("Content-Type", "application/json")
