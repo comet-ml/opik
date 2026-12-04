@@ -184,6 +184,21 @@ expect "says why in the summary" "### Left [#11](https://github.com/comet-ml/opi
 run_closer env PR_OPERATION=created NEW_PR=20
 expect "without it, closes #11 as well" "pr close 11" "$calls"
 
+echo "with the failed calls listed, closes only an older PR where exactly the same calls failed"
+open_prs "$(pr 10 "${prefix}2026-12-01-00-30-00")" "$(pr 11 "${prefix}2026-12-02-00-30-00")" \
+  "$(pr 12 "${prefix}2026-12-02-00-30-01")" "$(pr 20 "${prefix}2026-12-03-00-30-00")"
+commits_of 10 "$bot_commit"
+commits_of 11 "$bot_commit"
+commits_of 12 "$bot_commit"
+printf '**%s (gemini), so those providers kept their current models.**\n' "$partial_note" >"$FIXTURES/body-10"
+printf '**%s (openai), so those providers kept their current models.**\n' "$partial_note" >"$FIXTURES/body-11"
+printf '**%s (gemini, openai), so those providers kept their current models.**\n' "$partial_note" >"$FIXTURES/body-12"
+run_closer env PR_OPERATION=created NEW_PR=20 CLOSE_ONLY_IF_BODY_HAS="$partial_note (gemini)"
+expect_status "exit code" 0
+expect "closes #10 (only gemini failed there too)" "pr close 10" "$calls"
+expect_not "keeps #11 (gemini worked there, so it may have newer gemini models)" "pr close 11" "$calls"
+expect_not "keeps #12 (the whole list has to match)" "pr close 12" "$calls"
+
 echo "ignores other branch prefixes, forks and newer PRs"
 open_prs "$(pr 14 "github-actions/NA-automatically-update-model-prices-file-2026-12-01")" \
   "$(pr 15 "${prefix}2026-12-01-00-30-00" true)" \

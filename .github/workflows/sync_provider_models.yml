@@ -134,7 +134,7 @@ jobs:
 
             Automated sync of LLM provider model definitions from source APIs and prices JSON.
 
-            ${{ steps.sync.outputs.exit_code == '3' && format('**{0}, so those providers kept their current models ([run log]({1}/{2}/actions/runs/{3})).**', env.PARTIAL_SYNC_NOTE, github.server_url, github.repository, github.run_id) || '' }}
+            ${{ steps.sync.outputs.exit_code == '3' && format('**{0} ({1}), so those providers kept their current models ([run log]({2}/{3}/actions/runs/{4})).**', env.PARTIAL_SYNC_NOTE, steps.sync.outputs.failed_api_calls, github.server_url, github.repository, github.run_id) || '' }}
 
             **Sync summary:**
             ```
@@ -175,9 +175,9 @@ jobs:
           GH_TOKEN: ${{ secrets.COMET_ACTION_CREATE_PR }}
           PR_OPERATION: ${{ steps.create_pr.outputs.pull-request-operation }}
           NEW_PR: ${{ steps.create_pr.outputs.pull-request-number }}
-          # A partial run kept the failed providers' models from main. An older PR from a full run may have
-          # newer models for them, so only older PRs that were partial too are closed.
-          CLOSE_ONLY_IF_BODY_HAS: ${{ steps.sync.outputs.exit_code == '3' && env.PARTIAL_SYNC_NOTE || '' }}
+          # A partial run kept the failed providers' models from main. An older PR where other calls failed, or none,
+          # may have newer models for them, so only older PRs where exactly the same calls failed are closed.
+          CLOSE_ONLY_IF_BODY_HAS: ${{ steps.sync.outputs.exit_code == '3' && format('{0} ({1})', env.PARTIAL_SYNC_NOTE, steps.sync.outputs.failed_api_calls) || '' }}
         run: .github/scripts/close-superseded-bot-prs.sh "$BRANCH_PREFIX"
 
       - name: Fail if a provider API call failed
