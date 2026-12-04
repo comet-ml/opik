@@ -144,7 +144,7 @@ Scan `.agents/` (source of truth):
 - ❌ A rules folder (`.agents/rules/`, `.claude/rules/`, `.cursor/rules/`): guidance belongs in `AGENTS.md`
 - ❌ `.claude/skills` is a real directory, not a symlink to `../.agents/skills`
 - ❌ An `AGENTS.md` with no `CLAUDE.md` symlink beside it (Claude Code would not load it)
-- ❌ A token or other secret written into `.mcp.json` instead of an environment variable
+- ❌ A token or other secret written into `.mcp.json`
 - ❌ Skills under `.claude/skills/` or `.cursor/skills/` instead of `.agents/skills/`
 
 **Guide (`AGENTS.md`) Misuse**

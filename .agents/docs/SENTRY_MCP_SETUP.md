@@ -1,7 +1,7 @@
 # Sentry MCP Configuration Guide
 
 The repo's `.mcp.json` connects to Sentry's official remote MCP server (`https://mcp.sentry.dev/mcp`) with OAuth.
-Claude Code and Cursor both read it (Cursor through `.cursor/mcp.json`). There is no token to create for the MCP.
+Claude Code and Cursor both read it (Cursor through `.cursor/mcp.json`). There is no token to create.
 
 ## Setup
 
@@ -21,21 +21,8 @@ committed `.mcp.json`.
 - Grouped counts across events, for example by message or release (`search_errors` with `count()`), up to 100 rows.
 - Traces (`get_trace_details`) and Seer analysis (`analyze_issue_with_seer`).
 
-It cannot page through **every** event of an issue: `search_issue_events` returns at most 100, with no cursor.
-
-## When a token is still needed
-
-`/analyze-sentry-issue` pages through all events of an issue with Sentry's REST API, which needs a personal token:
-
-1. Create a User Auth Token at <https://sentry.io/settings/account/api/auth-tokens/> with `org:read`,
-   `project:read` and `event:read`.
-2. Add it to `.env.local` (git-ignored; copy `.env.template` if you don't have one):
-
-   ```bash
-   SENTRY_ACCESS_TOKEN=your-user-auth-token-here
-   ```
-
-The MCP itself never needs this token.
+It does not page through every raw event of an issue (`search_issue_events` returns the newest 100), but the
+counts and distributions above are computed by Sentry over all events. `/analyze-sentry-issue` uses only these tools.
 
 ## Troubleshooting
 

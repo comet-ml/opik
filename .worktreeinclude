@@ -1,2 +1,0 @@
-# Git-ignored files Claude Code copies into a new worktree (the optional Sentry token).
-.env.local

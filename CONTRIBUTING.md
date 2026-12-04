@@ -189,7 +189,10 @@ install, generate or sync, and it works the same in every clone and git worktree
 - MCP servers: Atlassian (Jira), Sentry and Notion are the vendors' remote servers with OAuth: sign in once with
   `/mcp` in Claude Code (Cursor asks on first use). Slack's official server needs a registered Slack app, so it is
   not in `.mcp.json`: connect it in your agent (Claude Code: the Slack plugin), see `.agents/docs/SLACK_MCP_SETUP.md`.
-  GitHub goes through the `gh` CLI. No MCP server needs a token; never write one into `.mcp.json`: it is committed. For a personal server or override, use
+  GitHub goes through the `gh` CLI. No MCP server needs a token; never write one into `.mcp.json`: it is committed.
+- Claude Code asks once per checkout before it starts the servers in `.mcp.json`, and a repo cannot approve its own
+  servers. To approve them once for every clone and worktree, add this to your own `~/.claude/settings.json`:
+  `"enabledMcpjsonServers": ["Atlassian", "Sentry", "Notion", "Playwright", "chrome-devtools", "context7", "playwright-test"]`. For a personal server or override, use
   `claude mcp add --scope local` or your own `~/.cursor/mcp.json`.
 - Personal skills, agents and instructions do not go in the repo: use `~/.claude/` (or your tool's user folder)
   and `CLAUDE.local.md`, which is git-ignored.

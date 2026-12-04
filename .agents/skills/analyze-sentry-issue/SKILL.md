@@ -1,6 +1,6 @@
 ---
 name: analyze-sentry-issue
-description: "Triage a Sentry issue end to end: pull its events from the Sentry API, aggregate them, find the emitting code, diagnose the root cause and observability gaps, and propose fixes."
+description: "Triage a Sentry issue end to end through the Sentry MCP: aggregate its events, find the emitting code, diagnose the root cause and observability gaps, and propose fixes."
 disable-model-invocation: true
 ---
 
@@ -8,59 +8,55 @@ disable-model-invocation: true
 
 ## Overview
 
-Drive an end-to-end triage of a Sentry issue: pull all events directly from Sentry's REST API, aggregate, locate the emitting code, diagnose root cause and observability gaps, and propose concrete fixes (with code locations) the engineer can apply or ticket. This is a **guided runbook**, not just a data dump — at each step the workflow gives the engineer something to decide on, not just numbers.
+Drive an end-to-end triage of a Sentry issue: aggregate its events through the Sentry MCP, locate the emitting code, diagnose root cause and observability gaps, and propose concrete fixes (with code locations) the engineer can apply or ticket. This is a **guided runbook**, not just a data dump — at each step the workflow gives the engineer something to decide on, not just numbers.
 
-This is the canonical entry point for Sentry analysis in this repo. It uses the `SENTRY_ACCESS_TOKEN` from `.env.local` and Sentry's REST API directly.
+This is the canonical entry point for Sentry analysis in this repo. It uses only the Sentry MCP server in `.mcp.json` (OAuth, no token).
 
 ## Inputs
 
-- **Issue (required)**: a Sentry issue URL (e.g. `https://<org>.sentry.io/issues/<id>/?...`) **or** the bare numeric issue ID.
+- **Issue (required)**: a Sentry issue URL (e.g. `https://<org>.sentry.io/issues/<id>/?...`) **or** its short ID (e.g. `OPIK-PYTHON-SDK-KCB`).
 
 ## Workflow
 
 ### Phase 1 — Preflight
 
-1. Confirm `SENTRY_ACCESS_TOKEN` is present in `.env.local`. **Never echo the token.** If it is missing, say that a full event walk needs it ([.agents/docs/SENTRY_MCP_SETUP.md](../../../.agents/docs/SENTRY_MCP_SETUP.md)) and offer a lighter run through the Sentry MCP instead: issue details, `get_issue_tag_values`, and grouped `count()` with `search_errors` (up to 100 rows, no full enumeration).
-2. If a URL was supplied, extract:
-   - numeric issue ID,
-   - organization slug (host prefix before `.sentry.io`).
-3. **Token-handling rules** (apply for the entire workflow):
-   - Read the token from `.env.local` or the environment, never from a config file.
-   - Never put the token in argv (e.g., `curl -H "Authorization: Bearer $TOKEN"` leaks it via `ps`). Set the header in code via the language's HTTP client (e.g. Python `urllib.request`, Node `fetch`), or use a temporary header file (`curl -H @file`, mode 600) deleted afterward.
-   - Never log the token, never paste it into reports.
+1. The Sentry MCP tools must be available. If they are not, ask the engineer to sign in (`/mcp` in Claude Code, see
+   [.agents/docs/SENTRY_MCP_SETUP.md](../../../.agents/docs/SENTRY_MCP_SETUP.md)) and stop.
+2. Pass the issue URL as-is to the tools that accept `issueUrl`. With a short ID, get the organization slug and region
+   URL from `find_organizations`.
 
-### Phase 2 — Fetch all events
+### Phase 2 — Gather
 
-Page through `GET https://us.sentry.io/api/0/issues/<issue_id>/events/?full=false&limit=100` with `Authorization: Bearer $SENTRY_ACCESS_TOKEN`, following the `Link: rel="next"; results="true"; cursor=...` header.
+Sentry computes counts and distributions on its side over **all** of the issue's events, so prefer those to raw events:
 
-> ⚠️ The host is hardcoded to the US region (`us.sentry.io`) because that's where Comet's Sentry org lives. If you're on the EU region (`de.sentry.io`) or a self-hosted Sentry, swap in `$SENTRY_HOST` from `.env.local` — otherwise the call will silently hit the wrong API and either fail auth or return empty results.
-
-**Default cap: ~3 pages (300 events).** Distinct-message and tag distributions converge fast; pulling thousands of events per analysis is rarely necessary and slows the workflow. Bump the cap (and tell the engineer you're doing so) only when:
-
-- the early sample looks unrepresentative — e.g., one message dominates and the tail is unclear, or top users haven't stabilized;
-- the issue's reported `count` is large *and* the question being asked actually depends on the long tail (e.g., "which rare exception types are hiding in here?").
-
-Capture per event: `eventID`, `message`, `title`, `user.id` (nullable — treat missing as `<no-user>`), `release` (nullable — treat missing as `<no-release>`), and `tags`. Note: Sentry returns `tags` as an array of `{key, value}` objects; normalize it into a `{key: value}` dict before any tag aggregation in Phase 3.
+- **Issue details** (`get_issue_details`): title, total event count, users affected, first/last seen, project,
+  culprit, and the latest event's stack trace.
+- **Distributions over all events** (`get_issue_tag_values`): `release`, `user`, `environment`, and any tag the URL
+  filter mentions or that is obviously relevant (`cli_command`, `installation_type`, `os_type`, `python_version`, …).
+- **Grouped counts over all events** (`search_errors` with query `issue:<SHORT-ID>`, sorted by `-count()`): group by
+  `error.type`, `message`, `user` or `release` with `count()` and `count_unique(user)`. Returns up to 100 groups.
+- **A sample of raw events** (`search_issue_events`, newest first, at most 100): only to read messages whose variable
+  parts (IDs, paths, timestamps) make each one unique, so grouping by `message` returns many groups of 1. Say in the
+  report that message patterns come from the newest 100 events.
 
 ### Phase 3 — Aggregate
 
 Compute and present:
 
-- **Total events fetched** vs. issue's reported `count` (mismatch hints at unindexed pagination or pruning).
-- **Distinct event messages** (top 15 with counts). **This is the most important output** — Sentry groups by log message *template*, so a single "issue" often contains many distinct exception types whose differences are hidden in the issue title.
+- **Distinct event messages** (top 15 with counts). **This is the most important output** — Sentry groups by log message *template*, so a single "issue" often contains many distinct exception types whose differences are hidden in the issue title. Use the grouped counts; when messages embed variable parts, normalize them (replace IDs, paths and timestamps with placeholders) on the event sample.
 - **Pattern extraction** for common shapes:
   - `KeyError: '<X>'` → which key was missing (count by key).
-  - `<ExceptionType>: ...` → exception-type distribution.
+  - `<ExceptionType>: ...` → exception-type distribution (`error.type` grouped counts).
   - HTTP status codes, file paths, named entities — only when an obvious pattern stands out.
-- **Top users** (top 10). Flag named accounts vs. anonymous `default_*` IDs. Per-user-per-day clustering matters: if one user fires N events in one minute, it's typically a single broken run iterating a dataset, not N independent failures.
+- **Top users** (top 10, from the `user` distribution). Flag named accounts vs. anonymous `default_*` IDs. Per-user-per-day clustering matters: if one user fires N events in one minute, it's typically a single broken run iterating a dataset, not N independent failures.
 - **Release distribution** — does the issue track a regression, or is it spread across many releases (suggesting it's not version-gated)?
-- **Tag distributions** for any tag the URL filter mentions or that is obviously relevant: `cli_command`, `installation_type`, `os_type`, `python_version`, `environment`, etc.
+- **Tag distributions** for the tags gathered in Phase 2.
 
 ### Phase 4 — Locate the emitting code
 
 Sentry's title is often a log string emitted by the application, not the actual exception. Find where it comes from.
 
-The Sentry project the issue belongs to (returned by the API as `project.slug`, or visible in the issue's "Project" field) tells you which codebase area emitted the event. Map it to the corresponding subtree by purpose: backend service → `apps/opik-backend/` (Java), frontend app → `apps/opik-frontend/` (TypeScript/React), Python SDKs → `sdks/python/` or `sdks/opik_optimizer/`, TypeScript SDK → `sdks/typescript/`. If the project name doesn't make the mapping obvious, ask the engineer.
+The Sentry project the issue belongs to (in the issue details, or the issue's "Project" field) tells you which codebase area emitted the event. Map it to the corresponding subtree by purpose: backend service → `apps/opik-backend/` (Java), frontend app → `apps/opik-frontend/` (TypeScript/React), Python SDKs → `sdks/python/` or `sdks/opik_optimizer/`, TypeScript SDK → `sdks/typescript/`. If the project name doesn't make the mapping obvious, ask the engineer.
 
 Steps:
 
@@ -127,7 +123,7 @@ Final summary should be **short and decision-oriented**, not a data dump:
 
 ## Notes
 
-- See [.agents/docs/SENTRY_MCP_SETUP.md](../../../.agents/docs/SENTRY_MCP_SETUP.md) for the MCP sign-in and the token this skill uses.
+- See [.agents/docs/SENTRY_MCP_SETUP.md](../../../.agents/docs/SENTRY_MCP_SETUP.md) for the MCP sign-in.
 
 ### Python SDK priors
 
