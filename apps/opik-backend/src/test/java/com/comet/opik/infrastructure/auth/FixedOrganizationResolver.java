@@ -30,6 +30,11 @@ public class FixedOrganizationResolver implements OrganizationResolver {
     }
 
     @Override
+    public Mono<String> organizationIdOrError() {
+        return organizationId();
+    }
+
+    @Override
     public Mono<String> requireOrganizationAdmin() {
         return Mono.error(ForbiddenException::new);
     }

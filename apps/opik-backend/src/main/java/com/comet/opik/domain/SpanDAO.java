@@ -54,6 +54,8 @@ import reactor.core.publisher.Mono;
 import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
 
+import javax.annotation.Nullable;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Arrays;
@@ -129,7 +131,9 @@ public class SpanDAO {
     // The old_span read carries the <id_weeks> bound, see SELECT_TARGET_PROJECTS_FOR_SPANS.
     // total_estimated_cost_version comes from the row the cost comes from: a 0 cost can carry a version now (a free
     // organization row, a failed price load), so picking the two separately could label a cost with another's version.
-    // When both costs are 0 the cost is the same either way, so the version that says how it was priced wins.
+    // When both costs are 0 the cost is the same either way, so the version that says how it was priced wins, unless
+    // the client sent the 0: its blank version is what marks a cost the client set, and it's blank like an unpriced 0,
+    // so only cost_from_client tells the two apart.
     private static final String INSERT = """
             INSERT INTO spans (
                 id,
@@ -221,7 +225,7 @@ public class SpanDAO {
                 ) as total_estimated_cost,
                 multiIf(
                     old_span.total_estimated_cost > 0, old_span.total_estimated_cost_version,
-                    new_span.total_estimated_cost > 0, new_span.total_estimated_cost_version,
+                    new_span.total_estimated_cost > 0 OR new_span.cost_from_client, new_span.total_estimated_cost_version,
                     notEmpty(old_span.total_estimated_cost_version), old_span.total_estimated_cost_version,
                     new_span.total_estimated_cost_version
                 ) as total_estimated_cost_version,
@@ -285,6 +289,7 @@ public class SpanDAO {
                     :provider as provider,
                     toDecimal128(:total_estimated_cost, 12) as total_estimated_cost,
                     :total_estimated_cost_version as total_estimated_cost_version,
+                    <if(cost_from_client)> true <else> false <endif> as cost_from_client,
                     :tags as tags,
                     mapFromArrays(:usage_keys, :usage_values) as usage,
                     :error_info as error_info,
@@ -404,7 +409,9 @@ public class SpanDAO {
      */
     //TODO: refactor to implement proper conflict resolution
     // The old_span read carries the <id_weeks> bound, see SELECT_TARGET_PROJECTS_FOR_SPANS.
-    // total_estimated_cost_version comes from the row the cost comes from, as in INSERT.
+    // The cost and its version are the update's whenever it sets them, even at 0, as UPDATE writes them: a cost the
+    // client sent or the organization's rows priced is a real 0, not a missing price. An update that can't price the
+    // span sets neither, or only the version that marks it, and keeps the stored cost.
     private static final String PARTIAL_INSERT = """
             INSERT INTO spans (
                 id, project_id, workspace_id, trace_id, parent_span_id, name, type,
@@ -473,17 +480,8 @@ public class SpanDAO {
                     LENGTH(old_span.provider) > 0, old_span.provider,
                     new_span.provider
                 ) as provider,
-                multiIf(
-                    new_span.total_estimated_cost > 0, new_span.total_estimated_cost,
-                    old_span.total_estimated_cost > 0, old_span.total_estimated_cost,
-                    new_span.total_estimated_cost
-                ) as total_estimated_cost,
-                multiIf(
-                    new_span.total_estimated_cost > 0, new_span.total_estimated_cost_version,
-                    old_span.total_estimated_cost > 0, old_span.total_estimated_cost_version,
-                    notEmpty(new_span.total_estimated_cost_version), new_span.total_estimated_cost_version,
-                    old_span.total_estimated_cost_version
-                ) as total_estimated_cost_version,
+                <if(total_estimated_cost)> new_span.total_estimated_cost <else> old_span.total_estimated_cost <endif> as total_estimated_cost,
+                <if(total_estimated_cost_version)> new_span.total_estimated_cost_version <else> old_span.total_estimated_cost_version <endif> as total_estimated_cost_version,
                 multiIf(
                     notEmpty(new_span.tags), new_span.tags,
                     notEmpty(old_span.tags), old_span.tags,
@@ -2202,6 +2200,9 @@ public class SpanDAO {
             var template = newInsertTemplate(workspaceId, userName);
             var idWeeks = idWeeks(Set.of(span.id()));
             idWeeks.ifPresent(_ -> template.add("id_weeks", true));
+            if (span.totalEstimatedCost() != null) {
+                template.add("cost_from_client", true);
+            }
             var statement = connection.createStatement(template.render())
                     .bind("id", span.id())
                     .bind("project_id", span.projectId())
@@ -2472,7 +2473,9 @@ public class SpanDAO {
                 .ifPresent(errorInfo -> statement.bind("error_info", JsonUtils.readTree(errorInfo).toString()));
 
         cost.ifPresent(spanCost -> {
-            statement.bind("total_estimated_cost", spanCost.cost().toString());
+            if (spanCost.cost() != null) {
+                statement.bind("total_estimated_cost", spanCost.cost().toString());
+            }
             statement.bind("total_estimated_cost_version", spanCost.version());
         });
 
@@ -2526,10 +2529,12 @@ public class SpanDAO {
         Optional.ofNullable(spanUpdate.errorInfo())
                 .ifPresent(errorInfo -> template.add("error_info", JsonUtils.readTree(errorInfo).toString()));
 
-        if (cost.isPresent()) {
-            template.add("total_estimated_cost", "total_estimated_cost");
+        cost.ifPresent(spanCost -> {
+            if (spanCost.cost() != null) {
+                template.add("total_estimated_cost", "total_estimated_cost");
+            }
             template.add("total_estimated_cost_version", "total_estimated_cost_version");
-        }
+        });
         Optional.ofNullable(spanUpdate.ttft())
                 .ifPresent(ttft -> template.add("ttft", ttft));
         Optional.ofNullable(spanUpdate.source())
@@ -2871,6 +2876,8 @@ public class SpanDAO {
                 getValue(exclude, SpanField.PROVIDER, row, SpanField.PROVIDER.getValue(), String.class), null);
 
         JsonNode metadata = getMetadataWithProvider(row, exclude, provider);
+        String costVersion = StringUtils.defaultIfBlank(getValue(exclude, SpanField.TOTAL_ESTIMATED_COST_VERSION, row,
+                "total_estimated_cost_version", String.class), null);
 
         return Span.builder()
                 .id(row.get("id", UUID.class))
@@ -2901,14 +2908,14 @@ public class SpanDAO {
                 .model(StringUtils.defaultIfBlank(getValue(exclude, SpanField.MODEL, row, "model", String.class),
                         null))
                 .provider(provider)
+                // A stored 0 is a missing price, except one the organization's rows priced: that span is free
                 .totalEstimatedCost(
                         Optional.ofNullable(getValue(exclude, SpanField.TOTAL_ESTIMATED_COST, row,
                                 "total_estimated_cost", BigDecimal.class))
-                                .filter(value -> value.compareTo(BigDecimal.ZERO) > 0)
+                                .filter(value -> value.compareTo(BigDecimal.ZERO) > 0
+                                        || CostVersion.isOrganizationPriced(costVersion))
                                 .orElse(null))
-                .totalEstimatedCostVersion(
-                        StringUtils.defaultIfBlank(getValue(exclude, SpanField.TOTAL_ESTIMATED_COST_VERSION, row,
-                                "total_estimated_cost_version", String.class), null))
+                .totalEstimatedCostVersion(costVersion)
                 .feedbackScores(Optional
                         .ofNullable(getValue(exclude, SpanField.FEEDBACK_SCORES, row, "feedback_scores_list",
                                 List.class))
@@ -3040,7 +3047,8 @@ public class SpanDAO {
                 .onErrorResume(ErrorUtils::isMalformedJsonPath, e -> Flux.empty());
     }
 
-    private record SpanCost(BigDecimal cost, String version) {
+    // A null cost writes only the version and keeps the stored cost.
+    record SpanCost(@Nullable BigDecimal cost, String version) {
     }
 
     // A cost the client sent always wins, even 0, and gets a blank version.
@@ -3059,8 +3067,9 @@ public class SpanDAO {
     }
 
     // An update recomputes the cost only for a span whose cost the client never set, and only when the new cost is
-    // positive or the organization's rows set it, so a missing price never wipes a cost already stored.
-    private Optional<SpanCost> costToWrite(SpanUpdate spanUpdate, boolean manualCostExists, PriceLayers priceLayers) {
+    // positive or the organization's rows set it, so a missing price never wipes a cost already stored. When the
+    // organization's prices failed to load, a span with usage still gets the 1.1;fb mark, so it can be found later.
+    static Optional<SpanCost> costToWrite(SpanUpdate spanUpdate, boolean manualCostExists, PriceLayers priceLayers) {
         if (spanUpdate.totalEstimatedCost() != null) {
             return Optional.of(new SpanCost(spanUpdate.totalEstimatedCost(), ""));
         }
@@ -3069,11 +3078,14 @@ public class SpanDAO {
         }
         var priced = CostService.price(spanUpdate.model(), spanUpdate.provider(), spanUpdate.usage(),
                 spanUpdate.metadata(), priceLayers);
-        if (priced.cost().signum() <= 0 && priced.source() != CostSource.ORGANIZATION) {
-            return Optional.empty();
+        var version = CostVersion.of(priced, priceLayers, spanUpdate.usage());
+        if (priced.cost().signum() > 0 || priced.source() == CostSource.ORGANIZATION) {
+            return Optional.of(new SpanCost(priced.cost(), version));
         }
-        return Optional.of(new SpanCost(priced.cost(),
-                CostVersion.of(priced, priceLayers, spanUpdate.usage())));
+        if (CostVersion.isLoadFailed(version)) {
+            return Optional.of(new SpanCost(null, version));
+        }
+        return Optional.empty();
     }
 
     private Flux<? extends Result> findSpanStream(int limit, SpanSearchCriteria criteria, Connection connection) {

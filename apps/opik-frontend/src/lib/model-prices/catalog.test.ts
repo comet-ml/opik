@@ -276,6 +276,37 @@ describe("buildCatalog", () => {
       ).toEqual([["gpt-4.1-mini", "override"]]);
     });
 
+    it("ranks an override found by the built-in's exact name above longer names", () => {
+      const catalog = buildCatalog(
+        [
+          ...azure,
+          {
+            model: "azure/gpt-4.1-mini-2025-04-14",
+            provider: "azure",
+            input_price: "0.4",
+          },
+        ],
+        [
+          {
+            model: "gpt-4.1-mini",
+            provider: "azure",
+            kind: "fixed",
+            input_price: "0.3",
+          },
+        ],
+      );
+      const search = "azure/gpt-4.1-mini";
+
+      expect(
+        sortCatalog(filterCatalog(catalog, { search }), "asc", search).map(
+          (entry) => [entry.model, entry.type],
+        ),
+      ).toEqual([
+        ["gpt-4.1-mini", "override"],
+        ["azure/gpt-4.1-mini-2025-04-14", "default"],
+      ]);
+    });
+
     it("replaces every built-in that prices the same spans", () => {
       const catalog = buildCatalog(
         [

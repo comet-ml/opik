@@ -5,6 +5,9 @@ import { PROVIDER_TYPE } from "@/types/providers";
 
 export { PRICE_UNIT_SUFFIX, formatPrice } from "@/shared/CostBreakdown/format";
 
+export const RESTORE_DEFAULTS_LABEL = "Restore all defaults";
+export const DELETE_MODEL_LABEL = "Delete model";
+
 // LiteLLM splits some providers into several names (vertex_ai-language-models,
 // bedrock_converse, ollama_chat); each family has one logo.
 const PROVIDER_FAMILIES: [string, PROVIDER_TYPE][] = [

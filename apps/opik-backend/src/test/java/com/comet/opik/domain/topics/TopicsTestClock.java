@@ -9,11 +9,11 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 
 /** A clock that stands still until a test moves it, so every deadline, time left and age the tick uses is exact. */
-final class TopicsTestClock extends Clock {
+public final class TopicsTestClock extends Clock {
 
     private volatile Instant now;
 
-    TopicsTestClock(Instant now) {
+    public TopicsTestClock(Instant now) {
         this.now = now;
     }
 
@@ -24,6 +24,10 @@ final class TopicsTestClock extends Clock {
 
     void advance(Duration duration) {
         now = now.plus(duration);
+    }
+
+    public void set(Instant instant) {
+        now = instant;
     }
 
     @Override

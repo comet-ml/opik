@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="454" height="204" viewBox="0 0 454 204" fill="none">
+<defs><symbol id="pie" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="#65758B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/></symbol>
+<symbol id="eye" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="#65758B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol></defs>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+<rect x="0.5" y="0.5" width="179" height="147" rx="4" fill="#F1F2FE" stroke="#5154F5"/>
+<rect x="8" y="8" width="16" height="16" rx="4" fill="#5154F5"/>
+<text x="16" y="19.5" text-anchor="middle" font-size="10" font-weight="500" fill="#FFFFFF">1</text>
+<text x="8" y="40" font-size="12" font-weight="500" fill="#373D4E">Refund requests</text>
+<use href="#pie" x="8" y="48"/>
+<text x="20" y="56.5" font-size="10" fill="#65758B">24% share (↑6pp)</text>
+<use href="#eye" x="115.6" y="48"/>
+<text x="127.6" y="56.5" font-size="10" fill="#65758B">Oct 03</text>
+<rect x="184.5" y="0.5" width="269" height="87" rx="4" fill="#FCFCFD" stroke="#E4EAF1"/>
+<rect x="192" y="8" width="16" height="16" rx="4" fill="#E4EAF1"/>
+<text x="200" y="19.5" text-anchor="middle" font-size="10" font-weight="500" fill="#373D4E">2</text>
+<text x="192" y="40" font-size="12" font-weight="500" fill="#373D4E">Order tracking</text>
+<use href="#pie" x="192" y="48"/>
+<text x="204" y="56.5" font-size="10" fill="#65758B">18% share</text>
+<use href="#eye" x="260.4" y="48"/>
+<text x="272.4" y="56.5" font-size="10" fill="#65758B">Oct 02</text>
+<rect x="184.5" y="92.5" width="269" height="55" rx="4" fill="#FCFCFD" stroke="#E4EAF1"/>
+<rect x="192" y="100" width="16" height="16" rx="4" fill="#E4EAF1"/>
+<text x="200" y="111.5" text-anchor="middle" font-size="10" font-weight="500" fill="#373D4E">3</text>
+<text x="192" y="132" font-size="12" font-weight="500" fill="#373D4E">Payment issues</text>
+<rect x="0.5" y="152.5" width="147" height="51" rx="4" fill="#FCFCFD" stroke="#E4EAF1"/>
+<rect x="8" y="160" width="16" height="16" rx="4" fill="#E4EAF1"/>
+<text x="16" y="171.5" text-anchor="middle" font-size="10" font-weight="500" fill="#373D4E">4</text>
+<text x="8" y="192" font-size="12" font-weight="500" fill="#373D4E">Returns</text>
+<rect x="152.5" y="152.5" width="149" height="51" rx="4" fill="#FCFCFD" stroke="#E4EAF1"/>
+<rect x="160" y="160" width="16" height="16" rx="4" fill="#E4EAF1"/>
+<text x="168" y="171.5" text-anchor="middle" font-size="10" font-weight="500" fill="#373D4E">5</text>
+<text x="160" y="192" font-size="12" font-weight="500" fill="#373D4E">Promo codes</text>
+<rect x="306.5" y="152.5" width="147" height="51" rx="4" fill="#FCFCFD" stroke="#E4EAF1"/>
+<rect x="314" y="160" width="16" height="16" rx="4" fill="#E4EAF1"/>
+<text x="322" y="171.5" text-anchor="middle" font-size="10" font-weight="500" fill="#373D4E">6</text>
+<text x="314" y="192" font-size="12" font-weight="500" fill="#373D4E">Gift cards</text>
+<rect x="378.5" y="181.5" width="25" height="13" rx="3" fill="#F8FAFC" stroke="#E4EAF1"/>
+<text x="382.0" y="191.5" font-size="10" font-weight="500" fill="#373D4E">New</text>
+</g></svg>

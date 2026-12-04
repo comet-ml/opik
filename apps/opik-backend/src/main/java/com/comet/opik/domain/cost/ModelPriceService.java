@@ -4,27 +4,30 @@ import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.infrastructure.FeatureFlags;
+import com.comet.opik.infrastructure.ModelPricesConfig;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.comet.opik.infrastructure.cache.CacheEvict;
+import com.comet.opik.infrastructure.cache.CachePut;
 import com.comet.opik.infrastructure.cache.Cacheable;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
+import com.comet.opik.utils.Offload;
 import com.google.inject.ImplementedBy;
 import com.google.inject.Singleton;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.LongCounter;
 import jakarta.inject.Inject;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.jdbi.v3.core.statement.SqlStatements;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import reactor.util.context.ContextView;
+import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.time.Duration;
-import java.util.concurrent.atomic.AtomicLong;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
@@ -48,10 +51,15 @@ public interface ModelPriceService {
 
     /**
      * The price layers the current workspace's spans are priced with: its organization's rows, or built-in only.
-     * Never fails: prices that can't be loaded in time give {@link PriceLayers#LOAD_FAILED}.
+     * Never fails: an organization lookup that failed, or prices that can't be loaded in time, give
+     * {@link PriceLayers#LOAD_FAILED}.
      */
     Mono<PriceLayers> layersFor();
 
+    /**
+     * Prices the request with the layers {@link #layersFor()} would give, but errors when the organization lookup or
+     * its prices fail, rather than answering with built-in prices as if the organization had no rows.
+     */
     Mono<CustomModelPriceResolution> resolve(CustomModelPriceResolveRequest request);
 }
 
@@ -59,29 +67,36 @@ public interface ModelPriceService {
 @Slf4j
 class ModelPriceServiceImpl implements ModelPriceService {
 
-    static final Duration LOAD_TIMEOUT = Duration.ofSeconds(2);
-    private static final Duration LOAD_FAILURE_LOG_INTERVAL = Duration.ofMinutes(1);
     private static final LongCounter LOAD_FAILURES = GlobalOpenTelemetry.get().getMeter("opik.cost")
-            .counterBuilder("opik.cost.model_prices.load_failures")
+            .counterBuilder("opik.cost.model_prices.load_failures_total")
             .setDescription("""
                     Model price lookups (span writes and LLM-as-judge spend limits) that used built-in prices \
-                    because the organization's prices failed to load""")
+                    because the organization, or its prices, failed to load""")
             .build();
 
     private final TransactionTemplate transactionTemplate;
     private final OrganizationResolver organizationResolver;
     private final FeatureFlags featureFlags;
     private final ModelPriceStore store;
-    private final AtomicLong lastLoadFailureLoggedAt = new AtomicLong();
+    private final Duration loadTimeout;
+    private final int loadQueryTimeoutSeconds;
 
     @Inject
     ModelPriceServiceImpl(@NonNull TransactionTemplate transactionTemplate, @NonNull IdGenerator idGenerator,
             @NonNull OrganizationResolver organizationResolver,
-            @NonNull FeatureFlags featureFlags) {
+            @NonNull FeatureFlags featureFlags,
+            @NonNull @Config("modelPrices") ModelPricesConfig config) {
         this.transactionTemplate = transactionTemplate;
         this.organizationResolver = organizationResolver;
         this.featureFlags = featureFlags;
         this.store = new ModelPriceStore(idGenerator::generateId);
+        this.loadTimeout = config.getLoadTimeout().toJavaDuration();
+        this.loadQueryTimeoutSeconds = queryTimeoutSeconds(loadTimeout);
+    }
+
+    // JDBC takes whole seconds and reads 0 as no timeout, so a load timeout under a second rounds up to one
+    static int queryTimeoutSeconds(Duration loadTimeout) {
+        return Math.toIntExact(Math.max(1, Math.ceilDiv(loadTimeout.toMillis(), 1000)));
     }
 
     // Returning a value even for an organization with no rows matters: the cache never stores an empty Mono, and most
@@ -89,80 +104,95 @@ class ModelPriceServiceImpl implements ModelPriceService {
     @Override
     @Cacheable(name = CACHE_NAME, key = "'organization-' + $organizationId", returnType = ModelPriceList.class)
     public Mono<ModelPriceList> findOrganizationList(@NonNull String organizationId) {
-        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY,
-                handle -> store.load(handle, organizationId)))
-                .subscribeOn(Schedulers.boundedElastic());
+        return Offload.blocking(() -> transactionTemplate.inTransaction(READ_ONLY, handle -> {
+            // A caller that times out only stops waiting, so without this a slow query would keep its connection
+            handle.configure(SqlStatements.class, statements -> statements.setQueryTimeout(loadQueryTimeoutSeconds));
+            return store.load(handle, organizationId);
+        }));
     }
 
-    // A Mono, not a plain value, so the cache interceptor evicts inside the chain, before the response goes out; a
-    // plain method evicts later in the background. A read that loaded the old list before this save committed can
-    // still cache it after the eviction, and it stays until the model_prices TTL ends it.
     @Override
-    @CacheEvict(name = CACHE_NAME, key = "'organization-' + $organizationId")
     public Mono<ModelPriceReplaceResult> replaceAll(@NonNull String organizationId,
             @NonNull ModelPriceReplaceRequest request,
             @NonNull String userName) {
-        return Mono.fromCallable(() -> {
+        return Offload.blocking(() -> {
             var validation = validate(request);
-            var result = transactionTemplate.inTransaction(WRITE, handle -> store.replaceAll(handle, organizationId,
-                    validation.rows(), request.expectedVersion(), userName));
+            var saved = transactionTemplate.inTransaction(WRITE, handle -> {
+                var result = store.replaceAll(handle, organizationId, validation.rows(), request.expectedVersion(),
+                        userName);
+                return SavedList.builder()
+                        .result(result.toBuilder().warnings(validation.warnings()).build())
+                        .list(store.load(handle, organizationId))
+                        .build();
+            });
+            var result = saved.result();
             if (result.saved()) {
                 log.info("Replaced model prices, organization '{}', version '{}'", organizationId, result.version());
             } else {
                 log.info("Model prices unchanged, organization '{}', version '{}'", organizationId, result.version());
             }
-            return result.toBuilder().warnings(validation.warnings()).build();
-        }).subscribeOn(Schedulers.boundedElastic());
+            return saved;
+        }).flatMap(saved -> cacheList(organizationId, saved.list()).thenReturn(saved.result()));
+    }
+
+    @Builder(toBuilder = true)
+    private record SavedList(@NonNull ModelPriceReplaceResult result, @NonNull ModelPriceList list) {
+    }
+
+    // @CachePut writes the saved list rather than evicting it, so the organization's next span batches don't all miss
+    // the cache at once and each read MySQL. Not private, or Guice can't intercept it and nothing is written. A Mono,
+    // so the write happens before the response goes out. A read that loaded the old list before this save committed
+    // can still overwrite it, until the model_prices TTL ends it.
+    @CachePut(name = CACHE_NAME, key = "'organization-' + $organizationId")
+    Mono<ModelPriceList> cacheList(String organizationId, ModelPriceList list) {
+        return Mono.just(list);
     }
 
     @Override
     public Mono<ModelPriceReplaceResult> previewReplaceAll(@NonNull String organizationId,
             @NonNull ModelPriceReplaceRequest request) {
-        return Mono.fromCallable(() -> {
+        return Offload.blocking(() -> {
             var validation = validate(request);
             return transactionTemplate.inTransaction(READ_ONLY, handle -> store.previewReplaceAll(handle,
                     organizationId, validation.rows(), request.expectedVersion()))
                     .toBuilder()
                     .warnings(validation.warnings())
                     .build();
-        }).subscribeOn(Schedulers.boundedElastic());
+        });
     }
 
     @Override
     public Mono<ModelPriceRows> findRows(@NonNull String organizationId) {
-        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY,
-                handle -> store.findRows(handle, organizationId)))
-                .subscribeOn(Schedulers.boundedElastic());
+        return Offload.blocking(() -> transactionTemplate.inTransaction(READ_ONLY,
+                handle -> store.findRows(handle, organizationId)));
     }
 
     @Override
     public Mono<ModelPriceHistoryPage> findHistory(@NonNull String organizationId, int page, int size) {
-        return Mono.fromCallable(() -> transactionTemplate.inTransaction(READ_ONLY,
-                handle -> store.findHistory(handle, organizationId, page, size)))
-                .subscribeOn(Schedulers.boundedElastic());
+        return Offload.blocking(() -> transactionTemplate.inTransaction(READ_ONLY,
+                handle -> store.findHistory(handle, organizationId, page, size)));
     }
 
     @Override
     public Mono<PriceLayers> layersFor() {
-        if (!featureFlags.isModelPricesEnabled()) {
-            return Mono.just(PriceLayers.BUILT_IN_ONLY);
-        }
-        return organizationResolver.organizationId()
-                .flatMap(organizationId -> findOrganizationList(organizationId).map(ModelPriceList::toLayers))
-                .defaultIfEmpty(PriceLayers.NO_ORGANIZATION)
-                .timeout(LOAD_TIMEOUT)
+        return loadLayers()
+                .timeout(loadTimeout)
                 .onErrorResume(error -> Mono.deferContextual(ctx -> builtInAfterLoadFailure(error, ctx)));
     }
 
+    private Mono<PriceLayers> loadLayers() {
+        if (!featureFlags.isModelPricesEnabled()) {
+            return Mono.just(PriceLayers.BUILT_IN_ONLY);
+        }
+        return organizationResolver.organizationIdOrError()
+                .flatMap(organizationId -> findOrganizationList(organizationId).map(ModelPriceList::toLayers))
+                .defaultIfEmpty(PriceLayers.NO_ORGANIZATION);
+    }
+
     // Spans are never refused for prices: a failed load prices them with built-in prices and stamps them as such.
-    // One warning a minute is enough to see it; the counter shows how many lookups it touched, per workspace.
     private Mono<PriceLayers> builtInAfterLoadFailure(Throwable error, ContextView ctx) {
         LOAD_FAILURES.add(1, loadFailureAttributes(error, ctx));
-        long now = System.currentTimeMillis();
-        long last = lastLoadFailureLoggedAt.get();
-        if (now - last >= LOAD_FAILURE_LOG_INTERVAL.toMillis() && lastLoadFailureLoggedAt.compareAndSet(last, now)) {
-            log.warn("Failed to load model prices, pricing with built-in prices", error);
-        }
+        log.warn("Failed to load model prices, pricing with built-in prices", error);
         return Mono.just(PriceLayers.LOAD_FAILED);
     }
 
@@ -178,7 +208,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
 
     @Override
     public Mono<CustomModelPriceResolution> resolve(@NonNull CustomModelPriceResolveRequest request) {
-        return layersFor().map(layers -> ModelPriceExplainer.explain(request, layers));
+        return loadLayers().map(layers -> ModelPriceExplainer.explain(request, layers));
     }
 
     private CustomModelPriceValidator.Result validate(ModelPriceReplaceRequest request) {

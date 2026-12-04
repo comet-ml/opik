@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { EditorView } from "@codemirror/view";
 import { jsonLanguage } from "@codemirror/lang-json";
 import { Sheet, SheetContent, SheetDescription, SheetTopBar } from "@/ui/sheet";
@@ -8,7 +8,6 @@ import CodeMirror from "@/shared/CodeMirrorEditor/CodeMirrorEditor";
 import { useCodemirrorTheme } from "@/hooks/useCodemirrorTheme";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
 import TimelineStep from "@/shared/TimelineStep/TimelineStep";
-import { INSTALL_OPIK_SKILLS_COMMAND } from "@/constants/shared";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import UploadField from "@/shared/UploadField/UploadField";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
@@ -33,7 +32,7 @@ import useSaveModelPrices, {
   failureMessageOf,
 } from "./useSaveModelPrices";
 import ExpandableHint from "./ExpandableHint";
-import WarningCallout from "./WarningCallout";
+import SaveWarnings from "./SaveWarnings";
 
 type BatchUpdateDrawerProps = {
   open: boolean;
@@ -55,6 +54,16 @@ const EXAMPLE = `{
     "output_cost_per_token": 0.000008
   }
 }`;
+
+const EDITOR_BASIC_SETUP = {
+  lineNumbers: false,
+  foldGutter: false,
+  highlightActiveLine: false,
+  highlightSelectionMatches: false,
+};
+
+const INSTALL_OPIK_SKILLS_COMMAND =
+  "npx skills add comet-ml/opik-skills -g --all";
 
 const ASK =
   "Upload the model prices in ./acme-llm-contract.xlsx to my Opik organization. Include custom price fields. Show me what will change and any errors, then ask me to confirm before saving.";
@@ -102,13 +111,20 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     setOpen(false);
   };
 
-  const changeText = (value: string) => {
+  const changeText = useCallback((value: string) => {
     setText(value);
     setParseErrors([]);
     setServerErrors([]);
     setSaveFailure(undefined);
     setPreview(undefined);
-  };
+  }, []);
+  const isJson = /^\s*[[{]/.test(text);
+  // CodeMirror reconfigures the editor whenever extensions, basicSetup or
+  // onChange is a new object, so these stay the same between keystrokes.
+  const extensions = useMemo(
+    () => [EditorView.lineWrapping, ...(isJson ? [jsonLanguage] : [])],
+    [isJson],
+  );
 
   const onFile = (file: File | undefined) => {
     if (!file) return;
@@ -242,17 +258,9 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                   value={text}
                   onChange={changeText}
                   minHeight="200px"
-                  extensions={[
-                    EditorView.lineWrapping,
-                    ...(/^\s*[[{]/.test(text) ? [jsonLanguage] : []),
-                  ]}
+                  extensions={extensions}
                   placeholder={EXAMPLE}
-                  basicSetup={{
-                    lineNumbers: false,
-                    foldGutter: false,
-                    highlightActiveLine: false,
-                    highlightSelectionMatches: false,
-                  }}
+                  basicSetup={EDITOR_BASIC_SETUP}
                 />
               </div>
               <ExpandableHint label="File format">
@@ -331,16 +339,10 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                 </Alert>
               )}
               {preview && preview.warnings.length > 0 && (
-                <WarningCallout data-testid="batch-preview-warnings">
-                  <p className="comet-body-xs-accented">
-                    Check these before saving
-                  </p>
-                  <ul className="list-disc space-y-1 pl-5">
-                    {preview.warnings.map((warning, i) => (
-                      <li key={i}>{warning}</li>
-                    ))}
-                  </ul>
-                </WarningCallout>
+                <SaveWarnings
+                  data-testid="batch-preview-warnings"
+                  warnings={preview.warnings}
+                />
               )}
             </TabsContent>
             <TabsContent value="skill" className="mt-4 space-y-4">

@@ -26,6 +26,7 @@ import { LlmModelsClient } from "./api/resources/llmModels/client/Client.js";
 import { LlmProviderKeyClient } from "./api/resources/llmProviderKey/client/Client.js";
 import { ManualEvaluationClient } from "./api/resources/manualEvaluation/client/Client.js";
 import { McpOAuthClient } from "./api/resources/mcpOAuth/client/Client.js";
+import { ModelPricesClient } from "./api/resources/modelPrices/client/Client.js";
 import { OllamaClient } from "./api/resources/ollama/client/Client.js";
 import { OllieStateClient } from "./api/resources/ollieState/client/Client.js";
 import { OpenTelemetryIngestionClient } from "./api/resources/openTelemetryIngestion/client/Client.js";
@@ -94,6 +95,7 @@ export class OpikApiClient {
     protected _llmProviderKey: LlmProviderKeyClient | undefined;
     protected _runners: RunnersClient | undefined;
     protected _manualEvaluation: ManualEvaluationClient | undefined;
+    protected _modelPrices: ModelPricesClient | undefined;
     protected _ollama: OllamaClient | undefined;
     protected _ollieState: OllieStateClient | undefined;
     protected _openTelemetryIngestion: OpenTelemetryIngestionClient | undefined;
@@ -235,6 +237,10 @@ export class OpikApiClient {
 
     public get manualEvaluation(): ManualEvaluationClient {
         return (this._manualEvaluation ??= new ManualEvaluationClient(this._options));
+    }
+
+    public get modelPrices(): ModelPricesClient {
+        return (this._modelPrices ??= new ModelPricesClient(this._options));
     }
 
     public get ollama(): OllamaClient {

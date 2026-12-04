@@ -54,6 +54,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -336,6 +340,58 @@ class ModelPricesResourceTest {
                             tuple(2, "organization_id", CustomModelPriceValidator.Code.UNKNOWN_FIELD));
         }
         assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
+    void namesThatDifferOnlyByAnAccentSaveAsTwoRows() {
+        replace(List.of());
+        String suffix = randomModel();
+
+        replace(List.of(fixed("modèle-" + suffix, "openai", "1.00", "4.00"),
+                fixed("modele-" + suffix, "openai", "2.00", "4.00")));
+
+        assertThat(find().rows())
+                .usingRecursiveFieldByFieldElementComparator(IGNORING_SERVER_SET_FIELDS)
+                .containsExactlyInAnyOrder(
+                        listedFixed("modèle-" + suffix, "openai", "1", "4"),
+                        listedFixed("modele-" + suffix, "openai", "2", "4"));
+    }
+
+    @Test
+    void perTokenSizedPriceIsKeptExactly() {
+        String model = randomModel();
+
+        replace(List.of(fixed(model, "openai", "0.00000025", "8.00")));
+
+        assertThat(find().rows())
+                .usingRecursiveFieldByFieldElementComparator(IGNORING_SERVER_SET_FIELDS)
+                .containsExactly(listedFixed(model, "openai", "0.00000025", "8"));
+    }
+
+    @Test
+    void concurrentSavesOfOneVersionSaveOnce() throws Exception {
+        long version = replace(List.of()).version();
+        int saves = 2;
+        var start = new CyclicBarrier(saves);
+
+        List<Integer> statuses = new ArrayList<>();
+        try (var executor = Executors.newFixedThreadPool(saves)) {
+            var results = IntStream.range(0, saves)
+                    .mapToObj(index -> executor.submit(() -> {
+                        start.await();
+                        try (var response = put(body(List.of(fixed(randomModel(), "openai", "1.00", "4.00")),
+                                version), false)) {
+                            return response.getStatus();
+                        }
+                    }))
+                    .toList();
+            for (var result : results) {
+                statuses.add(result.get(60, TimeUnit.SECONDS));
+            }
+        }
+
+        assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+        assertThat(find().version()).isEqualTo(version + 1);
     }
 
     @Test

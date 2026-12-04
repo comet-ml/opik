@@ -83,10 +83,10 @@ const GuardrailPolicyPanel: React.FunctionComponent<
   } = useGuardrailPolicyForm({ mode, policy, takenNames, open, setOpen });
 
   const {
-    permissions: { canConfigureWorkspaceSettings },
+    permissions: { canUpdateGuardrailPolicies },
   } = usePermissions();
-  // Changing a policy takes the workspace settings permission; without it the panel only shows one.
-  const isReadOnly = !canConfigureWorkspaceSettings;
+  // Changing a policy takes the guardrail policy update permission; without it the panel only shows one.
+  const isReadOnly = !canUpdateGuardrailPolicies;
 
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
   // One per panel: a closed panel stays in the page, and a shared id would let Save submit its form.

@@ -179,7 +179,7 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
   const navigate = useNavigate();
 
   const {
-    permissions: { canAnnotateTraceSpanThread },
+    permissions: { canAnnotateTraceSpanThread, canDeleteTraces },
   } = usePermissions();
 
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
@@ -772,25 +772,31 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
                 </TooltipWrapper>
               );
             })}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={() => setPopupOpen(true)}
-              variant="destructive"
-            >
-              <Trash className="mr-2 size-4" />
-              Delete
-            </DropdownMenuItem>
+            {canDeleteTraces && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => setPopupOpen(true)}
+                  variant="destructive"
+                >
+                  <Trash className="mr-2 size-4" />
+                  Delete
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
-        <ConfirmDialog
-          open={popupOpen}
-          setOpen={setPopupOpen}
-          onConfirm={handleThreadDelete}
-          title="Delete thread"
-          description="Deleting a thread will also remove all traces linked to it and their data. This action can’t be undone. Are you sure you want to continue?"
-          confirmText="Delete thread"
-          confirmButtonVariant="destructive"
-        />
+        {canDeleteTraces && (
+          <ConfirmDialog
+            open={popupOpen}
+            setOpen={setPopupOpen}
+            onConfirm={handleThreadDelete}
+            title="Delete thread"
+            description="Deleting a thread will also remove all traces linked to it and their data. This action can’t be undone. Are you sure you want to continue?"
+            confirmText="Delete thread"
+            confirmButtonVariant="destructive"
+          />
+        )}
 
         <ResizableSidePanelArrowNavigation
           horizontalNavigation={horizontalNavigation}

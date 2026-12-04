@@ -10,7 +10,6 @@ vi.mock("@/api/api", () => ({
 
 vi.mock("@/constants/shared", () => ({
   DEMO_PROJECT_NAME: "opik-demo",
-  INSTALL_OPIK_SKILLS_COMMAND: "",
 }));
 
 // Module-scope vars are safe here: vi.mock factories are called lazily,

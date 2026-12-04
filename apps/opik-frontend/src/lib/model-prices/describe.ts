@@ -1,11 +1,11 @@
 import type {
+  BuiltInPrice,
   ModelPriceHistoryEntry,
   ModelPriceReplaceResult,
   ModelPriceRow,
   PriceField,
 } from "./types";
 import { PRICE_FIELDS } from "./types";
-import type { BuiltInPrice } from "./litellm";
 import { inheritedPrice, toEditableRow } from "./rows";
 
 export const PRICE_LABELS: Record<PriceField, string> = {
@@ -28,12 +28,14 @@ export const describeRemoval = (fallsBackToBuiltIn: boolean) =>
     ? "Spans saved after this use Opik's built-in price for this model. Spans already saved keep their cost."
     : "Spans saved after this won't have a price for this model. Spans already saved keep their cost.";
 
+export const SPANS_OWN_PROVIDER_SUFFIX = " on the span's own provider";
+
 export const describeAliasTarget = (row: ModelPriceRow) => {
   const model = row.alias_of?.model?.trim() ?? "";
   const provider = row.alias_of?.provider?.trim();
   return provider
     ? `${model} on ${provider}`
-    : `${model} on the span's own provider`;
+    : `${model}${SPANS_OWN_PROVIDER_SUFFIX}`;
 };
 
 export const describePrices = (row: ModelPriceRow) => {
@@ -160,12 +162,21 @@ export const groupHistory = (
 
 // One version's changes can run onto the next page, so while older pages are
 // not loaded, the oldest version so far may be missing some and is held back.
+// Pages are read by offset: a save between two page loads pushes the end of
+// one page onto the next, so an entry can arrive twice.
 export const groupLoadedHistory = (
   entries: ModelPriceHistoryEntry[],
   hasOlder: boolean,
   builtInOf: BuiltInOf,
 ): HistoryVersion[] => {
-  const versions = groupHistory(entries, builtInOf);
+  const seen = new Set<string>();
+  const unique = entries.filter((entry) => {
+    const key = `${entry.list_version}|${entry.row_id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const versions = groupHistory(unique, builtInOf);
   return hasOlder ? versions.slice(0, -1) : versions;
 };
 
