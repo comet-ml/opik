@@ -965,6 +965,48 @@ class GuardrailModelsResourceTest {
     }
 
     @Test
+    @DisplayName("A submit the cell does not authorize leaves the run queued with its dataset; the poll submits it again once the credential works")
+    void createWhenSubmitIsNotAuthorizedTheRunStaysQueued() {
+        // This deployment's credential is refused: about this side, never about the run.
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_PATH)).willReturn(aResponse().withStatus(401)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"unauthorized\",\"message\":\"unknown credential\","
+                        + "\"retryable\":false}}")));
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        assertThat(run.status()).isEqualTo(QUEUED);
+        assertThat(run.statusMessage()).isNull();
+        assertThat(run.metadata().has("submitted_at")).isFalse();
+        assertThat(object(datasetKey(workspace, run.id()))).isEqualTo(VALID_DATASET + "\n");
+
+        stubSubmit();
+        wireMock.server().resetRequests();
+        pastGrace(run);
+        trainingService.poll();
+
+        var submitted = getRun(workspace, id, run.id());
+        assertThat(submitted.status()).isEqualTo(QUEUED);
+        assertThat(submitted.metadata().path("submitted_at").asText()).isNotBlank();
+        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString()))));
+    }
+
+    @Test
+    @DisplayName("A submit answered with a redirect, this side's own verdict, leaves the run queued with its dataset")
+    void createWhenSubmitIsRedirectedTheRunStaysQueued() {
+        // Not followed, and no answer about the run: an inference.url to fix on this side.
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_PATH)).willReturn(aResponse().withStatus(302)
+                .withHeader("Location", "https://example.invalid/login")));
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        assertThat(run.status()).isEqualTo(QUEUED);
+        assertThat(run.metadata().has("submitted_at")).isFalse();
+        assertThat(object(datasetKey(workspace, run.id()))).isEqualTo(VALID_DATASET + "\n");
+    }
+
+    @Test
     @DisplayName("A submit that gets no answer in time leaves the run queued: opik-inference may have taken it, and the poll submits it again")
     void createWhenSubmitTimesOutTheRunStaysQueued() {
         // Longer than the call deadline: the client gives up before this answer arrives.
@@ -1151,6 +1193,53 @@ class GuardrailModelsResourceTest {
         assertThat(trainingService.poll()).isZero();
 
         assertThat(getRun(workspace, id, run.id())).isEqualTo(run);
+    }
+
+    @Test
+    @DisplayName("A run reported with a status this side does not know is left as it is, and the other runs move")
+    void pollLeavesARunReportedWithAnUnknownStatus() {
+        var workspace = newWorkspace();
+        var unknownModel = create(workspace, newName());
+        var unknown = get(workspace, unknownModel).latestRun();
+        var completedModel = create(workspace, newName());
+        var completed = get(workspace, completedModel).latestRun();
+        // Earlier tests' runs past the grace period are submitted again by this poll, not the one counted below.
+        trainingService.poll();
+        stubStatus(view(unknown.id(), "paused", ""), view(completed.id(), "completed", ""));
+
+        assertThat(trainingService.poll()).isOne();
+
+        assertThat(getRun(workspace, unknownModel, unknown.id())).isEqualTo(unknown);
+        assertThat(getRun(workspace, completedModel, completed.id()).status()).isEqualTo(COMPLETED);
+    }
+
+    @Test
+    @DisplayName("A submit answered with a status this side does not know leaves the run queued, not cancelled; the poll follows it")
+    void createWhenSubmitAnswersAnUnknownStatusTheRunStaysQueued() {
+        wireMock.server().stubFor(post(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .willReturn(aResponse().withStatus(202)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"run_id\":\"{{jsonPath request.body '$.run_id'}}\",\"status\":\"paused\"}")
+                        .withTransformers("response-template")));
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+        assertThat(run.status()).isEqualTo(QUEUED);
+        assertThat(run.metadata().has("submitted_at")).isFalse();
+        wireMock.server().verify(0, postRequestedFor(urlPathMatching(TRAINING_RUNS_PATH + "/[^/]+/cancel")));
+
+        // Reported, so it is not submitted again past the grace period, whatever its status.
+        stubStatus(view(run.id(), "paused", ""));
+        pastGrace(run);
+        var graced = getRun(workspace, id, run.id());
+        trainingService.poll();
+        assertThat(getRun(workspace, id, run.id())).isEqualTo(graced);
+
+        stubStatus(view(run.id(), "running", ""));
+        trainingService.poll();
+        assertThat(getRun(workspace, id, run.id()).status()).isEqualTo(RUNNING);
+        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString()))));
     }
 
     @Test
