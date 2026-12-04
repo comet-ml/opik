@@ -1,11 +1,11 @@
 import type {
+  BuiltInPrice,
   ModelPriceHistoryEntry,
   ModelPriceReplaceResult,
   ModelPriceRow,
   PriceField,
 } from "./types";
 import { PRICE_FIELDS } from "./types";
-import type { BuiltInPrice } from "./litellm";
 import { inheritedPrice, toEditableRow } from "./rows";
 
 export const PRICE_LABELS: Record<PriceField, string> = {

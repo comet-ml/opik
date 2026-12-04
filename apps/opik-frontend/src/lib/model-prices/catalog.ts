@@ -1,6 +1,5 @@
-import type { ModelPriceRow, PriceField } from "./types";
+import type { BuiltInPrice, ModelPriceRow, PriceField } from "./types";
 import { PRICE_FIELDS } from "./types";
-import type { BuiltInPrice } from "./litellm";
 import {
   canonicalPrice,
   identityOf,

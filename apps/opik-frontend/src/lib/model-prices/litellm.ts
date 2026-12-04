@@ -1,4 +1,4 @@
-import type { ModelPriceRow, PriceField } from "./types";
+import type { BuiltInPrice, ModelPriceRow, PriceField } from "./types";
 import { PRICE_FIELDS } from "./types";
 import { canonicalPrice, isDecimal } from "./rows";
 
@@ -33,16 +33,6 @@ export const perMillionToPerToken = (perMillion?: string | null): string => {
   }
   return shiftLeft(canonical, 6);
 };
-
-export interface BuiltInPrice {
-  model: string;
-  provider: string;
-  mode?: string;
-  input_price?: string;
-  output_price?: string;
-  cache_read_price?: string;
-  cache_write_price?: string;
-}
 
 type JsonObject = Record<string, unknown>;
 

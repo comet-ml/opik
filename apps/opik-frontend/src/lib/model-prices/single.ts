@@ -1,4 +1,5 @@
 import type {
+  BuiltInPrice,
   ModelPriceKind,
   ModelPriceList,
   ModelPriceProblem,
@@ -7,7 +8,6 @@ import type {
   PriceField,
 } from "./types";
 import { PRICE_FIELDS } from "./types";
-import type { BuiltInPrice } from "./litellm";
 import { perMillionToPerToken } from "./litellm";
 import {
   canonicalPrice,

@@ -13,6 +13,16 @@ export const PRICE_FIELDS: PriceField[] = [
   "cache_write_price",
 ];
 
+export interface BuiltInPrice {
+  model: string;
+  provider: string;
+  mode?: string;
+  input_price?: string;
+  output_price?: string;
+  cache_read_price?: string;
+  cache_write_price?: string;
+}
+
 export interface ModelPriceAliasOf {
   model: string;
   provider?: string | null;
