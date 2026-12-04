@@ -1,4 +1,4 @@
-FROM maven:3.10.0-amazoncorretto-25-al2023@sha256:d6a5301fecdafc0476c511b6c144a81517637412a361968f63df444d11384fc3 AS build
+FROM maven:3.10.2-amazoncorretto-25-al2023@sha256:b08903fd92b385dc92ba63039656d01566d0ca42994c3f34e47cb0ae2edcb1cb AS build
 
 WORKDIR /opt/opik-backend
 
@@ -9,7 +9,7 @@ COPY pom.xml spotless.xml lombok.config ./
 RUN mvn dependency:go-offline
 
 # Copy source code
-COPY src ./src
+COPY src/main ./src/main
 
 # Build artifact
 ARG OPIK_VERSION
@@ -25,7 +25,7 @@ RUN mvn versions:set -DnewVersion=${OPIK_VERSION} && \
 # Plain AL2023 pinned to a dated release, not the amazoncorretto image: AL2023 locks yum to the base image's
 # release, so OS fixes only arrive with a newer one. Renovate moves the date forward weekly, and each date has
 # a fixed package set.
-FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261102.0@sha256:381352c430f36d8aa6b8b670de06e7e4e5642fe0cb9dbd463bb8d1e79aefc0c7
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261127.0@sha256:47a249649c57ca32b2d4bd5f46149383d5852610eb2c6230e33ce9c3ab8c8459
 
 # Same as the amazoncorretto:25-al2023 image, whose four Corretto packages are installed below.
 ENV LANG=C.UTF-8 \

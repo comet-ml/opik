@@ -40,7 +40,7 @@ const sheetVariants = cva(
           "inset-x-0 bottom-0 border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
         left: "inset-y-0 left-0 h-full w-3/4 border-r data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left sm:max-w-sm",
         right:
-          "inset-y-0 right-0 h-full w-3/4  border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right sm:max-w-sm",
+          "inset-y-0 right-0 h-full w-3/4 border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right sm:max-w-sm",
       },
     },
     defaultVariants: {
@@ -53,13 +53,14 @@ type SheetTopBarVariant = "form" | "info";
 
 type SheetTopBarProps = {
   title?: React.ReactNode;
+  titleSuffix?: React.ReactNode;
   leftIcon?: React.ReactNode;
   children?: React.ReactNode;
   variant?: SheetTopBarVariant;
 };
 
 const SheetTopBar = React.forwardRef<HTMLDivElement, SheetTopBarProps>(
-  ({ title, leftIcon, children, variant = "form" }, ref) => {
+  ({ title, titleSuffix, leftIcon, children, variant = "form" }, ref) => {
     const CloseIcon = variant === "info" ? ChevronsRight : X;
     return (
       <div
@@ -79,6 +80,7 @@ const SheetTopBar = React.forwardRef<HTMLDivElement, SheetTopBarProps>(
               {title}
             </SheetTitle>
           )}
+          {titleSuffix}
         </div>
         {children !== undefined && (
           <div className="flex shrink-0 items-center gap-2 pl-4">
@@ -92,7 +94,8 @@ const SheetTopBar = React.forwardRef<HTMLDivElement, SheetTopBarProps>(
 SheetTopBar.displayName = "SheetTopBar";
 
 interface SheetContentProps
-  extends React.ComponentPropsWithoutRef<typeof SheetPrimitive.Content>,
+  extends
+    React.ComponentPropsWithoutRef<typeof SheetPrimitive.Content>,
     VariantProps<typeof sheetVariants> {
   header?: React.ReactNode;
   blockOverlayClose?: boolean;

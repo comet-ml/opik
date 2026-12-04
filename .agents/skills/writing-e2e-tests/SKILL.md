@@ -1,6 +1,6 @@
 ---
 name: writing-e2e-tests
-description: Use when a developer wants to add, write, or create an end-to-end test for an Opik feature, page, or branch — e.g. "add an e2e test for the experiments comparison page", "write a test for the feature I just built", "e2e test for this branch", "cover the dataset items flow with a test". Runs the full loop in tests_end_to_end/e2e/ — analyze the feature and frontend code, explore the live UI with the Playwright MCP, write the Page Object Model + spec, and run it locally until green.
+description: Writes and runs an end-to-end test for an Opik feature, page or branch. Use when a developer wants to add, write, or create an end-to-end test for an Opik feature, page, or branch — e.g. "add an e2e test for the experiments comparison page", "write a test for this new feature", "e2e test for this branch", "cover the dataset items flow with a test". Runs the full loop in tests_end_to_end/e2e/ — analyze the feature and frontend code, explore the live UI with the Playwright MCP, write the Page Object Model + spec, and run it locally until green.
 ---
 
 # Writing E2E Tests
@@ -107,6 +107,7 @@ docker exec opik-frontend-1 sh -c 'grep -r "your-testid" /usr/share/nginx/html/ 
 ```
 
 > **Network note:** if the rebuilt container loses connectivity to the backend (502 errors), the container may have ended up on the wrong Docker network. Fix it:
+>
 > ```bash
 > docker network disconnect opik-opik_default opik-frontend-1
 > docker network connect opik-opik_default opik-frontend-1

@@ -293,8 +293,8 @@ function useLoadPlayground() {
   return {
     loadPlayground,
     isPlaygroundEmpty: isPlaygroundEmpty(promptMap),
-    isPendingProviderKeys,
-    isPendingModels,
+    // Until the models and the OpenRouter region arrive, a loaded prompt can get a default model the region doesn't serve.
+    isPending: isPendingProviderKeys || isPendingModels,
   };
 }
 

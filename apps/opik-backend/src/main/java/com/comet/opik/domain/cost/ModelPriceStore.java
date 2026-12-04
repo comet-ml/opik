@@ -1,10 +1,5 @@
 package com.comet.opik.domain.cost;
 
-import com.comet.opik.api.modelprice.CustomModelPriceRow;
-import com.comet.opik.utils.JsonUtils;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
-import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.core.Response;
 import lombok.NonNull;
@@ -13,11 +8,8 @@ import org.jdbi.v3.core.Handle;
 
 import javax.annotation.Nullable;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -30,81 +22,67 @@ class ModelPriceStore {
 
     private final @NonNull Supplier<UUID> newId;
 
-    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    record HistorySnapshot(String model, String provider, String kind, BigDecimal inputPrice,
-            BigDecimal outputPrice, BigDecimal cacheReadPrice, BigDecimal cacheWritePrice, String aliasModel,
-            String aliasProvider, String note) {
-
-        static String jsonOf(ModelPriceRow row) {
-            var snapshot = new HistorySnapshot(row.modelName(), row.provider(), row.kindValue(),
-                    row.inputPerMillion(), row.outputPerMillion(), row.cacheReadPerMillion(),
-                    row.cacheWritePerMillion(), row.aliasModelName(), row.aliasProvider(), row.note());
-            return JsonUtils.valueToTree(snapshot).toString();
-        }
-
-        /** The stored snapshot as the API lists rows: string prices and alias_of, so history matches the list. */
-        static @Nullable CustomModelPriceRow rowOf(@Nullable String json) {
-            if (json == null) {
-                return null;
-            }
-            var snapshot = JsonUtils.readValue(json, HistorySnapshot.class);
-            var price = CustomModelPrice.builder()
-                    .modelName(snapshot.model())
-                    .provider(Objects.requireNonNullElse(snapshot.provider(), CustomModelPrice.ANY_PROVIDER))
-                    .kind(CustomModelPrice.Kind.valueOf(snapshot.kind().toUpperCase(Locale.ROOT)))
-                    .inputPerMillion(snapshot.inputPrice())
-                    .outputPerMillion(snapshot.outputPrice())
-                    .cacheReadPerMillion(snapshot.cacheReadPrice())
-                    .cacheWritePerMillion(snapshot.cacheWritePrice())
-                    .aliasModelName(snapshot.aliasModel())
-                    .aliasProvider(snapshot.aliasProvider())
-                    .build();
-            return CustomModelPriceRow.from(price).toBuilder().note(snapshot.note()).build();
-        }
+    ModelPriceList load(@NonNull Handle handle, @NonNull String organizationId) {
+        var stored = findRows(handle, organizationId);
+        return ModelPriceList.builder()
+                .organizationId(organizationId)
+                .version(stored.version())
+                .rows(stored.rows().stream().map(ModelPriceRow::price).toList())
+                .build();
     }
 
-    ModelPriceList load(@NonNull Handle handle, @NonNull String organizationId) {
+    ModelPriceRows findRows(@NonNull Handle handle, @NonNull String organizationId) {
         var dao = handle.attach(ModelPriceDAO.class);
-        long version = dao.findList(organizationId).map(ModelPriceDAO.ListHeader::version).orElse(0L);
-        List<CustomModelPrice> rows = dao.findRows(organizationId).stream().map(ModelPriceRow::toPrice).toList();
-        return new ModelPriceList(organizationId, version, rows);
+        long version = dao.findVersion(organizationId).orElse(0L);
+        return ModelPriceRows.builder().version(version).rows(dao.findRows(organizationId)).build();
+    }
+
+    ModelPriceHistoryPage findHistory(@NonNull Handle handle, @NonNull String organizationId, int page, int size) {
+        var dao = handle.attach(ModelPriceDAO.class);
+        return ModelPriceHistoryPage.builder()
+                .page(page)
+                .total(dao.countHistory(organizationId))
+                .rows(dao.findHistory(organizationId, size, (long) (page - 1) * size))
+                .build();
     }
 
     ModelPriceReplaceResult replaceAll(@NonNull Handle handle, @NonNull String organizationId,
-            @NonNull List<CustomModelPriceValidator.ValidRow> rows, @Nullable Long expectedVersion,
-            @NonNull String userName) {
+            @NonNull List<ModelPriceDraft> drafts, @Nullable Long expectedVersion, @NonNull String userName) {
         var dao = handle.attach(ModelPriceDAO.class);
         dao.lockOrCreateList(organizationId, userName);
-        long current = dao.lockList(organizationId).version();
+        long current = dao.lockList(organizationId);
         checkExpectedVersion(expectedVersion, current);
-        var diff = ModelPriceDiff.of(dao.findRows(organizationId), rows, newId);
+        var diff = ModelPriceDiff.of(dao.findRows(organizationId), drafts);
         if (diff.isEmpty()) {
-            return new ModelPriceReplaceResult(current, false, diff, List.of());
+            return unsaved(current, diff);
         }
         long version = current + 1;
+        List<UUID> createdIds = diff.created().stream().map(draft -> newId.get()).toList();
         if (!diff.created().isEmpty()) {
-            dao.insertRows(organizationId, diff.created(), userName);
+            dao.insertRows(organizationId, createdIds, diff.created(), userName);
         }
         if (!diff.updated().isEmpty()) {
-            dao.updateRows(organizationId, diff.updated().stream().map(ModelPriceDiff.Change::after).toList(),
-                    userName);
+            dao.updateRows(organizationId, diff.updated().stream().map(change -> change.before().id()).toList(),
+                    diff.updated().stream().map(ModelPriceChange::after).toList(), userName);
         }
         if (!diff.deleted().isEmpty()) {
             dao.deleteRows(organizationId, diff.deleted().stream().map(ModelPriceRow::id).toList());
         }
-        dao.insertHistory(organizationId, version, historyOf(diff), userName);
-        dao.updateList(organizationId, version, diff.rowsAfter().size(), userName);
-        return new ModelPriceReplaceResult(version, true, diff, List.of());
+        dao.insertHistory(organizationId, version, historyOf(diff, createdIds), userName);
+        dao.updateList(organizationId, version, userName);
+        return ModelPriceReplaceResult.builder().version(version).saved(true).diff(diff).warnings(List.of()).build();
     }
 
     ModelPriceReplaceResult previewReplaceAll(@NonNull Handle handle, @NonNull String organizationId,
-            @NonNull List<CustomModelPriceValidator.ValidRow> rows, @Nullable Long expectedVersion) {
+            @NonNull List<ModelPriceDraft> drafts, @Nullable Long expectedVersion) {
         var dao = handle.attach(ModelPriceDAO.class);
-        long current = dao.findList(organizationId).map(ModelPriceDAO.ListHeader::version).orElse(0L);
+        long current = dao.findVersion(organizationId).orElse(0L);
         checkExpectedVersion(expectedVersion, current);
-        return new ModelPriceReplaceResult(current, false,
-                ModelPriceDiff.of(dao.findRows(organizationId), rows, newId), List.of());
+        return unsaved(current, ModelPriceDiff.of(dao.findRows(organizationId), drafts));
+    }
+
+    private static ModelPriceReplaceResult unsaved(long version, ModelPriceDiff diff) {
+        return ModelPriceReplaceResult.builder().version(version).saved(false).diff(diff).warnings(List.of()).build();
     }
 
     private void checkExpectedVersion(@Nullable Long expectedVersion, long current) {
@@ -116,15 +94,27 @@ class ModelPriceStore {
         }
     }
 
-    private List<ModelPriceDAO.HistoryEntry> historyOf(ModelPriceDiff diff) {
-        var entries = new ArrayList<ModelPriceDAO.HistoryEntry>();
-        diff.created().forEach(row -> entries.add(
-                new ModelPriceDAO.HistoryEntry(newId.get(), row.id(), "created", null, HistorySnapshot.jsonOf(row))));
-        diff.updated().forEach(change -> entries.add(new ModelPriceDAO.HistoryEntry(newId.get(),
-                change.before().id(), "updated", HistorySnapshot.jsonOf(change.before()),
-                HistorySnapshot.jsonOf(change.after()))));
-        diff.deleted().forEach(row -> entries.add(
-                new ModelPriceDAO.HistoryEntry(newId.get(), row.id(), "deleted", HistorySnapshot.jsonOf(row), null)));
+    private List<ModelPriceHistoryEntry> historyOf(ModelPriceDiff diff, List<UUID> createdIds) {
+        var entries = new ArrayList<ModelPriceHistoryEntry>();
+        for (int i = 0; i < createdIds.size(); i++) {
+            var created = diff.created().get(i);
+            entries.add(historyEntry(createdIds.get(i), ModelPriceHistoryAction.CREATED)
+                    .afterRow(ModelPriceHistorySnapshot.jsonOf(created.price(), created.note()))
+                    .build());
+        }
+        diff.updated().forEach(change -> entries.add(
+                historyEntry(change.before().id(), ModelPriceHistoryAction.UPDATED)
+                        .beforeRow(ModelPriceHistorySnapshot.jsonOf(change.before().price(), change.before().note()))
+                        .afterRow(ModelPriceHistorySnapshot.jsonOf(change.after().price(), change.after().note()))
+                        .build()));
+        diff.deleted().forEach(row -> entries.add(historyEntry(row.id(), ModelPriceHistoryAction.DELETED)
+                .beforeRow(ModelPriceHistorySnapshot.jsonOf(row.price(), row.note()))
+                .build()));
         return entries;
+    }
+
+    private ModelPriceHistoryEntry.ModelPriceHistoryEntryBuilder historyEntry(UUID rowId,
+            ModelPriceHistoryAction action) {
+        return ModelPriceHistoryEntry.builder().id(newId.get()).rowId(rowId).action(action);
     }
 }

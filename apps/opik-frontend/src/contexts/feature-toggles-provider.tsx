@@ -23,6 +23,7 @@ const DEFAULT_STATE: FeatureToggles = {
   // guardrail data — they don't depend on the guardrails validation service being
   // deployed. Keep them always available regardless of backend config.
   [FeatureToggleKeys.GUARDRAILS_ENABLED]: true,
+  [FeatureToggleKeys.GUARDRAILS_VALIDATIONS_ENABLED]: false,
   [FeatureToggleKeys.TOGGLE_OPIK_AI_ENABLED]: false,
   [FeatureToggleKeys.WELCOME_WIZARD_ENABLED]: false,
   [FeatureToggleKeys.EXPORT_ENABLED]: true,
@@ -38,6 +39,7 @@ const DEFAULT_STATE: FeatureToggles = {
   [FeatureToggleKeys.EVENT_BRIDGE_ALERTS_ENABLED]: false,
   [FeatureToggleKeys.COST_INTELLIGENCE_ENABLED]: false,
   [FeatureToggleKeys.MODEL_PRICES_ENABLED]: false,
+  [FeatureToggleKeys.TOPICS_ENABLED]: false,
   [FeatureToggleKeys.SPAN_LLM_AS_JUDGE_ENABLED]: false,
   [FeatureToggleKeys.SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED]: false,
   // LLM Provider feature flags - default false

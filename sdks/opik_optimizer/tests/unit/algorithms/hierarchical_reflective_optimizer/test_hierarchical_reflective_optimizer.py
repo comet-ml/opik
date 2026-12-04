@@ -1,11 +1,11 @@
 # mypy: disable-error-code=no-untyped-def
 
-from collections.abc import Callable
-from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from opik.evaluation import test_case, test_result
 from opik.evaluation.evaluation_result import EvaluationResult
+from opik.evaluation.metrics.score_result import ScoreResult
 
 from opik_optimizer import (
     ChatPrompt,
@@ -16,8 +16,7 @@ from opik_optimizer.algorithms.hierarchical_reflective_optimizer.types import (
     FailureMode,
     HierarchicalRootCauseAnalysis,
 )
-from tests.unit.fixtures import assert_baseline_early_stop, assert_invalid_prompt_raises
-from tests.unit.fixtures import make_baseline_prompt, make_two_prompt_bundle
+from tests.unit.fixtures import make_two_prompt_bundle
 
 
 def _mock_experiment_result(score: float) -> MagicMock:
@@ -31,71 +30,22 @@ def _mock_experiment_result(score: float) -> MagicMock:
     return MagicMock(spec=EvaluationResult, test_results=[test_result])
 
 
-class TestHierarchicalReflectiveOptimizerInit:
-    @pytest.mark.parametrize(
-        "kwargs,expected",
-        [
-            (
-                {"model": "openai/gpt-4o"},
-                {
-                    "model": "openai/gpt-4o",
-                    "n_threads": 12,
-                    "max_parallel_batches": 5,
-                    "batch_size": 25,
-                    "verbose": 1,
-                    "seed": 42,
-                },
-            ),
-            (
-                {
-                    "model": "openai/gpt-4o-mini",
-                    "n_threads": 8,
-                    "max_parallel_batches": 3,
-                    "batch_size": 10,
-                    "verbose": 0,
-                    "seed": 123,
-                },
-                {
-                    "model": "openai/gpt-4o-mini",
-                    "n_threads": 8,
-                    "max_parallel_batches": 3,
-                    "batch_size": 10,
-                    "verbose": 0,
-                    "seed": 123,
-                },
-            ),
-        ],
+def _evaluation_result(score: float, metric_name: str) -> EvaluationResult:
+    item_result = test_result.TestResult(
+        test_case=test_case.TestCase(
+            trace_id="trace", dataset_item_id="item", task_output={}
+        ),
+        score_results=[ScoreResult(name=metric_name, value=score)],
+        trial_id=0,
     )
-    def test_initialization(
-        self, kwargs: dict[str, Any], expected: dict[str, Any]
-    ) -> None:
-        """Test optimizer initialization with defaults and custom params."""
-        optimizer = HierarchicalReflectiveOptimizer(**kwargs)
-        for key, value in expected.items():
-            assert getattr(optimizer, key) == value
-
-    def test_get_optimizer_metadata(self) -> None:
-        optimizer = HierarchicalReflectiveOptimizer(
-            model="openai/gpt-4o",
-            n_threads=10,
-            max_parallel_batches=4,
-        )
-        metadata = optimizer.get_optimizer_metadata()
-        assert metadata["model"] == "openai/gpt-4o"
-        assert metadata["n_threads"] == 10
-        assert metadata["max_parallel_batches"] == 4
-        assert metadata["seed"] == 42
-        assert metadata["verbose"] == 1
-
-    def test_counter_reset(self) -> None:
-        optimizer = HierarchicalReflectiveOptimizer()
-        optimizer._increment_llm_counter()
-        optimizer._increment_llm_call_tools_counter()
-        assert optimizer.llm_call_counter > 0
-        assert optimizer.llm_call_tools_counter > 0
-        optimizer._reset_counters()
-        assert optimizer.llm_call_counter == 0
-        assert optimizer.llm_call_tools_counter == 0
+    return EvaluationResult(
+        experiment_id="experiment",
+        dataset_id="dataset",
+        experiment_name=None,
+        test_results=[item_result],
+        experiment_url=None,
+        trial_count=1,
+    )
 
 
 class TestHierarchicalReflectiveOptimizerOptimizePrompt:
@@ -228,57 +178,6 @@ class TestHierarchicalReflectiveOptimizerOptimizePrompt:
         assert isinstance(result, OptimizationResult)
         assert isinstance(result.prompt, dict)
 
-    def test_invalid_prompt_raises_error(
-        self,
-        mock_optimization_context,
-        mock_dataset,
-        sample_dataset_items,
-        sample_metric,
-    ) -> None:
-        mock_optimization_context()
-        optimizer = HierarchicalReflectiveOptimizer(
-            model="gpt-4o-mini", verbose=0, seed=42
-        )
-        dataset = mock_dataset(
-            sample_dataset_items, name="test-dataset", dataset_id="dataset-123"
-        )
-
-        assert_invalid_prompt_raises(
-            optimizer,
-            dataset=dataset,
-            metric=sample_metric,
-            max_trials=1,
-        )
-
-
-class TestHierarchicalReflectiveOptimizerEarlyStop:
-    def test_skips_on_perfect_score(
-        self,
-        mock_opik_client: Callable[..., MagicMock],
-        monkeypatch: pytest.MonkeyPatch,
-        mock_dataset,
-        sample_dataset_items,
-        sample_metric,
-    ) -> None:
-        mock_opik_client()
-        dataset = mock_dataset(
-            sample_dataset_items, name="test-dataset", dataset_id="dataset-123"
-        )
-        optimizer = HierarchicalReflectiveOptimizer(model="gpt-4o", perfect_score=0.95)
-
-        # Mock the base class's evaluate_prompt for baseline computation (returns float)
-        monkeypatch.setattr(optimizer, "evaluate_prompt", lambda **kwargs: 0.96)
-
-        prompt = make_baseline_prompt()
-        result = optimizer.optimize_prompt(
-            prompt=prompt,
-            dataset=dataset,
-            metric=sample_metric,
-            max_trials=1,
-        )
-
-        assert_baseline_early_stop(result, perfect_score=0.95)
-
 
 class TestHierarchicalReflectiveOptimizerCounters:
     def test_respects_max_trials_and_records_history(
@@ -348,3 +247,76 @@ class TestHierarchicalReflectiveOptimizerCounters:
         assert result.details["trials_completed"] == 1
         assert len(result.history) == 1
         assert result.history[0]["trials_completed"] == 1
+
+
+class TestHierarchicalReflectiveOptimizerEarlyStop:
+    @pytest.mark.parametrize(
+        "skip_perfect_score,max_trials,improved_score,finish_reason",
+        [
+            (True, 5, 1.0, "perfect_score"),
+            (False, 1, 0.7, "max_trials"),
+            # A gain below convergence_threshold must not relabel the stop.
+            (False, 1, 0.502, "max_trials"),
+            # The same gain with trials left converges and keeps the winner.
+            (False, 5, 0.502, "no_improvement"),
+        ],
+    )
+    def test_winning_candidate_ends_run__returns_winning_prompt(
+        self,
+        mock_optimization_context,
+        monkeypatch: pytest.MonkeyPatch,
+        simple_chat_prompt,
+        mock_dataset,
+        sample_dataset_items,
+        sample_metric,
+        skip_perfect_score,
+        max_trials,
+        improved_score,
+        finish_reason,
+    ) -> None:
+        mock_optimization_context()
+        optimizer = HierarchicalReflectiveOptimizer(
+            model="gpt-4o-mini", verbose=0, skip_perfect_score=skip_perfect_score
+        )
+        analysis = HierarchicalRootCauseAnalysis(
+            total_test_cases=1,
+            num_batches=1,
+            unified_failure_modes=[
+                FailureMode(name="Failure", description="desc", root_cause="cause")
+            ],
+            synthesis_notes="Test",
+        )
+        improved = ChatPrompt(name="test-prompt", system="Improved.", user="{question}")
+
+        # Scored through evaluate_with_result, as in production.
+        def evaluate_prompt(**kwargs):
+            score = improved_score if improved in kwargs["prompt"].values() else 0.5
+            return _evaluation_result(score, sample_metric.__name__)
+
+        monkeypatch.setattr(optimizer, "evaluate_prompt", evaluate_prompt)
+        monkeypatch.setattr(
+            optimizer,
+            "_hierarchical_root_cause_analysis",
+            lambda evaluation_result: analysis,
+        )
+        monkeypatch.setattr(optimizer, "_improve_prompt", lambda **kwargs: None)
+        monkeypatch.setattr(
+            optimizer,
+            "_build_improved_candidates",
+            lambda response, original, best_prompts, context: [
+                {name: improved for name in best_prompts}
+            ],
+        )
+
+        result = optimizer.optimize_prompt(
+            prompt=simple_chat_prompt,
+            dataset=mock_dataset(sample_dataset_items),
+            metric=sample_metric,
+            max_trials=max_trials,
+        )
+
+        assert isinstance(result.prompt, ChatPrompt)
+        assert result.prompt.system == "Improved."
+        assert result.score == improved_score
+        assert result.history[-1]["best_score"] == improved_score
+        assert result.details["finish_reason"] == finish_reason

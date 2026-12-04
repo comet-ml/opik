@@ -45,7 +45,7 @@ vi.mock("use-local-storage-state", () => ({
     const value =
       key in localStorageStore
         ? localStorageStore[key]
-        : options?.defaultValue ?? undefined;
+        : (options?.defaultValue ?? undefined);
     if (!localStorageSetters[key]) {
       localStorageSetters[key] = vi.fn((next: unknown) => {
         localStorageStore[key] = next;
@@ -177,13 +177,10 @@ vi.mock("@/types/feature-toggles", () => ({
 vi.mock("./AgentOnboarding/AgentOnboardingContext", () => ({
   AGENT_ONBOARDING_KEY: "agent-onboarding",
   MANUAL_ONBOARDING_KEY: "manual-onboarding",
-  AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY: "onboarding-integrations-3-options",
-  DEFAULT_ONBOARDING_FLOW: "manual",
   GUIDED_MOBILE_ONBOARDING_FLOW_FEATURE_FLAG_KEY:
     "guided-mobile-onboarding-flow",
   GUIDED_MOBILE_ONBOARDING_VARIANTS: { CONTROL: "control", TEST: "test" },
   AGENT_ONBOARDING_STEPS: {
-    SELECT_INTENT: "select-intent",
     AGENT_NAME: "agent-name",
     CONNECT_AGENT: "connect-agent",
     DEMO_LOADING: "demo-loading",
@@ -353,7 +350,7 @@ describe("NewQuickstart — non-manual variants", () => {
 
   it("renders AgentOnboardingOverlay when onboarding is not done", () => {
     mockVariant = "control";
-    setAgentOnboardingState({ step: "select-intent" });
+    setAgentOnboardingState({ step: "agent-name" });
     render(<NewQuickstart />);
 
     expect(screen.getByTestId("agent-onboarding-overlay")).toBeInTheDocument();

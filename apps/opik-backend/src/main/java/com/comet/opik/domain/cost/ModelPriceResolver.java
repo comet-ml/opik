@@ -53,7 +53,8 @@ class ModelPriceResolver {
             @Nullable CustomModelPrice customRow, @Nullable CustomModelPrice targetRow) {
     }
 
-    private record CustomMatch(CustomModelPrice row, String provider, NameForm nameForm) {
+    @Builder(toBuilder = true)
+    private record CustomMatch(@NonNull CustomModelPrice row, @NonNull String provider, @NonNull NameForm nameForm) {
     }
 
     Optional<PriceMatch> resolve(@Nullable String modelName, @Nullable String provider) {
@@ -73,7 +74,7 @@ class ModelPriceResolver {
         if (StringUtils.isBlank(modelName)) {
             return Optional.empty();
         }
-        Optional<PriceMatch> match = resolve(modelName, resolvedProvider, layers, true);
+        Optional<PriceMatch> match = findPrice(modelName, resolvedProvider, layers, true);
         if (log.isDebugEnabled()) {
             match.ifPresentOrElse(
                     found -> log.debug("Found model price, model '{}', provider '{}', name form '{}'", modelName,
@@ -84,7 +85,51 @@ class ModelPriceResolver {
         return match;
     }
 
-    private Optional<PriceMatch> resolve(String modelName, Optional<String> resolvedProvider, PriceLayers layers,
+    Optional<CustomModelPrice> matchingCustomRow(@NonNull String modelName, @NonNull String provider,
+            @NonNull PriceLayers layers) {
+        List<String> lookupOrder = ProviderRegistry.resolve(provider, modelName)
+                .map(ProviderRegistry::priceLookupOrder)
+                .orElse(List.of());
+        return firstCustomRows(modelName, List.of(lookupOrder), layers).stream().findFirst();
+    }
+
+    /**
+     * The organization row, aliases included, that a span named {@code modelName} matches first under each provider
+     * lookup order, distinct. An empty lookup order stands for a provider with no rows of its own. The spellings are
+     * built once for all of them.
+     */
+    List<CustomModelPrice> firstCustomRows(@NonNull String modelName, @NonNull List<List<String>> lookupOrders,
+            @NonNull PriceLayers layers) {
+        if (!layers.hasRows()) {
+            return List.of();
+        }
+        Map<String, NameForm> spellings = spellings(ModelPriceTable.parseModelName(modelName));
+        return lookupOrders.stream()
+                .map(lookupOrder -> findCustom(layers, lookupOrder, spellings, true))
+                .flatMap(Optional::stream)
+                .map(CustomMatch::row)
+                .distinct()
+                .toList();
+    }
+
+    /**
+     * The built-in price a span of this model gets under each provider that files one of its spellings, sorted by
+     * provider: how an any-provider row's spans are priced without it. The providers come from an index, so this
+     * doesn't try every provider.
+     */
+    List<PriceMatch> builtInMatchesUnderEveryProvider(@NonNull String modelName) {
+        Map<String, NameForm> spellings = spellings(ModelPriceTable.parseModelName(modelName));
+        return spellings.keySet().stream()
+                .flatMap(spelling -> ModelPriceTable.providersOf(spelling).stream())
+                .distinct()
+                .sorted()
+                .map(provider -> findBuiltIn(modelName, Optional.of(provider),
+                        ProviderRegistry.priceLookupOrder(provider), spellings))
+                .flatMap(Optional::stream)
+                .toList();
+    }
+
+    private Optional<PriceMatch> findPrice(String modelName, Optional<String> resolvedProvider, PriceLayers layers,
             boolean followAliases) {
         List<String> lookupOrder = resolvedProvider.map(ProviderRegistry::priceLookupOrder).orElse(List.of());
         // The price keys are stored without a provider prefix (LiteLLM sends "openai/gpt-4o"), so every spelling is
@@ -100,17 +145,26 @@ class ModelPriceResolver {
         Optional<CustomMatch> custom = findCustom(layers, lookupOrder, spellings, followAliases);
         if (custom.isPresent() && custom.get().row().kind() == CustomModelPrice.Kind.ALIAS) {
             CustomMatch alias = custom.get();
-            return resolveAliasTarget(alias.row(), resolvedProvider, layers)
-                    .map(target -> target.toBuilder()
+            Optional<PriceMatch> target = resolveAliasTarget(alias.row(), resolvedProvider, layers);
+            // Token rates would bill a model priced per character or per second for tokens its spans never log.
+            if (target.isPresent() && !target.get().price().isPricedPerUnit()) {
+                Optional<PriceMatch> builtIn = findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings);
+                if (builtIn.map(match -> match.price().isPricedPerUnit()).orElse(false)) {
+                    return builtIn;
+                }
+            }
+            return target
+                    .map(match -> match.toBuilder()
                             .provider(alias.provider())
                             .nameForm(alias.nameForm())
                             .customRow(alias.row())
-                            .targetRow(target.customRow())
+                            .targetRow(match.customRow())
                             .build())
                     .or(() -> findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings));
         }
         Optional<PriceMatch> builtIn = findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings);
-        if (custom.isEmpty()) {
+        // A fixed row only sets token rates, which a model billed per character or per second never reads.
+        if (custom.isEmpty() || builtIn.map(match -> match.price().isPricedPerUnit()).orElse(false)) {
             return builtIn;
         }
         CustomMatch fixed = custom.get();
@@ -158,7 +212,7 @@ class ModelPriceResolver {
         Optional<String> targetProvider = StringUtils.isBlank(alias.aliasProvider())
                 ? spanProvider
                 : ProviderRegistry.resolve(alias.aliasProvider(), targetModel);
-        return resolve(targetModel, targetProvider, layers, false);
+        return findPrice(targetModel, targetProvider, layers, false);
     }
 
     private Optional<CustomMatch> findCustom(PriceLayers layers, List<String> lookupOrder,
@@ -180,7 +234,11 @@ class ModelPriceResolver {
         for (Map.Entry<String, NameForm> spelling : spellings.entrySet()) {
             CustomModelPrice row = layers.find(spelling.getKey(), provider);
             if (row != null && (followAliases || row.kind() == CustomModelPrice.Kind.FIXED)) {
-                return Optional.of(new CustomMatch(row, provider, spelling.getValue()));
+                return Optional.of(CustomMatch.builder()
+                        .row(row)
+                        .provider(provider)
+                        .nameForm(spelling.getValue())
+                        .build());
             }
         }
         return Optional.empty();

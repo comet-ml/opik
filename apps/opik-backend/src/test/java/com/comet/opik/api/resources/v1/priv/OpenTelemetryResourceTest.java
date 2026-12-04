@@ -8,6 +8,7 @@ import com.comet.opik.api.error.InvalidUUIDException.Reason;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
+import com.comet.opik.api.resources.utils.DurationUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.QuotaLimitTestUtils;
@@ -28,21 +29,28 @@ import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.usagelimit.Quota;
 import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.util.JsonFormat;
+import com.google.rpc.Status;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.common.v1.AnyValue;
+import io.opentelemetry.proto.common.v1.ArrayValue;
+import io.opentelemetry.proto.common.v1.InstrumentationScope;
 import io.opentelemetry.proto.common.v1.KeyValue;
+import io.opentelemetry.proto.common.v1.KeyValueList;
 import io.opentelemetry.proto.resource.v1.Resource;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
 import io.opentelemetry.proto.trace.v1.ScopeSpans;
 import io.opentelemetry.proto.trace.v1.Span;
+import jakarta.ws.rs.client.ClientBuilder;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
@@ -52,6 +60,10 @@ import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpStatus;
+import org.glassfish.jersey.client.ClientConfig;
+import org.glassfish.jersey.client.ClientProperties;
+import org.glassfish.jersey.client.RequestEntityProcessing;
+import org.glassfish.jersey.grizzly.connector.GrizzlyConnectorProvider;
 import org.junit.experimental.runners.Enclosed;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -81,6 +93,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -90,6 +103,7 @@ import static com.comet.opik.api.resources.utils.QuotaLimitTestUtils.ERR_USAGE_L
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KEY_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NO_API_KEY_RESPONSE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
+import static com.comet.opik.api.resources.utils.resources.OpenTelemetryResourceClient.parseStatus;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
@@ -259,6 +273,85 @@ class OpenTelemetryResourceTest {
     }
 
     @Nested
+    @DisplayName("Malformed requests:")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class MalformedRequests {
+
+        private final String okApikey = UUID.randomUUID().toString();
+
+        @Test
+        @DisplayName("answer 400, not 500, when the protobuf body cannot be parsed")
+        void testOtelRequestWithInvalidProtobuf() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            String projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+            // A zero byte where a field tag is expected: the parse failure seen from exporters in production.
+            var payload = Entity.entity(new byte[]{0}, "application/x-protobuf");
+            var expectedError = Status.newBuilder()
+                    .setMessage("Invalid Protobuf message, error: 'Protocol message contained an invalid tag (zero).'")
+                    .build();
+
+            otelResourceClient.exportProtobufTraces(payload, projectName, workspaceName, okApikey,
+                    HttpStatus.SC_BAD_REQUEST, expectedError);
+        }
+
+        Stream<Arguments> invalidJsonBodies() {
+            return Stream.of(
+                    arguments("not valid JSON", "{",
+                            "Unexpected end-of-input: expected close marker for Object (start marker at [Source: "
+                                    + "REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, "
+                                    + "column: 1])"),
+                    arguments("valid JSON that does not fit the OTLP message", "{\"unknownField\":1}",
+                            "Cannot find field: unknownField in message "
+                                    + "opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest"));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("invalidJsonBodies")
+        @DisplayName("answer 400, not 500, when the JSON body cannot be parsed")
+        void testOtelRequestWithInvalidJson(String description, String body, String parserError) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            String projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+            var expectedError = new ErrorMessage(HttpStatus.SC_BAD_REQUEST,
+                    "Invalid JSON message, error: '%s'".formatted(parserError));
+
+            otelResourceClient.exportJsonTraces(Entity.json(body), projectName, workspaceName, okApikey,
+                    HttpStatus.SC_BAD_REQUEST, expectedError);
+        }
+
+        @Test
+        @DisplayName("answer an oversized protobuf body, rejected before the resource, with a protobuf 413")
+        void testOtelRequestOverSizeLimit() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var oversizedPayload = new byte[51 * 1024 * 1024]; // over the 50MB test cap
+            var expectedError = Status.newBuilder()
+                    .setMessage("Request body exceeds the maximum allowed size of 52428800 bytes")
+                    .build();
+
+            // The default client streams chunked, with no Content-Length, which bypasses RequestSizeLimitFilter. A
+            // buffered client sends Content-Length, and Expect: 100-continue lets the server reject before the body.
+            var config = new ClientConfig();
+            config.connectorProvider(new GrizzlyConnectorProvider());
+            config.property(ClientProperties.REQUEST_ENTITY_PROCESSING, RequestEntityProcessing.BUFFERED);
+            config.property(ClientProperties.EXPECT_100_CONTINUE, true);
+
+            try (var bufferedClient = ClientBuilder.newClient(config);
+                    var actualResponse = bufferedClient.target(URL_TEMPLATE.formatted(baseURI))
+                            .request("application/x-protobuf")
+                            .header(HttpHeaders.AUTHORIZATION, okApikey)
+                            .header(WORKSPACE_HEADER, workspaceName)
+                            .post(Entity.entity(oversizedPayload, "application/x-protobuf"))) {
+
+                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_REQUEST_TOO_LONG);
+                assertThat(actualResponse.getMediaType().toString()).isEqualTo("application/x-protobuf");
+                assertThat(parseStatus(actualResponse)).isEqualTo(expectedError);
+            }
+        }
+    }
+
+    @Nested
     @DisplayName("Usage limit:")
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class UsageLimit {
@@ -308,8 +401,14 @@ class OpenTelemetryResourceTest {
 
                 if (isLimitReached) {
                     assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_PAYMENT_REQUIRED);
-                    assertThat(response.readEntity(ErrorMessage.class))
-                            .isEqualTo(new ErrorMessage(HttpStatus.SC_PAYMENT_REQUIRED, ERR_USAGE_LIMIT_EXCEEDED));
+                    if (MediaType.APPLICATION_JSON.equals(mediaType)) {
+                        assertThat(response.readEntity(ErrorMessage.class))
+                                .isEqualTo(new ErrorMessage(HttpStatus.SC_PAYMENT_REQUIRED, ERR_USAGE_LIMIT_EXCEEDED));
+                    } else {
+                        assertThat(response.getMediaType().toString()).isEqualTo("application/x-protobuf");
+                        assertThat(parseStatus(response))
+                                .isEqualTo(Status.newBuilder().setMessage(ERR_USAGE_LIMIT_EXCEEDED).build());
+                    }
                     return;
                 }
                 assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
@@ -408,10 +507,14 @@ class OpenTelemetryResourceTest {
             var expectedOpikTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId, minTimestampMs);
             var expectedOpikParentSpanId = OpenTelemetryMapper.convertOtelIdToUUIDv7(parentSpanId, minTimestampMs);
 
+            var expectedError = errorMessage == null
+                    ? null
+                    : Status.newBuilder().setMessage(errorMessage.getMessage()).build();
+
             // send batch with the half the spans
-            sendProtobufTraces(otelSpansBatch1, projectName, workspaceName, apiKey, expected, errorMessage);
+            sendProtobufTraces(otelSpansBatch1, projectName, workspaceName, apiKey, expected, expectedError);
             // send another
-            sendProtobufTraces(otelSpansBatch2, projectName, workspaceName, apiKey, expected, errorMessage);
+            sendProtobufTraces(otelSpansBatch2, projectName, workspaceName, apiKey, expected, expectedError);
 
             if (expected) {
                 // the otel span batch should have created a trace with this expect traceId. Check it.
@@ -494,13 +597,13 @@ class OpenTelemetryResourceTest {
         }
 
         void sendProtobufTraces(List<Span> otelSpans, String projectName, String workspaceName, String apiKey,
-                boolean expected, ErrorMessage errorMessage) {
+                boolean expected, Status expectedError) {
             sendProtobufTraces(otelSpans, projectName, workspaceName, apiKey,
-                    expected ? HttpStatus.SC_OK : HttpStatus.SC_UNAUTHORIZED, errorMessage);
+                    expected ? HttpStatus.SC_OK : HttpStatus.SC_UNAUTHORIZED, expectedError);
         }
 
         void sendProtobufTraces(List<Span> otelSpans, String projectName, String workspaceName, String apiKey,
-                int expectedStatus, ErrorMessage expectedError) {
+                int expectedStatus, Status expectedError) {
 
             var protoBuilder = ExportTraceServiceRequest.newBuilder()
                     .addResourceSpans(ResourceSpans.newBuilder()
@@ -511,7 +614,7 @@ class OpenTelemetryResourceTest {
             byte[] requestProtobufBytes = protoBuilder.toByteArray();
             var payload = Entity.entity(requestProtobufBytes, "application/x-protobuf");
 
-            sendBatch(payload, "application/x-protobuf", projectName, workspaceName, apiKey, expectedStatus,
+            otelResourceClient.exportProtobufTraces(payload, projectName, workspaceName, apiKey, expectedStatus,
                     expectedError);
         }
 
@@ -678,6 +781,70 @@ class OpenTelemetryResourceTest {
                     .as("cost stored for model %s under provider %s", model, expectedProvider)
                     .isNotNull()
                     .isGreaterThan(BigDecimal.ZERO);
+        }
+
+        static Stream<Arguments> testReportedCostWithCurrencyIsAcceptedAndStored() {
+            return Stream.of(
+                    arguments("cost + currency", "gen_ai.usage.cost", false),
+                    arguments("amount + currency + source", "gen_ai.usage.cost.amount", true));
+        }
+
+        @ParameterizedTest(name = "reported cost via {0} is accepted, stored and not replaced")
+        @MethodSource
+        @DisplayName("test reported OTel cost with currency is accepted, stored in metadata and not replaced")
+        void testReportedCostWithCurrencyIsAcceptedAndStored(String testName, String costAttribute,
+                boolean withSource) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var currency = RandomStringUtils.secure().nextAlphabetic(3).toUpperCase();
+            var source = RandomStringUtils.secure().nextAlphabetic(10);
+            var inputTokens = RandomUtils.secure().randomInt(100, 10_000);
+            var outputTokens = RandomUtils.secure().randomInt(100, 10_000);
+            // Far above the computed price of any of these token counts, so a replaced cost cannot match.
+            var reportedCost = BigDecimal.valueOf(RandomUtils.secure().randomLong(1_000_000, 10_000_000), 6);
+
+            var otelSpanBuilder = Span.newBuilder()
+                    .setName("llm call")
+                    .setTraceId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                    .setSpanId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                    .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                    .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .addAttributes(stringAttribute("gen_ai.system", "openai"))
+                    .addAttributes(stringAttribute("gen_ai.request.model", "gpt-4o"))
+                    .addAttributes(intAttribute("gen_ai.usage.input_tokens", inputTokens))
+                    .addAttributes(intAttribute("gen_ai.usage.output_tokens", outputTokens))
+                    .addAttributes(KeyValue.newBuilder().setKey(costAttribute)
+                            .setValue(AnyValue.newBuilder().setDoubleValue(reportedCost.doubleValue())).build())
+                    .addAttributes(stringAttribute("gen_ai.usage.cost.currency", currency));
+            var expectedMetadata = new java.util.LinkedHashMap<String, String>();
+            expectedMetadata.put("provider", "openai");
+            expectedMetadata.put("gen_ai.usage.cost.currency", currency);
+            if (withSource) {
+                otelSpanBuilder.addAttributes(stringAttribute("gen_ai.usage.cost.source", source));
+                expectedMetadata.put("gen_ai.usage.cost.source", source);
+            }
+            var otelSpan = otelSpanBuilder.build();
+
+            sendProtobufTraces(List.of(otelSpan), "Test Project", workspaceName, okApikey, true, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null).toBuilder()
+                    .usage(Map.of("prompt_tokens", inputTokens, "completion_tokens", outputTokens,
+                            "total_tokens", inputTokens + outputTokens))
+                    .metadata(JsonUtils.getMapper().valueToTree(expectedMetadata))
+                    .environment("")
+                    .build();
+
+            var spans = spanResourceClient.getByTraceIdAndProject(opikTraceId, "Test Project", workspaceName,
+                    okApikey);
+            assertThat(spans.content()).hasSize(1);
+            var persistedSpan = spans.content().getFirst();
+            assertThat(persistedSpan)
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .isEqualTo(expectedSpan);
+            assertThat(persistedSpan.totalEstimatedCost()).isEqualByComparingTo(reportedCost);
         }
 
         private KeyValue stringAttribute(String key, String value) {
@@ -1469,6 +1636,281 @@ class OpenTelemetryResourceTest {
                     List.of(), 1, 10).content()).isEmpty();
         }
 
+        @Test
+        @DisplayName("environment comes from opik.environment, then deployment.environment.name, then deployment.environment, span before resource")
+        void environmentResolvesFromSpanAndResourceAttributes() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var resourceDeployment = "resource-deployment-" + UUID.randomUUID();
+            var resourceOpik = "resource-opik-" + UUID.randomUUID();
+            var resourceLegacy = "resource-legacy-" + UUID.randomUUID();
+            var spanOpik = "span-opik-" + UUID.randomUUID();
+            var spanDeployment = "span-deployment-" + UUID.randomUUID();
+
+            var resourceDeploymentSet = rootAndChild();
+            var spanOpikSet = rootAndChild(attribute("opik.environment", spanOpik));
+            var spanDeploymentSet = rootAndChild(attribute("deployment.environment.name", spanDeployment));
+            var tooLongSpanOpikSet = rootAndChild(attribute("opik.environment", "a".repeat(151)));
+            var resourceOpikBeatsSpanDeployment = rootAndChild(
+                    attribute("deployment.environment.name", spanDeployment));
+            var resourceLegacySet = rootAndChild();
+            var noneSet = rootAndChild();
+
+            var request = ExportTraceServiceRequest.newBuilder()
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(Resource.newBuilder()
+                                    .addAttributes(attribute("deployment.environment.name", resourceDeployment)))
+                            .addScopeSpans(ScopeSpans.newBuilder()
+                                    .addAllSpans(resourceDeploymentSet)
+                                    .addAllSpans(spanOpikSet)
+                                    .addAllSpans(spanDeploymentSet)
+                                    .addAllSpans(tooLongSpanOpikSet)))
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(Resource.newBuilder()
+                                    .addAttributes(attribute("opik.environment", resourceOpik))
+                                    .addAttributes(attribute("deployment.environment", resourceLegacy)))
+                            .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(resourceOpikBeatsSpanDeployment)))
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(Resource.newBuilder()
+                                    .addAttributes(attribute("deployment.environment", resourceLegacy)))
+                            .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(resourceLegacySet)))
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(noneSet)))
+                    .build();
+
+            sendBatch(Entity.entity(request.toByteArray(), "application/x-protobuf"), "application/x-protobuf",
+                    projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var deploymentMetadata = JsonUtils.createObjectNode().put("deployment.environment.name",
+                    resourceDeployment);
+            var legacyMetadata = JsonUtils.createObjectNode().put("deployment.environment", resourceLegacy);
+            assertTraceStoredInProject(resourceDeploymentSet, projectName, workspaceName, resourceDeployment,
+                    deploymentMetadata);
+            assertTraceStoredInProject(spanOpikSet, projectName, workspaceName, spanOpik, deploymentMetadata);
+            assertTraceStoredInProject(spanDeploymentSet, projectName, workspaceName, spanDeployment,
+                    deploymentMetadata);
+            assertTraceStoredInProject(tooLongSpanOpikSet, projectName, workspaceName, resourceDeployment,
+                    deploymentMetadata);
+            assertTraceStoredInProject(resourceOpikBeatsSpanDeployment, projectName, workspaceName, resourceOpik,
+                    legacyMetadata);
+            assertTraceStoredInProject(resourceLegacySet, projectName, workspaceName, resourceLegacy,
+                    legacyMetadata);
+            assertTraceStoredInProject(noneSet, projectName, workspaceName, "");
+        }
+
+        @Test
+        @DisplayName("structured attribute values are stored as JSON: GenAI messages as key/value lists, arrays of any type and bytes")
+        void structuredAttributeValuesAreStoredAsJson() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var question = RandomStringUtils.secure().nextAlphanumeric(20);
+            var answer = RandomStringUtils.secure().nextAlphanumeric(20);
+            var number = RandomUtils.secure().randomInt();
+            var flag = RandomUtils.secure().randomBoolean();
+            var ratio = RandomUtils.secure().randomDouble();
+            var text = RandomStringUtils.secure().nextAlphanumeric(10);
+            var bytes = RandomUtils.secure().randomBytes(32);
+
+            var rootSpan = rootAndChild().getFirst();
+            var span = rootSpan.toBuilder()
+                    .addAttributes(KeyValue.newBuilder()
+                            .setKey("gen_ai.input.messages")
+                            .setValue(array(message("user", question))))
+                    .addAttributes(KeyValue.newBuilder()
+                            .setKey("gen_ai.output.messages")
+                            .setValue(array(message("assistant", answer))))
+                    .addAttributes(KeyValue.newBuilder()
+                            .setKey("opik.metadata.mixed")
+                            .setValue(array(
+                                    AnyValue.newBuilder().setIntValue(number).build(),
+                                    AnyValue.newBuilder().setBoolValue(flag).build(),
+                                    AnyValue.newBuilder().setDoubleValue(ratio).build(),
+                                    AnyValue.newBuilder().setStringValue(text).build())))
+                    .addAttributes(KeyValue.newBuilder()
+                            .setKey("opik.metadata.bytes")
+                            .setValue(AnyValue.newBuilder().setBytesValue(ByteString.copyFrom(bytes))))
+                    .build();
+
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(span)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedMetadata = JsonUtils.createObjectNode();
+            expectedMetadata.set("mixed", JsonUtils.createArrayNode().add(number).add(flag).add(ratio).add(text));
+            expectedMetadata.put("bytes", Base64.getEncoder().encodeToString(bytes));
+            var opikTraceId = opikTraceIdOf(span);
+            var mappedRootSpan = OpenTelemetryMapper.toOpikSpan(rootSpan, opikTraceId, null);
+            var expectedSpan = mappedRootSpan.toBuilder()
+                    .type(SpanType.llm)
+                    .input(expectedMessages("user", question))
+                    .output(expectedMessages("assistant", answer))
+                    .metadata(expectedMetadata)
+                    .environment("")
+                    .createdAt(beforeExport)
+                    .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(mappedRootSpan.startTime(),
+                            mappedRootSpan.endTime()))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+        }
+
+        private JsonNode expectedMessages(String role, String content) {
+            var part = JsonUtils.createObjectNode().put("type", "text").put("content", content);
+            var message = JsonUtils.createObjectNode().put("role", role);
+            message.set("parts", JsonUtils.createArrayNode().add(part));
+            var messages = JsonUtils.createObjectNode();
+            messages.set("messages", JsonUtils.createArrayNode().add(message));
+            return messages;
+        }
+
+        private AnyValue message(String role, String content) {
+            return AnyValue.newBuilder()
+                    .setKvlistValue(KeyValueList.newBuilder()
+                            .addValues(KeyValue.newBuilder()
+                                    .setKey("role")
+                                    .setValue(AnyValue.newBuilder().setStringValue(role)))
+                            .addValues(KeyValue.newBuilder()
+                                    .setKey("parts")
+                                    .setValue(array(AnyValue.newBuilder()
+                                            .setKvlistValue(KeyValueList.newBuilder()
+                                                    .addValues(KeyValue.newBuilder()
+                                                            .setKey("type")
+                                                            .setValue(AnyValue.newBuilder().setStringValue("text")))
+                                                    .addValues(KeyValue.newBuilder()
+                                                            .setKey("content")
+                                                            .setValue(AnyValue.newBuilder()
+                                                                    .setStringValue(content))))
+                                            .build()))))
+                    .build();
+        }
+
+        private AnyValue array(AnyValue... values) {
+            return AnyValue.newBuilder()
+                    .setArrayValue(ArrayValue.newBuilder().addAllValues(List.of(values)))
+                    .build();
+        }
+
+        @Test
+        @DisplayName("resource attributes and the instrumentation scope are stored flat in the span and trace metadata, span metadata wins")
+        void resourceAndScopeAttributesAreStoredInMetadata() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var serviceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var serviceVersion = RandomStringUtils.secure().nextAlphanumeric(6);
+            var hostCount = RandomUtils.secure().randomInt(1, 100);
+            var scopeName = RandomStringUtils.secure().nextAlphanumeric(12);
+            var scopeVersion = RandomStringUtils.secure().nextAlphanumeric(5);
+            var spanServiceName = RandomStringUtils.secure().nextAlphanumeric(10);
+
+            var spans = rootAndChild();
+            var trace = List.of(spans.getFirst(), spans.getLast().toBuilder()
+                    .addAttributes(attribute("opik.metadata.service.name", spanServiceName))
+                    .build());
+
+            var request = ExportTraceServiceRequest.newBuilder()
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(Resource.newBuilder()
+                                    .addAttributes(attribute("service.name", serviceName))
+                                    .addAttributes(attribute("service.version", serviceVersion))
+                                    .addAttributes(KeyValue.newBuilder()
+                                            .setKey("host.count")
+                                            .setValue(AnyValue.newBuilder().setIntValue(hostCount)))
+                                    .addAttributes(attribute("opik.metadata.team", UUID.randomUUID().toString()))
+                                    .addAttributes(attribute("opik.metadata.",
+                                            "{\"thread_id\":\"" + UUID.randomUUID() + "\"}"))
+                                    .addAttributes(attribute("cipx", "{\"call\":{}}"))
+                                    .addAttributes(attribute("opik.metadata.cipx", "{\"call\":{}}"))
+                                    .addAttributes(attribute("model", RandomStringUtils.secure().nextAlphanumeric(8)))
+                                    .addAttributes(attribute("opik.project_name", projectName))
+                                    .addAttributes(attribute("thread_id", UUID.randomUUID().toString()))
+                                    .addAttributes(attribute("opik.metadata.thread_id", UUID.randomUUID().toString()))
+                                    .addAttributes(attribute("gen_ai.operation.name", "invoke_agent"))
+                                    .addAttributes(attribute("opik.metadata.opentelemetry.events", "[]"))
+                                    .addAttributes(attribute("_opik_graph_definition", "{}"))
+                                    .addAttributes(attribute("opik.metadata._opik", "{}"))
+                                    .addAttributes(
+                                            attribute("integration", RandomStringUtils.secure().nextAlphanumeric(8)))
+                                    .addAttributes(attribute("opik.metadata.integration",
+                                            RandomStringUtils.secure().nextAlphanumeric(8)))
+                                    .addAttributes(
+                                            attribute("server.address", RandomStringUtils.secure().nextAlphanumeric(8)))
+                                    .addAttributes(attribute("opik.metadata.server.address",
+                                            RandomStringUtils.secure().nextAlphanumeric(8))))
+                            .addScopeSpans(ScopeSpans.newBuilder()
+                                    .setScope(InstrumentationScope.newBuilder()
+                                            .setName(scopeName)
+                                            .setVersion(scopeVersion))
+                                    .addAllSpans(trace)))
+                    .build();
+
+            sendBatch(Entity.entity(request.toByteArray(), "application/x-protobuf"), "application/x-protobuf",
+                    "header-project-" + UUID.randomUUID(), workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedResourceMetadata = JsonUtils.createObjectNode()
+                    .put("integration", scopeName)
+                    .put("service.name", serviceName)
+                    .put("service.version", serviceVersion)
+                    .put("host.count", hostCount)
+                    .put("otel.scope.name", scopeName)
+                    .put("otel.scope.version", scopeVersion);
+            assertTraceStoredInProject(trace, projectName, workspaceName, "", expectedResourceMetadata);
+        }
+
+        @Test
+        @DisplayName("opik.span_type overrides the inferred span type, case-insensitively; an unknown value keeps the inferred type")
+        void opikSpanTypeOverridesInferredType() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var model = KeyValue.newBuilder()
+                    .setKey("gen_ai.request.model")
+                    .setValue(AnyValue.newBuilder().setStringValue(RandomStringUtils.secure().nextAlphanumeric(12)))
+                    .build();
+
+            var guardrail = rootAndChild().getFirst();
+            var tool = rootAndChild().getFirst();
+            var llmAsGeneral = rootAndChild(model).getFirst();
+            var unknown = rootAndChild(model).getFirst();
+            var cases = Map.of(
+                    guardrail, Map.entry("guardrail", SpanType.guardrail),
+                    tool, Map.entry("TOOL", SpanType.tool),
+                    llmAsGeneral, Map.entry("general", SpanType.general),
+                    unknown, Map.entry(RandomStringUtils.secure().nextAlphanumeric(10), SpanType.llm));
+
+            var beforeExport = Instant.now();
+            var sent = cases.entrySet().stream()
+                    .map(entry -> entry.getKey().toBuilder()
+                            .addAttributes(attribute("opik.span_type", entry.getValue().getKey()))
+                            .build())
+                    .toList();
+            sendBatch(Entity.entity(exportRequest(sent).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            cases.forEach((otelSpan, typeCase) -> {
+                var opikTraceId = opikTraceIdOf(otelSpan);
+                var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null);
+                var expectedSpan = mappedSpan.toBuilder()
+                        .type(typeCase.getValue())
+                        .environment("")
+                        .createdAt(beforeExport)
+                        .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(mappedSpan.startTime(),
+                                mappedSpan.endTime()))
+                        .build();
+                var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName,
+                        workspaceName, okApikey).content();
+                SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+            });
+        }
+
         private ExportTraceServiceRequest exportRequest(List<Span> spans) {
             return ExportTraceServiceRequest.newBuilder()
                     .addResourceSpans(ResourceSpans.newBuilder()
@@ -1477,9 +1919,13 @@ class OpenTelemetryResourceTest {
         }
 
         private KeyValue projectNameAttribute(String projectName) {
+            return attribute("opik.project_name", projectName);
+        }
+
+        private KeyValue attribute(String key, String value) {
             return KeyValue.newBuilder()
-                    .setKey("opik.project_name")
-                    .setValue(AnyValue.newBuilder().setStringValue(projectName))
+                    .setKey(key)
+                    .setValue(AnyValue.newBuilder().setStringValue(value))
                     .build();
         }
 
@@ -1512,9 +1958,21 @@ class OpenTelemetryResourceTest {
 
         private com.comet.opik.api.Span.SpanPage assertSpansStoredInProject(List<Span> otelSpans, UUID opikTraceId,
                 String projectName, String workspaceName) {
+            return assertSpansStoredInProject(otelSpans, opikTraceId, projectName, workspaceName, "");
+        }
+
+        private com.comet.opik.api.Span.SpanPage assertSpansStoredInProject(List<Span> otelSpans, UUID opikTraceId,
+                String projectName, String workspaceName, String environment) {
+            return assertSpansStoredInProject(otelSpans, opikTraceId, projectName, workspaceName, environment, null);
+        }
+
+        private com.comet.opik.api.Span.SpanPage assertSpansStoredInProject(List<Span> otelSpans, UUID opikTraceId,
+                String projectName, String workspaceName, String environment, ObjectNode resourceMetadata) {
             var expectedSpans = otelSpans.stream()
-                    .map(otelSpan -> OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null).toBuilder()
-                            .environment("")
+                    .map(otelSpan -> withResourceMetadata(
+                            OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null), resourceMetadata)
+                            .toBuilder()
+                            .environment(environment)
                             .build())
                     .toList();
 
@@ -1525,16 +1983,43 @@ class OpenTelemetryResourceTest {
                     .ignoringFields(SpanAssertions.IGNORED_FIELDS)
                     .ignoringCollectionOrder()
                     .isEqualTo(expectedSpans);
-            assertThat(spans.content()).allSatisfy(span -> assertThat(
-                    span.metadata() == null || !span.metadata().has("opik.project_name")).isTrue());
+            assertThat(spans.content()).allSatisfy(span -> {
+                assertThat(span.metadata() == null || !span.metadata().has("opik.project_name")).isTrue();
+                assertThat(span.input() == null || !span.input().has("opik.environment")).isTrue();
+            });
             return spans;
         }
 
-        private void assertTraceStoredInProject(List<Span> otelSpans, String projectName, String workspaceName) {
-            var opikTraceId = opikTraceIdOf(otelSpans.getFirst());
-            var spans = assertSpansStoredInProject(otelSpans, opikTraceId, projectName, workspaceName);
+        /** The resource attributes come first in the metadata, so the span's own metadata overrides them. */
+        private com.comet.opik.api.Span withResourceMetadata(com.comet.opik.api.Span span,
+                ObjectNode resourceMetadata) {
+            if (resourceMetadata == null) {
+                return span;
+            }
+            var metadata = resourceMetadata.deepCopy();
+            if (span.metadata() != null) {
+                metadata.setAll((ObjectNode) span.metadata());
+            }
+            return span.toBuilder().metadata(metadata).build();
+        }
 
-            var expectedRoot = OpenTelemetryMapper.toOpikSpan(otelSpans.getFirst(), opikTraceId, null);
+        private void assertTraceStoredInProject(List<Span> otelSpans, String projectName, String workspaceName) {
+            assertTraceStoredInProject(otelSpans, projectName, workspaceName, "");
+        }
+
+        private void assertTraceStoredInProject(List<Span> otelSpans, String projectName, String workspaceName,
+                String environment) {
+            assertTraceStoredInProject(otelSpans, projectName, workspaceName, environment, null);
+        }
+
+        private void assertTraceStoredInProject(List<Span> otelSpans, String projectName, String workspaceName,
+                String environment, ObjectNode resourceMetadata) {
+            var opikTraceId = opikTraceIdOf(otelSpans.getFirst());
+            var spans = assertSpansStoredInProject(otelSpans, opikTraceId, projectName, workspaceName, environment,
+                    resourceMetadata);
+
+            var expectedRoot = withResourceMetadata(
+                    OpenTelemetryMapper.toOpikSpan(otelSpans.getFirst(), opikTraceId, null), resourceMetadata);
             var expectedTrace = Trace.builder()
                     .id(opikTraceId)
                     .name(expectedRoot.name())
@@ -1546,7 +2031,7 @@ class OpenTelemetryResourceTest {
                     .tags(expectedRoot.tags())
                     .errorInfo(expectedRoot.errorInfo())
                     .source(Source.SDK)
-                    .environment("")
+                    .environment(environment)
                     .visibilityMode(VisibilityMode.DEFAULT)
                     .build();
 
@@ -1614,6 +2099,57 @@ class OpenTelemetryResourceTest {
             topSpans.forEach(span -> assertThat(span.traceId()).isEqualTo(expectedOpikTraceId));
         }
 
+        private static final String PROJECT_MISMATCH_ERROR = "Project name and workspace name do not match the existing trace";
+
+        @ParameterizedTest(name = "an error answering a protobuf request accepting {0} is a protobuf google.rpc.Status")
+        @ValueSource(strings = {"application/x-protobuf", MediaType.WILDCARD})
+        void errorAnsweringProtobufRequestIsProtobufStatus(String accept) throws InvalidProtocolBufferException {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var otelSpans = rootAndChild();
+            var expectedStatus = Status.newBuilder()
+                    .setMessage(PROJECT_MISMATCH_ERROR)
+                    .build();
+
+            try (var actualResponse = sendTraceToTwoProjects(otelSpans, workspaceName, accept,
+                    Entity.entity(exportRequest(otelSpans).toByteArray(), "application/x-protobuf"))) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_CONFLICT);
+                assertThat(actualResponse.getMediaType().toString()).isEqualTo("application/x-protobuf");
+                assertThat(Status.parseFrom(actualResponse.readEntity(byte[].class))).isEqualTo(expectedStatus);
+            }
+        }
+
+        @Test
+        @DisplayName("an error answering a JSON request accepting any type keeps its JSON body")
+        void errorAnsweringJsonRequestKeepsJsonBody() throws InvalidProtocolBufferException {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var otelSpans = rootAndChild();
+            var expectedError = JsonUtils.valueToTree(
+                    Map.of("errors", List.of(PROJECT_MISMATCH_ERROR)));
+
+            try (var actualResponse = sendTraceToTwoProjects(otelSpans, workspaceName, MediaType.WILDCARD,
+                    Entity.json(JsonFormat.printer().print(exportRequest(otelSpans))))) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_CONFLICT);
+                assertThat(actualResponse.getMediaType().toString()).isNotEqualTo("application/x-protobuf");
+                assertThat(JsonUtils.getJsonNodeFromString(actualResponse.readEntity(String.class)))
+                        .isEqualTo(expectedError);
+            }
+        }
+
+        private Response sendTraceToTwoProjects(List<Span> otelSpans, String workspaceName, String accept,
+                Entity<?> secondPayload) {
+            sendProtobufTraces(otelSpans, "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32)),
+                    workspaceName, okApikey, HttpStatus.SC_OK, null);
+            return client.target(URL_TEMPLATE.formatted(baseURI))
+                    .request(accept)
+                    .header(HttpHeaders.AUTHORIZATION, okApikey)
+                    .header(WORKSPACE_HEADER, workspaceName)
+                    .header(RequestContext.PROJECT_NAME,
+                            "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32)))
+                    .post(secondPayload);
+        }
+
         @ParameterizedTest(name = "a later batch with {0} top-level spans of an existing trace stores its spans")
         @ValueSource(ints = {1, 2})
         void laterBatchWithTopLevelSpansOfExistingTraceStoresSpans(int laterTopLevelSpans) {
@@ -1667,7 +2203,9 @@ class OpenTelemetryResourceTest {
                     .build();
             var expectedDetails = "id with timestamp '%s' must be in the allowed ingestion window of '%s' around now, reason '%s'"
                     .formatted(Instant.ofEpochMilli(instant.toEpochMilli()), Duration.ofHours(24), reason.getValue());
-            var expectedEntity = new ErrorMessage(HttpStatus.SC_BAD_REQUEST, "Invalid UUID for id", expectedDetails);
+            var expectedEntity = Status.newBuilder()
+                    .setMessage("Invalid UUID for id: %s".formatted(expectedDetails))
+                    .build();
 
             sendProtobufTraces(
                     List.of(otelSpan), projectName, TEST_WORKSPACE, API_KEY, HttpStatus.SC_BAD_REQUEST, expectedEntity);

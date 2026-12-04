@@ -197,6 +197,7 @@ You can learn more about the `opik` python SDK in the following sections:
    
    evaluation/Dataset
    evaluation/TestSuite
+   evaluation/run_multi_turn_tests
    evaluation/evaluate
    evaluation/evaluate_prompt
    evaluation/evaluate_experiment
@@ -220,7 +221,6 @@ You can learn more about the `opik` python SDK in the following sections:
    guardrails/pii
    guardrails/prompt_injection
    guardrails/llm_judge
-   guardrails/custom_guardrail
    guardrails/validation_response
 
 .. toctree::

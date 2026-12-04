@@ -1,7 +1,7 @@
 package com.comet.opik.infrastructure.redis;
 
 import com.comet.opik.api.events.ExperimentItemToProcess;
-import com.comet.opik.api.events.RedisSubscriberMessage;
+import com.comet.opik.api.events.OrganizationScopedMessage;
 import com.comet.opik.api.events.TraceThreadToScoreLlmAsJudge;
 import com.comet.opik.api.events.TraceToScoreLlmAsJudge;
 import com.comet.opik.podam.PodamFactoryUtils;
@@ -13,6 +13,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import uk.co.jemos.podam.api.PodamFactory;
 
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DisplayName("The organization ID on stream messages, across producer versions")
 class RedisStreamOrganizationIdTest {
 
-    private static final String ORGANIZATION_ID = "organization-1";
+    private static final String ORGANIZATION_ID = UUID.randomUUID().toString();
     private static final PodamFactory PODAM = PodamFactoryUtils.newPodamFactory();
 
     private final ObjectMapper mapper = RedisStreamCodec.buildStreamMapper();
@@ -39,8 +40,8 @@ class RedisStreamOrganizationIdTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("messages")
     @DisplayName("A message keeps its organization through the stream mapper")
-    void organizationSurvivesTheRoundTrip(Class<? extends RedisSubscriberMessage> type,
-            RedisSubscriberMessage message) throws Exception {
+    void organizationSurvivesTheRoundTrip(Class<? extends OrganizationScopedMessage> type,
+            OrganizationScopedMessage message) throws Exception {
         var decoded = mapper.readValue(mapper.writeValueAsString(message), type);
 
         assertThat(decoded.organizationId()).isEqualTo(ORGANIZATION_ID);
@@ -50,8 +51,8 @@ class RedisStreamOrganizationIdTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("messages")
     @DisplayName("A message from a producer that predates the field decodes with no organization")
-    void messageWithoutTheFieldDecodesWithNoOrganization(Class<? extends RedisSubscriberMessage> type,
-            RedisSubscriberMessage message) throws Exception {
+    void messageWithoutTheFieldDecodesWithNoOrganization(Class<? extends OrganizationScopedMessage> type,
+            OrganizationScopedMessage message) throws Exception {
         var json = (ObjectNode) mapper.readTree(mapper.writeValueAsString(message));
         var field = json.has("organization_id") ? "organization_id" : "organizationId";
         assertThat(json.path(field).asText()).isEqualTo(ORGANIZATION_ID);

@@ -25,7 +25,9 @@
         <jakarta.annotation.version>3.0.0</jakarta.annotation.version>
         <liquibase-clickhouse.version>0.7.2</liquibase-clickhouse.version>
         <clickhouse-java.version>0.10.0</clickhouse-java.version>
+        <micrometer.version>1.16.9</micrometer.version>
         <google-protobuf.version>4.36.0</google-protobuf.version>
+        <google-common-protos.version>2.78.0</google-common-protos.version>
         <org.mapstruct.version>1.6.3</org.mapstruct.version>
         <testcontainers.version>2.0.2</testcontainers.version>
         <uuid.java.generator.version>5.2.0</uuid.java.generator.version>
@@ -102,6 +104,11 @@
                 <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
                 <version>1.11.4</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>33.7.2-jre</version>
             </dependency>
             <dependency>
                 <groupId>org.apache.httpcomponents.core5</groupId>
@@ -269,10 +276,12 @@
             <artifactId>langchain4j-google-genai</artifactId>
         </dependency>
 
+        <!-- Declared for ServiceAccountCredentials, and to keep google-http-client and gson at its versions rather than
+            the older ones google-genai declares. -->
         <dependency>
-            <groupId>com.google.api</groupId>
-            <artifactId>gax</artifactId>
-            <version>2.87.0</version>
+            <groupId>com.google.auth</groupId>
+            <artifactId>google-auth-library-oauth2-http</artifactId>
+            <version>1.54.0</version>
         </dependency>
 
         <dependency>
@@ -301,6 +310,14 @@
             <groupId>com.mediarithmics</groupId>
             <artifactId>liquibase-clickhouse</artifactId>
             <version>${liquibase-clickhouse.version}</version>
+            <exclusions>
+                <!-- at.yawk.lz4:lz4-java ships the same net.jpountz classes without the CVEs; with both on the
+                     classpath the shaded jar keeps whichever comes first. -->
+                <exclusion>
+                    <groupId>org.lz4</groupId>
+                    <artifactId>lz4-java</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>com.clickhouse</groupId>
@@ -317,6 +334,12 @@
             <groupId>com.clickhouse</groupId>
             <artifactId>client-v2</artifactId>
             <version>${clickhouse-java.version}</version>
+        </dependency>
+        <dependency>
+            <!-- client-v2 publishes its connection pool stats only through a Micrometer registry -->
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+            <version>${micrometer.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.httpcomponents.client5</groupId>
@@ -407,6 +430,12 @@
             <artifactId>protobuf-java-util</artifactId>
             <version>${google-protobuf.version}</version>
         </dependency>
+        <!-- Declared for com.google.rpc.Status in the OTLP error responses, which used to come in through gax. -->
+        <dependency>
+            <groupId>com.google.api.grpc</groupId>
+            <artifactId>proto-google-common-protos</artifactId>
+            <version>${google-common-protos.version}</version>
+        </dependency>
         <dependency>
             <groupId>io.opentelemetry.proto</groupId>
             <artifactId>opentelemetry-proto</artifactId>
@@ -429,6 +458,13 @@
             <groupId>io.projectreactor</groupId>
             <artifactId>reactor-test</artifactId>
             <version>3.8.0</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- In-memory metric reader for metric tests; the version of the opentelemetry-api the instrumentation brings. -->
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-sdk-testing</artifactId>
+            <version>1.66.0</version>
             <scope>test</scope>
         </dependency>
 

@@ -1,8 +1,12 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.comet.opik.api.modelprice.CustomModelPriceHistoryPage;
+import com.comet.opik.api.modelprice.CustomModelPriceLine;
 import com.comet.opik.api.modelprice.CustomModelPriceList;
+import com.comet.opik.api.modelprice.CustomModelPriceMatch;
+import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
+import com.comet.opik.api.modelprice.CustomModelPriceRow;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -13,19 +17,29 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.domain.cost.CostSource;
+import com.comet.opik.domain.cost.CustomModelPrice;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
+import com.github.tomakehurst.wiremock.http.Fault;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.client.Invocation;
 import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.Response;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -33,14 +47,26 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
-import java.math.BigDecimal;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.forbidden;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.notFound;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.serverError;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
@@ -100,10 +126,34 @@ class ModelPricesResourceCometTest {
     }
 
     private Invocation.Builder request(String path) {
+        return request(path, API_KEY, WORKSPACE_NAME);
+    }
+
+    private Invocation.Builder request(String path, String apiKey, String workspaceName) {
         return client.target(URL_TEMPLATE.formatted(baseURI) + path)
                 .request()
-                .header(HttpHeaders.AUTHORIZATION, API_KEY)
-                .header(WORKSPACE_HEADER, WORKSPACE_NAME);
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(WORKSPACE_HEADER, workspaceName);
+    }
+
+    private record Workspace(String apiKey, String name) {
+    }
+
+    private Workspace workspaceWhoseOrganizationLookupAnswers(ResponseDefinitionBuilder answer) {
+        var workspace = new Workspace(UUID.randomUUID().toString(), UUID.randomUUID().toString());
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), workspace.apiKey(), workspace.name(),
+                UUID.randomUUID().toString(), USER);
+        wireMock.server().stubFor(post(urlPathEqualTo("/opik/workspace-organization"))
+                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(workspace.apiKey()))
+                .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspace.name())))
+                .willReturn(answer));
+        return workspace;
+    }
+
+    private static ResponseDefinitionBuilder adminOf(String organizationId) {
+        return okJson("""
+                {"organizationId": "%s", "organizationName": "%s", "isOrganizationAdmin": true}
+                """.formatted(organizationId, RandomStringUtils.secure().nextAlphanumeric(10)));
     }
 
     private CustomModelPriceList find() {
@@ -111,6 +161,56 @@ class ModelPricesResourceCometTest {
             assertThat(response.getStatus()).isEqualTo(200);
             return response.readEntity(CustomModelPriceList.class);
         }
+    }
+
+    private CustomModelPriceList find(Workspace workspace) {
+        try (var response = request("", workspace.apiKey(), workspace.name()).get()) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            return response.readEntity(CustomModelPriceList.class);
+        }
+    }
+
+    private void save(Workspace workspace, List<ObjectNode> rows) {
+        try (var response = request("", workspace.apiKey(), workspace.name())
+                .put(Entity.json(Map.of("rows", rows)))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+        }
+    }
+
+    private Response resolve(Workspace workspace, String model) {
+        return request("/resolve", workspace.apiKey(), workspace.name()).post(Entity.json(Map.of("model", model,
+                "provider", "openai", "usage", Map.of("prompt_tokens", 1000, "completion_tokens", 500))));
+    }
+
+    private void assertOrganizationLookups(Workspace workspace, int count) {
+        wireMock.server().verify(count, postRequestedFor(urlPathEqualTo("/opik/workspace-organization"))
+                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(workspace.apiKey())));
+    }
+
+    private static ObjectNode fixedRow(String model) {
+        return JsonUtils.createObjectNode().put("model", model).put("provider", "openai").put("kind", "fixed")
+                .put("input_price", "2.00");
+    }
+
+    private static String randomModel() {
+        return RandomStringUtils.secure().nextAlphanumeric(10).toLowerCase(Locale.ROOT);
+    }
+
+    // gpt-5-mini at its built-in rates: 1000*2.5e-7 + 500*2e-6
+    private static CustomModelPriceResolution builtInResolution() {
+        return CustomModelPriceResolution.builder()
+                .model("gpt-5-mini")
+                .provider("openai")
+                .cost("0.00125")
+                .costSource(CostSource.BUILT_IN)
+                .listVersion(0)
+                .match(CustomModelPriceMatch.builder().provider("openai").nameForm("exact").build())
+                .lines(List.of(
+                        line("input", "0.25", CostSource.BUILT_IN),
+                        line("output", "2", CostSource.BUILT_IN),
+                        line("cache_read", "0.025", CostSource.BUILT_IN),
+                        line("cache_write", "0", CostSource.NONE)))
+                .build();
     }
 
     @Test
@@ -142,15 +242,141 @@ class ModelPricesResourceCometTest {
 
     @Test
     void resolveWithAnUnknownOrganizationUsesTheBuiltInPrice() {
-        try (var response = request("/resolve").post(Entity.json(Map.of("model", "gpt-5-mini", "provider",
-                "openai", "usage", Map.of("prompt_tokens", 1000, "completion_tokens", 500))))) {
-            var resolution = response.readEntity(CustomModelPriceResolution.class);
-
+        try (var response = resolve(new Workspace(API_KEY, WORKSPACE_NAME), "gpt-5-mini")) {
             assertThat(response.getStatus()).isEqualTo(200);
-            // 1000*2.5e-7 + 500*2e-6
-            assertThat(new BigDecimal(resolution.cost())).isEqualByComparingTo("0.00125");
-            assertThat(resolution.costSource()).isEqualTo("built_in");
-            assertThat(resolution.listVersion()).isZero();
+            assertThat(response.readEntity(CustomModelPriceResolution.class)).isEqualTo(builtInResolution());
         }
+    }
+
+    @Test
+    void findWithAKnownOrganizationReturnsItsList() {
+        var workspace = workspaceWhoseOrganizationLookupAnswers(adminOf(UUID.randomUUID().toString()));
+        String model = randomModel();
+        var row = fixedRow(model);
+        long version;
+        try (var response = request("", workspace.apiKey(), workspace.name())
+                .put(Entity.json(Map.of("rows", List.of(row))))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            version = response.readEntity(CustomModelPriceReplaceResult.class).version();
+        }
+
+        try (var response = request("", workspace.apiKey(), workspace.name()).get()) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceList.class))
+                    .usingRecursiveComparison()
+                    .ignoringFields("rows.id", "rows.createdAt", "rows.createdBy", "rows.lastUpdatedAt",
+                            "rows.lastUpdatedBy")
+                    .isEqualTo(CustomModelPriceList.builder()
+                            .version(version)
+                            .rows(List.of(CustomModelPriceRow.builder()
+                                    .model(model)
+                                    .provider("openai")
+                                    .kind(CustomModelPrice.Kind.FIXED)
+                                    .inputPrice("2")
+                                    .build()))
+                            .build());
+        }
+    }
+
+    static Stream<Arguments> cometFailures() {
+        return Stream.of(
+                arguments("a server error", serverError()),
+                arguments("a connection failure", aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)),
+                arguments("a success without a body", aResponse().withStatus(200)));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("cometFailures")
+    void findHistoryAndResolveAnswer503WhenTheOrganizationLookupFails(String name,
+            ResponseDefinitionBuilder failure) {
+        var workspace = workspaceWhoseOrganizationLookupAnswers(failure);
+        var expected = new ErrorMessage(503, "Could not find the organization of this workspace, please try again");
+
+        try (var response = request("", workspace.apiKey(), workspace.name()).get()) {
+            assertThat(response.getStatus()).isEqualTo(503);
+            assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(expected);
+        }
+        try (var response = request("/history", workspace.apiKey(), workspace.name()).get()) {
+            assertThat(response.getStatus()).isEqualTo(503);
+            assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(expected);
+        }
+        try (var response = resolve(workspace, "gpt-5-mini")) {
+            assertThat(response.getStatus()).isEqualTo(503);
+            assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(expected);
+        }
+    }
+
+    @Test
+    void failedLookupIsRememberedSoResolveAsksCometOnce() {
+        var workspace = workspaceWhoseOrganizationLookupAnswers(serverError());
+
+        for (int call = 0; call < 2; call++) {
+            try (var response = resolve(workspace, "gpt-5-mini")) {
+                assertThat(response.getStatus()).isEqualTo(503);
+            }
+        }
+
+        assertOrganizationLookups(workspace, 1);
+    }
+
+    static Stream<Arguments> answersWithoutAnOrganization() {
+        return Stream.of(
+                arguments("a workspace without an organization", notFound()),
+                arguments("a caller Comet denies", forbidden()));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("answersWithoutAnOrganization")
+    void workspaceWithoutAnOrganizationHasNoRowsAndResolvesWithBuiltInPrices(String name,
+            ResponseDefinitionBuilder answer) {
+        var workspace = workspaceWhoseOrganizationLookupAnswers(answer);
+
+        assertThat(find(workspace)).isEqualTo(CustomModelPriceList.EMPTY);
+        try (var response = resolve(workspace, "gpt-5-mini")) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceResolution.class)).isEqualTo(builtInResolution());
+        }
+    }
+
+    @Test
+    void organizationWithoutRowsHasAnEmptyListAtVersionZero() {
+        var workspace = workspaceWhoseOrganizationLookupAnswers(adminOf(UUID.randomUUID().toString()));
+
+        assertThat(find(workspace)).isEqualTo(CustomModelPriceList.EMPTY);
+    }
+
+    @Test
+    void findAsksCometEveryTimeAndResolveUsesTheOrganizationItRemembered() {
+        var workspace = workspaceWhoseOrganizationLookupAnswers(adminOf(UUID.randomUUID().toString()));
+        var model = randomModel();
+        save(workspace, List.of(fixedRow(model)));
+
+        find(workspace);
+        find(workspace);
+        try (var response = resolve(workspace, model)) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceResolution.class).costSource())
+                    .isEqualTo(CostSource.ORGANIZATION);
+        }
+
+        // The save checks the caller is an admin, and each find asks again; resolve reads what they remembered.
+        assertOrganizationLookups(workspace, 3);
+    }
+
+    @Test
+    void savingOneOrganizationsListLeavesAnotherOrganizationsUntouched() {
+        var first = workspaceWhoseOrganizationLookupAnswers(adminOf(UUID.randomUUID().toString()));
+        var second = workspaceWhoseOrganizationLookupAnswers(adminOf(UUID.randomUUID().toString()));
+        save(second, List.of(fixedRow(randomModel())));
+        var before = find(second);
+
+        save(first, List.of(fixedRow(randomModel())));
+        save(first, List.of(fixedRow(randomModel()), fixedRow(randomModel())));
+
+        assertThat(find(second)).isEqualTo(before);
+    }
+
+    private static CustomModelPriceLine line(String name, String ratePerMillion, CostSource source) {
+        return CustomModelPriceLine.builder().name(name).ratePerMillion(ratePerMillion).source(source).build();
     }
 }

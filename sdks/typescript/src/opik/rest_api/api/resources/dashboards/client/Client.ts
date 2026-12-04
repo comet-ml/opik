@@ -340,7 +340,6 @@ export class DashboardsClient {
      * @param {DashboardsClient.RequestOptions} requestOptions - Request-specific configuration.
      *
      * @throws {@link OpikApi.NotFoundError}
-     * @throws {@link OpikApi.ConflictError}
      *
      * @example
      *     await client.dashboards.updateDashboard("dashboardId", {
@@ -408,8 +407,6 @@ export class DashboardsClient {
             switch (_response.error.statusCode) {
                 case 404:
                     throw new OpikApi.NotFoundError(_response.error.body, _response.rawResponse);
-                case 409:
-                    throw new OpikApi.ConflictError(_response.error.body, _response.rawResponse);
                 default:
                     throw new errors.OpikApiError({
                         statusCode: _response.error.statusCode,
@@ -500,7 +497,7 @@ export class DashboardsClient {
     }
 
     /**
-     * Runs the query saved on an Ollie chart widget of this dashboard over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
+     * Runs the query saved on an Ollie chart widget of this dashboard, or the query of the given input of the view version a view widget pins, over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
      *
      * @param {string} dashboardId
      * @param {string} widgetId

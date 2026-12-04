@@ -7,6 +7,7 @@ import isEmpty from "lodash/isEmpty";
 import isPlainObject from "lodash/isPlainObject";
 import {
   LLMJudgeObject,
+  LLMJudgeModelApi,
   EVALUATORS_RULE_SCOPE,
   UI_EVALUATORS_RULE_TYPE,
   EVALUATORS_RULE_TYPE,
@@ -160,6 +161,7 @@ export const FiltersSchema = z
 
 type LLMJudgeRefineData = {
   model: string;
+  api?: LLMJudgeModelApi;
   messages: LLMMessage[];
   variables: Record<string, string>;
   parsingVariablesError?: boolean;
@@ -214,7 +216,7 @@ const refineDecisionModelRule = (
   ctx: z.RefinementCtx,
   scope: EVALUATORS_RULE_SCOPE,
 ) => {
-  if (!isDecisionModel(data.model) || !data.messages.length) {
+  if (!isDecisionModel(data.model, data.api) || !data.messages.length) {
     return;
   }
 
@@ -280,6 +282,8 @@ const LLMJudgeBaseSchema = z.object({
       error: "Model is required",
     })
     .min(1, { message: "Model is required" }),
+  // Set by Decision model rules: gpt-6-luna is a chat model too, so its rules say which API to call.
+  api: z.literal("decisions").optional(),
   config: z.object({
     temperature: z.number().optional(),
     seed: z
@@ -340,7 +344,7 @@ const LLMJudgeBaseSchema = z.object({
         unsaved: z
           .boolean()
           .optional()
-          .refine((value) => !value, {
+          .refine((value): boolean => !value, {
             message: "Changes not saved",
           }),
       }),
@@ -474,7 +478,7 @@ export const LLMJudgeDetailsThreadFormSchema = LLMJudgeBaseSchema.extend({
   variables: z.record(z.string(), z.string()),
 }).superRefine((data, ctx) => {
   requirePrompt(data, ctx);
-  if (isDecisionModel(data.model)) {
+  if (isDecisionModel(data.model, data.api)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message:
@@ -873,15 +877,19 @@ export const convertLLMJudgeObjectToLLMJudgeData = (data: LLMJudgeObject) => {
     ),
   };
   const config = model
-    ? updateProviderConfig(rawConfig, {
+    ? (updateProviderConfig(rawConfig, {
         model: model as PROVIDER_MODEL_TYPE,
         provider: getProviderFromModel(
           model as PROVIDER_MODEL_TYPE,
         ) as COMPOSED_PROVIDER_TYPE,
-      }) ?? rawConfig
+      }) ?? rawConfig)
     : rawConfig;
   return {
     model,
+    // Jev rules saved before api existed have none; give them one so that switching the model keeps the Decisions API.
+    api:
+      data.model?.api ??
+      (isDecisionModel(model) ? ("decisions" as const) : undefined),
     config,
     template: LLM_JUDGE.custom,
     messages: convertProviderToLLMMessages(data.messages),
@@ -911,9 +919,9 @@ export const convertLLMJudgeDataToLLMJudgeObject = (
     name: data.model as PROVIDER_MODEL_TYPE,
   };
 
-  if (isDecisionModel(data.model)) {
+  if (isDecisionModel(data.model, data.api)) {
     return {
-      model,
+      model: { ...model, api: "decisions" },
       messages: convertLLMToProviderMessages(data.messages),
       variables: data.variables,
       schema: data.schema,

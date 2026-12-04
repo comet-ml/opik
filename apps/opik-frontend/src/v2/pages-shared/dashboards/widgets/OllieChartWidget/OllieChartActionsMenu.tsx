@@ -17,6 +17,7 @@ import {
   selectRuntimeConfig,
 } from "@/store/DashboardStore";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
+import DashboardWidgetMoveMenuItem from "@/shared/Dashboard/DashboardWidget/DashboardWidgetMoveMenuItem";
 import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 
 type OllieChartActionsMenuProps = {
@@ -128,6 +129,10 @@ const OllieChartActionsMenu: React.FunctionComponent<
               Duplicate in Ollie
             </DropdownMenuItem>
           )}
+          <DashboardWidgetMoveMenuItem
+            sectionId={sectionId}
+            widgetId={widgetId}
+          />
           <DropdownMenuSeparator />
           <DropdownMenuItem
             variant="destructive"

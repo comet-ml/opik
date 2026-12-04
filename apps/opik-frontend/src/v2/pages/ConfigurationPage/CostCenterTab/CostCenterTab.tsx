@@ -1,132 +1,389 @@
-import React, { useMemo, useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import useLocalStorageState from "use-local-storage-state";
+import { JsonParam } from "use-query-params";
+import { ColumnSort, OnChangeFn } from "@tanstack/react-table";
+import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStorageState";
+import { History as HistoryIcon, Layers, Plus } from "lucide-react";
+import useModelPrices from "@/api/model-prices/useModelPrices";
 import useModelPriceHistory from "@/api/model-prices/useModelPriceHistory";
 import { useModelPricesAccess } from "@/contexts/ModelPricesAccessContext";
 import Loader from "@/shared/Loader/Loader";
 import SearchInput from "@/shared/SearchInput/SearchInput";
-import DataTableEmptyContent from "@/shared/DataTableNoData/DataTableEmptyContent";
+import FilterChipBar from "@/shared/filter-chips/FilterChipBar/FilterChipBar";
+import useFilterChips from "@/shared/filter-chips/hooks/useFilterChips";
+import { ChipDefinition, chipOptionsValue } from "@/shared/filter-chips/types";
+import { COLUMN_TYPE } from "@/types/shared";
+import DataTablePagination from "@/shared/DataTablePagination/DataTablePagination";
+import ColumnsButton from "@/shared/ColumnsButton/ColumnsButton";
+import ExportToButton from "@/shared/ExportToButton/ExportToButton";
+import ExplainerCallout from "@/shared/ExplainerCallout/ExplainerCallout";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
+import { EXPLAINER_ID, EXPLAINERS_MAP } from "@/v2/constants/explainers";
 import { Button } from "@/ui/button";
 import {
-  DraftRow,
-  ModelPriceProblem,
-  ModelPriceRow,
-  groupHistory,
-  identityOf,
+  ANY_PROVIDER_LABEL,
+  CATALOG_TYPES,
+  CATALOG_TYPE_LABELS,
+  CatalogEntry,
+  NOT_DEFAULT_LABEL,
+  NOT_DEFAULT_TYPE,
+  buildCatalog,
+  filterCatalog,
+  replaceOne,
+  builtInLookup,
+  groupLoadedHistory,
+  providersOf,
+  sortCatalog,
 } from "@/lib/model-prices";
 import CostCenterHeader from "./CostCenterHeader";
-import ModelPriceDialog from "./ModelPriceDialog";
-import ModelPricesTable from "./ModelPricesTable";
-import ReviewModelPricesDialog from "./ReviewModelPricesDialog";
-import useModelPricesEditor from "./useModelPricesEditor";
+import useSaveModelPrices from "./useSaveModelPrices";
+import { useToast } from "@/ui/use-toast";
+import HistorySheet from "./HistorySheet";
+import { toExportRows } from "./exportPrices";
+import PricesTable, {
+  DEFAULT_COLUMNS_ORDER,
+  DEFAULT_SELECTED_COLUMNS,
+  PRICE_COLUMNS,
+} from "./PricesTable";
+import ModelPriceDrawer, {
+  DrawerNavigation,
+  DrawerTarget,
+} from "./ModelPriceDrawer";
+import BatchUpdateDrawer from "./BatchUpdateDrawer";
+import useBuiltInPrices from "./useBuiltInPrices";
 
-const HISTORY_PAGE = { page: 1, size: 100 };
+const HISTORY_PAGE = { size: 1000 };
+const PAGE_SIZES = [25, 50, 100];
 
-const mergeProblems = (
-  ...sources: Record<string, ModelPriceProblem[]>[]
-): Record<string, ModelPriceProblem[]> => {
-  const merged: Record<string, ModelPriceProblem[]> = {};
-  sources.forEach((source) =>
-    Object.entries(source).forEach(([key, problems]) => {
-      merged[key] = [...(merged[key] ?? []), ...problems];
-    }),
-  );
-  return merged;
-};
-
-const matchesSearch = (row: ModelPriceRow, search: string) =>
-  [row.model, row.provider, row.alias_of?.model, row.note].some(
-    (value) => value?.toLowerCase().includes(search),
-  );
-
-const describeCounts = (counts: {
-  created: number;
-  updated: number;
-  deleted: number;
-}) =>
-  [
-    counts.created && `${counts.created} added`,
-    counts.updated && `${counts.updated} edited`,
-    counts.deleted && `${counts.deleted} removed`,
-  ]
-    .filter(Boolean)
-    .join(", ");
+const PINNED_STORAGE_KEY = "cost-center:pinned-models";
+const SELECTED_COLUMNS_KEY = "cost-center:selected-columns";
+const COLUMNS_ORDER_KEY = "cost-center:columns-order";
+const COLUMNS_WIDTH_KEY = "cost-center:columns-width";
+const COLUMNS_SORT_KEY = "cost-center:columns-sort";
+const FILTERS_KEY = "cost-center:filters";
+const TYPE_DEFAULT_APPLIED_KEY = "cost-center:type-default-applied";
+const DEFAULT_SORTING: ColumnSort[] = [{ id: "model", desc: false }];
+const IS_LABEL = { "=": "is" } as const;
 
 const CostCenterTab: React.FC = () => {
   const access = useModelPricesAccess();
   const canEdit = access.canEdit && !access.isPending;
+  const { data: list, isPending, isError } = useModelPrices();
+  const { data: builtIns, isPending: isBuiltInPending } = useBuiltInPrices();
   const {
-    draft,
-    dispatch,
-    clientErrors,
-    counts,
-    isDirty,
-    hasClientErrors,
-    isPending,
-    isError,
-    preview,
-    save,
-  } = useModelPricesEditor();
-  const { data: historyPage } = useModelPriceHistory(HISTORY_PAGE);
+    data: historyPages,
+    hasNextPage: hasOlderHistory,
+    fetchNextPage: loadOlderHistory,
+    isFetchingNextPage: isLoadingOlderHistory,
+    isFetchNextPageError: hasOlderHistoryFailed,
+  } = useModelPriceHistory(HISTORY_PAGE);
+  const historyEntries = useMemo(
+    () => historyPages?.pages.flatMap((page) => page.content) ?? [],
+    [historyPages],
+  );
   const history = useMemo(
-    () => groupHistory(historyPage?.content ?? []),
-    [historyPage],
+    () =>
+      groupLoadedHistory(
+        historyEntries,
+        hasOlderHistory,
+        builtInLookup(builtIns ?? []),
+      ),
+    [historyEntries, hasOlderHistory, builtIns],
   );
 
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(PAGE_SIZES[0]);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const [editedRow, setEditedRow] = useState<DraftRow>();
-  const [isPriceDialogOpen, setIsPriceDialogOpen] = useState(false);
-  const [isReviewOpen, setIsReviewOpen] = useState(false);
-  const dialogKeyRef = useRef(0);
+  const [drawerTarget, setDrawerTarget] = useState<DrawerTarget>();
+  const [isBatchOpen, setIsBatchOpen] = useState(false);
+  const drawerKey = useRef(0);
+  const returnFocusTo = useRef<HTMLElement | null>(null);
+  const isAnyDrawerOpen = Boolean(drawerTarget) || isBatchOpen || isHistoryOpen;
 
-  const errors = useMemo(
-    () => mergeProblems(clientErrors, draft.errors),
-    [clientErrors, draft.errors],
-  );
+  // Radix hands focus back only to its own trigger, and these drawers are
+  // opened without one, so without this focus falls to <body>.
+  useEffect(() => {
+    if (isAnyDrawerOpen) return;
+    returnFocusTo.current?.focus();
+    returnFocusTo.current = null;
+  }, [isAnyDrawerOpen]);
 
-  const visibleRows = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return needle
-      ? draft.rows.filter((draftRow) => matchesSearch(draftRow.row, needle))
-      : draft.rows;
-  }, [draft.rows, search]);
-
-  const takenIdentities = useMemo(
-    () =>
-      new Set(
-        draft.rows
-          .filter(
-            (draftRow) => !draftRow.deleted && draftRow.key !== editedRow?.key,
-          )
-          .map((draftRow) => identityOf(draftRow.row)),
-      ),
-    [draft.rows, editedRow],
-  );
-
-  const openPriceDialog = (draftRow?: DraftRow) => {
-    dialogKeyRef.current += 1;
-    setEditedRow(draftRow);
-    setIsPriceDialogOpen(true);
-  };
-
-  const submitPrice = (row: ModelPriceRow) => {
-    if (editedRow) {
-      dispatch({ type: "edited", key: editedRow.key, changes: row });
-    } else {
-      dispatch({ type: "added", row });
+  // A single save can change more rows than a page holds. Keep loading until
+  // the sheet has at least one whole version to show.
+  useEffect(() => {
+    if (
+      isHistoryOpen &&
+      hasOlderHistory &&
+      !history.length &&
+      !isLoadingOlderHistory &&
+      !hasOlderHistoryFailed
+    ) {
+      loadOlderHistory();
     }
+  }, [
+    isHistoryOpen,
+    hasOlderHistory,
+    history.length,
+    isLoadingOlderHistory,
+    hasOlderHistoryFailed,
+    loadOlderHistory,
+  ]);
+
+  const rememberFocus = useCallback(() => {
+    returnFocusTo.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+  }, []);
+
+  const catalog = useMemo(
+    () => buildCatalog(builtIns ?? [], list?.rows ?? []),
+    [builtIns, list],
+  );
+  const providerOptions = useMemo(() => providersOf(catalog), [catalog]);
+  const pricedModels = useMemo(
+    () =>
+      catalog
+        .filter((entry) => entry.type !== "alias")
+        .map(({ model, provider }) => ({ model, provider })),
+    [catalog],
+  );
+  const namedProviders = useMemo(
+    () => providerOptions.filter((name) => name !== ANY_PROVIDER_LABEL),
+    [providerOptions],
+  );
+  const chipDefinitions = useMemo<ChipDefinition[]>(
+    () => [
+      {
+        id: "provider",
+        field: "provider",
+        label: "Provider",
+        kind: "query-builder",
+        columnType: COLUMN_TYPE.string,
+        operators: ["="],
+        defaultOperator: "=",
+        operatorLabels: IS_LABEL,
+        hideOperatorInSummary: true,
+        addLabel: "Add provider",
+        value: {
+          placeholder: "Select a provider…",
+          optionsHeading: "Providers",
+          options: chipOptionsValue({
+            items: providerOptions,
+            isLoading: false,
+          }),
+        },
+      },
+      {
+        id: "type",
+        field: "type",
+        label: "Type",
+        kind: "single-select",
+        columnType: COLUMN_TYPE.string,
+        operator: "=",
+        options: [
+          { value: "default", label: CATALOG_TYPE_LABELS.default },
+          { value: NOT_DEFAULT_TYPE, label: NOT_DEFAULT_LABEL },
+          ...CATALOG_TYPES.filter((type) => type !== "default").map((type) => ({
+            value: type,
+            label: CATALOG_TYPE_LABELS[type],
+          })),
+        ],
+      },
+      {
+        id: "input_price",
+        field: "input_price",
+        label: "Input price /1M",
+        kind: "numeric",
+        columnType: COLUMN_TYPE.number,
+        format: "currency",
+      },
+      {
+        id: "output_price",
+        field: "output_price",
+        label: "Output price /1M",
+        kind: "numeric",
+        columnType: COLUMN_TYPE.number,
+        format: "currency",
+      },
+      {
+        id: "cache_prices",
+        field: "cache_prices",
+        label: "Has cache prices",
+        kind: "boolean",
+        onOperator: "is_not_empty",
+        columnType: COLUMN_TYPE.string,
+      },
+    ],
+    [providerOptions],
+  );
+  const chips = useFilterChips({
+    tableId: "cost-center-prices",
+    urlKey: "prices_filters",
+    definitions: chipDefinitions,
+    defaultPinned: ["provider", "type"],
+    onChange: () => setPage(1),
+    persistKey: FILTERS_KEY,
+  });
+
+  // Applied once per browser: after that the remembered filters are the
+  // user's own choice, including clearing this default.
+  const [isTypeDefaultApplied, setIsTypeDefaultApplied] =
+    useLocalStorageState<boolean>(TYPE_DEFAULT_APPLIED_KEY, {
+      defaultValue: false,
+    });
+  const hasOrganizationPrices = Boolean(list?.rows.length);
+  const hasFilters = chips.filters.length > 0;
+  const { applyValue } = chips;
+  useEffect(() => {
+    if (isTypeDefaultApplied || !hasOrganizationPrices || hasFilters) return;
+    setIsTypeDefaultApplied(true);
+    applyValue("type", { value: NOT_DEFAULT_TYPE });
+  }, [
+    isTypeDefaultApplied,
+    hasOrganizationPrices,
+    hasFilters,
+    applyValue,
+    setIsTypeDefaultApplied,
+  ]);
+
+  const [pinned = [], setPinned] = useLocalStorageState<string[]>(
+    PINNED_STORAGE_KEY,
+    { defaultValue: [] },
+  );
+  const pinnedSet = useMemo(() => new Set(pinned), [pinned]);
+  const [selectedColumns, setSelectedColumns] = useLocalStorageState<string[]>(
+    SELECTED_COLUMNS_KEY,
+    { defaultValue: DEFAULT_SELECTED_COLUMNS },
+  );
+  const [columnsOrder, setColumnsOrder] = useLocalStorageState<string[]>(
+    COLUMNS_ORDER_KEY,
+    { defaultValue: DEFAULT_COLUMNS_ORDER },
+  );
+  const [columnsWidth, setColumnsWidth] = useLocalStorageState<
+    Record<string, number>
+  >(COLUMNS_WIDTH_KEY, { defaultValue: {} });
+  const isPinned = useCallback(
+    (entry: CatalogEntry) => pinnedSet.has(entry.key),
+    [pinnedSet],
+  );
+  const togglePin = useCallback(
+    (entry: CatalogEntry) =>
+      setPinned((current = []) =>
+        current.includes(entry.key)
+          ? current.filter((key) => key !== entry.key)
+          : [...current, entry.key],
+      ),
+    [setPinned],
+  );
+
+  const [sorting, setSorting] = useQueryParamAndLocalStorageState<ColumnSort[]>(
+    {
+      localStorageKey: COLUMNS_SORT_KEY,
+      queryKey: "prices_sorting",
+      defaultValue: DEFAULT_SORTING,
+      queryParamConfig: JsonParam,
+    },
+  );
+  const sortDirection = sorting[0]?.desc ? "desc" : "asc";
+  const changeSorting: OnChangeFn<ColumnSort[]> = (updater) => {
+    setSorting(updater);
+    setPage(1);
   };
 
-  const openReview = () => {
-    dialogKeyRef.current += 1;
-    setIsReviewOpen(true);
-  };
+  const sorted = useMemo(
+    () =>
+      sortCatalog(
+        filterCatalog(catalog, { search, filters: chips.filters }),
+        sortDirection,
+        search,
+      ),
+    [catalog, search, chips.filters, sortDirection],
+  );
+  // DataTable lifts pinned rows only within the page it is given, and shows
+  // them in the order they were pinned. Ordering the list the same way puts
+  // them on the first page and keeps Previous / Next in step with the screen.
+  const visible = useMemo(() => {
+    const byKey = new Map(sorted.map((entry) => [entry.key, entry]));
+    const pinnedEntries = pinned
+      .map((key) => byKey.get(key))
+      .filter((entry): entry is CatalogEntry => Boolean(entry));
+    return [...pinnedEntries, ...sorted.filter((entry) => !isPinned(entry))];
+  }, [sorted, pinned, isPinned]);
+  const pageEntries = useMemo(
+    () => visible.slice((page - 1) * size, page * size),
+    [visible, page, size],
+  );
 
-  if (isPending) {
+  const drawerEntry = drawerTarget?.entry;
+  const drawerIndex = drawerEntry
+    ? pageEntries.findIndex((entry) => entry.key === drawerEntry.key)
+    : -1;
+  const drawerNavigation: DrawerNavigation | undefined =
+    drawerIndex >= 0
+      ? {
+          hasPrevious: drawerIndex > 0,
+          hasNext: drawerIndex < pageEntries.length - 1,
+          onChange: (shift) =>
+            setDrawerTarget({ entry: pageEntries[drawerIndex + shift] }),
+        }
+      : undefined;
+  const openDrawer = useCallback(
+    (target: DrawerTarget) => {
+      rememberFocus();
+      drawerKey.current += 1;
+      setDrawerTarget(target);
+    },
+    [rememberFocus],
+  );
+  const openEntry = useCallback(
+    (entry: CatalogEntry) => openDrawer({ entry }),
+    [openDrawer],
+  );
+
+  const { send } = useSaveModelPrices();
+  const { toast } = useToast();
+  // Same path as the drawer's remove: the dry run catches a removal the
+  // backend rejects, like an alias that still points at this model.
+  const removeEntry = useCallback(
+    async (entry: CatalogEntry) => {
+      if (!list || !entry.row) return;
+      const { request } = replaceOne(list, entry.row, undefined);
+      const preview = await send(request, true);
+      if (preview.kind === "invalid") {
+        toast({
+          title: "Prices not saved",
+          description: preview.errors.map((error) => error.message).join(" "),
+          variant: "destructive",
+        });
+        return;
+      }
+      if (preview.kind === "previewed") {
+        await send(request, false);
+      }
+    },
+    [list, send, toast],
+  );
+
+  const resetPage =
+    <T,>(setter: (value: T) => void) =>
+    (value: T) => {
+      setter(value);
+      setPage(1);
+    };
+
+  if (isPending || isBuiltInPending) {
     return <Loader />;
   }
 
-  if (isError) {
+  if (isError || !list) {
     return (
       <p className="comet-body-s py-8 text-center text-muted-slate">
         The prices couldn&apos;t be loaded. Refresh the page to try again.
@@ -135,118 +392,171 @@ const CostCenterTab: React.FC = () => {
   }
 
   return (
-    <div data-testid="cost-center-tabpanel" className="pb-24">
+    <div data-testid="cost-center-tabpanel" className="pb-12">
       <CostCenterHeader
-        version={draft.version}
         organizationName={access.organizationName}
         canEdit={canEdit}
         isAccessPending={access.isPending}
-        latest={history[0]}
-        history={history}
-        isHistoryOpen={isHistoryOpen}
-        onToggleHistory={() => setIsHistoryOpen((open) => !open)}
+        actions={
+          canEdit && (
+            <div className="flex items-center gap-2">
+              {/* The outline's light border blends into the page, so this
+                  button is 2px taller to give its white face the same height
+                  as the filled Batch update button. */}
+              <Button
+                variant="outline"
+                size="xs"
+                className="h-[30px]"
+                onClick={() => openDrawer({})}
+              >
+                <Plus className="mr-1 size-4" />
+                Add model
+              </Button>
+              <Button
+                variant="default"
+                size="xs"
+                onClick={() => {
+                  rememberFocus();
+                  setIsBatchOpen(true);
+                }}
+              >
+                <Layers className="mr-1 size-4" />
+                Batch update
+              </Button>
+            </div>
+          )
+        }
       />
 
-      <div className="mb-4 flex w-full items-center justify-between gap-3">
-        <SearchInput
-          searchText={search}
-          setSearchText={setSearch}
-          className="w-[320px]"
-          placeholder="Search models"
-          dimension="sm"
-        />
-        {canEdit && (
-          <Button size="sm" onClick={() => openPriceDialog()}>
-            <Plus className="mr-1.5 size-3.5" />
-            Add price
-          </Button>
-        )}
+      <ExplainerCallout
+        className="mb-4"
+        {...EXPLAINERS_MAP[EXPLAINER_ID.what_are_model_prices]}
+      />
+
+      <div className="mb-4 flex flex-wrap items-start gap-1.5">
+        <div className="min-w-0 flex-[1_1_510px]">
+          <FilterChipBar
+            chipsPinned={chips.chipsPinned}
+            chipsUnpinned={chips.chipsUnpinned}
+            values={chips.values}
+            managerOpen={chips.managerOpen}
+            onManagerOpenChange={chips.setManagerOpen}
+            onApplyValue={chips.applyValue}
+            onClearValue={chips.clearValue}
+            onPinChip={chips.pinChip}
+            onUnpinChip={chips.unpinChip}
+            onClearAll={chips.clearAll}
+            openChipId={chips.openChipId}
+            onOpenChipIdChange={chips.setOpenChipId}
+            prefix={
+              <SearchInput
+                searchText={search}
+                setSearchText={resetPage(setSearch)}
+                className="w-[320px] max-w-full shrink-0"
+                placeholder="Search models or providers"
+                dimension="sm"
+              />
+            }
+          />
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <ExportToButton
+            disabled={visible.length === 0}
+            tooltipContent="Nothing to export"
+            getData={() => toExportRows(sorted)}
+            generateFileName={(extension) => `model-prices.${extension}`}
+          />
+          <ColumnsButton
+            columns={PRICE_COLUMNS}
+            selectedColumns={selectedColumns}
+            onSelectionChange={setSelectedColumns}
+            order={columnsOrder}
+            onOrderChange={setColumnsOrder}
+          />
+          {historyEntries.length > 0 && (
+            <TooltipWrapper content="History">
+              <Button
+                variant="outline"
+                size="icon-sm"
+                aria-label="History"
+                onClick={() => {
+                  rememberFocus();
+                  setIsHistoryOpen(true);
+                }}
+              >
+                <HistoryIcon className="size-3.5" />
+              </Button>
+            </TooltipWrapper>
+          )}
+        </div>
       </div>
 
-      {draft.listErrors.length > 0 && (
-        <ul className="comet-body-s mb-4 rounded-md border border-destructive/40 p-3 text-destructive">
-          {draft.listErrors.map((problem, index) => (
-            <li key={index}>{problem.message}</li>
-          ))}
-        </ul>
+      <PricesTable
+        entries={pageEntries}
+        selectedColumns={selectedColumns}
+        columnsOrder={columnsOrder}
+        columnsWidth={columnsWidth}
+        onColumnsWidthChange={setColumnsWidth}
+        sorting={sorting}
+        onSortingChange={changeSorting}
+        pinnedKeys={pinned}
+        onPinnedKeysChange={setPinned}
+        activeKey={drawerEntry?.key}
+        onOpen={openEntry}
+        onClearFilters={() => {
+          chips.clearAll();
+          resetPage(setSearch)("");
+        }}
+        canEdit={canEdit}
+        onRemove={removeEntry}
+      />
+      {visible.length > 0 && (
+        <div className="pt-4">
+          <DataTablePagination
+            page={page}
+            pageChange={setPage}
+            size={size}
+            sizeChange={resetPage(setSize)}
+            total={visible.length}
+            itemsPerPage={PAGE_SIZES}
+          />
+        </div>
       )}
 
-      {draft.rows.length === 0 ? (
-        <div className="rounded-md border py-10">
-          <DataTableEmptyContent
-            title="No organization prices yet"
-            description="Spans are priced with the built-in list. Add a price to replace it for a model, for example a contract rate or a self-hosted model."
-          >
-            {canEdit && (
-              <Button size="sm" onClick={() => openPriceDialog()}>
-                Add price
-              </Button>
-            )}
-          </DataTableEmptyContent>
-        </div>
-      ) : visibleRows.length === 0 ? (
-        <p className="comet-body-s py-8 text-center text-muted-slate">
-          No prices match &quot;{search}&quot;.
-        </p>
-      ) : (
-        <ModelPricesTable
-          rows={visibleRows}
+      {drawerTarget && (
+        <ModelPriceDrawer
+          key={`drawer-${drawerKey.current}`}
+          open={Boolean(drawerTarget)}
+          setOpen={(open) => !open && setDrawerTarget(undefined)}
+          target={drawerTarget}
+          list={list}
+          builtIns={builtIns ?? []}
+          providers={namedProviders}
+          pricedModels={pricedModels}
           canEdit={canEdit}
-          errors={errors}
-          warnings={draft.warnings}
-          changedElsewhere={draft.changedElsewhere}
-          dispatch={dispatch}
-          onEdit={openPriceDialog}
+          isPinned={drawerEntry ? isPinned(drawerEntry) : false}
+          onTogglePin={drawerEntry ? () => togglePin(drawerEntry) : undefined}
+          navigation={drawerNavigation}
         />
       )}
 
-      {canEdit && isDirty && (
-        <div
-          data-testid="model-prices-save-bar"
-          className="sticky bottom-4 z-10 mt-4 flex items-center justify-between gap-3 rounded-md border bg-background p-3 shadow-md"
-        >
-          <span className="comet-body-s">
-            Unsaved changes: {describeCounts(counts)}.
-            {hasClientErrors && (
-              <span className="text-destructive">
-                {" "}
-                Fix the rows marked in red first.
-              </span>
-            )}
-          </span>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => dispatch({ type: "discarded" })}
-            >
-              Discard
-            </Button>
-            <Button size="sm" onClick={openReview} disabled={hasClientErrors}>
-              Review and save
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {isPriceDialogOpen && (
-        <ModelPriceDialog
-          key={`price-${dialogKeyRef.current}`}
-          open={isPriceDialogOpen}
-          setOpen={setIsPriceDialogOpen}
-          row={editedRow?.row}
-          takenIdentities={takenIdentities}
-          onSubmit={submitPrice}
+      {historyEntries.length > 0 && (
+        <HistorySheet
+          open={isHistoryOpen}
+          setOpen={setIsHistoryOpen}
+          history={history}
+          hasOlder={hasOlderHistory}
+          isLoadingOlder={isLoadingOlderHistory}
+          onLoadOlder={() => loadOlderHistory()}
         />
       )}
 
-      {isReviewOpen && (
-        <ReviewModelPricesDialog
-          key={`review-${dialogKeyRef.current}`}
-          open={isReviewOpen}
-          setOpen={setIsReviewOpen}
-          preview={preview}
-          save={save}
+      {isBatchOpen && (
+        <BatchUpdateDrawer
+          open={isBatchOpen}
+          setOpen={setIsBatchOpen}
+          list={list}
+          builtIns={builtIns ?? []}
         />
       )}
     </div>

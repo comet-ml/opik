@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NonNull;
 
@@ -16,6 +17,9 @@ public final class PriceLayers {
     /** Built-in prices only, with custom model prices switched off: spans are stamped exactly as before them. */
     public static final PriceLayers BUILT_IN_ONLY = new PriceLayers(Origin.DISABLED, null, 0, List.of());
 
+    /** Built-in prices only, because no span in the write has usage to price, so nothing was looked up. */
+    public static final PriceLayers NOT_NEEDED = new PriceLayers(Origin.NOT_NEEDED, null, 0, List.of());
+
     /** Built-in prices only, because the workspace's organization is unknown. */
     public static final PriceLayers NO_ORGANIZATION = new PriceLayers(Origin.NO_ORGANIZATION, null, 0, List.of());
 
@@ -24,12 +28,13 @@ public final class PriceLayers {
 
     enum Origin {
         DISABLED,
+        NOT_NEEDED,
         NO_ORGANIZATION,
         LOAD_FAILED,
         ORGANIZATION
     }
 
-    @Getter
+    @Getter(AccessLevel.PACKAGE)
     private final @NonNull Origin origin;
     @Getter
     private final @Nullable String organizationId;

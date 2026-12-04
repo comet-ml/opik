@@ -264,6 +264,25 @@ class ProjectsResourceTest {
     class RequiredPermissionsTest {
 
         @Test
+        @DisplayName("Update project returns 403 when PROJECT_CREATE permission is denied")
+        void updateProjectReturnsForbiddenWhenPermissionDenied() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.PROJECT_CREATE.getValue());
+
+            try (var response = client.target(URL_TEMPLATE.formatted(baseURI))
+                    .path(UUID.randomUUID().toString())
+                    .request()
+                    .header(HttpHeaders.AUTHORIZATION, apiKey)
+                    .header(WORKSPACE_HEADER, workspaceName)
+                    .method(HttpMethod.PATCH, Entity.json(factory.manufacturePojo(ProjectUpdate.class)))) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+            }
+        }
+
+        @Test
         @DisplayName("Delete project by id passes required permissions to auth endpoint")
         void deleteProjectByIdPassesRequiredPermissionsToAuthEndpoint() {
             String apiKey = UUID.randomUUID().toString();

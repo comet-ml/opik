@@ -8,10 +8,12 @@ import {
   FlaskConical,
   House,
   LayoutDashboard,
+  LayoutGrid,
   ListChecks,
   Radar,
   Rows3,
   Settings2,
+  ShieldCheck,
   Sparkles,
   UserPen,
   Brain,
@@ -24,6 +26,7 @@ import {
 } from "@/v2/layout/SideBar/MenuItem/SidebarMenuItem";
 import PlaygroundNavBadge from "@/v2/layout/SideBar/MenuItem/PlaygroundNavBadge";
 import DiagnosticsNavBadge from "@/v2/layout/SideBar/MenuItem/DiagnosticsNavBadge";
+import TopicsNavBadge from "@/v2/layout/SideBar/MenuItem/TopicsNavBadge";
 const getMenuItems = ({
   projectId,
   canViewExperiments,
@@ -38,6 +41,7 @@ const getMenuItems = ({
   showHomePage,
   showOlliePage,
   showDiagnostics,
+  showTopics,
 }: {
   projectId: string | null;
   canViewExperiments: boolean;
@@ -52,6 +56,7 @@ const getMenuItems = ({
   showHomePage: boolean;
   showOlliePage: boolean;
   showDiagnostics: boolean;
+  showTopics: boolean;
 }): MenuItemGroup[] => {
   const projectPrefix = projectId
     ? "/$workspaceName/projects/$projectId"
@@ -112,6 +117,19 @@ const getMenuItems = ({
                 label: "Diagnostics",
                 disabled: !projectPrefix,
                 badge: DiagnosticsNavBadge,
+              },
+            ]
+          : []),
+        ...(showTopics
+          ? [
+              {
+                id: "topics",
+                path: projectPath("/topics"),
+                type: MENU_ITEM_TYPE.router as const,
+                icon: LayoutGrid,
+                label: "Topics",
+                disabled: !projectPrefix,
+                badge: TopicsNavBadge,
               },
             ]
           : []),
@@ -292,8 +310,10 @@ export const getWorkspaceMenuItems = (): MenuItemGroup[] => {
 
 export const getWorkspaceSidebarMenuItems = ({
   canViewDashboards,
+  canViewGuardrails,
 }: {
   canViewDashboards: boolean;
+  canViewGuardrails: boolean;
 }): MenuItemGroup[] => {
   return [
     {
@@ -314,6 +334,17 @@ export const getWorkspaceSidebarMenuItems = ({
                 type: MENU_ITEM_TYPE.router as const,
                 icon: ChartLine,
                 label: "Dashboards",
+              },
+            ]
+          : []),
+        ...(canViewGuardrails
+          ? [
+              {
+                id: "guardrails",
+                path: "/$workspaceName/guardrails",
+                type: MENU_ITEM_TYPE.router as const,
+                icon: ShieldCheck,
+                label: "Guardrails",
               },
             ]
           : []),

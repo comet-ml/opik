@@ -40,18 +40,38 @@ const messageOf = (body: unknown): string | undefined => {
   return undefined;
 };
 
+const CONTROL_CHARS = /\p{Cc}/gu;
+// Bidi overrides like U+202E could show a server message reordered in the toast.
+const FORMAT_CHARS = /\p{Cf}/gu;
+
+const cleanMessage = (message: string | undefined) => {
+  if (message === undefined) return undefined;
+  const cleaned = message
+    .replace(CONTROL_CHARS, " ")
+    .replace(FORMAT_CHARS, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || undefined;
+};
+
+// Opik also answers 503 when it couldn't ask Comet about the caller's
+// organization, so only this message means prices are turned off.
+const PRICES_DISABLED_MESSAGE = "Custom model prices are disabled";
+
 export const classifySaveError = (
   status: number | undefined,
   body: unknown,
 ): ModelPricesSaveError => {
   if (status === 403) return { kind: "forbidden" };
   if (status === 409) return { kind: "conflict" };
-  if (status === 503) return { kind: "disabled" };
+  if (status === 503 && messageOf(body) === PRICES_DISABLED_MESSAGE) {
+    return { kind: "disabled" };
+  }
   if (status === 422) {
     const problems = problemsOf(body);
     if (problems) return { kind: "invalid", problems };
   }
-  return { kind: "unknown", message: messageOf(body) };
+  return { kind: "unknown", message: cleanMessage(messageOf(body)) };
 };
 
 export const SAVE_ERROR_MESSAGES = {

@@ -1,98 +1,99 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Supplier;
+import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ModelPriceDiffTest {
 
-    private static final Instant CREATED_AT = Instant.parse("2026-11-01T10:00:00Z");
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
+    private static final Instant CREATED_AT = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    private static final String CREATED_BY = RandomStringUtils.secure().nextAlphanumeric(10);
+    private static final String PROVIDER = randomName();
 
-    private static Supplier<UUID> sequentialIds() {
-        var next = new AtomicInteger();
-        return () -> new UUID(0, next.incrementAndGet());
+    private static String randomName() {
+        return RandomStringUtils.secure().nextAlphanumeric(10).toLowerCase(Locale.ROOT);
     }
 
-    private static CustomModelPriceValidator.ValidRow requested(String modelName, String inputPerMillion) {
-        return new CustomModelPriceValidator.ValidRow(CustomModelPrice.builder()
-                .modelName(modelName)
-                .provider("openai")
-                .kind(CustomModelPrice.Kind.FIXED)
-                .inputPerMillion(new BigDecimal(inputPerMillion))
-                .build(), null);
+    private static ModelPriceDraft requested(String modelName, String inputPerMillion) {
+        return ModelPriceDraft.builder()
+                .price(CustomModelPrice.builder()
+                        .modelName(modelName)
+                        .provider(PROVIDER)
+                        .kind(CustomModelPrice.Kind.FIXED)
+                        .inputPerMillion(new BigDecimal(inputPerMillion))
+                        .build())
+                .build();
     }
 
     private static ModelPriceRow stored(String modelName, String inputPerMillion) {
-        return ModelPriceRow.of(UUID.randomUUID(), requested(modelName, inputPerMillion)).toBuilder()
+        return ModelPriceRow.builder()
+                .id(ID_GENERATOR.generateId())
+                .price(requested(modelName, inputPerMillion).price())
                 .createdAt(CREATED_AT)
-                .createdBy("alice")
+                .createdBy(CREATED_BY)
+                .lastUpdatedAt(CREATED_AT)
+                .lastUpdatedBy(CREATED_BY)
                 .build();
     }
 
     @Test
     void ofSortsRequestedRowsIntoCreatedUpdatedDeletedAndUnchanged() {
-        var same = stored("gpt-5-mini", "1.0000000000");
-        var changed = stored("gpt-4o", "2.00");
-        var dropped = stored("gpt-4.1", "3.00");
+        var same = stored(randomName(), "1.0000000000");
+        var changed = stored(randomName(), "2.00");
+        var dropped = stored(randomName(), "3.00");
+        var changedTo = requested(changed.price().modelName(), "2.50");
+        var created = requested(randomName(), "4.00");
 
         var diff = ModelPriceDiff.of(List.of(same, changed, dropped),
-                List.of(requested("gpt-5-mini", "1.00"), requested("gpt-4o", "2.50"), requested("o3", "4.00")),
-                sequentialIds());
+                List.of(requested(same.price().modelName(), "1.00"), changedTo, created));
 
-        assertThat(diff.unchanged()).containsExactly(same);
-        assertThat(diff.updated()).singleElement().satisfies(change -> {
-            assertThat(change.before()).isEqualTo(changed);
-            assertThat(change.after().id()).isEqualTo(changed.id());
-            assertThat(change.after().inputPerMillion()).isEqualByComparingTo("2.50");
-            assertThat(change.after().createdAt()).isEqualTo(CREATED_AT);
-            assertThat(change.after().createdBy()).isEqualTo("alice");
-        });
-        assertThat(diff.deleted()).containsExactly(dropped);
-        assertThat(diff.created()).singleElement().satisfies(row -> {
-            assertThat(row.id()).isEqualTo(new UUID(0, 1));
-            assertThat(row.modelName()).isEqualTo("o3");
-        });
-        assertThat(diff.rowsAfter()).extracting(ModelPriceRow::modelName)
-                .containsExactly("gpt-4o", "gpt-5-mini", "o3");
+        assertThat(diff).isEqualTo(ModelPriceDiff.builder()
+                .created(List.of(created))
+                .updated(List.of(ModelPriceChange.builder().before(changed).after(changedTo).build()))
+                .deleted(List.of(dropped))
+                .unchanged(List.of(same))
+                .build());
     }
 
     @Test
     void ofTheStoredRowsAgainIsEmpty() {
-        var row = stored("gpt-5-mini", "1.00");
+        var row = stored(randomName(), "1.00");
 
-        var diff = ModelPriceDiff.of(List.of(row), List.of(requested("gpt-5-mini", "1.00")), sequentialIds());
+        var diff = ModelPriceDiff.of(List.of(row), List.of(requested(row.price().modelName(), "1.00")));
 
         assertThat(diff.isEmpty()).isTrue();
-        assertThat(diff.rowsAfter()).containsExactly(row);
+        assertThat(diff.unchanged()).containsExactly(row);
     }
 
     @Test
     void ofAChangedNoteIsAnUpdate() {
-        var row = stored("gpt-5-mini", "1.00");
-        var withNote = new CustomModelPriceValidator.ValidRow(requested("gpt-5-mini", "1.00").price(),
-                "Contract 2026-Q4");
+        var row = stored(randomName(), "1.00");
+        var withNote = requested(row.price().modelName(), "1.00").toBuilder()
+                .note(RandomStringUtils.secure().nextAlphanumeric(20))
+                .build();
 
-        var diff = ModelPriceDiff.of(List.of(row), List.of(withNote), sequentialIds());
+        var diff = ModelPriceDiff.of(List.of(row), List.of(withNote));
 
-        assertThat(diff.updated()).singleElement()
-                .satisfies(change -> assertThat(change.after().note()).isEqualTo("Contract 2026-Q4"));
+        assertThat(diff.updated()).containsExactly(ModelPriceChange.builder().before(row).after(withNote).build());
     }
 
     @Test
     void ofAnEmptyRequestDeletesEveryStoredRow() {
-        var first = stored("gpt-5-mini", "1.00");
-        var second = stored("gpt-4o", "2.00");
+        var first = stored(randomName(), "1.00");
+        var second = stored(randomName(), "2.00");
 
-        var diff = ModelPriceDiff.of(List.of(first, second), List.of(), sequentialIds());
+        var diff = ModelPriceDiff.of(List.of(first, second), List.of());
 
         assertThat(diff.deleted()).containsExactly(first, second);
-        assertThat(diff.rowsAfter()).isEmpty();
     }
 }

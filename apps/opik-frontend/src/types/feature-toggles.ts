@@ -5,6 +5,7 @@ export type FeatureToggles = Record<FeatureToggleKeys, boolean> & {
 export enum FeatureToggleKeys {
   PYTHON_EVALUATOR_ENABLED = "python_evaluator_enabled",
   GUARDRAILS_ENABLED = "guardrails_enabled",
+  GUARDRAILS_VALIDATIONS_ENABLED = "guardrails_validations_enabled",
   TOGGLE_OPIK_AI_ENABLED = "opik_aienabled",
   WELCOME_WIZARD_ENABLED = "welcome_wizard_enabled",
   EXPORT_ENABLED = "export_enabled",
@@ -21,6 +22,7 @@ export enum FeatureToggleKeys {
   SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED = "span_user_defined_metric_python_enabled",
   COST_INTELLIGENCE_ENABLED = "cost_intelligence_enabled",
   MODEL_PRICES_ENABLED = "model_prices_enabled",
+  TOPICS_ENABLED = "topics_enabled",
   // LLM Provider feature flags
   OPENAI_PROVIDER_ENABLED = "openai_provider_enabled",
   ANTHROPIC_PROVIDER_ENABLED = "anthropic_provider_enabled",

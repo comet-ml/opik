@@ -5,7 +5,8 @@ import type {
   PriceField,
 } from "./types";
 import { PRICE_FIELDS } from "./types";
-import { toEditableRow } from "./rows";
+import type { BuiltInPrice } from "./litellm";
+import { inheritedPrice, toEditableRow } from "./rows";
 
 export const PRICE_LABELS: Record<PriceField, string> = {
   input_price: "Input",
@@ -14,11 +15,18 @@ export const PRICE_LABELS: Record<PriceField, string> = {
   cache_write_price: "Cache write",
 };
 
+export type BuiltInOf = (row: ModelPriceRow) => BuiltInPrice | undefined;
+
 export const describeProvider = (provider?: string | null) =>
   provider?.trim() ? provider.trim() : "any provider";
 
 export const rowLabel = (row: ModelPriceRow) =>
   `${row.model} on ${describeProvider(row.provider)}`;
+
+export const describeRemoval = (fallsBackToBuiltIn: boolean) =>
+  fallsBackToBuiltIn
+    ? "Spans saved after this use Opik's built-in price for this model. Spans already saved keep their cost."
+    : "Spans saved after this won't have a price for this model. Spans already saved keep their cost.";
 
 export const describeAliasTarget = (row: ModelPriceRow) => {
   const model = row.alias_of?.model?.trim() ?? "";
@@ -44,9 +52,16 @@ export const describeRowPrice = (row: ModelPriceRow) =>
 export const describeChanges = (
   before: ModelPriceRow,
   after: ModelPriceRow,
+  builtInOf: BuiltInOf,
 ): string[] => {
   const from = toEditableRow(before);
   const to = toEditableRow(after);
+  const unset = (row: ModelPriceRow, field: PriceField) => {
+    const builtIn = builtInOf(row);
+    const inherited = inheritedPrice(builtIn, row, field);
+    if (!inherited) return "not set";
+    return inherited === builtIn?.[field] ? "built-in" : "0 (input is free)";
+  };
   const lines: string[] = [];
   if (from.model !== to.model) {
     lines.push(`model ${from.model} → ${to.model}`);
@@ -75,8 +90,8 @@ export const describeChanges = (
       if (from[field] !== to[field]) {
         lines.push(
           `${PRICE_LABELS[field].toLowerCase()} ${
-            from[field] ?? "built-in"
-          } → ${to[field] ?? "built-in"}`,
+            from[field] ?? unset(from, field)
+          } → ${to[field] ?? unset(to, field)}`,
         );
       }
     });
@@ -87,7 +102,10 @@ export const describeChanges = (
   return lines;
 };
 
-export const describeHistoryEntry = (entry: ModelPriceHistoryEntry) => {
+export const describeHistoryEntry = (
+  entry: ModelPriceHistoryEntry,
+  builtInOf: BuiltInOf,
+) => {
   if (entry.action === "created" && entry.after) {
     return `added ${rowLabel(entry.after)}: ${describeRowPrice(entry.after)}`;
   }
@@ -95,7 +113,7 @@ export const describeHistoryEntry = (entry: ModelPriceHistoryEntry) => {
     return `removed ${rowLabel(entry.before)}`;
   }
   if (entry.before && entry.after) {
-    const changes = describeChanges(entry.before, entry.after);
+    const changes = describeChanges(entry.before, entry.after, builtInOf);
     return `${rowLabel(entry.after)}: ${
       changes.length ? changes.join(", ") : "no visible change"
     }`;
@@ -107,11 +125,15 @@ export interface HistoryVersion {
   version: number;
   createdAt: string;
   createdBy: string;
+  added: number;
+  changed: number;
+  removed: number;
   lines: string[];
 }
 
 export const groupHistory = (
   entries: ModelPriceHistoryEntry[],
+  builtInOf: BuiltInOf,
 ): HistoryVersion[] => {
   const versions: HistoryVersion[] = [];
   entries.forEach((entry) => {
@@ -121,24 +143,57 @@ export const groupHistory = (
         version: entry.list_version,
         createdAt: entry.created_at,
         createdBy: entry.created_by,
+        added: 0,
+        changed: 0,
+        removed: 0,
         lines: [],
       };
       versions.push(current);
     }
-    current.lines.push(describeHistoryEntry(entry));
+    if (entry.action === "created") current.added += 1;
+    if (entry.action === "updated") current.changed += 1;
+    if (entry.action === "deleted") current.removed += 1;
+    current.lines.push(describeHistoryEntry(entry, builtInOf));
   });
   return versions;
 };
 
-export const describeReplaceResult = (result: ModelPriceReplaceResult) => ({
+// One version's changes can run onto the next page, so while older pages are
+// not loaded, the oldest version so far may be missing some and is held back.
+export const groupLoadedHistory = (
+  entries: ModelPriceHistoryEntry[],
+  hasOlder: boolean,
+  builtInOf: BuiltInOf,
+): HistoryVersion[] => {
+  const versions = groupHistory(entries, builtInOf);
+  return hasOlder ? versions.slice(0, -1) : versions;
+};
+
+export const describeReplaceResult = (
+  result: ModelPriceReplaceResult,
+  builtInOf: BuiltInOf,
+) => ({
   created: result.created.map(
     (row) => `${rowLabel(row)}: ${describeRowPrice(row)}`,
   ),
   updated: result.updated.map((change) => {
-    const changes = describeChanges(change.before, change.after);
+    const changes = describeChanges(change.before, change.after, builtInOf);
     return `${rowLabel(change.after)}: ${
       changes.length ? changes.join(", ") : "no visible change"
     }`;
   }),
   deleted: result.deleted.map((row) => rowLabel(row)),
 });
+
+export const summarizeBatch = (counts: {
+  added: number;
+  changed: number;
+  unchanged: number;
+}) => {
+  const parts = [
+    counts.added ? `${counts.added} added` : "",
+    counts.changed ? `${counts.changed} changed` : "",
+    counts.unchanged ? `${counts.unchanged} unchanged` : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join(", ") : "Nothing changes";
+};

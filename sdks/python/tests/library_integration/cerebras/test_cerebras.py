@@ -1,8 +1,11 @@
 import asyncio
+import json
+from types import SimpleNamespace
 
 import cerebras.cloud.sdk as cerebras
 import pytest
 from cerebras.cloud.sdk.types.chat.chat_completion import (
+    ChatChunkResponse,
     ChatCompletionResponse,
     ChatCompletionResponseChoice,
     ChatCompletionResponseChoiceMessage,
@@ -10,9 +13,15 @@ from cerebras.cloud.sdk.types.chat.chat_completion import (
     ChatCompletionResponseUsage,
 )
 
+try:
+    # cerebras_cloud_sdk>=2 moved from httpx to httpx2
+    import httpx2 as httpx
+except ImportError:
+    import httpx
+
 import opik
 from opik.config import OPIK_PROJECT_DEFAULT_NAME
-from opik.integrations.cerebras import track_cerebras
+from opik.integrations.cerebras import chat_completion_chunks_aggregator, track_cerebras
 
 from ...testlib import (
     ANY_BUT_NONE,
@@ -23,6 +32,7 @@ from ...testlib import (
 )
 
 MODEL = "llama-3.3-70b"
+COMPLETIONS_PATH = "/v1/chat/completions"
 
 
 def _mock_completion(
@@ -160,3 +170,213 @@ def test_cerebras_chat_completions_create__error__span_and_trace_finished_gracef
     trace_tree = fake_backend.trace_trees[0]
     assert trace_tree.spans[0].error_info is not None
     assert trace_tree.spans[0].provider == "cerebras"
+
+
+def _stream_chunk(delta, finish_reason=None):
+    return ChatChunkResponse.model_validate(
+        {
+            "id": "c1",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": MODEL,
+            "system_fingerprint": "fp_test",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+        }
+    )
+
+
+def test_aggregate__streamed_tool_call__kept_in_message():
+    aggregated = chat_completion_chunks_aggregator.aggregate(
+        [
+            _stream_chunk({"role": "assistant"}),
+            _stream_chunk(
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {
+                                "name": "get_weather",
+                                "arguments": '{"city": ',
+                            },
+                        }
+                    ]
+                }
+            ),
+            _stream_chunk(
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "type": "function",
+                            "function": {"arguments": '"Paris"}'},
+                        }
+                    ]
+                }
+            ),
+            _stream_chunk({}, finish_reason="tool_calls"),
+        ]
+    )
+
+    assert aggregated.choices[0] == {
+        "index": 0,
+        "finish_reason": "tool_calls",
+        "message": {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": "get_weather",
+                        "arguments": '{"city": "Paris"}',
+                    },
+                }
+            ],
+        },
+    }
+
+
+def _sse(*chunks: dict) -> bytes:
+    """Encode chunks as the ``text/event-stream`` body Cerebras sends."""
+    body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks)
+    return (body + "data: [DONE]\n\n").encode()
+
+
+def test_cerebras_chat_completions_create__stream_with_tool_call__tool_call_in_span_output(
+    fake_backend,
+):
+    """A streamed tool call goes through the real SSE parser and into the span output."""
+
+    def chunk(delta: dict, finish_reason=None) -> dict:
+        return {
+            "id": "c1",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": MODEL,
+            "system_fingerprint": "fp_test",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+        }
+
+    sse_body = _sse(
+        chunk({"role": "assistant"}),
+        chunk(
+            {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": "get_weather",
+                            "arguments": '{"city": ',
+                        },
+                    }
+                ]
+            }
+        ),
+        chunk(
+            {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "type": "function",
+                        "function": {"arguments": '"Paris"}'},
+                    }
+                ]
+            }
+        ),
+        chunk({}, finish_reason="tool_calls"),
+    )
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=sse_body
+        )
+
+    # Injecting the transport keeps the request off the network whichever HTTP
+    # library the installed SDK version is built on.
+    client = cerebras.Cerebras(
+        api_key="fake-api-key",
+        http_client=cerebras.DefaultHttpxClient(transport=httpx.MockTransport(handler)),
+    )
+    tracked = track_cerebras(client)
+
+    stream = tracked.chat.completions.create(
+        model=MODEL,
+        messages=[{"role": "user", "content": "Weather in Paris?"}],
+        stream=True,
+    )
+    list(stream)
+    opik.flush_tracker()
+
+    assert [request.url.path for request in requests].count(COMPLETIONS_PATH) == 1
+
+    assert len(fake_backend.trace_trees) == 1
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.provider == "cerebras"
+    assert span.output["choices"][0] == {
+        "index": 0,
+        "finish_reason": "tool_calls",
+        "message": {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": "get_weather",
+                        "arguments": '{"city": "Paris"}',
+                    },
+                }
+            ],
+        },
+    }
+
+
+def test_aggregate__delta_without_tool_calls_attribute__content_kept():
+    """Older SDK versions give the delta no `tool_calls` field at all."""
+    chunk = SimpleNamespace(
+        id="c1",
+        created=0,
+        model=MODEL,
+        system_fingerprint="fp_test",
+        usage=None,
+        choices=[
+            SimpleNamespace(
+                delta=SimpleNamespace(role="assistant", content="Blue."),
+                finish_reason="stop",
+            )
+        ],
+    )
+
+    aggregated = chat_completion_chunks_aggregator.aggregate([chunk])
+
+    assert aggregated is not None
+    assert aggregated.choices[0] == {
+        "index": 0,
+        "finish_reason": "stop",
+        "message": {"role": "assistant", "content": "Blue."},
+    }
+
+
+def test_aggregate__reasoning_deltas__kept_alongside_content():
+    aggregated = chat_completion_chunks_aggregator.aggregate(
+        [
+            _stream_chunk({"role": "assistant"}),
+            _stream_chunk({"reasoning": "Short wavelengths "}),
+            _stream_chunk({"reasoning": "scatter more."}),
+            _stream_chunk({"content": "Blue."}),
+            _stream_chunk({}, finish_reason="stop"),
+        ]
+    )
+
+    message = aggregated.choices[0]["message"]
+    assert message["content"] == "Blue."
+    assert message["reasoning"] == "Short wavelengths scatter more."
+    assert "tool_calls" not in message

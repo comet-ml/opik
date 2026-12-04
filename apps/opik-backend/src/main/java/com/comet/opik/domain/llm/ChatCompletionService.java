@@ -10,9 +10,9 @@ import com.comet.opik.infrastructure.net.DestinationGuardDns;
 import com.comet.opik.utils.ChunkedOutputHandlers;
 import com.comet.opik.utils.HttpStatusRetryability;
 import com.fasterxml.jackson.core.JacksonException;
-import com.google.api.gax.rpc.ApiException;
-import com.google.api.gax.rpc.StatusCode;
+import com.google.api.client.http.HttpResponseException;
 import com.google.common.base.Throwables;
+import com.google.genai.errors.ApiException;
 import com.openai.errors.OpenAIRetryableException;
 import com.openai.errors.OpenAIServiceException;
 import dev.langchain4j.data.message.AiMessage;
@@ -50,8 +50,13 @@ import org.apache.commons.lang3.exception.ExceptionUtils;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.UnknownHostException;
+import java.net.http.HttpTimeoutException;
 import java.nio.channels.ClosedChannelException;
+import java.nio.channels.UnresolvedAddressException;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -108,8 +113,13 @@ public class ChatCompletionService {
             failIfProviderReportedHttpStatus(runtimeException);
 
             logProviderFailure(runtimeException);
-            throw new InternalServerErrorException(buildDetailedErrorMessage(runtimeException),
-                    ProviderFailures.redacted(runtimeException));
+            var detail = buildDetailedErrorMessage(runtimeException);
+            var cause = ProviderFailures.redacted(runtimeException);
+            var unanswered = unansweredStatusOf(runtimeException);
+            if (unanswered.isPresent()) {
+                throw new ServerErrorException(detail, unanswered.get(), cause);
+            }
+            throw new InternalServerErrorException(detail, cause);
         }
 
         log.info("Created chat completions, workspaceId '{}', model '{}'", workspaceId, request.model());
@@ -181,11 +191,13 @@ public class ChatCompletionService {
             // (CustomLlm 400, OpenAi 500) and nothing downstream can tell that from a real 400, so consulting
             // them would retire every unparseable CustomLlm failure on its first delivery. An absent status
             // falls through to 500 and stays retryable: burning maxRetries on a doomed request costs attempts,
-            // losing an unknown failure costs the evaluation.
+            // losing an unknown failure costs the evaluation. A provider that couldn't be reached or didn't answer in
+            // time is reported the way a gateway would, as create() and the streaming handler do; both stay retryable.
             var status = findProviderHttpStatus(runtimeException)
+                    .or(() -> unansweredStatusOf(runtimeException))
                     .orElse(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode());
 
-            logProviderFailure(runtimeException);
+            logProviderFailure(runtimeException, status);
 
             var detail = buildDetailedErrorMessage(runtimeException);
             // findProviderHttpStatus only yields error statuses, so these two families are exhaustive. The
@@ -196,15 +208,6 @@ public class ChatCompletionService {
                 throw new ClientErrorException(detail, status, cause);
             }
             throw new ServerErrorException(detail, status, cause);
-        } finally {
-            // Close the Vertex client (reused across retries) to release its GAX threads; other providers self-reclaim.
-            if (languageModelClient instanceof AutoCloseable closeable) {
-                try {
-                    closeable.close();
-                } catch (Exception e) {
-                    log.warn("Failed to close language model client", e);
-                }
-            }
         }
     }
 
@@ -270,13 +273,35 @@ public class ChatCompletionService {
                 .anyMatch(cause -> cause instanceof IOException && !(cause instanceof JacksonException));
     }
 
+    /**
+     * For a provider that sent no status, the one a gateway reports: 502 when it couldn't be reached, 504 when it
+     * didn't answer in time. Empty for any other failure, which stays a 500.
+     */
+    private static Optional<Integer> unansweredStatusOf(Throwable throwable) {
+        if (DestinationGuardDns.isRefused(throwable)) {
+            return Optional.empty();
+        }
+        var chain = ExceptionUtils.getThrowableList(throwable);
+        if (chain.stream().anyMatch(cause -> cause instanceof InterruptedIOException
+                || cause instanceof HttpTimeoutException)) {
+            return Optional.of(Response.Status.GATEWAY_TIMEOUT.getStatusCode());
+        }
+        if (chain.stream().anyMatch(cause -> cause instanceof ConnectException
+                || cause instanceof NoRouteToHostException
+                || cause instanceof UnknownHostException
+                || cause instanceof UnresolvedAddressException
+                || cause instanceof ClosedChannelException)) {
+            return Optional.of(Response.Status.BAD_GATEWAY.getStatusCode());
+        }
+        return Optional.empty();
+    }
+
     /** A failure the provider's client itself marks as worth another attempt. */
     private static boolean isMarkedRetriable(Throwable throwable) {
         return ExceptionUtils.getThrowableList(throwable).stream()
                 .anyMatch(cause -> cause instanceof RetriableException
                         || cause instanceof OpenAIRetryableException
-                        || cause instanceof AuthTokenException tokenFailure && tokenFailure.isRetriable()
-                        || cause instanceof ApiException apiException && apiException.isRetryable());
+                        || cause instanceof AuthTokenException tokenFailure && tokenFailure.isRetriable());
     }
 
     /**
@@ -319,7 +344,7 @@ public class ChatCompletionService {
 
     /**
      * langchain4j raises {@link UnsupportedFeatureException} when the request asks for a capability the selected
-     * provider does not implement — e.g. {@code ToolChoice.REQUIRED} against Vertex AI Gemini. The provider is never
+     * provider does not implement. The provider is never
      * reached, so {@code getLlmProviderError} has nothing to map and the call used to surface as a 500. That is
      * misleading on two counts: nothing failed server-side, and no amount of retrying can make it succeed. Report it
      * as a 400 so clients get an actionable error and the online-scoring consumers treat it as terminal instead of
@@ -429,27 +454,28 @@ public class ChatCompletionService {
 
     /**
      * Walks the cause chain like {@link #findUnsupportedFeature}, so the status is found whether the provider client
-     * throws bare or wraps. {@link HttpException} is searched for across the whole chain before any typed exception
-     * is considered, because it carries the upstream code verbatim: langchain4j's
-     * {@code ExceptionMapper} raises {@code InternalServerException(HttpException(503))}, and taking the outermost
-     * match would collapse that 503 into the flat 500 the typed exception implies.
+     * throws bare or wraps. A wire status, an {@link HttpException}, the Vertex AI SDK's {@link ApiException} or Google's
+     * token endpoint's {@link HttpResponseException}, is
+     * searched for across the whole chain before any typed exception is considered, because it carries the upstream
+     * code verbatim: langchain4j's {@code ExceptionMapper} raises {@code InternalServerException(HttpException(503))},
+     * and taking the outermost match would collapse that 503 into the flat 500 the typed exception implies.
      *
      * <p>Review finding on #8170 asked whether an outer wrapper's status can shadow a nested provider one, since
      * {@code ExceptionUtils} lists the chain outermost-first. It cannot: {@code HttpException}'s only constructor is
-     * {@code (int, String)}, so it never carries a cause and is always terminal in the chain. At most one can appear,
-     * and the {@code findFirst} here is therefore not a precedence choice between rival wire statuses.
+     * {@code (int, String)}, and the Vertex AI SDK and google-auth build theirs from a response without a cause, so
+     * each is terminal in the chain. At most one can appear, and the {@code findFirst} here is therefore not a
+     * precedence choice between rival wire statuses.
      */
     private Optional<Integer> findProviderHttpStatus(Throwable throwable) {
         List<Throwable> chain = ExceptionUtils.getThrowableList(throwable);
 
         // Filtered at EACH stage, not once at the end. Filtering only the winner lets a non-error
         // HttpException anywhere in the chain (a 302, or a synthetic 0) satisfy findFirst, suppress the
-        // typed fallback, and then be discarded -- losing the real status. That matters most for VertexAI
-        // and the OpenAI Responses SDK, whose statuses come only from that fallback.
+        // typed fallback, and then be discarded -- losing the real status. That matters most for the OpenAI
+        // Responses SDK, whose statuses come only from that fallback.
         return chain.stream()
-                .filter(HttpException.class::isInstance)
-                .map(HttpException.class::cast)
-                .map(HttpException::statusCode)
+                .map(ChatCompletionService::wireStatusOf)
+                .flatMap(Optional::stream)
                 .filter(ChatCompletionService::isErrorStatus)
                 .findFirst()
                 .or(() -> chain.stream()
@@ -473,29 +499,16 @@ public class ChatCompletionService {
     }
 
     /**
-     * VertexAI is one of two providers whose client raises no {@link HttpException}: the Google Cloud SDK throws GAX
-     * {@code ApiException}, which is also not a {@code NonRetriableException}, so without this a permanent Vertex
-     * failure consumed the whole retry budget. The status is GAX's own transport-neutral translation, identical for
-     * the gRPC and HTTP-JSON transports, rather than a table of our own.
-     *
-     * <p>An exception GAX marks retryable yields no status, so <em>within this method</em> the mapping can only
-     * prevent a drop, never cause one. That costs reporting fidelity — such a failure is reported as a flat 500
-     * rather than, say, the 503 GAX translated — and it is kept deliberately: returning the status regardless would
-     * let a GAX-retryable client-error code that {@link HttpStatusRetryability} does not carve out (ABORTED maps to
-     * 409, for instance) be classified permanent, and both this fail-fast and {@code BaseRedisSubscriber} would then
-     * drop an evaluation GAX itself says is worth retrying. Trading a precise status for that is not worth it. Scoped deliberately: {@link #findProviderHttpStatus} consults a real
-     * {@code HttpException} in the chain first, and a wire status legitimately outranks GAX's {@code isRetryable},
-     * which is a configured judgment rather than something the server said. Not reachable for VertexAI in any case —
-     * {@code VertexAiGeminiChatModel} goes through the Google Cloud SDK and never produces a langchain4j
-     * {@code HttpException} — but that is the intended precedence if it ever were.
+     * The status the provider sent, as the HTTP client or the Vertex AI SDK recorded it, or as Google's token endpoint
+     * answered the Vertex AI credentials' token request.
      */
-    private static Optional<Integer> gaxHttpStatus(ApiException apiException) {
-        if (apiException.isRetryable()) {
-            return Optional.empty();
-        }
-        return Optional.ofNullable(apiException.getStatusCode())
-                .map(StatusCode::getCode)
-                .map(StatusCode.Code::getHttpStatusCode);
+    private static Optional<Integer> wireStatusOf(Throwable throwable) {
+        return switch (throwable) {
+            case HttpException httpException -> Optional.of(httpException.statusCode());
+            case ApiException apiException -> Optional.of(apiException.code());
+            case HttpResponseException tokenRejection -> Optional.of(tokenRejection.getStatusCode());
+            default -> Optional.empty();
+        };
     }
 
     /**
@@ -508,17 +521,16 @@ public class ChatCompletionService {
             case InvalidRequestException ignored -> Optional.of(Response.Status.BAD_REQUEST.getStatusCode());
             case AuthenticationException ignored -> Optional.of(Response.Status.UNAUTHORIZED.getStatusCode());
             case ModelNotFoundException ignored -> Optional.of(Response.Status.NOT_FOUND.getStatusCode());
-            case TimeoutException ignored -> Optional.of(Response.Status.REQUEST_TIMEOUT.getStatusCode());
+            case TimeoutException ignored -> Optional.of(Response.Status.GATEWAY_TIMEOUT.getStatusCode());
             case RateLimitException ignored -> Optional.of(Response.Status.TOO_MANY_REQUESTS.getStatusCode());
             case InternalServerException ignored -> Optional.of(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode());
-            case ApiException apiException -> gaxHttpStatus(apiException);
             case OpenAIServiceException responsesException -> Optional.of(responsesException.statusCode());
             default -> Optional.empty();
         };
     }
 
     private void failHandlingLLMProviderError(RuntimeException runtimeException, ErrorMessage llmProviderError) {
-        logProviderFailure(runtimeException);
+        logProviderFailure(runtimeException, llmProviderError.getCode());
 
         // the redacted cause also marks the message as the provider's, so a server error is logged without it
         var cause = ProviderFailures.redacted(runtimeException);
@@ -559,12 +571,12 @@ public class ChatCompletionService {
             Optional<ErrorMessage> providerError = getLlmProviderError(llmProviderClient, throwable);
 
             if (providerError.isPresent()) {
-                logProviderFailure(throwable);
+                logProviderFailure(throwable, providerError.get().getCode());
                 handlers.handleError(providerError.get());
             } else {
 
                 if (throwable instanceof BadRequestException userMessage) {
-                    logProviderFailure(userMessage);
+                    logProviderFailure(userMessage, userMessage.getResponse().getStatus());
                     handlers.handleError(
                             new ErrorMessage(userMessage.getResponse().getStatus(), userMessage.getMessage()));
                     return;
@@ -574,7 +586,7 @@ public class ChatCompletionService {
                 // the 500 that a bare ErrorMessage(String) defaults to.
                 var providerStatus = findProviderHttpStatus(throwable);
                 if (providerStatus.isPresent()) {
-                    logProviderFailure(throwable);
+                    logProviderFailure(throwable, providerStatus.get());
                     handlers.handleError(new ErrorMessage(providerStatus.get(),
                             buildDetailedErrorMessage(throwable)));
                     return;
@@ -582,7 +594,9 @@ public class ChatCompletionService {
 
                 logUnexpectedProviderFailure(throwable);
 
-                handlers.handleError(new ErrorMessage(buildDetailedErrorMessage(throwable)));
+                handlers.handleError(new ErrorMessage(
+                        unansweredStatusOf(throwable).orElse(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode()),
+                        buildDetailedErrorMessage(throwable)));
             }
         };
     }
@@ -590,6 +604,12 @@ public class ChatCompletionService {
     /** A failure the provider's status or envelope explains, so its type is enough: see {@link ProviderFailures}. */
     private static void logProviderFailure(Throwable throwable) {
         log.warn("{}, error type '{}'", UNEXPECTED_ERROR_CALLING_LLM_PROVIDER, ProviderFailures.rootType(throwable));
+    }
+
+    /** As {@link #logProviderFailure(Throwable)}, plus the status: a number, so it carries no provider text. */
+    private static void logProviderFailure(Throwable throwable, int status) {
+        log.warn("{}, error type '{}', status '{}'", UNEXPECTED_ERROR_CALLING_LLM_PROVIDER,
+                ProviderFailures.rootType(throwable), status);
     }
 
     /**

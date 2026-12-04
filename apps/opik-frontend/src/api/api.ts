@@ -68,6 +68,7 @@ export const EXPERIMENT_EXECUTION_REST_ENDPOINT =
   "/v1/private/experiments/execute";
 export const DASHBOARDS_REST_ENDPOINT = "/v1/private/dashboards/";
 export const INSIGHTS_VIEWS_REST_ENDPOINT = "/v1/private/insights-views/";
+export const VIEWS_REST_ENDPOINT = "/v1/private/views/";
 export const AGENT_CONFIGS_REST_ENDPOINT = "/v1/private/agent-configs/";
 export const LOCAL_RUNNERS_REST_ENDPOINT = "/v1/private/local-runners/";
 export const LLM_MODELS_REST_ENDPOINT = "/v1/private/llm/models";
@@ -77,6 +78,9 @@ export const ENVIRONMENTS_REST_ENDPOINT = "/v1/private/environments/";
 export const AI_SPEND_REST_ENDPOINT = "/v1/private/ai-spend/";
 export const MODEL_PRICES_REST_ENDPOINT = "/v1/private/model-prices";
 export const AGENT_INSIGHTS_REST_ENDPOINT = "/v1/private/agent-insights/";
+export const GUARDRAIL_POLICIES_REST_ENDPOINT =
+  "/v1/private/guardrails/policies/";
+export const TOPICS_REST_ENDPOINT = "/v1/private/topics";
 // OAuth endpoints are public (no /v1/private prefix); served by opik-backend's MCP OAuth AS.
 export const OAUTH_REST_ENDPOINT = "/oauth/";
 export const OAUTH_AUTHORIZE_CONTEXT_KEY = "oauth-authorize-context";
@@ -88,6 +92,7 @@ export const TRACES_KEY = "traces";
 export const TRACE_KEY = "trace";
 export const THREADS_KEY = "threads";
 export const PROVIDERS_KEYS_KEY = "provider-keys";
+export const OPENROUTER_REGION_KEY = "openrouter-region";
 export const ALERTS_KEY = "alerts";
 export const AUTOMATIONS_KEY = "automations";
 export const PROJECTS_KEY = "projects";
@@ -112,9 +117,15 @@ export const ENVIRONMENT_KEY = "environment";
 export const AGENT_INSIGHTS_ISSUES_KEY = "agent-insights-issues";
 export const AGENT_INSIGHTS_ISSUE_KEY = "agent-insights-issue";
 export const AGENT_INSIGHTS_JOB_KEY = "agent-insights-job";
+export const PROJECT_TOPICS_KEY = "project-topics";
 export const OLLIE_CREDITS_KEY = "ollie-credits";
+export const GUARDRAILS_ENABLED_KEY = "guardrails-enabled";
+export const GUARDRAIL_POLICIES_KEY = "guardrail-policies";
+export const GUARDRAIL_POLICY_KEY = "guardrail-policy";
 export const MODEL_PRICES_KEY = "model-prices";
 export const MODEL_PRICE_HISTORY_KEY = "model-price-history";
+export const VIEW_VERSION_KEY = "view-version";
+export const VIEW_VERSIONS_KEY = "view-versions";
 
 // stats for feedback
 export const STATS_COMET_ENDPOINT = "https://stats.comet.com/notify/event/";

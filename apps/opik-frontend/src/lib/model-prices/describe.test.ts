@@ -4,7 +4,9 @@ import {
   describeReplaceResult,
   describeRowPrice,
   groupHistory,
+  groupLoadedHistory,
   rowLabel,
+  summarizeBatch,
 } from "./describe";
 
 const GPT_4O: ModelPriceRow = {
@@ -14,6 +16,15 @@ const GPT_4O: ModelPriceRow = {
   input_price: "2",
   output_price: "8.5",
 };
+
+const hasBuiltIn = () => ({
+  model: "gpt-4o",
+  provider: "openai",
+  input_price: "2.5",
+  output_price: "10",
+  cache_read_price: "1.25",
+  cache_write_price: "3",
+});
 
 const ALIAS: ModelPriceRow = {
   model: "bifrost/gpt-4o",
@@ -40,28 +51,94 @@ describe("describe", () => {
 
   it("lists each changed field", () => {
     expect(
-      describeChanges(GPT_4O, {
-        ...GPT_4O,
-        output_price: "8",
-        cache_read_price: "1.25",
-        note: "new",
-      }),
+      describeChanges(
+        GPT_4O,
+        {
+          ...GPT_4O,
+          output_price: "8",
+          cache_read_price: "1.25",
+          note: "new",
+        },
+        hasBuiltIn,
+      ),
     ).toEqual(["output 8.5 → 8", "cache read built-in → 1.25", "note changed"]);
-    expect(describeChanges(GPT_4O, { ...GPT_4O, input_price: "2.00" })).toEqual(
-      [],
-    );
+    expect(
+      describeChanges(GPT_4O, { ...GPT_4O, input_price: "2.00" }, hasBuiltIn),
+    ).toEqual([]);
+  });
+
+  it("says a custom model's missing price is not set, not built-in", () => {
+    const custom: ModelPriceRow = {
+      model: "qa-chat-model",
+      provider: "qa-acme",
+      kind: "fixed",
+      input_price: "1",
+      output_price: "3",
+    };
+    const noBuiltIn = () => undefined;
+
+    expect(
+      describeChanges(
+        custom,
+        { ...custom, output_price: "4", cache_read_price: "0.1" },
+        noBuiltIn,
+      ),
+    ).toEqual(["output 3 → 4", "cache read not set → 0.1"]);
+    expect(
+      describeChanges(
+        { ...custom, cache_write_price: "20" },
+        custom,
+        noBuiltIn,
+      ),
+    ).toEqual(["cache write 20 → not set"]);
+  });
+
+  it("says not set for a field the built-in price doesn't have either", () => {
+    const builtInGpt4o = () => ({
+      model: "gpt-4o",
+      provider: "openai",
+      input_price: "2.5",
+      output_price: "10",
+      cache_read_price: "1.25",
+    });
+
+    expect(
+      describeChanges(
+        { ...GPT_4O, cache_read_price: "1" },
+        { ...GPT_4O, cache_write_price: "20" },
+        builtInGpt4o,
+      ),
+    ).toEqual(["cache read 1 → built-in", "cache write not set → 20"]);
+  });
+
+  it("says a free row's unset cache price is 0, not built-in", () => {
+    expect(
+      describeChanges(
+        { ...GPT_4O, input_price: "0", cache_read_price: "0.5" },
+        { ...GPT_4O, input_price: "0" },
+        hasBuiltIn,
+      ),
+    ).toEqual(["cache read 0.5 → 0 (input is free)"]);
   });
 
   it("describes a switch between own prices and an alias", () => {
     expect(
-      describeChanges(GPT_4O, {
-        ...GPT_4O,
-        kind: "alias",
-        alias_of: { model: "gpt-4.1", provider: "openai" },
-      }),
+      describeChanges(
+        GPT_4O,
+        {
+          ...GPT_4O,
+          kind: "alias",
+          alias_of: { model: "gpt-4.1", provider: "openai" },
+        },
+        hasBuiltIn,
+      ),
     ).toEqual(["now priced like gpt-4.1 on openai"]);
     expect(
-      describeChanges(ALIAS, { ...ALIAS, kind: "fixed", input_price: "1" }),
+      describeChanges(
+        ALIAS,
+        { ...ALIAS, kind: "fixed", input_price: "1" },
+        hasBuiltIn,
+      ),
     ).toEqual(["now has its own prices: input 1"]);
   });
 
@@ -81,17 +158,23 @@ describe("describe", () => {
       created_by: version === 3 ? "maria" : "daniel",
     });
 
-    const versions = groupHistory([
-      entry(3, "updated", GPT_4O, { ...GPT_4O, output_price: "8" }),
-      entry(3, "deleted", ALIAS, null),
-      entry(2, "created", null, ALIAS),
-    ]);
+    const versions = groupHistory(
+      [
+        entry(3, "updated", GPT_4O, { ...GPT_4O, output_price: "8" }),
+        entry(3, "deleted", ALIAS, null),
+        entry(2, "created", null, ALIAS),
+      ],
+      hasBuiltIn,
+    );
 
     expect(versions).toEqual([
       {
         version: 3,
         createdAt: "2026-11-03T10:00:00Z",
         createdBy: "maria",
+        added: 0,
+        changed: 1,
+        removed: 1,
         lines: [
           "gpt-4o on openai: output 8.5 → 8",
           "removed bifrost/gpt-4o on any provider",
@@ -101,6 +184,9 @@ describe("describe", () => {
         version: 2,
         createdAt: "2026-11-02T10:00:00Z",
         createdBy: "daniel",
+        added: 1,
+        changed: 0,
+        removed: 0,
         lines: [
           "added bifrost/gpt-4o on any provider: priced like gpt-4o on the span's own provider",
         ],
@@ -110,15 +196,20 @@ describe("describe", () => {
 
   it("describes a dry-run result", () => {
     expect(
-      describeReplaceResult({
-        version: 7,
-        saved: false,
-        created: [ALIAS],
-        updated: [{ before: GPT_4O, after: { ...GPT_4O, input_price: "1.9" } }],
-        deleted: [{ model: "old", provider: "openai", kind: "fixed" }],
-        unchanged: 4,
-        warnings: [],
-      }),
+      describeReplaceResult(
+        {
+          version: 7,
+          saved: false,
+          created: [ALIAS],
+          updated: [
+            { before: GPT_4O, after: { ...GPT_4O, input_price: "1.9" } },
+          ],
+          deleted: [{ model: "old", provider: "openai", kind: "fixed" }],
+          unchanged: 4,
+          warnings: [],
+        },
+        hasBuiltIn,
+      ),
     ).toEqual({
       created: [
         "bifrost/gpt-4o on any provider: priced like gpt-4o on the span's own provider",
@@ -126,5 +217,58 @@ describe("describe", () => {
       updated: ["gpt-4o on openai: input 2 → 1.9"],
       deleted: ["old on openai"],
     });
+  });
+});
+
+describe("summarizeBatch", () => {
+  it("names only the counts that are not zero", () => {
+    expect(summarizeBatch({ added: 2, changed: 0, unchanged: 3 })).toBe(
+      "2 added, 3 unchanged",
+    );
+    expect(summarizeBatch({ added: 0, changed: 1, unchanged: 0 })).toBe(
+      "1 changed",
+    );
+    expect(summarizeBatch({ added: 0, changed: 0, unchanged: 4 })).toBe(
+      "4 unchanged",
+    );
+    expect(summarizeBatch({ added: 0, changed: 0, unchanged: 0 })).toBe(
+      "Nothing changes",
+    );
+  });
+});
+
+describe("groupLoadedHistory", () => {
+  const entry = (version: number, model: string): ModelPriceHistoryEntry => ({
+    list_version: version,
+    row_id: model,
+    action: "created",
+    after: { model, provider: "acme", kind: "fixed", input_price: "1" },
+    created_at: "2026-11-01T10:00:00Z",
+    created_by: "maria",
+  });
+  const firstPage = [entry(5, "a"), entry(4, "b")];
+
+  it("holds back the oldest version while older pages may hold more of it", () => {
+    expect(
+      groupLoadedHistory(firstPage, true, () => undefined).map(
+        (version) => version.version,
+      ),
+    ).toEqual([5]);
+  });
+
+  it("shows a version split across pages as one, once both are loaded", () => {
+    const versions = groupLoadedHistory(
+      [...firstPage, entry(4, "c"), entry(3, "d")],
+      false,
+      () => undefined,
+    );
+
+    expect(versions.map((version) => [version.version, version.added])).toEqual(
+      [
+        [5, 1],
+        [4, 2],
+        [3, 1],
+      ],
+    );
   });
 });

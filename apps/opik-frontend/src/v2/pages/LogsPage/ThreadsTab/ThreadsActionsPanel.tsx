@@ -49,7 +49,7 @@ const ThreadsActionsPanel: React.FunctionComponent<
   const isExportEnabled = useIsFeatureEnabled(FeatureToggleKeys.EXPORT_ENABLED);
 
   const {
-    permissions: { canLogTraceSpanThread },
+    permissions: { canDeleteTraces, canLogTraceSpanThread },
   } = usePermissions();
 
   const { rules, isLoading: isRulesLoading } = useFilteredRulesList({
@@ -78,16 +78,18 @@ const ThreadsActionsPanel: React.FunctionComponent<
 
   return (
     <div className="flex items-center gap-2">
-      <ConfirmDialog
-        key={`delete-${resetKeyRef.current}`}
-        open={open === 2}
-        setOpen={setOpen}
-        onConfirm={deleteThreadsHandler}
-        title="Delete threads"
-        description="Deleting threads will also remove all linked traces and their data. This action cannot be undone. Are you sure you want to continue?"
-        confirmText="Delete threads"
-        confirmButtonVariant="destructive"
-      />
+      {canDeleteTraces && (
+        <ConfirmDialog
+          key={`delete-${resetKeyRef.current}`}
+          open={open === 2}
+          setOpen={setOpen}
+          onConfirm={deleteThreadsHandler}
+          title="Delete threads"
+          description="Deleting threads will also remove all linked traces and their data. This action cannot be undone. Are you sure you want to continue?"
+          confirmText="Delete threads"
+          confirmButtonVariant="destructive"
+        />
+      )}
       {canLogTraceSpanThread && (
         <AddTagDialog
           key={`tag-${resetKeyRef.current}`}
@@ -162,19 +164,21 @@ const ThreadsActionsPanel: React.FunctionComponent<
             : undefined
         }
       />
-      <TooltipWrapper content="Delete">
-        <Button
-          variant={buttonVariant}
-          size="icon-2xs"
-          onClick={() => {
-            setOpen(2);
-            resetKeyRef.current = resetKeyRef.current + 1;
-          }}
-          disabled={disabled}
-        >
-          <Trash />
-        </Button>
-      </TooltipWrapper>
+      {canDeleteTraces && (
+        <TooltipWrapper content="Delete">
+          <Button
+            variant={buttonVariant}
+            size="icon-2xs"
+            onClick={() => {
+              setOpen(2);
+              resetKeyRef.current = resetKeyRef.current + 1;
+            }}
+            disabled={disabled}
+          >
+            <Trash />
+          </Button>
+        </TooltipWrapper>
+      )}
     </div>
   );
 };

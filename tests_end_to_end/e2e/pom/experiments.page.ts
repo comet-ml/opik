@@ -16,15 +16,19 @@ export class ExperimentsPage {
    * instead of inheriting `UI_DEFAULT_PAGE_SIZE` — which is deployment
    * configuration, not a constant, and would silently turn a membership
    * assertion into one about whatever fitted on page 1.
+   *
+   * `groups=[]` opens the list ungrouped. The page groups by Item source by
+   * default (OPIK-8654), which adds a group row per item source and gives each
+   * experiment row a composite `data-row-id` (`<experimentId>|<group>`), so the
+   * id-based locators here only hold on the flat list.
    */
   async goto(projectId: string, opts: { size?: number } = {}): Promise<void> {
     this.projectId = projectId;
     const env = loadEnvConfig();
-    const query = new URLSearchParams();
+    const query = new URLSearchParams({ groups: '[]' });
     if (opts.size !== undefined) query.set('size', String(opts.size));
-    const suffix = query.size > 0 ? `?${query}` : '';
     await this.page.goto(
-      `${env.baseUrl}/${env.workspace}/projects/${projectId}/experiments${suffix}`,
+      `${env.baseUrl}/${env.workspace}/projects/${projectId}/experiments?${query}`,
     );
   }
 
@@ -140,21 +144,29 @@ export class ExperimentsPage {
   /**
    * The same-dataset picker, raised when exactly one experiment is selected.
    *
-   * Titled "Compare experiments" — distinct from the mixed-dataset guard
-   * below, which is a different dialog with a different title, and telling the
-   * two apart is most of what this PR's branches are about.
+   * Titled "Add to compare". A selection spanning two item sources never
+   * reaches a dialog: Compare is disabled and explains why in a tooltip.
    */
   get comparePickerDialog(): Locator {
     return this.page.getByRole('dialog').filter({
-      has: this.page.getByRole('heading', { name: 'Compare experiments' }),
+      has: this.page.getByRole('heading', { name: 'Add to compare' }),
     });
   }
 
-  /** The mixed-dataset guard, raised when the selection spans two datasets. */
-  get datasetFilterDialog(): Locator {
-    return this.page.getByRole('dialog').filter({
-      has: this.page.getByRole('heading', { name: 'Select experiments to compare' }),
+  /**
+   * Hover the Compare button to raise its tooltip.
+   *
+   * Through the wrapper, not the button: a disabled button fires no pointer
+   * events, so the panel wraps it in a span that owns the tooltip trigger.
+   */
+  async hoverCompare(): Promise<void> {
+    await test.step('hover Compare', async () => {
+      await this.compareButton.locator('..').hover();
     });
+  }
+
+  get compareTooltip(): Locator {
+    return this.page.getByRole('tooltip');
   }
 
   /**

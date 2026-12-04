@@ -10,8 +10,6 @@ import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
-import com.comet.opik.infrastructure.auth.FixedOrganizationResolver;
-import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.redis.RedisStreamCodec;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.redis.testcontainers.RedisContainer;
@@ -29,6 +27,7 @@ import org.redisson.config.Config;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.util.List;
+import java.util.UUID;
 
 import static com.comet.opik.api.evaluators.AutomationRuleEvaluatorTraceThreadLlmAsJudge.TraceThreadLlmAsJudgeCode;
 import static com.comet.opik.api.evaluators.AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython.TraceThreadUserDefinedMetricPythonCode;
@@ -50,8 +49,6 @@ class OnlineScorePublisherIntegrationTest {
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
     private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
     private final ServiceTogglesConfig serviceTogglesConfig = new ServiceTogglesConfig();
-
-    private OrganizationResolver organizationResolver = FixedOrganizationResolver.NONE;
 
     /**
      * Required by the publisher's constructor but never exercised: these tests use the overload that takes an
@@ -116,7 +113,7 @@ class OnlineScorePublisherIntegrationTest {
         var rule = llmRule();
         var projectId = idGenerator.generateId();
 
-        publisher.enqueueThreadMessage(threadIds, rule, projectId, "workspace", "user").block();
+        publisher.enqueueThreadMessage(threadIds, rule, projectId, "workspace", "user", null).block();
 
         // The resolved-rule overload must never reach the rule service; without this the bare mock would
         // return null, the ruleId overload would map that to an empty Mono, and the test would still pass.
@@ -158,7 +155,7 @@ class OnlineScorePublisherIntegrationTest {
         var projectId = idGenerator.generateId();
         var rule = pythonRule();
 
-        publisher.enqueueThreadMessage(threadIds, rule, projectId, "workspace", "user").block();
+        publisher.enqueueThreadMessage(threadIds, rule, projectId, "workspace", "user", null).block();
 
         verifyNoInteractions(automationRuleEvaluatorService);
 
@@ -183,15 +180,15 @@ class OnlineScorePublisherIntegrationTest {
     @Test
     @DisplayName("The organization a judge message carries survives the stream codec")
     void enqueueThreadMessageKeepsTheOrganizationThroughTheCodec() {
-        organizationResolver = FixedOrganizationResolver.of("organization-of-the-request");
+        var organizationId = UUID.randomUUID().toString();
         var publisher = newPublisher();
         var threadIds = List.of("thread-a-" + suffix(), "thread-b-" + suffix());
 
-        publisher.enqueueThreadMessage(threadIds, llmRule(), idGenerator.generateId(), "workspace", "user").block();
-        organizationResolver = FixedOrganizationResolver.NONE;
+        publisher.enqueueThreadMessage(threadIds, llmRule(), idGenerator.generateId(), UUID.randomUUID().toString(),
+                RandomStringUtils.secure().nextAlphanumeric(10), organizationId).block();
 
         assertThat(readStream()).extracting(TraceThreadToScoreLlmAsJudge::organizationId)
-                .containsExactly("organization-of-the-request", "organization-of-the-request");
+                .containsExactly(organizationId, organizationId);
     }
 
     private AutomationRuleEvaluatorTraceThreadLlmAsJudge llmRule() {
@@ -214,7 +211,7 @@ class OnlineScorePublisherIntegrationTest {
         redissonClient.getStream(streamName, RedisStreamCodec.JAVA.getCodec()).delete().block();
         redissonClient.getStream(pythonStreamName, RedisStreamCodec.JAVA.getCodec()).delete().block();
         return new OnlineScorePublisherImpl(config, serviceTogglesConfig, redissonClient,
-                automationRuleEvaluatorService, organizationResolver);
+                automationRuleEvaluatorService);
     }
 
     private List<TraceThreadToScoreLlmAsJudge> readStream() {
