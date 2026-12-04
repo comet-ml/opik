@@ -245,6 +245,20 @@ repos:
         pass_filenames: false
 
   # ---------------------------------------------------------------------------
+  # Agent guides: Claude Code reads CLAUDE.md, so every AGENTS.md needs a
+  # CLAUDE.md symlink to it beside it, and guidance lives in AGENTS.md only.
+  # Checks the staged git entry, so it also works where symlinks are off.
+  # ---------------------------------------------------------------------------
+  - repo: local
+    hooks:
+      - id: claude-md-links
+        name: 🤖 CLAUDE.md links to AGENTS.md
+        language: system
+        entry: scripts/check-claude-md-links.sh
+        files: (^|/)(AGENTS|CLAUDE)\.md$
+        types_or: [file, symlink]
+
+  # ---------------------------------------------------------------------------
   # Self-check: the changelog re-baseline script's guards decide whether an
   # operator recovery is refused or silently bricks a database, so exercise them
   # (stubbed java/curl — no JVM, no ClickHouse) whenever the script changes.

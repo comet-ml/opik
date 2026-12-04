@@ -42,6 +42,7 @@ import useAllWorkspaces from "@/plugins/comet/useAllWorkspaces";
 import InviteUsersPopover from "@/plugins/comet/InviteUsersPopover";
 import useUserPermission from "@/plugins/comet/useUserPermission";
 import UserMenuAppLinks from "@/plugins/comet/UserMenuAppLinks";
+import PendingInvites from "@/plugins/comet/PendingInvites";
 
 const UserMenu = () => {
   const { toast } = useToast();
@@ -80,15 +81,13 @@ const UserMenu = () => {
     setInviteSearchQuery("");
   };
 
-  if (
-    !user ||
-    !user.loggedIn ||
-    isLoading ||
-    !organizations ||
-    !userPermissions ||
-    !allWorkspaces
-  ) {
+  if (!user || !user.loggedIn) {
     return null;
+  }
+
+  // invites only need a logged-in user: they show before, and without, the rest of the menu
+  if (isLoading || !organizations || !userPermissions || !allWorkspaces) {
+    return <PendingInvites />;
   }
 
   const organization = organizations.find((org) => {
@@ -285,7 +284,12 @@ const UserMenu = () => {
     );
   };
 
-  return renderUserMenu();
+  return (
+    <>
+      <PendingInvites />
+      {renderUserMenu()}
+    </>
+  );
 };
 
 export default UserMenu;
