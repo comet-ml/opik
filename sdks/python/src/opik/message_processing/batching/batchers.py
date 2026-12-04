@@ -1,29 +1,75 @@
-from typing import Union, cast, List
+import logging
+from typing import List, Literal, Set, Type, TypeVar, Union, cast
 
+import pydantic
+
+from opik import logging_messages
 from opik.rest_api.types import span_write, trace_write
 import opik.dict_utils as dict_utils
 
 from . import base_batcher, sequence_splitter
-from .. import messages, encoder_helpers
+from .. import data_loss, messages, encoder_helpers
+
+LOGGER = logging.getLogger(__name__)
 
 
-class CreateSpanMessageBatcher(base_batcher.BaseBatcher):
+WriteT = TypeVar("WriteT", span_write.SpanWrite, trace_write.TraceWrite)
+
+
+def _to_write(
+    item: messages.BaseMessage,
+    write_class: Type[WriteT],
+    fields_to_anonymize: Set[str],
+    object_type: Literal["span", "trace"],
+) -> WriteT:
+    write_kwargs = dict_utils.remove_none_from_dict(item.as_payload_dict())
+    write_kwargs = encoder_helpers.encode_and_anonymize(
+        write_kwargs,
+        fields_to_anonymize=fields_to_anonymize,
+        object_type=object_type,
+    )
+    return write_class(**write_kwargs)
+
+
+class _DroppingItemsBatcher(base_batcher.BaseBatcher):
+    def _drop_item(self, item: messages.BaseMessage, exception: Exception) -> None:
+        if isinstance(exception, pydantic.ValidationError):
+            LOGGER.error(
+                "Failed to process message: '%s' due to input data validation error:\n%s\n",
+                type(item).__name__,
+                exception,
+                exc_info=True,
+            )
+            reason = data_loss.FailureReason.SERIALIZATION
+        else:
+            LOGGER.error(
+                logging_messages.FAILED_TO_PROCESS_MESSAGE_IN_BACKGROUND_STREAMER,
+                type(item).__name__,
+                str(exception),
+                exc_info=True,
+            )
+            reason = data_loss.FailureReason.UNKNOWN
+        self._record_dropped_message(item, reason, exception)
+
+
+class CreateSpanMessageBatcher(_DroppingItemsBatcher):
     def _create_batches_from_accumulated_messages(  # type: ignore
         self,
     ) -> List[messages.CreateSpansBatchMessage]:
         rest_spans: List[span_write.SpanWrite] = []
 
         for item in self._accumulated_messages:
-            span_write_kwargs = item.as_payload_dict()
-            cleaned_span_write_kwargs = dict_utils.remove_none_from_dict(
-                span_write_kwargs
-            )
-            cleaned_span_write_kwargs = encoder_helpers.encode_and_anonymize(
-                cleaned_span_write_kwargs,
-                fields_to_anonymize=messages.CreateSpansBatchMessage.fields_to_anonymize(),
-                object_type="span",
-            )
-            rest_spans.append(span_write.SpanWrite(**cleaned_span_write_kwargs))
+            try:
+                rest_spans.append(
+                    _to_write(
+                        item,
+                        span_write.SpanWrite,
+                        messages.CreateSpansBatchMessage.fields_to_anonymize(),
+                        "span",
+                    )
+                )
+            except Exception as exception:
+                self._drop_item(item, exception)
 
         memory_limited_batches = sequence_splitter.split_into_batches(
             items=rest_spans,
@@ -44,23 +90,24 @@ class CreateSpanMessageBatcher(base_batcher.BaseBatcher):
         return super().add(message)
 
 
-class CreateTraceMessageBatcher(base_batcher.BaseBatcher):
+class CreateTraceMessageBatcher(_DroppingItemsBatcher):
     def _create_batches_from_accumulated_messages(  # type: ignore
         self,
     ) -> List[messages.CreateTraceBatchMessage]:
         rest_traces: List[trace_write.TraceWrite] = []
 
         for item in self._accumulated_messages:
-            trace_write_kwargs = item.as_payload_dict()
-            cleaned_trace_write_kwargs = dict_utils.remove_none_from_dict(
-                trace_write_kwargs
-            )
-            cleaned_trace_write_kwargs = encoder_helpers.encode_and_anonymize(
-                cleaned_trace_write_kwargs,
-                fields_to_anonymize=messages.CreateTraceBatchMessage.fields_to_anonymize(),
-                object_type="trace",
-            )
-            rest_traces.append(trace_write.TraceWrite(**cleaned_trace_write_kwargs))
+            try:
+                rest_traces.append(
+                    _to_write(
+                        item,
+                        trace_write.TraceWrite,
+                        messages.CreateTraceBatchMessage.fields_to_anonymize(),
+                        "trace",
+                    )
+                )
+            except Exception as exception:
+                self._drop_item(item, exception)
 
         memory_limited_batches = sequence_splitter.split_into_batches(
             items=rest_traces,

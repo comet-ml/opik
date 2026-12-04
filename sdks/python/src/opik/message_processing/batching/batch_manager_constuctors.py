@@ -1,7 +1,7 @@
-from typing import Type, Dict
+from typing import Type, Dict, Optional
 
 from . import base_batcher, batchers, batch_manager
-from .. import messages, message_queue
+from .. import data_loss, messages, message_queue
 from ... import config as opik_config
 
 CREATE_SPANS_MESSAGE_BATCHER_FLUSH_INTERVAL_SECONDS = 2.0
@@ -22,17 +22,20 @@ EXPERIMENT_ITEMS_BATCH_MESSAGE_BATCHER_MAX_BATCH_SIZE = 1000
 
 def create_batch_manager(
     queue: message_queue.MessageQueue[messages.BaseMessage],
+    data_loss_tracker: Optional[data_loss.DataLossTracker] = None,
 ) -> batch_manager.BatchManager:
     create_span_message_batcher_ = batchers.CreateSpanMessageBatcher(
         flush_interval_seconds=CREATE_SPANS_MESSAGE_BATCHER_FLUSH_INTERVAL_SECONDS,
         max_batch_size=CREATE_SPANS_MESSAGE_BATCHER_MAX_BATCH_SIZE,
         flush_callback=queue.put,
+        data_loss_tracker=data_loss_tracker,
     )
 
     create_trace_message_batcher_ = batchers.CreateTraceMessageBatcher(
         flush_interval_seconds=CREATE_TRACES_MESSAGE_BATCHER_FLUSH_INTERVAL_SECONDS,
         max_batch_size=CREATE_TRACES_MESSAGE_BATCHER_MAX_BATCH_SIZE,
         flush_callback=queue.put,
+        data_loss_tracker=data_loss_tracker,
     )
 
     # The producers of these messages (Opik.log_spans_feedback_scores,
