@@ -443,14 +443,14 @@ class ModelPricesResourceTest {
                 expected.remove(List.of("id", "created_at", "created_by", "last_updated_at", "last_updated_by"));
                 assertThat(afterByRowId.get(row.id().toString())).isEqualTo(expected);
             });
-            // The alias was sent with a bifrost/ prefix under no provider and is saved the way a span with that name
-            // looks it up: the prefix becomes the provider.
+            // The alias was sent with a bifrost/ prefix under no provider: the name is kept as typed, and its prefix
+            // becomes the provider, the way a span with that name is looked up.
             assertThat(afterByRowId.values()).containsExactlyInAnyOrder(
                     JsonUtils.getJsonNodeFromString("""
                             {"model": "%s", "provider": "openai", "kind": "fixed",
                              "input_price": "0.0000000001", "output_price": "8"}""".formatted(model)),
                     JsonUtils.getJsonNodeFromString("""
-                            {"model": "%s", "provider": "bifrost", "kind": "alias",
+                            {"model": "bifrost/%s", "provider": "bifrost", "kind": "alias",
                              "alias_of": {"model": "%s", "provider": "openai"}}""".formatted(model, model)));
         }
     }
