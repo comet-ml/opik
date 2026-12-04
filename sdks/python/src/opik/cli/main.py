@@ -37,8 +37,8 @@ def _replace_unencodable_output_errors() -> None:
         if reconfigure is not None:
             try:
                 reconfigure(errors="replace")
-            except (OSError, ValueError):  # a closed or detached stream must not break the CLI
-                pass
+            except (OSError, ValueError):
+                pass  # a closed or detached stream must not break the CLI
 
 
 @click.group(invoke_without_command=True, context_settings=CONTEXT_SETTINGS)
