@@ -99,6 +99,9 @@ class GuardrailPoliciesResourceTest {
                 .customConfigs(List.of(
                         new TestDropwizardAppExtensionUtils.CustomConfig("serviceToggles.guardrailsValidationsEnabled",
                                 "true"),
+                        // The model rules these tests save and check are fine-tuning.
+                        new TestDropwizardAppExtensionUtils.CustomConfig("serviceToggles.guardrailsFineTuningEnabled",
+                                "true"),
                         // Required with the toggle on; the policy endpoints never call opik-inference.
                         new TestDropwizardAppExtensionUtils.CustomConfig("inference.url",
                                 wireMock.runtimeInfo().getHttpBaseUrl()),

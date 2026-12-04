@@ -6,6 +6,7 @@ import com.comet.opik.api.GuardrailsValidationRequest;
 import com.comet.opik.api.GuardrailsValidationRequest.ValidationDescriptor;
 import com.comet.opik.api.GuardrailsValidationResponse;
 import com.comet.opik.api.GuardrailsValidationResponse.ValidationResult;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.inference.Answer;
@@ -16,6 +17,7 @@ import com.comet.opik.infrastructure.inference.Question;
 import com.comet.opik.utils.JsonUtils;
 import io.dropwizard.util.Duration;
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.ServerErrorException;
 import jakarta.ws.rs.ServiceUnavailableException;
 import org.apache.commons.lang3.RandomUtils;
@@ -63,7 +65,9 @@ class GuardrailsValidationServiceTest {
         var realtime = configuration.getInference().getRealtime();
         realtime.setDecideDeadline(Duration.milliseconds(RandomUtils.secure().randomLong(1, 5_001)));
         realtime.setDecideMargin(Duration.milliseconds(RandomUtils.secure().randomLong(0, 5_001)));
-        service = new GuardrailsValidationServiceImpl(inference, models, configuration);
+        configuration.getServiceToggles().setGuardrailsFineTuningEnabled(true);
+        service = new GuardrailsValidationServiceImpl(inference, models, configuration,
+                new FeatureFlags(configuration));
     }
 
     @Test
@@ -107,6 +111,19 @@ class GuardrailsValidationServiceTest {
 
         assertThat(response.validationPassed()).isTrue();
         assertThat(response.validations().getFirst().validationDetails().path("score").asDouble()).isEqualTo(0.49);
+    }
+
+    // A model rule is fine-tuning, which the deployment can have off: refused before the model is looked up.
+    @Test
+    void modelRuleNeedsTheFineTuningToggle() {
+        configuration.getServiceToggles().setGuardrailsFineTuningEnabled(false);
+        var request = request(descriptor(GuardrailType.CUSTOM_CLASSIFIER,
+                "{\"model_id\":\"%s\"}".formatted(ID_GENERATOR.generateId())));
+
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Guardrail fine-tuning is not enabled");
+        verifyNoInteractions(inference, models);
     }
 
     // The model is read from the models cache, never MySQL, and only a usable one reaches the check, which fails

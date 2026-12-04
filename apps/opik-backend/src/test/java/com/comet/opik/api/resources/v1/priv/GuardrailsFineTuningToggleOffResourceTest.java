@@ -46,21 +46,26 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static java.util.UUID.randomUUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Guardrails run on this deployment, but serviceToggles.guardrailsTrainingEnabled is off, as config-test.yml sets it. */
-@DisplayName("Guardrail Models Resource Test with the training toggle off")
+/**
+ * Guardrails run on this deployment, but serviceToggles.guardrailsFineTuningEnabled is off, as config-test.yml sets it:
+ * the models API, and the policy rules and checks that name a model, are 403.
+ */
+@DisplayName("Guardrails with the fine-tuning toggle off")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
-class GuardrailModelsToggleOffResourceTest {
+class GuardrailsFineTuningToggleOffResourceTest {
 
     private static final String RESOURCE_PATH = "%s/v1/private/guardrails/models";
     private static final String API_KEY = randomUUID().toString();
@@ -113,6 +118,7 @@ class GuardrailModelsToggleOffResourceTest {
         multipartClient = ClientBuilder.newClient().register(MultiPartFeature.class);
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, WORKSPACE_NAME, randomUUID().toString(),
                 randomUUID().toString());
+        AuthTestUtils.mockWorkspaceFeature(wireMock.server(), API_KEY, WORKSPACE_NAME, "guardrails", true);
     }
 
     @AfterAll
@@ -127,6 +133,24 @@ class GuardrailModelsToggleOffResourceTest {
 
     private Invocation.Builder upload(String path) {
         return withCredentials(multipartClient.target(RESOURCE_PATH.formatted(baseURI) + path).request());
+    }
+
+    private Response postJson(String path, Object body) {
+        return withCredentials(client.target(baseURI + path).request()).post(Entity.json(body));
+    }
+
+    private Response putJson(String path, Object body) {
+        return withCredentials(client.target(baseURI + path).request()).put(Entity.json(body));
+    }
+
+    private static void assertFineTuningDisabled(Response response) {
+        assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+        assertThat(response.readEntity(ErrorMessage.class).getMessage())
+                .isEqualTo("Guardrail fine-tuning is not enabled");
+    }
+
+    private static Map<String, Object> customClassifier(String key, String value) {
+        return Map.of("type", "CUSTOM_CLASSIFIER", "config", Map.of(key, value));
     }
 
     private static Invocation.Builder withCredentials(Invocation.Builder request) {
@@ -151,38 +175,39 @@ class GuardrailModelsToggleOffResourceTest {
         var id = "/" + randomUUID();
         var runId = "/runs/" + randomUUID();
         return Stream.of(
-                Arguments.of("create", (Function<GuardrailModelsToggleOffResourceTest, Response>) test -> test
+                Arguments.of("create", (Function<GuardrailsFineTuningToggleOffResourceTest, Response>) test -> test
                         .upload("").post(multipart())),
                 Arguments.of("find",
-                        (Function<GuardrailModelsToggleOffResourceTest, Response>) test -> test.request("").get()),
+                        (Function<GuardrailsFineTuningToggleOffResourceTest, Response>) test -> test.request("").get()),
                 Arguments.of("get by id",
-                        (Function<GuardrailModelsToggleOffResourceTest, Response>) test -> test.request(id).get()),
-                Arguments.of("update", (Function<GuardrailModelsToggleOffResourceTest, Response>) test -> test
+                        (Function<GuardrailsFineTuningToggleOffResourceTest, Response>) test -> test.request(id).get()),
+                Arguments.of("update", (Function<GuardrailsFineTuningToggleOffResourceTest, Response>) test -> test
                         .request(id).method("PATCH",
                                 Entity.json(
                                         GuardrailModelUpdate.builder().description(randomUUID().toString()).build()))),
                 Arguments.of("delete",
-                        (Function<GuardrailModelsToggleOffResourceTest, Response>) test -> test.request(id)
+                        (Function<GuardrailsFineTuningToggleOffResourceTest, Response>) test -> test.request(id)
                                 .delete()),
-                Arguments.of("retrain", (Function<GuardrailModelsToggleOffResourceTest, Response>) test -> test
+                Arguments.of("retrain", (Function<GuardrailsFineTuningToggleOffResourceTest, Response>) test -> test
                         .upload(id + "/runs").post(multipart())),
                 Arguments.of("find runs",
-                        (Function<GuardrailModelsToggleOffResourceTest, Response>) test -> test
+                        (Function<GuardrailsFineTuningToggleOffResourceTest, Response>) test -> test
                                 .request(id + "/runs").get()),
                 Arguments.of("get run",
-                        (Function<GuardrailModelsToggleOffResourceTest, Response>) test -> test.request(id + runId)
+                        (Function<GuardrailsFineTuningToggleOffResourceTest, Response>) test -> test.request(id + runId)
                                 .get()),
                 Arguments.of("cancel run",
-                        (Function<GuardrailModelsToggleOffResourceTest, Response>) test -> test
+                        (Function<GuardrailsFineTuningToggleOffResourceTest, Response>) test -> test
                                 .request(id + runId + "/cancel").post(Entity.json(""))));
     }
 
     @Test
-    @DisplayName("while the training toggle is off, no guardrail model endpoint asks the platform about the organization")
+    @DisplayName("while the fine-tuning toggle is off, no guardrail model endpoint asks the platform about the organization")
     void noEndpointAsksThePlatformWhileTheToggleIsOff() {
+        wireMock.server().resetRequests();
         endpoints().forEach(arguments -> {
             @SuppressWarnings("unchecked")
-            var call = (Function<GuardrailModelsToggleOffResourceTest, Response>) arguments.get()[1];
+            var call = (Function<GuardrailsFineTuningToggleOffResourceTest, Response>) arguments.get()[1];
             try (var response = call.apply(this)) {
                 assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
             }
@@ -193,13 +218,45 @@ class GuardrailModelsToggleOffResourceTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("endpoints")
-    @DisplayName("every guardrail model endpoint answers 403 while the training toggle is off")
+    @DisplayName("every guardrail model endpoint answers 403 while the fine-tuning toggle is off")
     void endpointIsForbiddenWhileTheToggleIsOff(String endpoint,
-            Function<GuardrailModelsToggleOffResourceTest, Response> call) {
+            Function<GuardrailsFineTuningToggleOffResourceTest, Response> call) {
         try (var response = call.apply(this)) {
-            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-            assertThat(response.readEntity(ErrorMessage.class).getMessage())
-                    .isEqualTo("Guardrail model training is not enabled");
+            assertFineTuningDisabled(response);
         }
+    }
+
+    @Test
+    @DisplayName("a policy rule naming a model is 403 while the fine-tuning toggle is off; a prompt rule is not")
+    void policyRuleNamingAModelIsForbiddenWhileTheToggleIsOff() {
+        var modelRule = Map.of("name", randomUUID().toString(),
+                "rules", List.of(customClassifier("model_id", randomUUID().toString())));
+        try (var response = postJson("/v1/private/guardrails/policies", modelRule)) {
+            assertFineTuningDisabled(response);
+        }
+
+        var promptRule = Map.of("name", randomUUID().toString(),
+                "rules", List.of(customClassifier("prompt", "Is the text spam?")));
+        String policyId;
+        try (var response = postJson("/v1/private/guardrails/policies", promptRule)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_CREATED);
+            policyId = TestUtils.getIdFromLocation(response.getLocation()).toString();
+        }
+
+        // An update is gated as a create is.
+        try (var response = putJson("/v1/private/guardrails/policies/" + policyId, modelRule)) {
+            assertFineTuningDisabled(response);
+        }
+    }
+
+    @Test
+    @DisplayName("a check naming a model is 403 while the fine-tuning toggle is off, before opik-inference is asked")
+    void checkNamingAModelIsForbiddenWhileTheToggleIsOff() {
+        var request = Map.of("text", "some text",
+                "validations", List.of(customClassifier("model_id", randomUUID().toString())));
+        try (var response = postJson("/v1/private/guardrails/validations", request)) {
+            assertFineTuningDisabled(response);
+        }
+        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo("/v1/decide")));
     }
 }

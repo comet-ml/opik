@@ -64,6 +64,12 @@ class InferenceClientTest {
     private static final String EMBED_PATH = "/v1/embed";
     private static final String REALTIME_GENERATE_PATH = "/v1/generate";
     private static final String REALTIME_GENERATE = "POST /v1/generate";
+    private static final String TRAINING_RUNS_PATH = "/v1/training/runs";
+    private static final String TRAINING_RUNS_STATUS_PATH = "/v1/training/runs/status";
+    private static final UUID RUN_ID = UUID.fromString("019ad4f0-3c11-7e52-8a3f-6b2d9c1e4a01");
+    private static final String TRAINING_RUN_CANCEL_PATH = TRAINING_RUNS_PATH + "/" + RUN_ID + "/cancel";
+    private static final String DATASET_URI = "s3://opik-bucket/guardrails/workspace-1/datasets/" + RUN_ID
+            + "/train.jsonl";
     /** config-test.yml's inference.retry.maxRetries (2), plus the first attempt. */
     private static final int ATTEMPTS = 3;
     /** config-test.yml's inference.limits.maxStatusJobIds. */
@@ -159,6 +165,149 @@ class InferenceClientTest {
         assertThatThrownBy(() -> client.getJobs(List.of(), later())).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> client.getJobs(tooMany, later())).isInstanceOf(IllegalArgumentException.class);
         assertThat(server.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void submitTrainingRunSendsAContractValidBodyAndReadsTheView() {
+        var view = trainingRunView("queued", "\"detail\":\"waiting in the queue\"");
+        assertThat(InferenceContract.validateEndpoint(InferenceContract.TRAINING_RUNS, "response", view)).isEmpty();
+        server.stubFor(post(urlEqualTo(TRAINING_RUNS_PATH)).willReturn(accepted(view)));
+
+        var actual = client.submitTrainingRun(trainingRunRequest(), later()).block();
+
+        assertThat(actual.runId()).isEqualTo(RUN_ID);
+        assertThat(actual.status()).isEqualTo(TrainingRunStatus.QUEUED);
+        assertThat(actual.detail()).isEqualTo("waiting in the queue");
+        assertThat(actual.createdAt()).isEqualTo(Instant.parse("2026-12-01T10:02:13Z"));
+        assertThat(actual.retryable()).isNull();
+        assertThat(actual.finishedAt()).isNull();
+        assertThat(actual.metrics()).isNull();
+        var sent = single(postRequestedFor(urlEqualTo(TRAINING_RUNS_PATH)));
+        assertThat(sent.getHeader("Authorization")).isEqualTo("Bearer " + CREDENTIAL);
+        var body = json(sent);
+        assertThat(InferenceContract.validateEndpoint(InferenceContract.TRAINING_RUNS, "request", body)).isEmpty();
+        // Only what the backend holds, no request_id (the run id names the call) and nothing about where the adapter
+        // goes, which is opik-inference's.
+        var expected = NODES.objectNode()
+                .put("org_id", "workspace-1")
+                .put("run_id", RUN_ID.toString())
+                .put("dataset_uri", DATASET_URI);
+        expected.putObject("config").put("version", 1).put("prompt", "Does the text promise a refund?");
+        assertThat(body).isEqualTo(expected);
+    }
+
+    @Test
+    void submitTrainingRunIsRetriedLikeASubmit() {
+        var view = trainingRunView("queued", "\"detail\":\"waiting in the queue\"");
+        stubSequence(() -> post(urlEqualTo(TRAINING_RUNS_PATH)), error("overloaded", 503), accepted(view));
+
+        assertThat(client.submitTrainingRun(trainingRunRequest(), later()).block().status())
+                .isEqualTo(TrainingRunStatus.QUEUED);
+        assertThat(server.findAll(postRequestedFor(urlEqualTo(TRAINING_RUNS_PATH)))).hasSize(2);
+    }
+
+    @Test
+    void submitTrainingRunQuotaExceededIsNotRetried() {
+        server.stubFor(post(urlEqualTo(TRAINING_RUNS_PATH)).willReturn(error("quota_exceeded", 429)));
+
+        assertThatThrownBy(() -> client.submitTrainingRun(trainingRunRequest(), later()).block())
+                .isInstanceOfSatisfying(InferenceException.class,
+                        exception -> assertThat(exception.isQuotaExceeded()).isTrue());
+        assertThat(server.findAll(postRequestedFor(urlEqualTo(TRAINING_RUNS_PATH)))).hasSize(1);
+    }
+
+    @Test
+    void submitTrainingRunRejectsAnEmptyConfig() {
+        var request = trainingRunRequest().toBuilder().config(NODES.objectNode()).build();
+
+        assertThatThrownBy(() -> client.submitTrainingRun(request, later()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("config");
+        assertThat(server.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void getTrainingRunsSendsAContractValidBodyAndReadsTheFoundRuns() {
+        var completed = trainingRunView("completed", "\"detail\":\"trained\","
+                + "\"started_at\":\"2026-12-01T10:03:00Z\",\"finished_at\":\"2026-12-01T10:20:00Z\","
+                + "\"epochs_completed\":3,\"partial\":false,"
+                + "\"metrics\":{\"rows\":20,\"rows_yes\":10,\"train_loss\":0.12,"
+                + "\"holdout\":{\"rows\":4,\"precision\":1.0,\"recall\":0.5,\"f1\":0.667,\"accuracy\":0.75},"
+                + "\"baseline\":{\"rows\":4,\"accuracy\":0.5}}");
+        var response = NODES.objectNode();
+        response.putArray("runs").add(completed);
+        assertThat(InferenceContract.validateEndpoint(InferenceContract.TRAINING_RUNS_STATUS, "response", response))
+                .isEmpty();
+        server.stubFor(post(urlEqualTo(TRAINING_RUNS_STATUS_PATH)).willReturn(okJson(response)));
+        var unknown = UUID.randomUUID();
+
+        var views = client.getTrainingRuns(List.of(RUN_ID, unknown), later()).block();
+
+        assertThat(views).singleElement().satisfies(found -> {
+            assertThat(found.runId()).isEqualTo(RUN_ID);
+            assertThat(found.status()).isEqualTo(TrainingRunStatus.COMPLETED);
+            assertThat(found.startedAt()).isEqualTo(Instant.parse("2026-12-01T10:03:00Z"));
+            assertThat(found.finishedAt()).isEqualTo(Instant.parse("2026-12-01T10:20:00Z"));
+            assertThat(found.epochsCompleted()).isEqualTo(3);
+            assertThat(found.partial()).isFalse();
+            assertThat(found.metrics().path("holdout").path("f1").asDouble()).isEqualTo(0.667);
+            assertThat(found.metrics().path("baseline").path("accuracy").asDouble()).isEqualTo(0.5);
+        });
+        var body = json(single(postRequestedFor(urlEqualTo(TRAINING_RUNS_STATUS_PATH))));
+        assertThat(body.path("run_ids")).extracting(JsonNode::asText)
+                .containsExactly(RUN_ID.toString(), unknown.toString());
+        assertThat(InferenceContract.validateEndpoint(InferenceContract.TRAINING_RUNS_STATUS, "request", body))
+                .isEmpty();
+    }
+
+    @Test
+    void getTrainingRunsIsRetriedLikeAGet() {
+        var empty = aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"runs\":[]}");
+        stubSequence(() -> post(urlEqualTo(TRAINING_RUNS_STATUS_PATH)), error("overloaded", 503), empty);
+
+        assertThat(client.getTrainingRuns(List.of(RUN_ID), later()).block()).isEmpty();
+        assertThat(server.findAll(postRequestedFor(urlEqualTo(TRAINING_RUNS_STATUS_PATH)))).hasSize(2);
+    }
+
+    @Test
+    void getTrainingRunsTakesOneToAThousandIds() {
+        var tooMany = IntStream.rangeClosed(0, MAX_STATUS_JOB_IDS).mapToObj(i -> UUID.randomUUID()).toList();
+
+        assertThatThrownBy(() -> client.getTrainingRuns(List.of(), later()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> client.getTrainingRuns(tooMany, later()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(server.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void cancelTrainingRunPostsWithoutABodyAndReadsTheView() {
+        var cancelled = trainingRunView("cancelled",
+                "\"detail\":\"cancelled before training\",\"finished_at\":\"2026-12-01T10:04:00Z\"");
+        assertThat(InferenceContract.validateEndpoint(InferenceContract.TRAINING_RUN_CANCEL, "response", cancelled))
+                .isEmpty();
+        server.stubFor(post(urlEqualTo(TRAINING_RUN_CANCEL_PATH)).willReturn(okJson(cancelled)));
+
+        var view = client.cancelTrainingRun(RUN_ID, later()).block();
+
+        assertThat(view.status()).isEqualTo(TrainingRunStatus.CANCELLED);
+        assertThat(view.finishedAt()).isEqualTo(Instant.parse("2026-12-01T10:04:00Z"));
+        var sent = single(postRequestedFor(urlEqualTo(TRAINING_RUN_CANCEL_PATH)));
+        assertThat(sent.getHeader("Authorization")).isEqualTo("Bearer " + CREDENTIAL);
+        assertThat(sent.getBodyAsString()).isEmpty();
+    }
+
+    @Test
+    void cancelTrainingRunNotFoundIsNotRetried() {
+        server.stubFor(post(urlEqualTo(TRAINING_RUN_CANCEL_PATH)).willReturn(error("not_found", 404)));
+
+        assertThatThrownBy(() -> client.cancelTrainingRun(RUN_ID, later()).block())
+                .isInstanceOfSatisfying(InferenceException.class, exception -> {
+                    assertThat(exception.getCode()).isEqualTo("not_found");
+                    assertThat(exception.isRetryable()).isFalse();
+                });
+        assertThat(server.findAll(postRequestedFor(urlEqualTo(TRAINING_RUN_CANCEL_PATH)))).hasSize(1);
     }
 
     @Test
@@ -905,6 +1054,35 @@ class InferenceClientTest {
                                 .build())
                         .toList())
                 .build();
+    }
+
+    private static TrainingRunRequest trainingRunRequest() {
+        return TrainingRunRequest.builder()
+                .orgId("workspace-1")
+                .runId(RUN_ID)
+                .datasetUri(DATASET_URI)
+                .config(NODES.objectNode().put("version", 1).put("prompt", "Does the text promise a refund?"))
+                .build();
+    }
+
+    /** A run's view with the contract's required fields; {@code fields} adds the rest, such as the metrics. */
+    private static ObjectNode trainingRunView(String status, String fields) {
+        return parse("{\"run_id\":\"%s\",\"status\":\"%s\",\"created_at\":\"2026-12-01T10:02:13Z\",%s}"
+                .formatted(RUN_ID, status, fields));
+    }
+
+    private static ObjectNode parse(String json) {
+        try {
+            return (ObjectNode) InferenceJson.MAPPER.readTree(json);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+    }
+
+    private static ResponseDefinitionBuilder accepted(JsonNode body) {
+        return aResponse().withStatus(202)
+                .withHeader("Content-Type", "application/json")
+                .withBody(body.toString());
     }
 
     private static InferenceClient newClient(Client httpClient, OpikConfiguration config) {
