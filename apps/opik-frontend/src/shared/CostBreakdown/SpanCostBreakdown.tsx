@@ -15,10 +15,9 @@ import {
   visibleLines,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
-import { Skeleton } from "@/ui/skeleton";
 import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
 import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
-import CostCard, { CostNote } from "./CostCard";
+import CostCard, { CostLinesSkeleton, CostNote } from "./CostCard";
 import CostLinesTable from "./CostLinesTable";
 import PriceTypeBadge from "./PriceTypeBadge";
 
@@ -27,14 +26,6 @@ const STATUS_LABELS = {
   changed: "Changed since it ran",
   unrecorded: "Not recorded when it ran",
 };
-
-export const CostLinesSkeleton: React.FC = () => (
-  <div className="flex flex-col gap-2">
-    <Skeleton className="h-4 w-2/3" />
-    <Skeleton className="h-4 w-full" />
-    <Skeleton className="h-4 w-full" />
-  </div>
-);
 
 type SpanPricesProps = {
   span: CostedSpan;

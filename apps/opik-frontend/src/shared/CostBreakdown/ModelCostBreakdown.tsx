@@ -17,10 +17,9 @@ import { formatTokens } from "./format";
 import { Span } from "@/types/traces";
 import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
 import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
-import CostCard, { CostNote } from "./CostCard";
+import CostCard, { CostLinesSkeleton, CostNote } from "./CostCard";
 import CostLinesTable from "./CostLinesTable";
 import PriceTypeBadge from "./PriceTypeBadge";
-import { CostLinesSkeleton } from "./SpanCostBreakdown";
 
 const ROW_GRID =
   "grid grid-cols-[minmax(0,1fr)_2.5rem_4rem_4rem_5.5rem] items-start gap-x-2";
