@@ -82,7 +82,7 @@ const TraceLogsSidebarButton: React.FunctionComponent<
   const trigger =
     variant === "link" ? (
       <Button variant="tableLink" size="sm" onClick={handleOpen}>
-        {label}
+        <span>{label}</span>
         <ArrowUpRight className="ml-1 size-3.5 shrink-0" />
       </Button>
     ) : variant === "icon" ? (
