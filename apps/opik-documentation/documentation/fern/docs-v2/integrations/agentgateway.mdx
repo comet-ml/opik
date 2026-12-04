@@ -155,7 +155,32 @@ agentgateway exports traces over OTLP/HTTP. Use the host and the path for your d
   The `Authorization` header value is the raw Opik API key. Do not add the `Bearer ` prefix.
 </Warning>
 
-Send a request through the gateway, then open your project in Opik. After a few seconds, you see a trace for the call. Its root span is an `llm` span, and its child span shows the request to the LLM provider. Opik reads the model, the provider, and the token usage from the standard `gen_ai.*` attributes, and calculates the cost. The other gateway attributes, such as the route and the HTTP status, are in the span metadata.
+Send a request through the gateway, then open your project in Opik. After a few seconds, you see a trace for the call. Its root span is an `llm` span, and its child span shows the request to the LLM provider. Opik reads the model, the provider, and the token usage from the standard `gen_ai.*` attributes, and calculates the cost. Opik shows the other gateway attributes, such as the route and the listener, in the span input.
+
+To keep these attributes out of the input, remove them in the tracing policy:
+
+<Tabs>
+  <Tab value="Standalone" title="Standalone">
+    ```yaml
+    frontendPolicies:
+      tracing:
+        # ...host, protocol, path, and policies as above
+        remove: [gateway, listener, route, endpoint, client.address, network.protocol.version, protocol,
+                 span.id, trace.id, server.port, url.scheme, duration]
+    ```
+  </Tab>
+  <Tab value="Kubernetes" title="Kubernetes">
+    ```yaml
+    spec:
+      frontend:
+        tracing:
+          # ...backendRef, protocol, path, and randomSampling as above
+          attributes:
+            remove: [gateway, listener, route, endpoint, client.address, network.protocol.version, protocol,
+                     span.id, trace.id, server.port, url.scheme, duration]
+    ```
+  </Tab>
+</Tabs>
 
 ## Capture Prompts and Responses
 
@@ -203,7 +228,15 @@ One gateway usually serves many applications. Opik reads two span attributes tha
 | `opik.project_name` | Project | The caller's API key metadata, or a request header |
 | `gen_ai.conversation.id` | Thread | A conversation ID that the application sends in a request header |
 
-Traces without `opik.project_name` go to the project in the `projectName` header. The child spans of the gateway go to the project of their request span. Opik can do this only when the child span and its request span arrive in the same export. agentgateway usually exports them together, but under heavy load a child span can arrive alone and go to the `projectName` header project.
+Traces without `opik.project_name` go to the project in the `projectName` header.
+
+<Note>
+  agentgateway adds custom attributes to its request span only. Its child span, which shows the request to the LLM
+  provider, has no `opik.project_name`, so Opik stores it in the `projectName` header project, and it does not show in
+  the trace. The trace keeps the model, the usage, the cost, and the prompt and response of the request span. To keep
+  the child spans out of the header project, export through an OpenTelemetry Collector that drops them, as in [Send
+  traces to more than one workspace](#send-traces-to-more-than-one-workspace).
+</Note>
 
 <Tabs>
   <Tab value="Standalone" title="Standalone">
@@ -321,6 +354,10 @@ def answer(question: str) -> str:
     )
     return response.choices[0].message.content
 ```
+
+The child span of the gateway does not join the application trace, because agentgateway sets the two attributes on
+its request span only. Drop the child span in an OpenTelemetry Collector, as in [Send traces to more than one
+workspace](#send-traces-to-more-than-one-workspace).
 
 <Warning>
   The gateway span and the application trace must be in the same Opik workspace and project. Send the project of the
