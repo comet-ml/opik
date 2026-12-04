@@ -74,9 +74,10 @@ def aggregate(
 ) -> Optional[litellm.types.utils.ModelResponse]:
     """Combine the chunks of a streamed completion into one ``ModelResponse``.
 
-    Text deltas are joined into ``message["content"]``. Tool call fragments are
-    merged into ``message["tool_calls"]`` by their ``index`` (a fragment without
-    one continues the call with the same ``id``, or opens a new call), their
+    Text deltas are joined into ``message["content"]`` and reasoning deltas into
+    ``message["reasoning_content"]``. Tool call fragments are merged into
+    ``message["tool_calls"]`` by their ``index`` (a fragment without one
+    continues the call with the same ``id``, or opens a new call), their
     ``function.arguments`` are concatenated, and the calls are returned in index
     order. A stream without tool calls leaves ``tool_calls`` unset.
     """
@@ -86,6 +87,7 @@ def aggregate(
 
         aggregated_response = _initialize_aggregated_response(items[0])
         text_chunks: List[str] = []
+        reasoning_chunks: List[str] = []
         tool_calls = _streamed_tool_calls.StreamedToolCalls()
 
         for chunk in items:
@@ -106,6 +108,13 @@ def aggregate(
                 if content:
                     text_chunks.append(content)
 
+                # LiteLLM normalises provider reasoning (e.g. DeepSeek, Anthropic
+                # thinking, Gemini) to `reasoning_content` deltas; a non-streamed
+                # response message carries the joined text.
+                reasoning = getattr(delta, "reasoning_content", None)
+                if isinstance(reasoning, str) and reasoning:
+                    reasoning_chunks.append(reasoning)
+
                 for tool_call in getattr(delta, "tool_calls", None) or []:
                     tool_calls.add(tool_call)
 
@@ -118,6 +127,10 @@ def aggregate(
                 aggregated_response["usage"] = chunk_usage
 
         aggregated_response["choices"][0]["message"]["content"] = "".join(text_chunks)
+        if reasoning_chunks:
+            aggregated_response["choices"][0]["message"]["reasoning_content"] = "".join(
+                reasoning_chunks
+            )
         if aggregated_tool_calls := tool_calls.to_list():
             aggregated_response["choices"][0]["message"]["tool_calls"] = (
                 aggregated_tool_calls
