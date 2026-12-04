@@ -12,6 +12,7 @@ import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.InferenceErrorCode;
 import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.inference.TrainingRunRequest;
+import com.comet.opik.infrastructure.inference.TrainingRunStatus;
 import com.comet.opik.infrastructure.inference.TrainingRunView;
 import com.comet.opik.utils.JsonUtils;
 import com.google.common.collect.Lists;
@@ -329,6 +330,12 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
             try {
                 var view = views.get(run.id());
                 if (view != null) {
+                    if (view.status() == TrainingRunStatus.UNKNOWN) {
+                        // Reported, with a status this side does not know: left as it is, neither moved nor lost.
+                        log.warn("Guardrail training run reported with an unknown status, left as it is, runId '{}', "
+                                + "workspaceId '{}'", run.id(), run.workspaceId());
+                        continue;
+                    }
                     var status = apply(run, view, metadata(run), RequestContext.SYSTEM_USER);
                     // Written every poll, as the grace period counts from the row's last write; counted when it moved.
                     if (status.filter(moved -> moved != run.status()).isPresent()) {
@@ -391,6 +398,12 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
                     view == null ? null : view.runId());
             return false;
         }
+        if (view.status() == TrainingRunStatus.UNKNOWN) {
+            // Taken, with a status this side does not know: the row stays QUEUED, and the poll follows the run.
+            log.warn("opik-inference answered a submit with an unknown status, the run stays queued, runId '{}', "
+                    + "workspaceId '{}'", run.id(), run.workspaceId());
+            return false;
+        }
         log.info("Submitted guardrail training run, runId '{}', workspaceId '{}', attempt '{}', status '{}'", run.id(),
                 run.workspaceId(), run.attempt(), view.status());
         var submitted = metadata.toBuilder()
@@ -435,7 +448,7 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     /**
      * Writes what the view says onto the run's row, from in flight only: the status it reached, the failure reason as
      * its message, and the rest of the view in the metadata. Empty when the row had already ended here, cancelled for
-     * one, and was left as it was.
+     * one, and was left as it was. The view's status is one this side knows: the callers skip an UNKNOWN one.
      */
     private Optional<GuardrailTrainingRunStatus> apply(GuardrailTrainingRun run, TrainingRunView view,
             GuardrailTrainingRunMetadata metadata, String userName) {

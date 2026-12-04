@@ -29,6 +29,8 @@ public class InferenceJson {
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
             .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
             .serializationInclusion(JsonInclude.Include.NON_NULL)
+            // Only an enum declaring a @JsonEnumDefaultValue reads an unknown value as it; the others fail the parse.
+            .enable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE)
             .configure(JsonNodeFeature.WRITE_PROPERTIES_SORTED, true)
             .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
             .build();
