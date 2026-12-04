@@ -1,7 +1,11 @@
-import type { ModelPriceResolution, ModelPriceRow, PriceField } from "./types";
+import type {
+  BuiltInPrice,
+  ModelPriceResolution,
+  ModelPriceRow,
+  PriceField,
+} from "./types";
 import type { CatalogType } from "./catalog";
 import { CATALOG_TYPE_LABELS, findBuiltIn } from "./catalog";
-import type { BuiltInPrice } from "./litellm";
 import { isFreeCache } from "./rows";
 import type { CostLineName, UsageHint } from "./spanUsage";
 import { COST_LINE_NAMES, readSpanUsage } from "./spanUsage";
