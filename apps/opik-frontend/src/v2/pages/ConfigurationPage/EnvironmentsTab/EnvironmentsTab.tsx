@@ -101,7 +101,7 @@ const EnvironmentsTab: React.FunctionComponent = () => {
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 
   const {
-    permissions: { canConfigureWorkspaceSettings },
+    permissions: { canEditPrompts },
   } = usePermissions();
 
   const { data, isPending, isPlaceholderData, isFetching } =
@@ -156,11 +156,11 @@ const EnvironmentsTab: React.FunctionComponent = () => {
         columnsOrder,
         selectedColumns,
       }),
-      ...(canConfigureWorkspaceSettings
+      ...(canEditPrompts
         ? [generateActionsColumDef({ cell: EnvironmentsRowActionsCell })]
         : []),
     ];
-  }, [columnsOrder, selectedColumns, canConfigureWorkspaceSettings]);
+  }, [columnsOrder, selectedColumns, canEditPrompts]);
 
   const resizeConfig = useMemo(
     () => ({
@@ -179,7 +179,7 @@ const EnvironmentsTab: React.FunctionComponent = () => {
   const isTableLoading =
     isPending || (isPlaceholderData && environments.length === 0);
 
-  const createButton = canConfigureWorkspaceSettings ? (
+  const createButton = canEditPrompts ? (
     <Button
       variant="default"
       size="xs"
@@ -218,10 +218,12 @@ const EnvironmentsTab: React.FunctionComponent = () => {
         />
 
         <div className="flex items-center gap-2">
-          {canConfigureWorkspaceSettings && (
-            <EnvironmentsActionsPanel environments={selectedRows} />
+          {canEditPrompts && (
+            <>
+              <EnvironmentsActionsPanel environments={selectedRows} />
+              <Separator orientation="vertical" className="mx-2 h-4" />
+            </>
           )}
-          <Separator orientation="vertical" className="mx-2 h-4" />
           <ColumnsButton
             columns={DEFAULT_COLUMNS}
             selectedColumns={selectedColumns}
@@ -246,7 +248,7 @@ const EnvironmentsTab: React.FunctionComponent = () => {
               title="No environments yet"
               description="Create an environment to organize traces by deployment stage (development, staging, production, …)."
             >
-              {canConfigureWorkspaceSettings && (
+              {canEditPrompts && (
                 <button
                   onClick={handleNewEnvironmentClick}
                   className="comet-body-s underline underline-offset-4 hover:text-primary"

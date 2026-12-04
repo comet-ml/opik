@@ -9,6 +9,8 @@ import com.comet.opik.domain.GuardrailsAccess;
 import com.comet.opik.domain.GuardrailsService;
 import com.comet.opik.domain.GuardrailsValidationService;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.jackson.annotation.JsonView;
@@ -51,6 +53,7 @@ public class GuardrailsResource {
     @Operation(operationId = "createGuardrails", summary = "Create guardrails for traces in a batch", description = "Batch guardrails for traces", responses = {
             @ApiResponse(responseCode = "204", description = "No Content")})
     @RateLimited
+    @RequiredPermissions(WorkspaceUserPermission.TRACE_SPAN_THREAD_LOG)
     public Response createGuardrails(
             @RequestBody(content = @Content(schema = @Schema(implementation = GuardrailBatch.class))) @NotNull @Valid @JsonView(Guardrail.View.Write.class) GuardrailBatch batch) {
         String workspaceId = requestContext.get().getWorkspaceId();
@@ -80,6 +83,7 @@ public class GuardrailsResource {
             @ApiResponse(responseCode = "422", description = "Unprocessable Content: blank text, text over the decision service's limit, or a validations list outside 1 to 32 entries", content = @Content(schema = @Schema(implementation = com.comet.opik.api.error.ErrorMessage.class))),
             @ApiResponse(responseCode = "429", description = "Too many requests", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
     @RateLimited
+    @RequiredPermissions(WorkspaceUserPermission.TRACE_SPAN_THREAD_LOG)
     public Response validateGuardrails(
             @RequestBody(content = @Content(schema = @Schema(implementation = GuardrailsValidationRequest.class))) @NotNull @Valid GuardrailsValidationRequest request) {
         guardrailsAccess.check();

@@ -75,7 +75,7 @@ public class AuthFilter implements ContainerRequestFilter {
         requestContext.get().setHeaders(context.getHeaders());
     }
 
-    private static boolean requiresAuthentication(String templatePath) {
+    static boolean requiresAuthentication(String templatePath) {
         return PRIVATE_PATH_PATTERN.matcher(templatePath).matches()
                 || AUTHENTICATED_INTERNAL_PATH_PATTERN.matcher(templatePath).matches();
     }

@@ -6,6 +6,8 @@ import com.comet.opik.api.Environment;
 import com.comet.opik.api.EnvironmentUpdate;
 import com.comet.opik.domain.EnvironmentService;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -86,6 +88,7 @@ public class EnvironmentsResource {
             @ApiResponse(responseCode = "409", description = "Conflict", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RateLimited
+    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
     public Response create(
             @RequestBody(content = @Content(schema = @Schema(implementation = Environment.class))) @JsonView({
                     Environment.View.Write.class}) @NotNull @Valid Environment environment,
@@ -110,6 +113,7 @@ public class EnvironmentsResource {
             @ApiResponse(responseCode = "409", description = "Conflict", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RateLimited
+    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
     public Response update(@PathParam("id") @NotNull UUID id,
             @RequestBody(content = @Content(schema = @Schema(implementation = EnvironmentUpdate.class))) @NotNull @Valid EnvironmentUpdate environmentUpdate) {
 
@@ -126,6 +130,7 @@ public class EnvironmentsResource {
     @Operation(operationId = "deleteEnvironmentsBatch", summary = "Delete environments", description = "Delete environments batch. Idempotent — missing ids are silently ignored.", responses = {
             @ApiResponse(responseCode = "204", description = "No Content")
     })
+    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
     public Response deleteEnvironmentsBatch(
             @NotNull @RequestBody(content = @Content(schema = @Schema(implementation = BatchDelete.class))) @Valid BatchDelete batchDelete) {
 

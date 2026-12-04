@@ -1,5 +1,7 @@
 package com.comet.opik.infrastructure.auth;
 
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
@@ -12,88 +14,50 @@ import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
-import org.junit.jupiter.api.Test;
+import jakarta.ws.rs.Path;
 
 import java.lang.annotation.Annotation;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
-import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Architectural guard for {@link RequiredPermissions} coverage on mutating endpoints.
+ * Architectural guard for {@link RequiredPermissions} on mutating endpoints.
  * <p>
  * <b>An absent annotation is not a default-deny — it demands nothing.</b>
  * {@link RequiredPermissionsResolver#getRequiredPermissions} returns an empty list when the annotation is
- * missing, and {@code RemoteAuthService} serialises that field as {@code @JsonInclude(NON_EMPTY)}, so it is
- * dropped from the auth request entirely. The auth service is then asked "is this caller in the workspace?"
- * rather than "may this caller do this?". Forgetting the annotation therefore silently downgrades a write to
- * workspace-membership-only, and nothing at build time, at review time or at runtime says so.
+ * missing, and {@code RemoteAuthService} drops the empty field from the auth request. The auth service is then
+ * asked "is this caller in the workspace?" rather than "may this caller do this?", so every member — read-only
+ * roles included — and every organization auditor, who reaches all workspaces of its organization, may call it.
  * <p>
- * That has shipped twice. {@code deleteAlertBatch} let any workspace member bulk-delete alerts they could not
- * create or modify, found by eye during unrelated review (OPIK-8383). {@code deleteEvaluators} let the READ and
- * ANNOTATE roles — which cannot even view an online-evaluation rule — permanently delete one, found by QA
- * automation months later (OPIK-8091). Both were single missing lines sitting beside correctly annotated
- * siblings.
+ * A view permission is no better on a write. Read-only roles and auditors hold every {@code *_VIEW} permission,
+ * so a write gated by one is open to them all the same: Diagnostics runs and Daily Report generation were once
+ * gated by {@code PROJECT_DATA_VIEW} alone.
  * <p>
- * Scope is mutating endpoints under {@code api.resources.v1.priv}: that is the class of bug both incidents
- * actually were, and every gap in it is closable today with an existing {@link WorkspaceUserPermission}. Reads
- * are deliberately out of scope — several would need permissions that do not exist yet (there is no
- * {@code ALERT_VIEW}), which would park entries on a cross-repo dependency and erode the list's meaning.
- * {@code v1/internal}, {@code v1/session} and {@code oauth/*} authenticate differently and are excluded at the
- * package level by that same scoping.
- * <p>
- * <h2>Two lists, two different claims</h2>
- * An endpoint passes by carrying the annotation or by appearing on one of two lists. They are kept apart
- * because they assert opposite things, and a single list would let the weaker claim hide inside the stronger
- * one.
+ * Two rules follow, over every mutating endpoint the auth filter authenticates ({@code v1/private} and the
+ * authenticated {@code v1/internal} resources):
  * <ul>
- * <li>{@link #PENDING_REVIEW} — "this still needs a permission, nobody has picked which." The 85 endpoints that
- * already existed when the rule was introduced and were not waived, seeded so it passes on {@code main} from
- * day one. This is <b>debt, not approval</b>. It is meant to shrink to zero, and it is the checklist for that
- * work rather than a manual re-grep each round. Nothing should ever be added here — a new endpoint predates
- * nothing.</li>
- * <li>{@link #DELIBERATELY_UNGATED} — "someone looked, and this endpoint genuinely should not demand a
- * workspace permission." Like the exclusion list in
- * {@link com.comet.opik.infrastructure.redaction.RedactionCoverageArchTest}, it is meant to be awkward to
- * extend: <b>adding an entry is a decision that any workspace member may call that endpoint</b>, and it needs
- * a comment saying why. Of the seeded endpoints, only {@code checkAccess} qualified, where demanding a permission
- * would be circular. All 85 others were reviewed once (see below).</li>
+ * <li>It declares a non-empty {@link RequiredPermissions}, unless it is in {@link #DELIBERATELY_UNGATED}.</li>
+ * <li>If every permission it declares is a view permission, it is in {@link #OPEN_TO_READ_ONLY_ROLES}: a
+ * {@code POST} that only reads, carrying a body too large for a query string, or a write that is deliberately open
+ * to read-only callers.</li>
  * </ul>
- * Note that liveness and version endpoints ({@code /is-alive}, {@code /ping}, {@code /ver}) need neither list:
- * they live in {@code infrastructure.health}, outside this rule's package scope, and are reads besides.
- * <p>
- * <h2>What the first pass over the 86 found</h2>
- * All 86 seeded endpoints were read once to ask whether each belongs in {@link #DELIBERATELY_UNGATED} rather
- * than {@link #PENDING_REVIEW}. Only {@code checkAccess} qualified. The other 85 fall into three groups, none
- * of which is a reason to waive the permission:
- * <ul>
- * <li><b>Genuine writes (57)</b> — creating, updating and deleting datasets, experiments, feedback definitions,
- * attachments, agent configs, retention rules and so on. These are the burn-down work: each needs a per-endpoint
- * decision about which permission applies.</li>
- * <li><b>Read-shaped (12; 7 remain)</b> — {@code @POST} only to carry a request body too large for a query
- * string: {@code searchTraces}, {@code searchSpans}, {@code getCost} and similar, marked inline below. Where a
- * matching {@code *_VIEW} permission exists (datasets, experiments) it applies; the rest need permissions that
- * do not exist yet and should not be treated as quick wins.</li>
- * <li><b>Machine callers (16)</b> — {@code LocalRunnersResource} job polling and heartbeats,
- * {@code OpenTelemetryResource} ingest, {@code PairingResource} activation. Tempting to wave through as "not a
- * user", but they still act inside a workspace and still mutate it, and the identity they run as is a
- * workspace identity. A runner that can poll jobs it should not see is the same class of bug as a user who can.
- * These need permissions that model machine callers, not an exemption.</li>
- * </ul>
+ * Both lists are meant to be awkward to extend: an entry is a decision that read-only roles and auditors may
+ * call that endpoint, and it needs a comment saying why.
  */
-@AnalyzeClasses(packages = "com.comet.opik.api.resources.v1.priv", importOptions = ImportOption.DoNotIncludeTests.class)
+@AnalyzeClasses(packages = "com.comet.opik.api.resources.v1", importOptions = ImportOption.DoNotIncludeTests.class)
 class RequiredPermissionsCoverageArchTest {
+
+    private static final String PRIVATE_PACKAGE = "com.comet.opik.api.resources.v1.priv";
 
     private static final Set<Class<? extends Annotation>> MUTATING_VERBS = Set.of(POST.class, PUT.class,
             DELETE.class, PATCH.class);
 
     /**
      * Endpoints reviewed and found not to need a workspace permission, as {@code SimpleClassName.methodName}.
-     * Every entry needs a comment saying why. See the class javadoc before adding to it — an entry here
-     * asserts that any workspace member may make this call.
      */
     private static final Set<String> DELIBERATELY_UNGATED = Set.of(
             // Answers "does this caller have access to this workspace?" and writes nothing. The auth filter has
@@ -101,125 +65,134 @@ class RequiredPermissionsCoverageArchTest {
             // a permission to ask the question would be circular — and would change a 204 into a 403 that means
             // the opposite of what the caller asked.
             "AuthenticationResource.checkAccess",
-            // Runs guardrail checks on the caller's text and writes nothing. The gate is not a workspace role but
-            // GuardrailsAccess: the serviceToggles.guardrailsValidationsEnabled toggle and the organization's
-            // guardrails enablement (403 "Guardrails is available on the Enterprise plan"), so any member of an
-            // enabled workspace may call it.
-            "GuardrailsResource.validateGuardrails",
             // A read that is a POST only to carry a span's usage map. It prices that usage in memory and writes
             // nothing, and it shows no more than the ungated GET of the same prices, which any member may read.
             "ModelPricesResource.resolve");
 
     /**
-     * How many unannotated mutating endpoints are still in the census, which started at 85 (the 86 found minus
-     * {@code checkAccess}, waived). It only ever gets decremented as the debt is paid down — see {@link #theSeededCensusMustOnlyEverShrink()}.
+     * Mutating endpoints gated only by view permissions, and so open to read-only roles and auditors, as
+     * {@code SimpleClassName.methodName}. Most only read; a few write, but nothing another user sees.
      */
-    private static final int SEEDED_CENSUS_SIZE = 53;
-
-    /**
-     * The debt exactly as it stood when the rule was introduced — the census, frozen.
-     * <p>
-     * This literal is the historical record and must never gain an entry: a new endpoint predates nothing, so
-     * adding one here would be backdating it into a list whose whole meaning is "already existed". Removing an
-     * entry is the burn-down and is expected, and {@link #theSeededCensusMustOnlyEverShrink()} enforces
-     * that direction so the contract is a build failure rather than a comment.
-     */
-    private static final Set<String> SEEDED_AT_INTRODUCTION = Set.of(
-            "AgentConfigsResource.createAgentConfig",
-            "AgentConfigsResource.createBlueprintFromMask",
-            "AgentConfigsResource.removeConfigKeys",
-            "AgentConfigsResource.updateAgentConfig",
-            "AgentInsightsResource.reportIssues",
-            "AssertionResultsResource.storeAssertionsBatch",
-            "AuthenticationResource.checkAccess", // now waived, see DELIBERATELY_UNGATED
-            "AttachmentResource.completeMultiPartUpload",
-            "AttachmentResource.deleteAttachments",
-            "AttachmentResource.startMultiPartUpload",
-            "AttachmentResource.uploadAttachment",
-            "ChatCompletionsResource.create",
-            "EnvironmentsResource.create",
-            "EnvironmentsResource.deleteEnvironmentsBatch",
-            "EnvironmentsResource.update",
-            "FeedbackDefinitionResource.create",
-            "FeedbackDefinitionResource.deleteById",
-            "FeedbackDefinitionResource.deleteFeedbackDefinitionsBatch",
-            "FeedbackDefinitionResource.update",
-            "GuardrailsResource.createGuardrails",
-            "LocalRunnersResource.appendLogs",
-            "LocalRunnersResource.cancelJob",
-            "LocalRunnersResource.createBridgeCommand",
-            "LocalRunnersResource.createJob",
-            "LocalRunnersResource.disconnectRunner",
-            "LocalRunnersResource.heartbeat",
-            "LocalRunnersResource.nextBridgeCommands",
-            "LocalRunnersResource.nextJob",
-            "LocalRunnersResource.patchChecklist",
-            "LocalRunnersResource.registerAgents",
-            "LocalRunnersResource.reportBridgeResult",
-            "LocalRunnersResource.reportResult",
-            "OllamaResource.listModels", // read-shaped
-            "OllamaResource.testConnection",
-            "OllieStateResource.delete",
-            "OllieStateResource.upload",
-            "OpenTelemetryResource.receiveJsonTraces",
-            "OpenTelemetryResource.receiveProtobufTraces",
-            "PairingResource.activate",
-            "PairingResource.createSession",
-            "ReportFailuresResource.create",
-            "RetentionRulesResource.createRule",
-            "RetentionRulesResource.deactivateRule",
-            "SpansResource.deleteById",
-            "SpansResource.searchSpans", // read-shaped
-            "TracesResource.getTraceThread", // read-shaped
-            "TracesResource.searchTraceThreads", // read-shaped
-            "TracesResource.searchTraces", // read-shaped
-            "WelcomeWizardResource.submitWizard",
+    private static final Set<String> OPEN_TO_READ_ONLY_ROLES = Set.of(
+            // Reads sent as POST because their filters, ids or queries don't fit in a query string.
+            "AnalyticsQueriesPublicResource.runQuery",
+            "AnalyticsQueriesResource.executeQuery",
+            "AnalyticsQueriesResource.executeScopedQuery",
+            "AnnotationQueuesResource.searchAnnotationQueueItems",
+            "DashboardsResource.runWidgetQuery",
+            "DatasetVersionsResource.retrieveVersion",
+            "DatasetsResource.getDatasetByIdentifier",
+            "DatasetsResource.streamDatasetExperimentItems",
+            "DatasetsResource.streamDatasetItems",
+            "ExperimentsResource.streamExperimentItems",
+            "ExperimentsResource.streamExperiments",
+            "InsightsViewsResource.runWidgetQuery",
+            "ProjectsResource.getProjectKpiCards",
+            "ProjectsResource.getProjectMetrics",
+            "ProjectsResource.retrieveProject",
+            "PromptResource.getPromptsByCommits",
+            "PromptResource.retrievePromptVersion",
+            "PromptResource.retrievePromptVersionsByIds",
+            "SpansResource.searchSpans",
+            "TracesResource.getTraceThread",
+            "TracesResource.searchTraceThreads",
+            "TracesResource.searchTraces",
             "WorkspacesResource.costsSummary",
-            "WorkspacesResource.getCost", // read-shaped
-            "WorkspacesResource.getMetric", // read-shaped
-            "WorkspacesResource.metricsSummary");
-
-    /**
-     * The debt still outstanding: the seeded census minus everything since annotated or waived. Derived rather
-     * than hand-maintained, so closing an endpoint is a one-line deletion from
-     * {@link #SEEDED_AT_INTRODUCTION} and there is no second list to forget to update.
-     */
-    private static final Set<String> PENDING_REVIEW = SEEDED_AT_INTRODUCTION.stream()
-            .filter(entry -> !DELIBERATELY_UNGATED.contains(entry))
-            .collect(Collectors.toUnmodifiableSet());
+            "WorkspacesResource.getCost",
+            "WorkspacesResource.getMetric",
+            "WorkspacesResource.getWorkspaceSpanMetric",
+            "WorkspacesResource.getWorkspaceTokenUsageNames",
+            "WorkspacesResource.metricsSummary",
+            // Exporting a dataset is reading it: the export job only produces a CSV of what DATASET_VIEW shows,
+            // and marking a job viewed only hides its failure notice.
+            "DatasetsResource.markDatasetExportJobViewed",
+            "DatasetsResource.startDatasetExport",
+            // The assistant's own chat state, stored per user rather than per workspace, so writing it changes
+            // nothing anyone else sees. Every role that may chat with the assistant keeps its history.
+            "OllieStateResource.delete",
+            "OllieStateResource.upload");
 
     @ArchTest
-    static final ArchRule mutating_private_endpoints_must_declare_required_permissions = methods()
-            .that(new DescribedMutatingEndpoint())
-            .should(declareRequiredPermissionsOrBeListed())
+    static final ArchRule mutating_endpoints_must_declare_required_permissions = methods()
+            .that(new AuthenticatedMutatingEndpoint())
+            .should(declareRequiredPermissionsOrBeUngated())
             .because("""
                     a missing @RequiredPermissions is not a default-deny: the resolver returns an empty list, \
-                    RemoteAuthService omits the field as NON_EMPTY, and the write is gated on workspace \
-                    membership alone. Annotate the endpoint. Do not add it to PENDING_REVIEW, which is frozen \
-                    debt — a new endpoint predates nothing. Use DELIBERATELY_UNGATED, with a reason, only when \
-                    a workspace permission is genuinely the wrong question for this call
+                    RemoteAuthService omits the field, and the write is gated on workspace membership alone, \
+                    which read-only roles and organization auditors pass. Annotate the endpoint. Use \
+                    DELIBERATELY_UNGATED, with a reason, only when a workspace permission is genuinely the \
+                    wrong question for this call
                     """);
 
-    private static ArchCondition<JavaMethod> declareRequiredPermissionsOrBeListed() {
-        return new ArchCondition<>("declare a non-empty @RequiredPermissions, or be listed") {
+    @ArchTest
+    static final ArchRule mutating_endpoints_gated_only_by_view_permissions_must_be_open_to_read_only_roles = methods()
+            .that(new AuthenticatedMutatingEndpoint())
+            .should(beOpenToReadOnlyRolesWhenGatedOnlyByViewPermissions())
+            .because("""
+                    read-only roles and organization auditors hold every view permission, so a write gated by \
+                    view permissions alone is open to them. Require the permission that matches the write. Add \
+                    the endpoint to OPEN_TO_READ_ONLY_ROLES, with a reason, only when it reads or is meant to be \
+                    open to read-only callers
+                    """);
+
+    /**
+     * An entry that no longer matches has been fixed, renamed or deleted, and would silently exempt a future
+     * endpoint that reuses the name.
+     */
+    @ArchTest
+    static final ArchRule listed_endpoints_must_not_be_stale = methods()
+            .that(new AuthenticatedMutatingEndpoint())
+            .should(new ArchCondition<>(
+                    "leave no stale DELIBERATELY_UNGATED or OPEN_TO_READ_ONLY_ROLES entry behind") {
+
+                private final Set<String> unannotated = new HashSet<>();
+                private final Set<String> gatedOnlyByViewPermissions = new HashSet<>();
+
+                @Override
+                public void check(JavaMethod method, ConditionEvents events) {
+                    if (!method.isAnnotatedWith(RequiredPermissions.class)) {
+                        unannotated.add(identifier(method));
+                    } else if (isGatedOnlyByViewPermissions(method)) {
+                        gatedOnlyByViewPermissions.add(identifier(method));
+                    }
+                }
+
+                @Override
+                public void finish(ConditionEvents events) {
+                    reportStale(events, "DELIBERATELY_UNGATED", DELIBERATELY_UNGATED, unannotated);
+                    reportStale(events, "OPEN_TO_READ_ONLY_ROLES", OPEN_TO_READ_ONLY_ROLES, gatedOnlyByViewPermissions);
+                }
+
+                private void reportStale(ConditionEvents events, String listName, Set<String> list,
+                        Set<String> matching) {
+                    List<String> stale = list.stream()
+                            .filter(entry -> !matching.contains(entry))
+                            .sorted()
+                            .toList();
+                    if (!stale.isEmpty()) {
+                        events.add(SimpleConditionEvent.violated(stale,
+                                "%s entries no longer match an endpoint they describe, remove them: %s"
+                                        .formatted(listName, String.join(", ", stale))));
+                    }
+                }
+            })
+            .because("an entry that no longer matches would silently exempt a future endpoint reusing that name");
+
+    private static ArchCondition<JavaMethod> declareRequiredPermissionsOrBeUngated() {
+        return new ArchCondition<>("declare a non-empty @RequiredPermissions, or be deliberately ungated") {
             @Override
             public void check(JavaMethod method, ConditionEvents events) {
                 String identifier = identifier(method);
-                if (PENDING_REVIEW.contains(identifier) || DELIBERATELY_UNGATED.contains(identifier)) {
+                if (DELIBERATELY_UNGATED.contains(identifier)) {
                     return;
                 }
                 if (!method.isAnnotatedWith(RequiredPermissions.class)) {
                     events.add(SimpleConditionEvent.violated(method,
-                            "%s is a mutating v1/private endpoint with no @RequiredPermissions"
-                                    .formatted(identifier)));
+                            "%s is a mutating endpoint with no @RequiredPermissions".formatted(identifier)));
                     return;
                 }
-                // An empty value array is not a weaker annotation, it is the absent case wearing a
-                // declaration: the resolver yields an empty list and NON_EMPTY drops the field, so the
-                // request reaches the auth service identical to one from an unannotated endpoint. Checking
-                // only for the annotation's presence would let a one-character edit defeat this rule while
-                // leaving the endpoint looking gated at the call site.
-                if (method.getAnnotationOfType(RequiredPermissions.class).value().length == 0) {
+                // An empty value array reaches the auth service exactly like a missing annotation.
+                if (requiredPermissions(method).isEmpty()) {
                     events.add(SimpleConditionEvent.violated(method,
                             "%s declares @RequiredPermissions with no permissions, which is gated on workspace membership alone — same as omitting it"
                                     .formatted(identifier)));
@@ -228,93 +201,67 @@ class RequiredPermissionsCoverageArchTest {
         };
     }
 
-    /**
-     * Guards both lists against rot: an entry that no longer names an unannotated mutating endpoint has been
-     * fixed, renamed or deleted, and a stale entry would silently exempt a future endpoint that reuses the
-     * name. On {@link #PENDING_REVIEW} it also keeps the burn-down count honest, since a stale entry overstates
-     * the debt remaining.
-     */
-    @ArchTest
-    static final ArchRule listed_endpoints_must_not_be_stale = methods()
-            .that(new DescribedMutatingEndpoint())
-            .should(new ArchCondition<>("leave no stale PENDING_REVIEW or DELIBERATELY_UNGATED entry behind") {
-
-                private final Set<String> unannotated = new java.util.HashSet<>();
-
-                @Override
-                public void check(JavaMethod method, ConditionEvents events) {
-                    if (!method.isAnnotatedWith(RequiredPermissions.class)) {
-                        unannotated.add(identifier(method));
-                    }
+    private static ArchCondition<JavaMethod> beOpenToReadOnlyRolesWhenGatedOnlyByViewPermissions() {
+        return new ArchCondition<>(
+                "require a permission beyond view permissions, or be listed as open to read-only roles") {
+            @Override
+            public void check(JavaMethod method, ConditionEvents events) {
+                String identifier = identifier(method);
+                if (isGatedOnlyByViewPermissions(method) && !OPEN_TO_READ_ONLY_ROLES.contains(identifier)) {
+                    events.add(SimpleConditionEvent.violated(method,
+                            "%s is a mutating endpoint gated only by view permissions %s"
+                                    .formatted(identifier, requiredPermissions(method))));
                 }
+            }
+        };
+    }
 
-                @Override
-                public void finish(ConditionEvents events) {
-                    reportStale(events, "SEEDED_AT_INTRODUCTION", PENDING_REVIEW);
-                    reportStale(events, "DELIBERATELY_UNGATED", DELIBERATELY_UNGATED);
-                }
-
-                private void reportStale(ConditionEvents events, String listName, Set<String> list) {
-                    List<String> stale = list.stream()
-                            .filter(entry -> !unannotated.contains(entry))
-                            .sorted()
-                            .toList();
-                    if (!stale.isEmpty()) {
-                        events.add(SimpleConditionEvent.violated(stale,
-                                "%s entries no longer match an unannotated mutating endpoint, remove them: %s"
-                                        .formatted(listName, String.join(", ", stale))));
-                    }
-                }
-            })
-            .because("an entry that no longer matches would silently exempt a future endpoint reusing that name");
-
-    /**
-     * The two lists make opposite claims, so an entry on both is a contradiction rather than a redundancy —
-     * and would read as approved while actually being unreviewed.
-     */
-    @Test
-    void theTwoListsMustStayDisjoint() {
-        assertThat(PENDING_REVIEW).doesNotContainAnyElementsOf(DELIBERATELY_UNGATED);
+    private static boolean isGatedOnlyByViewPermissions(JavaMethod method) {
+        List<WorkspaceUserPermission> permissions = requiredPermissions(method);
+        return !permissions.isEmpty() && permissions.stream().allMatch(
+                RequiredPermissionsCoverageArchTest::isHeldByReadOnlyRoles);
     }
 
     /**
-     * The shrink-only contract, enforced rather than documented.
-     * <p>
-     * Without this, a developer whose new endpoint fails the coverage rule can append one line to the census
-     * and go green — with 53 entries sitting right there modelling exactly that move. A subset assertion does
-     * not catch it, because {@link #PENDING_REVIEW} is derived from the census and is therefore a subset of it
-     * by construction, whatever the census contains.
-     * <p>
-     * So the invariant is pinned to the census's size instead. 53 is what remains of the 85 census entries the
-     * rule landed with — and it can only ever be paid down. The
-     * number is deliberately awkward: closing an endpoint means deleting its line <i>and</i> decrementing this,
-     * and an addition is caught because the count no longer matches.
+     * The permissions read-only roles hold for reading. Exporting annotation results is reading them.
      */
-    @Test
-    void theSeededCensusMustOnlyEverShrink() {
-        assertThat(SEEDED_AT_INTRODUCTION)
-                .as("the census is the frozen record of endpoints that predate the rule. If this failed because "
-                        + "you annotated one, delete its line and decrement the expected size. If it failed "
-                        + "because you added one, a new endpoint predates nothing — annotate it instead, or "
-                        + "waive it in DELIBERATELY_UNGATED with a reason")
-                .hasSizeLessThanOrEqualTo(SEEDED_CENSUS_SIZE);
+    private static boolean isHeldByReadOnlyRoles(WorkspaceUserPermission permission) {
+        return permission.name().endsWith("_VIEW")
+                || permission == WorkspaceUserPermission.ANNOTATION_QUEUE_RESULTS_EXPORT;
+    }
+
+    private static List<WorkspaceUserPermission> requiredPermissions(JavaMethod method) {
+        if (!method.isAnnotatedWith(RequiredPermissions.class)) {
+            return List.of();
+        }
+        return Arrays.asList(method.getAnnotationOfType(RequiredPermissions.class).value());
     }
 
     private static String identifier(JavaMethod method) {
         return "%s.%s".formatted(method.getOwner().getSimpleName(), method.getName());
     }
 
-    private static class DescribedMutatingEndpoint
-            extends
-                com.tngtech.archunit.base.DescribedPredicate<JavaMethod> {
+    /**
+     * Mutating endpoints of the resources the auth filter authenticates: everything in {@code v1/private}, and
+     * the {@code v1/internal} resources whose path the filter authenticates too.
+     */
+    private static class AuthenticatedMutatingEndpoint extends DescribedPredicate<JavaMethod> {
 
-        DescribedMutatingEndpoint() {
-            super("mutating JAX-RS endpoints under api.resources.v1.priv");
+        AuthenticatedMutatingEndpoint() {
+            super("mutating JAX-RS endpoints the auth filter authenticates");
         }
 
         @Override
         public boolean test(JavaMethod method) {
-            return MUTATING_VERBS.stream().anyMatch(method::isAnnotatedWith);
+            return MUTATING_VERBS.stream().anyMatch(method::isAnnotatedWith) && isAuthenticated(method.getOwner());
+        }
+
+        private static boolean isAuthenticated(JavaClass resource) {
+            if (resource.getPackageName().startsWith(PRIVATE_PACKAGE)) {
+                return true;
+            }
+            return resource.isAnnotatedWith(Path.class)
+                    && AuthFilter.requiresAuthentication(resource.getAnnotationOfType(Path.class).value());
         }
     }
 }

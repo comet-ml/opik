@@ -5,6 +5,8 @@ import com.comet.opik.api.welcomewizard.WelcomeWizardSubmission;
 import com.comet.opik.api.welcomewizard.WelcomeWizardTracking;
 import com.comet.opik.domain.WelcomeWizardTrackingService;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -60,6 +62,7 @@ public class WelcomeWizardResource {
     @Operation(operationId = "submitWelcomeWizard", summary = "Submit welcome wizard", description = "Submit welcome wizard with user information", responses = {
             @ApiResponse(responseCode = "204", description = "Welcome wizard submitted successfully")})
     @RateLimited
+    @RequiredPermissions(WorkspaceUserPermission.PROJECT_CREATE)
     public Response submitWizard(
             @RequestBody(content = @Content(schema = @Schema(implementation = WelcomeWizardSubmission.class))) @Valid WelcomeWizardSubmission submission) {
 
