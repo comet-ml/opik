@@ -304,6 +304,32 @@ class ModelPricesResourceTest {
     }
 
     @Test
+    void replaceWithARowRetypedWithItsProviderPrefixUpdatesTheRowInPlace() {
+        String model = randomModel();
+        replace(List.of(fixed(model, "openai", "2.00", "8.00")));
+        var before = find();
+        var stored = before.rows().getFirst();
+        var rows = List.of(fixed("openai/" + model, "openai", "2.00", "8.00"));
+
+        var result = replace(rows);
+
+        var retyped = stored.toBuilder().model("openai/" + model).build();
+        assertThat(result).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                .isEqualTo(CustomModelPriceReplaceResult.builder()
+                        .version(before.version() + 1)
+                        .saved(true)
+                        .created(List.of())
+                        .updated(List.of(CustomModelPriceChange.builder().before(stored).after(retyped).build()))
+                        .deleted(List.of())
+                        .unchanged(0)
+                        .warnings(warningsOf(rows))
+                        .build());
+        assertThat(find().rows())
+                .usingRecursiveFieldByFieldElementComparatorIgnoringFields("lastUpdatedAt", "lastUpdatedBy")
+                .containsExactly(retyped);
+    }
+
+    @Test
     void staleExpectedVersionIsAConflictAndSavesNothing() {
         String model = randomModel();
         replace(List.of(fixed(model, "openai", "2.00", "8.00")));
