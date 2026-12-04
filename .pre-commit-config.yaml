@@ -51,7 +51,7 @@ repos:
 
   # Before ruff, so ruff-format tidies whatever pyupgrade rewrites.
   - repo: https://github.com/asottile/pyupgrade
-    rev: v3.21.2
+    rev: v3.22.0
     hooks:
       - id: pyupgrade
         name: 🤖 pyupgrade — optimizer
@@ -59,7 +59,7 @@ repos:
         files: ^sdks/opik_optimizer
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.14
+    rev: v0.17.3
     hooks:
       - id: ruff
         name: 🐍 ruff — python
@@ -72,7 +72,7 @@ repos:
         exclude: "(sdks/python/src/opik/rest_api/)"
 
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.19.1
+    rev: v2.4.1
     hooks:
       - id: mypy
         name: 🐍 mypy — python sdk
@@ -106,14 +106,23 @@ repos:
   # Optimizer SDK  (sdks/opik_optimizer) — optimizer-only tools
   # ---------------------------------------------------------------------------
   - repo: https://github.com/kynan/nbstripout
-    rev: 0.9.0
+    rev: 0.9.1
     hooks:
       - id: nbstripout
         name: 📓 nbstripout — optimizer notebooks
         files: ^sdks/opik_optimizer/.*\.ipynb$
 
+  - repo: https://github.com/igorshubovych/markdownlint-cli
+    rev: v0.50.0
+    hooks:
+      - id: markdownlint
+        name: 📝 markdownlint — optimizer
+        files: ^sdks/opik_optimizer/.*\.md$
+        exclude: '^sdks/opik_optimizer/scripts/arc_agi/prompts/.*\.md$'
+        args: ['--disable=MD013', '--disable=MD033', '--disable=MD060']
+
   - repo: https://github.com/codespell-project/codespell
-    rev: v2.4.1
+    rev: v2.4.3
     hooks:
       - id: codespell
         name: 🔤 codespell — optimizer
@@ -157,7 +166,7 @@ repos:
         additional_dependencies: [lizard==1.19.0]
 
   - repo: https://github.com/jendrikseipp/vulture
-    rev: v2.14
+    rev: v2.16
     hooks:
       - id: vulture
         name: 🧹 vulture — optimizer
@@ -311,7 +320,7 @@ repos:
         pass_filenames: false
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.14
+    rev: v0.17.3
     hooks:
       - id: ruff
         name: 🧩 ruff — genui python
@@ -366,6 +375,10 @@ repos:
     hooks:
       - id: hadolint-docker
         name: 🐳 hadolint — dockerfiles
+        # Upstream's entry is the untagged image, so `rev:` alone would float
+        # hadolint to :latest. The tag here is what pins the version; the weekly
+        # autobump (scripts/precommit-bumped-hooks.py) keeps it equal to rev.
+        entry: ghcr.io/hadolint/hadolint:v2.15.1 hadolint
         # Explicit files: regex (not the upstream `types: [dockerfile]`) so the
         # CI matrix builder in scripts/precommit-detect-hooks.py can route a
         # changed Dockerfile to this leg — it matches on paths, not content type.
@@ -397,14 +410,14 @@ repos:
   # Whole repo — markdownlint on every .md file (.mdx docs are out of scope).
   # The rule config lives in `args` rather than a .markdownlint.* file so this
   # hook stays the single place to maintain. Report-only: fix locally with
-  # `npx markdownlint-cli@0.47.0 --fix <files>` and the same --disable list.
+  # `npx markdownlint-cli@0.50.0 --fix <files>` and the same --disable list.
   #
   # MD013 (line length), MD033 (inline HTML) and MD060 (table column style) are
   # off by choice. The rest of the --disable list are rules --fix can't resolve;
   # they're disabled until existing files are fixed by hand (OPIK-9315).
   # ---------------------------------------------------------------------------
   - repo: https://github.com/igorshubovych/markdownlint-cli
-    rev: v0.47.0
+    rev: v0.50.0
     hooks:
       - id: markdownlint
         name: 📝 markdownlint — markdown
@@ -424,10 +437,10 @@ repos:
   # low-false-positive default). Rule tuning lives in .github/zizmor.yml
   # (auto-discovered), where unpinned-uses is disabled pending the SHA-pinning
   # follow-up. The pre-commit repo tag pins the zizmor version (v1.27.0 →
-  # zizmor==1.27.0). See OPIK-6366.
+  # zizmor==1.31.1). See OPIK-6366.
   # ---------------------------------------------------------------------------
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: v1.27.0
+    rev: v1.31.1
     hooks:
       - id: zizmor
         name: 🌈 zizmor — github workflows security
@@ -473,7 +486,7 @@ repos:
   # so pre-existing code is surfaced as tech debt rather than blocking work.
   # ---------------------------------------------------------------------------
   - repo: https://github.com/semgrep/pre-commit
-    rev: v1.172.0
+    rev: v1.183.0
     hooks:
       - id: semgrep
         name: 🛡️ semgrep — java backend sql
