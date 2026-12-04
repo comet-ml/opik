@@ -1,4 +1,4 @@
-import { escapePromptData, fillPromptTemplate } from "../promptHelpers";
+import { escapePromptData, fillPromptTemplate } from "../prompt-helpers";
 
 const G_EVAL_COT_TEMPLATE = `*** TASK:
 Based on the following task description and evaluation criteria,

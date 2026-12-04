@@ -1,4 +1,4 @@
-import { escapePromptData, fillPromptTemplate } from "../promptHelpers";
+import { escapePromptData, fillPromptTemplate } from "../prompt-helpers";
 import { FewShotExampleHallucination } from "../types";
 
 /**
