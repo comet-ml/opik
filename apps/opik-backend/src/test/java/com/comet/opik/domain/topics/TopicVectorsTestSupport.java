@@ -85,7 +85,7 @@ public final class TopicVectorsTestSupport {
     }
 
     public TopicVectorsTables tables() {
-        return new TopicVectorsTables(template, templateAsync);
+        return new TopicVectorsTables(templateAsync);
     }
 
     public TopicsConfig.VectorsConfig config() {
