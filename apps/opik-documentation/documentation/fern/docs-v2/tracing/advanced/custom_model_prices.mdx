@@ -19,7 +19,8 @@ Organization admins can edit it; everyone else sees it read-only.
 Each row prices one model, either on one provider or on any provider:
 
 - **Fixed price**: your own rates, in USD per 1M tokens, for input, output, cached input read and input written to the
-  cache. A rate you leave empty keeps the built-in rate, and a rate of `0` makes those tokens free.
+  cache. A rate you leave empty keeps the built-in rate. An input or output rate of `0` makes those tokens free; a
+  cache rate must be above `0`, so leave it empty to keep the built-in cache rate.
 - **Priced like**: an alias. The model is priced like another model, for example a fine-tuned model priced like its
   base model. An alias has no rates of its own.
 
@@ -95,3 +96,8 @@ Custom model prices are off by default. To turn them on, set `TOGGLE_MODEL_PRICE
 While they're off, the endpoints above return `503` and the Cost center tab isn't shown.
 
 {/* TODO(Sasha): name the first Opik release that ships the Cost center, once it's cut. */}
+
+## Next steps
+
+- [Cost tracking](/tracing/advanced/cost_tracking)
+- [Logging traces](/tracing/advanced/log_traces)
