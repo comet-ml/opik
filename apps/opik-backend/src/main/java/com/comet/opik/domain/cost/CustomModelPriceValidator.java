@@ -9,6 +9,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -119,6 +120,15 @@ public class CustomModelPriceValidator {
     }
 
     public Result validate(@NonNull List<JsonNode> rows) {
+        return validate(rows, List.of());
+    }
+
+    /**
+     * {@code savedRows} are the rows saved now. A row sent back under a saved row's name and provider keeps that name
+     * as is: saved names already had their provider prefix taken off, so taking off the next segment again would
+     * turn "local/llama3.2" into "llama3.2" on every save of a list read back from the API.
+     */
+    public Result validate(@NonNull List<JsonNode> rows, @NonNull Collection<CustomModelPrice> savedRows) {
         // Nothing else is checked past the limit, so a rejected request costs the same whatever its size.
         if (rows.size() > MAX_ROWS) {
             return Result.builder()
@@ -132,8 +142,10 @@ public class CustomModelPriceValidator {
         var parsedRows = new ArrayList<ParsedRow>();
         Set<String> invalidRowNames = new HashSet<>();
         Map<RowKey, Integer> firstIndexByKey = new HashMap<>();
+        Set<RowKey> savedKeys = savedRows.stream().map(CustomModelPriceValidator::keyOf)
+                .collect(Collectors.toUnmodifiableSet());
         for (int index = 0; index < rows.size(); index++) {
-            Optional<ParsedRow> parsed = parse(index, rows.get(index), invalidRowNames, errors);
+            Optional<ParsedRow> parsed = parse(index, rows.get(index), savedKeys, invalidRowNames, errors);
             if (parsed.isEmpty()) {
                 continue;
             }
@@ -160,7 +172,8 @@ public class CustomModelPriceValidator {
                 .build();
     }
 
-    private Optional<ParsedRow> parse(int index, JsonNode node, Set<String> invalidRowNames, List<Problem> errors) {
+    private Optional<ParsedRow> parse(int index, JsonNode node, Set<RowKey> savedKeys, Set<String> invalidRowNames,
+            List<Problem> errors) {
         if (node == null || !node.isObject()) {
             errors.add(problem(index, null, Code.NOT_AN_OBJECT, "Each row must be a JSON object"));
             return Optional.empty();
@@ -175,15 +188,17 @@ public class CustomModelPriceValidator {
 
         Optional<String> sentModel = text(index, node, MODEL, MODEL, errors);
         Optional<String> model = sentModel.flatMap(sent -> name(index, MODEL, sent, errors));
-        String modelName = model.map(ModelPriceTable::rowModelName).orElse("");
+        Optional<String> sentProvider = text(index, node, PROVIDER, PROVIDER, errors);
+        Optional<String> provider = sentProvider.flatMap(sent -> name(index, PROVIDER, sent, errors));
+        String rowProvider = rowProvider(provider, model);
+        String modelName = model.map(sent -> savedName(sent, rowProvider, savedKeys)
+                .orElseGet(() -> ModelPriceTable.rowModelName(sent)))
+                .orElse("");
         if (!isSet(node, MODEL) || model.filter(String::isEmpty).isPresent()) {
             errors.add(problem(index, MODEL, Code.MISSING_MODEL, "Every row needs a model"));
         } else if (model.isPresent() && modelName.isEmpty()) {
             errors.add(problem(index, MODEL, Code.MISSING_MODEL, "The model has no name after its provider"));
         }
-        Optional<String> sentProvider = text(index, node, PROVIDER, PROVIDER, errors);
-        Optional<String> provider = sentProvider.flatMap(sent -> name(index, PROVIDER, sent, errors));
-        String rowProvider = rowProvider(provider, model);
 
         Optional<CustomModelPrice.Kind> kind = kind(index, node, errors);
         Map<String, BigDecimal> prices = new HashMap<>();
@@ -224,6 +239,16 @@ public class CustomModelPriceValidator {
                 .note(note.orElse(null))
                 .normalized(List.copyOf(normalized))
                 .build());
+    }
+
+    // Only a name with a "/" can differ from its saved form, and only when the whole name is already saved.
+    private Optional<String> savedName(String sentModel, String rowProvider, Set<RowKey> savedKeys) {
+        String name = sentModel.trim().toLowerCase(Locale.ROOT);
+        if (name.indexOf('/') == -1
+                || !savedKeys.contains(RowKey.builder().modelName(name).provider(rowProvider).build())) {
+            return Optional.empty();
+        }
+        return Optional.of(name);
     }
 
     // A blank provider comes from the model's prefix, the way a span with that name and no provider is looked up:

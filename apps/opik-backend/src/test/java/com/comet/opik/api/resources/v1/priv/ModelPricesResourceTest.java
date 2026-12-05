@@ -275,6 +275,24 @@ class ModelPricesResourceTest {
         }
     }
 
+    // A saved name has lost its provider prefix, so taking the next segment off on the way back renamed the row.
+    @Test
+    void rowsWithASlashInTheirNameCanBeSentBackUnchanged() {
+        String model = randomModel();
+        replace(List.of(fixed("custom-llm/local/" + model, "custom-llm", "2.00", "8.00")));
+        var list = find();
+        assertThat(list.rows()).extracting(CustomModelPriceRow::model).containsExactly("local/" + model);
+
+        List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
+        try (var response = put(body(readBack, list.version()), false)) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            var result = response.readEntity(CustomModelPriceReplaceResult.class);
+            assertThat(result.saved()).isFalse();
+            assertThat(result.unchanged()).isEqualTo(1);
+        }
+        assertThat(find().rows()).extracting(CustomModelPriceRow::model).containsExactly("local/" + model);
+    }
+
     @Test
     void dryRunReturnsTheDiffAndSavesNothing() {
         String model = randomModel();
