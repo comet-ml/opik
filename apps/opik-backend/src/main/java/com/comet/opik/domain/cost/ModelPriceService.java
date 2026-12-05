@@ -116,7 +116,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
             @NonNull ModelPriceReplaceRequest request,
             @NonNull String userName) {
         return Offload.blocking(() -> {
-            var validation = validate(request);
+            var validation = validate(organizationId, request);
             var saved = transactionTemplate.inTransaction(WRITE, handle -> {
                 var result = store.replaceAll(handle, organizationId, validation.rows(), request.expectedVersion(),
                         userName);
@@ -152,7 +152,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
     public Mono<ModelPriceReplaceResult> previewReplaceAll(@NonNull String organizationId,
             @NonNull ModelPriceReplaceRequest request) {
         return Offload.blocking(() -> {
-            var validation = validate(request);
+            var validation = validate(organizationId, request);
             return transactionTemplate.inTransaction(READ_ONLY, handle -> store.previewReplaceAll(handle,
                     organizationId, validation.rows(), request.expectedVersion()))
                     .toBuilder()
@@ -211,8 +211,13 @@ class ModelPriceServiceImpl implements ModelPriceService {
         return loadLayers().map(layers -> ModelPriceExplainer.explain(request, layers));
     }
 
-    private CustomModelPriceValidator.Result validate(ModelPriceReplaceRequest request) {
-        var validation = CustomModelPriceValidator.validate(request.rows());
+    // Read apart from the save: a list changed in between is caught by expected_version when the client sends it.
+    private CustomModelPriceValidator.Result validate(String organizationId, ModelPriceReplaceRequest request) {
+        var savedRows = transactionTemplate.inTransaction(READ_ONLY,
+                handle -> store.findRows(handle, organizationId)).rows().stream()
+                .map(ModelPriceRow::price)
+                .toList();
+        var validation = CustomModelPriceValidator.validate(request.rows(), savedRows);
         if (!validation.isValid()) {
             throw new ModelPriceValidationException(validation);
         }

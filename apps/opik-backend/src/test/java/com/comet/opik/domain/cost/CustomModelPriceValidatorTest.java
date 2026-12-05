@@ -193,6 +193,41 @@ class CustomModelPriceValidatorTest {
                 layers), new PricedCost(BigDecimal.ZERO, CostSource.NONE));
     }
 
+    // The API returns saved names without their prefix, and the UI sends the whole list back on every save.
+    @Test
+    void validateKeepsASavedNameWithASlashWhenTheListIsSentBack() {
+        String model = customName();
+        BigDecimal input = randomPrice();
+        var first = validate(row("model", "custom-llm/local/" + model, "provider", "custom-llm", "kind", "fixed",
+                "input_price", input));
+        CustomModelPrice saved = first.rows().getFirst().price();
+        assertThat(saved.modelName()).isEqualTo("local/" + model);
+
+        var sentBack = CustomModelPriceValidator.validate(List.of(JsonUtils.valueToTree(row("model",
+                saved.modelName(), "provider", saved.provider(), "kind", "fixed", "input_price", input))),
+                List.of(saved));
+
+        assertThat(sentBack.errors()).isEmpty();
+        assertThat(sentBack.rows()).extracting(ModelPriceDraft::price).containsExactly(saved);
+        var layers = PriceLayers.of("org-1", 1, List.of(sentBack.rows().getFirst().price()));
+        assertPriced(CostService.price("custom-llm/local/" + model, null, Map.of("prompt_tokens", 1_000_000), null,
+                layers), new PricedCost(input, CostSource.ORGANIZATION));
+    }
+
+    @Test
+    void validateTakesThePrefixOffANameWithASlashThatNoSavedRowHas() {
+        String model = customName();
+        BigDecimal input = randomPrice();
+        var saved = fixed("local/" + model, "custom-llm", input, null);
+
+        var result = CustomModelPriceValidator.validate(List.of(JsonUtils.valueToTree(row("model",
+                "other/" + model, "provider", "custom-llm", "kind", "fixed", "input_price", input))),
+                List.of(saved));
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.rows()).extracting(draft -> draft.price().modelName()).containsExactly(model);
+    }
+
     @Test
     void validateNormalizesTheAliasTargetAndSaysSoOnItsFields() {
         String model = customName();
