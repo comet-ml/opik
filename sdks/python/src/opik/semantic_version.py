@@ -76,9 +76,11 @@ class SemanticVersion:
     )
     # Python packages report PEP 440 versions (importlib.metadata.version(),
     # __version__), whose pre-, post- and dev-release suffixes are not SemVer:
-    # "2.0.0b1", "3.6.0rc0", "1.15.7.dev20260727", "1.67.0.post1".
+    # "2.0.0b1", "3.6.0rc0", "1.15.7.dev20260727", "1.67.0.post1", and an
+    # optional epoch prefix: "1!1.104.0rc1".
     _PEP440_REGEX_TEMPLATE = r"""
                 ^
+                (?:(?P<epoch>\d+)!)?
                 (?P<major>0|[1-9]\d*)
                 (?:\.(?P<minor>0|[1-9]\d*)
                     (?:\.(?P<patch>0|[1-9]\d*)){opt_patch}
@@ -283,12 +285,15 @@ class SemanticVersion:
             for part in (normalize(match["pre"]), normalize(match["dev"]))
             if part is not None
         )
-        # A post-release has no SemVer equivalent; it is kept with the local
-        # label as build metadata, which does not take part in comparisons.
+        # An epoch and a post-release have no SemVer equivalent; they are kept
+        # with the local label as build metadata, which does not take part in
+        # comparisons. Epoch 0 is the implicit default and is dropped.
+        epoch = match["epoch"]
         local = match["local"]
         build = ".".join(
             part
             for part in (
+                None if epoch is None or int(epoch) == 0 else "epoch%d" % int(epoch),
                 normalize(match["post"]),
                 None if local is None else re.sub(r"[-_]", ".", local).lower(),
             )
