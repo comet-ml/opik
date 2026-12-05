@@ -121,6 +121,11 @@ class CrewAITrackDecorator(base_track_decorator.BaseTrackDecorator):
             metadata["object_type"] = "crew"
             input_dict = kwargs.get("inputs", {})
 
+        elif name == "kickoff_for_each":
+            metadata["object_type"] = "crew_for_each"
+            inputs = kwargs.get("inputs", args[1] if len(args) > 1 else [])
+            input_dict = {"inputs": inputs}
+
         # Agent
         elif name == "execute_task":
             metadata["object_type"] = "agent"
@@ -158,11 +163,17 @@ class CrewAITrackDecorator(base_track_decorator.BaseTrackDecorator):
 
         if current_span_data and current_span_data.metadata:
             metadata = current_span_data.metadata
-            object_type = metadata.pop("object_type")
+            object_type = metadata.pop("object_type", None)
 
         if object_type == "crew":
             output_dict = jsonable_encoder.encode(output)
             output_dict.pop("token_usage", None)
+        elif object_type == "crew_for_each":
+            crew_outputs = jsonable_encoder.encode(output)
+            for crew_output in crew_outputs:
+                if isinstance(crew_output, dict):
+                    crew_output.pop("token_usage", None)
+            output_dict = {"output": crew_outputs}
         elif object_type == "agent":
             output_dict = {"output": output}
         elif object_type == "task":
