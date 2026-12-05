@@ -186,6 +186,9 @@ navigation:
               - page: Cost tracking
                 path: ./docs-v2/tracing/advanced/cost_tracking.mdx
                 slug: cost_tracking
+              - page: Custom model prices
+                path: ./docs-v2/tracing/advanced/custom_model_prices.mdx
+                slug: custom_model_prices
               - page: Export data
                 path: ./docs-v2/observability/export_data.mdx
                 slug: export-data
