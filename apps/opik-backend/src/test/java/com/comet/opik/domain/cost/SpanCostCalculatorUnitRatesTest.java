@@ -3,6 +3,7 @@ package com.comet.opik.domain.cost;
 import com.comet.opik.domain.token_usage.SpanUsageFactory;
 import com.comet.opik.domain.token_usage.UsageCases;
 import com.comet.opik.domain.token_usage.model.SpanUsage;
+import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -11,6 +12,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -27,6 +29,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SpanCostCalculatorUnitRatesTest {
 
     // $2.50 per 1M text input, $10 per 1M output, $1.25 per 1M cached input.
+    // BigDecimals compare by value, so 0.00175 equals 0.0017500.
+    private static final RecursiveComparisonConfiguration BY_VALUE = RecursiveComparisonConfiguration.builder()
+            .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+            .build();
+
     private static final ModelPrice GPT_4O_LIKE = ModelPrice.defaultBuilder()
             .inputPrice(new BigDecimal("0.0000025"))
             .outputPrice(new BigDecimal("0.00001"))
@@ -39,7 +46,7 @@ class SpanCostCalculatorUnitRatesTest {
             .fieldKey("image_input_tokens")
             .rate(new BigDecimal("5"))
             .ratePer(1_000_000)
-            .partOf(UnitRate.PartOf.INPUT)
+            .partOf(UnitRatePartOf.INPUT)
             .build();
 
     // $10 per 1K web searches, on top of tokens.
@@ -47,7 +54,7 @@ class SpanCostCalculatorUnitRatesTest {
             .fieldKey("web_search_requests")
             .rate(new BigDecimal("10"))
             .ratePer(1_000)
-            .partOf(UnitRate.PartOf.NONE)
+            .partOf(UnitRatePartOf.NONE)
             .build();
 
     private static SpanUsage spanUsage(String provider, Object... keysAndValues) {
@@ -146,7 +153,7 @@ class SpanCostCalculatorUnitRatesTest {
                     .fieldKey("image_output_tokens")
                     .rate(new BigDecimal("20"))
                     .ratePer(1_000_000)
-                    .partOf(UnitRate.PartOf.OUTPUT)
+                    .partOf(UnitRatePartOf.OUTPUT)
                     .build();
             ModelPrice price = withRates(GPT_4O_LIKE, generatedImages);
             SpanUsage usage = spanUsage("gemini", "original_usage.prompt_token_count", 0,
@@ -167,11 +174,14 @@ class SpanCostCalculatorUnitRatesTest {
 
             List<UnitCharge> charges = SpanCostCalculator.unitCharges(price, usage);
 
-            assertThat(charges).extracting(charge -> charge.rate().fieldKey(), UnitCharge::carved,
-                    UnitCharge::capped)
+            // Text credits are the carved tokens at the $2.50/1M input rate.
+            assertThat(charges)
+                    .usingRecursiveFieldByFieldElementComparator(BY_VALUE)
                     .containsExactly(
-                            org.assertj.core.groups.Tuple.tuple("audio_clip_tokens", 700L, false),
-                            org.assertj.core.groups.Tuple.tuple("image_input_tokens", 300L, true));
+                            UnitCharge.builder().rate(audioClips).amount(700).billed(700).carved(700).capped(false)
+                                    .cost(new BigDecimal("0.0007")).textCredit(new BigDecimal("0.00175")).build(),
+                            UnitCharge.builder().rate(IMAGE_TOKENS).amount(600).billed(300).carved(300).capped(true)
+                                    .cost(new BigDecimal("0.0015")).textCredit(new BigDecimal("0.00075")).build());
             // 700 × $1/1M + 300 × $5/1M, no text left.
             assertThat(total(price, usage)).isEqualByComparingTo("0.0022");
         }
@@ -251,7 +261,7 @@ class SpanCostCalculatorUnitRatesTest {
                     .fieldKey("audio_seconds")
                     .rate(new BigDecimal("0.10"))
                     .ratePer(60)
-                    .partOf(UnitRate.PartOf.NONE)
+                    .partOf(UnitRatePartOf.NONE)
                     .build();
             SpanUsage usage = spanUsage(null, "audio_seconds", 1);
 
@@ -317,8 +327,8 @@ class SpanCostCalculatorUnitRatesTest {
         @Test
         void carvingEveryTextTokenOutForFreeNeverGoesNegative() {
             UnitRate allInput = UnitRate.builder().fieldKey("carve_all_input").rate(BigDecimal.ZERO).ratePer(1)
-                    .partOf(UnitRate.PartOf.INPUT).build();
-            UnitRate allOutput = allInput.toBuilder().fieldKey("carve_all_output").partOf(UnitRate.PartOf.OUTPUT)
+                    .partOf(UnitRatePartOf.INPUT).build();
+            UnitRate allOutput = allInput.toBuilder().fieldKey("carve_all_output").partOf(UnitRatePartOf.OUTPUT)
                     .build();
             List<ModelPrice> prices = ModelPriceTable.readModelCosts().entrySet().stream()
                     .map(entry -> ModelPriceTable.buildModelPrice(entry.getKey(), entry.getValue()))
@@ -330,7 +340,7 @@ class SpanCostCalculatorUnitRatesTest {
             for (ModelPrice price : prices) {
                 ModelPrice carved = withRates(price, allInput, allOutput);
                 for (UsageCases.UsageCase usageCase : cases) {
-                    var usage = new java.util.HashMap<>(usageCase.usage());
+                    var usage = new HashMap<>(usageCase.usage());
                     usage.put("carve_all_input", (int) Math.min(EVERYTHING, Integer.MAX_VALUE));
                     usage.put("carve_all_output", (int) Math.min(EVERYTHING, Integer.MAX_VALUE));
                     SpanUsage spanUsage = SpanUsageFactory.create(usageCase.provider(), Map.copyOf(usage));
