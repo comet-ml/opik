@@ -4,7 +4,10 @@ import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.UnaryOperator;
 
 @UtilityClass
@@ -54,6 +57,73 @@ class ModelPriceMerger {
         return base.calculator() == SpanCostCalculator.DEFAULT_COST_CALCULATOR && price.hasTokenPrices()
                 ? price.toBuilder().calculator(SpanCostCalculator::textGenerationCost).build()
                 : price;
+    }
+
+    /**
+     * {@link #merge(ModelPrice, CustomModelPrice)} plus the row's custom rates. On a model priced per second or per
+     * character the token rates still don't apply, but the custom rates do. A rate on a built-in key replaces that
+     * built-in rate; a rate for a field the organization no longer has prices nothing.
+     */
+    ModelPrice merge(@NonNull ModelPrice base, @NonNull CustomModelPrice row, @NonNull PriceLayers layers) {
+        ModelPrice price = base.isPricedPerUnit() ? base : merge(base, row);
+        return withCustomRates(price, row.customRates(), layers);
+    }
+
+    ModelPrice withCustomRates(@NonNull ModelPrice price, @NonNull List<CustomRate> rates,
+            @NonNull PriceLayers layers) {
+        if (rates.isEmpty()) {
+            return price;
+        }
+        var merged = price.toBuilder();
+        var unitRates = new ArrayList<>(price.unitRates());
+        for (CustomRate rate : rates) {
+            Optional<ModelPriceField.BuiltIn> builtIn = ModelPriceField.builtIn(rate.fieldKey());
+            if (builtIn.isPresent()) {
+                replaceBuiltInRate(price, merged, unitRates, builtIn.get(), rate);
+                continue;
+            }
+            ModelPriceField field = layers.field(rate.fieldKey());
+            if (field != null) {
+                unitRates.add(field.unitRate(rate));
+            }
+        }
+        return merged.unitRates(unitRates).build();
+    }
+
+    // Video seconds and TTS characters replace the built-in rate on a model whose calculator reads them; on any other
+    // model no calculator reads those keys, so they bill on top as plain unit rates and nothing is counted twice.
+    private void replaceBuiltInRate(ModelPrice price, ModelPrice.ModelPriceBuilder merged, List<UnitRate> unitRates,
+            ModelPriceField.BuiltIn builtIn, CustomRate rate) {
+        BigDecimal perUnit = rate.rate().divide(BigDecimal.valueOf(builtIn.ratePer()), MathContext.DECIMAL128);
+        switch (builtIn.fieldKey()) {
+            case "audio_input_tokens" -> merged.inputAudioTokenPrice(perUnit);
+            case "audio_output_tokens" -> merged.outputAudioTokenPrice(perUnit);
+            case "reasoning_tokens" -> merged.outputReasoningTokenPrice(perUnit);
+            case "video_duration_seconds" -> {
+                if (price.calculator() == SpanCostCalculator.VIDEO_GENERATION_CALCULATOR) {
+                    merged.videoOutputPrice(perUnit);
+                } else {
+                    unitRates.add(plainUnitRate(builtIn, rate));
+                }
+            }
+            case "input_characters" -> {
+                if (price.calculator() == SpanCostCalculator.AUDIO_SPEECH_CALCULATOR) {
+                    merged.audioInputCharacterPrice(perUnit);
+                } else {
+                    unitRates.add(plainUnitRate(builtIn, rate));
+                }
+            }
+            default -> throw new IllegalStateException("No built-in rate for " + builtIn.fieldKey());
+        }
+    }
+
+    private UnitRate plainUnitRate(ModelPriceField.BuiltIn builtIn, CustomRate rate) {
+        return UnitRate.builder()
+                .fieldKey(builtIn.fieldKey())
+                .rate(rate.rate())
+                .ratePer(builtIn.ratePer())
+                .partOf(UnitRate.PartOf.NONE)
+                .build();
     }
 
     private BigDecimal perMillionToPerToken(BigDecimal perMillion) {

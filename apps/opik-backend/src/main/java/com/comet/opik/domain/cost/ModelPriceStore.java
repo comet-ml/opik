@@ -2,6 +2,7 @@ package com.comet.opik.domain.cost;
 
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.core.Response;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import org.jdbi.v3.core.Handle;
@@ -28,13 +29,18 @@ class ModelPriceStore {
                 .organizationId(organizationId)
                 .version(stored.version())
                 .rows(stored.rows().stream().map(ModelPriceRow::price).toList())
+                .fields(stored.fields().stream().map(ModelPriceFieldRow::field).toList())
                 .build();
     }
 
     ModelPriceRows findRows(@NonNull Handle handle, @NonNull String organizationId) {
         var dao = handle.attach(ModelPriceDAO.class);
         long version = dao.findVersion(organizationId).orElse(0L);
-        return ModelPriceRows.builder().version(version).rows(dao.findRows(organizationId)).build();
+        return ModelPriceRows.builder()
+                .version(version)
+                .rows(dao.findRows(organizationId))
+                .fields(dao.findFields(organizationId))
+                .build();
     }
 
     ModelPriceHistoryPage findHistory(@NonNull Handle handle, @NonNull String organizationId, int page, int size) {
@@ -46,43 +52,113 @@ class ModelPriceStore {
                 .build();
     }
 
+    /**
+     * Replaces the rows, and the priced fields when {@code fields} isn't null. Rows sent without custom rates keep the
+     * saved ones, and every rate is checked against the fields the save leaves, all under the list lock, so a field
+     * deleted by a concurrent save can't be left rated.
+     */
     ModelPriceReplaceResult replaceAll(@NonNull Handle handle, @NonNull String organizationId,
-            @NonNull List<ModelPriceDraft> drafts, @Nullable Long expectedVersion, @NonNull String userName) {
+            @NonNull List<ModelPriceDraft> drafts, @Nullable List<ModelPriceField> fields,
+            @Nullable Long expectedVersion, @NonNull String userName) {
         var dao = handle.attach(ModelPriceDAO.class);
         dao.lockOrCreateList(organizationId, userName);
         long current = dao.lockList(organizationId);
         checkExpectedVersion(expectedVersion, current);
-        var diff = ModelPriceDiff.of(dao.findRows(organizationId), drafts);
-        if (diff.isEmpty()) {
-            return unsaved(current, diff);
+        var planned = plan(dao, organizationId, drafts, fields);
+        var diff = planned.diff();
+        var fieldDiff = planned.fieldDiff();
+        if (diff.isEmpty() && fieldDiff.isEmpty()) {
+            return unsaved(current, diff, fieldDiff);
         }
         long version = current + 1;
+        List<UUID> createdFieldIds = fieldDiff.created().stream().map(field -> newId.get()).toList();
+        if (!fieldDiff.created().isEmpty()) {
+            dao.insertFields(organizationId, createdFieldIds, fieldDiff.created(), userName);
+        }
+        if (!fieldDiff.updated().isEmpty()) {
+            dao.updateFields(organizationId,
+                    fieldDiff.updated().stream().map(change -> change.before().id()).toList(),
+                    fieldDiff.updated().stream().map(ModelPriceFieldDiff.FieldChange::after).toList(), userName);
+        }
+        if (!fieldDiff.deleted().isEmpty()) {
+            dao.deleteFields(organizationId, fieldDiff.deleted().stream().map(ModelPriceFieldRow::id).toList());
+        }
         List<UUID> createdIds = diff.created().stream().map(draft -> newId.get()).toList();
         if (!diff.created().isEmpty()) {
-            dao.insertRows(organizationId, createdIds, diff.created(), userName);
+            dao.insertRows(organizationId, createdIds, diff.created(), ratesJson(diff.created()), userName);
         }
         if (!diff.updated().isEmpty()) {
+            var after = diff.updated().stream().map(ModelPriceChange::after).toList();
             dao.updateRows(organizationId, diff.updated().stream().map(change -> change.before().id()).toList(),
-                    diff.updated().stream().map(ModelPriceChange::after).toList(), userName);
+                    after, ratesJson(after), userName);
         }
         if (!diff.deleted().isEmpty()) {
             dao.deleteRows(organizationId, diff.deleted().stream().map(ModelPriceRow::id).toList());
         }
-        dao.insertHistory(organizationId, version, historyOf(diff, createdIds), userName);
+        var history = new ArrayList<>(historyOf(diff, createdIds));
+        history.addAll(fieldHistoryOf(fieldDiff, createdFieldIds));
+        dao.insertHistory(organizationId, version, history, userName);
         dao.updateList(organizationId, version, userName);
-        return ModelPriceReplaceResult.builder().version(version).saved(true).diff(diff).warnings(List.of()).build();
+        return ModelPriceReplaceResult.builder()
+                .version(version)
+                .saved(true)
+                .diff(diff)
+                .fieldDiff(fieldDiff)
+                .warnings(List.of())
+                .build();
     }
 
     ModelPriceReplaceResult previewReplaceAll(@NonNull Handle handle, @NonNull String organizationId,
-            @NonNull List<ModelPriceDraft> drafts, @Nullable Long expectedVersion) {
+            @NonNull List<ModelPriceDraft> drafts, @Nullable List<ModelPriceField> fields,
+            @Nullable Long expectedVersion) {
         var dao = handle.attach(ModelPriceDAO.class);
         long current = dao.findVersion(organizationId).orElse(0L);
         checkExpectedVersion(expectedVersion, current);
-        return unsaved(current, ModelPriceDiff.of(dao.findRows(organizationId), drafts));
+        var planned = plan(dao, organizationId, drafts, fields);
+        return unsaved(current, planned.diff(), planned.fieldDiff());
     }
 
-    private static ModelPriceReplaceResult unsaved(long version, ModelPriceDiff diff) {
-        return ModelPriceReplaceResult.builder().version(version).saved(false).diff(diff).warnings(List.of()).build();
+    @Builder(toBuilder = true)
+    private record Planned(@NonNull ModelPriceDiff diff, @NonNull ModelPriceFieldDiff fieldDiff) {
+    }
+
+    private Planned plan(ModelPriceDAO dao, String organizationId, List<ModelPriceDraft> drafts,
+            @Nullable List<ModelPriceField> fields) {
+        List<ModelPriceRow> storedRows = dao.findRows(organizationId);
+        List<ModelPriceFieldRow> storedFields = dao.findFields(organizationId);
+        List<ModelPriceDraft> complete = ModelPriceDiff.keepOmittedRates(storedRows, drafts);
+        List<ModelPriceField> remaining = fields == null
+                ? storedFields.stream().map(ModelPriceFieldRow::field).toList()
+                : fields;
+        var errors = CustomModelPriceValidator.checkRateFields(complete, remaining,
+                storedFields.stream().map(ModelPriceFieldRow::field).toList());
+        if (!errors.isEmpty()) {
+            throw new ModelPriceValidationException(CustomModelPriceValidator.Result.builder()
+                    .rows(List.of())
+                    .errors(errors)
+                    .warnings(List.of())
+                    .build());
+        }
+        var fieldDiff = fields == null
+                ? ModelPriceFieldDiff.NONE.toBuilder().unchanged(storedFields).build()
+                : ModelPriceFieldDiff.of(storedFields, fields);
+        return Planned.builder().diff(ModelPriceDiff.of(storedRows, complete)).fieldDiff(fieldDiff).build();
+    }
+
+    private static List<String> ratesJson(List<ModelPriceDraft> drafts) {
+        // Stream.toList, as a row with no rates binds NULL and List.copyOf would refuse it.
+        return drafts.stream().map(draft -> CustomRatesColumn.toJson(draft.price().customRates())).toList();
+    }
+
+    private static ModelPriceReplaceResult unsaved(long version, ModelPriceDiff diff,
+            ModelPriceFieldDiff fieldDiff) {
+        return ModelPriceReplaceResult.builder()
+                .version(version)
+                .saved(false)
+                .diff(diff)
+                .fieldDiff(fieldDiff)
+                .warnings(List.of())
+                .build();
     }
 
     private void checkExpectedVersion(@Nullable Long expectedVersion, long current) {
@@ -113,8 +189,32 @@ class ModelPriceStore {
         return entries;
     }
 
+    private List<ModelPriceHistoryEntry> fieldHistoryOf(ModelPriceFieldDiff diff, List<UUID> createdIds) {
+        var entries = new ArrayList<ModelPriceHistoryEntry>();
+        for (int i = 0; i < createdIds.size(); i++) {
+            entries.add(historyEntry(createdIds.get(i), ModelPriceHistoryAction.CREATED, ModelPriceHistoryEntity.FIELD)
+                    .afterRow(ModelPriceHistorySnapshot.fieldJsonOf(diff.created().get(i)))
+                    .build());
+        }
+        diff.updated().forEach(change -> entries.add(
+                historyEntry(change.before().id(), ModelPriceHistoryAction.UPDATED, ModelPriceHistoryEntity.FIELD)
+                        .beforeRow(ModelPriceHistorySnapshot.fieldJsonOf(change.before().field()))
+                        .afterRow(ModelPriceHistorySnapshot.fieldJsonOf(change.after()))
+                        .build()));
+        diff.deleted().forEach(row -> entries.add(
+                historyEntry(row.id(), ModelPriceHistoryAction.DELETED, ModelPriceHistoryEntity.FIELD)
+                        .beforeRow(ModelPriceHistorySnapshot.fieldJsonOf(row.field()))
+                        .build()));
+        return entries;
+    }
+
     private ModelPriceHistoryEntry.ModelPriceHistoryEntryBuilder historyEntry(UUID rowId,
             ModelPriceHistoryAction action) {
-        return ModelPriceHistoryEntry.builder().id(newId.get()).rowId(rowId).action(action);
+        return historyEntry(rowId, action, ModelPriceHistoryEntity.PRICE);
+    }
+
+    private ModelPriceHistoryEntry.ModelPriceHistoryEntryBuilder historyEntry(UUID rowId,
+            ModelPriceHistoryAction action, ModelPriceHistoryEntity entity) {
+        return ModelPriceHistoryEntry.builder().id(newId.get()).rowId(rowId).action(action).entity(entity);
     }
 }

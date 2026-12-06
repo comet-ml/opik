@@ -28,6 +28,7 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.time.Duration;
+import java.util.List;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
@@ -61,6 +62,12 @@ public interface ModelPriceService {
      * its prices fail, rather than answering with built-in prices as if the organization had no rows.
      */
     Mono<CustomModelPriceResolution> resolve(CustomModelPriceResolveRequest request);
+
+    /** {@link #resolve} for several spans, priced with one load of the layers. */
+    Mono<List<CustomModelPriceResolution>> resolveAll(List<CustomModelPriceResolveRequest> requests);
+
+    /** Whether the organization can define priced fields and set custom rates. */
+    boolean isCustomRatesEnabled(String organizationId);
 }
 
 @Singleton
@@ -99,10 +106,12 @@ class ModelPriceServiceImpl implements ModelPriceService {
         return Math.toIntExact(Math.max(1, Math.ceilDiv(loadTimeout.toMillis(), 1000)));
     }
 
+    // The key's version changed when the cached list gained fields and custom rates, so a node running the previous
+    // release never reads a list it can't deserialize, and this one never reads a list without them.
     // Returning a value even for an organization with no rows matters: the cache never stores an empty Mono, and most
     // organizations have no rows, so every batch would otherwise read MySQL.
     @Override
-    @Cacheable(name = CACHE_NAME, key = "'organization-' + $organizationId", returnType = ModelPriceList.class)
+    @Cacheable(name = CACHE_NAME, key = "'organization-v2-' + $organizationId", returnType = ModelPriceList.class)
     public Mono<ModelPriceList> findOrganizationList(@NonNull String organizationId) {
         return Offload.blocking(() -> transactionTemplate.inTransaction(READ_ONLY, handle -> {
             // A caller that times out only stops waiting, so without this a slow query would keep its connection
@@ -116,10 +125,10 @@ class ModelPriceServiceImpl implements ModelPriceService {
             @NonNull ModelPriceReplaceRequest request,
             @NonNull String userName) {
         return Offload.blocking(() -> {
-            var validation = validate(request);
+            var validation = validate(organizationId, request);
             var saved = transactionTemplate.inTransaction(WRITE, handle -> {
-                var result = store.replaceAll(handle, organizationId, validation.rows(), request.expectedVersion(),
-                        userName);
+                var result = store.replaceAll(handle, organizationId, validation.rows(), validation.fields(),
+                        request.expectedVersion(), userName);
                 return SavedList.builder()
                         .result(result.toBuilder().warnings(validation.warnings()).build())
                         .list(store.load(handle, organizationId))
@@ -143,7 +152,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
     // the cache at once and each read MySQL. Not private, or Guice can't intercept it and nothing is written. A Mono,
     // so the write happens before the response goes out. A read that loaded the old list before this save committed
     // can still overwrite it, until the model_prices TTL ends it.
-    @CachePut(name = CACHE_NAME, key = "'organization-' + $organizationId")
+    @CachePut(name = CACHE_NAME, key = "'organization-v2-' + $organizationId")
     Mono<ModelPriceList> cacheList(String organizationId, ModelPriceList list) {
         return Mono.just(list);
     }
@@ -152,9 +161,9 @@ class ModelPriceServiceImpl implements ModelPriceService {
     public Mono<ModelPriceReplaceResult> previewReplaceAll(@NonNull String organizationId,
             @NonNull ModelPriceReplaceRequest request) {
         return Offload.blocking(() -> {
-            var validation = validate(request);
+            var validation = validate(organizationId, request);
             return transactionTemplate.inTransaction(READ_ONLY, handle -> store.previewReplaceAll(handle,
-                    organizationId, validation.rows(), request.expectedVersion()))
+                    organizationId, validation.rows(), validation.fields(), request.expectedVersion()))
                     .toBuilder()
                     .warnings(validation.warnings())
                     .build();
@@ -185,7 +194,8 @@ class ModelPriceServiceImpl implements ModelPriceService {
             return Mono.just(PriceLayers.BUILT_IN_ONLY);
         }
         return organizationResolver.organizationIdOrError()
-                .flatMap(organizationId -> findOrganizationList(organizationId).map(ModelPriceList::toLayers))
+                .flatMap(organizationId -> findOrganizationList(organizationId)
+                        .map(list -> list.toLayers(featureFlags.isCustomRatesEnabled(organizationId))))
                 .defaultIfEmpty(PriceLayers.NO_ORGANIZATION);
     }
 
@@ -211,8 +221,21 @@ class ModelPriceServiceImpl implements ModelPriceService {
         return loadLayers().map(layers -> ModelPriceExplainer.explain(request, layers));
     }
 
-    private CustomModelPriceValidator.Result validate(ModelPriceReplaceRequest request) {
-        var validation = CustomModelPriceValidator.validate(request.rows());
+    @Override
+    public Mono<List<CustomModelPriceResolution>> resolveAll(@NonNull List<CustomModelPriceResolveRequest> requests) {
+        return loadLayers().map(layers -> requests.stream()
+                .map(request -> ModelPriceExplainer.explain(request, layers))
+                .toList());
+    }
+
+    @Override
+    public boolean isCustomRatesEnabled(@NonNull String organizationId) {
+        return featureFlags.isCustomRatesEnabled(organizationId);
+    }
+
+    private CustomModelPriceValidator.Result validate(String organizationId, ModelPriceReplaceRequest request) {
+        var validation = CustomModelPriceValidator.validate(request.rows(), request.fields(),
+                featureFlags.isCustomRatesEnabled(organizationId));
         if (!validation.isValid()) {
             throw new ModelPriceValidationException(validation);
         }

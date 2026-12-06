@@ -5,11 +5,32 @@ import lombok.NonNull;
 
 import java.util.List;
 
-/** An organization's saved rows and the list version they make up; cached, so it holds plain data only. */
+/**
+ * An organization's saved rows and priced fields, and the list version they make up; cached, so it holds plain data
+ * only.
+ */
 @Builder(toBuilder = true)
-public record ModelPriceList(@NonNull String organizationId, long version, @NonNull List<CustomModelPrice> rows) {
+public record ModelPriceList(@NonNull String organizationId, long version, @NonNull List<CustomModelPrice> rows,
+        List<ModelPriceField> fields) {
+
+    public ModelPriceList {
+        fields = fields == null ? List.of() : List.copyOf(fields);
+    }
 
     public PriceLayers toLayers() {
-        return PriceLayers.of(organizationId, version, rows);
+        return toLayers(true);
+    }
+
+    /**
+     * With custom rates off for the organization, its saved fields and rates stay stored but price nothing: the rows
+     * are layered without their rates, so spans are priced as before custom rates.
+     */
+    public PriceLayers toLayers(boolean customRatesEnabled) {
+        if (customRatesEnabled) {
+            return PriceLayers.of(organizationId, version, rows, fields);
+        }
+        return PriceLayers.of(organizationId, version, rows.stream()
+                .map(row -> row.hasCustomRates() ? row.toBuilder().customRates(List.of()).build() : row)
+                .toList(), List.of());
     }
 }

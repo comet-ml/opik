@@ -98,7 +98,8 @@ class CustomModelPriceValidatorTest {
     }
 
     private static ModelPriceDraft valid(CustomModelPrice price) {
-        return ModelPriceDraft.builder().price(price).build();
+        // Rows sent without custom_rates keep the saved ones.
+        return ModelPriceDraft.builder().price(price).customRatesOmitted(true).build();
     }
 
     private static Problem problem(Integer row, String field, Code code, String message) {
@@ -261,7 +262,8 @@ class CustomModelPriceValidatorTest {
                 input.toPlainString(), "output_price", outputText, "note", note));
 
         assertResult(result, accepted(List.of(ModelPriceDraft.builder().price(fixed(model, "openai", input, output))
-                .note(note).build()), problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(model, "'openai'"))));
+                .note(note).customRatesOmitted(true).build()),
+                problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(model, "'openai'"))));
     }
 
     private static Stream<Arguments> invalidRows() {
@@ -311,7 +313,7 @@ class CustomModelPriceValidatorTest {
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "input_price", 1, longText, 1),
                         echoedLongText, Code.UNKNOWN_FIELD, "Unknown field '%s'".formatted(echoedLongText)),
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed"),
-                        null, Code.NO_PRICE, "A fixed row needs at least one price"),
+                        null, Code.NO_PRICE, "A fixed row needs at least one price or custom rate"),
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "input_price", 1,
                         "alias_of", target("gpt-4o", null)),
                         "alias_of", Code.FIELD_NOT_FOR_KIND, "A fixed row can't have alias_of"),
@@ -560,6 +562,7 @@ class CustomModelPriceValidatorTest {
                                 "input_price", gpt5MiniInput, "note", note)),
                         List.of(ModelPriceDraft.builder().price(fixed("gpt-5-mini", "openai", gpt5MiniInput, null))
                                 .note(note)
+                                .customRatesOmitted(true)
                                 .build()),
                         List.of()));
     }
