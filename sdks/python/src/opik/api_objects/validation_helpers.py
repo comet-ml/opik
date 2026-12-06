@@ -1,10 +1,14 @@
 import logging
-from typing import Any, Optional, cast, Union, Dict
+import threading
+from typing import Any, Optional, cast, Union, Dict, List
 
 from ..types import BatchFeedbackScoreDict
 from ..validation import feedback_score as feedback_score_validator
-from .. import logging_messages, llm_usage
+from .. import dict_utils, logging_messages, llm_usage
 from opik.types import LLMProvider
+
+_dropped_float_usage_lock = threading.Lock()
+_dropped_float_usage_reported = False
 
 
 def _is_already_backend_format(usage: Dict[str, Any]) -> bool:
@@ -18,6 +22,16 @@ def _is_already_backend_format(usage: Dict[str, Any]) -> bool:
 
 
 def validate_and_parse_usage(
+    usage: Any,
+    logger: logging.Logger,
+    provider: Optional[Union[LLMProvider, str]],
+) -> Optional[Dict[str, int]]:
+    parsed = _parse_usage(usage=usage, logger=logger, provider=provider)
+    _warn_once_if_float_usage_dropped(usage=usage, parsed=parsed, logger=logger)
+    return parsed
+
+
+def _parse_usage(
     usage: Any,
     logger: logging.Logger,
     provider: Optional[Union[LLMProvider, str]],
@@ -69,6 +83,50 @@ def _parse_usage_of_unknown_provider(
             exc_info=True,
         )
         return None
+
+
+def _warn_once_if_float_usage_dropped(
+    usage: Any, parsed: Optional[Dict[str, int]], logger: logging.Logger
+) -> None:
+    """Warns, once per process, when a usage value was dropped for being a float.
+
+    The backend stores usage as whole numbers, so parsing keeps only ints. A float
+    such as ``12.5`` seconds used to vanish without a word, and the span was then
+    priced as if that usage never happened. Only the keys are logged, never the
+    values: usage is arbitrary caller data.
+    """
+    global _dropped_float_usage_reported
+
+    if _dropped_float_usage_reported or not isinstance(usage, dict):
+        return
+
+    dropped = _dropped_float_keys(usage=usage, parsed=parsed or {})
+    if not dropped:
+        return
+
+    with _dropped_float_usage_lock:
+        if _dropped_float_usage_reported:
+            return
+        _dropped_float_usage_reported = True
+
+    logger.warning(logging_messages.FLOAT_USAGE_VALUES_DROPPED, ", ".join(dropped))
+
+
+def _dropped_float_keys(usage: Dict[str, Any], parsed: Dict[str, int]) -> List[str]:
+    try:
+        flat = dict_utils.flatten_dict(d=usage, parent_key="", delim=".")
+    except RecursionError:
+        # Cyclic or very deep input: parsing already reports it, and a warning is
+        # not worth a second traceback.
+        return []
+
+    return sorted(
+        key
+        for key, value in flat.items()
+        if isinstance(value, float)
+        and key not in parsed
+        and f"original_usage.{key}" not in parsed
+    )
 
 
 def validate_feedback_score(
