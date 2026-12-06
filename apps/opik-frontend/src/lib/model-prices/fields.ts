@@ -1,0 +1,371 @@
+import type {
+  ModelPriceFieldDef,
+  ModelPriceList,
+  ModelPriceProblem,
+  ModelPriceRate,
+  ModelPriceReplace,
+  ModelPriceRow,
+} from "./types";
+import { canonicalPrice, isDecimal, toEditableRow } from "./rows";
+import { describeRatePer } from "./units";
+
+// The backend's limits (PricedFieldChecks). It checks them again on save, so these only catch a mistake early.
+export const MAX_FIELDS = 50;
+export const MAX_RATES_PER_ROW = 20;
+export const MAX_FIELD_KEY_LENGTH = 100;
+export const MAX_LABEL_LENGTH = 100;
+export const MAX_FIELD_NOTE_LENGTH = 500;
+export const MAX_RATE_PER = 1_000_000_000;
+export const MAX_RATE = 1_000_000;
+export const MAX_RATE_DECIMALS = 10;
+export const ORIGINAL_USAGE_PREFIX = "original_usage.";
+
+const FIELD_KEY_PATTERN = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/;
+const NAMESPACES = ["gen_ai.usage.", "llm.token_count."];
+
+// The usage keys Opik already bills as tokens, in the backend's normalized form. A field on one would bill those
+// tokens twice, so the backend refuses it.
+const RESERVED_USAGE_KEYS = new Set([
+  "input_tokens",
+  "output_tokens",
+  "prompt_tokens",
+  "completion_tokens",
+  "total_tokens",
+  "total",
+  "cache_creation_input_tokens",
+  "cache_read_input_tokens",
+  "cache_creation.input_tokens",
+  "cache_read.input_tokens",
+  "cache_creation_tokens",
+  "cache_read_tokens",
+  "cache_write_input_tokens",
+  "cache_write_tokens",
+  "cached_tokens",
+  "cached_content_token_count",
+  "candidates_token_count",
+  "prompt_token_count",
+  "thoughts_token_count",
+  "tool_use_prompt_token_count",
+  "total_token_count",
+  "prompt_cache_hit_tokens",
+  "prompt_cache_miss_tokens",
+  "generation_token_count",
+  "reasoning.output_tokens",
+  "completion_tokens_details.audio_tokens",
+  "completion_tokens_details.reasoning_tokens",
+  "completion_tokens_details.text_tokens",
+  "input_tokens_details.audio_tokens",
+  "input_tokens_details.cached_tokens",
+  "input_tokens_details.text_tokens",
+  "output_tokens_details.audio_tokens",
+  "output_tokens_details.reasoning_tokens",
+  "output_tokens_details.text_tokens",
+  "prompt_tokens_details.audio_tokens",
+  "prompt_tokens_details.cache_creation_tokens",
+  "prompt_tokens_details.cache_write_tokens",
+  "prompt_tokens_details.cached_tokens",
+  "prompt_tokens_details.text_tokens",
+  "completion_details.audio",
+  "completion_details.reasoning",
+  "prompt_details.audio",
+  "prompt_details.cache_read",
+  "prompt_details.cache_write",
+]);
+
+const text = (value?: string | null) => (value ?? "").trim();
+
+const problem = (
+  field: string | null,
+  code: string,
+  message: string,
+): ModelPriceProblem => ({ row: null, field, code, message });
+
+// What the backend saves for a key: "original_usage." dropped, as spans report usage under that prefix.
+export const canonicalFieldKey = (key: string) => {
+  const trimmed = key.trim();
+  return trimmed.startsWith(ORIGINAL_USAGE_PREFIX)
+    ? trimmed.slice(ORIGINAL_USAGE_PREFIX.length)
+    : trimmed;
+};
+
+// The usage parsers' normalization: camelCase and dashes to snake case, lower case, a namespace prefix dropped.
+export const normalizeFieldKey = (key: string) => {
+  const normalized = key
+    .split(".")
+    .map((segment) =>
+      segment
+        .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+        .replace(/-/g, "_")
+        .toLowerCase(),
+    )
+    .join(".");
+  const namespace = NAMESPACES.find(
+    (prefix) =>
+      normalized.startsWith(prefix) && normalized.length > prefix.length,
+  );
+  return namespace ? normalized.slice(namespace.length) : normalized;
+};
+
+// Built-in fields first, as the backend lists them, then the organization's own, by label.
+export const fieldsOf = (
+  list?: ModelPriceList | null,
+): ModelPriceFieldDef[] => [
+  ...(list?.built_in_fields ?? []).map((field) => ({
+    ...field,
+    built_in: true,
+  })),
+  ...[...(list?.fields ?? [])].sort((left, right) =>
+    left.label.localeCompare(right.label),
+  ),
+];
+
+export const fieldByKey = (fields: ModelPriceFieldDef[]) =>
+  new Map(fields.map((field) => [field.field_key, field]));
+
+// The fields as the replace request takes them: no ids or audit stamps, which the backend refuses.
+export const toEditableField = (
+  field: ModelPriceFieldDef,
+): ModelPriceFieldDef => {
+  const editable: ModelPriceFieldDef = {
+    field_key: canonicalFieldKey(field.field_key),
+    label: text(field.label),
+    category: field.category,
+    unit: field.unit,
+    rate_per: field.rate_per,
+    part_of: field.part_of,
+  };
+  const note = text(field.note);
+  if (note) editable.note = note;
+  return editable;
+};
+
+// A save of the organization's fields with every row as it is. Rows keep their rates, so a field still rated on
+// a row can't be removed: the backend names the rows.
+export const replaceFields = (
+  list: ModelPriceList,
+  fields: ModelPriceFieldDef[],
+): ModelPriceReplace => ({
+  rows: list.rows.map(toEditableRow),
+  fields: fields.map(toEditableField),
+  expected_version: list.version,
+});
+
+// The rows that rate a field, so the screen can say why it can't be removed yet.
+export const rowsRating = (rows: ModelPriceRow[], fieldKey: string) =>
+  rows.filter(
+    (row) =>
+      row.kind !== "alias" &&
+      (row.custom_rates ?? []).some((rate) => rate.field_key === fieldKey),
+  );
+
+export const validateFieldKey = (
+  key: string,
+  { forField }: { forField: boolean },
+): ModelPriceProblem | undefined => {
+  const canonical = canonicalFieldKey(key);
+  if (!canonical) {
+    return problem("field_key", "invalid_field_key", "Enter a usage key");
+  }
+  if (
+    canonical.length > MAX_FIELD_KEY_LENGTH ||
+    !FIELD_KEY_PATTERN.test(canonical)
+  ) {
+    return problem(
+      "field_key",
+      "invalid_field_key",
+      `Up to ${MAX_FIELD_KEY_LENGTH} letters, digits and underscores, in parts joined by dots`,
+    );
+  }
+  if (forField && RESERVED_USAGE_KEYS.has(normalizeFieldKey(canonical))) {
+    return problem(
+      "field_key",
+      "reserved_key",
+      "Opik already bills this key as tokens, so a field on it would bill them twice",
+    );
+  }
+  return undefined;
+};
+
+export const validateField = (
+  field: ModelPriceFieldDef,
+  others: ModelPriceFieldDef[],
+): ModelPriceProblem[] => {
+  const problems: ModelPriceProblem[] = [];
+  const add = (found?: ModelPriceProblem) => found && problems.push(found);
+  const key = canonicalFieldKey(field.field_key);
+  add(validateFieldKey(key, { forField: true }));
+  const clash = others.find(
+    (other) => canonicalFieldKey(other.field_key) === key,
+  );
+  if (key && clash) {
+    add(
+      problem(
+        "field_key",
+        clash.built_in ? "reserved_key" : "duplicate_field",
+        clash.built_in
+          ? "This is a built-in field: set its rate on a model without adding it"
+          : "Another field already reads this key",
+      ),
+    );
+  }
+  const label = text(field.label);
+  if (!label) add(problem("label", "missing_label", "Enter a name"));
+  if (label.length > MAX_LABEL_LENGTH) {
+    add(
+      problem(
+        "label",
+        "label_too_long",
+        `At most ${MAX_LABEL_LENGTH} characters`,
+      ),
+    );
+  }
+  if (
+    !Number.isInteger(field.rate_per) ||
+    field.rate_per < 1 ||
+    field.rate_per > MAX_RATE_PER
+  ) {
+    add(
+      problem(
+        "rate_per",
+        "invalid_rate_per",
+        `A whole number from 1 to ${MAX_RATE_PER.toLocaleString("en-US")}`,
+      ),
+    );
+  }
+  if (text(field.note).length > MAX_FIELD_NOTE_LENGTH) {
+    add(
+      problem(
+        "note",
+        "note_too_long",
+        `At most ${MAX_FIELD_NOTE_LENGTH} characters`,
+      ),
+    );
+  }
+  return problems;
+};
+
+export const validateRate = (
+  value?: string | null,
+): ModelPriceProblem | undefined => {
+  const trimmed = text(value);
+  if (!trimmed) return problem("rate", "missing_rate", "Enter a rate");
+  if (!isDecimal(trimmed)) {
+    return problem("rate", "not_a_number", "Type a plain number, like 0.01");
+  }
+  const canonical = canonicalPrice(trimmed);
+  if (canonical.startsWith("-")) {
+    return problem("rate", "negative_price", "Can't be negative");
+  }
+  if ((canonical.split(".")[1] ?? "").length > MAX_RATE_DECIMALS) {
+    return problem(
+      "rate",
+      "too_many_decimals",
+      `At most ${MAX_RATE_DECIMALS} decimals`,
+    );
+  }
+  if (Number(canonical) > MAX_RATE) {
+    return problem(
+      "rate",
+      "price_too_high",
+      `At most ${MAX_RATE.toLocaleString("en-US")}`,
+    );
+  }
+  return undefined;
+};
+
+// Problems with a row's rates, keyed custom_rates[i] as the backend reports them.
+export const validateRates = (
+  rates: ModelPriceRate[],
+  known: Map<string, ModelPriceFieldDef>,
+): ModelPriceProblem[] => {
+  const problems: ModelPriceProblem[] = [];
+  if (rates.length > MAX_RATES_PER_ROW) {
+    problems.push(
+      problem(
+        "custom_rates",
+        "too_many_rates",
+        `At most ${MAX_RATES_PER_ROW} custom rates`,
+      ),
+    );
+  }
+  const seen = new Set<string>();
+  rates.forEach((rate, index) => {
+    const path = `custom_rates[${index}]`;
+    const key = canonicalFieldKey(rate.field_key);
+    if (!key) {
+      problems.push(problem(path, "missing_field", "Pick a field"));
+    } else if (seen.has(key)) {
+      problems.push(problem(path, "duplicate_rate", "Already rated above"));
+    } else if (!known.has(key)) {
+      problems.push(
+        problem(path, "unknown_rate_field", "No field reads this key"),
+      );
+    }
+    seen.add(key);
+    const found = validateRate(rate.rate);
+    if (found) problems.push({ ...found, field: path });
+  });
+  return problems;
+};
+
+export const PART_OF_LABELS: Record<ModelPriceFieldDef["part_of"], string> = {
+  none: "Billed on its own",
+  input: "Part of the input tokens",
+  output: "Part of the output tokens",
+};
+
+// "$0.01 per second", "$10 per 1K requests".
+export const describeFieldRate = (
+  rate: string,
+  field: Pick<ModelPriceFieldDef, "rate_per" | "unit">,
+) =>
+  `$${canonicalPrice(rate)} per ${describeRatePer(field.rate_per, field.unit)}`;
+
+export const describeRates = (
+  rates: ModelPriceRate[] | null | undefined,
+  fields: Map<string, ModelPriceFieldDef>,
+) =>
+  (rates ?? []).map((rate) => {
+    const field = fields.get(rate.field_key);
+    return field
+      ? `${field.label.toLowerCase()} ${describeFieldRate(rate.rate, field)}`
+      : `${rate.field_key} ${canonicalPrice(rate.rate)}`;
+  });
+
+const FIELD_PARTS: (keyof ModelPriceFieldDef)[] = [
+  "label",
+  "category",
+  "unit",
+  "rate_per",
+  "part_of",
+  "note",
+];
+
+export const describeFieldChanges = (
+  before: ModelPriceFieldDef,
+  after: ModelPriceFieldDef,
+): string[] => {
+  const from = toEditableField(before);
+  const to = toEditableField(after);
+  const lines: string[] = [];
+  FIELD_PARTS.forEach((part) => {
+    if (from[part] === to[part]) return;
+    if (part === "note") {
+      lines.push("note changed");
+    } else if (part === "rate_per") {
+      lines.push(
+        `quoted per ${describeRatePer(from.rate_per, from.unit)} → ${describeRatePer(to.rate_per, to.unit)}`,
+      );
+    } else if (part === "part_of") {
+      lines.push(
+        `${PART_OF_LABELS[from.part_of].toLowerCase()} → ${PART_OF_LABELS[to.part_of].toLowerCase()}`,
+      );
+    } else {
+      lines.push(`${part.replace("_", " ")} ${from[part]} → ${to[part]}`);
+    }
+  });
+  return lines;
+};
+
+export const fieldLabel = (field: ModelPriceFieldDef) =>
+  `field ${field.label} (${canonicalFieldKey(field.field_key)})`;

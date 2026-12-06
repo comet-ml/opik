@@ -2270,4 +2270,241 @@ describe("CostCenterTab", () => {
       expect(mutateAsync).not.toHaveBeenCalled();
     });
   });
+
+  describe("custom rates", () => {
+    const WEB_SEARCH = {
+      id: "field-1",
+      field_key: "web_search_requests",
+      label: "Web searches",
+      category: "request" as const,
+      unit: "request" as const,
+      rate_per: 1000,
+      part_of: "none" as const,
+    };
+    const AUDIO = {
+      field_key: "audio_input_tokens",
+      label: "Audio input tokens",
+      category: "audio" as const,
+      unit: "token" as const,
+      rate_per: 1_000_000,
+      part_of: "input" as const,
+      built_in: true,
+    };
+    const withRates = (enabled = true) => {
+      listState.current = {
+        ...LIST,
+        rows: [
+          {
+            ...LIST.rows[0],
+            custom_rates: enabled
+              ? [{ field_key: "web_search_requests", rate: "10" }]
+              : undefined,
+          },
+          ...LIST.rows.slice(1),
+        ],
+        fields: enabled ? [WEB_SEARCH] : undefined,
+        built_in_fields: enabled ? [AUDIO] : undefined,
+        custom_rates_enabled: enabled,
+      };
+    };
+    const saveDrawer = async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+    };
+
+    it("shows no fields switch or rates while custom rates are off", () => {
+      withRates(false);
+      renderTab(ADMIN);
+
+      expect(screen.queryByText("Priced fields")).toBeNull();
+      expect(
+        screen.queryByRole("columnheader", { name: /Custom rates/ }),
+      ).toBeNull();
+      openRow("gpt-4o");
+      expect(screen.queryByTestId("custom-rates")).toBeNull();
+    });
+
+    it("sends no rates while custom rates are off, so the saved ones are kept", async () => {
+      withRates(false);
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+      await saveDrawer();
+
+      expect(sentRows()[0]).not.toHaveProperty("custom_rates");
+    });
+
+    it("shows a model's rates in the table", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      expect(
+        within(rowOf("gpt-4o")).getByText("web_search_requests 10"),
+      ).toBeInTheDocument();
+    });
+
+    it("changes a model's rate in its drawer", async () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      const section = screen.getByTestId("custom-rates");
+      expect(section).toHaveTextContent(
+        "$ per 1K requests of web_search_requests",
+      );
+      fireEvent.change(
+        within(section).getByRole("textbox", { name: "Rate for Web searches" }),
+        { target: { value: "12.50" } },
+      );
+      await saveDrawer();
+
+      expect(sentRows()[0].custom_rates).toEqual([
+        { field_key: "web_search_requests", rate: "12.5" },
+      ]);
+    });
+
+    it("adds a rate on the next field and says it is carved out of the tokens", async () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      const section = screen.getByTestId("custom-rates");
+      fireEvent.click(
+        within(section).getByRole("button", { name: "Add custom rate" }),
+      );
+      expect(section).toHaveTextContent(
+        "Part of the input tokens, so they're taken out of that line",
+      );
+      fireEvent.change(
+        within(section).getByRole("textbox", {
+          name: "Rate for Audio input tokens",
+        }),
+        { target: { value: "40" } },
+      );
+      await saveDrawer();
+
+      expect(sentRows()[0].custom_rates).toEqual([
+        { field_key: "audio_input_tokens", rate: "40" },
+        { field_key: "web_search_requests", rate: "10" },
+      ]);
+    });
+
+    it("clears a model's rates with an empty list", async () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Remove Web searches rate" }),
+      );
+      await saveDrawer();
+
+      expect(sentRows()[0].custom_rates).toEqual([]);
+    });
+
+    it("stops a rate with no number before saving", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Rate for Web searches" }),
+        { target: { value: "" } },
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        within(screen.getByTestId("custom-rates")).getByText("Enter a rate"),
+      ).toBeInTheDocument();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("lists built-in and organization fields, and won't remove one a model rates", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByText("Priced fields"));
+      const panel = screen.getByTestId("priced-fields-panel");
+      expect(within(panel).getByText("Audio input tokens")).toBeInTheDocument();
+      expect(within(panel).getByText("Built-in")).toBeInTheDocument();
+      expect(within(panel).getByText("1 model")).toBeInTheDocument();
+      expect(
+        within(panel).getByRole("button", { name: "Remove Web searches" }),
+      ).toBeDisabled();
+      expect(
+        within(panel).queryByRole("button", {
+          name: "Edit Audio input tokens",
+        }),
+      ).toBeNull();
+    });
+
+    it("adds a field with every row kept as it is", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+      fireEvent.change(screen.getByLabelText("Usage key"), {
+        target: { value: "original_usage.audio_seconds" },
+      });
+      fireEvent.change(screen.getByLabelText("Name"), {
+        target: { value: "Audio seconds" },
+      });
+      fireEvent.change(screen.getByLabelText("Rates are quoted per"), {
+        target: { value: "1" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      const { request } = mutateAsync.mock.lastCall![0];
+      expect(request.fields).toEqual([
+        {
+          field_key: "web_search_requests",
+          label: "Web searches",
+          category: "request",
+          unit: "request",
+          rate_per: 1000,
+          part_of: "none",
+        },
+        {
+          field_key: "audio_seconds",
+          label: "Audio seconds",
+          category: "request",
+          unit: "request",
+          rate_per: 1,
+          part_of: "none",
+        },
+      ]);
+      expect(request.rows[0].custom_rates).toEqual([
+        { field_key: "web_search_requests", rate: "10" },
+      ]);
+    });
+
+    it("refuses a field on a key Opik already bills as tokens", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+      fireEvent.change(screen.getByLabelText("Usage key"), {
+        target: { value: "promptTokens" },
+      });
+      fireEvent.change(screen.getByLabelText("Name"), {
+        target: { value: "Prompt" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+
+      expect(
+        screen.getByText(/already bills this key as tokens/),
+      ).toBeVisible();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+  });
 });

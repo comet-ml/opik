@@ -1,0 +1,150 @@
+import React from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { Button } from "@/ui/button";
+import { Input } from "@/ui/input";
+import SelectBox from "@/shared/SelectBox/SelectBox";
+import {
+  MAX_RATES_PER_ROW,
+  ModelPriceFieldDef,
+  ModelPriceProblem,
+  PART_OF_LABELS,
+  describeFieldRate,
+  describeRatePer,
+} from "@/lib/model-prices";
+
+export type RateLine = {
+  id: number;
+  fieldKey: string;
+  rate: string;
+};
+
+type CustomRatesEditorProps = {
+  lines: RateLine[];
+  fields: ModelPriceFieldDef[];
+  readOnly: boolean;
+  // Problems the save found, each on the line whose field it names; problemsOf answers them for a line.
+  problemsOf: (line: RateLine) => ModelPriceProblem[];
+  generalProblems: ModelPriceProblem[];
+  onAdd: () => void;
+  onChange: (id: number, changes: Partial<RateLine>) => void;
+  onRemove: (id: number) => void;
+};
+
+const CustomRatesEditor: React.FC<CustomRatesEditorProps> = ({
+  lines,
+  fields,
+  readOnly,
+  problemsOf,
+  generalProblems,
+  onAdd,
+  onChange,
+  onRemove,
+}) => {
+  const byKey = new Map(fields.map((field) => [field.field_key, field]));
+  const used = new Set(lines.map((line) => line.fieldKey));
+  const canAdd =
+    !readOnly &&
+    lines.length < MAX_RATES_PER_ROW &&
+    fields.some((field) => !used.has(field.field_key));
+
+  if (readOnly) {
+    if (!lines.length) return null;
+    return (
+      <div className="space-y-1.5" data-testid="custom-rates">
+        <h4 className="comet-body-s-accented">Custom rates</h4>
+        {lines.map((line) => {
+          const field = byKey.get(line.fieldKey);
+          return (
+            <p key={line.id} className="comet-body-s">
+              {field
+                ? `${field.label}: ${describeFieldRate(line.rate, field)}`
+                : `${line.fieldKey}: ${line.rate}`}
+            </p>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2" data-testid="custom-rates">
+      <div className="space-y-0.5">
+        <h4 className="comet-body-s-accented">Custom rates</h4>
+        <p className="comet-body-xs text-light-slate">
+          Bill what a span reports beyond tokens, like web searches or audio
+          seconds. A field without a rate here costs nothing on this model.
+        </p>
+      </div>
+      {lines.map((line) => {
+        const field = byKey.get(line.fieldKey);
+        const options = fields
+          .filter(
+            (option) =>
+              option.field_key === line.fieldKey || !used.has(option.field_key),
+          )
+          .map((option) => ({
+            value: option.field_key,
+            label: option.label,
+            description: option.field_key,
+          }));
+        return (
+          <div key={line.id} className="space-y-1">
+            <div className="grid grid-cols-[minmax(0,1fr)_140px_32px] items-center gap-2">
+              <SelectBox
+                value={line.fieldKey}
+                onChange={(fieldKey: string) => onChange(line.id, { fieldKey })}
+                options={options}
+                placeholder="Pick a field"
+                testId={`custom-rate-field-${line.id}`}
+              />
+              <Input
+                aria-label={`Rate for ${field?.label ?? "this field"}`}
+                inputMode="decimal"
+                placeholder="0.00"
+                value={line.rate}
+                onChange={(event) =>
+                  onChange(line.id, { rate: event.target.value })
+                }
+              />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Remove ${field?.label ?? "this"} rate`}
+                onClick={() => onRemove(line.id)}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            </div>
+            {field && (
+              <p className="comet-body-xs text-light-slate">
+                {`$ per ${describeRatePer(field.rate_per, field.unit)} of ${
+                  field.field_key
+                }`}
+                {field.part_of !== "none" &&
+                  ` · ${PART_OF_LABELS[field.part_of]}, so they're taken out of that line and billed at this rate instead`}
+              </p>
+            )}
+            {problemsOf(line).map((problem, i) => (
+              <p key={i} className="comet-body-xs text-destructive">
+                {problem.message}
+              </p>
+            ))}
+          </div>
+        );
+      })}
+      {generalProblems.map((problem, i) => (
+        <p key={i} className="comet-body-xs text-destructive">
+          {problem.message}
+        </p>
+      ))}
+      {canAdd && (
+        <Button variant="outline" size="sm" onClick={onAdd}>
+          <Plus className="mr-1.5 size-3.5" />
+          Add custom rate
+        </Button>
+      )}
+    </div>
+  );
+};
+
+export default CustomRatesEditor;
