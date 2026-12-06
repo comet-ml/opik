@@ -5,13 +5,21 @@ import { ModelPriceResolution } from "@/lib/model-prices";
 import SpanCostBreakdown from "./SpanCostBreakdown";
 import ThreadCostBreakdown from "./ThreadCostBreakdown";
 
-const { resolve, threadSpans } = vi.hoisted(() => ({
+const { resolve, resolveBatch, threadSpans } = vi.hoisted(() => ({
   resolve: vi.fn(),
+  resolveBatch: vi.fn(),
   threadSpans: vi.fn(),
 }));
 
 vi.mock("@/api/model-prices/useModelPriceResolve", () => ({
   default: (request: unknown) => resolve(request),
+}));
+
+vi.mock("@/api/model-prices/useModelPriceResolveBatch", () => ({
+  default: (requests: unknown, options: { enabled?: boolean }) =>
+    options?.enabled
+      ? resolveBatch(requests)
+      : { data: undefined, isPending: true, isError: false },
 }));
 
 vi.mock("@/api/model-prices/useBuiltInPrices", () => ({
@@ -285,5 +293,143 @@ describe("ThreadCostBreakdown", () => {
 
     expect(screen.getByText("Prices used when these spans ran")).toBeTruthy();
     expect(screen.getByText("$0.0000216")).toBeTruthy();
+  });
+});
+
+// gpt-4.1-mini at $0.12 input per 1M, billing 40 audio input tokens inside the input at $40 per 1M and web searches
+// at $10 per 1K requests.
+const AUDIO_LINE = {
+  field_key: "audio_input_tokens",
+  label: "Audio input tokens",
+  unit: "token" as const,
+  rate: "40",
+  rate_per: 1_000_000,
+  part_of: "input" as const,
+  amount: 40,
+  billed: 40,
+  cost: "0.0016",
+  text_credit: "0.0000048",
+  capped: false,
+};
+
+const searchLine = (searches: number) => ({
+  field_key: "web_search_requests",
+  label: "Web searches",
+  unit: "request" as const,
+  rate: "10",
+  rate_per: 1000,
+  part_of: "none" as const,
+  amount: searches,
+  billed: searches,
+  cost: String((searches * 10) / 1000),
+  text_credit: "0",
+  capped: false,
+});
+
+const customRated = (searches: number): ModelPriceResolution => ({
+  ...OVERRIDE,
+  // 50 text input tokens × $0.12 + 1 output × $0.6 per 1M, plus the custom rates.
+  cost: String(0.000006 + 0.0000006 + 0.0016 + (searches * 10) / 1000),
+  match: {
+    provider: "openai",
+    name_form: "exact",
+    row: {
+      ...OVERRIDE.match!.row!,
+      custom_rates: [
+        { field_key: "audio_input_tokens", rate: "40" },
+        { field_key: "web_search_requests", rate: "10" },
+      ],
+    },
+  },
+  unit_lines: [AUDIO_LINE, searchLine(searches)],
+});
+
+describe("custom rates in the cost breakdown", () => {
+  beforeEach(() => {
+    resolve.mockReset();
+    resolveBatch.mockReset();
+  });
+
+  it("shows what each custom rate added to a span", () => {
+    const priced = customRated(3);
+    resolve.mockReturnValue({ data: priced, isPending: false });
+    render(
+      <SpanCostBreakdown
+        span={{ ...span, total_estimated_cost: Number(priced.cost) }}
+      />,
+    );
+
+    expect(screen.getByText("Custom rate")).toBeTruthy();
+    expect(screen.getByText("Web searches")).toBeTruthy();
+    expect(screen.getByText("3 requests")).toBeTruthy();
+    expect(screen.getByText("$10 / 1K requests")).toBeTruthy();
+    expect(screen.getByText("$0.03")).toBeTruthy();
+    expect(screen.getByText("$40 / 1M tokens")).toBeTruthy();
+    expect(screen.getByText("50")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "† Leaves out the tokens a custom rate below bills instead.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/may not add up/)).toBeNull();
+
+    fireEvent.click(screen.getByText("Calculation details"));
+
+    expect(screen.getByText("3 × $10 ÷ 1,000 = $0.03")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Audio input tokens are counted in the input tokens, so they're taken out of that line and billed at this rate instead.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("prices a group's spans one by one when the row has custom rates", () => {
+    resolve.mockReturnValue({ data: customRated(3), isPending: false });
+    resolveBatch.mockReturnValue({
+      data: [customRated(3), customRated(5)],
+      isPending: false,
+      isError: false,
+    });
+    threadSpans.mockReturnValue({
+      spans: [
+        { ...span, total_estimated_cost: Number(customRated(3).cost) },
+        {
+          ...span,
+          id: "span-2",
+          total_estimated_cost: Number(customRated(5).cost),
+        },
+      ],
+      isPending: false,
+      isError: false,
+      isTruncated: false,
+      tracesShown: 1,
+      tracesTotal: 1,
+    });
+
+    render(<ThreadCostBreakdown projectId="p" threadId="t" cost={0.0832} />);
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(resolveBatch).toHaveBeenCalledTimes(1);
+    expect(resolveBatch.mock.calls[0][0]).toHaveLength(2);
+    expect(screen.getByText("8 requests")).toBeTruthy();
+    expect(screen.getByText("Still current", { exact: false })).toBeTruthy();
+  });
+
+  it("doesn't price spans one by one for a row without custom rates", () => {
+    resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
+    threadSpans.mockReturnValue({
+      spans: [span],
+      isPending: false,
+      isError: false,
+      isTruncated: false,
+      tracesShown: 1,
+      tracesTotal: 1,
+    });
+
+    render(<ThreadCostBreakdown projectId="p" threadId="t" cost={0.0000114} />);
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(resolveBatch).not.toHaveBeenCalled();
+    expect(screen.queryByText("Custom rate")).toBeNull();
   });
 });
