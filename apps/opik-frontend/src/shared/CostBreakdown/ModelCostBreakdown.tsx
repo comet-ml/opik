@@ -6,16 +6,19 @@ import {
   describeMismatch,
   describeVersionChange,
   groupSpanCosts,
+  hasCustomRates,
   needsBuiltInPrices,
   priceGroup,
   priceTypeOf,
   usageForPrices,
+  usageRequestOf,
   visibleLines,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
 import { formatTokens } from "./format";
 import { Span } from "@/types/traces";
 import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
+import useModelPriceResolveBatch from "@/api/model-prices/useModelPriceResolveBatch";
 import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
 import CostCard, { CostNote } from "./CostCard";
 import CostLinesTable from "./CostLinesTable";
@@ -48,6 +51,20 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
   const { data: builtIns } = useBuiltInPrices({
     enabled: Boolean(resolution && needsBuiltInPrices(resolution)),
   });
+  // Custom rates charge each span for its own usage, so the spans are priced one by one only when the row has them.
+  const needsSpanPrices = Boolean(resolution && hasCustomRates(resolution));
+  const spanRequests = useMemo(
+    () =>
+      group.spans.map((span) => ({
+        model: group.model,
+        provider: group.provider || undefined,
+        usage: usageRequestOf(span.usage),
+      })),
+    [group],
+  );
+  const spanPrices = useModelPriceResolveBatch(spanRequests, {
+    enabled: needsSpanPrices,
+  });
 
   if (!group.model) {
     return (
@@ -56,12 +73,18 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
       </CostNote>
     );
   }
-  if (isError) {
+  if (isError || (needsSpanPrices && spanPrices.isError)) {
     return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
   }
-  if (isPending || !resolution) return <CostLinesSkeleton />;
+  if (isPending || !resolution || (needsSpanPrices && spanPrices.isPending)) {
+    return <CostLinesSkeleton />;
+  }
 
-  const breakdown = priceGroup(group, resolution);
+  const breakdown = priceGroup(
+    group,
+    resolution,
+    needsSpanPrices ? spanPrices.data : undefined,
+  );
   const spanCount = group.spans.length;
   const changedScope =
     breakdown.changedSpans === spanCount
@@ -115,8 +138,11 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
           } would cost ${formatExactCost(breakdown.today)} now.`}
         </CostNote>
       )}
-      {hasPrice && resolution.lines.length > 0 ? (
-        <CostLinesTable lines={visibleLines(breakdown.lines)} />
+      {hasPrice && (resolution.lines.length > 0 || breakdown.units.length) ? (
+        <CostLinesTable
+          lines={visibleLines(breakdown.lines)}
+          units={breakdown.units}
+        />
       ) : (
         <CostNote>No price applies to this model today.</CostNote>
       )}

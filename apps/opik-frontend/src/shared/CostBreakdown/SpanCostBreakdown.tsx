@@ -86,8 +86,11 @@ const SpanPrices: React.FC<SpanPricesProps> = ({
           {`Opik didn't record which prices this span used. The rates below are today's: this span would cost ${today} now.`}
         </CostNote>
       )}
-      {hasPrice && resolution.lines.length > 0 ? (
-        <CostLinesTable lines={visibleLines(breakdown.lines)} />
+      {hasPrice && (resolution.lines.length > 0 || breakdown.units.length) ? (
+        <CostLinesTable
+          lines={visibleLines(breakdown.lines)}
+          units={breakdown.units}
+        />
       ) : (
         <CostNote>No price applies to this model today.</CostNote>
       )}
