@@ -2,6 +2,7 @@ import logging
 
 import pytest
 
+from opik import llm_usage
 from opik.api_objects import validation_helpers
 
 LOGGER = logging.getLogger(__name__)
@@ -110,6 +111,54 @@ def test_float_usage__backend_format__dropped_key_warned(caplog):
     assert result == {"original_usage.prompt_tokens": 3}
     [record] = _warnings(caplog)
     assert "original_usage.audio_seconds" in record.getMessage()
+
+
+@pytest.mark.parametrize("provider", [None, "openai"])
+def test_float_usage__fractional_value_truncated__warned(caplog, provider):
+    # The token total survives as an int, but 12.5 -> 12 loses part of it.
+    with caplog.at_level(logging.WARNING):
+        result = validation_helpers.validate_and_parse_usage(
+            usage={"prompt_tokens": 12.5, "completion_tokens": 3, "total_tokens": 15},
+            logger=LOGGER,
+            provider=provider,
+        )
+
+    assert result["prompt_tokens"] == 12
+    [record] = _warnings(caplog)
+    message = record.getMessage()
+    assert "prompt_tokens" in message
+    assert "12.5" not in message
+
+
+def test_float_usage__opik_usage_with_float_extra__warned(caplog):
+    usage = llm_usage.build_opik_usage_from_unknown_provider(
+        {"prompt_tokens": 3, "completion_tokens": 2, "audio_seconds": 1.5}
+    )
+
+    with caplog.at_level(logging.WARNING):
+        result = validation_helpers.validate_and_parse_usage(
+            usage=usage, logger=LOGGER, provider=None
+        )
+
+    assert "original_usage.audio_seconds" not in result
+    [record] = _warnings(caplog)
+    message = record.getMessage()
+    assert "audio_seconds" in message
+    assert "1.5" not in message
+
+
+def test_no_float_usage__opik_usage_with_int_values__not_warned(caplog):
+    usage = llm_usage.build_opik_usage_from_unknown_provider(
+        {"prompt_tokens": 3, "completion_tokens": 2, "video_seconds": 8}
+    )
+
+    with caplog.at_level(logging.WARNING):
+        result = validation_helpers.validate_and_parse_usage(
+            usage=usage, logger=LOGGER, provider=None
+        )
+
+    assert result["original_usage.video_seconds"] == 8
+    assert _warnings(caplog) == []
 
 
 @pytest.mark.parametrize(
