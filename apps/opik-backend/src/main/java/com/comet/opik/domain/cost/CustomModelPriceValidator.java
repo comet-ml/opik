@@ -243,7 +243,7 @@ public class CustomModelPriceValidator {
 
     // Only a name with a "/" can differ from its saved form, and only when the whole name is already saved.
     private Optional<String> savedName(String sentModel, String rowProvider, Set<RowKey> savedKeys) {
-        String name = ModelPriceTable.normalizedModelName(sentModel);
+        String name = ModelPriceTable.trimmedLowerCaseModelName(sentModel);
         if (name.indexOf('/') == -1 || !savedKeys.contains(keyOf(name, rowProvider))) {
             return Optional.empty();
         }

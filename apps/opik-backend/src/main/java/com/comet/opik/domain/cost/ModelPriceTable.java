@@ -425,11 +425,11 @@ public class ModelPriceTable {
 
     // Rows are saved under this name and prefixedModelNames is keyed by it, so the two always agree.
     static String rowModelName(@NonNull String modelName) {
-        return normalizedModelName(parseModelName(modelName));
+        return trimmedLowerCaseModelName(parseModelName(modelName));
     }
 
     // A name's spelling with its provider prefix left on, as a row that is already saved keeps it.
-    static String normalizedModelName(@NonNull String modelName) {
+    static String trimmedLowerCaseModelName(@NonNull String modelName) {
         return modelName.trim().toLowerCase(Locale.ROOT);
     }
 
