@@ -303,7 +303,23 @@ export const validateRates = (
     }
     seen.add(key);
     const found = validateRate(rate.rate);
-    if (found) problems.push({ ...found, field: path });
+    const field = known.get(key);
+    if (found) {
+      problems.push({ ...found, field: path });
+    } else if (
+      field?.built_in &&
+      field.unit === "token" &&
+      Number(rate.rate) === 0
+    ) {
+      // As with a cache price, the backend bills audio or reasoning tokens as text at 0, so it refuses 0.
+      problems.push(
+        problem(
+          path,
+          "rate_not_positive",
+          "Must be above 0; remove the rate to keep the built-in price",
+        ),
+      );
+    }
   });
   return problems;
 };

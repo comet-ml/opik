@@ -280,6 +280,19 @@ describe("priced fields", () => {
     ]);
   });
 
+  it("refuses a rate of 0 on built-in token fields only", () => {
+    const known = fieldByKey(fieldsOf(list()));
+    expect(
+      validateRates(
+        [
+          { field_key: "audio_input_tokens", rate: "0" },
+          { field_key: "web_search_requests", rate: "0" },
+        ],
+        known,
+      ).map((problem) => [problem.field, problem.code]),
+    ).toEqual([["custom_rates[0]", "rate_not_positive"]]);
+  });
+
   it("describes rates with what they're quoted per", () => {
     expect(describeFieldRate("10.0", WEB_SEARCH)).toBe("$10 per 1K requests");
     expect(describeRates(ROW.custom_rates, fieldByKey([WEB_SEARCH]))).toEqual([
