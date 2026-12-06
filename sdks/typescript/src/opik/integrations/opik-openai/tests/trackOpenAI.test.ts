@@ -290,51 +290,51 @@ describe("trackOpenAI errors", () => {
   });
 });
 
+const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+  { role: "user", content: "hi" },
+];
+const usage = { prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 };
+
+const trackedClient = (body: string, contentType: string, status = 200) => {
+  const requestId = `req_${crypto.randomUUID()}`;
+  const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
+  const client = { flush: vi.fn(), trace: vi.fn() };
+  const openai = new OpenAI({
+    apiKey: "test",
+    maxRetries: 0,
+    fetch: async () =>
+      new Response(body, {
+        status,
+        headers: { "content-type": contentType, "x-request-id": requestId },
+      }),
+  });
+  const tracked = trackOpenAI(openai, {
+    parent: parent as never,
+    client: client as unknown as Opik,
+  });
+
+  return { tracked, parent, client, requestId };
+};
+
+// the span goes to the given parent, not to a new trace
+const expectOneChildSpan = (
+  parent: { span: ReturnType<typeof vi.fn> },
+  client: { trace: ReturnType<typeof vi.fn> },
+  output: Record<string, unknown>
+) => {
+  expect(client.trace).not.toHaveBeenCalled();
+  expect(parent.span).toHaveBeenCalledTimes(1);
+  expect(parent.span.mock.calls[0][0]).toMatchObject({
+    name: "OpenAI.chat",
+    provider: "openai",
+    model: "gpt-5.5",
+    input: { messages },
+    output,
+    usage,
+  });
+};
+
 describe("trackOpenAI withResponse", () => {
-  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-    { role: "user", content: "hi" },
-  ];
-  const usage = { prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 };
-
-  const trackedClient = (body: string, contentType: string) => {
-    const requestId = `req_${crypto.randomUUID()}`;
-    const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
-    const client = { flush: vi.fn(), trace: vi.fn() };
-    const openai = new OpenAI({
-      apiKey: "test",
-      maxRetries: 0,
-      fetch: async () =>
-        new Response(body, {
-          status: 200,
-          headers: { "content-type": contentType, "x-request-id": requestId },
-        }),
-    });
-    const tracked = trackOpenAI(openai, {
-      parent: parent as never,
-      client: client as unknown as Opik,
-    });
-
-    return { tracked, parent, client, requestId };
-  };
-
-  // the span goes to the given parent, not to a new trace
-  const expectOneChildSpan = (
-    parent: { span: ReturnType<typeof vi.fn> },
-    client: { trace: ReturnType<typeof vi.fn> },
-    output: Record<string, unknown>
-  ) => {
-    expect(client.trace).not.toHaveBeenCalled();
-    expect(parent.span).toHaveBeenCalledTimes(1);
-    expect(parent.span.mock.calls[0][0]).toMatchObject({
-      name: "OpenAI.chat",
-      provider: "openai",
-      model: "gpt-5.5",
-      input: { messages },
-      output,
-      usage,
-    });
-  };
-
   it("returns the data and the raw response of a completion", async () => {
     const answer = crypto.randomUUID();
     const completion: OpenAI.Chat.Completions.ChatCompletion = {
@@ -500,38 +500,14 @@ describe("trackOpenAI stream object", () => {
 });
 
 describe("trackOpenAI stream helpers", () => {
-  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-    { role: "user", content: "hi" },
-  ];
-  const usage = { prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 };
-
-  const trackedClient = (events: unknown[], status = 200) => {
-    const body =
-      status === 200
-        ? events
-            .map((event) => `data: ${JSON.stringify(event)}\n\n`)
-            .concat("data: [DONE]\n\n")
-            .join("")
-        : JSON.stringify({ error: { message: "server error" } });
-    const contentType =
-      status === 200 ? "text/event-stream" : "application/json";
-    const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
-    const openai = new OpenAI({
-      apiKey: "test",
-      maxRetries: 0,
-      fetch: async () =>
-        new Response(body, {
-          status,
-          headers: { "content-type": contentType },
-        }),
-    });
-    const tracked = trackOpenAI(openai, {
-      parent: parent as never,
-      client: { flush: vi.fn(), trace: vi.fn() } as unknown as Opik,
-    });
-
-    return { tracked, parent };
-  };
+  const sseClient = (events: unknown[]) =>
+    trackedClient(
+      events
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .concat("data: [DONE]\n\n")
+        .join(""),
+      "text/event-stream"
+    );
 
   // a chat stream as the API sends it: role first, finish_reason, then usage
   const chatEvents = (contents: string[]) => [
@@ -561,23 +537,10 @@ describe("trackOpenAI stream helpers", () => {
       stream_options: { include_usage: true },
     });
 
-  const expectChatSpan = (
-    parent: { span: ReturnType<typeof vi.fn> },
-    message: string
-  ) => {
-    expect(parent.span).toHaveBeenCalledTimes(1);
-    expect(parent.span.mock.calls[0][0]).toMatchObject({
-      name: "OpenAI.chat",
-      input: { messages },
-      output: { message },
-      usage,
-    });
-  };
-
   it("keeps on() and finalChatCompletion() on chat.completions.stream()", async () => {
     const first = crypto.randomUUID();
     const second = crypto.randomUUID();
-    const { tracked, parent } = trackedClient(chatEvents([first, second]));
+    const { tracked, parent, client } = sseClient(chatEvents([first, second]));
 
     const stream = streamChat(tracked);
     const deltas: string[] = [];
@@ -587,13 +550,13 @@ describe("trackOpenAI stream helpers", () => {
     expect(stream).toBeInstanceOf(ChatCompletionStream);
     expect(deltas).toEqual([first, second]);
     expect(completion.choices[0].message.content).toBe(`${first}${second}`);
-    expectChatSpan(parent, `${first}${second}`);
+    expectOneChildSpan(parent, client, { message: `${first}${second}` });
   });
 
   it("traces an iterated chat.completions.stream() once", async () => {
     const first = crypto.randomUUID();
     const second = crypto.randomUUID();
-    const { tracked, parent } = trackedClient(chatEvents([first, second]));
+    const { tracked, parent, client } = sseClient(chatEvents([first, second]));
 
     const stream = streamChat(tracked);
     const contents: unknown[] = [];
@@ -604,11 +567,15 @@ describe("trackOpenAI stream helpers", () => {
 
     expect(contents).toEqual(["", first, second, undefined, undefined]);
     expect(completion.choices[0].message.content).toBe(`${first}${second}`);
-    expectChatSpan(parent, `${first}${second}`);
+    expectOneChildSpan(parent, client, { message: `${first}${second}` });
   });
 
   it("records the error of a failed chat.completions.stream()", async () => {
-    const { tracked, parent } = trackedClient([], 500);
+    const { tracked, parent, client } = trackedClient(
+      JSON.stringify({ error: { message: "server error" } }),
+      "application/json",
+      500
+    );
 
     const stream = streamChat(tracked);
 
@@ -616,8 +583,12 @@ describe("trackOpenAI stream helpers", () => {
       status: 500,
     });
     await vi.waitFor(() => expect(parent.span).toHaveBeenCalledTimes(1));
+    expect(client.trace).not.toHaveBeenCalled();
     expect(parent.span.mock.calls[0][0]).toMatchObject({
       name: "OpenAI.chat",
+      provider: "openai",
+      model: "gpt-5.5",
+      input: { messages },
       errorInfo: { message: "500 server error" },
     });
     expect(parent.span.mock.calls[0][0].output).toBeUndefined();
@@ -652,7 +623,7 @@ describe("trackOpenAI stream helpers", () => {
       content_index: 0,
       delta,
     });
-    const { tracked, parent } = trackedClient([
+    const { tracked, parent, client } = sseClient([
       {
         type: "response.created",
         sequence_number: 0,
@@ -686,11 +657,15 @@ describe("trackOpenAI stream helpers", () => {
 
     expect(stream).toBeInstanceOf(ResponseStream);
     expect(final.output).toMatchObject([message]);
+    expect(client.trace).not.toHaveBeenCalled();
     expect(parent.span).toHaveBeenCalledTimes(1);
     expect(parent.span.mock.calls[0][0]).toMatchObject({
       name: "OpenAI.responses",
+      provider: "openai",
+      model: "gpt-5.5",
+      input: { input: "hi" },
       output: { role: "assistant" },
-      usage: { prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 },
+      usage,
     });
     expect(JSON.stringify(parent.span.mock.calls[0][0].output)).toContain(
       `${first}${second}`
