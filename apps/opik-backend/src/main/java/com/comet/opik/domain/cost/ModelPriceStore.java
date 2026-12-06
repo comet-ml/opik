@@ -46,6 +46,14 @@ class ModelPriceStore {
                 .build();
     }
 
+    /** Locks the list, as a replace in the same transaction does, and returns the rows saved under that lock. */
+    ModelPriceRows lockRows(@NonNull Handle handle, @NonNull String organizationId, @NonNull String userName) {
+        var dao = handle.attach(ModelPriceDAO.class);
+        dao.lockOrCreateList(organizationId, userName);
+        long version = dao.lockList(organizationId);
+        return ModelPriceRows.builder().version(version).rows(dao.findRows(organizationId)).build();
+    }
+
     ModelPriceReplaceResult replaceAll(@NonNull Handle handle, @NonNull String organizationId,
             @NonNull List<ModelPriceDraft> drafts, @Nullable Long expectedVersion, @NonNull String userName) {
         var dao = handle.attach(ModelPriceDAO.class);

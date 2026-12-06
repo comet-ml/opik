@@ -225,7 +225,8 @@ class CustomModelPriceValidatorTest {
                 List.of(saved));
 
         assertThat(result.errors()).isEmpty();
-        assertThat(result.rows()).extracting(draft -> draft.price().modelName()).containsExactly(model);
+        assertThat(result.rows()).extracting(ModelPriceDraft::price)
+                .containsExactly(fixed(model, "custom-llm", input, null));
     }
 
     @Test

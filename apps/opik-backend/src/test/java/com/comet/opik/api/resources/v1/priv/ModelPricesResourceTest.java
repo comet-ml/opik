@@ -281,16 +281,32 @@ class ModelPricesResourceTest {
         String model = randomModel();
         replace(List.of(fixed("custom-llm/local/" + model, "custom-llm", "2.00", "8.00")));
         var list = find();
-        assertThat(list.rows()).extracting(CustomModelPriceRow::model).containsExactly("local/" + model);
+        var expected = CustomModelPriceList.builder()
+                .version(list.version())
+                .rows(List.of(listedFixed("local/" + model, "custom-llm", "2", "8")))
+                .build();
+        assertThat(list).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS).isEqualTo(expected);
 
         List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
         try (var response = put(body(readBack, list.version()), false)) {
             assertThat(response.getStatus()).isEqualTo(200);
             var result = response.readEntity(CustomModelPriceReplaceResult.class);
-            assertThat(result.saved()).isFalse();
-            assertThat(result.unchanged()).isEqualTo(1);
+            assertThat(result).usingRecursiveComparison()
+                    .ignoringFields("warnings")
+                    .isEqualTo(CustomModelPriceReplaceResult.builder()
+                            .version(list.version())
+                            .saved(false)
+                            .created(List.of())
+                            .updated(List.of())
+                            .deleted(List.of())
+                            .unchanged(1)
+                            .warnings(List.of())
+                            .build());
+            // The name goes back as it was saved, so nothing says it was changed on the way in.
+            assertThat(result.warnings()).extracting(CustomModelPriceValidator.Problem::code)
+                    .doesNotContain(CustomModelPriceValidator.Code.NAME_NORMALIZED);
         }
-        assertThat(find().rows()).extracting(CustomModelPriceRow::model).containsExactly("local/" + model);
+        assertThat(find()).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS).isEqualTo(expected);
     }
 
     @Test
