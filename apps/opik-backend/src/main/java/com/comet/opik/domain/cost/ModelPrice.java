@@ -24,7 +24,16 @@ public record ModelPrice(
         @NonNull BigDecimal outputAudioTokenPrice,
         @NonNull BigDecimal outputReasoningTokenPrice,
         @NonNull BiFunction<ModelPrice, SpanUsage, BigDecimal> calculator,
-        @NonNull List<PromptTier> promptTiers) {
+        @NonNull List<PromptTier> promptTiers,
+        List<UnitRate> unitRates) {
+
+    /**
+     * The custom rates priced on top of the calculator's cost, empty for every built-in price. Left out of a builder,
+     * it's empty, so no existing price changes.
+     */
+    public ModelPrice {
+        unitRates = unitRates == null ? List.of() : List.copyOf(unitRates);
+    }
 
     /**
      * A whole-prompt tier threshold of the {@code *_above_NNNk_tokens} rates published by LiteLLM. When the total
@@ -74,7 +83,8 @@ public record ModelPrice(
                 .outputAudioTokenPrice(BigDecimal.ZERO)
                 .outputReasoningTokenPrice(BigDecimal.ZERO)
                 .calculator(SpanCostCalculator.DEFAULT_COST_CALCULATOR)
-                .promptTiers(List.of());
+                .promptTiers(List.of())
+                .unitRates(List.of());
     }
 
     public static ModelPrice empty() {
@@ -97,6 +107,15 @@ public record ModelPrice(
     public boolean isPricedPerUnit() {
         return calculator == SpanCostCalculator.AUDIO_SPEECH_CALCULATOR
                 || calculator == SpanCostCalculator.VIDEO_GENERATION_CALCULATOR;
+    }
+
+    /** Whether the calculator bills tokens, so a carve-out has a text charge to take its tokens out of. */
+    public boolean billsTokens() {
+        return calculator != SpanCostCalculator.DEFAULT_COST_CALCULATOR && !isPricedPerUnit();
+    }
+
+    public boolean hasUnitRates() {
+        return !unitRates.isEmpty();
     }
 
     public boolean hasTokenPrices() {
