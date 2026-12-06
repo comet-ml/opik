@@ -2393,6 +2393,41 @@ describe("CostCenterTab", () => {
       ]);
     });
 
+    it("keeps my added rate and takes their change to another rate when someone else saves", async () => {
+      withRates();
+      const view = renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      const section = screen.getByTestId("custom-rates");
+      fireEvent.click(
+        within(section).getByRole("button", { name: "Add custom rate" }),
+      );
+      fireEvent.change(
+        within(section).getByRole("textbox", {
+          name: "Rate for Audio input tokens",
+        }),
+        { target: { value: "40" } },
+      );
+      listState.current = {
+        ...listState.current,
+        version: listState.current.version + 1,
+        rows: [
+          {
+            ...listState.current.rows[0],
+            custom_rates: [{ field_key: "web_search_requests", rate: "12" }],
+          },
+          ...listState.current.rows.slice(1),
+        ],
+      };
+      view.rerender(tabTree(ADMIN));
+      await saveDrawer();
+
+      expect(sentRows()[0].custom_rates).toEqual([
+        { field_key: "audio_input_tokens", rate: "40" },
+        { field_key: "web_search_requests", rate: "12" },
+      ]);
+    });
+
     it("clears a model's rates with an empty list", async () => {
       withRates();
       renderTab(ADMIN);

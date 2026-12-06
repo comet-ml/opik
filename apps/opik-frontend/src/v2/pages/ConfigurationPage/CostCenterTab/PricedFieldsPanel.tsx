@@ -18,7 +18,7 @@ import {
   rowsRating,
 } from "@/lib/model-prices";
 import PricedFieldDialog from "./PricedFieldDialog";
-import useSaveModelPrices from "./useSaveModelPrices";
+import useSaveModelPrices, { SaveOutcome } from "./useSaveModelPrices";
 
 type PricedFieldsPanelProps = {
   list: ModelPriceList;
@@ -44,18 +44,22 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
       list,
       (list.fields ?? []).filter((own) => own.field_key !== field.field_key),
     );
+    // A conflict or a failed call is toasted by send; a refusal is toasted here, from the dry run or the save.
+    const refused = (outcome: SaveOutcome) => {
+      if (outcome.kind === "invalid") {
+        toast({
+          title: "Field not removed",
+          description: outcome.errors.map((error) => error.message).join(" "),
+          variant: "destructive",
+        });
+      }
+    };
     const preview = await send(request, true);
-    if (preview.kind === "invalid") {
-      toast({
-        title: "Field not removed",
-        description: preview.errors.map((error) => error.message).join(" "),
-        variant: "destructive",
-      });
+    if (preview.kind !== "previewed") {
+      refused(preview);
       return;
     }
-    if (preview.kind === "previewed") {
-      await send(request, false);
-    }
+    refused(await send(request, false));
   };
 
   return (

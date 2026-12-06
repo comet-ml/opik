@@ -38,6 +38,7 @@ import {
   LITELLM_KEYS,
   ModelPriceList,
   ModelPriceProblem,
+  ModelPriceRate,
   ModelPriceRow,
   PRICE_FIELDS,
   PRICE_LABELS,
@@ -60,6 +61,7 @@ import {
   overrideFields,
   priceKeyOf,
   problemsForRow,
+  rebaseRates,
   rebaseValues,
   replaceOne,
   validateRates,
@@ -245,17 +247,18 @@ const typeOf = (
   return loadedRow ? "override" : "default";
 };
 
+const ratesOf = (row: ModelPriceRow | undefined): ModelPriceRate[] =>
+  row?.kind === "alias" ? [] : (row?.custom_rates ?? []);
+
 const rateLinesOf = (
   row: ModelPriceRow | undefined,
   nextId: () => number,
 ): RateLine[] =>
-  row?.kind === "alias"
-    ? []
-    : (row?.custom_rates ?? []).map((rate) => ({
-        id: nextId(),
-        fieldKey: rate.field_key,
-        rate: rate.rate,
-      }));
+  ratesOf(row).map((rate) => ({
+    id: nextId(),
+    fieldKey: rate.field_key,
+    rate: rate.rate,
+  }));
 
 const RATE_PROBLEM_INDEX = /^custom_rates\[(\d+)\]/;
 
@@ -295,7 +298,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const [rateLines, setRateLines] = useState<RateLine[]>(() =>
     rateLinesOf(entry?.row, () => (nextId.current += 1)),
   );
-  const [ratesEdited, setRatesEdited] = useState(false);
   const customRatesEnabled = Boolean(list.custom_rates_enabled);
   const fields = useMemo(() => fieldsOf(list), [list]);
   const [problems, setProblems] = useState<ModelPriceProblem[]>([]);
@@ -370,10 +372,22 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     setLines((current) =>
       rebaseLines(current, merged.prices, () => (nextId.current += 1)),
     );
-    // Rates are kept as a whole: yours if you changed any, otherwise theirs.
-    if (!ratesEdited) {
-      setRateLines(rateLinesOf(latestRow, () => (nextId.current += 1)));
-    }
+    setRateLines(
+      rebaseRates(
+        ratesOf(loaded.row),
+        rateLines.map((line) => ({
+          id: line.id,
+          field_key: line.fieldKey,
+          rate: line.rate,
+        })),
+        ratesOf(latestRow),
+        (rate) => ({ ...rate, id: (nextId.current += 1) }),
+      ).map((rate) => ({
+        id: rate.id,
+        fieldKey: rate.field_key,
+        rate: rate.rate,
+      })),
+    );
     setLoaded({ row: latestRow, values: theirs });
     setChangedElsewhere({ version: list.version, removed: !latestRow });
     setProblems([]);
@@ -452,7 +466,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
 
   const editRates = (update: (current: RateLine[]) => RateLine[]) => {
     resetFeedback();
-    setRatesEdited(true);
     setRateLines(update);
   };
   const addRate = () =>
