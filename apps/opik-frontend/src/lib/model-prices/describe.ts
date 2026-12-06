@@ -7,7 +7,7 @@ import type {
 } from "./types";
 import { PRICE_FIELDS } from "./types";
 import { inheritedPrice, toEditableRow } from "./rows";
-import { fieldLabel, describeFieldChanges } from "./fields";
+import { describeFieldChanges, describeRawRate, fieldLabel } from "./fields";
 
 export const PRICE_LABELS: Record<PriceField, string> = {
   input_price: "Input",
@@ -39,16 +39,15 @@ export const describeAliasTarget = (row: ModelPriceRow) => {
     : `${model}${SPANS_OWN_PROVIDER_SUFFIX}`;
 };
 
-const describeRate = (rate: { field_key: string; rate: string }) =>
-  `${rate.field_key} ${rate.rate}`;
-
 export const describePrices = (row: ModelPriceRow) => {
   const editable = toEditableRow(row);
   const parts = PRICE_FIELDS.filter((field) => editable[field]).map(
     (field) => `${PRICE_LABELS[field].toLowerCase()} ${editable[field]}`,
   );
-  const rates = (editable.custom_rates ?? []).map(describeRate);
-  if (!parts.length && rates.length) parts.push("built-in token prices");
+  const rates = (editable.custom_rates ?? []).map(describeRawRate);
+  // Tokens then bill at Opik's built-in price, or nothing for a model it has no price for.
+  if (!parts.length && rates.length)
+    parts.push("built-in token prices, if any");
   parts.push(...rates);
   return parts.length ? parts.join(" · ") : "built-in prices";
 };

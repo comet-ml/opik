@@ -35,6 +35,7 @@ import {
   PRICE_LABELS,
   PriceField,
   describeAliasTarget,
+  describeRawRate,
 } from "@/lib/model-prices";
 import {
   PRICE_UNIT_SUFFIX,
@@ -113,9 +114,7 @@ export const CUSTOM_RATES_COLUMN_ID = "custom_rates";
 const ratesOf = (entry: CatalogEntry) =>
   entry.row?.kind === "alias"
     ? ""
-    : (entry.row?.custom_rates ?? [])
-        .map((rate) => `${rate.field_key} ${rate.rate}`)
-        .join(", ");
+    : (entry.row?.custom_rates ?? []).map(describeRawRate).join(", ");
 
 export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
   {

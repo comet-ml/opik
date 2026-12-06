@@ -6,6 +6,7 @@ import {
   fieldByKey,
   fieldsOf,
   normalizeFieldKey,
+  rebaseRates,
   replaceFields,
   rowsRating,
   toEditableField,
@@ -143,7 +144,7 @@ describe("custom rates on a row", () => {
         kind: "fixed",
         custom_rates: [{ field_key: "web_search_requests", rate: "10" }],
       }),
-    ).toBe("built-in token prices · web_search_requests 10");
+    ).toBe("built-in token prices, if any · web_search_requests 10");
     expect(
       describeChanges(
         ROW,
@@ -369,5 +370,64 @@ describe("field history", () => {
       noBuiltIn,
     );
     expect(versions[0].lines).toHaveLength(2);
+  });
+});
+
+describe("rebaseRates", () => {
+  const rate = (field_key: string, value: string) => ({
+    field_key,
+    rate: value,
+  });
+  const fromTheirs = (added: { field_key: string; rate: string }) => ({
+    ...added,
+    id: 0,
+  });
+  const base = [
+    rate("web_search_requests", "10"),
+    rate("audio_seconds", "0.01"),
+  ];
+
+  it("takes their change, removal and addition on keys I left alone", () => {
+    const mine = base.map((r, i) => ({ ...r, id: i + 1 }));
+    const theirs = [
+      rate("web_search_requests", "12"),
+      rate("video_seconds", "0.5"),
+    ];
+
+    expect(rebaseRates(base, mine, theirs, fromTheirs)).toEqual([
+      { id: 1, field_key: "web_search_requests", rate: "12" },
+      { id: 0, field_key: "video_seconds", rate: "0.5" },
+    ]);
+  });
+
+  it("keeps my change on a key and theirs on the others", () => {
+    const mine = [
+      { id: 1, field_key: "web_search_requests", rate: "11" },
+      { id: 2, field_key: "audio_seconds", rate: "0.010" },
+    ];
+    const theirs = [
+      rate("web_search_requests", "12"),
+      rate("audio_seconds", "0.02"),
+    ];
+
+    // 0.010 is the loaded 0.01 typed again, so the key counts as left alone.
+    expect(rebaseRates(base, mine, theirs, fromTheirs)).toEqual([
+      { id: 1, field_key: "web_search_requests", rate: "11" },
+      { id: 2, field_key: "audio_seconds", rate: "0.02" },
+    ]);
+  });
+
+  it("keeps a rate I removed removed and one I added or haven't finished", () => {
+    const mine = [
+      { id: 2, field_key: "audio_seconds", rate: "0.01" },
+      { id: 3, field_key: "video_seconds", rate: "" },
+      { id: 4, field_key: "", rate: "" },
+    ];
+    const theirs = [
+      rate("web_search_requests", "12"),
+      rate("audio_seconds", "0.01"),
+    ];
+
+    expect(rebaseRates(base, mine, theirs, fromTheirs)).toEqual(mine);
   });
 });

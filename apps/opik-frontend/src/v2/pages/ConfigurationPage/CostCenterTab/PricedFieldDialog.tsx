@@ -50,6 +50,13 @@ const emptyField: ModelPriceFieldDef = {
   part_of: "none",
 };
 
+// The inputs that show their own problems; any other problem shows under the form.
+const SHOWN_BY_FIELD = ["field_key", "label", "rate_per", "note"];
+
+// "fields[2].label" and "label" both name the label input.
+const matchesField = (problem: ModelPriceProblem, name: string) =>
+  problem.field === name || Boolean(problem.field?.endsWith(`.${name}`));
+
 const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
   open,
   setOpen,
@@ -110,16 +117,9 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
   };
 
   const problemsFor = (name: string) =>
-    problems.filter(
-      (problem) =>
-        problem.field === name || problem.field?.endsWith(`.${name}`),
-    );
-  const shown = new Set(["field_key", "label", "rate_per", "note"]);
+    problems.filter((problem) => matchesField(problem, name));
   const otherProblems = problems.filter(
-    (problem) =>
-      ![...shown].some(
-        (name) => problem.field === name || problem.field?.endsWith(`.${name}`),
-      ),
+    (problem) => !SHOWN_BY_FIELD.some((name) => matchesField(problem, name)),
   );
   const errorsOf = (name: string) =>
     problemsFor(name).map((problem, i) => (

@@ -10,6 +10,7 @@ import {
   PART_OF_LABELS,
   describeFieldRate,
   describeRatePer,
+  fieldByKey,
 } from "@/lib/model-prices";
 
 export type RateLine = {
@@ -40,7 +41,7 @@ const CustomRatesEditor: React.FC<CustomRatesEditorProps> = ({
   onChange,
   onRemove,
 }) => {
-  const byKey = new Map(fields.map((field) => [field.field_key, field]));
+  const byKey = fieldByKey(fields);
   const used = new Set(lines.map((line) => line.fieldKey));
   const canAdd =
     !readOnly &&

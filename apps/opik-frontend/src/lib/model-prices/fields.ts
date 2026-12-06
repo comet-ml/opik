@@ -337,6 +337,10 @@ export const describeFieldRate = (
 ) =>
   `$${canonicalPrice(rate)} per ${describeRatePer(field.rate_per, field.unit)}`;
 
+// "web_search_requests 10", for where the field's label and unit aren't at hand.
+export const describeRawRate = (rate: ModelPriceRate) =>
+  `${rate.field_key} ${canonicalPrice(rate.rate)}`;
+
 export const describeRates = (
   rates: ModelPriceRate[] | null | undefined,
   fields: Map<string, ModelPriceFieldDef>,
@@ -345,8 +349,42 @@ export const describeRates = (
     const field = fields.get(rate.field_key);
     return field
       ? `${field.label.toLowerCase()} ${describeFieldRate(rate.rate, field)}`
-      : `${rate.field_key} ${canonicalPrice(rate.rate)}`;
+      : describeRawRate(rate);
   });
+
+// Merges someone else's save into rates being edited, by usage key, as rebaseValues does for prices. A rate you
+// added, changed or removed keeps your change; every other key takes theirs, so a rate they added, changed or
+// removed lands. Your rates keep their order, and rates only they have come after.
+export const rebaseRates = <T extends ModelPriceRate>(
+  base: ModelPriceRate[],
+  mine: T[],
+  theirs: ModelPriceRate[],
+  fromTheirs: (rate: ModelPriceRate) => T,
+): T[] => {
+  const rateIn = (rates: ModelPriceRate[], key: string) =>
+    rates.find((rate) => text(rate.field_key) === key)?.rate;
+  const kept = mine.flatMap((rate) => {
+    const key = text(rate.field_key);
+    const was = rateIn(base, key);
+    if (
+      !key ||
+      was === undefined ||
+      canonicalPrice(rate.rate) !== canonicalPrice(was)
+    ) {
+      return [rate];
+    }
+    const now = rateIn(theirs, key);
+    return now === undefined ? [] : [{ ...rate, rate: now }];
+  });
+  const mineKeys = new Set(mine.map((rate) => text(rate.field_key)));
+  const added = theirs
+    .filter((rate) => {
+      const key = text(rate.field_key);
+      return !mineKeys.has(key) && rateIn(base, key) === undefined;
+    })
+    .map(fromTheirs);
+  return [...kept, ...added];
+};
 
 const FIELD_PARTS: (keyof ModelPriceFieldDef)[] = [
   "label",
