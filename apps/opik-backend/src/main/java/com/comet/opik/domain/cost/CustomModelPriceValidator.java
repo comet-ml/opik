@@ -460,11 +460,16 @@ public class CustomModelPriceValidator {
         return ModelPriceTable.prefixedModelNames(ModelPriceTable.rowModelName(price.modelName()), price.provider())
                 .stream()
                 .filter(name -> ModelPriceTable.trimmedLowerCaseModelName(name).equals(price.modelName()))
-                .map(name -> "/" + name);
+                .map(CustomModelPriceValidator::withEmptyFirstSegment);
     }
 
     private static String spanSpellingOf(String savedName) {
-        return savedName.indexOf('/') == -1 ? savedName : "/" + savedName;
+        return savedName.indexOf('/') == -1 ? savedName : withEmptyFirstSegment(savedName);
+    }
+
+    // The lookup takes a name's first segment off, so a leading "/" keeps the whole name.
+    private static String withEmptyFirstSegment(String name) {
+        return "/%s".formatted(name);
     }
 
     private List<Problem> fixedRowWarnings(int index, CustomModelPrice price, List<ModelPrice> bases) {

@@ -1,5 +1,7 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.utils.JsonUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
@@ -8,13 +10,13 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ModelPriceServiceRevalidationTest {
 
     private static final String PROVIDER = "ollama:local";
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
     private final String model = "local/" + RandomStringUtils.secure().nextAlphanumeric(10).toLowerCase();
     private final CustomModelPrice saved = CustomModelPrice.builder()
@@ -30,7 +32,7 @@ class ModelPriceServiceRevalidationTest {
         var now = Instant.now();
         return new ModelPriceRows(version, List.of(prices).stream()
                 .map(price -> ModelPriceRow.builder()
-                        .id(UUID.randomUUID())
+                        .id(ID_GENERATOR.generateId())
                         .price(price)
                         .createdAt(now)
                         .createdBy("user")

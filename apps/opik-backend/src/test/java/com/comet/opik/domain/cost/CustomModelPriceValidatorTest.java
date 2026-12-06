@@ -219,7 +219,8 @@ class CustomModelPriceValidatorTest {
     @Test
     void validateWarnsTheSameWhenAKeptNameWithASlashIsSentBack() {
         String sent = "together_ai/meta-llama/Llama-3.3-70B-Instruct-Turbo";
-        BigDecimal input = builtIn(sent, "together_ai").inputPrice().movePointRight(6).multiply(BigDecimal.valueOf(50));
+        BigDecimal builtInInput = builtIn(sent, "together_ai").inputPrice();
+        BigDecimal input = builtInInput.movePointRight(6).multiply(BigDecimal.valueOf(50));
         var first = validate(row("model", sent, "provider", "together_ai", "kind", "fixed", "input_price", input));
         CustomModelPrice saved = first.rows().getFirst().price();
         assertThat(saved.modelName()).isEqualTo("meta-llama/llama-3.3-70b-instruct-turbo");
@@ -230,12 +231,9 @@ class CustomModelPriceValidatorTest {
 
         assertThat(sentBack.errors()).isEmpty();
         assertThat(sentBack.rows()).extracting(ModelPriceDraft::price).containsExactly(saved);
-        assertThat(sentBack.warnings()).extracting(Problem::code)
-                .containsExactlyElementsOf(first.warnings().stream()
-                        .map(Problem::code)
-                        .filter(code -> code != Code.NAME_NORMALIZED)
-                        .toList())
-                .doesNotContain(Code.NO_BASE);
+        assertThat(sentBack.warnings()).containsExactly(problem(0, "input_price", Code.PRICE_OUT_OF_RANGE,
+                OUT_OF_RANGE_MESSAGE.formatted(input.stripTrailingZeros().toPlainString(),
+                        perMillion(builtInInput))));
     }
 
     @Test
