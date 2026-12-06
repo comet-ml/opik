@@ -4,6 +4,9 @@ import com.comet.opik.api.modelprice.CustomModelPriceLine;
 import com.comet.opik.api.modelprice.CustomModelPriceMatch;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
+import com.comet.opik.api.modelprice.CustomModelPriceUnitLine;
+import com.comet.opik.domain.token_usage.SpanUsageFactory;
+import com.comet.opik.domain.token_usage.model.SpanUsage;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
@@ -32,6 +35,9 @@ class ModelPriceExplainer {
                 .listVersion(layers.getListVersion())
                 .match(match.map(ModelPriceExplainer::matchOf).orElse(null))
                 .lines(match.map(ModelPriceExplainer::linesOf).orElse(List.of()))
+                .unitLines(match.map(found -> unitLinesOf(request, usage, found.price(), layers))
+                        .filter(lines -> !lines.isEmpty())
+                        .orElse(null))
                 .build();
     }
 
@@ -54,6 +60,48 @@ class ModelPriceExplainer {
                         CustomModelPrice::cacheReadPerMillion),
                 line("cache_write", price.cacheCreationInputTokenPrice(), decidingRow,
                         CustomModelPrice::cacheWritePerMillion));
+    }
+
+    // The same charges CostService adds to the span's cost, so each line's cost is part of the cost above.
+    private List<CustomModelPriceUnitLine> unitLinesOf(CustomModelPriceResolveRequest request,
+            Map<String, Integer> usage, ModelPrice price, PriceLayers layers) {
+        if (!price.hasUnitRates()) {
+            return List.of();
+        }
+        String provider = ProviderRegistry.resolve(request.provider(), request.model()).orElse(null);
+        SpanUsage spanUsage = SpanUsageFactory.create(provider, usage);
+        return SpanCostCalculator.unitCharges(price, spanUsage).stream()
+                .map(charge -> unitLine(charge, layers))
+                .toList();
+    }
+
+    private CustomModelPriceUnitLine unitLine(UnitCharge charge, PriceLayers layers) {
+        UnitRate rate = charge.rate();
+        ModelPriceField field = layers.field(rate.fieldKey());
+        Optional<ModelPriceField.BuiltIn> builtIn = ModelPriceField.builtIn(rate.fieldKey());
+        String label = field != null
+                ? field.label()
+                : builtIn.map(ModelPriceField.BuiltIn::label).orElse(rate.fieldKey());
+        String unit = field != null
+                ? field.unitValue()
+                : builtIn.map(value -> value.unit().getValue()).orElse(ModelPriceField.Unit.UNIT.getValue());
+        return CustomModelPriceUnitLine.builder()
+                .fieldKey(rate.fieldKey())
+                .label(label)
+                .unit(unit)
+                .rate(plain(rate.rate()))
+                .ratePer(rate.ratePer())
+                .partOf(rate.partOf().name().toLowerCase(Locale.ROOT))
+                .amount(charge.amount())
+                .billed(charge.billed())
+                .cost(plain(charge.cost()))
+                .textCredit(plain(charge.textCredit()))
+                .capped(charge.capped())
+                .build();
+    }
+
+    private String plain(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
     }
 
     private @Nullable CustomModelPrice fixedRowOf(ModelPriceResolver.PriceMatch match) {

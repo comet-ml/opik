@@ -6,6 +6,9 @@ import jakarta.ws.rs.ForbiddenException;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
+
+import java.util.Arrays;
 
 /**
  * Utility class for checking feature flags and toggles.
@@ -81,5 +84,20 @@ public class FeatureFlags {
 
     public boolean isModelPricesEnabled() {
         return config.getServiceToggles() != null && config.getServiceToggles().isModelPricesEnabled();
+    }
+
+    /**
+     * Whether the organization can define priced fields and set custom rates. Off, saved fields and rates stay stored
+     * but price nothing, and the model prices API neither lists nor accepts them.
+     */
+    public boolean isCustomRatesEnabled(@NonNull String organizationId) {
+        var toggles = config.getServiceToggles();
+        if (toggles == null || !toggles.isModelPricesEnabled() || !toggles.isCustomRatesEnabled()) {
+            return false;
+        }
+        String organizations = toggles.getCustomRatesOrganizations();
+        return StringUtils.isBlank(organizations) || Arrays.stream(organizations.split(","))
+                .map(String::strip)
+                .anyMatch(organizationId::equals);
     }
 }

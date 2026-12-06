@@ -24,6 +24,7 @@ import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CustomModelPrice;
 import com.comet.opik.domain.cost.CustomModelPriceValidator;
 import com.comet.opik.domain.cost.ModelPriceHistoryAction;
+import com.comet.opik.domain.cost.ModelPriceHistoryEntity;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.utils.JsonUtils;
@@ -151,6 +152,7 @@ class ModelPricesResourceTest {
                 .listVersion(listVersion)
                 .rowId(rowId)
                 .action(action)
+                .entity(ModelPriceHistoryEntity.PRICE)
                 .createdAt(Instant.EPOCH)
                 .createdBy(ProjectService.DEFAULT_USER);
     }
@@ -340,6 +342,29 @@ class ModelPricesResourceTest {
                             tuple(2, "organization_id", CustomModelPriceValidator.Code.UNKNOWN_FIELD));
         }
         assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
+    void customRatesAreRefusedWhileTheirToggleIsOff() {
+        replace(List.of());
+        var before = find();
+        var row = fixed(randomModel(), "openai", "1.00", "4.00");
+        row.putArray("custom_rates").addObject().put("field_key", "audio_input_tokens").put("rate", "40");
+        var field = JsonUtils.createObjectNode().put("field_key", "web_search_requests").put("label", "Web searches")
+                .put("unit", "request");
+
+        try (var response = put(Map.of("rows", List.of(row), "fields", List.of(field), "expected_version",
+                before.version()), false)) {
+            assertThat(response.getStatus()).isEqualTo(422);
+            assertThat(response.readEntity(CustomModelPriceProblems.class).errors())
+                    .extracting(CustomModelPriceValidator.Problem::field, CustomModelPriceValidator.Problem::code)
+                    .containsExactlyInAnyOrder(
+                            tuple("fields", CustomModelPriceValidator.Code.CUSTOM_RATES_DISABLED),
+                            tuple("custom_rates", CustomModelPriceValidator.Code.CUSTOM_RATES_DISABLED));
+        }
+        assertThat(find()).isEqualTo(before);
+        assertThat(before.customRatesEnabled()).isFalse();
+        assertThat(before.fields()).isNull();
     }
 
     @Test

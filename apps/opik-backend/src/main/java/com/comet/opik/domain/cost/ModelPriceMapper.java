@@ -2,9 +2,12 @@ package com.comet.opik.domain.cost;
 
 import com.comet.opik.api.modelprice.CustomModelPriceAliasOf;
 import com.comet.opik.api.modelprice.CustomModelPriceChange;
+import com.comet.opik.api.modelprice.CustomModelPriceField;
+import com.comet.opik.api.modelprice.CustomModelPriceFieldChange;
 import com.comet.opik.api.modelprice.CustomModelPriceHistoryEntry;
 import com.comet.opik.api.modelprice.CustomModelPriceHistoryPage;
 import com.comet.opik.api.modelprice.CustomModelPriceList;
+import com.comet.opik.api.modelprice.CustomModelPriceRate;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceRow;
 import lombok.NonNull;
@@ -14,16 +17,63 @@ import org.mapstruct.factory.Mappers;
 import javax.annotation.Nullable;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Mapper
 public interface ModelPriceMapper {
 
     ModelPriceMapper INSTANCE = Mappers.getMapper(ModelPriceMapper.class);
 
-    default CustomModelPriceList toList(@NonNull ModelPriceRows rows) {
+    /** Custom rates off, the list leaves out fields and every row's rates: they stay stored but price nothing. */
+    default CustomModelPriceList toList(@NonNull ModelPriceRows rows, boolean customRatesEnabled) {
+        if (!customRatesEnabled) {
+            return CustomModelPriceList.builder()
+                    .version(rows.version())
+                    .rows(rows.rows().stream().map(row -> toRow(row).toBuilder().customRates(null).build()).toList())
+                    .build();
+        }
         return CustomModelPriceList.builder()
                 .version(rows.version())
                 .rows(rows.rows().stream().map(this::toRow).toList())
+                .fields(rows.fields().stream().map(this::toField).toList())
+                .builtInFields(builtInFields())
+                .customRatesEnabled(true)
+                .build();
+    }
+
+    default List<CustomModelPriceField> builtInFields() {
+        return ModelPriceField.BUILT_INS.stream()
+                .map(builtIn -> CustomModelPriceField.builder()
+                        .fieldKey(builtIn.fieldKey())
+                        .label(builtIn.label())
+                        .category(builtIn.category())
+                        .unit(builtIn.unit())
+                        .ratePer(builtIn.ratePer())
+                        .partOf(partOf(UnitRate.PartOf.NONE))
+                        .builtIn(true)
+                        .build())
+                .toList();
+    }
+
+    default CustomModelPriceField toField(@NonNull ModelPriceFieldRow row) {
+        return toField(row.field()).toBuilder()
+                .id(row.id())
+                .createdAt(row.createdAt())
+                .createdBy(row.createdBy())
+                .lastUpdatedAt(row.lastUpdatedAt())
+                .lastUpdatedBy(row.lastUpdatedBy())
+                .build();
+    }
+
+    default CustomModelPriceField toField(@NonNull ModelPriceField field) {
+        return CustomModelPriceField.builder()
+                .fieldKey(field.fieldKey())
+                .label(field.label())
+                .category(field.category())
+                .unit(field.unit())
+                .ratePer(field.ratePer())
+                .partOf(partOf(field.partOf()))
+                .note(field.note())
                 .build();
     }
 
@@ -41,8 +91,11 @@ public interface ModelPriceMapper {
                 .listVersion(row.listVersion())
                 .rowId(row.rowId())
                 .action(row.action())
+                .entity(row.entity())
                 .before(row.before() == null ? null : toRow(row.before()))
                 .after(row.after() == null ? null : toRow(row.after()))
+                .beforeField(row.beforeField() == null ? null : toField(row.beforeField()))
+                .afterField(row.afterField() == null ? null : toField(row.afterField()))
                 .createdAt(row.createdAt())
                 .createdBy(row.createdBy())
                 .build();
@@ -50,6 +103,8 @@ public interface ModelPriceMapper {
 
     default CustomModelPriceReplaceResult toReplaceResult(@NonNull ModelPriceReplaceResult result) {
         var diff = result.diff();
+        var fieldDiff = result.fieldDiff();
+        boolean fieldsChanged = !fieldDiff.isEmpty();
         return CustomModelPriceReplaceResult.builder()
                 .version(result.version())
                 .saved(result.saved())
@@ -62,6 +117,16 @@ public interface ModelPriceMapper {
                         .toList())
                 .deleted(diff.deleted().stream().map(this::toRow).toList())
                 .unchanged(diff.unchanged().size())
+                .fieldsCreated(fieldsChanged ? fieldDiff.created().stream().map(this::toField).toList() : null)
+                .fieldsUpdated(fieldsChanged
+                        ? fieldDiff.updated().stream()
+                                .map(change -> CustomModelPriceFieldChange.builder()
+                                        .before(toField(change.before()))
+                                        .after(toField(change.after()))
+                                        .build())
+                                .toList()
+                        : null)
+                .fieldsDeleted(fieldsChanged ? fieldDiff.deleted().stream().map(this::toField).toList() : null)
                 .warnings(result.warnings())
                 .build();
     }
@@ -96,7 +161,21 @@ public interface ModelPriceMapper {
                                 .provider(price.aliasProvider())
                                 .build()
                         : null)
+                // Absent rather than empty for a row without rates, so the rows of an organization that never used
+                // custom rates read as they did before them. Either way, sending the row back keeps its rates.
+                .customRates(price.hasCustomRates()
+                        ? price.customRates().stream()
+                                .map(rate -> CustomModelPriceRate.builder()
+                                        .fieldKey(rate.fieldKey())
+                                        .rate(plain(rate.rate()))
+                                        .build())
+                                .toList()
+                        : null)
                 .build();
+    }
+
+    private static String partOf(UnitRate.PartOf partOf) {
+        return partOf.name().toLowerCase(java.util.Locale.ROOT);
     }
 
     // Strings, not JSON numbers: a DECIMAL(20,10) price can carry more digits than a JavaScript number keeps.

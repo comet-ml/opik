@@ -18,5 +18,8 @@ public record CustomModelPriceReplaceResult(
         @NonNull List<CustomModelPriceChange> updated,
         @NonNull List<CustomModelPriceRow> deleted,
         int unchanged,
+        @Schema(description = "Fields this save adds; absent when it leaves the fields as they are") List<CustomModelPriceField> fieldsCreated,
+        List<CustomModelPriceFieldChange> fieldsUpdated,
+        List<CustomModelPriceField> fieldsDeleted,
         @NonNull List<CustomModelPriceValidator.Problem> warnings) {
 }

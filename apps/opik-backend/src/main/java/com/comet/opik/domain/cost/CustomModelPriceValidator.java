@@ -7,6 +7,8 @@ import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 import org.apache.commons.lang3.StringUtils;
 
+import javax.annotation.Nullable;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -52,7 +54,7 @@ public class CustomModelPriceValidator {
     private static final List<String> PRICE_FIELDS = List.of(INPUT_PRICE, OUTPUT_PRICE, CACHE_READ_PRICE,
             CACHE_WRITE_PRICE);
     private static final Set<String> FIELDS = Set.of(MODEL, PROVIDER, KIND, INPUT_PRICE, OUTPUT_PRICE,
-            CACHE_READ_PRICE, CACHE_WRITE_PRICE, ALIAS_OF, NOTE);
+            CACHE_READ_PRICE, CACHE_WRITE_PRICE, ALIAS_OF, NOTE, PricedFieldChecks.CUSTOM_RATES);
     // What a listed row also carries, so rows read from the API can be sent back unchanged.
     private static final Set<String> READ_ONLY_FIELDS = Set.of("id", "created_at", "created_by", "last_updated_at",
             "last_updated_by");
@@ -87,7 +89,22 @@ public class CustomModelPriceValidator {
         SHADOWS_BUILTIN,
         NO_BASE,
         PRICED_PER_UNIT,
-        PRICE_OUT_OF_RANGE;
+        PRICE_OUT_OF_RANGE,
+        NOT_A_LIST,
+        CUSTOM_RATES_DISABLED,
+        TOO_MANY_RATES,
+        TOO_MANY_FIELDS,
+        DUPLICATE_FIELD,
+        INVALID_FIELD_KEY,
+        RESERVED_KEY,
+        MISSING_LABEL,
+        UNKNOWN_CATEGORY,
+        UNKNOWN_UNIT,
+        UNKNOWN_PART_OF,
+        INVALID_RATE_PER,
+        PART_OF_NEEDS_TOKENS,
+        UNKNOWN_RATE_FIELD,
+        RATE_FIELD_IN_USE;
 
         @JsonValue
         public String value() {
@@ -99,10 +116,13 @@ public class CustomModelPriceValidator {
     public record Problem(Integer row, String field, @NonNull Code code, @NonNull String message) {
     }
 
-    /** {@code rows} holds the normalized rows to save, and only when there are no errors. */
+    /**
+     * {@code rows} holds the normalized rows to save, and only when there are no errors. {@code fields} holds the
+     * fields to save, or null when the request left the saved fields as they are.
+     */
     @Builder(toBuilder = true)
     public record Result(@NonNull List<ModelPriceDraft> rows, @NonNull List<Problem> errors,
-            @NonNull List<Problem> warnings) {
+            @NonNull List<Problem> warnings, @Nullable List<ModelPriceField> fields) {
 
         public boolean isValid() {
             return errors.isEmpty();
@@ -111,7 +131,7 @@ public class CustomModelPriceValidator {
 
     @Builder(toBuilder = true)
     private record ParsedRow(int index, @NonNull String sentModel, @NonNull CustomModelPrice price, String note,
-            @NonNull List<Problem> normalized) {
+            @NonNull List<Problem> normalized, boolean customRatesOmitted) {
     }
 
     @Builder(toBuilder = true)
@@ -119,6 +139,16 @@ public class CustomModelPriceValidator {
     }
 
     public Result validate(@NonNull List<JsonNode> rows) {
+        return validate(rows, null, true);
+    }
+
+    /**
+     * {@code fields} null leaves the saved fields as they are. With custom rates off, a request that sends fields or
+     * sets a rate on any row is rejected; an empty {@code custom_rates} is accepted, as it is what a listed row reads
+     * back as.
+     */
+    public Result validate(@NonNull List<JsonNode> rows, @Nullable List<JsonNode> fields,
+            boolean customRatesEnabled) {
         // Nothing else is checked past the limit, so a rejected request costs the same whatever its size.
         if (rows.size() > MAX_ROWS) {
             return Result.builder()
@@ -129,11 +159,14 @@ public class CustomModelPriceValidator {
                     .build();
         }
         var errors = new ArrayList<Problem>();
+        List<ModelPriceField> parsedFields = fields == null
+                ? null
+                : PricedFieldChecks.parseFields(fields, customRatesEnabled, errors);
         var parsedRows = new ArrayList<ParsedRow>();
         Set<String> invalidRowNames = new HashSet<>();
         Map<RowKey, Integer> firstIndexByKey = new HashMap<>();
         for (int index = 0; index < rows.size(); index++) {
-            Optional<ParsedRow> parsed = parse(index, rows.get(index), invalidRowNames, errors);
+            Optional<ParsedRow> parsed = parse(index, rows.get(index), customRatesEnabled, invalidRowNames, errors);
             if (parsed.isEmpty()) {
                 continue;
             }
@@ -150,17 +183,29 @@ public class CustomModelPriceValidator {
         var warnings = warnings(parsedRows);
         List<ModelPriceDraft> drafts = errors.isEmpty()
                 ? parsedRows.stream()
-                        .map(row -> ModelPriceDraft.builder().price(row.price()).note(row.note()).build())
+                        .map(row -> ModelPriceDraft.builder()
+                                .price(row.price())
+                                .note(row.note())
+                                .customRatesOmitted(row.customRatesOmitted())
+                                .build())
                         .toList()
                 : List.of();
         return Result.builder()
                 .rows(drafts)
                 .errors(List.copyOf(errors))
                 .warnings(warnings)
+                .fields(errors.isEmpty() ? parsedFields : null)
                 .build();
     }
 
-    private Optional<ParsedRow> parse(int index, JsonNode node, Set<String> invalidRowNames, List<Problem> errors) {
+    /** Checks under the list lock that every rate names a field the save leaves; see {@link PricedFieldChecks}. */
+    public List<Problem> checkRateFields(@NonNull List<ModelPriceDraft> drafts,
+            @NonNull List<ModelPriceField> remaining, @NonNull List<ModelPriceField> stored) {
+        return PricedFieldChecks.checkRateFields(drafts, remaining, stored);
+    }
+
+    private Optional<ParsedRow> parse(int index, JsonNode node, boolean customRatesEnabled,
+            Set<String> invalidRowNames, List<Problem> errors) {
         if (node == null || !node.isObject()) {
             errors.add(problem(index, null, Code.NOT_AN_OBJECT, "Each row must be a JSON object"));
             return Optional.empty();
@@ -188,6 +233,7 @@ public class CustomModelPriceValidator {
         Optional<CustomModelPrice.Kind> kind = kind(index, node, errors);
         Map<String, BigDecimal> prices = new HashMap<>();
         PRICE_FIELDS.forEach(field -> price(index, node, field, errors).ifPresent(price -> prices.put(field, price)));
+        PricedFieldChecks.ParsedRates rates = PricedFieldChecks.parseRates(index, node, customRatesEnabled, errors);
         Optional<String> note = text(index, node, NOTE, NOTE, errors);
         note.filter(text -> text.length() > MAX_NOTE_LENGTH).ifPresent(text -> errors.add(problem(index, NOTE,
                 Code.NOTE_TOO_LONG, "The note is %d characters, at most %d".formatted(text.length(),
@@ -200,13 +246,14 @@ public class CustomModelPriceValidator {
                 .inputPerMillion(prices.get(INPUT_PRICE))
                 .outputPerMillion(prices.get(OUTPUT_PRICE))
                 .cacheReadPerMillion(prices.get(CACHE_READ_PRICE))
-                .cacheWritePerMillion(prices.get(CACHE_WRITE_PRICE));
+                .cacheWritePerMillion(prices.get(CACHE_WRITE_PRICE))
+                .customRates(rates.rates());
         var normalized = new ArrayList<Problem>();
         normalized(index, MODEL, sentModel, modelName).ifPresent(normalized::add);
         normalized(index, PROVIDER, sentProvider, rowProvider).ifPresent(normalized::add);
         kind.ifPresent(rowKind -> {
             if (rowKind == CustomModelPrice.Kind.FIXED) {
-                checkFixed(index, node, errors);
+                checkFixed(index, node, sendsRates(node), errors);
             } else {
                 checkAlias(index, node, priceBuilder, normalized, errors);
             }
@@ -223,6 +270,7 @@ public class CustomModelPriceValidator {
                 .price(priceBuilder.build())
                 .note(note.orElse(null))
                 .normalized(List.copyOf(normalized))
+                .customRatesOmitted(rates.omitted())
                 .build());
     }
 
@@ -233,12 +281,18 @@ public class CustomModelPriceValidator {
                 .orElse(CustomModelPrice.ANY_PROVIDER);
     }
 
-    private void checkFixed(int index, JsonNode node, List<Problem> errors) {
+    // Whether the row sends any rate, valid or not: a row whose rates were rejected isn't also missing a price.
+    private boolean sendsRates(JsonNode node) {
+        JsonNode customRates = node.get(PricedFieldChecks.CUSTOM_RATES);
+        return customRates != null && customRates.isArray() && !customRates.isEmpty();
+    }
+
+    private void checkFixed(int index, JsonNode node, boolean hasRates, List<Problem> errors) {
         if (isSet(node, ALIAS_OF)) {
             errors.add(problem(index, ALIAS_OF, Code.FIELD_NOT_FOR_KIND, "A fixed row can't have alias_of"));
         }
-        if (PRICE_FIELDS.stream().noneMatch(field -> isSet(node, field))) {
-            errors.add(problem(index, null, Code.NO_PRICE, "A fixed row needs at least one price"));
+        if (!hasRates && PRICE_FIELDS.stream().noneMatch(field -> isSet(node, field))) {
+            errors.add(problem(index, null, Code.NO_PRICE, "A fixed row needs at least one price or custom rate"));
         }
     }
 
@@ -248,6 +302,11 @@ public class CustomModelPriceValidator {
             List<Problem> normalized, List<Problem> errors) {
         PRICE_FIELDS.stream().filter(field -> isSet(node, field)).forEach(field -> errors.add(problem(index, field,
                 Code.FIELD_NOT_FOR_KIND, "An alias row prices like its target, so it can't have %s".formatted(field))));
+        JsonNode customRates = node.get(PricedFieldChecks.CUSTOM_RATES);
+        if (customRates != null && customRates.isArray() && !customRates.isEmpty()) {
+            errors.add(problem(index, PricedFieldChecks.CUSTOM_RATES, Code.FIELD_NOT_FOR_KIND,
+                    "An alias row prices like its target, so it can't have custom_rates"));
+        }
         JsonNode aliasOf = node.get(ALIAS_OF);
         if (aliasOf == null || !aliasOf.isObject()) {
             errors.add(problem(index, ALIAS_OF, Code.MISSING_ALIAS_TARGET,
@@ -411,6 +470,11 @@ public class CustomModelPriceValidator {
                 .toList();
     }
 
+    private boolean hasTokenPrice(CustomModelPrice price) {
+        return Stream.of(price.inputPerMillion(), price.outputPerMillion(), price.cacheReadPerMillion(),
+                price.cacheWritePerMillion()).anyMatch(java.util.Objects::nonNull);
+    }
+
     private List<Problem> fixedRowWarnings(int index, CustomModelPrice price, List<ModelPrice> bases) {
         if (bases.isEmpty()) {
             return List.of(problem(index, MODEL, Code.NO_BASE,
@@ -418,6 +482,10 @@ public class CustomModelPriceValidator {
                             .formatted(price.modelName(), describeProvider(price.provider()))));
         }
         if (bases.stream().anyMatch(ModelPrice::isPricedPerUnit)) {
+            // A row that only sets custom rates is how a per-unit model is repriced, so it gets no warning.
+            if (!hasTokenPrice(price)) {
+                return List.of();
+            }
             return List.of(problem(index, MODEL, Code.PRICED_PER_UNIT,
                     "'%s' is priced per second or per character, so token prices don't apply"
                             .formatted(price.modelName())));

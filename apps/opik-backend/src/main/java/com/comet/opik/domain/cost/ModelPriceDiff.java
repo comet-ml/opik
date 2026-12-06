@@ -51,6 +51,32 @@ public record ModelPriceDiff(
                 .build();
     }
 
+    /**
+     * The drafts with each omitted {@code custom_rates} filled from the stored row of the same model and provider: the
+     * same match the diff makes, so a row saved under a new id or by an old client still keeps its rates. A rename is
+     * a new key, so its rates must be sent again.
+     */
+    static List<ModelPriceDraft> keepOmittedRates(@NonNull List<ModelPriceRow> stored,
+            @NonNull List<ModelPriceDraft> requested) {
+        Map<Key, ModelPriceRow> storedByKey = new LinkedHashMap<>();
+        stored.forEach(row -> storedByKey.put(Key.of(row.price()), row));
+        return requested.stream()
+                .map(draft -> {
+                    if (!draft.customRatesOmitted()) {
+                        return draft;
+                    }
+                    ModelPriceRow existing = storedByKey.get(Key.of(draft.price()));
+                    List<CustomRate> kept = existing == null || draft.price().kind() != CustomModelPrice.Kind.FIXED
+                            ? List.of()
+                            : existing.price().customRates();
+                    return draft.toBuilder()
+                            .price(draft.price().toBuilder().customRates(kept).build())
+                            .customRatesOmitted(false)
+                            .build();
+                })
+                .toList();
+    }
+
     public boolean isEmpty() {
         return created.isEmpty() && updated.isEmpty() && deleted.isEmpty();
     }
@@ -66,7 +92,22 @@ public record ModelPriceDiff(
                 && samePrice(before.cacheWritePerMillion(), after.cacheWritePerMillion())
                 && Objects.equals(before.aliasModelName(), after.aliasModelName())
                 && Objects.equals(before.aliasProvider(), after.aliasProvider())
-                && Objects.equals(stored.note(), requested.note());
+                && Objects.equals(stored.note(), requested.note())
+                && sameRates(before.customRates(), after.customRates());
+    }
+
+    // Both lists are sorted by key (CustomModelPrice sorts them).
+    static boolean sameRates(@NonNull List<CustomRate> before, @NonNull List<CustomRate> after) {
+        if (before.size() != after.size()) {
+            return false;
+        }
+        for (int i = 0; i < before.size(); i++) {
+            if (!before.get(i).fieldKey().equals(after.get(i).fieldKey())
+                    || before.get(i).rate().compareTo(after.get(i).rate()) != 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean samePrice(@Nullable BigDecimal left, @Nullable BigDecimal right) {

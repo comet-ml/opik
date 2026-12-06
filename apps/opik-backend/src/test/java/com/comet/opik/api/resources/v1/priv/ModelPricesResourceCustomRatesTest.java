@@ -1,0 +1,305 @@
+package com.comet.opik.api.resources.v1.priv;
+
+import com.comet.opik.api.modelprice.CustomModelPriceField;
+import com.comet.opik.api.modelprice.CustomModelPriceHistoryPage;
+import com.comet.opik.api.modelprice.CustomModelPriceList;
+import com.comet.opik.api.modelprice.CustomModelPriceProblems;
+import com.comet.opik.api.modelprice.CustomModelPriceRate;
+import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
+import com.comet.opik.api.modelprice.CustomModelPriceResolution;
+import com.comet.opik.api.modelprice.CustomModelPriceResolutions;
+import com.comet.opik.api.modelprice.CustomModelPriceUnitLine;
+import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ClientSupportUtils;
+import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.RedisContainerUtils;
+import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
+import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
+import com.comet.opik.api.resources.utils.TestUtils;
+import com.comet.opik.domain.cost.CustomModelPriceValidator;
+import com.comet.opik.domain.cost.ModelPriceField;
+import com.comet.opik.domain.cost.ModelPriceHistoryEntity;
+import com.comet.opik.extensions.DropwizardAppExtensionProvider;
+import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.redis.testcontainers.RedisContainer;
+import jakarta.ws.rs.client.Entity;
+import jakarta.ws.rs.core.Response;
+import org.apache.commons.lang3.RandomStringUtils;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.testcontainers.clickhouse.ClickHouseContainer;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.lifecycle.Startables;
+import org.testcontainers.mysql.MySQLContainer;
+import ru.vyarus.dropwizard.guice.test.ClientSupport;
+import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+
+/** The model prices API with custom rates on: priced fields, rates on rows, and what they add to a cost. */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@ExtendWith(DropwizardAppExtensionProvider.class)
+class ModelPricesResourceCustomRatesTest {
+
+    private static final String URL_TEMPLATE = "%s/v1/private/model-prices";
+    private static final String WEB_SEARCHES = "web_search_requests";
+
+    private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
+    private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
+    private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer();
+    private final ClickHouseContainer CLICKHOUSE = ClickHouseContainerUtils.newClickHouseContainer(ZOOKEEPER_CONTAINER);
+
+    @RegisterApp
+    private final TestDropwizardAppExtension APP;
+
+    {
+        Startables.deepStart(REDIS, MYSQL, CLICKHOUSE, ZOOKEEPER_CONTAINER).join();
+
+        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(CLICKHOUSE, DATABASE_NAME);
+
+        MigrationUtils.runMysqlDbMigration(MYSQL);
+        MigrationUtils.runClickhouseDbMigration(CLICKHOUSE);
+
+        APP = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
+                TestDropwizardAppExtensionUtils.AppContextConfig.builder()
+                        .jdbcUrl(MYSQL.getJdbcUrl())
+                        .databaseAnalyticsFactory(databaseAnalyticsFactory)
+                        .redisUrl(REDIS.getRedisURI())
+                        .customConfigs(List.of(
+                                new CustomConfig("serviceToggles.modelPricesEnabled", "true"),
+                                new CustomConfig("serviceToggles.customRatesEnabled", "true")))
+                        .build());
+    }
+
+    private String baseURI;
+    private ClientSupport client;
+
+    @BeforeAll
+    void beforeAll(ClientSupport client) {
+        this.baseURI = TestUtils.getBaseUrl(client);
+        this.client = client;
+
+        ClientSupportUtils.config(client);
+    }
+
+    // Every test starts from an empty list: rows first, so no rate is left on a field being removed.
+    @BeforeEach
+    void clear() {
+        try (var response = put(body(List.of(), List.of()), false)) {
+            assertThat(response.getStatus()).isEqualTo(200);
+        }
+    }
+
+    private static String randomModel() {
+        return RandomStringUtils.secure().nextAlphanumeric(10).toLowerCase(Locale.ROOT);
+    }
+
+    private static ObjectNode webSearchesField() {
+        return JsonUtils.createObjectNode()
+                .put("field_key", WEB_SEARCHES)
+                .put("label", "Web searches")
+                .put("category", "request")
+                .put("unit", "request")
+                .put("rate_per", 1000);
+    }
+
+    private static ObjectNode fixedWithRate(String model, String inputPrice, String fieldKey, String rate) {
+        var row = JsonUtils.createObjectNode()
+                .put("model", model)
+                .put("provider", "openai")
+                .put("kind", "fixed")
+                .put("input_price", inputPrice);
+        row.putArray("custom_rates").addObject().put("field_key", fieldKey).put("rate", rate);
+        return row;
+    }
+
+    private Map<String, Object> body(List<? extends JsonNode> rows, List<? extends JsonNode> fields) {
+        var body = new HashMap<String, Object>();
+        body.put("rows", rows);
+        if (fields != null) {
+            body.put("fields", fields);
+        }
+        return body;
+    }
+
+    private CustomModelPriceList find() {
+        try (var response = client.target(URL_TEMPLATE.formatted(baseURI)).request().get()) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            return response.readEntity(CustomModelPriceList.class);
+        }
+    }
+
+    private Response put(Map<String, Object> body, boolean dryRun) {
+        return client.target(URL_TEMPLATE.formatted(baseURI))
+                .queryParam("dry_run", dryRun)
+                .request()
+                .put(Entity.json(body));
+    }
+
+    private CustomModelPriceReplaceResult replace(List<? extends JsonNode> rows, List<? extends JsonNode> fields) {
+        try (var response = put(body(rows, fields), false)) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            return response.readEntity(CustomModelPriceReplaceResult.class);
+        }
+    }
+
+    private CustomModelPriceProblems refused(List<? extends JsonNode> rows, List<? extends JsonNode> fields) {
+        try (var response = put(body(rows, fields), false)) {
+            assertThat(response.getStatus()).isEqualTo(422);
+            return response.readEntity(CustomModelPriceProblems.class);
+        }
+    }
+
+    private CustomModelPriceResolution resolve(String model, Map<String, Integer> usage) {
+        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/resolve")
+                .request()
+                .post(Entity.json(Map.of("model", model, "provider", "openai", "usage", usage)))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            return response.readEntity(CustomModelPriceResolution.class);
+        }
+    }
+
+    @Test
+    void savedFieldAndRateAreListedAndPriceASpan() {
+        String model = randomModel();
+
+        var result = replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+
+        assertThat(result.saved()).isTrue();
+        assertThat(result.fieldsCreated()).extracting(CustomModelPriceField::fieldKey).containsExactly(WEB_SEARCHES);
+        var list = find();
+        assertThat(list.customRatesEnabled()).isTrue();
+        assertThat(list.fields()).singleElement().satisfies(field -> {
+            assertThat(field.id()).isNotNull();
+            assertThat(field.fieldKey()).isEqualTo(WEB_SEARCHES);
+            assertThat(field.unit()).isEqualTo(ModelPriceField.Unit.REQUEST);
+            assertThat(field.ratePer()).isEqualTo(1000);
+            assertThat(field.builtIn()).isFalse();
+        });
+        assertThat(list.builtInFields()).extracting(CustomModelPriceField::fieldKey)
+                .containsExactlyElementsOf(ModelPriceField.BUILT_INS.stream()
+                        .map(ModelPriceField.BuiltIn::fieldKey)
+                        .toList());
+        assertThat(list.rows()).singleElement().extracting(row -> row.customRates())
+                .isEqualTo(List.of(CustomModelPriceRate.builder().fieldKey(WEB_SEARCHES).rate("10").build()));
+
+        var resolution = resolve(model, Map.of("prompt_tokens", 1_000_000, WEB_SEARCHES, 2_500));
+
+        // 1M input tokens at $1 per 1M, plus 2,500 searches at $10 per 1,000
+        assertThat(resolution.cost()).isEqualTo("26");
+        assertThat(resolution.unitLines()).containsExactly(CustomModelPriceUnitLine.builder()
+                .fieldKey(WEB_SEARCHES)
+                .label("Web searches")
+                .unit("request")
+                .rate("10")
+                .ratePer(1000)
+                .partOf("none")
+                .amount(2_500)
+                .billed(2_500)
+                .cost("25")
+                .textCredit("0")
+                .capped(false)
+                .build());
+    }
+
+    @Test
+    void rowSentWithoutRatesAndNoFieldsKeepsBoth() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var unaware = JsonUtils.createObjectNode().put("model", model).put("provider", "openai")
+                .put("kind", "fixed").put("input_price", "2");
+
+        replace(List.of(unaware), null);
+
+        var list = find();
+        assertThat(list.fields()).extracting(CustomModelPriceField::fieldKey).containsExactly(WEB_SEARCHES);
+        assertThat(list.rows()).singleElement().satisfies(row -> {
+            assertThat(row.inputPrice()).isEqualTo("2");
+            assertThat(row.customRates()).extracting(CustomModelPriceRate::rate).containsExactly("10");
+        });
+    }
+
+    @Test
+    void removingAFieldStillRatedIsRefused() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var before = find();
+
+        var problems = refused(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of());
+
+        assertThat(problems.errors()).extracting(CustomModelPriceValidator.Problem::field,
+                CustomModelPriceValidator.Problem::code)
+                .containsExactly(tuple("fields", CustomModelPriceValidator.Code.RATE_FIELD_IN_USE));
+        assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
+    void rateOnAnUnknownFieldIsRefused() {
+        var problems = refused(List.of(fixedWithRate(randomModel(), "1", "frames", "1")), null);
+
+        assertThat(problems.errors()).extracting(CustomModelPriceValidator.Problem::row,
+                CustomModelPriceValidator.Problem::code)
+                .containsExactly(tuple(0, CustomModelPriceValidator.Code.UNKNOWN_RATE_FIELD));
+    }
+
+    @Test
+    void builtInFieldIsRatedWithoutDefiningIt() {
+        String model = randomModel();
+
+        replace(List.of(fixedWithRate(model, "1", "audio_input_tokens", "40")), null);
+
+        assertThat(find().rows()).singleElement().extracting(row -> row.customRates())
+                .isEqualTo(List.of(CustomModelPriceRate.builder().fieldKey("audio_input_tokens").rate("40").build()));
+    }
+
+    @Test
+    void batchResolvePricesEachItemInOrder() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var items = List.of(
+                Map.of("model", model, "provider", "openai", "usage", Map.of(WEB_SEARCHES, 1_000)),
+                Map.of("model", model, "provider", "openai", "usage", Map.of("prompt_tokens", 1_000_000)));
+
+        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/resolve/batch")
+                .request()
+                .post(Entity.json(Map.of("items", items)))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceResolutions.class).items())
+                    .extracting(CustomModelPriceResolution::cost)
+                    .containsExactly("10", "1");
+        }
+    }
+
+    @Test
+    void historyRecordsFieldChanges() {
+        replace(List.of(), List.of(webSearchesField()));
+
+        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/history")
+                .queryParam("page", 1)
+                .queryParam("size", 1)
+                .request()
+                .get()) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceHistoryPage.class).content()).singleElement()
+                    .satisfies(entry -> {
+                        assertThat(entry.entity()).isEqualTo(ModelPriceHistoryEntity.FIELD);
+                        assertThat(entry.before()).isNull();
+                        assertThat(entry.afterField().fieldKey()).isEqualTo(WEB_SEARCHES);
+                    });
+        }
+    }
+}
