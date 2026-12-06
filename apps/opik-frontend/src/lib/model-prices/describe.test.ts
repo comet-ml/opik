@@ -216,6 +216,9 @@ describe("describe", () => {
       ],
       updated: ["gpt-4o on openai: input 2 → 1.9"],
       deleted: ["old on openai"],
+      fieldsCreated: [],
+      fieldsUpdated: [],
+      fieldsDeleted: [],
     });
   });
 });

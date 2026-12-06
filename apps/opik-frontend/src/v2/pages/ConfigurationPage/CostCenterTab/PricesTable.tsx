@@ -107,6 +107,16 @@ const MODEL_COLUMN: ColumnData<CatalogEntry> = {
   size: 240,
 };
 
+export const CUSTOM_RATES_COLUMN_ID = "custom_rates";
+
+// "web_search_requests 10, audio_seconds 0.006": a row's own rates, by usage key.
+const ratesOf = (entry: CatalogEntry) =>
+  entry.row?.kind === "alias"
+    ? ""
+    : (entry.row?.custom_rates ?? [])
+        .map((rate) => `${rate.field_key} ${rate.rate}`)
+        .join(", ");
+
 export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
   {
     id: "provider",
@@ -132,6 +142,14 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
     size: 140,
   })),
   {
+    id: CUSTOM_RATES_COLUMN_ID,
+    label: "Custom rates",
+    type: COLUMN_TYPE.string,
+    accessorFn: (entry) => ratesOf(entry) || NO_VALUE,
+    cell: TextCell as never,
+    size: 200,
+  },
+  {
     id: "last_updated_at",
     label: "Last updated",
     type: COLUMN_TYPE.time,
@@ -146,6 +164,7 @@ export const DEFAULT_SELECTED_COLUMNS = [
   "type",
   "input_price",
   "output_price",
+  CUSTOM_RATES_COLUMN_ID,
   "last_updated_at",
 ];
 
