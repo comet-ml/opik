@@ -54,7 +54,8 @@ Every saved change is kept in **History**, with who made it and when.
 
 Enter the model and provider exactly as a span shows them, for example `custom-llm/local/llama3.2` on
 `ollama:local`. Opik saves the name the way it looks spans up, without its first segment, so the list then shows
-`local/llama3.2`. Saving the list again keeps that name.
+`local/llama3.2`. Saving the list again keeps that name, as long as the row is still saved in this organization.
+Sent to another organization, or to a list that doesn't have the row yet, it loses its first segment again.
 
 A name you type from the list, like `local/llama3.2` on a new row, loses its first segment too and is saved as
 `llama3.2`, which matches different spans. Copy the name from the span instead.
