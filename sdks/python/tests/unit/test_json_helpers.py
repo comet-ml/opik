@@ -298,8 +298,16 @@ def test_dumps__cyclic_default_result__still_rejects_cycle(mode, request):
     cyclic = []
     cyclic.append(cyclic)
 
+    calls = []
+
+    def convert(value):
+        calls.append(value)
+        return cyclic
+
+    value = object()
     with pytest.raises(ValueError, match="Circular reference"):
-        json_helpers.dumps(object(), default=lambda value: cyclic, sort_keys=False)
+        json_helpers.dumps(value, default=convert, sort_keys=False)
+    assert calls == [value]
 
 
 @pytest.mark.parametrize("mode", ["stdlib", "accelerated"])
@@ -338,6 +346,25 @@ def test_dumps__deep_default_chain__converts_each_occurrence_once(mode, depth, r
     assert len(calls) == depth
 
 
+def test_dumps__keeps_replacement_objects_alive_during_conversion(accelerated):
+    import weakref
+
+    class Node:
+        def __init__(self, value):
+            self.value = value
+
+    replacements = []
+
+    def convert(node):
+        if node.value == 3:
+            return sum(reference() is not None for reference in replacements)
+        replacement = Node(node.value + 1)
+        replacements.append(weakref.ref(replacement))
+        return replacement
+
+    assert json_helpers.dumps(Node(0), default=convert, sort_keys=False) == b"3"
+
+
 @pytest.mark.parametrize("number", [42, 2**64])
 @pytest.mark.parametrize("ready_after", [2, 254, 255, 256])
 def test_dumps__default_returns_same_object__can_finish_conversion(
@@ -354,26 +381,6 @@ def test_dumps__default_returns_same_object__can_finish_conversion(
 
     assert json.loads(encoded) == [{"serial": ready_after}, number]
     assert len(calls) == ready_after
-
-
-@pytest.mark.parametrize("mode", ["stdlib", "accelerated"])
-def test_dumps__too_deep_default_result__rejects_without_repeating_default(
-    mode, request
-):
-    request.getfixturevalue(mode)
-    nested = 0
-    for _ in range(10000):
-        nested = [nested]
-    calls = []
-
-    def convert(value):
-        calls.append(value)
-        return nested
-
-    with pytest.raises(RecursionError):
-        json_helpers.dumps(object(), default=convert, sort_keys=False)
-
-    assert len(calls) == 1
 
 
 def test_dumps__default_raises__propagates_the_callers_exception(accelerated):

@@ -87,12 +87,20 @@ def dumps(
                     f"Object of type {type(unencodable).__name__} is not JSON serializable"
                 )
             identity = id(unencodable)
+            previous_depth = default_depth
             default_depth += 1
             try:
                 used_default = True
                 result = default(unencodable)
-                # orjson allows the initial call plus 254 recursive conversions.
-                # Keep its stdlib fallback rather than adding a rejection limit.
+                # A result of the same unsupported type goes back to default.
+                # Follow those links without holding an encoder frame per call.
+                # Keep the original handoff to stdlib after 255 conversions.
+                # Retain replacements for as long as the nested calls would.
+                replacements: list[Any] = []
+                while default_depth < 255 and type(result) is type(unencodable):
+                    replacements.append(result)
+                    default_depth += 1
+                    result = default(result)
                 if default_depth >= 255:
                     encoded = json.dumps(
                         result, default=default, sort_keys=sort_keys
@@ -103,7 +111,7 @@ def dumps(
                 raised_by_default.append(exception)
                 raise
             finally:
-                default_depth -= 1
+                default_depth = previous_depth
             # Bytes capture mutable results with the encoder's own type dispatch.
             # Retain the original to prevent identity reuse, and every occurrence.
             if identity not in converted:
