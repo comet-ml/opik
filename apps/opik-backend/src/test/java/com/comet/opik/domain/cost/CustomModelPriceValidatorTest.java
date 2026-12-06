@@ -214,6 +214,45 @@ class CustomModelPriceValidatorTest {
                 layers), new PricedCost(input, CostSource.ORGANIZATION));
     }
 
+    // The first save is checked against together_ai's built-in price through the vendor prefix the sent name has. The
+    // name sent back has lost that prefix, and must still be checked against the same price.
+    @Test
+    void validateWarnsTheSameWhenAKeptNameWithASlashIsSentBack() {
+        String sent = "together_ai/meta-llama/Llama-3.3-70B-Instruct-Turbo";
+        BigDecimal input = builtIn(sent, "together_ai").inputPrice().movePointRight(6).multiply(BigDecimal.valueOf(50));
+        var first = validate(row("model", sent, "provider", "together_ai", "kind", "fixed", "input_price", input));
+        CustomModelPrice saved = first.rows().getFirst().price();
+        assertThat(saved.modelName()).isEqualTo("meta-llama/llama-3.3-70b-instruct-turbo");
+
+        var sentBack = CustomModelPriceValidator.validate(List.of(JsonUtils.valueToTree(row("model",
+                saved.modelName(), "provider", saved.provider(), "kind", "fixed", "input_price", input))),
+                List.of(saved));
+
+        assertThat(sentBack.errors()).isEmpty();
+        assertThat(sentBack.rows()).extracting(ModelPriceDraft::price).containsExactly(saved);
+        assertThat(sentBack.warnings()).extracting(Problem::code)
+                .containsExactlyElementsOf(first.warnings().stream()
+                        .map(Problem::code)
+                        .filter(code -> code != Code.NAME_NORMALIZED)
+                        .toList())
+                .doesNotContain(Code.NO_BASE);
+    }
+
+    @Test
+    void validateKeepsASavedAnyProviderNameWithASlashWhenItIsSentBackWithoutAProvider() {
+        String model = customName();
+        BigDecimal input = randomPrice();
+        var first = validate(row("model", "/local/" + model, "kind", "fixed", "input_price", input));
+        CustomModelPrice saved = first.rows().getFirst().price();
+        assertThat(saved).isEqualTo(fixed("local/" + model, ANY_PROVIDER, input, null));
+
+        var sentBack = CustomModelPriceValidator.validate(List.of(JsonUtils.valueToTree(row("model",
+                saved.modelName(), "provider", "", "kind", "fixed", "input_price", input))), List.of(saved));
+
+        assertThat(sentBack.errors()).isEmpty();
+        assertThat(sentBack.rows()).extracting(ModelPriceDraft::price).containsExactly(saved);
+    }
+
     @Test
     void validateTakesThePrefixOffANameWithASlashThatNoSavedRowHas() {
         String model = customName();

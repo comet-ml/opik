@@ -190,7 +190,9 @@ public class CustomModelPriceValidator {
         Optional<String> model = sentModel.flatMap(sent -> name(index, MODEL, sent, errors));
         Optional<String> sentProvider = text(index, node, PROVIDER, PROVIDER, errors);
         Optional<String> provider = sentProvider.flatMap(sent -> name(index, PROVIDER, sent, errors));
-        String rowProvider = rowProvider(provider, model);
+        String rowProvider = savedAnyProviderName(provider, model, savedKeys).isPresent()
+                ? CustomModelPrice.ANY_PROVIDER
+                : rowProvider(provider, model);
         String modelName = model.map(sent -> savedName(sent, rowProvider, savedKeys)
                 .orElseGet(() -> ModelPriceTable.rowModelName(sent)))
                 .orElse("");
@@ -248,6 +250,16 @@ public class CustomModelPriceValidator {
             return Optional.empty();
         }
         return Optional.of(name);
+    }
+
+    // A saved any-provider row sent back with no provider stays an any-provider row, rather than having its provider
+    // taken from its name's prefix as a new row's is.
+    private Optional<String> savedAnyProviderName(Optional<String> provider, Optional<String> model,
+            Set<RowKey> savedKeys) {
+        if (provider.filter(sent -> !sent.isBlank()).isPresent()) {
+            return Optional.empty();
+        }
+        return model.flatMap(sent -> savedName(sent, CustomModelPrice.ANY_PROVIDER, savedKeys));
     }
 
     // A blank provider comes from the model's prefix, the way a span with that name and no provider is looked up:
@@ -418,7 +430,9 @@ public class CustomModelPriceValidator {
     // have is looked up. An any-provider row applies under every provider that prices the model.
     private List<ModelPrice> builtInBases(ParsedRow row) {
         CustomModelPrice price = row.price();
-        Stream<String> names = Stream.of(price.modelName(), row.sentModel()).distinct();
+        // A saved name with a "/" lost a prefix that its spans keep, and the lookup takes one off, so it gets one back.
+        Stream<String> names = Stream.of(spanSpellingOf(price.modelName()), row.sentModel(), price.modelName())
+                .distinct();
         if (price.provider().isEmpty()) {
             return names
                     .flatMap(name -> ModelPriceResolver.builtInMatchesUnderEveryProvider(name).stream())
@@ -426,13 +440,31 @@ public class CustomModelPriceValidator {
                     .distinct()
                     .toList();
         }
-        return Stream.concat(names, ModelPriceTable.prefixedModelNames(price.modelName(), price.provider()).stream())
+        return Stream.of(builtInSpellingsOfKeptName(price), names,
+                ModelPriceTable.prefixedModelNames(price.modelName(), price.provider()).stream())
+                .flatMap(Function.identity())
                 .map(name -> ModelPriceResolver.resolve(name, price.provider()))
                 .flatMap(Optional::stream)
                 .map(ModelPriceResolver.PriceMatch::price)
                 .findFirst()
                 .stream()
                 .toList();
+    }
+
+    // Built-in names keep their case and a saved name doesn't, so a saved name with a "/" is matched to the built-in
+    // names filed under it, which the lookup reads with their first segment taken off.
+    private static Stream<String> builtInSpellingsOfKeptName(CustomModelPrice price) {
+        if (price.modelName().indexOf('/') == -1) {
+            return Stream.empty();
+        }
+        return ModelPriceTable.prefixedModelNames(ModelPriceTable.rowModelName(price.modelName()), price.provider())
+                .stream()
+                .filter(name -> ModelPriceTable.trimmedLowerCaseModelName(name).equals(price.modelName()))
+                .map(name -> "/" + name);
+    }
+
+    private static String spanSpellingOf(String savedName) {
+        return savedName.indexOf('/') == -1 ? savedName : "/" + savedName;
     }
 
     private List<Problem> fixedRowWarnings(int index, CustomModelPrice price, List<ModelPrice> bases) {

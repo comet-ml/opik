@@ -279,22 +279,31 @@ class ModelPricesResourceTest {
     @Test
     void rowsWithASlashInTheirNameCanBeSentBackUnchanged() {
         String model = randomModel();
-        replace(List.of(fixed("custom-llm/local/" + model, "custom-llm", "2.00", "8.00")));
+        // A playground span on a custom provider named "local" is saved as custom-llm/local/<model> on ollama:local.
+        replace(List.of(fixed("custom-llm/local/" + model, "ollama:local", "2.00", "8.00")));
         var list = find();
         var expected = CustomModelPriceList.builder()
                 .version(list.version())
-                .rows(List.of(listedFixed("local/" + model, "custom-llm", "2", "8")))
+                .rows(List.of(listedFixed("local/" + model, "ollama:local", "2", "8")))
                 .build();
         assertThat(list).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS).isEqualTo(expected);
 
         List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
-        try (var response = put(body(readBack, list.version()), false)) {
+        // A dry run checks names the same way, so it shows nothing to change either.
+        for (boolean dryRun : List.of(true, false)) {
+            assertSentBackUnchanged(readBack, list.version(), dryRun);
+        }
+        assertThat(find()).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS).isEqualTo(expected);
+    }
+
+    private void assertSentBackUnchanged(List<JsonNode> readBack, long version, boolean dryRun) {
+        try (var response = put(body(readBack, version), dryRun)) {
             assertThat(response.getStatus()).isEqualTo(200);
             var result = response.readEntity(CustomModelPriceReplaceResult.class);
             assertThat(result).usingRecursiveComparison()
                     .ignoringFields("warnings")
                     .isEqualTo(CustomModelPriceReplaceResult.builder()
-                            .version(list.version())
+                            .version(version)
                             .saved(false)
                             .created(List.of())
                             .updated(List.of())
@@ -306,7 +315,6 @@ class ModelPricesResourceTest {
             assertThat(result.warnings()).extracting(CustomModelPriceValidator.Problem::code)
                     .doesNotContain(CustomModelPriceValidator.Code.NAME_NORMALIZED);
         }
-        assertThat(find()).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS).isEqualTo(expected);
     }
 
     @Test

@@ -120,10 +120,9 @@ class ModelPriceServiceImpl implements ModelPriceService {
                     handle -> store.findRows(handle, organizationId));
             var checked = validate(request, snapshot);
             var saved = transactionTemplate.inTransaction(WRITE, handle -> {
-                // Saved names decide how sent names are stored, so a list saved since the snapshot is checked again
-                // under the lock. Most saves don't race, and their errors come back without taking the lock.
-                var locked = store.lockRows(handle, organizationId, userName);
-                var validation = locked.version() == snapshot.version() ? checked : validate(request, locked);
+                // Most saves don't race, and their errors come back without taking the lock.
+                var validation = validationUnderLock(request, snapshot, checked,
+                        store.lockRows(handle, organizationId, userName));
                 var result = store.replaceAll(handle, organizationId, validation.rows(), request.expectedVersion(),
                         userName);
                 return SavedList.builder()
@@ -158,13 +157,14 @@ class ModelPriceServiceImpl implements ModelPriceService {
     public Mono<ModelPriceReplaceResult> previewReplaceAll(@NonNull String organizationId,
             @NonNull ModelPriceReplaceRequest request) {
         return Offload.blocking(() -> {
-            var validation = validate(request, transactionTemplate.inTransaction(READ_ONLY,
-                    handle -> store.findRows(handle, organizationId)));
-            return transactionTemplate.inTransaction(READ_ONLY, handle -> store.previewReplaceAll(handle,
-                    organizationId, validation.rows(), request.expectedVersion()))
-                    .toBuilder()
-                    .warnings(validation.warnings())
-                    .build();
+            // One transaction, so the rows the names are checked against are the rows the change is shown against.
+            return transactionTemplate.inTransaction(READ_ONLY, handle -> {
+                var validation = validate(request, store.findRows(handle, organizationId));
+                return store.previewReplaceAll(handle, organizationId, validation.rows(), request.expectedVersion())
+                        .toBuilder()
+                        .warnings(validation.warnings())
+                        .build();
+            });
         });
     }
 
@@ -218,7 +218,14 @@ class ModelPriceServiceImpl implements ModelPriceService {
         return loadLayers().map(layers -> ModelPriceExplainer.explain(request, layers));
     }
 
-    private CustomModelPriceValidator.Result validate(ModelPriceReplaceRequest request, ModelPriceRows saved) {
+    // Saved names decide how sent names are stored, so rows saved since the snapshot are checked against again.
+    static CustomModelPriceValidator.Result validationUnderLock(@NonNull ModelPriceReplaceRequest request,
+            @NonNull ModelPriceRows snapshot, @NonNull CustomModelPriceValidator.Result checked,
+            @NonNull ModelPriceRows locked) {
+        return locked.version() == snapshot.version() ? checked : validate(request, locked);
+    }
+
+    private static CustomModelPriceValidator.Result validate(ModelPriceReplaceRequest request, ModelPriceRows saved) {
         var savedRows = saved.rows().stream().map(ModelPriceRow::price).toList();
         var validation = CustomModelPriceValidator.validate(request.rows(), savedRows);
         if (!validation.isValid()) {
