@@ -152,6 +152,21 @@ class ModelPriceMergerTest {
     }
 
     @Test
+    void audioAndReasoningRatesOverAnEmptyBaseAreBilled() {
+        var row = fixedRow().customRates(List.of(
+                CustomRate.builder().fieldKey("audio_input_tokens").rate(new BigDecimal("40")).build(),
+                CustomRate.builder().fieldKey("reasoning_tokens").rate(new BigDecimal("8")).build()))
+                .build();
+        var usage = SpanUsageFactory.create("openai", Map.of("prompt_tokens", 1_000, "completion_tokens", 500,
+                "prompt_tokens_details.audio_tokens", 600, "completion_tokens_details.reasoning_tokens", 200));
+
+        ModelPrice merged = ModelPriceMerger.merge(ModelPrice.empty(), row, PriceLayers.BUILT_IN_ONLY);
+
+        // 600 × $40/1M + 200 × $8/1M; the text tokens have no price.
+        assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo("0.0256");
+    }
+
+    @Test
     void mergeKeepsAPerUnitCalculator() {
         var speech = ModelPrice.defaultBuilder()
                 .audioInputCharacterPrice(randomRate())

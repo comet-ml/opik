@@ -24,10 +24,10 @@ class ModelPriceCustomRatesTest {
     private static final ModelPriceField WEB_SEARCHES = ModelPriceField.builder()
             .fieldKey("web_search_requests")
             .label("Web searches")
-            .category(ModelPriceField.Category.REQUEST)
-            .unit(ModelPriceField.Unit.REQUEST)
+            .category(PricedFieldCategory.REQUEST)
+            .unit(PricedFieldUnit.REQUEST)
             .ratePer(1000)
-            .partOf(UnitRate.PartOf.NONE)
+            .partOf(UnitRatePartOf.NONE)
             .build();
 
     private static CustomRate rate(String key, String rate) {
@@ -101,14 +101,14 @@ class ModelPriceCustomRatesTest {
         var relabelled = storedField(WEB_SEARCHES.toBuilder().fieldKey("frames").label("Frames").build());
         var dropped = storedField(WEB_SEARCHES.toBuilder().fieldKey("images").build());
         var relabel = relabelled.field().toBuilder().label("Video frames").build();
-        var created = WEB_SEARCHES.toBuilder().fieldKey("minutes").unit(ModelPriceField.Unit.MINUTE).build();
+        var created = WEB_SEARCHES.toBuilder().fieldKey("minutes").unit(PricedFieldUnit.MINUTE).build();
 
         var diff = ModelPriceFieldDiff.of(List.of(unchanged, relabelled, dropped),
                 List.of(WEB_SEARCHES, relabel, created));
 
         assertThat(diff).isEqualTo(ModelPriceFieldDiff.builder()
                 .created(List.of(created))
-                .updated(List.of(ModelPriceFieldDiff.FieldChange.builder().before(relabelled).after(relabel).build()))
+                .updated(List.of(PricedFieldChange.builder().before(relabelled).after(relabel).build()))
                 .deleted(List.of(dropped))
                 .unchanged(List.of(unchanged))
                 .build());
