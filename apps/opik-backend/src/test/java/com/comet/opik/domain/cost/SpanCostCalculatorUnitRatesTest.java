@@ -1,0 +1,349 @@
+package com.comet.opik.domain.cost;
+
+import com.comet.opik.domain.token_usage.SpanUsageFactory;
+import com.comet.opik.domain.token_usage.UsageCases;
+import com.comet.opik.domain.token_usage.model.SpanUsage;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
+
+import static com.comet.opik.domain.token_usage.UsageCases.usage;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Custom unit rates and carve-outs ({@link SpanCostCalculator#unitCharges}). These tests guard what spans with custom
+ * rates are billed: add a case for each cost path and each bug found, and never remove one.
+ */
+class SpanCostCalculatorUnitRatesTest {
+
+    // $2.50 per 1M text input, $10 per 1M output, $1.25 per 1M cached input.
+    private static final ModelPrice GPT_4O_LIKE = ModelPrice.defaultBuilder()
+            .inputPrice(new BigDecimal("0.0000025"))
+            .outputPrice(new BigDecimal("0.00001"))
+            .cacheReadInputTokenPrice(new BigDecimal("0.00000125"))
+            .calculator(SpanCostCalculator::textGenerationCost)
+            .build();
+
+    // $5 per 1M image tokens, counted inside input tokens.
+    private static final UnitRate IMAGE_TOKENS = UnitRate.builder()
+            .fieldKey("image_input_tokens")
+            .rate(new BigDecimal("5"))
+            .ratePer(1_000_000)
+            .partOf(UnitRate.PartOf.INPUT)
+            .build();
+
+    // $10 per 1K web searches, on top of tokens.
+    private static final UnitRate WEB_SEARCHES = UnitRate.builder()
+            .fieldKey("web_search_requests")
+            .rate(new BigDecimal("10"))
+            .ratePer(1_000)
+            .partOf(UnitRate.PartOf.NONE)
+            .build();
+
+    private static SpanUsage spanUsage(String provider, Object... keysAndValues) {
+        return SpanUsageFactory.create(provider, usage(keysAndValues));
+    }
+
+    // What CostService bills: the calculator's cost plus the unit rates'.
+    private static BigDecimal total(ModelPrice price, SpanUsage usage) {
+        return price.calculator().apply(price, usage).add(SpanCostCalculator.unitCost(price, usage));
+    }
+
+    private static ModelPrice withRates(ModelPrice price, UnitRate... rates) {
+        return price.toBuilder().unitRates(List.of(rates)).build();
+    }
+
+    @Nested
+    class CarveOuts {
+
+        /**
+         * The example agreed on 6 Dec: 10,000 input tokens, 4,000 of them images. 6,000 × $2.50/1M + 4,000 × $5/1M =
+         * $0.015 + $0.020 = $0.035, whichever format the usage came in.
+         */
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        void imageTokensCountedInsideInputBillAtTheirOwnRate(String description, SpanUsage usage) {
+            assertThat(total(withRates(GPT_4O_LIKE, IMAGE_TOKENS), usage)).isEqualByComparingTo("0.035");
+        }
+
+        static Stream<Arguments> imageTokensCountedInsideInputBillAtTheirOwnRate() {
+            return Stream.of(
+                    Arguments.of("OpenAI", spanUsage("openai", "prompt_tokens", 10_000, "completion_tokens", 0,
+                            "image_input_tokens", 4_000)),
+                    Arguments.of("OpenAI, logged by the SDK", spanUsage("openai", "prompt_tokens", 10_000,
+                            "completion_tokens", 0, "original_usage.prompt_tokens", 10_000,
+                            "original_usage.completion_tokens", 0, "original_usage.image_input_tokens", 4_000)),
+                    Arguments.of("Anthropic", spanUsage("anthropic", "input_tokens", 10_000, "output_tokens", 0,
+                            "image_input_tokens", 4_000)),
+                    Arguments.of("Bedrock", spanUsage("bedrock_converse", "inputTokens", 10_000, "outputTokens", 0,
+                            "image_input_tokens", 4_000)),
+                    Arguments.of("Gemini", spanUsage("gemini", "original_usage.prompt_token_count", 10_000,
+                            "original_usage.candidates_token_count", 0, "image_input_tokens", 4_000)),
+                    Arguments.of("totals only", spanUsage(null, "prompt_tokens", 10_000, "completion_tokens", 0,
+                            "image_input_tokens", 4_000)));
+        }
+
+        @Test
+        void carveOutsAreTakenFromTheTextRemainderAndCappedAtIt() {
+            // 10,000 prompt tokens, 8,000 of them cached: only 2,000 bill as text, so only 2,000 image tokens can come
+            // out of them. Cached 8,000 × $1.25/1M = $0.01, image 2,000 × $5/1M = $0.01, text 0.
+            ModelPrice price = withRates(GPT_4O_LIKE, IMAGE_TOKENS);
+            SpanUsage usage = spanUsage("openai", "prompt_tokens", 10_000, "completion_tokens", 0,
+                    "prompt_tokens_details.cached_tokens", 8_000, "image_input_tokens", 4_000);
+
+            assertThat(total(price, usage)).isEqualByComparingTo("0.02");
+            assertThat(SpanCostCalculator.unitCharges(price, usage)).singleElement().satisfies(charge -> {
+                assertThat(charge.amount()).isEqualTo(4_000);
+                assertThat(charge.billed()).isEqualTo(2_000);
+                assertThat(charge.carved()).isEqualTo(2_000);
+                assertThat(charge.capped()).isTrue();
+            });
+        }
+
+        @Test
+        void aReportedTextCountIsLeftAsItIsAndTheAmountBillsOnTop() {
+            // The provider says 6,000 of the prompt are text, so the 4,000 image tokens were never in that count.
+            ModelPrice price = withRates(GPT_4O_LIKE, IMAGE_TOKENS);
+            SpanUsage usage = spanUsage("openai", "prompt_tokens", 10_000, "completion_tokens", 0,
+                    "prompt_tokens_details.text_tokens", 6_000, "image_input_tokens", 4_000);
+
+            assertThat(total(price, usage)).isEqualByComparingTo("0.035");
+            assertThat(SpanCostCalculator.unitCharges(price, usage)).singleElement().satisfies(charge -> {
+                assertThat(charge.carved()).isZero();
+                assertThat(charge.billed()).isEqualTo(4_000);
+                assertThat(charge.capped()).isFalse();
+            });
+        }
+
+        @Test
+        void carveOutsComeAfterTheBuiltInSlices() {
+            // Audio has its own rate, so its 3,000 tokens are split out first, leaving 7,000 text tokens: 4,000 image
+            // tokens carve from those. 3,000 × $40/1M + 3,000 × $2.50/1M + 4,000 × $5/1M = 0.12 + 0.0075 + 0.02.
+            ModelPrice price = withRates(GPT_4O_LIKE.toBuilder()
+                    .inputAudioTokenPrice(new BigDecimal("0.00004"))
+                    .build(), IMAGE_TOKENS);
+            SpanUsage usage = spanUsage("openai", "prompt_tokens", 10_000, "completion_tokens", 0,
+                    "prompt_tokens_details.audio_tokens", 3_000, "image_input_tokens", 4_000);
+
+            assertThat(total(price, usage)).isEqualByComparingTo("0.1475");
+        }
+
+        @Test
+        void geminiThoughtsStayBilledOnTopOfTheCarvedOutput() {
+            // Output carve-outs come from the 500 candidates; the 200 thoughts are billed on top of them, as today.
+            // Candidates (500 - 100) × $10/1M + thoughts 200 × $10/1M + 100 × $20/1M = 0.004 + 0.002 + 0.002.
+            UnitRate generatedImages = UnitRate.builder()
+                    .fieldKey("image_output_tokens")
+                    .rate(new BigDecimal("20"))
+                    .ratePer(1_000_000)
+                    .partOf(UnitRate.PartOf.OUTPUT)
+                    .build();
+            ModelPrice price = withRates(GPT_4O_LIKE, generatedImages);
+            SpanUsage usage = spanUsage("gemini", "original_usage.prompt_token_count", 0,
+                    "original_usage.candidates_token_count", 500, "original_usage.thoughts_token_count", 200,
+                    "image_output_tokens", 100);
+
+            assertThat(total(price, usage)).isEqualByComparingTo("0.008");
+        }
+
+        @Test
+        void carveOutsShareTheirSideInKeyOrder() {
+            // 1,000 text tokens: audio_clip_tokens (first by key) takes 700, image_input_tokens is capped at 300.
+            UnitRate audioClips = IMAGE_TOKENS.toBuilder().fieldKey("audio_clip_tokens").rate(new BigDecimal("1"))
+                    .build();
+            ModelPrice price = withRates(GPT_4O_LIKE, IMAGE_TOKENS, audioClips);
+            SpanUsage usage = spanUsage("openai", "prompt_tokens", 1_000, "completion_tokens", 0,
+                    "audio_clip_tokens", 700, "image_input_tokens", 600);
+
+            List<UnitCharge> charges = SpanCostCalculator.unitCharges(price, usage);
+
+            assertThat(charges).extracting(charge -> charge.rate().fieldKey(), UnitCharge::carved,
+                    UnitCharge::capped)
+                    .containsExactly(
+                            org.assertj.core.groups.Tuple.tuple("audio_clip_tokens", 700L, false),
+                            org.assertj.core.groups.Tuple.tuple("image_input_tokens", 300L, true));
+            // 700 × $1/1M + 300 × $5/1M, no text left.
+            assertThat(total(price, usage)).isEqualByComparingTo("0.0022");
+        }
+
+        @Test
+        void theRateIsFlatAboveAPromptTierWhileTheTextIsCreditedAtTheTierRate() {
+            // Above 200K the text rate doubles to $5/1M. 300K prompt, 100K images at a flat $8/1M:
+            // 200K × $5/1M + 100K × $8/1M = 1.0 + 0.8.
+            ModelPrice tiered = GPT_4O_LIKE.toBuilder()
+                    .promptTiers(List.of(ModelPrice.PromptTier.builder()
+                            .threshold(ModelPrice.TIER_THRESHOLD_200K)
+                            .inputPrice(new BigDecimal("0.000005"))
+                            .outputPrice(new BigDecimal("0.00002"))
+                            .cacheCreationInputTokenPrice(BigDecimal.ZERO)
+                            .cacheReadInputTokenPrice(BigDecimal.ZERO)
+                            .build()))
+                    .build();
+            ModelPrice price = withRates(tiered, IMAGE_TOKENS.toBuilder().rate(new BigDecimal("8")).build());
+            SpanUsage usage = spanUsage("openai", "prompt_tokens", 300_000, "completion_tokens", 0,
+                    "image_input_tokens", 100_000);
+
+            assertThat(total(price, usage)).isEqualByComparingTo("1.8");
+        }
+
+        @Test
+        void aRateOfZeroCarvesAndBillsNothing() {
+            ModelPrice price = withRates(GPT_4O_LIKE, IMAGE_TOKENS.toBuilder().rate(BigDecimal.ZERO).build());
+            SpanUsage usage = spanUsage("openai", "prompt_tokens", 10_000, "completion_tokens", 0,
+                    "image_input_tokens", 4_000);
+
+            assertThat(total(price, usage)).isEqualByComparingTo("0.015");
+        }
+
+        @Test
+        void aPriceThatBillsNoTokensBillsTheWholeAmount() {
+            // A video model's calculator bills seconds, not tokens, so there's no text to take the tokens out of.
+            ModelPrice video = ModelPrice.defaultBuilder()
+                    .videoOutputPrice(new BigDecimal("0.10"))
+                    .calculator(SpanCostCalculator.VIDEO_GENERATION_CALCULATOR)
+                    .build();
+            SpanUsage usage = spanUsage("openai", "prompt_tokens", 1_000, "video_duration_seconds", 8,
+                    "image_input_tokens", 4_000);
+
+            // 8 × $0.10 + 4,000 × $5/1M
+            assertThat(total(withRates(video, IMAGE_TOKENS), usage)).isEqualByComparingTo("0.82");
+        }
+    }
+
+    @Nested
+    class PlainRates {
+
+        @Test
+        void aRateOnTopOfTokensAddsAmountTimesRateOverRatePer() {
+            // The plan's worked example: $0.035 for text and images, plus 3 searches × $10/1K = $0.03.
+            ModelPrice price = withRates(GPT_4O_LIKE, IMAGE_TOKENS, WEB_SEARCHES);
+            SpanUsage usage = spanUsage("openai", "prompt_tokens", 10_000, "completion_tokens", 0,
+                    "image_input_tokens", 4_000, "web_search_requests", 3);
+
+            assertThat(total(price, usage)).isEqualByComparingTo("0.065");
+        }
+
+        @Test
+        void aRateAddsToTheBuiltInVideoCalculator() {
+            ModelPrice video = ModelPrice.defaultBuilder()
+                    .videoOutputPrice(new BigDecimal("0.10"))
+                    .calculator(SpanCostCalculator.VIDEO_GENERATION_CALCULATOR)
+                    .build();
+            SpanUsage usage = spanUsage("openai", "video_duration_seconds", 8, "web_search_requests", 3);
+
+            assertThat(total(withRates(video, WEB_SEARCHES), usage)).isEqualByComparingTo("0.83");
+        }
+
+        @Test
+        void aRatePerMinuteDoesNotThrowOnARepeatingDecimal() {
+            // $0.10 per 60 seconds × 1 second = 0.001666…, rounded to 34 digits rather than failing the whole span.
+            UnitRate perMinute = UnitRate.builder()
+                    .fieldKey("audio_seconds")
+                    .rate(new BigDecimal("0.10"))
+                    .ratePer(60)
+                    .partOf(UnitRate.PartOf.NONE)
+                    .build();
+            SpanUsage usage = spanUsage(null, "audio_seconds", 1);
+
+            assertThat(SpanCostCalculator.unitCost(withRates(ModelPrice.empty(), perMinute), usage))
+                    .isEqualByComparingTo("0.001666666666666666666666666666666667");
+            assertThat(SpanCostCalculator.unitCost(withRates(ModelPrice.empty(), perMinute),
+                    spanUsage(null, "audio_seconds", 90))).isEqualByComparingTo("0.15");
+        }
+
+        @Test
+        void aKeyMatchesBareOrUnderOriginalUsage() {
+            ModelPrice price = withRates(ModelPrice.empty(), WEB_SEARCHES);
+
+            assertThat(SpanCostCalculator.unitCost(price, spanUsage("openai", "prompt_tokens", 10,
+                    "original_usage.prompt_tokens", 10, "original_usage.web_search_requests", 3)))
+                    .isEqualByComparingTo("0.03");
+            assertThat(SpanCostCalculator.unitCost(price, spanUsage("openai", "web_search_requests", 3)))
+                    .isEqualByComparingTo("0.03");
+        }
+
+        @Test
+        void aKeyTheSpanDoesNotCarryAddsNoCharge() {
+            ModelPrice price = withRates(GPT_4O_LIKE, WEB_SEARCHES, IMAGE_TOKENS);
+            SpanUsage usage = spanUsage("openai", "prompt_tokens", 1_000, "completion_tokens", 100);
+
+            assertThat(SpanCostCalculator.unitCharges(price, usage)).isEmpty();
+            assertThat(total(price, usage)).isEqualByComparingTo(textCost(GPT_4O_LIKE, usage));
+        }
+
+        @Test
+        void aPriceWithoutUnitRatesAddsNothing() {
+            SpanUsage usage = spanUsage("openai", "prompt_tokens", 1_000, "web_search_requests", 3);
+
+            assertThat(SpanCostCalculator.unitCharges(GPT_4O_LIKE, usage)).isEmpty();
+            assertThat(SpanCostCalculator.unitCost(GPT_4O_LIKE, usage)).isZero();
+        }
+
+        @Test
+        void aRateMustBeValid() {
+            var rate = WEB_SEARCHES.toBuilder();
+            assertThatThrownBy(() -> rate.ratePer(0).build()).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> rate.ratePer(1).rate(new BigDecimal("-1")).build())
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> rate.rate(BigDecimal.ONE).fieldKey(" ").build())
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        private static BigDecimal textCost(ModelPrice price, SpanUsage usage) {
+            return SpanCostCalculator.textGenerationCost(price, usage);
+        }
+    }
+
+    /**
+     * Every model of the shipped price files, under every usage variant the formats read: carving every text token out
+     * at a rate of 0 must leave a cost between 0 and the cost without the carve-out. A carve-out side larger than what
+     * the format bills at the text rate would push the cost below what the other buckets cost, and fail here.
+     */
+    @Nested
+    class EveryPriceFileModel {
+
+        private static final long EVERYTHING = 1_000_000_000L;
+
+        @Test
+        void carvingEveryTextTokenOutForFreeNeverGoesNegative() {
+            UnitRate allInput = UnitRate.builder().fieldKey("carve_all_input").rate(BigDecimal.ZERO).ratePer(1)
+                    .partOf(UnitRate.PartOf.INPUT).build();
+            UnitRate allOutput = allInput.toBuilder().fieldKey("carve_all_output").partOf(UnitRate.PartOf.OUTPUT)
+                    .build();
+            List<ModelPrice> prices = ModelPriceTable.readModelCosts().entrySet().stream()
+                    .map(entry -> ModelPriceTable.buildModelPrice(entry.getKey(), entry.getValue()))
+                    .filter(Objects::nonNull)
+                    .toList();
+            List<UsageCases.UsageCase> cases = UsageCases.all().toList();
+            var failures = new ArrayList<String>();
+            int checked = 0;
+            for (ModelPrice price : prices) {
+                ModelPrice carved = withRates(price, allInput, allOutput);
+                for (UsageCases.UsageCase usageCase : cases) {
+                    var usage = new java.util.HashMap<>(usageCase.usage());
+                    usage.put("carve_all_input", (int) Math.min(EVERYTHING, Integer.MAX_VALUE));
+                    usage.put("carve_all_output", (int) Math.min(EVERYTHING, Integer.MAX_VALUE));
+                    SpanUsage spanUsage = SpanUsageFactory.create(usageCase.provider(), Map.copyOf(usage));
+                    BigDecimal before = price.calculator().apply(price, spanUsage);
+                    BigDecimal after = total(carved, spanUsage);
+                    checked++;
+                    if (after.signum() < 0 || after.compareTo(before) > 0) {
+                        failures.add(usageCase.description() + ": " + before + " -> " + after);
+                    }
+                }
+            }
+            assertThat(checked).isGreaterThan(1_000);
+            assertThat(failures).isEmpty();
+        }
+    }
+}
