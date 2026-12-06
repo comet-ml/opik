@@ -197,12 +197,12 @@ class SpanCostCalculator {
                 case INPUT -> sides.input();
                 case OUTPUT -> sides.output();
             };
-            long left = rate.partOf() == UnitRate.PartOf.INPUT ? inputLeft : outputLeft;
+            long left = rate.partOf() == UnitRatePartOf.INPUT ? inputLeft : outputLeft;
             long carved = side.carvable() ? Math.min(amount, left) : 0;
             long billed = side.carvable() ? carved : amount;
-            if (rate.partOf() == UnitRate.PartOf.INPUT) {
+            if (rate.partOf() == UnitRatePartOf.INPUT) {
                 inputLeft -= carved;
-            } else if (rate.partOf() == UnitRate.PartOf.OUTPUT) {
+            } else if (rate.partOf() == UnitRatePartOf.OUTPUT) {
                 outputLeft -= carved;
             }
             charges.add(UnitCharge.builder()
