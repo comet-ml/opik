@@ -88,7 +88,7 @@ def _parse_usage_of_unknown_provider(
 def _warn_once_if_float_usage_dropped(
     usage: Any, parsed: Optional[Dict[str, int]], logger: logging.Logger
 ) -> None:
-    """Warns, once per process, when a usage value was dropped for being a float.
+    """Warns, once per process, when a float usage value was dropped or truncated.
 
     The backend stores usage as whole numbers, so parsing keeps only ints. A float
     such as ``12.5`` seconds used to vanish without a word, and the span was then
@@ -97,10 +97,14 @@ def _warn_once_if_float_usage_dropped(
     """
     global _dropped_float_usage_reported
 
-    if _dropped_float_usage_reported or not isinstance(usage, dict):
+    if _dropped_float_usage_reported:
         return
 
-    dropped = _dropped_float_keys(usage=usage, parsed=parsed or {})
+    source = _usage_as_dict(usage)
+    if source is None:
+        return
+
+    dropped = _dropped_float_keys(usage=source, parsed=parsed or {})
     if not dropped:
         return
 
@@ -110,6 +114,21 @@ def _warn_once_if_float_usage_dropped(
         _dropped_float_usage_reported = True
 
     logger.warning(logging_messages.FLOAT_USAGE_VALUES_DROPPED, ", ".join(dropped))
+
+
+def _usage_as_dict(usage: Any) -> Optional[Dict[str, Any]]:
+    if isinstance(usage, dict):
+        return usage
+
+    if isinstance(usage, llm_usage.OpikUsage):
+        # The typed token fields are ints already; floats can only ride on the
+        # provider usage (as extras), which flattens under ``original_usage.``.
+        try:
+            return usage.provider_usage.model_dump()
+        except Exception:
+            return None
+
+    return None
 
 
 def _dropped_float_keys(usage: Dict[str, Any], parsed: Dict[str, int]) -> List[str]:
@@ -123,9 +142,15 @@ def _dropped_float_keys(usage: Dict[str, Any], parsed: Dict[str, int]) -> List[s
     return sorted(
         key
         for key, value in flat.items()
-        if isinstance(value, float)
-        and key not in parsed
-        and f"original_usage.{key}" not in parsed
+        if isinstance(value, float) and not _float_kept(key, value, parsed)
+    )
+
+
+def _float_kept(key: str, value: float, parsed: Dict[str, int]) -> bool:
+    # Kept only if the parsed value is equal, so 12.0 -> 12 is fine but a 12.5
+    # truncated to 12 still counts as dropped.
+    return any(
+        parsed.get(parsed_key) == value for parsed_key in (key, f"original_usage.{key}")
     )
 
 
