@@ -12,6 +12,7 @@ import { QueryParamProvider } from "use-query-params";
 import { WindowHistoryAdapter } from "use-query-params/adapters/window";
 import { TooltipProvider } from "@/ui/tooltip";
 import { formatDate } from "@/lib/date";
+import type { ModelPriceList } from "@/lib/model-prices";
 import {
   ModelPricesAccess,
   ModelPricesAccessProvider,
@@ -2408,15 +2409,16 @@ describe("CostCenterTab", () => {
         }),
         { target: { value: "40" } },
       );
+      const loaded = listState.current as ModelPriceList;
       listState.current = {
-        ...listState.current,
-        version: listState.current.version + 1,
+        ...loaded,
+        version: loaded.version + 1,
         rows: [
           {
-            ...listState.current.rows[0],
+            ...loaded.rows[0],
             custom_rates: [{ field_key: "web_search_requests", rate: "12" }],
           },
-          ...listState.current.rows.slice(1),
+          ...loaded.rows.slice(1),
         ],
       };
       view.rerender(tabTree(ADMIN));
