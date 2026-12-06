@@ -62,10 +62,10 @@ class PricedFieldChecksTest {
             assertThat(result.fields()).containsExactly(ModelPriceField.builder()
                     .fieldKey("web_search_requests")
                     .label("Web searches")
-                    .category(ModelPriceField.Category.OTHER)
-                    .unit(ModelPriceField.Unit.REQUEST)
+                    .category(PricedFieldCategory.OTHER)
+                    .unit(PricedFieldUnit.REQUEST)
                     .ratePer(1000)
-                    .partOf(UnitRate.PartOf.NONE)
+                    .partOf(UnitRatePartOf.NONE)
                     .build());
         }
 
@@ -204,6 +204,16 @@ class PricedFieldChecksTest {
         }
 
         @Test
+        void zeroRateOnAudioOrReasoningTokensIsRejectedButZeroOnAFieldIsFree() {
+            var result = CustomModelPriceValidator.validate(
+                    List.of(fixedRow(List.of(rate("audio_input_tokens", "0"), rate("reasoning_tokens", 0),
+                            rate("video_duration_seconds", "0"), rate("web_search_requests", "0")))),
+                    null, true);
+
+            assertThat(errorCodes(result)).containsExactly(Code.RATE_NOT_POSITIVE, Code.RATE_NOT_POSITIVE);
+        }
+
+        @Test
         void moreRatesThanTheLimitAreRejected() {
             var rates = IntStream.rangeClosed(0, PricedFieldChecks.MAX_RATES_PER_ROW)
                     .mapToObj(i -> rate("field_" + i, 1))
@@ -262,10 +272,10 @@ class PricedFieldChecksTest {
             return ModelPriceField.builder()
                     .fieldKey(key)
                     .label(key)
-                    .category(ModelPriceField.Category.OTHER)
-                    .unit(ModelPriceField.Unit.REQUEST)
+                    .category(PricedFieldCategory.OTHER)
+                    .unit(PricedFieldUnit.REQUEST)
                     .ratePer(1)
-                    .partOf(UnitRate.PartOf.NONE)
+                    .partOf(UnitRatePartOf.NONE)
                     .build();
         }
 

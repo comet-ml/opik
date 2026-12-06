@@ -49,7 +49,7 @@ public interface ModelPriceMapper {
                         .category(builtIn.category())
                         .unit(builtIn.unit())
                         .ratePer(builtIn.ratePer())
-                        .partOf(partOf(UnitRate.PartOf.NONE))
+                        .partOf(partOf(UnitRatePartOf.NONE))
                         .builtIn(true)
                         .build())
                 .toList();
@@ -174,8 +174,8 @@ public interface ModelPriceMapper {
                 .build();
     }
 
-    private static String partOf(UnitRate.PartOf partOf) {
-        return partOf.name().toLowerCase(java.util.Locale.ROOT);
+    private static String partOf(UnitRatePartOf partOf) {
+        return partOf.getValue();
     }
 
     // Strings, not JSON numbers: a DECIMAL(20,10) price can carry more digits than a JavaScript number keeps.
