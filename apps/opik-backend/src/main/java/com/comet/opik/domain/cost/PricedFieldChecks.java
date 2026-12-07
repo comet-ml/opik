@@ -3,6 +3,7 @@ package com.comet.opik.domain.cost;
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Code;
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Problem;
 import com.comet.opik.domain.token_usage.BilledUsageKeys;
+import com.comet.opik.domain.token_usage.model.OriginalUsage;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Builder;
 import lombok.NonNull;
@@ -39,7 +40,6 @@ class PricedFieldChecks {
     static final int MAX_LABEL_LENGTH = 100;
     static final long MAX_RATE_PER = 1_000_000_000L;
     static final BigDecimal MAX_RATE = new BigDecimal("1000000");
-    static final String ORIGINAL_USAGE_PREFIX = "original_usage.";
 
     static final String FIELDS = "fields";
     static final String CUSTOM_RATES = "custom_rates";
@@ -266,10 +266,8 @@ class PricedFieldChecks {
             }
             return Optional.empty();
         }
-        String key = sent.get().strip();
-        while (key.startsWith(ORIGINAL_USAGE_PREFIX)) {
-            key = key.substring(ORIGINAL_USAGE_PREFIX.length());
-        }
+        String stripped = sent.get().strip();
+        String key = stripped.substring(OriginalUsage.nameStart(stripped));
         if (key.isEmpty() || key.length() > MAX_FIELD_KEY_LENGTH || !FIELD_KEY_PATTERN.matcher(key).matches()) {
             errors.add(problem(index, path, Code.INVALID_FIELD_KEY,
                     "A usage key is up to %d letters, digits and underscores, in parts joined by dots"

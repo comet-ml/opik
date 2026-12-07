@@ -196,6 +196,22 @@ class CostServicePriceTest {
     }
 
     @Test
+    void priceOfAModelBilledPerCharacterKeepsItsMetadataCostOverARowWithOnlyAnAudioRate() {
+        var audioOnly = CustomModelPrice.builder()
+                .modelName("tts-1")
+                .provider("openai")
+                .kind(CustomModelPrice.Kind.FIXED)
+                .customRates(List.of(new CustomRate(BuiltInPricedField.AUDIO_INPUT_TOKENS, new BigDecimal("40"))))
+                .build();
+
+        var priced = CostService.price("tts-1", "openai", usage(1000, 0, 500), HALF_A_DOLLAR_METADATA,
+                layers(audioOnly));
+
+        assertThat(priced.cost()).isEqualByComparingTo("0.5");
+        assertThat(priced.source()).isEqualTo(CostSource.METADATA);
+    }
+
+    @Test
     void priceKeepsAFreeOrganizationPriceOverTheMetadataCost() {
         var priced = CostService.price("gpt-5-mini", "openai", usage(1000, 0, 500), HALF_A_DOLLAR_METADATA,
                 layers(fixed("gpt-5-mini", "openai", "0", "0")));
