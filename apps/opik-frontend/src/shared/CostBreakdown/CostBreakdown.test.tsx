@@ -2,6 +2,11 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ModelPriceResolution } from "@/lib/model-prices";
+import {
+  CUSTOM_RATES,
+  audioInputLine,
+  searchLine,
+} from "@/lib/model-prices/customRates.fixture";
 import SpanCostBreakdown from "./SpanCostBreakdown";
 import ThreadCostBreakdown from "./ThreadCostBreakdown";
 
@@ -296,32 +301,11 @@ describe("ThreadCostBreakdown", () => {
   });
 });
 
-const AUDIO_LINE = {
-  field_key: "audio_input_tokens",
-  label: "Audio input tokens",
-  unit: "token" as const,
-  rate: "40",
-  rate_per: 1_000_000,
-  part_of: "input" as const,
+const AUDIO_LINE = audioInputLine({
   amount: 40,
   billed: 40,
   cost: "0.0016",
   text_credit: "0.0000048",
-  capped: false,
-};
-
-const searchLine = (searches: number) => ({
-  field_key: "web_search_requests",
-  label: "Web searches",
-  unit: "request" as const,
-  rate: "10",
-  rate_per: 1000,
-  part_of: "none" as const,
-  amount: searches,
-  billed: searches,
-  cost: String((searches * 10) / 1000),
-  text_credit: "0",
-  capped: false,
 });
 
 const customRated = (searches: number): ModelPriceResolution => ({
@@ -333,10 +317,7 @@ const customRated = (searches: number): ModelPriceResolution => ({
     name_form: "exact",
     row: {
       ...OVERRIDE.match!.row!,
-      custom_rates: [
-        { field_key: "audio_input_tokens", rate: "40" },
-        { field_key: "web_search_requests", rate: "10" },
-      ],
+      custom_rates: CUSTOM_RATES,
     },
   },
   unit_lines: [AUDIO_LINE, searchLine(searches)],
