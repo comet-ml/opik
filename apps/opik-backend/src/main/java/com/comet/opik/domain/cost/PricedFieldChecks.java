@@ -103,7 +103,7 @@ class PricedFieldChecks {
             }
             // As with a cache price, 0 can't mean free on a token slice: the calculator bills the slice as text then.
             if (amount.get().signum() == 0
-                    && ModelPriceField.builtIn(key.get()).filter(BuiltInPricedField::splitsTokens).isPresent()) {
+                    && ModelPriceField.splitsTokens(key.get())) {
                 errors.add(problem(index, path + "." + RATE, Code.RATE_NOT_POSITIVE,
                         "%s.%s must be above 0 for '%s'; leave the rate out to keep the built-in price"
                                 .formatted(path, RATE, key.get())));
