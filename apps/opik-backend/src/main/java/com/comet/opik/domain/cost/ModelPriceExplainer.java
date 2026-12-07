@@ -18,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 @UtilityClass
 class ModelPriceExplainer {
@@ -62,15 +63,17 @@ class ModelPriceExplainer {
                         CustomModelPrice::cacheWritePerMillion));
     }
 
-    // The same charges CostService adds to the span's cost, so each line's cost is part of the cost above.
+    // Each line's cost is part of the cost above: a built-in slice's inside the calculator's cost, a unit rate's on
+    // top of it. Slices come first, as unit carve-outs take from what they leave.
     private List<CustomModelPriceUnitLine> unitLinesOf(CustomModelPriceResolveRequest request,
             Map<String, Integer> usage, ModelPrice price, PriceLayers layers) {
-        if (!price.hasUnitRates()) {
+        if (!price.hasUnitRates() && price.customBuiltInRates().isEmpty()) {
             return List.of();
         }
         String provider = ProviderRegistry.resolve(request.provider(), request.model()).orElse(null);
         SpanUsage spanUsage = SpanUsageFactory.create(provider, usage);
-        return SpanCostCalculator.unitCharges(price, spanUsage).stream()
+        return Stream.concat(SpanCostCalculator.builtInRateCharges(price, spanUsage).stream(),
+                SpanCostCalculator.unitCharges(price, spanUsage).stream())
                 .map(charge -> unitLine(charge, layers))
                 .toList();
     }

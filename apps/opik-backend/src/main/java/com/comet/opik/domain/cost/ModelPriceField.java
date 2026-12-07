@@ -29,15 +29,18 @@ public record ModelPriceField(
      * replaces the built-in one; a field can't use them, or their amounts would bill twice.
      */
     public static final List<BuiltInPricedField> BUILT_INS = List.of(
-            new BuiltInPricedField("audio_input_tokens", "Audio input tokens", PricedFieldCategory.AUDIO,
+            new BuiltInPricedField(BuiltInPricedField.AUDIO_INPUT_TOKENS, "Audio input tokens",
+                    PricedFieldCategory.AUDIO,
                     PricedFieldUnit.TOKEN, 1_000_000L),
-            new BuiltInPricedField("audio_output_tokens", "Audio output tokens", PricedFieldCategory.AUDIO,
+            new BuiltInPricedField(BuiltInPricedField.AUDIO_OUTPUT_TOKENS, "Audio output tokens",
+                    PricedFieldCategory.AUDIO,
                     PricedFieldUnit.TOKEN, 1_000_000L),
-            new BuiltInPricedField("reasoning_tokens", "Reasoning tokens", PricedFieldCategory.OTHER,
+            new BuiltInPricedField(BuiltInPricedField.REASONING_TOKENS, "Reasoning tokens", PricedFieldCategory.OTHER,
                     PricedFieldUnit.TOKEN, 1_000_000L),
-            new BuiltInPricedField("video_duration_seconds", "Video seconds", PricedFieldCategory.VIDEO,
+            new BuiltInPricedField(BuiltInPricedField.VIDEO_DURATION_SECONDS, "Video seconds",
+                    PricedFieldCategory.VIDEO,
                     PricedFieldUnit.SECOND, 1L),
-            new BuiltInPricedField("input_characters", "Input characters", PricedFieldCategory.AUDIO,
+            new BuiltInPricedField(BuiltInPricedField.INPUT_CHARACTERS, "Input characters", PricedFieldCategory.AUDIO,
                     PricedFieldUnit.CHARACTER, 1_000_000L));
 
     public static final Map<String, BuiltInPricedField> BUILT_IN_KEYS = BUILT_INS.stream()

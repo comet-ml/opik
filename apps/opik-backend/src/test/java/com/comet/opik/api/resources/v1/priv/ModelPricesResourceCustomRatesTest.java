@@ -24,6 +24,7 @@ import com.comet.opik.domain.cost.ModelPriceHistoryEntity;
 import com.comet.opik.domain.cost.PricedFieldUnit;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -43,6 +44,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -90,11 +92,13 @@ class ModelPricesResourceCustomRatesTest {
 
     private String baseURI;
     private ClientSupport client;
+    private OpikConfiguration config;
 
     @BeforeAll
-    void beforeAll(ClientSupport client) {
+    void beforeAll(ClientSupport client, OpikConfiguration config) {
         this.baseURI = TestUtils.getBaseUrl(client);
         this.client = client;
+        this.config = config;
 
         ClientSupportUtils.config(client);
     }
@@ -168,12 +172,44 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     private CustomModelPriceResolution resolve(String model, Map<String, Integer> usage) {
+        return resolve(model, "openai", usage);
+    }
+
+    private CustomModelPriceResolution resolve(String model, String provider, Map<String, Integer> usage) {
         try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/resolve")
                 .request()
-                .post(Entity.json(Map.of("model", model, "provider", "openai", "usage", usage)))) {
+                .post(Entity.json(Map.of("model", model, "provider", provider, "usage", usage)))) {
             assertThat(response.getStatus()).isEqualTo(200);
             return response.readEntity(CustomModelPriceResolution.class);
         }
+    }
+
+    // The toggle is read on every request, so flipping it affects the next ones.
+    private void withCustomRatesOff(Runnable test) {
+        config.getServiceToggles().setCustomRatesEnabled(false);
+        try {
+            test.run();
+        } finally {
+            config.getServiceToggles().setCustomRatesEnabled(true);
+        }
+    }
+
+    private static ObjectNode rateOnly(String model, String provider, String fieldKey, String rate) {
+        var row = JsonUtils.createObjectNode().put("model", model).put("provider", provider).put("kind", "fixed");
+        row.putArray("custom_rates").addObject().put("field_key", fieldKey).put("rate", rate);
+        return row;
+    }
+
+    private static List<JsonNode> asSent(List<?> rows) {
+        return rows.stream().map(JsonUtils::valueToTree).toList();
+    }
+
+    // What the cost card adds up: the token lines at their rates, less the carved tokens' text credit, plus each line.
+    private static void assertReconciles(CustomModelPriceResolution resolution, BigDecimal tokenCost) {
+        BigDecimal lines = resolution.unitLines().stream()
+                .map(line -> new BigDecimal(line.cost()).subtract(new BigDecimal(line.textCredit())))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertThat(tokenCost.add(lines)).isEqualByComparingTo(resolution.cost());
     }
 
     @Test
@@ -297,6 +333,91 @@ class ModelPricesResourceCustomRatesTest {
                 .post(Entity.json(Map.of("items", items)))) {
             assertThat(response.getStatus()).isEqualTo(422);
         }
+    }
+
+    @Test
+    void audioInputRateIsExplainedAsATokenCarveOut() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", BuiltInPricedField.AUDIO_INPUT_TOKENS, "40")), null);
+        var usage = Map.of("prompt_tokens", 10_000, "completion_tokens", 0, "prompt_tokens_details.audio_tokens",
+                3_000);
+
+        var resolution = resolve(model, usage);
+
+        // 7,000 text tokens at $1 per 1M, and 3,000 audio tokens at $40 per 1M
+        assertThat(resolution.cost()).isEqualTo("0.127");
+        var audioLine = CustomModelPriceUnitLine.builder()
+                .fieldKey(BuiltInPricedField.AUDIO_INPUT_TOKENS)
+                .label("Audio input tokens")
+                .unit("token")
+                .rate("40")
+                .ratePer(1_000_000)
+                .partOf("input")
+                .amount(3_000)
+                .billed(3_000)
+                .cost("0.12")
+                .textCredit("0.003")
+                .capped(false)
+                .build();
+        assertThat(resolution.unitLines()).containsExactly(audioLine);
+        assertReconciles(resolution, new BigDecimal("0.01"));
+
+        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/resolve/batch")
+                .request()
+                .post(Entity.json(Map.of("items",
+                        List.of(Map.of("model", model, "provider", "openai", "usage", usage)))))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceResolutions.class).items()).singleElement()
+                    .satisfies(item -> assertThat(item.unitLines()).containsExactly(audioLine));
+        }
+    }
+
+    @Test
+    void customReasoningRateIsFlatAboveAPromptTierAndExplained() {
+        replace(List.of(rateOnly("gemini-2.5-pro", "gemini", BuiltInPricedField.REASONING_TOKENS, "10")), null);
+
+        var resolution = resolve("gemini-2.5-pro", "gemini", Map.of("prompt_token_count", 300_000,
+                "candidates_token_count", 0, "thoughts_token_count", 1_000));
+
+        // Above 200K the prompt bills at $2.50 per 1M, and output at $15 per 1M, but the custom $10 per 1M stays flat
+        assertThat(resolution.cost()).isEqualTo("0.76");
+        assertThat(resolution.unitLines()).containsExactly(CustomModelPriceUnitLine.builder()
+                .fieldKey(BuiltInPricedField.REASONING_TOKENS)
+                .label("Reasoning tokens")
+                .unit("token")
+                .rate("10")
+                .ratePer(1_000_000)
+                .partOf("output")
+                .amount(1_000)
+                .billed(1_000)
+                .cost("0.01")
+                .textCredit("0.015")
+                .capped(false)
+                .build());
+        assertReconciles(resolution, new BigDecimal("0.765"));
+    }
+
+    @Test
+    void videoSecondsRateOnAVideoModelIsExplained() {
+        replace(List.of(rateOnly("sora-2", "openai", BuiltInPricedField.VIDEO_DURATION_SECONDS, "0.05")), null);
+
+        var resolution = resolve("sora-2", Map.of(BuiltInPricedField.VIDEO_DURATION_SECONDS, 8));
+
+        assertThat(resolution.cost()).isEqualTo("0.4");
+        assertThat(resolution.unitLines()).containsExactly(CustomModelPriceUnitLine.builder()
+                .fieldKey(BuiltInPricedField.VIDEO_DURATION_SECONDS)
+                .label("Video seconds")
+                .unit("second")
+                .rate("0.05")
+                .ratePer(1)
+                .partOf("none")
+                .amount(8)
+                .billed(8)
+                .cost("0.4")
+                .textCredit("0")
+                .capped(false)
+                .build());
+        assertReconciles(resolution, BigDecimal.ZERO);
     }
 
     @Test

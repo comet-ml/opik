@@ -6,8 +6,10 @@ import lombok.experimental.UtilityClass;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 @UtilityClass
@@ -76,11 +78,12 @@ class ModelPriceMerger {
         }
         var merged = price.toBuilder();
         var unitRates = new ArrayList<>(price.unitRates());
+        var customBuiltInRates = new HashSet<>(price.customBuiltInRates());
         boolean ratesTokenSlice = false;
         for (CustomRate rate : rates) {
             Optional<BuiltInPricedField> builtIn = ModelPriceField.builtIn(rate.fieldKey());
             if (builtIn.isPresent()) {
-                replaceBuiltInRate(price, merged, unitRates, builtIn.get(), rate);
+                replaceBuiltInRate(price, merged, unitRates, customBuiltInRates, builtIn.get(), rate);
                 ratesTokenSlice |= builtIn.get().splitsTokens();
                 continue;
             }
@@ -89,7 +92,7 @@ class ModelPriceMerger {
                 unitRates.add(field.unitRate(rate));
             }
         }
-        ModelPrice withRates = merged.unitRates(unitRates).build();
+        ModelPrice withRates = merged.unitRates(unitRates).customBuiltInRates(customBuiltInRates).build();
         // A model with no built-in price has a calculator that bills nothing, which would drop an audio or reasoning
         // rate. The text calculator reads those rates; its text rates are 0 unless the row set them.
         return ratesTokenSlice && withRates.calculator() == SpanCostCalculator.DEFAULT_COST_CALCULATOR
@@ -100,27 +103,41 @@ class ModelPriceMerger {
     // Video seconds and TTS characters replace the built-in rate on a model whose calculator reads them; on any other
     // model no calculator reads those keys, so they bill on top as plain unit rates and nothing is counted twice.
     private void replaceBuiltInRate(ModelPrice price, ModelPrice.ModelPriceBuilder merged, List<UnitRate> unitRates,
-            BuiltInPricedField builtIn, CustomRate rate) {
+            Set<String> customBuiltInRates, BuiltInPricedField builtIn, CustomRate rate) {
         BigDecimal perUnit = rate.rate().divide(BigDecimal.valueOf(builtIn.ratePer()), MathContext.DECIMAL128);
-        switch (builtIn.fieldKey()) {
-            case "audio_input_tokens" -> merged.inputAudioTokenPrice(perUnit);
-            case "audio_output_tokens" -> merged.outputAudioTokenPrice(perUnit);
-            case "reasoning_tokens" -> merged.outputReasoningTokenPrice(perUnit);
-            case "video_duration_seconds" -> {
+        boolean replaced = switch (builtIn.fieldKey()) {
+            case BuiltInPricedField.AUDIO_INPUT_TOKENS -> {
+                merged.inputAudioTokenPrice(perUnit);
+                yield true;
+            }
+            case BuiltInPricedField.AUDIO_OUTPUT_TOKENS -> {
+                merged.outputAudioTokenPrice(perUnit);
+                yield true;
+            }
+            case BuiltInPricedField.REASONING_TOKENS -> {
+                merged.outputReasoningTokenPrice(perUnit);
+                yield true;
+            }
+            case BuiltInPricedField.VIDEO_DURATION_SECONDS -> {
                 if (price.calculator() == SpanCostCalculator.VIDEO_GENERATION_CALCULATOR) {
                     merged.videoOutputPrice(perUnit);
-                } else {
-                    unitRates.add(plainUnitRate(builtIn, rate));
+                    yield true;
                 }
+                yield false;
             }
-            case "input_characters" -> {
+            case BuiltInPricedField.INPUT_CHARACTERS -> {
                 if (price.calculator() == SpanCostCalculator.AUDIO_SPEECH_CALCULATOR) {
                     merged.audioInputCharacterPrice(perUnit);
-                } else {
-                    unitRates.add(plainUnitRate(builtIn, rate));
+                    yield true;
                 }
+                yield false;
             }
             default -> throw new IllegalStateException("No built-in rate for " + builtIn.fieldKey());
+        };
+        if (replaced) {
+            customBuiltInRates.add(builtIn.fieldKey());
+        } else {
+            unitRates.add(plainUnitRate(builtIn, rate));
         }
     }
 
