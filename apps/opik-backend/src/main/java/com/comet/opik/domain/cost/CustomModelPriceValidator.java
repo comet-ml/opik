@@ -187,7 +187,12 @@ public class CustomModelPriceValidator {
 
         Optional<CustomModelPrice.Kind> kind = kind(index, node, errors);
         Map<String, BigDecimal> prices = new HashMap<>();
-        PRICE_FIELDS.forEach(field -> price(index, node, field, errors).ifPresent(price -> prices.put(field, price)));
+        price(index, node, INPUT_PRICE, false, errors).ifPresent(price -> prices.put(INPUT_PRICE, price));
+        boolean freeInput = prices.containsKey(INPUT_PRICE) && prices.get(INPUT_PRICE).signum() == 0;
+        PRICE_FIELDS.stream()
+                .filter(field -> !INPUT_PRICE.equals(field))
+                .forEach(field -> price(index, node, field, freeInput, errors)
+                        .ifPresent(price -> prices.put(field, price)));
         Optional<String> note = text(index, node, NOTE, NOTE, errors);
         note.filter(text -> text.length() > MAX_NOTE_LENGTH).ifPresent(text -> errors.add(problem(index, NOTE,
                 Code.NOTE_TOO_LONG, "The note is %d characters, at most %d".formatted(text.length(),
@@ -484,7 +489,8 @@ public class CustomModelPriceValidator {
         });
     }
 
-    private Optional<BigDecimal> price(int index, JsonNode node, String field, List<Problem> errors) {
+    private Optional<BigDecimal> price(int index, JsonNode node, String field, boolean freeInput,
+            List<Problem> errors) {
         JsonNode value = node.get(field);
         if (value == null || value.isNull()) {
             return Optional.empty();
@@ -517,9 +523,10 @@ public class CustomModelPriceValidator {
                     "%s is over %s per 1M tokens".formatted(field, MAX_PRICE_PER_MILLION.toPlainString())));
         }
         boolean cachePrice = CACHE_READ_PRICE.equals(field) || CACHE_WRITE_PRICE.equals(field);
-        // The calculator bills cached tokens at the input price when the cache price isn't above 0, so 0 can't mean
-        // free here: leave the field out to inherit the built-in cache price.
-        if (cachePrice && price.signum() <= 0) {
+        // The calculator bills cached tokens at the input price when the cache price isn't above 0, so 0 means free
+        // only with a free input, where it bills the same as leaving the field out. With any other input, leave the
+        // field out to inherit the built-in cache price.
+        if (cachePrice && !freeInput && price.signum() <= 0) {
             errors.add(problem(index, field, Code.CACHE_PRICE_NOT_POSITIVE,
                     "%s must be above 0; leave it out to keep the built-in cache price".formatted(field)));
         } else if (price.signum() < 0) {

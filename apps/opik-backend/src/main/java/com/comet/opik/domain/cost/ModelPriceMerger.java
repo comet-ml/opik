@@ -68,9 +68,9 @@ class ModelPriceMerger {
         return row.cacheWritePerMillion() != null ? row.cacheWritePerMillion() : cacheRateOfAFreeInput(row);
     }
 
-    // The validator refuses a cache rate of 0, so a row that makes input free has to make cached input free too, or
-    // its cached tokens would still be billed at the built-in cache rate.
-    private BigDecimal cacheRateOfAFreeInput(CustomModelPrice row) {
+    // A cache rate left out inherits the built-in one, except on a row with a free input: cached tokens are input
+    // tokens, so billing them at the built-in cache rate would make a free model cost money.
+    private @Nullable BigDecimal cacheRateOfAFreeInput(CustomModelPrice row) {
         return row.inputPerMillion() != null && row.inputPerMillion().signum() == 0 ? BigDecimal.ZERO : null;
     }
 
