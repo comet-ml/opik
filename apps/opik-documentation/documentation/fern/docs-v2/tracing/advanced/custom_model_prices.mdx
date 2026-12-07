@@ -8,57 +8,68 @@ title: Custom model prices
 
 Opik estimates the cost of every LLM span from a built-in list of public per-token prices. If your organization pays
 different rates, for example after a negotiated discount, a private deployment or a gateway that renames models, you
-can set your own prices in the **Cost center**. Opik then uses them for new spans in every workspace of your
-organization.
+can set your own prices. Opik then uses them for new spans in every workspace of your organization.
 
 ## Where prices are set
 
-Open **Configuration** and pick the **Cost center** tab. The list is shared by every workspace in the organization.
-Organization admins can edit it; everyone else sees it read-only. On self-hosted Opik, everyone can edit it.
+The price list belongs to the organization, so every workspace in it uses the same list. Where you edit it depends on
+how you run Opik:
 
-Each row prices one model, either on one provider or on any provider:
+- **Opik Cloud and Enterprise deployments**: organization admins manage the list in the
+  [Admin Dashboard](/administration/admin-dashboard/overview), on the **Opik cost center** page. The page is in beta
+  and may not show for your organization yet.
+- **Self-hosted Opik**: open **Configuration** and pick the **Cost center** tab. Everyone can edit the list. The tab
+  only shows once custom prices are turned on, see [Self-hosted Opik](#self-hosted-opik).
 
-- **Fixed price**: your own rates, in USD per 1M tokens, for input, output, cached input read and input written to the
-  cache. An input or output rate of `0` makes those tokens free. A cache rate must be above `0`. A rate you leave
-  empty works like this:
+{/* TODO(sasha): confirm the beta wording for the Opik cost center page, and what an organization that doesn't have it
+yet should do. */}
+
+Each row prices one model, either on one provider or on any provider, in one of two ways:
+
+- **With its own rates**, in USD per 1M tokens, for input, output, cache read and cache write. An input or output rate
+  of `0` makes those tokens free. A cache rate must be above `0`. A rate you leave empty works like this:
   - If the model has a built-in price, it keeps the built-in rate.
   - If it has none, an empty input or output rate bills nothing, and an empty cache rate bills at your input rate.
-  - If your input rate is `0`, empty cache rates are free too.
-- **Priced like**: an alias. The model is priced like another model, for example a fine-tuned model priced like its
-  base model. An alias has no rates of its own.
+  - If your input rate is `0`, empty cache rates are free too, even when the model has a built-in price.
+- **As an alias**: the model is priced like another model, for example a fine-tuned model priced like its base model.
+  An alias has no rates of its own.
 
 <Note>
-  Prices are per token only. Models billed per request, per image or per second of audio aren't covered.
+  Prices are per token. Models that the built-in list prices per unit, like `sora-2` per second of video or `tts-1`
+  per character, keep their built-in price: token rates don't apply to them, and saving a row for one shows a warning.
 </Note>
+
+Every saved change is kept, with who made it and when. In self-hosted Opik, the tab's **History** button shows the
+changes; on every deployment, the history endpoint in the [API](#api) returns them.
 
 ### Adding many prices at once
 
-**Batch update** takes a file or pasted text in one of these formats:
+In self-hosted Opik, **Batch update** takes a file or pasted text in one of these formats:
 
 - **LiteLLM JSON**: an object keyed by model name, with prices in dollars per token (`input_cost_per_token`,
   `output_cost_per_token`, `cache_read_input_token_cost`, `cache_creation_input_token_cost`), an optional
   `litellm_provider` and an optional `note`.
-- **CSV**: a `model` column, an optional `provider` column (empty for any provider), prices in dollars per 1M tokens
-  (`input_price_per_1m`, `output_price_per_1m`, `cache_read_price_per_1m`, `cache_write_price_per_1m`), `priced_like`
-  for an alias (like `gpt-4o on openai`) and an optional `note`. This is the format **Export as CSV** writes, so you
-  can export, edit and upload the list again. Rows of type Default, the built-in prices, are skipped. An empty cell
-  clears that value, and a column the file leaves out keeps it.
+- **CSV**: a `model` column, an optional `provider` column (empty or `Any provider` for any provider), prices in
+  dollars per 1M tokens (`input_price_per_1m`, `output_price_per_1m`, `cache_read_price_per_1m`,
+  `cache_write_price_per_1m`), `priced_like` for an alias (like `gpt-4o on openai`) and an optional `note`. This is the
+  format **Export as CSV** writes, so you can export, edit and upload the list again. Rows of type Default, the
+  built-in prices, are skipped. An empty cell, like a column the file leaves out, doesn't change the saved value.
 - **Exported JSON**: the rows **Export as JSON** writes.
 
 A model that already has an organization price is updated, and other models are added. Before anything is saved,
 Opik shows what will change.
 
-Every saved change is kept in **History**, with who made it and when.
+On Opik Cloud and Enterprise deployments, send many prices at once with the `PUT` endpoint in the [API](#api).
 
-### How model names are saved
+### How model names are matched
 
-Enter the model and provider exactly as a span shows them, for example `custom-llm/local/llama3.2` on
-`ollama:local`. Opik saves the name the way it looks spans up, without its first segment, so the list then shows
-`local/llama3.2`. Saving the list again keeps that name, as long as the row is still saved in this organization.
-Sent to another organization, or to a list that doesn't have the row yet, it loses its first segment again.
+Enter the model and provider exactly as a span shows them, for example `custom-llm/local/llama3.2` on `custom-llm`.
+The row keeps the name as you typed it. To match it to spans, Opik ignores letter case and the part of the name before
+its first `/`, so this row prices spans whose model is `local/llama3.2` once that part is removed, like
+`custom-llm/local/llama3.2`.
 
-A name you type from the list, like `local/llama3.2` on a new row, loses its first segment too and is saved as
-`llama3.2`, which matches different spans. Copy the name from the span instead.
+A shortened name matches different spans. Typed as `local/llama3.2`, the row is matched as `llama3.2`, so it prices
+spans such as `other/llama3.2` and misses `custom-llm/local/llama3.2`. Copy the name from the span instead.
 
 ## How prices apply
 
@@ -66,10 +77,11 @@ A name you type from the list, like `local/llama3.2` on a new row, loses its fir
   given, unless an update changes their usage, model or provider without setting a cost. Then they're priced again
   with the current prices.
 - **A cost your app sends wins.** If your code sets a span's cost itself, for example with `total_cost`, Opik keeps
-  that cost and doesn't estimate one. A cost in the span's metadata doesn't count: organization and built-in prices
-  come before it.
+  that cost and doesn't estimate one.
 - **Organization prices come first.** When a row matches a span's model and provider, its rates are used. Rates the
   row leaves empty, and models no row matches, fall back to the built-in prices.
+- **A cost in the span's metadata is the last resort.** Opik uses it only when no organization or built-in price gives
+  the span a cost.
 
 ## Matching a span to a row
 
@@ -77,11 +89,11 @@ A row matches the model and provider saved on the span, not the names in your AI
 the model and provider it was saved with.
 
 For example, a playground span that used a custom provider is saved as `custom-llm/<name>/<model>` on provider
-`<type>:<name>`, so a local Ollama provider named `local` running `llama3.2` is saved as `custom-llm/local/llama3.2`
-on `ollama:local`.
+`custom-llm`, so a local Ollama provider named `local` running `llama3.2` is saved as `custom-llm/local/llama3.2` on
+`custom-llm`.
 
 Before you save a price, you can check which price would apply to a model, and what a span with a given usage would
-cost, with the resolve endpoint below. Send the model name as the span has it, not as the list shows it.
+cost, with the resolve endpoint below. Send the model name as the span has it.
 
 ## API
 
@@ -94,10 +106,10 @@ The same list is available through the REST API, under `/v1/private/model-prices
 | `GET /v1/private/model-prices/history`  | Returns saved changes, newest first, a page at a time (`page`, `size` up to 1,000, 100 by default).    |
 | `POST /v1/private/model-prices/resolve` | Returns the price that applies to a `model` (and optional `provider`) and the cost of a given `usage`. |
 
-When you replace the list, send the rows as `rows` and the `version` you read as `expected_version`. If someone saved a change in the
-meantime, the request returns `409` and saves nothing, so you can read the list again and retry. Invalid rows return
-`422` with each problem listed. On Opik Cloud, only organization admins can replace the list; others get `403`. A list holds at most
-1,000 rows.
+When you replace the list, send the rows as `rows` and the `version` you read as `expected_version`. If someone saved
+a change in the meantime, the request returns `409` and saves nothing, so you can read the list again and retry.
+Invalid rows return `422` with each problem listed. On Opik Cloud and Enterprise deployments, only organization admins
+can replace the list; others get `403`. A list holds at most 1,000 rows.
 
 ```bash wordWrap
 curl -X POST "https://www.comet.com/opik/api/v1/private/model-prices/resolve" \
@@ -112,7 +124,7 @@ curl -X POST "https://www.comet.com/opik/api/v1/private/model-prices/resolve" \
 Custom model prices are off by default. To turn them on, set `TOGGLE_MODEL_PRICES_ENABLED=true` on the Opik backend
 and restart it. While they're off, the endpoints above return `503` and the Cost center tab isn't shown.
 
-{/* TODO(Sasha): name the first Opik release that ships the Cost center, once it's cut. */}
+{/* TODO(sasha): name the first Opik release that ships the Cost center with #9816 and #10097, once it's cut. */}
 
 ## Next steps
 
