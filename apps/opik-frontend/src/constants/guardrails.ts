@@ -144,8 +144,7 @@ export const GuardrailExecutionScopeTagVariantMap: Record<
 };
 
 /**
- * The PII classes offered for a policy. The backend still accepts IBAN_CODE, CRYPTO and NRP, so a policy that
- * already holds one keeps it (the form lists it with the others), but they are not offered for new selections.
+ * The PII classes offered for a policy, in the order the form lists them.
  */
 export const POLICY_PII_ENTITIES: PiiSupportedEntities[] = [
   PiiSupportedEntities.PERSON,
@@ -153,8 +152,13 @@ export const POLICY_PII_ENTITIES: PiiSupportedEntities[] = [
   PiiSupportedEntities.PHONE_NUMBER,
   PiiSupportedEntities.LOCATION,
   PiiSupportedEntities.CREDIT_CARD,
+  PiiSupportedEntities.BANK_ACCOUNT,
+  PiiSupportedEntities.IBAN_CODE,
+  PiiSupportedEntities.GOVERNMENT_ID,
   PiiSupportedEntities.IP_ADDRESS,
   PiiSupportedEntities.URL,
+  PiiSupportedEntities.CRYPTO,
+  PiiSupportedEntities.NRP,
   PiiSupportedEntities.MEDICAL_LICENSE,
 ];
 
@@ -164,11 +168,13 @@ export const PIIEntitiesLabelMap: Partial<
   [PiiSupportedEntities.CREDIT_CARD]: "Credit card number",
   [PiiSupportedEntities.PHONE_NUMBER]: "Phone number",
   [PiiSupportedEntities.EMAIL_ADDRESS]: "Email",
-  [PiiSupportedEntities.IBAN_CODE]: "Bank account number",
+  [PiiSupportedEntities.BANK_ACCOUNT]: "Bank account or routing number",
+  [PiiSupportedEntities.IBAN_CODE]: "IBAN",
   [PiiSupportedEntities.IP_ADDRESS]: "IP address",
-  [PiiSupportedEntities.NRP]: "National Registration Plate",
+  [PiiSupportedEntities.NRP]: "Vehicle registration plate",
   [PiiSupportedEntities.LOCATION]: "Address",
   [PiiSupportedEntities.PERSON]: "Name",
+  [PiiSupportedEntities.GOVERNMENT_ID]: "Government ID",
   [PiiSupportedEntities.CRYPTO]: "Cryptocurrency",
   [PiiSupportedEntities.MEDICAL_LICENSE]: "Medical license",
   [PiiSupportedEntities.URL]: "URL",

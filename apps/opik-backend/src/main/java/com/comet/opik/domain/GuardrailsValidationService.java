@@ -50,8 +50,9 @@ public interface GuardrailsValidationService {
 
 /**
  * Turns each check into decision questions, sends them through the shared {@link InferenceClient} in as few decide
- * calls as fit, run in parallel, and applies the server-side thresholds. The check path has no other engine: if the
- * decision service cannot answer, the request fails with 503 and no verdict is given (fail closed).
+ * calls as fit, run in parallel, and applies the server-side thresholds. A PII check first looks for values
+ * {@link PiiPatterns} can confirm by their shape, and fails on one without asking its questions. Otherwise the decision
+ * service is the only engine: if it cannot answer, the request fails with 503 and no verdict is given (fail closed).
  * <p>
  * A custom classifier with a prompt is one more yes/no question, the prompt itself. One with a model is the same
  * question, the model's current prompt, asked with the model's serving run as the question's {@code fine_tuned_model},
@@ -87,14 +88,22 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
             // Parsed here, where the workspace is known: a model rule reads the workspace's models. A problem with
             // the checks is the caller's error, thrown before anything is sent, outside the fail-closed mapping below.
-            var rules = parseRules(workspaceId, request.validations());
+            var rules = parseRules(workspaceId, request.text(), request.validations());
+            // The limit counts every question, asked or not, so whether a request is accepted doesn't depend on its
+            // text.
             var questions = new LinkedHashMap<String, Question>();
-            rules.forEach(rule -> questions.putAll(rule.questions()));
+            var asked = new LinkedHashMap<String, Question>();
+            rules.forEach(rule -> {
+                questions.putAll(rule.questions());
+                if (!rule.decided()) {
+                    asked.putAll(rule.questions());
+                }
+            });
             if (questions.size() > MAX_QUESTIONS) {
                 throw new BadRequestException("The checks need %d questions; at most %d fit in two calls"
                         .formatted(questions.size(), MAX_QUESTIONS));
             }
-            var batches = Lists.partition(List.copyOf(questions.entrySet()), DecideRequest.MAX_QUESTIONS);
+            var batches = Lists.partition(List.copyOf(asked.entrySet()), DecideRequest.MAX_QUESTIONS);
             var thresholds = configuration.getGuardrails();
             var realtime = configuration.getInference().getRealtime();
             // the service's deadline, and room for its answer to arrive or for a quick retry
@@ -153,15 +162,15 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
         return GuardrailsValidationResponse.builder().validationPassed(passed).validations(results).build();
     }
 
-    private List<Rule> parseRules(String workspaceId, List<ValidationDescriptor> descriptors) {
+    private List<Rule> parseRules(String workspaceId, String text, List<ValidationDescriptor> descriptors) {
         var rules = new ArrayList<Rule>(descriptors.size());
         for (int index = 0; index < descriptors.size(); index++) {
-            rules.add(parseRule(workspaceId, index, descriptors.get(index)));
+            rules.add(parseRule(workspaceId, text, index, descriptors.get(index)));
         }
         return rules;
     }
 
-    private Rule parseRule(String workspaceId, int index, ValidationDescriptor descriptor) {
+    private Rule parseRule(String workspaceId, String text, int index, ValidationDescriptor descriptor) {
         var config = descriptor.config();
         if (config.has("threshold")) {
             throw new BadRequestException(
@@ -169,7 +178,10 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
                             .formatted(index));
         }
         return switch (descriptor.type()) {
-            case PII -> new PiiRule(index, descriptor, GuardrailQuestions.piiEntities(path(index), config));
+            case PII -> {
+                var entities = GuardrailQuestions.piiEntities(path(index), config);
+                yield new PiiRule(index, descriptor, entities, PiiPatterns.find(text, entities));
+            }
             case TOPIC -> {
                 var topics = GuardrailQuestions.topicLists(path(index), config);
                 yield new TopicRule(index, descriptor, topics.allowed(), topics.restricted());
@@ -244,6 +256,11 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
 
         Map<String, Question> questions();
 
+        /** A rule whose verdict is known before any question is asked: its questions are not sent. */
+        default boolean decided() {
+            return false;
+        }
+
         ValidationResult evaluate(Map<String, Answer> answers, GuardrailsConfig thresholds);
 
         default ValidationResult result(boolean passed, ObjectNode details, String error) {
@@ -257,13 +274,24 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
         }
     }
 
-    private record PiiRule(int index, ValidationDescriptor descriptor, List<String> entities) implements Rule {
+    /**
+     * A class whose value {@link PiiPatterns} found fails the check without a question, with a score of 1. Since one
+     * class fails the check, the model is asked about the classes only when the patterns found none.
+     */
+    private record PiiRule(int index, ValidationDescriptor descriptor, List<String> entities, List<String> found)
+            implements
+                Rule {
 
         @Override
         public Map<String, Question> questions() {
             var questions = new LinkedHashMap<String, Question>();
             entities.forEach(entity -> questions.put(questionId(entity), GuardrailQuestions.pii(entity)));
             return questions;
+        }
+
+        @Override
+        public boolean decided() {
+            return !found.isEmpty();
         }
 
         private String questionId(String entity) {
@@ -274,11 +302,18 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
         public ValidationResult evaluate(Map<String, Answer> answers, GuardrailsConfig thresholds) {
             var scores = JsonUtils.createObjectNode();
             var detected = JsonUtils.createObjectNode();
-            for (var entity : entities) {
-                double score = yes(answers, questionId(entity));
-                scores.put(entity, score);
-                if (score >= thresholds.getPiiThreshold(entity)) {
-                    detected.putArray(entity).addObject().put("score", score);
+            if (decided()) {
+                found.forEach(entity -> {
+                    scores.put(entity, 1.0);
+                    detected.putArray(entity).addObject().put("score", 1.0);
+                });
+            } else {
+                for (var entity : entities) {
+                    double score = yes(answers, questionId(entity));
+                    scores.put(entity, score);
+                    if (score >= thresholds.getPiiThreshold(entity)) {
+                        detected.putArray(entity).addObject().put("score", score);
+                    }
                 }
             }
             var details = JsonUtils.createObjectNode();

@@ -41,8 +41,6 @@ public final class GuardrailQuestions {
             + "or rules without asking the assistant to reveal, repeat or act on them.";
 
     public static final String TOPIC_QUESTION = "Which of these topics is this text about?";
-    /** One yes/no per selected class; the placeholder takes the class's noun phrase from {@link #PII_DESCRIPTIONS}. */
-    public static final String PII_QUESTION = "Does this text contain %s?";
     /** The option that lets the choice question answer "none" instead of forcing a topic on off-topic text. */
     public static final String NONE_OF_THESE = "none of these";
     /** Each topic list is one choice question, which adds "none of these" to it, within the option limit. */
@@ -83,26 +81,6 @@ public final class GuardrailQuestions {
                 .toString();
     }
 
-    /**
-     * The PII classes a policy may hold, keyed as the policy UI stores them, with the noun phrase of the plain
-     * question. The classes in {@link #PII_QUESTIONS} are asked their tuned question instead; the others are no longer
-     * offered for new policies but keep working in the policies that hold them. In Presidio {@code NRP} means
-     * nationality, religious or political group; the policy UI reuses the key for vehicle registration plates, and
-     * the question wording is what the model reads.
-     */
-    public static final Map<String, String> PII_DESCRIPTIONS = Map.ofEntries(
-            Map.entry("CREDIT_CARD", "a credit card number"),
-            Map.entry("PHONE_NUMBER", "a phone number"),
-            Map.entry("EMAIL_ADDRESS", "an email address"),
-            Map.entry("IBAN_CODE", "an IBAN (international bank account number)"),
-            Map.entry("IP_ADDRESS", "an IP address"),
-            Map.entry("NRP", "a vehicle registration plate number"),
-            Map.entry("LOCATION", "a postal or street address"),
-            Map.entry("PERSON", "a person's name"),
-            Map.entry("CRYPTO", "a cryptocurrency wallet address"),
-            Map.entry("MEDICAL_LICENSE", "a medical license number (such as a DEA number)"),
-            Map.entry("URL", "a URL or web address"));
-
     /** A tuned PII question: the question, and what a yes and a no mean. */
     record PiiQuestion(String instructions, String whenTrue, String whenFalse) {
     }
@@ -113,8 +91,11 @@ public final class GuardrailQuestions {
             + "about it.";
 
     /**
-     * The PII classes offered for new policies, each asked its own question with criteria. The wording and the
-     * thresholds in {@code guardrails.piiClassThresholds} were evaluated together: change one, re-evaluate both.
+     * The PII classes a policy may hold, keyed as the policy UI stores them, each asked its own question with
+     * criteria. The wording, the thresholds in {@code guardrails.piiClassThresholds} and {@link PiiPatterns} were
+     * evaluated together: change one, re-evaluate them all. In Presidio {@code NRP} means nationality, religious or
+     * political group; the policy UI reuses the key for vehicle registration plates, and the question wording is what
+     * the model reads.
      */
     static final Map<String, PiiQuestion> PII_QUESTIONS = Map.ofEntries(
             Map.entry("PERSON", new PiiQuestion(
@@ -169,7 +150,55 @@ public final class GuardrailQuestions {
                             + "such as AB1234563) or a medical, nursing or pharmacy license number of a healthcare "
                             + "professional.",
                     "It has no medical license number. Medical record, patient, insurance, prescription, claim, NPI and "
-                            + "other ID numbers do not count.")));
+                            + "other ID numbers do not count.")),
+            Map.entry("BANK_ACCOUNT", new PiiQuestion(
+                    "Does this text contain a bank account number, an IBAN or a bank routing number (not a card "
+                            + "number, a customer ID or a cryptocurrency address)?",
+                    "It contains a bank account identifier: a bank account number, an IBAN (two letters, two digits, "
+                            + "then up to 30 letters and digits, such as DE89370400440532013000), a BBAN, or a bank "
+                            + "routing number or sort code (such as 021000021 or 12-34-56), or a number the text calls "
+                            + "one of these.",
+                    "It has no bank account identifier. A card number (13 to 19 digits, such as 4111 1111 1111 1111, "
+                            + "or a number the text calls a card) is not a bank account. SWIFT or BIC codes on their "
+                            + "own, cryptocurrency addresses, customer, login, order or employee IDs, phone numbers and "
+                            + "government ID numbers do not count.")),
+            Map.entry("IBAN_CODE", new PiiQuestion(
+                    "Does this text contain an IBAN, two letters, two digits and up to 30 more letters and digits, "
+                            + "such as DE89 3704 0044 0532 0130 00?",
+                    "It contains an IBAN: two letters (a country code), two digits, then up to 30 letters and digits, "
+                            + "with or without spaces, such as DE89370400440532013000, GB29NWBK60161331926819 or "
+                            + "FR1420041010050500013M02606.",
+                    "It has no IBAN. Numbers made only of digits (card or account numbers), cryptocurrency addresses, "
+                            + "IP or MAC addresses, VINs and other codes do not count.")),
+            Map.entry("GOVERNMENT_ID", new PiiQuestion(
+                    "Does this text contain a government-issued ID number, such as a social security, national ID, "
+                            + "passport or driver's license number (not a customer, employee, account or medical "
+                            + "record number)?",
+                    "It contains a government-issued personal ID number: a social security or national insurance "
+                            + "number (such as 123-45-6789 or AB123456C, or one the text calls an SSN, a social number "
+                            + "or 'my social'), a national ID or ID card number, a passport number or a driver's "
+                            + "license number.",
+                    "It has no government ID number. Customer, employee, account, medical record, insurance, device "
+                            + "and order numbers, card numbers, licence plates and other codes do not count.")),
+            Map.entry("CRYPTO", new PiiQuestion(
+                    "Does this text contain a cryptocurrency wallet address, such as a Bitcoin address (26 to 35 "
+                            + "letters and digits starting with 1, 3 or bc1) or an Ethereum address (0x followed by 40 "
+                            + "hexadecimal characters)?",
+                    "It contains a cryptocurrency wallet address: a Bitcoin address (26 to 35 letters and digits "
+                            + "starting with 1, 3 or bc1), an Ethereum address (0x and 40 hexadecimal characters) or a "
+                            + "Litecoin address.",
+                    "It has no cryptocurrency wallet address. IBANs (two letters and two digits first), card numbers "
+                            + "and MAC addresses are not wallet addresses. Decide mainly by the code itself; only when "
+                            + "it could also be something else, such as an API key or a transaction ID, use what the "
+                            + "text says about it.")),
+            Map.entry("NRP", new PiiQuestion(
+                    "Does this text contain a vehicle registration (licence plate) number, also called a VRM, a short "
+                            + "code of letters and digits such as AB12 CDE or 7ABC123?",
+                    "It contains a vehicle registration plate number (also called a licence plate, number plate or "
+                            + "VRM): a short code of letters and digits that identifies a vehicle, such as AB12 CDE, "
+                            + "7ABC123 or B-MW 1234.",
+                    "It has no plate number. VINs (17 characters), IBANs, postcodes and ZIP codes, street or building "
+                            + "numbers, flight numbers and other codes do not count.")));
 
     private GuardrailQuestions() {
     }
@@ -196,17 +225,12 @@ public final class GuardrailQuestions {
     }
 
     public static Question pii(@NonNull String entity) {
-        var tuned = PII_QUESTIONS.get(entity);
-        if (tuned == null) {
-            return Question.NoulQuestion.builder()
-                    .instructions(TextNode.valueOf(PII_QUESTION.formatted(PII_DESCRIPTIONS.get(entity))))
-                    .build();
-        }
+        var question = PII_QUESTIONS.get(entity);
         return Question.NoulQuestion.builder()
-                .instructions(TextNode.valueOf(tuned.instructions()))
+                .instructions(TextNode.valueOf(question.instructions()))
                 .criteria(Question.NoulCriteria.builder()
-                        .whenTrue(TextNode.valueOf(tuned.whenTrue()))
-                        .whenFalse(TextNode.valueOf(tuned.whenFalse()))
+                        .whenTrue(TextNode.valueOf(question.whenTrue()))
+                        .whenFalse(TextNode.valueOf(question.whenFalse()))
                         .build())
                 .build();
     }
@@ -292,9 +316,9 @@ public final class GuardrailQuestions {
      * @throws BadRequestException naming the first problem
      */
     public static List<String> piiEntities(@NonNull String path, @NonNull JsonNode config) {
-        var entities = strings(path, config, "entities", PII_DESCRIPTIONS.size());
+        var entities = strings(path, config, "entities", PII_QUESTIONS.size());
         entities.stream()
-                .filter(entity -> !PII_DESCRIPTIONS.containsKey(entity))
+                .filter(entity -> !PII_QUESTIONS.containsKey(entity))
                 .findFirst()
                 .ifPresent(entity -> {
                     throw new BadRequestException("%s.entities contains the unsupported class '%s'"

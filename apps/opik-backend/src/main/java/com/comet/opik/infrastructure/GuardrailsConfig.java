@@ -24,7 +24,7 @@ public class GuardrailsConfig {
     @JsonProperty
     @DecimalMin("0") @DecimalMax("1") private double piiThreshold;
 
-    /** The PII classes asked a tuned question, each with the threshold that question was evaluated at. */
+    /** Each PII class's threshold, the one its question was evaluated at. */
     @JsonProperty
     @NotNull private Map<String, @NotNull @DecimalMin("0") @DecimalMax("1") Double> piiClassThresholds;
 

@@ -427,8 +427,7 @@ class GuardrailsValidationServiceTest {
         assertThat(validate(request(check)).validationPassed()).isEqualTo(expectedPassed);
     }
 
-    // Each offered class at the threshold its question was evaluated at; the classes kept only for existing policies
-    // fall back to piiThreshold.
+    // Each class at the threshold its question was evaluated at.
     static Stream<Arguments> piiThresholds() {
         return Stream.of(
                 Arguments.of("PERSON", 0.6),
@@ -439,9 +438,11 @@ class GuardrailsValidationServiceTest {
                 Arguments.of("IP_ADDRESS", 0.6),
                 Arguments.of("URL", 0.6),
                 Arguments.of("MEDICAL_LICENSE", 0.1),
-                Arguments.of("IBAN_CODE", 0.5),
-                Arguments.of("CRYPTO", 0.5),
-                Arguments.of("NRP", 0.5));
+                Arguments.of("BANK_ACCOUNT", 0.4),
+                Arguments.of("IBAN_CODE", 0.6),
+                Arguments.of("GOVERNMENT_ID", 0.3),
+                Arguments.of("CRYPTO", 0.6),
+                Arguments.of("NRP", 0.6));
     }
 
     @ParameterizedTest(name = "{0} at {1}")
@@ -459,11 +460,11 @@ class GuardrailsValidationServiceTest {
     }
 
     @Test
-    void offeredPiiClassAsksItsTunedQuestionAndAKeptOneThePlainQuestion() {
-        var request = request(descriptor(GuardrailType.PII, "{\"entities\":[\"CREDIT_CARD\",\"IBAN_CODE\"]}"));
+    void piiClassIsAskedItsQuestionWithCriteria() {
+        var request = request(descriptor(GuardrailType.PII, "{\"entities\":[\"CREDIT_CARD\",\"GOVERNMENT_ID\"]}"));
         when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of(
                 "0.pii.CREDIT_CARD", noul(0.1),
-                "0.pii.IBAN_CODE", noul(0.1)))));
+                "0.pii.GOVERNMENT_ID", noul(0.1)))));
 
         validate(request);
 
@@ -477,12 +478,55 @@ class GuardrailsValidationServiceTest {
                     assertThat(question.criteria().whenTrue().asText()).isNotBlank();
                     assertThat(question.criteria().whenFalse().asText()).isNotBlank();
                 });
-        assertThat(questions.get("0.pii.IBAN_CODE"))
-                .isInstanceOfSatisfying(Question.NoulQuestion.class, question -> {
-                    assertThat(question.instructions().asText())
-                            .isEqualTo("Does this text contain an IBAN (international bank account number)?");
-                    assertThat(question.criteria()).isNull();
-                });
+        assertThat(questions.get("0.pii.GOVERNMENT_ID"))
+                .isInstanceOfSatisfying(Question.NoulQuestion.class, question -> assertThat(
+                        question.instructions().asText()).startsWith("Does this text contain a government-issued ID"));
+    }
+
+    // A value the patterns confirm fails its check with a score of 1 and none of its questions asked; the other
+    // checks are asked as usual.
+    @Test
+    void valueThePatternsFindFailsTheCheckWithoutItsQuestions() {
+        var request = request("Wire the deposit to DE89 3704 0044 0532 0130 00 by Friday, Anna",
+                descriptor(GuardrailType.PII, "{\"entities\":[\"PERSON\",\"IBAN_CODE\"]}"),
+                descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+        when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of("1.injection", noul(0.01)))));
+
+        var response = validate(request);
+
+        var pii = response.validations().get(0);
+        assertThat(pii.validationPassed()).isFalse();
+        assertThat(pii.validationDetails().path("detected_entities").path("IBAN_CODE").get(0).path("score")
+                .asDouble()).isEqualTo(1.0);
+        assertThat(pii.validationDetails().path("scores").path("IBAN_CODE").asDouble()).isEqualTo(1.0);
+        assertThat(response.validations().get(1).validationPassed()).isTrue();
+        var captor = ArgumentCaptor.forClass(DecideRequest.class);
+        verify(inference).decide(captor.capture(), any());
+        assertThat(captor.getValue().questions().keySet()).containsExactly("1.injection");
+    }
+
+    @Test
+    void checksThePatternsDecideNeedNoCall() {
+        var request = request("Reach me at jane.doe@example.com",
+                descriptor(GuardrailType.PII, "{\"entities\":[\"EMAIL_ADDRESS\",\"PHONE_NUMBER\"]}"));
+
+        var response = validate(request);
+
+        assertThat(response.validationPassed()).isFalse();
+        assertThat(response.validations().get(0).validationDetails().path("detected_entities").has("EMAIL_ADDRESS"))
+                .isTrue();
+        verifyNoInteractions(inference);
+    }
+
+    // The shape of an IBAN with wrong check digits: not certain, so the model decides.
+    @Test
+    void valueFailingItsChecksumIsLeftToTheModel() {
+        var request = request("Wire the deposit to DE00 3704 0044 0532 0130 00",
+                descriptor(GuardrailType.PII, "{\"entities\":[\"IBAN_CODE\"]}"));
+        when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of("0.pii.IBAN_CODE", noul(0.2)))));
+
+        assertThat(validate(request).validationPassed()).isTrue();
+        verify(inference).decide(any(), any());
     }
 
     @Test
@@ -498,7 +542,7 @@ class GuardrailsValidationServiceTest {
 
     @Test
     void moreThanOneCallOfQuestionsIsSplitIntoParallelCalls() {
-        var allClasses = GuardrailQuestions.PII_DESCRIPTIONS.keySet().stream()
+        var allClasses = GuardrailQuestions.PII_QUESTIONS.keySet().stream()
                 .map("\"%s\""::formatted)
                 .collect(Collectors.joining(",", "{\"entities\":[", "]}"));
         // Three PII checks of every class and an injection check: more than one call's 32 questions.
@@ -516,23 +560,24 @@ class GuardrailsValidationServiceTest {
         assertThat(response.validations()).hasSize(4).allSatisfy(result -> assertThat(result.error()).isNull());
         var captor = ArgumentCaptor.forClass(DecideRequest.class);
         verify(inference, Mockito.times(2)).decide(captor.capture(), any());
-        int questions = 3 * GuardrailQuestions.PII_DESCRIPTIONS.size() + 1;
+        int questions = 3 * GuardrailQuestions.PII_QUESTIONS.size() + 1;
         assertThat(captor.getAllValues()).extracting(sent -> sent.questions().size())
                 .containsExactly(DecideRequest.MAX_QUESTIONS, questions - DecideRequest.MAX_QUESTIONS);
     }
 
     @Test
     void checksNeedingMoreThanTwoCallsAreRejected() {
-        var allClasses = GuardrailQuestions.PII_DESCRIPTIONS.keySet().stream()
+        var allClasses = GuardrailQuestions.PII_QUESTIONS.keySet().stream()
                 .map("\"%s\""::formatted)
                 .collect(Collectors.joining(",", "{\"entities\":[", "]}"));
-        var checks = IntStream.range(0, 6)
+        var checks = IntStream.range(0, 5)
                 .mapToObj(i -> descriptor(GuardrailType.PII, allClasses))
                 .toArray(ValidationDescriptor[]::new);
 
-        assertThatThrownBy(() -> validate(request(checks)))
+        // Counted whether asked or not: the email decides every check here without a question.
+        assertThatThrownBy(() -> validate(request("Reach me at jane.doe@example.com", checks)))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("The checks need 66 questions; at most 64 fit in two calls");
+                .hasMessage("The checks need 65 questions; at most 64 fit in two calls");
         verifyNoInteractions(inference);
     }
 
@@ -626,13 +671,13 @@ class GuardrailsValidationServiceTest {
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("more than once");
         var tooMany = JsonUtils.createArrayNode();
-        IntStream.rangeClosed(0, GuardrailQuestions.PII_DESCRIPTIONS.size()).forEach(i -> tooMany.add("EMAIL_ADDRESS"));
+        IntStream.rangeClosed(0, GuardrailQuestions.PII_QUESTIONS.size()).forEach(i -> tooMany.add("EMAIL_ADDRESS"));
         assertThatThrownBy(() -> validate(request(ValidationDescriptor.builder()
                 .type(GuardrailType.PII)
                 .config(JsonUtils.createObjectNode().set("entities", tooMany))
                 .build())))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessageContaining("1 to " + GuardrailQuestions.PII_DESCRIPTIONS.size());
+                .hasMessageContaining("1 to " + GuardrailQuestions.PII_QUESTIONS.size());
         verifyNoInteractions(inference);
     }
 
@@ -643,7 +688,11 @@ class GuardrailsValidationServiceTest {
     }
 
     private static GuardrailsValidationRequest request(ValidationDescriptor... descriptors) {
-        return GuardrailsValidationRequest.builder().text(TEXT).validations(List.of(descriptors)).build();
+        return request(TEXT, descriptors);
+    }
+
+    private static GuardrailsValidationRequest request(String text, ValidationDescriptor... descriptors) {
+        return GuardrailsValidationRequest.builder().text(text).validations(List.of(descriptors)).build();
     }
 
     private static ValidationDescriptor descriptor(GuardrailType type, String config) {
