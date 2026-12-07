@@ -162,6 +162,7 @@ const IntegrationDetailsDialog: React.FunctionComponent<
                 <CodeExecutor
                   demoRun={demoRun!}
                   executionLogs={buildDemoConsoleLogs(
+                    selectedIntegration.id,
                     demoRun!,
                     selectedIntegration.installCommand,
                   )}
