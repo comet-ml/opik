@@ -254,7 +254,7 @@ class PricedFieldChecks {
     }
 
     /**
-     * A usage key as spans carry it: case kept, an {@code original_usage.} prefix dropped (span usage is stored without
+     * A usage key as spans carry it: case kept, every leading {@code original_usage.} prefix dropped (span usage is stored without
      * it). For a field, also not one the usage parsers or a built-in field already bill.
      */
     private Optional<String> fieldKey(@Nullable Integer index, String path, JsonNode node, boolean forField,
@@ -266,7 +266,10 @@ class PricedFieldChecks {
             }
             return Optional.empty();
         }
-        String key = StringUtils.removeStart(sent.get().strip(), ORIGINAL_USAGE_PREFIX);
+        String key = sent.get().strip();
+        while (key.startsWith(ORIGINAL_USAGE_PREFIX)) {
+            key = key.substring(ORIGINAL_USAGE_PREFIX.length());
+        }
         if (key.isEmpty() || key.length() > MAX_FIELD_KEY_LENGTH || !FIELD_KEY_PATTERN.matcher(key).matches()) {
             errors.add(problem(index, path, Code.INVALID_FIELD_KEY,
                     "A usage key is up to %d letters, digits and underscores, in parts joined by dots"
