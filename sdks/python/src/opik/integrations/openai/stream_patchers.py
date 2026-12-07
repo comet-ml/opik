@@ -1,5 +1,5 @@
 import logging
-from typing import Iterator, AsyncIterator, List, Optional, Callable, TypeVar
+from typing import Any, Iterator, AsyncIterator, List, Optional, Callable, TypeVar
 
 from opik.types import ErrorInfoDict
 from opik.api_objects import trace, span
@@ -14,6 +14,8 @@ LOGGER = logging.getLogger(__name__)
 # Raw low-level stream methods
 original_stream_iter_method = openai.Stream.__iter__
 original_async_stream_aiter_method = openai.AsyncStream.__aiter__
+original_stream_next_method = openai.Stream.__next__
+original_async_stream_anext_method = openai.AsyncStream.__anext__
 
 # Stream manager (factory object) methods
 original_chat_completion_stream_manager_enter_method = (
@@ -25,6 +27,23 @@ original_async_chat_completion_stream_manager_aenter_method = (
 
 StreamItem = TypeVar("StreamItem")
 AggregatedResult = TypeVar("AggregatedResult")
+
+
+def _Stream__next__(self: openai.Stream) -> Any:
+    # next() skips __iter__, so read from the tracked generator a for loop gets.
+    if "opik_events" not in self.__dict__:
+        if not hasattr(self, "opik_tracked_instance"):
+            return original_stream_next_method(self)
+        self.opik_events = iter(self)
+    return next(self.opik_events)
+
+
+async def _AsyncStream__anext__(self: openai.AsyncStream) -> Any:
+    if "opik_events" not in self.__dict__:
+        if not hasattr(self, "opik_tracked_instance"):
+            return await original_async_stream_anext_method(self)
+        self.opik_events = self.__aiter__()
+    return await self.opik_events.__anext__()
 
 
 def patch_sync_stream(
@@ -82,6 +101,7 @@ def patch_sync_stream(
         return wrapper
 
     openai.Stream.__iter__ = Stream__iter__decorator(original_stream_iter_method)
+    openai.Stream.__next__ = _Stream__next__
 
     stream.opik_tracked_instance = True
     stream.span_to_end = span_to_end
@@ -152,6 +172,7 @@ def patch_async_stream(
     openai.AsyncStream.__aiter__ = AsyncStream__aiter__decorator(
         original_async_stream_aiter_method
     )
+    openai.AsyncStream.__anext__ = _AsyncStream__anext__
 
     stream.opik_tracked_instance = True
     stream.span_to_end = span_to_end
