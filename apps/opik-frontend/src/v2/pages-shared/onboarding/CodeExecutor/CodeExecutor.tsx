@@ -8,8 +8,7 @@ import { useCodemirrorTheme } from "@/hooks/useCodemirrorTheme";
 import { useCodemirrorLineHighlight } from "@/hooks/useCodemirrorLineHighlight";
 import CopyButton from "@/shared/CopyButton/CopyButton";
 import { Button } from "@/ui/button";
-import { ArrowRight, Loader2, Play } from "lucide-react";
-import { Link } from "@tanstack/react-router";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { DemoRun } from "@/integrations/demo-traces";
 import useDemoTerminal from "./useDemoTerminal";
 import DemoTerminal from "./DemoTerminal";
@@ -39,7 +38,7 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
   const LineHighlightExtension = useCodemirrorLineHighlight({
     lines: highlightedLines,
   });
-  const [isTerminalOpen, setIsTerminalOpen] = useState(false);
+  const [consoleIsOpened, setConsoleIsOpened] = useState(false);
   const { lines, status, isTyping, run } = useDemoTerminal({
     demoRun,
     installCommand,
@@ -49,76 +48,68 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
 
   const isRunning = status === "running";
 
-  const onRun = () => {
-    setIsTerminalOpen(true);
+  const onRunCode = () => {
+    setConsoleIsOpened(true);
     run();
   };
 
   return (
-    <div>
-      <div className="overflow-hidden rounded-md border border-border bg-primary-foreground">
-        <div className="flex items-center justify-between border-b border-border py-2 pl-4 pr-2">
-          <span className="comet-body-s font-code text-muted-slate">
-            {scriptName}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              onClick={onRun}
-              size="sm"
-              className="h-7 gap-1.5 px-3"
-              disabled={isRunning}
-            >
-              {isRunning ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Play className="size-3.5" />
-              )}
-              <span>{isRunning ? "Running" : "Run"}</span>
-            </Button>
-            <CopyButton
-              message="Successfully copied code"
-              text={copyData || data}
-              tooltipText="Copy code"
-              className="h-7"
-            />
-          </div>
+    <div
+      className={`relative overflow-hidden rounded-md border bg-primary-foreground ${
+        consoleIsOpened ? "border-border" : "border-transparent"
+      }`}
+    >
+      <div className="relative flex items-center justify-between border-b border-b-border py-2 pl-4 pr-2">
+        <Button
+          onClick={() => setConsoleIsOpened((prev) => !prev)}
+          size="sm"
+          className="h-7 gap-1 pl-0"
+          variant="ghost"
+        >
+          {consoleIsOpened ? (
+            <ChevronUp className="size-4" />
+          ) : (
+            <ChevronDown className="size-4" />
+          )}
+          <span>Console</span>
+        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            onClick={onRunCode}
+            size="sm"
+            className="h-7 gap-2 px-4"
+            disabled={isRunning}
+          >
+            <span>{isRunning ? "Running..." : "Run"}</span>
+          </Button>
+          <CopyButton
+            message="Successfully copied code"
+            text={copyData || data}
+            tooltipText="Copy code"
+            className="h-7"
+          />
         </div>
-        <CodeMirror
-          theme={theme}
-          value={data}
-          extensions={[
-            pythonLanguage,
-            EditorView.lineWrapping,
-            EditorState.readOnly.of(true),
-            EditorView.editable.of(false),
-            LineHighlightExtension,
-          ]}
-        />
       </div>
-      {isTerminalOpen && (
+      {consoleIsOpened && (
         <DemoTerminal
           lines={lines}
           status={status}
           isTyping={isTyping}
           workspaceName={workspaceName}
           projectName={projectName}
-          onClose={() => setIsTerminalOpen(false)}
         />
       )}
-      {isTerminalOpen && status === "done" && (
-        <div className="mt-3 flex justify-end">
-          <Button size="sm" asChild>
-            <Link
-              to="/$workspaceName/redirect/projects"
-              params={{ workspaceName }}
-              search={{ name: projectName }}
-            >
-              <span>View your trace</span>
-              <ArrowRight className="ml-1.5 size-3.5" />
-            </Link>
-          </Button>
-        </div>
-      )}
+      <CodeMirror
+        theme={theme}
+        value={data}
+        extensions={[
+          pythonLanguage,
+          EditorView.lineWrapping,
+          EditorState.readOnly.of(true),
+          EditorView.editable.of(false),
+          LineHighlightExtension,
+        ]}
+      />
     </div>
   );
 };
