@@ -69,12 +69,20 @@ const SCORES_STORED_LINE = 'stored successfully';
 /**
  * The modules the metric imports at module scope — the subject of the spec.
  *
- * These are the eight pins the sandbox-executor image ships for the first time
- * at 2.2.108, named one by one rather than left to a transitive import, so a
+ * These are the pins the sandbox-executor image shipped for the first time at
+ * 2.2.108, named one by one rather than left to a transitive import, so a
  * conflict in any single one of them fails this spec by name:
  * `aiohttp` 3.14.3→3.14.4 and the `yarl` 1.23.0→1.25.1 that #9072 raised to
  * satisfy it, `multidict`, `idna` 3.11→3.15, `urllib3` 2.7.0→2.8.0, `fsspec`,
  * `pydantic_settings` and `pytest`.
+ *
+ * **`filelock` joins them at 2.4.8**, for the same reason the others are here
+ * rather than as a new interesting package: #10138 bumped it 3.x→4.3.0 inside
+ * the baked tarball as a SECURITY fix, which is a major-version jump no release
+ * note softens, and a 4.x API break at module scope would be invisible to the
+ * estate — the rule simply produces no score. Verified on staging for 2.4.8: a
+ * metric importing it, taking a real `FileLock` and reading `is_locked` scores
+ * normally and fingerprints `filelock` 4.3.0.
  *
  * **`litellm` is deliberately absent, and the gap is real rather than an
  * oversight.** It is in the image and the exploration's fingerprint named its
@@ -99,6 +107,7 @@ const IMPORTED_MODULES = [
   'fsspec',
   'pydantic_settings',
   'pytest',
+  'filelock',
 ] as const;
 
 /**
