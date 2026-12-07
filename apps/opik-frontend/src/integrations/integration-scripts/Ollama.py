@@ -40,5 +40,6 @@ def ollama_llm_call(user_message: str):
 
 
 prompt = "In one sentence, why do AI agents need tracing?"
+
 print("Question:", prompt)
 print("Answer:", ollama_llm_call(prompt)["content"])

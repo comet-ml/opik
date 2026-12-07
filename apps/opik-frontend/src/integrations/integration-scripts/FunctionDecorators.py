@@ -30,5 +30,6 @@ def generate_response(input_text, context):
 
 question = "In one sentence, why do AI agents need tracing?"
 context = retrieve_context(question)
+
 print("Question:", question)
 print("Answer:", generate_response(question, context))
