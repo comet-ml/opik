@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.domain.token_usage.format.UsageFormats;
 import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Builder;
@@ -106,7 +107,8 @@ public class CustomModelPriceValidator {
         UNKNOWN_RATE_FIELD,
         RATE_NOT_POSITIVE,
         RATE_FIELD_IN_USE,
-        RATED_FIELD_CHANGED;
+        RATED_FIELD_CHANGED,
+        RATE_NEVER_BILLS;
 
         @JsonValue
         public String value() {
@@ -439,9 +441,27 @@ public class CustomModelPriceValidator {
                 warnings.addAll(aliasRowWarnings(row.index(), price, bases));
             } else {
                 warnings.addAll(fixedRowWarnings(row.index(), price, bases));
+                warnings.addAll(unreportedSliceWarnings(row.index(), price));
             }
         }
         return List.copyOf(warnings);
+    }
+
+    // A rate on audio or reasoning tokens bills only where the provider's usage reports those tokens on their own.
+    private List<Problem> unreportedSliceWarnings(int index, CustomModelPrice price) {
+        if (price.provider().isEmpty()) {
+            return List.of();
+        }
+        return price.customRates().stream()
+                .map(CustomRate::fieldKey)
+                .filter(ModelPriceField::splitsTokens)
+                .filter(key -> !UsageFormats.reportsSlice(price.provider(), key))
+                .map(key -> problem(index, PricedFieldChecks.CUSTOM_RATES, Code.RATE_NEVER_BILLS,
+                        "%s usage doesn't report %s on their own, so this rate bills nothing".formatted(
+                                describeProvider(price.provider()),
+                                ModelPriceField.builtIn(key).map(BuiltInPricedField::label).orElse(key)
+                                        .toLowerCase(Locale.ROOT))))
+                .toList();
     }
 
     // Spans of a model priced per unit keep their built-in price when the alias target is priced per token, as token

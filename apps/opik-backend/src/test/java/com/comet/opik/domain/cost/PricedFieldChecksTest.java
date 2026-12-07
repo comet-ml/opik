@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -143,6 +144,17 @@ class PricedFieldChecksTest {
         }
 
         @Test
+        void keysThatDifferOnlyByCaseAreADuplicate() {
+            var result = CustomModelPriceValidator.validate(List.of(),
+                    List.of(field("web_search_requests", "request"), field("Web_Search_Requests", "request")),
+                    true);
+
+            assertThat(result.errors()).extracting(Problem::field, Problem::code, Problem::message)
+                    .containsExactly(org.assertj.core.groups.Tuple.tuple("fields[1].field_key",
+                            Code.DUPLICATE_FIELD, "Another field already reads 'web_search_requests'"));
+        }
+
+        @Test
         void moreThanTheLimitIsRejectedWithoutCheckingEach() {
             var fields = IntStream.rangeClosed(0, PricedFieldChecks.MAX_FIELDS)
                     .mapToObj(i -> field("field_" + i, "unit"))
@@ -200,6 +212,35 @@ class PricedFieldChecksTest {
             assertThat(CustomModelPriceValidator.validate(List.of(emptyWhileOff), null, false).errors()).isEmpty();
             assertThat(errorCodes(CustomModelPriceValidator.validate(List.of(emptyWhileOff), null, true)))
                     .containsExactly(Code.NO_PRICE);
+        }
+
+        @ParameterizedTest
+        @CsvSource({
+                "anthropic, reasoning_tokens, reasoning tokens",
+                "bedrock, audio_input_tokens, audio input tokens",
+                "gemini, audio_output_tokens, audio output tokens"})
+        void aRateOnASliceTheProviderNeverReportsIsWarned(String provider, String key, String words) {
+            var result = CustomModelPriceValidator.validate(
+                    List.of(node("model", MODEL, "provider", provider, "kind", "fixed", "input_price", "1",
+                            "custom_rates", List.of(rate(key, "5")))),
+                    null, true);
+
+            assertThat(result.errors()).isEmpty();
+            assertThat(result.warnings()).filteredOn(problem -> problem.code() == Code.RATE_NEVER_BILLS)
+                    .extracting(Problem::message)
+                    .containsExactly("'%s' usage doesn't report %s on their own, so this rate bills nothing"
+                            .formatted(provider, words));
+        }
+
+        @ParameterizedTest
+        @CsvSource({"openai, audio_input_tokens", "gemini, reasoning_tokens", "'', reasoning_tokens"})
+        void aRateOnASliceTheProviderReportsIsNotWarned(String provider, String key) {
+            var result = CustomModelPriceValidator.validate(
+                    List.of(node("model", MODEL, "provider", provider, "kind", "fixed", "input_price", "1",
+                            "custom_rates", List.of(rate(key, "5")))),
+                    null, true);
+
+            assertThat(result.warnings()).extracting(Problem::code).doesNotContain(Code.RATE_NEVER_BILLS);
         }
 
         @Test
