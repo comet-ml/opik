@@ -27,10 +27,6 @@ public record ModelPrice(
         @NonNull List<PromptTier> promptTiers,
         List<UnitRate> unitRates) {
 
-    /**
-     * The custom rates priced on top of the calculator's cost, empty for every built-in price. Left out of a builder,
-     * it's empty, so no existing price changes.
-     */
     public ModelPrice {
         unitRates = unitRates == null ? List.of() : List.copyOf(unitRates);
     }
@@ -109,7 +105,6 @@ public record ModelPrice(
                 || calculator == SpanCostCalculator.VIDEO_GENERATION_CALCULATOR;
     }
 
-    /** Whether the calculator bills tokens, so a carve-out has a text charge to take its tokens out of. */
     public boolean billsTokens() {
         return calculator != SpanCostCalculator.DEFAULT_COST_CALCULATOR && !isPricedPerUnit();
     }

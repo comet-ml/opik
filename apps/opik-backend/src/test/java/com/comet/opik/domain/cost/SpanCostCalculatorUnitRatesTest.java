@@ -22,13 +22,8 @@ import static com.comet.opik.domain.token_usage.UsageCases.usage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * Custom unit rates and carve-outs ({@link SpanCostCalculator#unitCharges}). These tests guard what spans with custom
- * rates are billed: add a case for each cost path and each bug found, and never remove one.
- */
 class SpanCostCalculatorUnitRatesTest {
 
-    // $2.50 per 1M text input, $10 per 1M output, $1.25 per 1M cached input.
     // BigDecimals compare by value, so 0.00175 equals 0.0017500.
     private static final RecursiveComparisonConfiguration BY_VALUE = RecursiveComparisonConfiguration.builder()
             .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
@@ -41,7 +36,6 @@ class SpanCostCalculatorUnitRatesTest {
             .calculator(SpanCostCalculator::textGenerationCost)
             .build();
 
-    // $5 per 1M image tokens, counted inside input tokens.
     private static final UnitRate IMAGE_TOKENS = UnitRate.builder()
             .fieldKey("image_input_tokens")
             .rate(new BigDecimal("5"))
@@ -49,7 +43,6 @@ class SpanCostCalculatorUnitRatesTest {
             .partOf(UnitRatePartOf.INPUT)
             .build();
 
-    // $10 per 1K web searches, on top of tokens.
     private static final UnitRate WEB_SEARCHES = UnitRate.builder()
             .fieldKey("web_search_requests")
             .rate(new BigDecimal("10"))
@@ -61,7 +54,6 @@ class SpanCostCalculatorUnitRatesTest {
         return SpanUsageFactory.create(provider, usage(keysAndValues));
     }
 
-    // What CostService bills: the calculator's cost plus the unit rates'.
     private static BigDecimal total(ModelPrice price, SpanUsage usage) {
         return price.calculator().apply(price, usage).add(SpanCostCalculator.unitCost(price, usage));
     }
@@ -73,10 +65,7 @@ class SpanCostCalculatorUnitRatesTest {
     @Nested
     class CarveOuts {
 
-        /**
-         * The example agreed on 6 Dec: 10,000 input tokens, 4,000 of them images. 6,000 × $2.50/1M + 4,000 × $5/1M =
-         * $0.015 + $0.020 = $0.035, whichever format the usage came in.
-         */
+        // 6,000 × $2.50/1M + 4,000 × $5/1M = $0.015 + $0.020 = $0.035, whichever format the usage came in.
         @ParameterizedTest(name = "{0}")
         @MethodSource
         void imageTokensCountedInsideInputBillAtTheirOwnRate(String description, SpanUsage usage) {
@@ -147,7 +136,7 @@ class SpanCostCalculatorUnitRatesTest {
 
         @Test
         void geminiThoughtsStayBilledOnTopOfTheCarvedOutput() {
-            // Output carve-outs come from the 500 candidates; the 200 thoughts are billed on top of them, as today.
+            // Output carve-outs come from the 500 candidates; the 200 thoughts are billed on top of them.
             // Candidates (500 - 100) × $10/1M + thoughts 200 × $10/1M + 100 × $20/1M = 0.004 + 0.002 + 0.002.
             UnitRate generatedImages = UnitRate.builder()
                     .fieldKey("image_output_tokens")
@@ -235,7 +224,7 @@ class SpanCostCalculatorUnitRatesTest {
 
         @Test
         void aRateOnTopOfTokensAddsAmountTimesRateOverRatePer() {
-            // The plan's worked example: $0.035 for text and images, plus 3 searches × $10/1K = $0.03.
+            // $0.035 for text and images, plus 3 searches × $10/1K = $0.03.
             ModelPrice price = withRates(GPT_4O_LIKE, IMAGE_TOKENS, WEB_SEARCHES);
             SpanUsage usage = spanUsage("openai", "prompt_tokens", 10_000, "completion_tokens", 0,
                     "image_input_tokens", 4_000, "web_search_requests", 3);
