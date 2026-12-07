@@ -31,11 +31,13 @@ import {
   ANY_PROVIDER_LABEL,
   CATALOG_TYPE_LABELS,
   CatalogEntry,
+  ModelPriceFieldDef,
   PRICE_FIELDS,
   PRICE_LABELS,
   PriceField,
   describeAliasTarget,
-  describeRawRate,
+  describeRates,
+  fieldByKey,
 } from "@/lib/model-prices";
 import {
   PRICE_UNIT_SUFFIX,
@@ -110,10 +112,19 @@ const MODEL_COLUMN: ColumnData<CatalogEntry> = {
 
 export const CUSTOM_RATES_COLUMN_ID = "custom_rates";
 
-const ratesOf = (entry: CatalogEntry) =>
-  entry.row?.kind === "alias"
-    ? ""
-    : (entry.row?.custom_rates ?? []).map(describeRawRate).join(", ");
+const customRatesColumn = (
+  fields: Map<string, ModelPriceFieldDef>,
+): ColumnData<CatalogEntry> => ({
+  id: CUSTOM_RATES_COLUMN_ID,
+  label: "Custom rates",
+  type: COLUMN_TYPE.string,
+  accessorFn: (entry) =>
+    (entry.row?.kind === "alias"
+      ? ""
+      : describeRates(entry.row?.custom_rates, fields).join(" · ")) || NO_VALUE,
+  cell: TextCell as never,
+  size: 200,
+});
 
 export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
   {
@@ -139,14 +150,7 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
     cell: PriceCell as never,
     size: 140,
   })),
-  {
-    id: CUSTOM_RATES_COLUMN_ID,
-    label: "Custom rates",
-    type: COLUMN_TYPE.string,
-    accessorFn: (entry) => ratesOf(entry) || NO_VALUE,
-    cell: TextCell as never,
-    size: 200,
-  },
+  customRatesColumn(new Map()),
   {
     id: "last_updated_at",
     label: "Last updated",
@@ -188,6 +192,7 @@ type PricesTableProps = {
   onClearFilters: () => void;
   canEdit: boolean;
   onRemove: (entry: CatalogEntry) => void;
+  fields: ModelPriceFieldDef[];
 };
 
 const PricesTable: React.FC<PricesTableProps> = ({
@@ -205,6 +210,7 @@ const PricesTable: React.FC<PricesTableProps> = ({
   onClearFilters,
   canEdit,
   onRemove,
+  fields,
 }) => {
   const columns = useMemo<ColumnDef<CatalogEntry>[]>(
     () => [
@@ -214,10 +220,14 @@ const PricesTable: React.FC<PricesTableProps> = ({
       ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>([MODEL_COLUMN], {
         sortableColumns: ["model"],
       }),
-      ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(PRICE_COLUMNS, {
-        selectedColumns,
-        columnsOrder,
-      }),
+      ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(
+        PRICE_COLUMNS.map((column) =>
+          column.id === CUSTOM_RATES_COLUMN_ID
+            ? customRatesColumn(fieldByKey(fields))
+            : column,
+        ),
+        { selectedColumns, columnsOrder },
+      ),
       ...(canEdit
         ? [
             {
@@ -230,7 +240,7 @@ const PricesTable: React.FC<PricesTableProps> = ({
           ]
         : []),
     ],
-    [selectedColumns, columnsOrder, canEdit, onRemove],
+    [selectedColumns, columnsOrder, canEdit, onRemove, fields],
   );
 
   const rowPinning = useMemo<RowPinningState>(

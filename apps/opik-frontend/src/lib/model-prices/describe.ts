@@ -6,7 +6,7 @@ import type {
   PriceField,
 } from "./types";
 import { PRICE_FIELDS } from "./types";
-import { inheritedPrice, toEditableRow } from "./rows";
+import { inheritedPrice, isSameRow, toEditableRow } from "./rows";
 import { describeFieldChanges, describeRawRate, fieldLabel } from "./fields";
 
 export const PRICE_LABELS: Record<PriceField, string> = {
@@ -163,6 +163,28 @@ export const describeHistoryEntry = (
   }
   return `${entry.action} a row`;
 };
+
+const withoutRates = (row?: ModelPriceRow | null) =>
+  row ? { ...row, custom_rates: undefined } : row;
+
+// The backend keeps fields and rates in history after custom rates are turned off, but the screen shows none.
+export const withoutCustomRates = (
+  entries: ModelPriceHistoryEntry[],
+): ModelPriceHistoryEntry[] =>
+  entries.flatMap((entry) => {
+    if (entry.entity === "field") return [];
+    const stripped = {
+      ...entry,
+      before: withoutRates(entry.before),
+      after: withoutRates(entry.after),
+    };
+    const ratesOnly =
+      entry.action === "updated" &&
+      stripped.before &&
+      stripped.after &&
+      isSameRow(stripped.before, stripped.after);
+    return ratesOnly ? [] : [stripped];
+  });
 
 export interface HistoryVersion {
   version: number;

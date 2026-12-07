@@ -2344,7 +2344,7 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       expect(
-        within(rowOf("gpt-4o")).getByText("web_search_requests 10"),
+        within(rowOf("gpt-4o")).getByText("Web searches: $10 per 1K requests"),
       ).toBeInTheDocument();
     });
 
@@ -2756,6 +2756,78 @@ describe("CostCenterTab", () => {
 
       expect(rate).toHaveAttribute("aria-invalid", "true");
       expect(rate).toHaveAccessibleDescription("Enter a rate");
+    });
+
+    it("keeps fields and rates out of history while custom rates are off", async () => {
+      const entries = (enabled: boolean) => {
+        withRates(enabled);
+        historyState.current = {
+          data: {
+            pages: [
+              {
+                ...HISTORY,
+                content: [
+                  {
+                    list_version: 5,
+                    row_id: "field-1",
+                    entity: "field",
+                    action: "created",
+                    after_field: WEB_SEARCH,
+                    created_at: "2026-11-02T10:00:00Z",
+                    created_by: "maria",
+                  },
+                  {
+                    list_version: 5,
+                    row_id: "row-1",
+                    action: "updated",
+                    before: LIST.rows[0],
+                    after: {
+                      ...LIST.rows[0],
+                      input_price: "1.9",
+                      custom_rates: [
+                        { field_key: "web_search_requests", rate: "10" },
+                      ],
+                    },
+                    created_at: "2026-11-02T10:00:00Z",
+                    created_by: "maria",
+                  },
+                  {
+                    list_version: 4,
+                    row_id: "row-2",
+                    action: "updated",
+                    before: LIST.rows[1],
+                    after: {
+                      ...LIST.rows[1],
+                      custom_rates: [
+                        { field_key: "web_search_requests", rate: "5" },
+                      ],
+                    },
+                    created_at: "2026-11-01T12:00:00Z",
+                    created_by: "maria",
+                  },
+                ],
+              },
+            ],
+          },
+          hasNextPage: false,
+          fetchNextPage,
+          isFetchingNextPage: false,
+        };
+      };
+      entries(false);
+      const view = renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: "History" }));
+      const sheet = await screen.findByTestId("model-price-history");
+      expect(sheet).toHaveTextContent("input 2 → 1.9");
+      expect(sheet).not.toHaveTextContent("Web searches");
+      expect(sheet).not.toHaveTextContent("web_search_requests");
+      expect(within(sheet).queryByText("v4")).toBeNull();
+
+      entries(true);
+      view.rerender(tabTree(ADMIN));
+      expect(sheet).toHaveTextContent("added field Web searches");
+      expect(sheet).toHaveTextContent("rate web_search_requests not set → 10");
     });
 
     it("refuses a field on a key Opik already bills as tokens", () => {

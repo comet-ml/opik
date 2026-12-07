@@ -37,7 +37,9 @@ import {
   filterCatalog,
   replaceOne,
   builtInLookup,
+  fieldsOf,
   groupLoadedHistory,
+  withoutCustomRates,
   providersOf,
   sortCatalog,
 } from "@/lib/model-prices";
@@ -91,14 +93,17 @@ const CostCenterTab: React.FC = () => {
     () => historyPages?.pages.flatMap((page) => page.content) ?? [],
     [historyPages],
   );
+  const customRatesEnabled = Boolean(list?.custom_rates_enabled);
   const history = useMemo(
     () =>
       groupLoadedHistory(
-        historyEntries,
+        customRatesEnabled
+          ? historyEntries
+          : withoutCustomRates(historyEntries),
         hasOlderHistory,
         builtInLookup(builtIns ?? []),
       ),
-    [historyEntries, hasOlderHistory, builtIns],
+    [historyEntries, customRatesEnabled, hasOlderHistory, builtIns],
   );
 
   const [search, setSearch] = useState("");
@@ -376,7 +381,7 @@ const CostCenterTab: React.FC = () => {
     [list, send, toast],
   );
 
-  const customRatesEnabled = Boolean(list?.custom_rates_enabled);
+  const fields = useMemo(() => fieldsOf(list), [list]);
   const visibleColumns = customRatesEnabled
     ? PRICE_COLUMNS
     : PRICE_COLUMNS.filter((column) => column.id !== CUSTOM_RATES_COLUMN_ID);
@@ -544,6 +549,7 @@ const CostCenterTab: React.FC = () => {
             }}
             canEdit={canEdit}
             onRemove={removeEntry}
+            fields={fields}
           />
           {visible.length > 0 && (
             <div className="pt-4">
