@@ -132,6 +132,17 @@ class PricedFieldChecksTest {
         }
 
         @Test
+        void nestedOriginalUsagePrefixesAreAllDropped() {
+            var result = CustomModelPriceValidator.validate(List.of(),
+                    List.of(field("original_usage.original_usage.web_search_requests", "request")),
+                    true);
+
+            assertThat(result.errors()).isEmpty();
+            assertThat(result.fields()).extracting(ModelPriceField::fieldKey)
+                    .containsExactly("web_search_requests");
+        }
+
+        @Test
         void sameKeyTwiceIsADuplicate() {
             var result = CustomModelPriceValidator.validate(List.of(),
                     List.of(field("web_search_requests", "request"),
