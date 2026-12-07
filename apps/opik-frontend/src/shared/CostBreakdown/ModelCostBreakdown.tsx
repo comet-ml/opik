@@ -73,17 +73,20 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
       </CostNote>
     );
   }
-  if (isError || (needsSpanPrices && spanPrices.isError)) {
+  if (isError) {
     return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
   }
-  if (isPending || !resolution || (needsSpanPrices && spanPrices.isPending)) {
+  // Without each span's prices the group's own explanation still shows the token lines, with a note where they don't
+  // add up.
+  const usesSpanPrices = needsSpanPrices && !spanPrices.isError;
+  if (isPending || !resolution || (usesSpanPrices && spanPrices.isPending)) {
     return <CostLinesSkeleton />;
   }
 
   const breakdown = priceGroup(
     group,
     resolution,
-    needsSpanPrices ? spanPrices.data : undefined,
+    usesSpanPrices ? spanPrices.data : undefined,
   );
   const spanCount = group.spans.length;
   const changedScope =

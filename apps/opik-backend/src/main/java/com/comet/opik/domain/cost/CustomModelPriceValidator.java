@@ -105,7 +105,8 @@ public class CustomModelPriceValidator {
         PART_OF_NEEDS_TOKENS,
         UNKNOWN_RATE_FIELD,
         RATE_NOT_POSITIVE,
-        RATE_FIELD_IN_USE;
+        RATE_FIELD_IN_USE,
+        RATED_FIELD_CHANGED;
 
         @JsonValue
         public String value() {
@@ -199,10 +200,26 @@ public class CustomModelPriceValidator {
                 .build();
     }
 
-    /** Checks under the list lock that every rate names a field the save leaves; see {@link PricedFieldChecks}. */
-    public List<Problem> checkRateFields(@NonNull List<ModelPriceDraft> drafts,
-            @NonNull List<ModelPriceField> remaining, @NonNull List<ModelPriceField> stored) {
-        return PricedFieldChecks.checkRateFields(drafts, remaining, stored);
+    /**
+     * The checks that need the saved list, run under its lock on the rows as they will be saved, omitted rates
+     * restored: every fixed row has a price or a rate, every rate names a field the save leaves, and no field a row
+     * rates changes how it prices. {@code fields} null leaves the saved fields as they are. Drafts are in request
+     * order, so a draft's position is its row.
+     */
+    public List<Problem> checkSavedRows(@NonNull List<ModelPriceDraft> drafts, @Nullable List<ModelPriceField> fields,
+            @NonNull List<ModelPriceField> stored) {
+        var errors = new ArrayList<Problem>();
+        for (int index = 0; index < drafts.size(); index++) {
+            CustomModelPrice price = drafts.get(index).price();
+            if (price.kind() == CustomModelPrice.Kind.FIXED && !price.hasTokenPrices() && !price.hasCustomRates()) {
+                errors.add(noPrice(index));
+            }
+        }
+        errors.addAll(PricedFieldChecks.checkRateFields(drafts, fields == null ? stored : fields, stored));
+        if (fields != null) {
+            errors.addAll(PricedFieldChecks.checkRepricedFields(drafts, fields, stored));
+        }
+        return List.copyOf(errors);
     }
 
     private Optional<ParsedRow> parse(int index, JsonNode node, boolean customRatesEnabled,
@@ -254,7 +271,7 @@ public class CustomModelPriceValidator {
         normalized(index, PROVIDER, sentProvider, rowProvider).ifPresent(normalized::add);
         kind.ifPresent(rowKind -> {
             if (rowKind == CustomModelPrice.Kind.FIXED) {
-                checkFixed(index, node, sendsRates(node), errors);
+                checkFixed(index, node, sendsRates(node) || rates.omitted(), errors);
             } else {
                 checkAlias(index, node, priceBuilder, normalized, errors);
             }
@@ -288,13 +305,18 @@ public class CustomModelPriceValidator {
         return customRates != null && customRates.isArray() && !customRates.isEmpty();
     }
 
-    private void checkFixed(int index, JsonNode node, boolean hasRates, List<Problem> errors) {
+    // A row sent without its rates keeps the saved ones, which only checkSavedRows sees, so it's checked there.
+    private void checkFixed(int index, JsonNode node, boolean mayHaveRates, List<Problem> errors) {
         if (isSet(node, ALIAS_OF)) {
             errors.add(problem(index, ALIAS_OF, Code.FIELD_NOT_FOR_KIND, "A fixed row can't have alias_of"));
         }
-        if (!hasRates && PRICE_FIELDS.stream().noneMatch(field -> isSet(node, field))) {
-            errors.add(problem(index, null, Code.NO_PRICE, "A fixed row needs at least one price or custom rate"));
+        if (!mayHaveRates && PRICE_FIELDS.stream().noneMatch(field -> isSet(node, field))) {
+            errors.add(noPrice(index));
         }
+    }
+
+    private Problem noPrice(int index) {
+        return problem(index, null, Code.NO_PRICE, "A fixed row needs at least one price or custom rate");
     }
 
     // The target keeps its vendor prefix: a gateway model such as openai/gpt-4o-mini on openrouter is priced through

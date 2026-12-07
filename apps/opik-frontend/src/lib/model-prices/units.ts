@@ -54,7 +54,6 @@ const COMPACT_STEPS: [number, string][] = [
   [1_000, "K"],
 ];
 
-// 1 → "second", 1000 → "1K requests", 1000000 → "1M tokens", 60 → "60 seconds": what a rate is quoted per.
 export const describeRatePer = (ratePer: number, unit: string) => {
   if (ratePer === 1) return unitName(unit, 1);
   const step = COMPACT_STEPS.find(
@@ -66,6 +65,5 @@ export const describeRatePer = (ratePer: number, unit: string) => {
   return `${count} ${unitName(unit, ratePer)}`;
 };
 
-// 8 → "8 seconds", 1200 → "1,200 requests".
 export const describeAmount = (amount: number, unit: string) =>
   `${amount.toLocaleString("en-US")} ${unitName(unit, amount)}`;

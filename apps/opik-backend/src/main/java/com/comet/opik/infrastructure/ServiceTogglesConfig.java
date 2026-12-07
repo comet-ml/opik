@@ -46,7 +46,7 @@ public class ServiceTogglesConfig {
     @NotNull boolean costIntelligenceEnabled;
     @JsonProperty
     @NotNull boolean modelPricesEnabled;
-    // Lets organization admins define priced fields and set custom rates on price rows. Needs modelPricesEnabled.
+    // Needs modelPricesEnabled.
     @JsonProperty
     @NotNull boolean customRatesEnabled;
     // Comma-separated organization ids custom rates are limited to; blank means every organization. Not sent to the

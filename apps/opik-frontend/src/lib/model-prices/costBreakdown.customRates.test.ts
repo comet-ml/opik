@@ -7,8 +7,6 @@ import {
 import type { CostedSpan, ModelCostGroup } from "./costBreakdown";
 import type { ModelPriceResolution, ModelPriceUnitLine } from "./types";
 
-// A row at $10 input and $20 output per 1M tokens, billing audio input tokens at $40 per 1M inside the input tokens
-// (a carve-out) and web searches at $10 per 1K requests on top.
 const usage = (searches: number) => ({
   prompt_tokens: 1000,
   completion_tokens: 500,
@@ -219,5 +217,229 @@ describe("priceGroup with custom rates", () => {
     const breakdown = priceGroup(group([span(3)]), resolution(3));
 
     expect(breakdown.units).toEqual([]);
+  });
+});
+
+describe("priceSpan with a custom rate on a built-in token slice", () => {
+  const sliceLine = (
+    line: Partial<ModelPriceUnitLine> &
+      Pick<ModelPriceUnitLine, "field_key" | "label" | "billed">,
+  ): ModelPriceUnitLine => ({
+    unit: "token",
+    rate: "40",
+    rate_per: 1_000_000,
+    part_of: "input",
+    amount: line.billed,
+    cost: "0",
+    text_credit: "0",
+    capped: false,
+    ...line,
+  });
+
+  const slicedResolution = (
+    cost: number,
+    unitLines: ModelPriceUnitLine[],
+    inputRate = "10",
+  ): ModelPriceResolution => ({
+    ...resolution(0),
+    cost: String(cost),
+    match: {
+      provider: "openai",
+      name_form: "exact",
+      row: {
+        ...ROW,
+        input_price: inputRate,
+        custom_rates: unitLines.map((line) => ({
+          field_key: line.field_key,
+          rate: line.rate,
+        })),
+      },
+    },
+    lines: [
+      { name: "input", rate_per_million: inputRate, source: "organization" },
+      { name: "output", rate_per_million: "20", source: "organization" },
+      { name: "cache_read", rate_per_million: "0", source: "none" },
+      { name: "cache_write", rate_per_million: "0", source: "none" },
+    ],
+    unit_lines: unitLines,
+  });
+
+  const openAiSpan = (usage: object, cost: number): CostedSpan => ({
+    model: "gpt-4o-audio",
+    provider: "openai",
+    usage,
+    total_estimated_cost: cost,
+    total_estimated_cost_version: "1.1;o3",
+  });
+
+  it("takes audio and reasoning tokens out of their lines and adds up to the backend's cost", () => {
+    // 900 text input × $10 + 100 audio × $40, 300 text output × $20 + 200 reasoning × $30, per 1M.
+    const cost = 0.009 + 0.004 + 0.006 + 0.006;
+    const priced = slicedResolution(cost, [
+      sliceLine({
+        field_key: "audio_input_tokens",
+        label: "Audio input tokens",
+        billed: 100,
+        cost: "0.004",
+        text_credit: "0.001",
+      }),
+      sliceLine({
+        field_key: "reasoning_tokens",
+        label: "Reasoning tokens",
+        part_of: "output",
+        rate: "30",
+        billed: 200,
+        cost: "0.006",
+        text_credit: "0.004",
+      }),
+    ]);
+
+    const breakdown = priceSpan(
+      openAiSpan(
+        {
+          prompt_tokens: 1000,
+          completion_tokens: 500,
+          total_tokens: 1500,
+          "prompt_tokens_details.audio_tokens": 100,
+          "completion_tokens_details.reasoning_tokens": 200,
+        },
+        cost,
+      ),
+      priced,
+    );
+
+    const input = breakdown.lines.find((line) => line.name === "input");
+    const output = breakdown.lines.find((line) => line.name === "output");
+    expect([input?.tokens, input?.carved]).toEqual([900, 100]);
+    expect([output?.tokens, output?.carved]).toEqual([300, 200]);
+    expect(breakdown.units.map((unit) => unit.fieldKey)).toEqual([
+      "audio_input_tokens",
+      "reasoning_tokens",
+    ]);
+    expect(costsMatch(breakdown.linesTotal, cost)).toBe(true);
+    expect(breakdown.addsUp).toBe(true);
+    expect(breakdown.freshness.status).toBe("current");
+  });
+
+  it("bills a slice on top of a count the provider reports as text only", () => {
+    // 900 text input × $10 + 100 audio × $40 + 500 output × $20, per 1M.
+    const cost = 0.009 + 0.004 + 0.01;
+    const priced = slicedResolution(cost, [
+      sliceLine({
+        field_key: "audio_input_tokens",
+        label: "Audio input tokens",
+        billed: 100,
+        cost: "0.004",
+      }),
+    ]);
+
+    const breakdown = priceSpan(
+      openAiSpan(
+        {
+          prompt_tokens: 1000,
+          completion_tokens: 500,
+          total_tokens: 1500,
+          "prompt_tokens_details.audio_tokens": 100,
+          "prompt_tokens_details.text_tokens": 900,
+        },
+        cost,
+      ),
+      priced,
+    );
+
+    const input = breakdown.lines.find((line) => line.name === "input");
+    expect([input?.tokens, input?.carved]).toEqual([900, undefined]);
+    expect(breakdown.addsUp).toBe(true);
+  });
+
+  it("bills video seconds on top of the tokens", () => {
+    // 1000 input × $10 + 500 output × $20 per 1M, plus 8 seconds × $0.10.
+    const cost = 0.01 + 0.01 + 0.8;
+    const priced = slicedResolution(cost, [
+      sliceLine({
+        field_key: "video_duration_seconds",
+        label: "Video seconds",
+        unit: "second",
+        rate: "0.1",
+        rate_per: 1,
+        part_of: "none",
+        billed: 8,
+        cost: "0.8",
+      }),
+    ]);
+
+    const breakdown = priceSpan(
+      openAiSpan(
+        { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 },
+        cost,
+      ),
+      priced,
+    );
+
+    expect(breakdown.lines.some((line) => line.carved)).toBe(false);
+    expect(breakdown.units.map((unit) => [unit.fieldKey, unit.cost])).toEqual([
+      ["video_duration_seconds", 0.8],
+    ]);
+    expect(breakdown.addsUp).toBe(true);
+  });
+
+  it("takes carved tokens out of a side whose text rate is 0", () => {
+    const priced = slicedResolution(
+      0.04,
+      [
+        sliceLine({
+          field_key: "image_tokens",
+          label: "Image tokens",
+          rate: "10",
+          billed: 4000,
+          cost: "0.04",
+        }),
+      ],
+      "0",
+    );
+
+    const breakdown = priceSpan(
+      openAiSpan(
+        { prompt_tokens: 10_000, completion_tokens: 0, total_tokens: 10_000 },
+        0.04,
+      ),
+      priced,
+    );
+
+    const input = breakdown.lines.find((line) => line.name === "input");
+    expect([input?.tokens, input?.carved]).toEqual([6000, 4000]);
+    expect(breakdown.addsUp).toBe(true);
+  });
+
+  it("takes nothing out of a text-only count whose text rate is 0", () => {
+    const priced = slicedResolution(
+      0.04,
+      [
+        sliceLine({
+          field_key: "image_tokens",
+          label: "Image tokens",
+          rate: "10",
+          billed: 4000,
+          cost: "0.04",
+        }),
+      ],
+      "0",
+    );
+
+    const breakdown = priceSpan(
+      openAiSpan(
+        {
+          prompt_tokens: 10_000,
+          completion_tokens: 0,
+          total_tokens: 10_000,
+          "prompt_tokens_details.text_tokens": 6000,
+        },
+        0.04,
+      ),
+      priced,
+    );
+
+    const input = breakdown.lines.find((line) => line.name === "input");
+    expect([input?.tokens, input?.carved]).toEqual([6000, undefined]);
   });
 });

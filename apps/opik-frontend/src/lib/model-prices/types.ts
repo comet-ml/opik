@@ -30,7 +30,6 @@ export interface BuiltInPrice {
   cache_write_price?: string;
 }
 
-// Custom rates: priced usage keys (audio, video, requests and others) an organization rates per row.
 export type PricedFieldCategory =
   | "audio"
   | "video"
@@ -201,11 +200,9 @@ export interface ModelPriceResolution {
   list_version: number;
   match?: ModelPriceMatch | null;
   lines: ModelPriceResolutionLine[];
-  // What each custom rate added; absent when none applied.
   unit_lines?: ModelPriceUnitLine[] | null;
 }
 
-// One custom rate's charge on a span, as the backend added it to the cost.
 export interface ModelPriceUnitLine {
   field_key: string;
   label: string;
@@ -214,11 +211,9 @@ export interface ModelPriceUnitLine {
   rate: string;
   rate_per: number;
   part_of: PricedFieldPartOf;
-  // What the usage carries under the key.
   amount: number;
   // What was billed at the rate: less than amount when a carve-out ran out of tokens.
   billed: number;
-  // billed × rate ÷ rate_per, in USD.
   cost: string;
   // What the carved tokens had cost as text, taken off the token cost, in USD.
   text_credit: string;

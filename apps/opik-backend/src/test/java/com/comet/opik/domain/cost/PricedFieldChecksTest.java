@@ -8,6 +8,8 @@ import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -80,7 +83,13 @@ class PricedFieldChecksTest {
         @ParameterizedTest
         @ValueSource(strings = {"input_tokens", "promptTokens", "gen_ai.usage.input_tokens",
                 "llm.token_count.completion_tokens", "promptTokensDetails.cachedTokens",
-                "completion_tokens_details.reasoning_tokens", "audio_input_tokens", "video_duration_seconds"})
+                "completion_tokens_details.reasoning_tokens", "audio_input_tokens", "video_duration_seconds",
+                "cache_creation.ephemeral_1h_input_tokens", "cacheCreation.ephemeral_5m_input_tokens",
+                "cache_creation_token_details.ephemeral_1h_input_tokens",
+                "prompt_tokens_details.cache_creation_token_details.ephemeral_5m_input_tokens",
+                "cache_details.1h.input_tokens", "cache_details.5m.input_tokens", "iterations",
+                "iterations.0.input_tokens", "iterations.3.cache_creation_input_tokens", "prompt", "completion",
+                "total"})
         void keyAlreadyBilledIsReserved(String key) {
             var result = CustomModelPriceValidator.validate(List.of(), List.of(field(key, "token")), true);
 
@@ -182,6 +191,18 @@ class PricedFieldChecksTest {
         }
 
         @Test
+        void rowSentWithoutRatesOrAPriceIsLeftForTheSavedRatesCheck() {
+            var omitted = node("model", MODEL, "provider", "openai", "kind", "fixed");
+            var emptyWhileOff = node("model", MODEL, "provider", "openai", "kind", "fixed", "custom_rates", List.of());
+
+            assertThat(CustomModelPriceValidator.validate(List.of(omitted), null, true).errors()).isEmpty();
+            assertThat(CustomModelPriceValidator.validate(List.of(omitted), null, false).errors()).isEmpty();
+            assertThat(CustomModelPriceValidator.validate(List.of(emptyWhileOff), null, false).errors()).isEmpty();
+            assertThat(errorCodes(CustomModelPriceValidator.validate(List.of(emptyWhileOff), null, true)))
+                    .containsExactly(Code.NO_PRICE);
+        }
+
+        @Test
         void emptyCustomRatesClearsThem() {
             var result = CustomModelPriceValidator.validate(
                     List.of(node("model", MODEL, "provider", "openai", "kind", "fixed", "input_price", "1",
@@ -266,7 +287,7 @@ class PricedFieldChecksTest {
     }
 
     @Nested
-    class RateFieldsUnderTheLock {
+    class SavedRowsUnderTheLock {
 
         private static ModelPriceField pricedField(String key) {
             return ModelPriceField.builder()
@@ -285,6 +306,7 @@ class PricedFieldChecksTest {
                             .modelName(model)
                             .provider("openai")
                             .kind(CustomModelPrice.Kind.FIXED)
+                            .inputPerMillion(BigDecimal.ONE)
                             .customRates(java.util.Arrays.stream(keys)
                                     .map(key -> CustomRate.builder().fieldKey(key).rate(BigDecimal.ONE).build())
                                     .toList())
@@ -294,7 +316,7 @@ class PricedFieldChecksTest {
 
         @Test
         void builtInAndRemainingFieldsPass() {
-            var problems = CustomModelPriceValidator.checkRateFields(
+            var problems = CustomModelPriceValidator.checkSavedRows(
                     List.of(draft("a", "audio_input_tokens", "web_search_requests")),
                     List.of(pricedField("web_search_requests")), List.of());
 
@@ -303,7 +325,7 @@ class PricedFieldChecksTest {
 
         @Test
         void fieldThisSaveRemovesIsReportedOnceWithItsRows() {
-            var problems = CustomModelPriceValidator.checkRateFields(
+            var problems = CustomModelPriceValidator.checkSavedRows(
                     List.of(draft("b-model", "web_search_requests"), draft("a-model"),
                             draft("a-model-2", "web_search_requests")),
                     List.of(), List.of(pricedField("web_search_requests")));
@@ -318,8 +340,8 @@ class PricedFieldChecksTest {
 
         @Test
         void unknownKeyIsReportedOnItsRow() {
-            var problems = CustomModelPriceValidator.checkRateFields(
-                    List.of(draft("a"), draft("b", "frames")), List.of(), List.of());
+            var problems = CustomModelPriceValidator.checkSavedRows(
+                    List.of(draft("a"), draft("b", "frames")), null, List.of());
 
             assertThat(problems).containsExactly(Problem.builder()
                     .row(1)
@@ -327,6 +349,69 @@ class PricedFieldChecksTest {
                     .code(Code.UNKNOWN_RATE_FIELD)
                     .message("No field reads 'frames': add it to fields, or remove this rate")
                     .build());
+        }
+
+        @Test
+        void fixedRowLeftWithNeitherPriceNorRateIsRefused() {
+            var unpriced = ModelPriceDraft.builder()
+                    .price(CustomModelPrice.builder()
+                            .modelName("a")
+                            .provider("openai")
+                            .kind(CustomModelPrice.Kind.FIXED)
+                            .build())
+                    .build();
+            var rateOnly = draft("b", "audio_input_tokens");
+            rateOnly = rateOnly.toBuilder().price(rateOnly.price().toBuilder().inputPerMillion(null).build()).build();
+
+            var problems = CustomModelPriceValidator.checkSavedRows(List.of(unpriced, rateOnly), null, List.of());
+
+            assertThat(problems).containsExactly(Problem.builder()
+                    .row(0)
+                    .code(Code.NO_PRICE)
+                    .message("A fixed row needs at least one price or custom rate")
+                    .build());
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void changingHowARatedFieldPricesIsRefused(ModelPriceField changed, String properties) {
+            var stored = pricedField("web_search_requests");
+
+            var problems = CustomModelPriceValidator.checkSavedRows(
+                    List.of(draft("b-model", "web_search_requests"), draft("a-model"),
+                            draft("a-model-2", "web_search_requests")),
+                    List.of(pricedField("frames"), changed), List.of(stored, pricedField("frames")));
+
+            assertThat(problems).containsExactly(Problem.builder()
+                    .field("fields[1]")
+                    .code(Code.RATED_FIELD_CHANGED)
+                    .message("'web_search_requests' is rated on rows 1, 3 (a-model-2, b-model), so changing its %s"
+                            .formatted(properties)
+                            + " would reprice them: remove those rates in the same save, or add a new field")
+                    .build());
+        }
+
+        static Stream<Arguments> changingHowARatedFieldPricesIsRefused() {
+            var stored = pricedField("web_search_requests");
+            return Stream.of(
+                    Arguments.of(stored.toBuilder().ratePer(1000).build(), "rate_per"),
+                    Arguments.of(stored.toBuilder().unit(PricedFieldUnit.TOKEN).build(), "unit"),
+                    Arguments.of(stored.toBuilder().unit(PricedFieldUnit.TOKEN).partOf(UnitRatePartOf.INPUT)
+                            .ratePer(1_000_000).build(), "rate_per, unit, part_of"));
+        }
+
+        @Test
+        void describingARatedFieldOrRequotingAnUnratedOnePasses() {
+            var rated = pricedField("web_search_requests");
+            var unrated = pricedField("frames");
+
+            var problems = CustomModelPriceValidator.checkSavedRows(
+                    List.of(draft("a", "web_search_requests")),
+                    List.of(rated.toBuilder().label("Searches").category(PricedFieldCategory.REQUEST)
+                            .note("Per call").build(), unrated.toBuilder().ratePer(1000).build()),
+                    List.of(rated, unrated));
+
+            assertThat(problems).isEmpty();
         }
     }
 }

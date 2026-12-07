@@ -6,11 +6,8 @@ import lombok.NonNull;
 import java.math.BigDecimal;
 
 /**
- * A custom rate on a price: {@code rate} per {@code ratePer} units of the usage key {@code fieldKey}, such as $0.10
- * per 1 {@code video_duration_seconds} or $10 per 1,000 {@code web_search_requests}.
- * <p>
- * A rate {@link UnitRatePartOf#INPUT counted inside input} or {@link UnitRatePartOf#OUTPUT output} tokens is a carve-out: that many
- * tokens come out of the text charge and bill at this rate instead (see {@link SpanCostCalculator#unitCharges}).
+ * A rate counted inside input or output tokens is a carve-out: that many tokens come out of the text charge and bill at
+ * this rate instead (see {@link SpanCostCalculator#unitCharges}).
  */
 @Builder(toBuilder = true)
 public record UnitRate(@NonNull String fieldKey, @NonNull BigDecimal rate, long ratePer,

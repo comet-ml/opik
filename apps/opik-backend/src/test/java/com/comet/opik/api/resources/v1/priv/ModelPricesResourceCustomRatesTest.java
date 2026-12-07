@@ -18,12 +18,14 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.domain.cost.BuiltInPricedField;
+import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CustomModelPriceValidator;
 import com.comet.opik.domain.cost.ModelPriceField;
 import com.comet.opik.domain.cost.ModelPriceHistoryEntity;
 import com.comet.opik.domain.cost.PricedFieldUnit;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -43,6 +45,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -53,7 +56,6 @@ import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABA
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
-/** The model prices API with custom rates on: priced fields, rates on rows, and what they add to a cost. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
 class ModelPricesResourceCustomRatesTest {
@@ -90,11 +92,13 @@ class ModelPricesResourceCustomRatesTest {
 
     private String baseURI;
     private ClientSupport client;
+    private OpikConfiguration config;
 
     @BeforeAll
-    void beforeAll(ClientSupport client) {
+    void beforeAll(ClientSupport client, OpikConfiguration config) {
         this.baseURI = TestUtils.getBaseUrl(client);
         this.client = client;
+        this.config = config;
 
         ClientSupportUtils.config(client);
     }
@@ -168,12 +172,44 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     private CustomModelPriceResolution resolve(String model, Map<String, Integer> usage) {
+        return resolve(model, "openai", usage);
+    }
+
+    private CustomModelPriceResolution resolve(String model, String provider, Map<String, Integer> usage) {
         try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/resolve")
                 .request()
-                .post(Entity.json(Map.of("model", model, "provider", "openai", "usage", usage)))) {
+                .post(Entity.json(Map.of("model", model, "provider", provider, "usage", usage)))) {
             assertThat(response.getStatus()).isEqualTo(200);
             return response.readEntity(CustomModelPriceResolution.class);
         }
+    }
+
+    // The toggle is read on every request, so flipping it affects the next ones.
+    private void withCustomRatesOff(Runnable test) {
+        config.getServiceToggles().setCustomRatesEnabled(false);
+        try {
+            test.run();
+        } finally {
+            config.getServiceToggles().setCustomRatesEnabled(true);
+        }
+    }
+
+    private static ObjectNode rateOnly(String model, String provider, String fieldKey, String rate) {
+        var row = JsonUtils.createObjectNode().put("model", model).put("provider", provider).put("kind", "fixed");
+        row.putArray("custom_rates").addObject().put("field_key", fieldKey).put("rate", rate);
+        return row;
+    }
+
+    private static List<JsonNode> asSent(List<?> rows) {
+        return rows.stream().map(JsonUtils::valueToTree).toList();
+    }
+
+    // What the cost card adds up: the token lines at their rates, less the carved tokens' text credit, plus each line.
+    private static void assertReconciles(CustomModelPriceResolution resolution, BigDecimal tokenCost) {
+        BigDecimal lines = resolution.unitLines().stream()
+                .map(line -> new BigDecimal(line.cost()).subtract(new BigDecimal(line.textCredit())))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertThat(tokenCost.add(lines)).isEqualByComparingTo(resolution.cost());
     }
 
     @Test
@@ -297,6 +333,206 @@ class ModelPricesResourceCustomRatesTest {
                 .post(Entity.json(Map.of("items", items)))) {
             assertThat(response.getStatus()).isEqualTo(422);
         }
+    }
+
+    @Test
+    void rateOnlyRowSentBackWhileCustomRatesAreOffKeepsItsRates() {
+        String model = randomModel();
+        replace(List.of(rateOnly(model, "openai", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+
+        withCustomRatesOff(() -> {
+            var listed = new ArrayList<JsonNode>(asSent(find().rows()));
+            assertThat(listed).singleElement().satisfies(row -> assertThat(row.has("custom_rates")).isFalse());
+            listed.add(fixedWithRate(randomModel(), "1", WEB_SEARCHES, "1").without("custom_rates"));
+
+            assertThat(replace(listed, null).saved()).isTrue();
+        });
+
+        assertThat(find().rows()).filteredOn(row -> row.model().equals(model)).singleElement()
+                .extracting(row -> row.customRates())
+                .isEqualTo(List.of(CustomModelPriceRate.builder().fieldKey(WEB_SEARCHES).rate("10").build()));
+    }
+
+    @Test
+    void rateOnlyRowSentWithoutCustomRatesKeepsThem() {
+        String model = randomModel();
+        replace(List.of(rateOnly(model, "openai", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var unaware = JsonUtils.createObjectNode().put("model", model).put("provider", "openai").put("kind", "fixed");
+
+        replace(List.of(unaware), null);
+
+        assertThat(find().rows()).singleElement().extracting(row -> row.customRates())
+                .isEqualTo(List.of(CustomModelPriceRate.builder().fieldKey(WEB_SEARCHES).rate("10").build()));
+    }
+
+    @Test
+    void newRowWithNeitherPriceNorRateIsRefused() {
+        var row = JsonUtils.createObjectNode().put("model", randomModel()).put("provider", "openai")
+                .put("kind", "fixed");
+
+        var problems = refused(List.of(row), null);
+
+        assertThat(problems.errors()).extracting(CustomModelPriceValidator.Problem::row,
+                CustomModelPriceValidator.Problem::code)
+                .containsExactly(tuple(0, CustomModelPriceValidator.Code.NO_PRICE));
+    }
+
+    @Test
+    void audioInputRateIsExplainedAsATokenCarveOut() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", BuiltInPricedField.AUDIO_INPUT_TOKENS, "40")), null);
+        var usage = Map.of("prompt_tokens", 10_000, "completion_tokens", 0, "prompt_tokens_details.audio_tokens",
+                3_000);
+
+        var resolution = resolve(model, usage);
+
+        // 7,000 text tokens at $1 per 1M, and 3,000 audio tokens at $40 per 1M
+        assertThat(resolution.cost()).isEqualTo("0.127");
+        var audioLine = CustomModelPriceUnitLine.builder()
+                .fieldKey(BuiltInPricedField.AUDIO_INPUT_TOKENS)
+                .label("Audio input tokens")
+                .unit("token")
+                .rate("40")
+                .ratePer(1_000_000)
+                .partOf("input")
+                .amount(3_000)
+                .billed(3_000)
+                .cost("0.12")
+                .textCredit("0.003")
+                .capped(false)
+                .build();
+        assertThat(resolution.unitLines()).containsExactly(audioLine);
+        assertReconciles(resolution, new BigDecimal("0.01"));
+
+        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/resolve/batch")
+                .request()
+                .post(Entity.json(Map.of("items",
+                        List.of(Map.of("model", model, "provider", "openai", "usage", usage)))))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceResolutions.class).items()).singleElement()
+                    .satisfies(item -> assertThat(item.unitLines()).containsExactly(audioLine));
+        }
+    }
+
+    @Test
+    void customReasoningRateIsFlatAboveAPromptTierAndExplained() {
+        replace(List.of(rateOnly("gemini-2.5-pro", "gemini", BuiltInPricedField.REASONING_TOKENS, "10")), null);
+
+        var resolution = resolve("gemini-2.5-pro", "gemini", Map.of("prompt_token_count", 300_000,
+                "candidates_token_count", 0, "thoughts_token_count", 1_000));
+
+        // Above 200K the prompt bills at $2.50 per 1M, and output at $15 per 1M, but the custom $10 per 1M stays flat
+        assertThat(resolution.cost()).isEqualTo("0.76");
+        assertThat(resolution.unitLines()).containsExactly(CustomModelPriceUnitLine.builder()
+                .fieldKey(BuiltInPricedField.REASONING_TOKENS)
+                .label("Reasoning tokens")
+                .unit("token")
+                .rate("10")
+                .ratePer(1_000_000)
+                .partOf("output")
+                .amount(1_000)
+                .billed(1_000)
+                .cost("0.01")
+                .textCredit("0.015")
+                .capped(false)
+                .build());
+        assertReconciles(resolution, new BigDecimal("0.765"));
+    }
+
+    @Test
+    void videoSecondsRateOnAVideoModelIsExplained() {
+        replace(List.of(rateOnly("sora-2", "openai", BuiltInPricedField.VIDEO_DURATION_SECONDS, "0.05")), null);
+
+        var resolution = resolve("sora-2", Map.of(BuiltInPricedField.VIDEO_DURATION_SECONDS, 8));
+
+        assertThat(resolution.cost()).isEqualTo("0.4");
+        assertThat(resolution.unitLines()).containsExactly(CustomModelPriceUnitLine.builder()
+                .fieldKey(BuiltInPricedField.VIDEO_DURATION_SECONDS)
+                .label("Video seconds")
+                .unit("second")
+                .rate("0.05")
+                .ratePer(1)
+                .partOf("none")
+                .amount(8)
+                .billed(8)
+                .cost("0.4")
+                .textCredit("0")
+                .capped(false)
+                .build());
+        assertReconciles(resolution, BigDecimal.ZERO);
+    }
+
+    @Test
+    void changingHowARatedFieldIsQuotedIsRefused() {
+        String model = randomModel();
+        var row = fixedWithRate(model, "1", WEB_SEARCHES, "10");
+        replace(List.of(row), List.of(webSearchesField()));
+        var before = find();
+
+        var problems = refused(List.of(row), List.of(webSearchesField().put("rate_per", 1).put("part_of", "none")));
+
+        assertThat(problems.errors()).singleElement().satisfies(problem -> {
+            assertThat(problem.field()).isEqualTo("fields[0]");
+            assertThat(problem.code()).isEqualTo(CustomModelPriceValidator.Code.RATED_FIELD_CHANGED);
+            assertThat(problem.message()).isEqualTo(
+                    "'%s' is rated on rows 1 (%s), so changing its rate_per would reprice them: remove those rates in the same save, or add a new field"
+                            .formatted(WEB_SEARCHES, model));
+        });
+        assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
+    void relabellingARatedFieldIsAllowed() {
+        var row = fixedWithRate(randomModel(), "1", WEB_SEARCHES, "10");
+        replace(List.of(row), List.of(webSearchesField()));
+
+        var result = replace(List.of(row), List.of(webSearchesField().put("label", "Searches")
+                .put("category", "other").put("note", "Billed by the search API")));
+
+        assertThat(result.fieldsUpdated()).singleElement()
+                .satisfies(change -> assertThat(change.after().label()).isEqualTo("Searches"));
+    }
+
+    @Test
+    void fieldIsRequotedInTheSaveThatRemovesItsRates() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var unrated = fixedWithRate(model, "1", WEB_SEARCHES, "10");
+        unrated.putArray("custom_rates");
+
+        var result = replace(List.of(unrated), List.of(webSearchesField().put("rate_per", 1)));
+
+        assertThat(result.fieldsUpdated()).singleElement()
+                .satisfies(change -> assertThat(change.after().ratePer()).isEqualTo(1));
+    }
+
+    @Test
+    void rateOnlyRowPricesNothingWhileCustomRatesAreOff() {
+        replace(List.of(rateOnly("gpt-4o", "openai", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+
+        withCustomRatesOff(() -> {
+            var resolution = resolve("gpt-4o", Map.of("prompt_tokens", 1_000, WEB_SEARCHES, 3));
+
+            assertThat(resolution.costSource()).isEqualTo(CostSource.BUILT_IN);
+            assertThat(resolution.match().row()).isNull();
+            assertThat(resolution.unitLines()).isNull();
+        });
+    }
+
+    @Test
+    void replaceResultLeavesOutRatesWhileCustomRatesAreOff() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+
+        withCustomRatesOff(() -> {
+            var result = replace(List.of(fixedWithRate(model, "2", WEB_SEARCHES, "10").without("custom_rates")),
+                    null);
+
+            assertThat(result.updated()).singleElement().satisfies(change -> {
+                assertThat(change.before().customRates()).isNull();
+                assertThat(change.after().customRates()).isNull();
+            });
+        });
     }
 
     @Test

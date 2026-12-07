@@ -167,6 +167,34 @@ class ModelPriceMergerTest {
     }
 
     @Test
+    void customAudioRateIsFlatAboveAPromptTier() {
+        var tier = ModelPrice.PromptTier.builder()
+                .threshold(200_000)
+                .inputPrice(new BigDecimal("0.000005"))
+                .outputPrice(BigDecimal.ZERO)
+                .cacheCreationInputTokenPrice(BigDecimal.ZERO)
+                .cacheReadInputTokenPrice(BigDecimal.ZERO)
+                .build();
+        var base = ModelPrice.defaultBuilder()
+                .inputPrice(new BigDecimal("0.0000025"))
+                .inputAudioTokenPrice(new BigDecimal("0.00004"))
+                .calculator(SpanCostCalculator::textGenerationCost)
+                .promptTiers(List.of(tier))
+                .build();
+        var row = fixedRow().customRates(List.of(
+                CustomRate.builder().fieldKey("audio_input_tokens").rate(new BigDecimal("20")).build()))
+                .build();
+        var usage = SpanUsageFactory.create("openai", Map.of("prompt_tokens", 300_000, "completion_tokens", 0,
+                "prompt_tokens_details.audio_tokens", 100_000));
+
+        ModelPrice merged = ModelPriceMerger.merge(base, row, PriceLayers.BUILT_IN_ONLY);
+
+        // Text 200K × $5/1M above the tier. The custom audio rate stays $20/1M; the built-in $40/1M doubles with it.
+        assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo("3");
+        assertThat(base.calculator().apply(base, usage)).isEqualByComparingTo("9");
+    }
+
+    @Test
     void mergeKeepsAPerUnitCalculator() {
         var speech = ModelPrice.defaultBuilder()
                 .audioInputCharacterPrice(randomRate())
