@@ -48,12 +48,6 @@ export const GUARDRAIL_MODEL_DATASET_MIN_ROWS_PER_LABEL = 5;
 export const GUARDRAIL_MODEL_DATASET_MAX_TEXT_LENGTH = 12_000;
 
 /**
- * Ours, not the platform's: the backend reports a run's metrics but does not gate on them, so a
- * model that scores no better than a coin flip serves like any other.
- */
-export const GUARDRAIL_MODEL_LOW_ACCURACY_THRESHOLD = 0.7;
-
-/**
  * How often a model with a run in flight is asked after. Training takes minutes, so a tighter
  * interval would only add load.
  */

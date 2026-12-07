@@ -50,11 +50,7 @@ import {
 import useGuardrailModelsList from "@/api/guardrail-models/useGuardrailModelsList";
 import useGuardrailModelById from "@/api/guardrail-models/useGuardrailModelById";
 import useGuardrailPoliciesList from "@/api/guardrail-policies/useGuardrailPoliciesList";
-import {
-  formatAccuracy,
-  getHoldoutAccuracy,
-  isModelTraining,
-} from "@/lib/guardrail-models";
+import { isModelTraining } from "@/lib/guardrail-models";
 import {
   GUARDRAIL_MODEL_POLL_INTERVAL,
   GuardrailTrainingRunStatusLabelMap,
@@ -90,7 +86,6 @@ const ANY_STATUS = "any";
 const DEFAULT_SELECTED_COLUMNS: string[] = [
   COLUMN_NAME_ID,
   "status",
-  "accuracy",
   "description",
   "last_updated_at",
 ];
@@ -98,7 +93,6 @@ const DEFAULT_SELECTED_COLUMNS: string[] = [
 const DEFAULT_COLUMNS_ORDER: string[] = [
   COLUMN_NAME_ID,
   "status",
-  "accuracy",
   "description",
   "created_at",
   "created_by",
@@ -275,15 +269,6 @@ const ModelsTab: React.FunctionComponent = () => {
         label: "Status",
         type: COLUMN_TYPE.category,
         cell: ModelStatusCell as never,
-      },
-      {
-        id: "accuracy",
-        label: "Held-out accuracy",
-        type: COLUMN_TYPE.string,
-        accessorFn: (row) => {
-          const accuracy = getHoldoutAccuracy(row.serving_run);
-          return accuracy.measured ? formatAccuracy(accuracy.value) : "";
-        },
       },
       {
         id: "description",

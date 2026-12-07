@@ -5,10 +5,9 @@ import Loader from "@/shared/Loader/Loader";
 import { formatDate } from "@/lib/date";
 import useGuardrailTrainingRunsList from "@/api/guardrail-models/useGuardrailTrainingRunsList";
 import TrainingRunStatusPill from "@/v2/pages-shared/guardrails/GuardrailModel/TrainingRunStatusPill";
+import TrainingRunDataset from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingRunDataset";
 import {
-  formatAccuracy,
   getAttemptsInTraining,
-  getHoldoutAccuracy,
   isTrainingRunInFlight,
 } from "@/lib/guardrail-models";
 import { GUARDRAIL_MODEL_POLL_INTERVAL } from "@/constants/guardrail-models";
@@ -88,7 +87,6 @@ const TrainingRunItem: React.FunctionComponent<TrainingRunItemProps> = ({
   attempts,
   isServing,
 }) => {
-  const accuracy = getHoldoutAccuracy(run);
   const isEnded = !isTrainingRunInFlight(run.status);
   const ended = run.status === GUARDRAIL_TRAINING_RUN_STATUS.COMPLETED;
 
@@ -125,15 +123,7 @@ const TrainingRunItem: React.FunctionComponent<TrainingRunItemProps> = ({
           {run.metadata.detail}
         </p>
       )}
-      {ended && (
-        <p className="comet-body-xs mt-1 text-light-slate">
-          {run.metadata?.metrics?.rows !== undefined &&
-            `${run.metadata.metrics.rows.toLocaleString()} rows. `}
-          {accuracy.measured
-            ? `Held-out accuracy ${formatAccuracy(accuracy.value)}.`
-            : "Held-out accuracy not measured."}
-        </p>
-      )}
+      <TrainingRunDataset run={run} className="mt-1.5" />
     </li>
   );
 };

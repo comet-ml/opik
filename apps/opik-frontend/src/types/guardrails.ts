@@ -144,30 +144,30 @@ export enum GUARDRAIL_TRAINING_RUN_STATUS {
   CANCELLED = "cancelled",
 }
 
+/** The labelled file a run trained on, counted when it was uploaded. */
+export type GuardrailTrainingDataset = {
+  rows: number;
+  rows_yes: number;
+  rows_no: number;
+  bytes: number;
+};
+
 /** What the backend recorded and opik-inference reported about a run; every field is optional. */
 export type GuardrailTrainingRunMetadata = {
   layout?: number;
   /** The run whose dataset this attempt trains on, for an attempt after the first. */
   dataset_run_id?: string;
+  /**
+   * Absent on a run older than the stats, never zero. An attempt that reuses an earlier run's
+   * file carries that file's stats.
+   */
+  dataset?: GuardrailTrainingDataset;
   submitted_at?: string;
   detail?: string;
   retryable?: boolean;
   started_at?: string;
   epochs_completed?: number;
   partial?: boolean;
-  metrics?: {
-    rows?: number;
-    rows_yes?: number;
-    train_loss?: number;
-    holdout?: {
-      rows?: number;
-      precision?: number;
-      recall?: number;
-      f1?: number;
-      accuracy?: number;
-    };
-    baseline?: { rows?: number; accuracy?: number };
-  };
 };
 
 export type GuardrailTrainingRun = {

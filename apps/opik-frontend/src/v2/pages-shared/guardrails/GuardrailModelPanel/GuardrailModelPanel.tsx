@@ -10,13 +10,10 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   ArrowUpRight,
-  Database,
-  Gauge,
   Pencil,
   RefreshCw,
   ShieldCheck,
   Trash,
-  TrendingDown,
   XCircle,
 } from "lucide-react";
 
@@ -24,7 +21,6 @@ import { Button } from "@/ui/button";
 import { Description } from "@/ui/description";
 import { Separator } from "@/ui/separator";
 import { Spinner } from "@/ui/spinner";
-import { StatCard } from "@/ui/stat-card";
 import { Tag } from "@/ui/tag";
 import { Textarea } from "@/ui/textarea";
 import {
@@ -57,21 +53,16 @@ import ModelActiveTag from "@/v2/pages-shared/guardrails/GuardrailModel/ModelAct
 import TrainingRunStatusPill from "@/v2/pages-shared/guardrails/GuardrailModel/TrainingRunStatusPill";
 import WarningCallout from "@/v2/pages-shared/guardrails/WarningCallout";
 import TrainingRunsList from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingRunsList";
+import TrainingRunDataset from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingRunDataset";
 import DeleteGuardrailModelDialog from "@/v2/pages-shared/guardrails/GuardrailModelPanel/DeleteGuardrailModelDialog";
 import RetrainGuardrailModelDialog from "@/v2/pages-shared/guardrails/GuardrailModelPanel/RetrainGuardrailModelDialog";
 import {
   GuardrailModelEditValues,
   guardrailModelEditSchema,
 } from "@/v2/pages-shared/guardrails/GuardrailModelPanel/guardrailModelFormSchema";
-import {
-  formatAccuracy,
-  getHoldoutAccuracy,
-  isModelTraining,
-  isModelUsable,
-} from "@/lib/guardrail-models";
+import { isModelTraining, isModelUsable } from "@/lib/guardrail-models";
 import {
   GUARDRAIL_MODEL_DESCRIPTION_MAX_LENGTH,
-  GUARDRAIL_MODEL_LOW_ACCURACY_THRESHOLD,
   GUARDRAIL_MODEL_POLL_INTERVAL,
   GUARDRAIL_MODEL_PROMPT_MAX_LENGTH,
   GUARDRAIL_MODEL_RUN_IN_FLIGHT_MESSAGE,
@@ -141,8 +132,6 @@ const GuardrailModelPanel: React.FunctionComponent<
       ),
     [policies, model.id],
   );
-  const accuracy = getHoldoutAccuracy(model.serving_run);
-  const metrics = model.serving_run?.metadata?.metrics;
 
   const { mutateAsync: updateModel } = useGuardrailModelUpdateMutation();
   const { mutate: cancelRun, isPending: isCancelling } =
@@ -417,80 +406,8 @@ const GuardrailModelPanel: React.FunctionComponent<
 
           <h2 className="comet-title-xs">Serving run</h2>
           {model.serving_run ? (
-            <>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <StatCard>
-                  <StatCard.Header>
-                    <StatCard.Title icon={Database}>
-                      Rows trained on
-                    </StatCard.Title>
-                  </StatCard.Header>
-                  {metrics?.rows === undefined ? (
-                    <StatCard.Value className="text-muted-slate">
-                      Not reported
-                    </StatCard.Value>
-                  ) : (
-                    <StatCard.Value>
-                      {metrics.rows.toLocaleString()}
-                    </StatCard.Value>
-                  )}
-                  {metrics?.rows_yes !== undefined && (
-                    <StatCard.Caption>
-                      {metrics.rows_yes.toLocaleString()} labelled yes
-                    </StatCard.Caption>
-                  )}
-                </StatCard>
-                <StatCard>
-                  <StatCard.Header>
-                    <StatCard.Title icon={Gauge}>
-                      Held-out accuracy
-                    </StatCard.Title>
-                  </StatCard.Header>
-                  {accuracy.measured ? (
-                    <StatCard.Value>
-                      {formatAccuracy(accuracy.value)}
-                    </StatCard.Value>
-                  ) : (
-                    // Never a zero and never a blank: neither is what happened.
-                    <StatCard.Value className="text-muted-slate">
-                      Not measured
-                    </StatCard.Value>
-                  )}
-                  {metrics?.baseline?.accuracy !== undefined && (
-                    <StatCard.Caption>
-                      {formatAccuracy(metrics.baseline.accuracy)} before
-                      fine-tuning
-                    </StatCard.Caption>
-                  )}
-                </StatCard>
-                <StatCard>
-                  <StatCard.Header>
-                    <StatCard.Title icon={TrendingDown}>
-                      Training loss
-                    </StatCard.Title>
-                  </StatCard.Header>
-                  {metrics?.train_loss === undefined ? (
-                    <StatCard.Value className="text-muted-slate">
-                      Not reported
-                    </StatCard.Value>
-                  ) : (
-                    <StatCard.Value>
-                      {metrics.train_loss.toFixed(3)}
-                    </StatCard.Value>
-                  )}
-                </StatCard>
-              </div>
-              {/* Ours, not the platform's: nothing gates a model on its metrics. */}
-              {accuracy.measured && accuracy.isLow && (
-                <WarningCallout className="mt-2">
-                  We would not rely on this model in production. It scored{" "}
-                  {formatAccuracy(accuracy.value)} on held-out data, at or below
-                  the {formatAccuracy(GUARDRAIL_MODEL_LOW_ACCURACY_THRESHOLD)}{" "}
-                  we treat as the point where a result stops being much better
-                  than a coin flip. Nothing prevents you from using it.
-                </WarningCallout>
-              )}
-            </>
+            // The data it trained on, and the file itself; the run's dates are in the list below.
+            <TrainingRunDataset run={model.serving_run} className="mt-2" />
           ) : (
             <Description className="mt-1 block">
               No training has completed yet.

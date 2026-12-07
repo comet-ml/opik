@@ -2,10 +2,12 @@ import {
   GUARDRAIL_TRAINING_RUN_STATUS,
   GuardrailModel,
   GuardrailPolicy,
+  GuardrailTrainingDataset,
   GuardrailTrainingRun,
   GuardrailTypes,
 } from "@/types/guardrails";
-import { GUARDRAIL_MODEL_LOW_ACCURACY_THRESHOLD } from "@/constants/guardrail-models";
+import { formatCount } from "@/lib/utils";
+import { formatFileSize } from "@/lib/file";
 
 /** A run that has not ended: the one the poll follows, and the one a retrain waits for. */
 export const isTrainingRunInFlight = (
@@ -76,33 +78,21 @@ export const getPoliciesUsingModel = (
     ),
   );
 
-export type HoldoutAccuracy =
-  | { measured: false }
-  | { measured: true; value: number; isLow: boolean };
-
 /**
- * A run's held-out accuracy, from the metrics opik-inference reported. Absent reads as "not
- * measured": a blank reads as nothing was learned and a zero as a model that is always wrong, and
- * neither is what happened. "Low" is this product's judgement, not the platform's.
+ * What a run trained on, as one line: "300 rows · 150 yes / 150 no · 32 KB". Null when the
+ * backend did not record the stats, so an older run says nothing rather than "0 rows".
  */
-export const getHoldoutAccuracy = (
-  run: GuardrailTrainingRun | null | undefined,
-): HoldoutAccuracy => {
-  const accuracy = run?.metadata?.metrics?.holdout?.accuracy;
+export const formatTrainingDataset = (
+  dataset: GuardrailTrainingDataset | undefined,
+): string | null => {
+  if (!dataset) return null;
 
-  if (typeof accuracy !== "number") {
-    return { measured: false };
-  }
-
-  return {
-    measured: true,
-    value: accuracy,
-    isLow: accuracy <= GUARDRAIL_MODEL_LOW_ACCURACY_THRESHOLD,
-  };
+  return [
+    formatCount(dataset.rows, "row"),
+    `${dataset.rows_yes.toLocaleString()} yes / ${dataset.rows_no.toLocaleString()} no`,
+    formatFileSize(dataset.bytes),
+  ].join(" · ");
 };
-
-export const formatAccuracy = (value: number): string =>
-  `${Math.round(value * 100)}%`;
 
 /**
  * The runs of one training as a chain: an attempt after the first trains on the dataset of the run

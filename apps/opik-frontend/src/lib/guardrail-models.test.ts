@@ -10,8 +10,8 @@ import {
 } from "@/types/guardrails";
 import {
   buildModelOptions,
+  formatTrainingDataset,
   getAttemptsInTraining,
-  getHoldoutAccuracy,
   getPoliciesUsingModel,
   isModelTraining,
   isModelUsable,
@@ -123,33 +123,28 @@ describe("getPoliciesUsingModel", () => {
   });
 });
 
-describe("getHoldoutAccuracy", () => {
-  it("is not measured without a holdout accuracy", () => {
-    expect(getHoldoutAccuracy(undefined)).toEqual({ measured: false });
+describe("formatTrainingDataset", () => {
+  it("reads the rows, the labels and the size as one line", () => {
     expect(
-      getHoldoutAccuracy(
-        run("r", GUARDRAIL_TRAINING_RUN_STATUS.COMPLETED, {
-          metadata: { metrics: { rows: 20 } },
-        }),
-      ),
-    ).toEqual({ measured: false });
+      formatTrainingDataset({
+        rows: 300,
+        rows_yes: 150,
+        rows_no: 150,
+        bytes: 32 * 1024,
+      }),
+    ).toBe("300 rows · 150 yes / 150 no · 32 KB");
+    expect(
+      formatTrainingDataset({ rows: 1, rows_yes: 1, rows_no: 0, bytes: 40 }),
+    ).toBe("1 row · 1 yes / 0 no · 40 B");
   });
 
-  it("flags an accuracy at or below the threshold as low", () => {
-    const withAccuracy = (accuracy: number) =>
-      run("r", GUARDRAIL_TRAINING_RUN_STATUS.COMPLETED, {
-        metadata: { metrics: { holdout: { accuracy } } },
-      });
-
-    expect(getHoldoutAccuracy(withAccuracy(0.7))).toEqual({
-      measured: true,
-      value: 0.7,
-      isLow: true,
-    });
-    expect(getHoldoutAccuracy(withAccuracy(0.9)).measured).toBe(true);
-    expect(getHoldoutAccuracy(withAccuracy(0.9))).toMatchObject({
-      isLow: false,
-    });
+  it("says nothing for a run recorded before the stats, never zero", () => {
+    expect(formatTrainingDataset(undefined)).toBeNull();
+    expect(
+      formatTrainingDataset(
+        run("r", GUARDRAIL_TRAINING_RUN_STATUS.COMPLETED).metadata?.dataset,
+      ),
+    ).toBeNull();
   });
 });
 
