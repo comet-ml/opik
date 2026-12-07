@@ -22,6 +22,7 @@ export enum FeatureToggleKeys {
   SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED = "span_user_defined_metric_python_enabled",
   COST_INTELLIGENCE_ENABLED = "cost_intelligence_enabled",
   MODEL_PRICES_ENABLED = "model_prices_enabled",
+  COST_CENTER_ENABLED = "cost_center_enabled",
   TOPICS_ENABLED = "topics_enabled",
   // LLM Provider feature flags
   OPENAI_PROVIDER_ENABLED = "openai_provider_enabled",

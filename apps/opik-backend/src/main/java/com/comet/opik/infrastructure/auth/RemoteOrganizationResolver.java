@@ -158,6 +158,11 @@ class RemoteOrganizationResolver implements OrganizationResolver {
     }
 
     @Override
+    public boolean organizationsManagedByComet() {
+        return true;
+    }
+
+    @Override
     public Mono<String> requireOrganizationAdmin() {
         return Mono.defer(() -> {
             var caller = currentRequest()

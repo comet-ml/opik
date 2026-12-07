@@ -24,4 +24,9 @@ class DefaultOrganizationResolver implements OrganizationResolver {
     public Mono<String> fetchOrganizationId() {
         return organizationId();
     }
+
+    @Override
+    public boolean organizationsManagedByComet() {
+        return false;
+    }
 }

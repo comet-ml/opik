@@ -2,6 +2,7 @@ package com.comet.opik.infrastructure.auth;
 
 import com.comet.opik.domain.ProjectService;
 import org.junit.jupiter.api.Named;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import reactor.test.StepVerifier;
@@ -9,6 +10,8 @@ import reactor.util.context.Context;
 
 import java.util.UUID;
 import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 class DefaultOrganizationResolverTest {
 
@@ -42,5 +45,10 @@ class DefaultOrganizationResolverTest {
         StepVerifier.create(resolver.requireOrganizationAdmin().contextWrite(context))
                 .expectNext(PINNED_DEFAULT_ORGANIZATION_ID)
                 .verifyComplete();
+    }
+
+    @Test
+    void organizationsAreNotManagedByComet() {
+        assertThat(resolver.organizationsManagedByComet()).isFalse();
     }
 }

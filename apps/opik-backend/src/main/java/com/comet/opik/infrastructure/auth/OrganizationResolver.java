@@ -40,4 +40,6 @@ public interface OrganizationResolver {
      * the default organization.
      */
     Mono<String> fetchOrganizationId();
+
+    boolean organizationsManagedByComet();
 }
