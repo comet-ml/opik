@@ -1576,3 +1576,90 @@ async def test_geval__concurrent_calls_refused_logprobs__each_retried_without_th
     assert results == [expected, expected]
     score_calls = [call for call in calls if call.get("response_format")]
     assert [call.get("logprobs") for call in score_calls] == [True, True, None, None]
+
+
+def _install_model_map(stub, verdicts):
+    """LiteLLM's model map, answering `supports_<level>_reasoning_effort` per verdict for every model."""
+
+    def get_model_info(model):
+        return {
+            f"supports_{level}_reasoning_effort": value
+            for level, value in verdicts.items()
+        }
+
+    stub.get_model_info = get_model_info
+
+
+def test_litellm_chat_model__effort_the_model_refuses__sends_the_nearest_it_takes(
+    monkeypatch, caplog
+):
+    stub = _install_litellm_stub(monkeypatch, supported_params=["reasoning_effort"])
+    # gpt-6-luna as LiteLLM maps it: no "minimal", "none" in its place.
+    _install_model_map(stub, {"minimal": False, "none": True})
+
+    caplog.set_level(logging.WARNING)
+    model = litellm_chat_model.LiteLLMChatModel(
+        model_name="gpt-6-luna", reasoning_effort="minimal"
+    )
+
+    assert any(
+        "reasoning_effort=minimal" in record.message
+        and "reasoning_effort=none" in record.message
+        for record in caplog.records
+    )
+
+    # Said once, at construction; the calls send the level it takes, quietly.
+    caplog.clear()
+    model.generate_string("hello")
+    model.generate_string("again")
+
+    assert [kwargs["reasoning_effort"] for _, _, kwargs in stub._calls] == [
+        "none",
+        "none",
+    ]
+    assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "asked", "sent"),
+    [
+        # gpt-5-nano as mapped: no "none", "minimal" is the least it does.
+        ({"none": False, "minimal": True}, "none", "minimal"),
+        # The map refuses the level and says nothing about its neighbours: the nearest one.
+        ({"xhigh": False}, "xhigh", "high"),
+        # The map says nothing: sent as asked.
+        ({}, "minimal", "minimal"),
+        # Not a level the map knows: sent as asked.
+        ({"minimal": False}, "whatever", "whatever"),
+    ],
+)
+def test_litellm_chat_model__reasoning_effort_follows_the_model_map(
+    monkeypatch, verdicts, asked, sent
+):
+    stub = _install_litellm_stub(monkeypatch, supported_params=["reasoning_effort"])
+    _install_model_map(stub, verdicts)
+
+    model = litellm_chat_model.LiteLLMChatModel(
+        model_name="gpt-6-luna", reasoning_effort=asked
+    )
+    model.generate_string("hello")
+
+    assert stub._calls[-1][2]["reasoning_effort"] == sent
+
+
+def test_litellm_chat_model__model_the_map_does_not_know__sends_the_effort_as_asked(
+    monkeypatch,
+):
+    stub = _install_litellm_stub(monkeypatch, supported_params=["reasoning_effort"])
+
+    def get_model_info(model):
+        raise Exception("This model isn't mapped yet")
+
+    stub.get_model_info = get_model_info
+
+    model = litellm_chat_model.LiteLLMChatModel(
+        model_name="gpt-6-luna", reasoning_effort="minimal"
+    )
+    model.generate_string("hello")
+
+    assert stub._calls[-1][2]["reasoning_effort"] == "minimal"
