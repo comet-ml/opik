@@ -508,6 +508,18 @@ export interface PromptVersionRef {
    */
   commit: string | null;
   template: string;
+  /**
+   * The environment names this commit is assigned to — `null` when the server
+   * sent no `environments` field at all, `[]` when it sent an empty one.
+   *
+   * Absent and empty are kept apart on purpose, like `commit` above. opik#10054
+   * routed a version's `environments` through the same `EnvironmentService
+   * .bulkCreate` ingestion uses, so "the server did not answer this field" and
+   * "this version carries no environment" are different facts, and a spec
+   * asserting that only the FIRST version carries the names has to be able to
+   * tell them apart.
+   */
+  environments: string[] | null;
 }
 
 /**
@@ -2068,6 +2080,33 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
   };
 
   /**
+   * The wire body `POST /v1/private/traces/batch` takes.
+   *
+   * Shared by `createTracesBatch` (which asserts the write landed) and
+   * `createTracesBatchRaw` (which reports what the server said). One builder so
+   * the two cannot drift: a spec that compares a raw send against a seeded one
+   * is only comparing the endpoint's behaviour if the payloads are identical.
+   */
+  const traceBatchBody = (projectName: string, traces: TraceBatchSeed[]): unknown => {
+    const now = new Date();
+    return {
+      traces: traces.map((trace) => ({
+        id: trace.id,
+        project_name: projectName,
+        name: trace.name,
+        start_time: (trace.startTime ?? now).toISOString(),
+        end_time: (trace.endTime ?? now).toISOString(),
+        source: 'sdk' as const,
+        ...(trace.threadId ? { thread_id: trace.threadId } : {}),
+        ...(trace.environment === undefined ? {} : { environment: trace.environment }),
+        ...(trace.input === undefined ? {} : { input: trace.input }),
+        ...(trace.output === undefined ? {} : { output: trace.output }),
+        ...(trace.metadata === undefined ? {} : { metadata: trace.metadata }),
+      })),
+    };
+  };
+
+  /**
    * Shared reader for the two `.../feedback-scores/names` endpoints, which
    * answer the same `{ scores: [{ name }] }` shape from different tables.
    *
@@ -2774,6 +2813,18 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
        * on it), so a chat seed must set it on its first version.
        */
       templateStructure?: 'text' | 'chat';
+      /**
+       * Environment names to assign this commit to — the non-ingestion entry
+       * point into the workspace's environment registry (opik#10054).
+       *
+       * `PromptService.createPromptVersion` hands these to
+       * `EnvironmentService.bulkCreate`, the same call a trace batch's
+       * `environment` goes through, so a name here that the workspace does not
+       * hold yet is REGISTERED by this write rather than rejected. Passing an
+       * empty array is a different request from passing none — the backend
+       * reads the latter as "no opinion" — so it is only sent when supplied.
+       */
+      environments?: string[];
     }): Promise<PromptVersionRef> {
       const created = await opik.api.prompts.createPromptVersion({
         name: args.name,
@@ -2781,6 +2832,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           template: args.template,
           ...(args.changeDescription ? { changeDescription: args.changeDescription } : {}),
           ...(args.metadata ? { metadata: args.metadata } : {}),
+          ...(args.environments === undefined ? {} : { environments: args.environments }),
         },
         ...(args.templateStructure ? { templateStructure: args.templateStructure } : {}),
         ...(args.projectId ? { projectId: args.projectId } : {}),
@@ -2798,6 +2850,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         versionNumber: created.versionNumber ?? null,
         commit: created.commit ?? null,
         template: created.template,
+        environments: created.environments ?? null,
       };
     },
 
@@ -2825,6 +2878,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         versionNumber: v.versionNumber ?? null,
         commit: v.commit ?? null,
         template: v.template,
+        environments: v.environments ?? null,
       }));
     },
 
@@ -7064,27 +7118,43 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           `createTracesBatch: the endpoint accepts 1..1000 traces, got ${args.traces.length}`,
         );
       }
-      const now = new Date();
       await postSeedWrite(
         '/v1/private/traces/batch',
         `createTracesBatch of ${args.traces.length} into '${args.projectName}'`,
-        {
-          traces: args.traces.map((trace) => ({
-            id: trace.id,
-            project_name: args.projectName,
-            name: trace.name,
-            start_time: (trace.startTime ?? now).toISOString(),
-            end_time: (trace.endTime ?? now).toISOString(),
-            source: 'sdk' as const,
-            ...(trace.threadId ? { thread_id: trace.threadId } : {}),
-            ...(trace.environment === undefined ? {} : { environment: trace.environment }),
-            ...(trace.input === undefined ? {} : { input: trace.input }),
-            ...(trace.output === undefined ? {} : { output: trace.output }),
-            ...(trace.metadata === undefined ? {} : { metadata: trace.metadata }),
-          })),
-        },
+        traceBatchBody(args.projectName, args.traces),
         204,
       );
+    },
+
+    /**
+     * `POST /v1/private/traces/batch` as ONE request, reporting what the server
+     * answered and how long it took, instead of insisting the write landed.
+     *
+     * `createTracesBatch` above is a seed helper: it retries 5xx and throws on
+     * anything but 204, which is right when the batch is setup. Here the
+     * response IS the subject. opik#10054 fixed environment auto-create
+     * deadlocking the `boundedElastic` pool, and the user-visible shape of that
+     * bug was ingestion hanging — so a spec about it has to see the status and
+     * the elapsed time of each individual request, and must not have a retry
+     * quietly convert a hung first attempt into a passing second one.
+     *
+     * Deliberately NOT retried and deliberately NOT asserting: the caller
+     * decides what 204-in-how-long means. `elapsedMs` is wall-clock around the
+     * one `fetch`, which is what a client would experience.
+     */
+    async createTracesBatchRaw(args: {
+      projectName: string;
+      traces: TraceBatchSeed[];
+    }): Promise<{ status: number; message: string; elapsedMs: number }> {
+      if (args.traces.length < 1 || args.traces.length > 1000) {
+        throw new Error(
+          `createTracesBatchRaw: the endpoint accepts 1..1000 traces, got ${args.traces.length}`,
+        );
+      }
+      const body = traceBatchBody(args.projectName, args.traces);
+      const startedAt = Date.now();
+      const { status, message } = await rawFetch('POST', '/v1/private/traces/batch', { body });
+      return { status, message, elapsedMs: Date.now() - startedAt };
     },
 
     /**

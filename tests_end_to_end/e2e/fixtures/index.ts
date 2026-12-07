@@ -1,4 +1,4 @@
-export { test, expect } from './environment-split-thread.fixture';
+export { test, expect } from './auto-created-environments.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -640,3 +640,12 @@ export type {
   EnvironmentSplitThreadRef,
   EnvironmentSplitThreadFixtures,
 } from './environment-split-thread.fixture';
+export type {
+  AutoCreateEnvironmentBatch,
+  AutoCreatedEnvironmentsRef,
+  AutoCreatedEnvironmentsFixtures,
+} from './auto-created-environments.fixture';
+export {
+  CONCURRENT_BATCHES,
+  TRACES_PER_BATCH,
+} from './auto-created-environments.fixture';
