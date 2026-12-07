@@ -11,7 +11,7 @@ import {
   isDecimal,
   overrideFields,
 } from "@/lib/model-prices";
-import { formatPrice } from "./format";
+import { formatPrice } from "@/shared/CostBreakdown/format";
 import ExpandableHint from "./ExpandableHint";
 
 const TERM_LABELS: Record<PriceField, { sub: string; tokens: string }> = {

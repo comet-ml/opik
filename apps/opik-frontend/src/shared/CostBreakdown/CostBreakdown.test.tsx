@@ -2,6 +2,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ModelPriceResolution } from "@/lib/model-prices";
+import { TooltipProvider } from "@/ui/tooltip";
 import SpanCostBreakdown from "./SpanCostBreakdown";
 import ThreadCostBreakdown from "./ThreadCostBreakdown";
 
@@ -84,6 +85,18 @@ describe("SpanCostBreakdown", () => {
       provider: "openai",
       usage: { prompt_tokens: 90, completion_tokens: 1, total_tokens: 91 },
     });
+  });
+
+  it("holds a cached answer back while it is being checked again", () => {
+    resolve.mockReturnValue({
+      data: OVERRIDE,
+      isPending: false,
+      isRevalidating: true,
+    });
+    render(<SpanCostBreakdown span={span} />);
+
+    expect(screen.queryByText("· Still current")).toBeNull();
+    expect(screen.queryByText("Calculation details")).toBeNull();
   });
 
   it("shows a rate with enough decimals to check the cost by hand", () => {
@@ -243,7 +256,105 @@ describe("SpanCostBreakdown", () => {
   });
 });
 
+const renderThread = (cost: number) =>
+  render(<ThreadCostBreakdown projectId="p" threadId="t" cost={cost} />, {
+    wrapper: TooltipProvider,
+  });
+
+const threadOf = (spans: object[]) =>
+  threadSpans.mockReturnValue({
+    spans,
+    isPending: false,
+    isError: false,
+    isTruncated: false,
+    tracesShown: 1,
+    tracesTotal: 1,
+  });
+
+const changedSpan = {
+  ...span,
+  total_estimated_cost: 0.00002,
+  total_estimated_cost_version: "1.1;o4",
+};
+
 describe("ThreadCostBreakdown", () => {
+  it("speaks of one span as this span and it", () => {
+    resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
+    threadOf([changedSpan]);
+
+    renderThread(0.00002);
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(screen.getByText("· Changed since it ran")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Prices changed since this span ran (price list v4 → v6). The rates below are today's: this span would cost $0.0000114 now.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("says prices were used when this span ran for a model with one current span", () => {
+    resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
+    threadOf([span]);
+
+    renderThread(0.0000114);
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(screen.getByText("Prices used when this span ran")).toBeTruthy();
+    expect(screen.getByText("· Still current")).toBeTruthy();
+  });
+
+  it("counts the changed spans of a model with several", () => {
+    resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
+    threadOf([
+      span,
+      { ...span, id: "span-2" },
+      { ...changedSpan, id: "span-3" },
+    ]);
+
+    renderThread(0.0000428);
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(screen.getByText("· Changed since they ran")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Prices changed since 1 of these 3 spans ran (price list v4 → v6). The rates below are today's: these spans would cost $0.0000342 now.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("shows a long model name in full on hover", async () => {
+    const model = "accounts/acme/models/llama-v3p1-405b-instruct-long-name";
+    resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
+    threadOf([{ ...span, model, provider: "fireworks_ai" }]);
+
+    renderThread(0.0000114);
+    fireEvent.pointerMove(screen.getByText(model), { pointerType: "mouse" });
+
+    expect(
+      await screen.findByRole("tooltip", {}, { timeout: 2000 }),
+    ).toHaveTextContent(`${model} · fireworks_ai`);
+  });
+
+  it("says the cost came from the app when no span was estimated", () => {
+    threadOf([
+      {
+        ...span,
+        total_estimated_cost: 0.002,
+        total_estimated_cost_version: "",
+      },
+    ]);
+
+    renderThread(0.002);
+
+    expect(screen.getByText("1 span with a cost")).toBeTruthy();
+    expect(
+      screen.getByText("Cost sent by your app; Opik didn't estimate it."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Model")).toBeNull();
+    expect(screen.queryByText(/0 models/)).toBeNull();
+  });
+
   it("groups the thread's spans by model and says when traces were left out", () => {
     resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
     threadSpans.mockReturnValue({
@@ -272,7 +383,7 @@ describe("ThreadCostBreakdown", () => {
       tracesTotal: 57,
     });
 
-    render(<ThreadCostBreakdown projectId="p" threadId="t" cost={0.0021} />);
+    renderThread(0.0021);
 
     expect(screen.getByText("4 spans with a cost · 2 models")).toBeTruthy();
     expect(screen.getByText("claude-haiku-4-5")).toBeTruthy();
