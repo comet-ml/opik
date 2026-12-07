@@ -319,7 +319,10 @@ class TestValidateSuiteItems:
     def test_data_key_reserved_for_item_field__raises_value_error(self, reserved_key):
         with pytest.raises(
             ValueError,
-            match=rf"Item at index 1 'data' has keys that are reserved .*'{reserved_key}'",
+            match=(
+                rf"Item at index 1 'data' has keys that are reserved "
+                rf".*'{reserved_key}'"
+            ),
         ):
             validators.validate_suite_items(
                 [
