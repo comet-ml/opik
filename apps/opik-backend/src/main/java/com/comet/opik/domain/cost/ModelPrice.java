@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
@@ -25,14 +26,16 @@ public record ModelPrice(
         @NonNull BigDecimal outputReasoningTokenPrice,
         @NonNull BiFunction<ModelPrice, SpanUsage, BigDecimal> calculator,
         @NonNull List<PromptTier> promptTiers,
-        List<UnitRate> unitRates) {
+        List<UnitRate> unitRates,
+        Set<String> customBuiltInRates) {
 
     /**
-     * The custom rates priced on top of the calculator's cost, empty for every built-in price. Left out of a builder,
-     * it's empty, so no existing price changes.
+     * {@code customBuiltInRates} holds the built-in keys ({@link BuiltInPricedField}) whose rate an organization's
+     * custom rate set. Such a rate is flat: unlike the built-in audio and reasoning rates, it doesn't follow prompt tiers.
      */
     public ModelPrice {
         unitRates = unitRates == null ? List.of() : List.copyOf(unitRates);
+        customBuiltInRates = customBuiltInRates == null ? Set.of() : Set.copyOf(customBuiltInRates);
     }
 
     /**
@@ -84,7 +87,8 @@ public record ModelPrice(
                 .outputReasoningTokenPrice(BigDecimal.ZERO)
                 .calculator(SpanCostCalculator.DEFAULT_COST_CALCULATOR)
                 .promptTiers(List.of())
-                .unitRates(List.of());
+                .unitRates(List.of())
+                .customBuiltInRates(Set.of());
     }
 
     public static ModelPrice empty() {
@@ -109,7 +113,6 @@ public record ModelPrice(
                 || calculator == SpanCostCalculator.VIDEO_GENERATION_CALCULATOR;
     }
 
-    /** Whether the calculator bills tokens, so a carve-out has a text charge to take its tokens out of. */
     public boolean billsTokens() {
         return calculator != SpanCostCalculator.DEFAULT_COST_CALCULATOR && !isPricedPerUnit();
     }

@@ -47,6 +47,11 @@ public record CustomModelPrice(
         return !customRates.isEmpty();
     }
 
+    public boolean hasTokenPrices() {
+        return inputPerMillion != null || outputPerMillion != null || cacheReadPerMillion != null
+                || cacheWritePerMillion != null;
+    }
+
     @Getter
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     public enum Kind implements HasValue {

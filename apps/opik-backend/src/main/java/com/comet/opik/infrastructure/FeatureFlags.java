@@ -87,8 +87,8 @@ public class FeatureFlags {
     }
 
     /**
-     * Whether the organization can define priced fields and set custom rates. Off, saved fields and rates stay stored
-     * but price nothing, and the model prices API neither lists nor accepts them.
+     * With custom rates off, saved fields and rates stay stored but price nothing, and the model prices API neither
+     * lists nor accepts them.
      */
     public boolean isCustomRatesEnabled(@NonNull String organizationId) {
         var toggles = config.getServiceToggles();

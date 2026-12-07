@@ -2,6 +2,7 @@ package com.comet.opik.domain.cost;
 
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Code;
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Problem;
+import com.comet.opik.domain.token_usage.BilledUsageKeys;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Builder;
 import lombok.NonNull;
@@ -58,36 +59,10 @@ class PricedFieldChecks {
     private static final Set<String> RATE_PROPERTIES = Set.of(FIELD_KEY, RATE);
 
     private static final Pattern FIELD_KEY_PATTERN = Pattern.compile("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*");
-    private static final Pattern CAMEL_CASE_BOUNDARY = Pattern.compile("([a-z0-9])([A-Z])");
-    private static final List<String> NAMESPACES = List.of("gen_ai.usage.", "llm.token_count.");
-
-    /**
-     * The keys the usage parsers already bill as tokens (domain/token_usage/format), in their normalized form. A field
-     * on one would bill those tokens twice. Matched after the same normalization the parsers use, so camelCase and
-     * namespaced spellings are reserved too.
-     */
-    static final Set<String> RESERVED_USAGE_KEYS = Set.of(
-            "input_tokens", "output_tokens", "prompt_tokens", "completion_tokens", "total_tokens", "total",
-            "cache_creation_input_tokens", "cache_read_input_tokens", "cache_creation.input_tokens",
-            "cache_read.input_tokens", "cache_creation_tokens", "cache_read_tokens", "cache_write_input_tokens",
-            "cache_write_tokens", "cached_tokens", "cached_content_token_count", "candidates_token_count",
-            "prompt_token_count", "thoughts_token_count", "tool_use_prompt_token_count", "total_token_count",
-            "prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "generation_token_count",
-            "reasoning.output_tokens", "completion_tokens_details.audio_tokens",
-            "completion_tokens_details.reasoning_tokens", "completion_tokens_details.text_tokens",
-            "input_tokens_details.audio_tokens", "input_tokens_details.cached_tokens",
-            "input_tokens_details.text_tokens", "output_tokens_details.audio_tokens",
-            "output_tokens_details.reasoning_tokens", "output_tokens_details.text_tokens",
-            "prompt_tokens_details.audio_tokens", "prompt_tokens_details.cache_creation_tokens",
-            "prompt_tokens_details.cache_write_tokens", "prompt_tokens_details.cached_tokens",
-            "prompt_tokens_details.text_tokens", "completion_details.audio", "completion_details.reasoning",
-            "prompt_details.audio", "prompt_details.cache_read", "prompt_details.cache_write");
 
     @Builder(toBuilder = true)
     record ParsedRates(@NonNull List<CustomRate> rates, boolean omitted) {
     }
-
-    // ----- rates on a row
 
     ParsedRates parseRates(int index, JsonNode row, boolean customRatesEnabled, List<Problem> errors) {
         JsonNode value = row.get(CUSTOM_RATES);
@@ -179,8 +154,6 @@ class PricedFieldChecks {
         }
         return errors.size() == before ? Optional.of(rate) : Optional.empty();
     }
-
-    // ----- fields
 
     /** The fields to save, or empty when any has an error. */
     List<ModelPriceField> parseFields(@NonNull List<JsonNode> nodes, boolean customRatesEnabled,
@@ -309,26 +282,9 @@ class PricedFieldChecks {
     }
 
     static boolean isReserved(@NonNull String key) {
-        String normalized = normalize(key);
-        return RESERVED_USAGE_KEYS.contains(normalized) || ModelPriceField.BUILT_IN_KEYS.containsKey(normalized);
+        return BilledUsageKeys.isBilled(key)
+                || ModelPriceField.BUILT_IN_KEYS.containsKey(BilledUsageKeys.normalize(key));
     }
-
-    // The usage parsers' own normalization (UsageKeys.normalize): camelCase and dashes to snake case, lower case, and
-    // the namespaces some clients prefix every key with dropped.
-    static String normalize(@NonNull String key) {
-        String normalized = Arrays.stream(key.split("\\.", -1))
-                .map(segment -> CAMEL_CASE_BOUNDARY.matcher(segment).replaceAll("$1_$2")
-                        .replace('-', '_')
-                        .toLowerCase(Locale.ROOT))
-                .collect(Collectors.joining("."));
-        return NAMESPACES.stream()
-                .filter(namespace -> normalized.startsWith(namespace) && normalized.length() > namespace.length())
-                .findFirst()
-                .map(namespace -> normalized.substring(namespace.length()))
-                .orElse(normalized);
-    }
-
-    // ----- under the lock
 
     /**
      * Every rate must name a field the save leaves, or a built-in key. A rate for a field this save removes reports
@@ -356,15 +312,64 @@ class PricedFieldChecks {
             }
         }
         rowsByRemovedField.forEach((key, rows) -> errors.add(problem(null, FIELDS, Code.RATE_FIELD_IN_USE,
-                "'%s' is still rated on rows %s (%s): remove those rates in the same save".formatted(key,
-                        rows.stream().map(row -> String.valueOf(row + 1)).collect(Collectors.joining(", ")),
-                        rows.stream().map(row -> drafts.get(row).price().modelName())
-                                .collect(Collectors.toCollection(TreeSet::new)).stream()
-                                .collect(Collectors.joining(", "))))));
+                "'%s' is still rated on rows %s: remove those rates in the same save".formatted(key,
+                        describeRows(drafts, rows)))));
         return List.copyOf(errors);
     }
 
-    // ----- helpers
+    /**
+     * Rows store only a rate, and read rate_per, unit and part_of from the field when they price, so changing any of
+     * them would silently reprice every row that rates the field. That's refused while a row of the save rates it.
+     */
+    List<Problem> checkRepricedFields(@NonNull List<ModelPriceDraft> drafts, @NonNull List<ModelPriceField> requested,
+            @NonNull List<ModelPriceField> stored) {
+        Map<String, ModelPriceField> storedByKey = stored.stream()
+                .collect(Collectors.toMap(ModelPriceField::fieldKey, field -> field));
+        var errors = new ArrayList<Problem>();
+        for (int i = 0; i < requested.size(); i++) {
+            ModelPriceField after = requested.get(i);
+            ModelPriceField before = storedByKey.get(after.fieldKey());
+            if (before == null) {
+                continue;
+            }
+            List<String> changed = new ArrayList<>();
+            if (before.ratePer() != after.ratePer()) {
+                changed.add(RATE_PER);
+            }
+            if (before.unit() != after.unit()) {
+                changed.add(UNIT);
+            }
+            if (before.partOf() != after.partOf()) {
+                changed.add(PART_OF);
+            }
+            if (changed.isEmpty()) {
+                continue;
+            }
+            List<Integer> rows = new ArrayList<>();
+            for (int index = 0; index < drafts.size(); index++) {
+                if (drafts.get(index).price().customRates().stream()
+                        .anyMatch(rate -> rate.fieldKey().equals(after.fieldKey()))) {
+                    rows.add(index);
+                }
+            }
+            if (!rows.isEmpty()) {
+                errors.add(problem(null, "%s[%d]".formatted(FIELDS, i), Code.RATED_FIELD_CHANGED,
+                        "'%s' is rated on rows %s, so changing its %s would reprice them: remove those rates in the same save, or add a new field"
+                                .formatted(after.fieldKey(), describeRows(drafts, rows),
+                                        String.join(", ", changed))));
+            }
+        }
+        return List.copyOf(errors);
+    }
+
+    // Row numbers count from 1, then the models they price.
+    private String describeRows(List<ModelPriceDraft> drafts, List<Integer> rows) {
+        return "%s (%s)".formatted(
+                rows.stream().map(row -> String.valueOf(row + 1)).collect(Collectors.joining(", ")),
+                rows.stream().map(row -> drafts.get(row).price().modelName())
+                        .collect(Collectors.toCollection(TreeSet::new)).stream()
+                        .collect(Collectors.joining(", ")));
+    }
 
     private void unknownProperties(@Nullable Integer index, String path, JsonNode node, Set<String> known,
             Set<String> readOnly, List<Problem> errors) {
