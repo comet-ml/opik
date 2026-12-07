@@ -3440,9 +3440,9 @@ describe("OpenRouter request contract", () => {
       request: { ...WITHOUT_MAX_TOKENS, maxTokens: 1000 },
     },
     {
-      model: PROVIDER_MODEL_TYPE.SAO10K_L3_LUNARIS_8B,
+      model: PROVIDER_MODEL_TYPE.AMAZON_NOVA_PRO_V1,
       maxTokens: 9000,
-      request: { ...WITHOUT_MAX_TOKENS, maxTokens: 7372 },
+      request: { ...WITHOUT_MAX_TOKENS, maxTokens: 5120 },
     },
     {
       model: PROVIDER_MODEL_TYPE.COHERE_COMMAND_A,
@@ -3628,6 +3628,10 @@ describe("OpenRouter parameters follow the model's OpenRouter lists", () => {
         {
           value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_FLASH,
           label: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_FLASH,
+        },
+        {
+          value: PROVIDER_MODEL_TYPE.OPENAI_GPT_3_5_TURBO_0613,
+          label: PROVIDER_MODEL_TYPE.OPENAI_GPT_3_5_TURBO_0613,
         },
       ],
     });
