@@ -38,12 +38,13 @@ const useSaveModelPrices = ({ toastFailures = true } = {}) => {
     async (
       request: ModelPriceReplace,
       dryRun: boolean,
-      savedNote?: string,
+      noteOf?: (result: ModelPriceReplaceResult) => string | undefined,
     ): Promise<SaveOutcome> => {
       try {
         const result = await mutateAsync({ request, dryRun });
         if (result.saved) {
           const saved = `Prices saved as version ${result.version}`;
+          const savedNote = noteOf?.(result);
           toast(
             savedNote
               ? { title: saved, description: savedNote }

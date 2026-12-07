@@ -64,6 +64,7 @@ import {
   rebaseRates,
   rebaseValues,
   replaceOne,
+  savedRowNote,
   validateRates,
   validateRow,
 } from "@/lib/model-prices";
@@ -565,7 +566,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       return;
     }
     const { request, index } = replaceOne(list, loaded.row, rowToSave);
-    let savedNotes = notes;
     if (!warnings.length) {
       const preview = await send(request, true);
       if (preview.kind === "invalid") {
@@ -579,17 +579,18 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       const rowWarnings =
         index >= 0 ? problemsForRow(preview.result.warnings, index) : [];
       const found = blockingWarnings(rowWarnings, isCustomPrice);
-      savedNotes = rowWarnings.filter(isInformational);
       if (found.length) {
         setWarnings(found);
-        setNotes(savedNotes);
+        setNotes(rowWarnings.filter(isInformational));
         return;
       }
     }
-    const outcome = await send(
-      request,
-      false,
-      savedNotes.map((savedNote) => savedNote.message).join(" ") || undefined,
+    const outcome = await send(request, false, (result) =>
+      savedRowNote(
+        index >= 0 ? problemsForRow(result.warnings, index) : [],
+        rowToSave,
+        isCustomPrice,
+      ),
     );
     if (outcome.kind === "saved") {
       setOpen(false);

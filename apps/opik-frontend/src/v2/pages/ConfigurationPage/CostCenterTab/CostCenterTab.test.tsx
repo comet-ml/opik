@@ -1893,6 +1893,34 @@ describe("CostCenterTab", () => {
       expect(screen.queryByTestId("model-price-warnings")).toBeNull();
     });
 
+    it("says after saving what a model Opik has no price for bills", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun, [
+          {
+            row: 3,
+            field: "model",
+            code: "no_base",
+            message:
+              "No built-in price for 'acme-search' on any provider: rates left unset bill nothing, and cached tokens bill at the input price",
+          },
+        ]),
+      );
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      typeModelName("acme-search");
+      fireEvent.change(priceInput("Input"), { target: { value: "2" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith({
+          title: "Prices saved as version 4",
+          description:
+            "Opik has no built-in price for this model, so output tokens bill nothing until you set a price, and cached tokens without a price bill at the input price.",
+        }),
+      );
+    });
+
     it("treats a typed Any provider as the empty provider", async () => {
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),

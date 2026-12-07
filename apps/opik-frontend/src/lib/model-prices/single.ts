@@ -317,3 +317,63 @@ export const describeBatchProblem = (
     : problem.message;
   return row ? `${rowLabel(row)}: ${message}` : message;
 };
+
+const joinWords = (words: string[]) =>
+  words.length > 1
+    ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
+    : words.join("");
+
+const describeNoBase = (row: ModelPriceRow): string | undefined => {
+  const unset = (["input_price", "output_price"] as PriceField[]).filter(
+    (field) => !canonicalPrice(row[field]),
+  );
+  const hasInput = !unset.includes("input_price");
+  const uncachedPrice = CACHE_FIELDS.some(
+    (field) => !canonicalPrice(row[field]),
+  );
+  const parts: string[] = [];
+  if (unset.length) {
+    const tokens = joinWords(
+      unset.map((field) => PRICE_LABELS[field].toLowerCase()),
+    );
+    parts.push(
+      `${tokens} tokens bill nothing until you set ${unset.length > 1 ? "their prices" : "a price"}`,
+    );
+  }
+  if (hasInput && uncachedPrice) {
+    parts.push("cached tokens without a price bill at the input price");
+  }
+  return parts.length
+    ? `Opik has no built-in price for this model, so ${parts.join(", and ")}.`
+    : undefined;
+};
+
+const describeSavedWarning = (
+  warning: ModelPriceProblem,
+  row: ModelPriceRow,
+): string | undefined => {
+  if (warning.code === "no_base") return describeNoBase(row);
+  if (warning.code === "provider_unpriced" && row.provider) {
+    return `Opik has no built-in prices for ${row.provider}, so only your organization's prices apply to its spans.`;
+  }
+  return warning.message;
+};
+
+// What a save went through with but still changes what spans cost: said after the save, as nothing asked first.
+export const savedRowNote = (
+  warnings: ModelPriceProblem[],
+  row: ModelPriceRow | undefined,
+  isCustomPrice: boolean,
+): string | undefined => {
+  if (!row) return undefined;
+  const shown = new Set(blockingWarnings(warnings, isCustomPrice));
+  const notes = warnings
+    .filter((warning) => !shown.has(warning))
+    .map((warning) =>
+      isInformational(warning)
+        ? warning.message
+        : describeSavedWarning(warning, row),
+    )
+    .filter((note): note is string => Boolean(note));
+  return notes.length ? notes.join(" ") : undefined;
+};
