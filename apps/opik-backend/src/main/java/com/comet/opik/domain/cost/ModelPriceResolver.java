@@ -163,10 +163,10 @@ class ModelPriceResolver {
                     .or(() -> findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings));
         }
         Optional<PriceMatch> builtIn = findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings);
-        // Token rates are never read for a model billed per character or per second, so a row that sets only those
-        // leaves its built-in price. Custom rates do apply to it (ModelPriceMerger keeps its token rates out).
+        // Token rates, audio and reasoning rates included, are never read for a model billed per character or per
+        // second, so a row that sets only those leaves its built-in price. Unit rates do apply to it.
         boolean pricedPerUnit = builtIn.map(match -> match.price().isPricedPerUnit()).orElse(false);
-        if (custom.isEmpty() || (pricedPerUnit && !custom.get().row().hasCustomRates())) {
+        if (custom.isEmpty() || (pricedPerUnit && !setsAUnitRate(custom.get().row()))) {
             return builtIn;
         }
         CustomMatch fixed = custom.get();
@@ -189,6 +189,10 @@ class ModelPriceResolver {
     private Optional<PriceMatch> findExact(String name, String provider) {
         return Optional.ofNullable(ModelPriceTable.get(name, provider))
                 .map(price -> PriceMatch.builder().price(price).provider(provider).nameForm(NameForm.EXACT).build());
+    }
+
+    private boolean setsAUnitRate(CustomModelPrice row) {
+        return row.customRates().stream().anyMatch(rate -> !ModelPriceField.splitsTokens(rate.fieldKey()));
     }
 
     private boolean setsAnyRate(CustomModelPrice row) {
