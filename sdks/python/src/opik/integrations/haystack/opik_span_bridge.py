@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Dict, List, Mapping, Union
+from typing import Any, Dict, List, Mapping, Sequence, Union
 
 from haystack import dataclasses as haystack_dataclasses
 from haystack import tracing
@@ -246,13 +246,13 @@ def _is_chat_messages(value: Any) -> bool:
     # also tags the arguments of a tool call and whatever the tool returned, so
     # the tagged value, and anything under "messages" or "replies" in it, can be
     # of any type.
-    return isinstance(value, list) and all(
+    return isinstance(value, (list, tuple)) and all(
         isinstance(item, haystack_dataclasses.ChatMessage) for item in value
     )
 
 
 def _convert_messages_to_openai_format(
-    messages: List[haystack_dataclasses.ChatMessage],
+    messages: Sequence[haystack_dataclasses.ChatMessage],
 ) -> List[Union[Dict[str, Any], haystack_dataclasses.ChatMessage]]:
     return [_convert_message_to_openai_format(message) for message in messages]
 

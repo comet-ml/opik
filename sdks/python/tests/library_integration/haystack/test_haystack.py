@@ -1,5 +1,5 @@
 import sys
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
 
 import pytest
 import opik.jsonable_encoder
@@ -519,6 +519,54 @@ def test_haystack__message_openai_format_cannot_express__logged_unconverted(
                     ]
                 },
                 output={"output": {"count": 2}},
+            ),
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_haystack__messages_and_replies_in_tuples__logged_in_openai_format(
+    fake_backend,
+):
+    from haystack import Pipeline, component
+    from haystack.dataclasses import ChatMessage
+    from haystack.tracing import tracer
+    from opik.integrations.haystack import OpikConnector
+
+    @component
+    class MessageEcho:
+        @component.output_types(replies=Tuple[ChatMessage, ...])
+        def run(self, messages: Tuple[ChatMessage, ...]):
+            return {"replies": messages}
+
+    message = ChatMessage.from_user("What is 1 + 2?")
+
+    OpikConnector("Pipeline example")
+    pipe = Pipeline()
+    pipe.add_component("echo", MessageEcho())
+
+    result = pipe.run(data={"echo": {"messages": (message,)}})
+    tracer.actual_tracer.flush()
+
+    assert result == {"echo": {"replies": (message,)}}
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="Pipeline example",
+        input=ANY_DICT,
+        output=ANY_DICT,
+        tags=ANY,
+        metadata=ANY_DICT,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            _expected_span(
+                "echo",
+                input={"input": [message.to_openai_dict_format()]},
+                output={"replies": [message.to_openai_dict_format()]},
             ),
         ],
     )
