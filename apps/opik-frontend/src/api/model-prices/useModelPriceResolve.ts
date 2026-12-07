@@ -9,7 +9,7 @@ import {
   ModelPriceResolveRequest,
 } from "@/lib/model-prices";
 
-const RESOLVE_STALE_TIME = 30 * 1000;
+export const RESOLVE_STALE_TIME = 30 * 1000;
 
 const resolveModelPrice = async (
   { signal }: QueryFunctionContext,
