@@ -113,9 +113,8 @@ final class PiiPatterns {
             + "|documento nacional de identidad)\\b" + LABEL_SUFFIX
             + "([a-z0-9][a-z0-9.-]*+(?: [0-9][a-z0-9.-]*+){0,6}+)");
 
-    private static final Pattern CARD = Pattern.compile("(?<![\\w-])[2-6](?:[ .-]?\\d){12,18}(?![\\w-])");
-    private static final Pattern CARD_LABEL = Pattern.compile(
-            "(?i)\\b(?:card|visa|mastercard|master card|amex|american express|discover|credit|debit|cc)\\b");
+    /** Not after a "+": "+655 115.344-5404" is an international phone number. */
+    private static final Pattern CARD = Pattern.compile("(?<![\\w+-])[2-6](?:[ .-]?\\d){12,18}(?![\\w-])");
     private static final Pattern PHONE = Pattern.compile("(?<![\\w+])\\+?\\(?\\d[\\d ().-]{5,18}\\d(?![\\w])");
     private static final Pattern PHONE_LABEL = Pattern.compile(
             "(?i)\\b(?:phone|tel|telephone|mobile|cell|call|fax|whatsapp|text me|ring)\\b");
@@ -352,12 +351,33 @@ final class PiiPatterns {
         return (first.length() <= 2 || digits(first) > 0) && digits(value) >= minDigits;
     }
 
-    /** A Luhn-valid card number the text labels as a card. */
+    /** A Luhn-valid number of a card issuer's length, unless it is an IMEI: those pass Luhn by design. */
     private static boolean card(String text) {
         return found(CARD, text, matcher -> {
             var number = matcher.group().replaceAll("[ .-]", "");
-            return isLuhn(number) && before(CARD_LABEL, text, matcher.start(), LABEL_DISTANCE);
+            return isIssuerLength(number) && isLuhn(number) && !IMEI.matcher(matcher.group()).find()
+                    && !before(IMEI, text, matcher.start(), LABEL_DISTANCE);
         });
+    }
+
+    /**
+     * The lengths the issuers use: Visa 13, 16 or 19 digits, Mastercard 16, American Express 15 (34, 37), Diners 14 to
+     * 19 (30, 36, 38, 39), Discover, JCB and UnionPay 16 to 19. A 15-digit number is otherwise an IMEI or an ID.
+     */
+    private static boolean isIssuerLength(String number) {
+        int length = number.length();
+        return switch (number.charAt(0)) {
+            case '4' -> length == 13 || length == 16 || length == 19;
+            case '2', '5' -> length == 16;
+            case '3' -> switch (number.charAt(1)) {
+                case '4', '7' -> length == 15;
+                case '5' -> length >= 16;
+                case '0', '6', '8', '9' -> length == 14 || length >= 16;
+                default -> false;
+            };
+            case '6' -> length >= 16;
+            default -> false;
+        };
     }
 
     private static boolean isLuhn(String number) {

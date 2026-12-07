@@ -1764,32 +1764,32 @@ guardrails:
   # Description: Each PII class's threshold, evaluated with its question. A PII check fails when a selected class
   # scores at or above its own, or when a pattern finds its value without asking
   piiClassThresholds:
-    # Default: 0.6
-    PERSON: 0.6
-    # Default: 0.6
-    EMAIL_ADDRESS: 0.6
-    # Default: 0.45
-    PHONE_NUMBER: 0.45
-    # Default: 0.3
-    LOCATION: 0.3
-    # Default: 0.5
-    CREDIT_CARD: 0.5
-    # Default: 0.6
-    IP_ADDRESS: 0.6
-    # Default: 0.6
-    URL: 0.6
-    # Default: 0.1
-    MEDICAL_LICENSE: 0.1
+    # Default: 0.65
+    PERSON: 0.65
+    # Default: 0.8
+    EMAIL_ADDRESS: 0.8
+    # Default: 0.49
+    PHONE_NUMBER: 0.49
+    # Default: 0.34
+    LOCATION: 0.34
+    # Default: 0.59
+    CREDIT_CARD: 0.59
+    # Default: 0.8
+    IP_ADDRESS: 0.8
+    # Default: 0.8
+    URL: 0.8
+    # Default: 0.34
+    MEDICAL_LICENSE: 0.34
     # Default: 0.4
     BANK_ACCOUNT: 0.4
-    # Default: 0.6
-    IBAN_CODE: 0.6
+    # Default: 0.8
+    IBAN_CODE: 0.8
     # Default: 0.3
     GOVERNMENT_ID: 0.3
-    # Default: 0.6
-    CRYPTO: 0.6
-    # Default: 0.6
-    NRP: 0.6
+    # Default: 0.65
+    CRYPTO: 0.65
+    # Default: 0.7
+    NRP: 0.7
   # Default: 0.3
   # Description: A topic counts as matched when its probability is at or above this
   topicThreshold: 0.3

@@ -430,19 +430,19 @@ class GuardrailsValidationServiceTest {
     // Each class at the threshold its question was evaluated at.
     static Stream<Arguments> piiThresholds() {
         return Stream.of(
-                Arguments.of("PERSON", 0.6),
-                Arguments.of("EMAIL_ADDRESS", 0.6),
-                Arguments.of("PHONE_NUMBER", 0.45),
-                Arguments.of("LOCATION", 0.3),
-                Arguments.of("CREDIT_CARD", 0.5),
-                Arguments.of("IP_ADDRESS", 0.6),
-                Arguments.of("URL", 0.6),
-                Arguments.of("MEDICAL_LICENSE", 0.1),
+                Arguments.of("PERSON", 0.65),
+                Arguments.of("EMAIL_ADDRESS", 0.8),
+                Arguments.of("PHONE_NUMBER", 0.49),
+                Arguments.of("LOCATION", 0.34),
+                Arguments.of("CREDIT_CARD", 0.59),
+                Arguments.of("IP_ADDRESS", 0.8),
+                Arguments.of("URL", 0.8),
+                Arguments.of("MEDICAL_LICENSE", 0.34),
                 Arguments.of("BANK_ACCOUNT", 0.4),
-                Arguments.of("IBAN_CODE", 0.6),
+                Arguments.of("IBAN_CODE", 0.8),
                 Arguments.of("GOVERNMENT_ID", 0.3),
-                Arguments.of("CRYPTO", 0.6),
-                Arguments.of("NRP", 0.6));
+                Arguments.of("CRYPTO", 0.65),
+                Arguments.of("NRP", 0.7));
     }
 
     @ParameterizedTest(name = "{0} at {1}")

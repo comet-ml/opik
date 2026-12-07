@@ -144,7 +144,8 @@ export const GuardrailExecutionScopeTagVariantMap: Record<
 };
 
 /**
- * The PII classes offered for a policy, in the order the form lists them.
+ * The PII classes offered for a policy, in the order the form lists them. The backend also accepts BANK_ACCOUNT and
+ * GOVERNMENT_ID, which are not offered yet; a policy that holds one keeps it (the form lists it with the others).
  */
 export const POLICY_PII_ENTITIES: PiiSupportedEntities[] = [
   PiiSupportedEntities.PERSON,
@@ -152,9 +153,7 @@ export const POLICY_PII_ENTITIES: PiiSupportedEntities[] = [
   PiiSupportedEntities.PHONE_NUMBER,
   PiiSupportedEntities.LOCATION,
   PiiSupportedEntities.CREDIT_CARD,
-  PiiSupportedEntities.BANK_ACCOUNT,
   PiiSupportedEntities.IBAN_CODE,
-  PiiSupportedEntities.GOVERNMENT_ID,
   PiiSupportedEntities.IP_ADDRESS,
   PiiSupportedEntities.URL,
   PiiSupportedEntities.CRYPTO,
