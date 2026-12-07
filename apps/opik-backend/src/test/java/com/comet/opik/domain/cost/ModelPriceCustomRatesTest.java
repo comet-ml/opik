@@ -180,7 +180,60 @@ class ModelPriceCustomRatesTest {
                 .cost("25")
                 .textCredit("0")
                 .capped(false)
+                .source(CostSource.ORGANIZATION)
                 .build());
+    }
+
+    @Test
+    void explanationListsBuiltInSlicesNextToCustomRatesSoTheLinesAddUp() {
+        // Only audio input has a custom rate; audio output still bills at Opik's $80/1M.
+        var layers = PriceLayers.of(ORGANIZATION_ID, 3,
+                List.of(fixed("gpt-4o-audio-preview-2024-12-17", null, rate("audio_input_tokens", "20"))), List.of());
+        var request = CustomModelPriceResolveRequest.builder()
+                .model("gpt-4o-audio-preview-2024-12-17")
+                .provider("openai")
+                .usage(Map.of("prompt_tokens", 1000, "completion_tokens", 500,
+                        "prompt_tokens_details.audio_tokens", 600, "completion_tokens_details.audio_tokens", 200))
+                .build();
+
+        var resolution = ModelPriceExplainer.explain(request, layers);
+
+        // 400 × $2.50 + 600 × $20 + 300 × $10 + 200 × $80, per 1M.
+        assertThat(resolution.cost()).isEqualTo("0.032");
+        assertThat(resolution.unitLines())
+                .extracting(CustomModelPriceUnitLine::fieldKey, CustomModelPriceUnitLine::source,
+                        CustomModelPriceUnitLine::billed, CustomModelPriceUnitLine::cost,
+                        CustomModelPriceUnitLine::textCredit)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("audio_input_tokens", CostSource.ORGANIZATION, 600L,
+                                "0.012", "0.0015"),
+                        org.assertj.core.groups.Tuple.tuple("audio_output_tokens", CostSource.BUILT_IN, 200L,
+                                "0.016", "0.002"));
+    }
+
+    @Test
+    void explanationQuotesTheTierRatesALongPromptBillsAt() {
+        var gemini = CustomModelPrice.builder()
+                .modelName("gemini-2.5-pro")
+                .provider("gemini")
+                .kind(CustomModelPrice.Kind.FIXED)
+                .customRates(List.of(rate("reasoning_tokens", "5")))
+                .build();
+        var layers = PriceLayers.of(ORGANIZATION_ID, 3, List.of(gemini), List.of());
+        var request = CustomModelPriceResolveRequest.builder()
+                .model("gemini-2.5-pro")
+                .provider("gemini")
+                .usage(Map.of("original_usage.promptTokenCount", 250_000, "original_usage.candidatesTokenCount", 1000,
+                        "original_usage.thoughtsTokenCount", 2000))
+                .build();
+
+        var resolution = ModelPriceExplainer.explain(request, layers);
+
+        // 250K × $2.50 + 1K × $15 + 2K × $5, per 1M: the rates above 200K prompt tokens.
+        assertThat(resolution.cost()).isEqualTo("0.65");
+        assertThat(resolution.lines())
+                .extracting(line -> line.name() + "=" + line.ratePerMillion())
+                .contains("input=2.5", "output=15");
     }
 
     @Test

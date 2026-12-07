@@ -233,15 +233,14 @@ class SpanCostCalculator {
     }
 
     /**
-     * The built-in slices whose rate a custom rate set, each as the charge it already is inside the calculator's cost,
-     * so a breakdown can show it like a unit rate. A token slice comes out of the text count it's part of, so its text
-     * credit is what it would have cost at the text rate; a count the provider reports as text only never held it.
+     * The built-in slices the calculator billed at a rate of their own, each as the charge it already is inside the
+     * calculator's cost, so a breakdown can show it like a unit rate: the ones a custom rate set, and the ones still at
+     * Opik's built-in rate. A token slice comes out of the text count it's part of, so its text credit is what it would
+     * have cost at the text rate; a count the provider reports as text only never held it. Video and speech show only
+     * when a custom rate set them, as their built-in rate is the whole price.
      */
-    public static List<UnitCharge> builtInRateCharges(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
+    public static List<UnitCharge> builtInSliceCharges(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
         Set<String> keys = modelPrice.customBuiltInRates();
-        if (keys.isEmpty()) {
-            return List.of();
-        }
         var charges = new ArrayList<UnitCharge>();
         if (modelPrice.calculator() == VIDEO_GENERATION_CALCULATOR
                 && keys.contains(BuiltInPricedField.VIDEO_DURATION_SECONDS)) {
@@ -263,38 +262,49 @@ class SpanCostCalculator {
                 BigDecimal inputPrice = modelPrice.effectiveInputPrice(tierBasis);
                 BigDecimal outputPrice = modelPrice.effectiveOutputPrice(tierBasis);
                 OpenAiBuckets buckets = OpenAiBuckets.of(modelPrice, openAi);
-                if (keys.contains(BuiltInPricedField.AUDIO_INPUT_TOKENS)) {
-                    sliceCharge(BuiltInPricedField.AUDIO_INPUT_TOKENS, UnitRatePartOf.INPUT,
-                            modelPrice.inputAudioTokenPrice(), openAi.audioPromptTokens(), buckets.audioPromptTokens(),
-                            openAi.textPromptTokens() == null ? inputPrice : null).ifPresent(charges::add);
-                }
-                if (keys.contains(BuiltInPricedField.AUDIO_OUTPUT_TOKENS)) {
-                    sliceCharge(BuiltInPricedField.AUDIO_OUTPUT_TOKENS, UnitRatePartOf.OUTPUT,
-                            modelPrice.outputAudioTokenPrice(), openAi.audioCompletionTokens(),
-                            buckets.audioCompletionTokens(),
-                            openAi.textCompletionTokens() == null ? outputPrice : null).ifPresent(charges::add);
-                }
+                sliceCharge(BuiltInPricedField.AUDIO_INPUT_TOKENS, UnitRatePartOf.INPUT,
+                        sliceRate(modelPrice, BuiltInPricedField.AUDIO_INPUT_TOKENS,
+                                modelPrice.inputAudioTokenPrice(), modelPrice.inputPrice(), inputPrice),
+                        openAi.audioPromptTokens(), buckets.audioPromptTokens(),
+                        openAi.textPromptTokens() == null ? inputPrice : null).ifPresent(charges::add);
+                sliceCharge(BuiltInPricedField.AUDIO_OUTPUT_TOKENS, UnitRatePartOf.OUTPUT,
+                        sliceRate(modelPrice, BuiltInPricedField.AUDIO_OUTPUT_TOKENS,
+                                modelPrice.outputAudioTokenPrice(), modelPrice.outputPrice(), outputPrice),
+                        openAi.audioCompletionTokens(), buckets.audioCompletionTokens(),
+                        openAi.textCompletionTokens() == null ? outputPrice : null).ifPresent(charges::add);
                 // Reasoning is inside the text completion even when the provider reports that count.
-                if (keys.contains(BuiltInPricedField.REASONING_TOKENS)) {
-                    sliceCharge(BuiltInPricedField.REASONING_TOKENS, UnitRatePartOf.OUTPUT,
-                            modelPrice.outputReasoningTokenPrice(), openAi.reasoningTokens(),
-                            buckets.reasoningTokens(), outputPrice).ifPresent(charges::add);
-                }
+                sliceCharge(BuiltInPricedField.REASONING_TOKENS, UnitRatePartOf.OUTPUT,
+                        sliceRate(modelPrice, BuiltInPricedField.REASONING_TOKENS,
+                                modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(), outputPrice),
+                        openAi.reasoningTokens(), buckets.reasoningTokens(), outputPrice).ifPresent(charges::add);
             }
             case GeminiNativeUsage gemini -> {
-                if (keys.contains(BuiltInPricedField.REASONING_TOKENS)) {
+                if (isPositive(modelPrice.outputReasoningTokenPrice())) {
                     BigDecimal outputPrice = modelPrice.effectiveOutputPrice(
                             tierBasis(gemini.toOpenAiLike().promptTokens()));
                     sliceCharge(BuiltInPricedField.REASONING_TOKENS, UnitRatePartOf.OUTPUT,
-                            modelPrice.outputReasoningTokenPrice(), gemini.thoughtsTokenCount(),
-                            gemini.thoughtsTokenCount(), outputPrice).ifPresent(charges::add);
+                            sliceRate(modelPrice, BuiltInPricedField.REASONING_TOKENS,
+                                    modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(), outputPrice),
+                            gemini.thoughtsTokenCount(), gemini.thoughtsTokenCount(), outputPrice)
+                            .ifPresent(charges::add);
                 }
             }
-            // The other formats bill no audio or reasoning slice, so the rate priced nothing.
+            // The other formats bill no audio or reasoning slice.
             case null, default -> {
             }
         }
         return List.copyOf(charges);
+    }
+
+    /** The prompt size a price's tiers are chosen by, as the calculator reads it from the span's usage. */
+    static int tierBasis(@NonNull SpanUsage usage) {
+        return tierBasis(switch (usage.nativeUsage()) {
+            case AnthropicNativeUsage anthropic -> anthropic.toOpenAiLike().promptTokens();
+            case BedrockConverseNativeUsage bedrock -> bedrock.toOpenAiLike().promptTokens();
+            case GeminiNativeUsage gemini -> gemini.toOpenAiLike().promptTokens();
+            case OpenAiNativeUsage openAi -> openAi.promptTokens();
+            case null -> Optional.ofNullable(usage.openAiLike().promptTokens()).orElse(0L);
+        });
     }
 
     private static Optional<UnitCharge> sliceCharge(String key, UnitRatePartOf partOf, BigDecimal perUnit,
