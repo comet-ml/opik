@@ -25,11 +25,18 @@ import java.util.stream.Collectors;
  */
 final class PiiPatterns {
 
-    private static final Pattern EMAIL = Pattern.compile(
-            "(?<![\\w.%+-])[\\w.%+-]++@([A-Za-z0-9-]++(?:\\.[A-Za-z0-9-]++)++)");
+    /** What may sit between a label and its value: "no.", "number" or "#", then a colon, a dash, brackets, "**". */
+    private static final String LABEL_SUFFIX = "(?:[\\s*]*+(?:no\\.?|number|num|#))?[\\s:#*().\\-–]*+";
+
+    // Domains are matched as one flat run and split in code: Java's regex engine recurses once per repetition of a
+    // group, so a repeated "(\.label)" overflows the stack on a long dotted run.
+    private static final Pattern EMAIL = Pattern.compile("(?<![\\w.%+-])[\\w.%+-]++@([A-Za-z0-9.-]++)");
     private static final Pattern TOP_LEVEL_DOMAIN = Pattern.compile("[A-Za-z]{2,24}");
-    private static final Pattern URL = Pattern.compile(
+    private static final Pattern URL_WITH_SCHEME = Pattern.compile(
             "(?i)\\b(?:https?|ftp)://[a-z0-9\\[]|(?<![\\w.@-])www\\.[a-z0-9-]++\\.[a-z]");
+    private static final Pattern DOMAIN = Pattern.compile("(?i)(?<![\\w.@/-])[a-z0-9-]++\\.[a-z0-9.-]++(?![\\w@])");
+    /** Endings that code and prose rarely produce: an attribute such as {@code self.io} is not a link. */
+    private static final Set<String> DOMAIN_ENDINGS = Set.of("com", "org", "net", "edu", "gov", "info", "biz");
 
     private static final Pattern IPV4 = Pattern.compile("(?<![\\d.])(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}"
             + "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(?!\\d|\\.\\d)");
@@ -63,38 +70,85 @@ final class PiiPatterns {
     private static final Set<Integer> BASE58_VERSIONS = Set.of(0x00, 0x05, 0x30, 0x32);
 
     private static final Pattern ROUTING_NUMBER = Pattern.compile(
-            "(?i)\\b(?:routing|aba|rtn|transit)\\b[^0-9\\n]{0,25}(\\d{9})(?!\\d)");
-    private static final int[] ROUTING_WEIGHTS = {3, 7, 1};
+            "(?i)\\b(?:routing|aba|rtn)\\b[^0-9\\n]{0,25}\\d{9}(?!\\d)");
     private static final Pattern SORT_CODE = Pattern.compile(
-            "(?i)\\bsort[ -]?code\\b[\\s:#.-]{0,4}\\d{2}[- ]?\\d{2}[- ]?\\d{2}(?!\\d)");
+            "(?i)\\bsort[ -]?code\\b[\\s:#.*-]{0,6}\\d{2}[- ]?\\d{2}[- ]?\\d{2}(?!\\d)");
     private static final Pattern BANK_ACCOUNT = Pattern.compile("(?i)\\b(?:(?:bank|checking|savings|current) account"
-            + "|bban|a/c)\\b" + labelSuffix() + "([0-9][0-9 -]{4,30}[0-9])(?![\\d-])");
+            + "|bban|a/c)\\b" + LABEL_SUFFIX + "([0-9][0-9 -]{4,30}[0-9])(?![\\d-])");
+    /** An account number is a bank account's when a bank word is near it; alone it may be any customer account. */
+    private static final Pattern ACCOUNT = Pattern.compile("(?i)\\b(?:account|acct)\\b" + LABEL_SUFFIX
+            + "([0-9][0-9 -]{4,20}[0-9])(?![\\d-])");
+    private static final Pattern BANK_WORD = Pattern.compile(
+            "(?i)\\b(?:bank|banking|iban|swift|bic|sort code|routing|wire|transfer|deposit)\\b");
+    private static final int BANK_WORD_DISTANCE = 60;
 
+    // The shapes and checks below follow Presidio's recognizers (US SSN and ITIN, UK NINO, Spanish NIF and NIE,
+    // Italian fiscal code, Indian PAN); its bare-digit ones (passport, licence, Aadhaar) fire on any number and are
+    // left to the labels.
     private static final Pattern SSN = Pattern.compile(
-            "(?<![\\d-])(?!000|666|9\\d\\d)\\d{3}([- ])(?!00)\\d{2}\\1(?!0000)\\d{4}(?![\\d-])");
+            "(?<![\\d.-])(\\d{3})([- .])(\\d{2})\\2(\\d{4})(?![\\d-]|\\.\\d)");
+    /** Numbers that are not issued, or are published as samples. */
+    private static final List<String> SSN_NOT_ISSUED = List.of("000", "666", "9", "123456789", "98765432",
+            "078051120");
+    private static final Pattern ITIN = Pattern.compile(
+            "(?<![\\d.-])9\\d{2}([- ])(?:5\\d|6[0-5]|7\\d|8[0-8]|9[0-24-9])\\1\\d{4}(?![\\d-])");
     private static final Pattern NATIONAL_INSURANCE = Pattern.compile(
-            "\\b[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\\d{2} ?\\d{2} ?\\d{2} ?[A-D]\\b");
-    private static final Pattern LABELLED_SSN = Pattern.compile("(?i)\\b(?:ssn|social security(?: number| no\\.?)?"
-            + "|social (?:number|no\\.?)|my social)\\b[\\s:#.]{0,6}(\\d[\\d .-]{7,12}\\d)");
+            "\\b(?!BG|GB|NK|KN|NT|TN|ZZ)[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\\d{2} ?\\d{2} ?\\d{2} ?[A-D]\\b");
+    private static final Pattern SPANISH_NIF = Pattern.compile("(?<![\\w-])(\\d{7,8})-?([A-Z])(?![\\w-])");
+    private static final Pattern SPANISH_NIE = Pattern.compile("(?<![\\w-])([XYZ])-?(\\d{7})-?([A-Z])(?![\\w-])");
+    private static final String SPANISH_CHECK_LETTERS = "TRWAGMYFPDXBNJZSQVHLCKE";
+    private static final Pattern ITALIAN_FISCAL_CODE = Pattern.compile("(?i)(?<![\\w-])[A-Z]{6}[0-9LMNP-V]{2}"
+            + "[A-EHLMPR-T][0-9LMNP-V]{2}[A-Z][0-9LMNP-V]{3}[A-Z](?![\\w-])");
+    /** The fiscal code's check character: what each character at an odd position counts, 0-9 then A-Z. */
+    private static final int[] FISCAL_CODE_ODD = {1, 0, 5, 7, 9, 13, 15, 17, 19, 21, 1, 0, 5, 7, 9, 13, 15, 17, 19,
+            21, 2, 4, 18, 20, 11, 3, 6, 8, 12, 14, 16, 10, 22, 25, 24, 23};
+    private static final Pattern INDIAN_PAN = Pattern
+            .compile("(?<![\\w-])[A-Z]{3}[ABCFGHJLPT][A-Z]\\d{4}[A-Z](?![\\w-])");
     /** The value's first word, then words that start with a digit: "passport expires 2026" has no number. */
     private static final Pattern LABELLED_ID = Pattern.compile("(?i)\\b(?:passport|driver['’]?s? licen[cs]e"
-            + "|driving licen[cs]e|national id(?:entity)?(?: card)?|id card|identity card|national insurance)\\b"
-            + labelSuffix() + "([a-z0-9][a-z0-9-]*+(?: [0-9][a-z0-9-]*+)*+)");
+            + "|driving licen[cs]e|national id(?:entity)?(?: card)?|id card|identity card|national insurance"
+            + "|ni number|nino|ssn|social security (?:number|no\\.?)|my social(?: security)?|social insurance number"
+            + "|taxpayer identification|tax id(?:entification)?|itin|tax file number|tfn|aadhaar|uidai"
+            + "|permanent account number|pan (?:card|number|no\\.?)|nric|dni|nie|nif|codice fiscale|pesel"
+            + "|documento nacional de identidad)\\b" + LABEL_SUFFIX
+            + "([a-z0-9][a-z0-9.-]*+(?: [0-9][a-z0-9.-]*+){0,6}+)");
+
+    private static final Pattern CARD = Pattern.compile("(?<![\\w-])[2-6](?:[ .-]?\\d){12,18}(?![\\w-])");
+    private static final Pattern CARD_LABEL = Pattern.compile(
+            "(?i)\\b(?:card|visa|mastercard|master card|amex|american express|discover|credit|debit|cc)\\b");
+    private static final Pattern PHONE = Pattern.compile("(?<![\\w+])\\+?\\(?\\d[\\d ().-]{5,18}\\d(?![\\w])");
+    private static final Pattern PHONE_LABEL = Pattern.compile(
+            "(?i)\\b(?:phone|tel|telephone|mobile|cell|call|fax|whatsapp|text me|ring)\\b");
+    private static final Pattern DATE = Pattern.compile("\\d{1,4}[-/.]\\d{1,2}[-/.]\\d{1,4}");
+    /** An IMEI, in its usual grouping or named, is a device number even after "phone". */
+    private static final Pattern IMEI = Pattern.compile("(?i)\\bimei\\b|^\\d{2}-\\d{6}-\\d{6}-\\d$");
+    private static final int LABEL_DISTANCE = 30;
+
+    /** Not inside a dashed code: "2024-MC-9921746" is a claim number whose tail happens to pass the check digit. */
+    private static final Pattern DEA = Pattern
+            .compile("(?<![\\w-])(?:[ABCDEFGHJKLMPRSTUX][A-Z9][ -]?\\d{3}[ -]?\\d{4}"
+                    + "|(?i:[abcdefghjklmprstux][a-z9]\\d{7}))(?![\\w-])");
+    private static final Pattern LABELLED_MEDICAL_LICENSE = Pattern.compile("(?i)\\b(?:dea(?: registration)?"
+            + "|medical licen[cs]e|nursing licen[cs]e|rn licen[cs]e|pharmacist licen[cs]e|pharmacy licen[cs]e)\\b"
+            + LABEL_SUFFIX + "([a-z0-9][a-z0-9-]*+(?: [0-9][a-z0-9-]*+){0,6}+)");
 
     private static final Pattern UK_PLATE = Pattern.compile("\\b[A-Z]{2}\\d{2} ?[A-Z]{3}\\b");
     private static final Pattern LABELLED_PLATE = Pattern.compile("(?i)\\b(?:licen[cs]e plate(?: number| no\\.?)?"
             + "|number plate|plate (?:number|no\\.?)|registration mark|vrm)\\b\\s*+[:#]?\\s*+"
             + "([a-z0-9][a-z0-9 .-]{2,9}[a-z0-9])");
 
-    private static final Map<String, Predicate<String>> DETECTORS = Map.of(
-            "EMAIL_ADDRESS", PiiPatterns::email,
-            "URL", URL.asPredicate(),
-            "IP_ADDRESS", PiiPatterns::ipAddress,
-            "IBAN_CODE", PiiPatterns::iban,
-            "BANK_ACCOUNT", PiiPatterns::bankAccount,
-            "GOVERNMENT_ID", PiiPatterns::governmentId,
-            "CRYPTO", PiiPatterns::crypto,
-            "NRP", PiiPatterns::plate);
+    private static final Map<String, Predicate<String>> DETECTORS = Map.ofEntries(
+            Map.entry("EMAIL_ADDRESS", PiiPatterns::email),
+            Map.entry("URL", PiiPatterns::url),
+            Map.entry("IP_ADDRESS", PiiPatterns::ipAddress),
+            Map.entry("IBAN_CODE", PiiPatterns::iban),
+            Map.entry("BANK_ACCOUNT", PiiPatterns::bankAccount),
+            Map.entry("GOVERNMENT_ID", PiiPatterns::governmentId),
+            Map.entry("CRYPTO", PiiPatterns::crypto),
+            Map.entry("NRP", PiiPatterns::plate),
+            Map.entry("CREDIT_CARD", PiiPatterns::card),
+            Map.entry("PHONE_NUMBER", PiiPatterns::phone),
+            Map.entry("MEDICAL_LICENSE", PiiPatterns::medicalLicense));
 
     private PiiPatterns() {
     }
@@ -104,11 +158,6 @@ final class PiiPatterns {
         return entities.stream()
                 .filter(entity -> DETECTORS.getOrDefault(entity, any -> false).test(text))
                 .toList();
-    }
-
-    /** What may sit between a label and its value: "no.", "number" or "#", and a colon. */
-    private static String labelSuffix() {
-        return "(?:\\s*+(?:no\\.?|number|num|#))?\\s*+[:#]?\\s*+";
     }
 
     /** Whether a match passes the check; a match that fails it is retried from its next character. */
@@ -122,11 +171,31 @@ final class PiiPatterns {
         return false;
     }
 
+    /** Whether the pattern occurs within {@code distance} characters before {@code start}. */
+    private static boolean before(Pattern pattern, String text, int start, int distance) {
+        return pattern.matcher(text).region(Math.max(0, start - distance), start).useTransparentBounds(true).find();
+    }
+
     private static boolean email(String text) {
         return found(EMAIL, text, matcher -> {
-            var domain = matcher.group(1);
-            return TOP_LEVEL_DOMAIN.matcher(domain.substring(domain.lastIndexOf('.') + 1)).matches();
+            var labels = labels(matcher.group(1));
+            return labels.length >= 2 && TOP_LEVEL_DOMAIN.matcher(labels[labels.length - 1]).matches();
         });
+    }
+
+    private static boolean url(String text) {
+        return URL_WITH_SCHEME.matcher(text).find() || found(DOMAIN, text, matcher -> {
+            var labels = labels(matcher.group().toLowerCase(Locale.ROOT));
+            int n = labels.length;
+            return n >= 2 && (DOMAIN_ENDINGS.contains(labels[n - 1])
+                    || (n >= 3 && "uk".equals(labels[n - 1]) && Set.of("co", "org").contains(labels[n - 2])));
+        });
+    }
+
+    /** A domain's labels, a trailing full stop dropped; none when one is empty, as in "a..b". */
+    private static String[] labels(String domain) {
+        var labels = (domain.endsWith(".") ? domain.substring(0, domain.length() - 1) : domain).split("\\.", -1);
+        return Arrays.stream(labels).anyMatch(String::isEmpty) ? new String[0] : labels;
     }
 
     private static boolean ipAddress(String text) {
@@ -229,30 +298,99 @@ final class PiiPatterns {
 
     private static boolean bankAccount(String text) {
         return iban(text)
-                || found(ROUTING_NUMBER, text, matcher -> isRoutingNumber(matcher.group(1)))
+                || ROUTING_NUMBER.matcher(text).find()
                 || SORT_CODE.matcher(text).find()
-                || found(BANK_ACCOUNT, text, matcher -> digits(matcher.group(1)) >= 6);
+                || found(BANK_ACCOUNT, text, matcher -> digits(matcher.group(1)) >= 6)
+                || found(ACCOUNT, text, matcher -> digits(matcher.group(1)) >= 6
+                        && BANK_WORD.matcher(text)
+                                .region(Math.max(0, matcher.start() - BANK_WORD_DISTANCE),
+                                        Math.min(text.length(), matcher.end() + BANK_WORD_DISTANCE))
+                                .find());
     }
 
-    /** The ABA checksum: digits weighted 3, 7, 1 sum to a multiple of 10. */
-    private static boolean isRoutingNumber(String number) {
+    private static boolean governmentId(String text) {
+        return found(SSN, text, matcher -> isSsn(matcher.group(1) + matcher.group(3) + matcher.group(4)))
+                || ITIN.matcher(text).find()
+                || NATIONAL_INSURANCE.matcher(text).find()
+                || found(SPANISH_NIF, text, matcher -> isSpanishCheckLetter(matcher.group(1), matcher.group(2)))
+                || found(SPANISH_NIE, text, matcher -> isSpanishCheckLetter(
+                        "XYZ".indexOf(matcher.group(1)) + matcher.group(2), matcher.group(3)))
+                || found(ITALIAN_FISCAL_CODE, text, matcher -> isFiscalCode(matcher.group()))
+                || INDIAN_PAN.matcher(text).find()
+                || found(LABELLED_ID, text, matcher -> isLabelledNumber(matcher.group(1), 6));
+    }
+
+    private static boolean isSsn(String digits) {
+        return digits.chars().distinct().count() > 1
+                && !"00".equals(digits.substring(3, 5))
+                && !"0000".equals(digits.substring(5))
+                && SSN_NOT_ISSUED.stream().noneMatch(digits::startsWith);
+    }
+
+    private static boolean isSpanishCheckLetter(String number, String letter) {
+        return SPANISH_CHECK_LETTERS.charAt(Integer.parseInt(number) % 23) == letter.charAt(0);
+    }
+
+    /** The 16th character: the odd positions counted by {@link #FISCAL_CODE_ODD}, the even ones by value, mod 26. */
+    private static boolean isFiscalCode(String code) {
+        var upper = code.toUpperCase(Locale.ROOT);
+        int sum = 0;
+        for (int i = 0; i < 15; i++) {
+            int value = Character.digit(upper.charAt(i), 36);
+            sum += i % 2 == 0 ? FISCAL_CODE_ODD[value] : (value < 10 ? value : value - 10);
+        }
+        return upper.charAt(15) == 'A' + sum % 26;
+    }
+
+    /**
+     * Its first word holds a digit or is a short prefix such as "AB", and it has enough digits to be a number rather
+     * than a masked one ("***-**-1234").
+     */
+    private static boolean isLabelledNumber(String value, int minDigits) {
+        int space = value.indexOf(' ');
+        var first = space < 0 ? value : value.substring(0, space);
+        return (first.length() <= 2 || digits(first) > 0) && digits(value) >= minDigits;
+    }
+
+    /** A Luhn-valid card number the text labels as a card. */
+    private static boolean card(String text) {
+        return found(CARD, text, matcher -> {
+            var number = matcher.group().replaceAll("[ .-]", "");
+            return isLuhn(number) && before(CARD_LABEL, text, matcher.start(), LABEL_DISTANCE);
+        });
+    }
+
+    private static boolean isLuhn(String number) {
         int sum = 0;
         for (int i = 0; i < number.length(); i++) {
-            sum += (number.charAt(i) - '0') * ROUTING_WEIGHTS[i % 3];
+            int digit = number.charAt(number.length() - 1 - i) - '0';
+            sum += i % 2 == 1 ? (digit * 2 > 9 ? digit * 2 - 9 : digit * 2) : digit;
         }
         return sum % 10 == 0;
     }
 
-    private static boolean governmentId(String text) {
-        return SSN.matcher(text).find()
-                || NATIONAL_INSURANCE.matcher(text).find()
-                || found(LABELLED_SSN, text, matcher -> digits(matcher.group(1)) >= 9)
-                || found(LABELLED_ID, text, matcher -> {
-                    var value = matcher.group(1);
-                    int space = value.indexOf(' ');
-                    var first = space < 0 ? value : value.substring(0, space);
-                    return (first.length() <= 2 || digits(first) > 0) && digits(value) >= 4;
-                });
+    /** A number of phone length the text labels as a phone, that isn't a date. */
+    private static boolean phone(String text) {
+        return found(PHONE, text, matcher -> {
+            int count = digits(matcher.group());
+            return count >= 7 && count <= 15 && !DATE.matcher(matcher.group()).matches()
+                    && !IMEI.matcher(matcher.group()).find()
+                    && before(PHONE_LABEL, text, matcher.start(), LABEL_DISTANCE)
+                    && !before(IMEI, text, matcher.start(), LABEL_DISTANCE);
+        });
+    }
+
+    private static boolean medicalLicense(String text) {
+        return found(DEA, text, matcher -> isDea(matcher.group()))
+                || found(LABELLED_MEDICAL_LICENSE, text, matcher -> isLabelledNumber(matcher.group(1), 4));
+    }
+
+    /** The DEA check digit: the 1st, 3rd and 5th digits plus twice the 2nd, 4th and 6th, mod 10. */
+    private static boolean isDea(String number) {
+        var d = number.replaceAll("\\D", "");
+        int sum = (d.charAt(0) - '0') + (d.charAt(2) - '0') + (d.charAt(4) - '0')
+                + 2 * ((d.charAt(1) - '0') + (d.charAt(3) - '0') + (d.charAt(5) - '0'));
+        return sum % 10 == d.charAt(6) - '0';
     }
 
     private static boolean plate(String text) {
