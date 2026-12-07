@@ -498,8 +498,7 @@ public class CustomModelPriceValidator {
         return Stream.of(price.inputPerMillion(), price.outputPerMillion(), price.cacheReadPerMillion(),
                 price.cacheWritePerMillion()).anyMatch(java.util.Objects::nonNull)
                 || price.customRates().stream()
-                        .anyMatch(rate -> ModelPriceField.builtIn(rate.fieldKey())
-                                .filter(BuiltInPricedField::splitsTokens).isPresent());
+                        .anyMatch(rate -> ModelPriceField.splitsTokens(rate.fieldKey()));
     }
 
     private List<Problem> fixedRowWarnings(int index, CustomModelPrice price, List<ModelPrice> bases) {

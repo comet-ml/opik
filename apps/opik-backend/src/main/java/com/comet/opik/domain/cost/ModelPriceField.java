@@ -57,6 +57,11 @@ public record ModelPriceField(
         return Optional.ofNullable(BUILT_IN_KEYS.get(fieldKey));
     }
 
+    /** True for a built-in key whose rate splits its tokens out of the input or output, like audio or reasoning. */
+    public static boolean splitsTokens(@NonNull String fieldKey) {
+        return builtIn(fieldKey).filter(BuiltInPricedField::splitsTokens).isPresent();
+    }
+
     UnitRate unitRate(@NonNull CustomRate rate) {
         return UnitRate.builder().fieldKey(fieldKey).rate(rate.rate()).ratePer(ratePer).partOf(partOf).build();
     }
