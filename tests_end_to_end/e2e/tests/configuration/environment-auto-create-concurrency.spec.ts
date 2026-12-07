@@ -1,9 +1,4 @@
-import {
-  test,
-  expect,
-  CONCURRENT_BATCHES,
-  TRACES_PER_BATCH,
-} from '../../fixtures/auto-created-environments.fixture';
+import { test, expect, CONCURRENT_BATCHES, TRACES_PER_BATCH } from '@e2e/fixtures';
 import { ConfigurationPage } from '@e2e/pom/configuration.page';
 
 /**
