@@ -28,8 +28,9 @@ export const ORIGINAL_USAGE_PREFIX = "original_usage.";
 const FIELD_KEY_PATTERN = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/;
 const NAMESPACES = ["gen_ai.usage.", "llm.token_count."];
 
-// The usage keys Opik already bills as tokens, in the backend's normalized form. A field on one would bill those
-// tokens twice, so the backend refuses it.
+// Common usage keys Opik already bills as tokens, in the backend's normalized form. A field on one would bill those
+// tokens twice, so the backend refuses it. Not the full list: the backend's BilledKeys is, and its dry run refuses
+// the rest (prompt, the 5m/1h cache writes, iterations.*).
 const RESERVED_USAGE_KEYS = new Set([
   "input_tokens",
   "output_tokens",
