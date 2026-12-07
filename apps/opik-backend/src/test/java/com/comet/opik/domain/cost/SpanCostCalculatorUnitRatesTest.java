@@ -55,7 +55,7 @@ class SpanCostCalculatorUnitRatesTest {
     }
 
     private static BigDecimal total(ModelPrice price, SpanUsage usage) {
-        return price.calculator().apply(price, usage).add(SpanCostCalculator.unitCost(price, usage));
+        return price.calculator().apply(price, usage).add(SpanCostCalculator.netUnitCost(price, usage));
     }
 
     private static ModelPrice withRates(ModelPrice price, UnitRate... rates) {
@@ -273,9 +273,9 @@ class SpanCostCalculatorUnitRatesTest {
                     .build();
             SpanUsage usage = spanUsage(null, "audio_seconds", 1);
 
-            assertThat(SpanCostCalculator.unitCost(withRates(ModelPrice.empty(), perMinute), usage))
+            assertThat(SpanCostCalculator.netUnitCost(withRates(ModelPrice.empty(), perMinute), usage))
                     .isEqualByComparingTo("0.001666666666666666666666666666666667");
-            assertThat(SpanCostCalculator.unitCost(withRates(ModelPrice.empty(), perMinute),
+            assertThat(SpanCostCalculator.netUnitCost(withRates(ModelPrice.empty(), perMinute),
                     spanUsage(null, "audio_seconds", 90))).isEqualByComparingTo("0.15");
         }
 
@@ -283,10 +283,10 @@ class SpanCostCalculatorUnitRatesTest {
         void aKeyMatchesBareOrUnderOriginalUsage() {
             ModelPrice price = withRates(ModelPrice.empty(), WEB_SEARCHES);
 
-            assertThat(SpanCostCalculator.unitCost(price, spanUsage("openai", "prompt_tokens", 10,
+            assertThat(SpanCostCalculator.netUnitCost(price, spanUsage("openai", "prompt_tokens", 10,
                     "original_usage.prompt_tokens", 10, "original_usage.web_search_requests", 3)))
                     .isEqualByComparingTo("0.03");
-            assertThat(SpanCostCalculator.unitCost(price, spanUsage("openai", "web_search_requests", 3)))
+            assertThat(SpanCostCalculator.netUnitCost(price, spanUsage("openai", "web_search_requests", 3)))
                     .isEqualByComparingTo("0.03");
         }
 
@@ -304,7 +304,7 @@ class SpanCostCalculatorUnitRatesTest {
             SpanUsage usage = spanUsage("openai", "prompt_tokens", 1_000, "web_search_requests", 3);
 
             assertThat(SpanCostCalculator.unitCharges(GPT_4O_LIKE, usage)).isEmpty();
-            assertThat(SpanCostCalculator.unitCost(GPT_4O_LIKE, usage)).isZero();
+            assertThat(SpanCostCalculator.netUnitCost(GPT_4O_LIKE, usage)).isZero();
         }
 
         @Test

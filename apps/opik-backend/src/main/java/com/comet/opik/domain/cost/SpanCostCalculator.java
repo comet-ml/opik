@@ -6,6 +6,7 @@ import com.comet.opik.domain.token_usage.model.GeminiNativeUsage;
 import com.comet.opik.domain.token_usage.model.OpenAiLikeUsage;
 import com.comet.opik.domain.token_usage.model.OpenAiNativeUsage;
 import com.comet.opik.domain.token_usage.model.SpanUsage;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
@@ -106,6 +107,7 @@ class SpanCostCalculator {
 
     // Audio and reasoning are subsets of the prompt and completion, split out only when they have a rate of their own;
     // otherwise they bill as text.
+    @Builder(toBuilder = true)
     private record OpenAiBuckets(long textPromptTokens, long audioPromptTokens, long standardCompletionTokens,
             long audioCompletionTokens, long reasoningTokens) {
 
@@ -124,8 +126,13 @@ class SpanCostCalculator {
             long reasoningTokens = isPositive(modelPrice.outputReasoningTokenPrice())
                     ? Math.clamp(usage.reasoningTokens(), 0, textCompletionTokens)
                     : 0;
-            return new OpenAiBuckets(textPromptTokens, audioPromptTokens, textCompletionTokens - reasoningTokens,
-                    audioCompletionTokens, reasoningTokens);
+            return OpenAiBuckets.builder()
+                    .textPromptTokens(textPromptTokens)
+                    .audioPromptTokens(audioPromptTokens)
+                    .standardCompletionTokens(textCompletionTokens - reasoningTokens)
+                    .audioCompletionTokens(audioCompletionTokens)
+                    .reasoningTokens(reasoningTokens)
+                    .build();
         }
     }
 
@@ -209,14 +216,17 @@ class SpanCostCalculator {
                     .billed(billed)
                     .carved(carved)
                     .capped(side.carvable() && amount > carved)
-                    .cost(unitCost(rate, billed))
+                    .cost(rateCost(rate, billed))
                     .textCredit(cost(side.rate(), carved))
                     .build());
         }
         return List.copyOf(charges);
     }
 
-    public static BigDecimal unitCost(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
+    public static BigDecimal netUnitCost(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
+        if (!modelPrice.hasUnitRates()) {
+            return BigDecimal.ZERO;
+        }
         return unitCharges(modelPrice, usage).stream()
                 .map(UnitCharge::netCost)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -224,7 +234,7 @@ class SpanCostCalculator {
 
     // The division is the only inexact step (a rate per 60 seconds), so it is done last and rounded to 34 digits rather
     // than throwing, which would price the whole span at 0.
-    private static BigDecimal unitCost(UnitRate rate, long billed) {
+    private static BigDecimal rateCost(UnitRate rate, long billed) {
         BigDecimal total = rate.rate().multiply(BigDecimal.valueOf(billed));
         return rate.ratePer() == 1
                 ? total
@@ -232,59 +242,60 @@ class SpanCostCalculator {
     }
 
     // carvable is false when the side never held other tokens, so a carve-out takes nothing from it.
+    @Builder(toBuilder = true)
     private record TextSide(long tokens, @NonNull BigDecimal rate, boolean carvable) {
-        static final TextSide NONE = new TextSide(0, BigDecimal.ZERO, false);
+        static final TextSide NONE = TextSide.builder().rate(BigDecimal.ZERO).build();
 
         static TextSide of(long tokens, BigDecimal rate) {
-            return new TextSide(Math.max(0, tokens), rate, true);
+            return TextSide.builder().tokens(Math.max(0, tokens)).rate(rate).carvable(true).build();
         }
     }
 
+    @Builder(toBuilder = true)
     private record TextSides(@NonNull TextSide input, @NonNull TextSide output) {
-        static final TextSides NONE = new TextSides(TextSide.NONE, TextSide.NONE);
+        static final TextSides NONE = TextSides.builder().input(TextSide.NONE).output(TextSide.NONE).build();
     }
 
     // Mirrors the format methods above: each side is the count they bill at the plain input or output rate.
     private static TextSides textSides(ModelPrice modelPrice, SpanUsage usage) {
         return switch (usage.nativeUsage()) {
-            case AnthropicNativeUsage anthropic -> {
-                int tierBasis = tierBasis(anthropic.toOpenAiLike().promptTokens());
-                yield new TextSides(TextSide.of(anthropic.inputTokens(), modelPrice.effectiveInputPrice(tierBasis)),
-                        TextSide.of(anthropic.outputTokens(), modelPrice.effectiveOutputPrice(tierBasis)));
-            }
-            case BedrockConverseNativeUsage bedrock -> {
-                int tierBasis = tierBasis(bedrock.toOpenAiLike().promptTokens());
-                yield new TextSides(TextSide.of(bedrock.inputTokens(), modelPrice.effectiveInputPrice(tierBasis)),
-                        TextSide.of(bedrock.outputTokens(), modelPrice.effectiveOutputPrice(tierBasis)));
-            }
+            case AnthropicNativeUsage anthropic -> textSides(modelPrice, anthropic.toOpenAiLike().promptTokens(),
+                    anthropic.inputTokens(), anthropic.outputTokens());
+            case BedrockConverseNativeUsage bedrock -> textSides(modelPrice, bedrock.toOpenAiLike().promptTokens(),
+                    bedrock.inputTokens(), bedrock.outputTokens());
             case GeminiNativeUsage gemini -> {
                 long promptTokens = gemini.toOpenAiLike().promptTokens();
-                int tierBasis = tierBasis(promptTokens);
                 long cachedTokens = Math.min(gemini.cachedContentTokenCount(), promptTokens);
-                yield new TextSides(
-                        TextSide.of(promptTokens - cachedTokens, modelPrice.effectiveInputPrice(tierBasis)),
-                        TextSide.of(gemini.candidatesTokenCount(), modelPrice.effectiveOutputPrice(tierBasis)));
+                yield textSides(modelPrice, promptTokens, promptTokens - cachedTokens, gemini.candidatesTokenCount());
             }
             case OpenAiNativeUsage openAi -> {
                 int tierBasis = tierBasis(openAi.promptTokens());
                 OpenAiBuckets buckets = OpenAiBuckets.of(modelPrice, openAi);
-                TextSide input = openAi.textPromptTokens() != null
-                        ? TextSide.NONE
-                        : TextSide.of(buckets.textPromptTokens(), modelPrice.effectiveInputPrice(tierBasis));
-                TextSide output = openAi.textCompletionTokens() != null
-                        ? TextSide.NONE
-                        : TextSide.of(buckets.standardCompletionTokens(), modelPrice.effectiveOutputPrice(tierBasis));
-                yield new TextSides(input, output);
+                yield TextSides.builder()
+                        .input(openAi.textPromptTokens() != null
+                                ? TextSide.NONE
+                                : TextSide.of(buckets.textPromptTokens(), modelPrice.effectiveInputPrice(tierBasis)))
+                        .output(openAi.textCompletionTokens() != null
+                                ? TextSide.NONE
+                                : TextSide.of(buckets.standardCompletionTokens(),
+                                        modelPrice.effectiveOutputPrice(tierBasis)))
+                        .build();
             }
             case null -> {
                 OpenAiLikeUsage totals = usage.openAiLike();
                 long promptTokens = Optional.ofNullable(totals.promptTokens()).orElse(0L);
-                int tierBasis = tierBasis(promptTokens);
-                yield new TextSides(TextSide.of(promptTokens, modelPrice.effectiveInputPrice(tierBasis)),
-                        TextSide.of(Optional.ofNullable(totals.completionTokens()).orElse(0L),
-                                modelPrice.effectiveOutputPrice(tierBasis)));
+                yield textSides(modelPrice, promptTokens, promptTokens,
+                        Optional.ofNullable(totals.completionTokens()).orElse(0L));
             }
         };
+    }
+
+    private static TextSides textSides(ModelPrice modelPrice, long promptTokens, long inputTokens, long outputTokens) {
+        int tierBasis = tierBasis(promptTokens);
+        return TextSides.builder()
+                .input(TextSide.of(inputTokens, modelPrice.effectiveInputPrice(tierBasis)))
+                .output(TextSide.of(outputTokens, modelPrice.effectiveOutputPrice(tierBasis)))
+                .build();
     }
 
     private static long originalCount(SpanUsage usage, String name) {
