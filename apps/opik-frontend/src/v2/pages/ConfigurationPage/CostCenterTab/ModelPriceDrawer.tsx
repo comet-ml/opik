@@ -472,12 +472,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const addRate = () =>
     editRates((current) => {
       nextId.current += 1;
-      const used = new Set(current.map((line) => line.fieldKey));
-      const free = fields.find((field) => !used.has(field.field_key));
-      return [
-        ...current,
-        { id: nextId.current, fieldKey: free?.field_key ?? "", rate: "" },
-      ];
+      return [...current, { id: nextId.current, fieldKey: "", rate: "" }];
     });
   const changeRate = (id: number, changes: Partial<RateLine>) =>
     editRates((current) =>

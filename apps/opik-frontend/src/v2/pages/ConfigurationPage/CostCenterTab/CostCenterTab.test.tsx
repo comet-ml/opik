@@ -2359,6 +2359,21 @@ describe("CostCenterTab", () => {
         custom_rates_enabled: enabled,
       };
     };
+    const addRate = (section: HTMLElement, label: string) => {
+      fireEvent.click(
+        within(section).getByRole("button", { name: "Add custom rate" }),
+      );
+      const pickers = within(section).getAllByRole("combobox", {
+        name: "Field",
+      });
+      fireEvent.keyDown(pickers[pickers.length - 1], { key: "Enter" });
+      fireEvent.keyDown(
+        screen.getByRole("option", { name: new RegExp(label) }),
+        {
+          key: "Enter",
+        },
+      );
+    };
     const saveDrawer = async () => {
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),
@@ -2445,15 +2460,13 @@ describe("CostCenterTab", () => {
       ]);
     });
 
-    it("adds a rate on the next field and says it is carved out of the tokens", async () => {
+    it("adds a rate on the field picked and says it is carved out of the tokens", async () => {
       withRates();
       renderTab(ADMIN);
 
       openRow("gpt-4o");
       const section = screen.getByTestId("custom-rates");
-      fireEvent.click(
-        within(section).getByRole("button", { name: "Add custom rate" }),
-      );
+      addRate(section, "Audio input tokens");
       expect(section).toHaveTextContent(
         "Part of the input tokens, so they're taken out of that line",
       );
@@ -2471,15 +2484,38 @@ describe("CostCenterTab", () => {
       ]);
     });
 
-    it("keeps my added rate and takes their change to another rate when someone else saves", async () => {
+    it("adds a rate with no field picked, and doesn't save it until one is", async () => {
       withRates();
-      const view = renderTab(ADMIN);
+      renderTab(ADMIN);
 
       openRow("gpt-4o");
       const section = screen.getByTestId("custom-rates");
       fireEvent.click(
         within(section).getByRole("button", { name: "Add custom rate" }),
       );
+      const pickers = within(section).getAllByRole("combobox", {
+        name: "Field",
+      });
+      expect(pickers[pickers.length - 1]).toHaveTextContent("Pick a field");
+      fireEvent.change(
+        within(section).getByRole("textbox", { name: "Rate for this field" }),
+        { target: { value: "40" } },
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        await within(section).findByText("Pick a field", { selector: "p" }),
+      ).toBeVisible();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("keeps my added rate and takes their change to another rate when someone else saves", async () => {
+      withRates();
+      const view = renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      const section = screen.getByTestId("custom-rates");
+      addRate(section, "Audio input tokens");
       fireEvent.change(
         within(section).getByRole("textbox", {
           name: "Rate for Audio input tokens",
