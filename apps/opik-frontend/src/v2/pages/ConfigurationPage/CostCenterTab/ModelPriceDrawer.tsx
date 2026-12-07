@@ -1190,7 +1190,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         setOpen={(next) => !next && setConfirming(undefined)}
         onConfirm={() => save(true)}
         title={`Delete ${title}`}
-        description={describeRemoval(Boolean(identityBuiltIn))}
+        description={describeRemoval(
+          Boolean(identityBuiltIn),
+          Boolean(loaded.row?.custom_rates?.length),
+        )}
         confirmText={DELETE_MODEL_LABEL}
         confirmButtonVariant="destructive"
       />

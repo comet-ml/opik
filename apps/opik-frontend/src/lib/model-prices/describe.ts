@@ -24,10 +24,19 @@ export const describeProvider = (provider?: string | null) =>
 export const rowLabel = (row: ModelPriceRow) =>
   `${row.model} on ${describeProvider(row.provider)}`;
 
-export const describeRemoval = (fallsBackToBuiltIn: boolean) =>
-  fallsBackToBuiltIn
-    ? "Spans saved after this use Opik's built-in price for this model. Spans already saved keep their cost."
-    : "Spans saved after this won't have a price for this model. Spans already saved keep their cost.";
+export const describeRemoval = (
+  fallsBackToBuiltIn: boolean,
+  hasCustomRates = false,
+) =>
+  [
+    fallsBackToBuiltIn
+      ? "Spans saved after this use Opik's built-in price for this model."
+      : "Spans saved after this won't have a price for this model.",
+    hasCustomRates ? "Its custom rates are removed too." : "",
+    "Spans already saved keep their cost.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
 export const SPANS_OWN_PROVIDER_SUFFIX = " on the span's own provider";
 

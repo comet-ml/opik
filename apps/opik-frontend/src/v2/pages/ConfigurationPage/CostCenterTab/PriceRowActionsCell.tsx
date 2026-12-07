@@ -43,6 +43,7 @@ const PriceRowActionsCell: React.FC<CellContext<CatalogEntry, unknown>> = (
             }
             description={describeRemoval(
               isOverride || Boolean(entry.shadowsBuiltIn),
+              Boolean(entry.row.custom_rates?.length),
             )}
             confirmText={
               isOverride ? RESTORE_DEFAULTS_LABEL : DELETE_MODEL_LABEL

@@ -793,6 +793,29 @@ describe("CostCenterTab", () => {
       expect(sentModels()).toEqual(["acme-llama-70b", "team-model"]);
     });
 
+    it("says restoring an override's defaults removes its custom rates too", async () => {
+      listState.current = {
+        ...LIST,
+        custom_rates_enabled: true,
+        rows: [
+          {
+            ...LIST.rows[0],
+            custom_rates: [{ field_key: "audio_input_tokens", rate: "40" }],
+          },
+          ...LIST.rows.slice(1),
+        ],
+      };
+      renderTab(ADMIN);
+
+      fireEvent.click(rowAction("gpt-4o", /^Restore all defaults/)!);
+
+      expect(
+        await screen.findByText(
+          "Spans saved after this use Opik's built-in price for this model. Its custom rates are removed too. Spans already saved keep their cost.",
+        ),
+      ).toBeVisible();
+    });
+
     it("shows an override of a prefixed built-in as one row that goes back to the built-in price", async () => {
       BUILT_INS.push({
         model: "azure/gpt-4.1-mini",

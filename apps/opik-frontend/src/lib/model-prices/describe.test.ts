@@ -1,6 +1,7 @@
 import type { ModelPriceHistoryEntry, ModelPriceRow } from "./types";
 import {
   describeChanges,
+  describeRemoval,
   describeReplaceResult,
   describeRowPrice,
   groupHistory,
@@ -293,5 +294,16 @@ describe("groupLoadedHistory", () => {
       [4, 1, 1],
       [3, 1, 1],
     ]);
+  });
+});
+
+describe("describeRemoval", () => {
+  it("says a row's custom rates go with it", () => {
+    expect(describeRemoval(true, true)).toBe(
+      "Spans saved after this use Opik's built-in price for this model. Its custom rates are removed too. Spans already saved keep their cost.",
+    );
+    expect(describeRemoval(false)).toBe(
+      "Spans saved after this won't have a price for this model. Spans already saved keep their cost.",
+    );
   });
 });
