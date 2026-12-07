@@ -163,7 +163,7 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
                     <span className="flex items-center gap-2">
                       {field.label}
                       {field.built_in && (
-                        <Tag variant="gray" size="sm">
+                        <Tag variant="gray" size="sm" className="shrink-0">
                           Built-in
                         </Tag>
                       )}
