@@ -1615,6 +1615,13 @@ areas:
       # -- Environments tab --
       environment-list:         { covered: false }
       environment-create:       { covered: false, note: "AddEditEnvironmentDialog" }
+      # A name the workspace LEARNS from a write that carries it, rather than
+      # from the Environments dialog `environment-create` names. Two entry
+      # points, both routed through `EnvironmentService.bulkCreate` by
+      # opik#10054: a trace batch's `environment`, and a prompt version's
+      # `environments`. Deliberately its own key — a spec that never opens
+      # AddEditEnvironmentDialog must not read as coverage of it.
+      environment-auto-register: { covered: false, note: "Registry auto-populated by ingestion (trace batch `environment`) and by a prompt version's `environments`; best-effort under `environment.autoCreateConcurrency`, so a skipped batch leaves the name to the next one carrying it" }
       environment-edit:         { covered: false }
       environment-delete:       { covered: false }
       # -- AI providers tab --
