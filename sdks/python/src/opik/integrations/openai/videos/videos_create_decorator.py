@@ -60,9 +60,8 @@ _MAX_USAGE_VALUE = 2**31 - 1
 
 
 def _whole_seconds(value: Any) -> Optional[int]:
-    """OpenAI returns the duration as a string such as "8". Usage holds whole
-    numbers only, so a fractional or unreadable duration is left out of usage
-    rather than rounded into a number nobody was billed for."""
+    # A fractional or unreadable duration is left out of usage rather than
+    # rounded into a number nobody was billed for.
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -157,8 +156,7 @@ class VideosCreateTrackDecorator(base_track_decorator.BaseTrackDecorator):
             result_dict, VIDEO_RESPONSE_KEYS_TO_LOG_AS_OUTPUT
         )
 
-        # The backend prices video models from `video_duration_seconds` in usage;
-        # the metadata copy is kept for anyone already reading it.
+        # The metadata copy stays for anyone already reading it.
         usage = None
         video_seconds = _whole_seconds(result_dict.get("seconds"))
         if video_seconds is not None:

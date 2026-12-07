@@ -88,13 +88,9 @@ def _parse_usage_of_unknown_provider(
 def _warn_once_if_float_usage_dropped(
     usage: Any, parsed: Optional[Dict[str, int]], logger: logging.Logger
 ) -> None:
-    """Warns, once per process, when a float usage value was dropped or truncated.
-
-    The backend stores usage as whole numbers, so parsing keeps only ints. A float
-    such as ``12.5`` seconds used to vanish without a word, and the span was then
-    priced as if that usage never happened. Only the keys are logged, never the
-    values: usage is arbitrary caller data.
-    """
+    # The backend stores whole numbers only, so a dropped float leaves the span
+    # priced as if that usage never happened. Only keys are logged: usage is
+    # arbitrary caller data.
     global _dropped_float_usage_reported
 
     if _dropped_float_usage_reported:

@@ -48,7 +48,6 @@ def test_openai_videos_create__seconds_in_response__video_seconds_logged_as_usag
     assert llm_span.type == "llm"
     assert llm_span.provider == "openai"
     assert llm_span.usage == {"original_usage.video_duration_seconds": 8}
-    # The metadata copy stays for anyone already reading it.
     assert llm_span.metadata["video_seconds"] == 8
 
 
