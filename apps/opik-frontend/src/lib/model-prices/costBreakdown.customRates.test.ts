@@ -3,6 +3,7 @@ import {
   hasCustomRates,
   priceGroup,
   priceSpan,
+  visibleLines,
 } from "./costBreakdown";
 import type { CostedSpan, ModelCostGroup } from "./costBreakdown";
 import type { ModelPriceResolution, ModelPriceUnitLine } from "./types";
@@ -379,6 +380,34 @@ describe("priceSpan with a custom rate on a built-in token slice", () => {
     expect(breakdown.lines.some((line) => line.carved)).toBe(false);
     expect(breakdown.units.map((unit) => [unit.fieldKey, unit.cost])).toEqual([
       ["video_duration_seconds", 0.8],
+    ]);
+    expect(breakdown.addsUp).toBe(true);
+  });
+
+  it("hides empty token lines when only a custom rate bills the span", () => {
+    const priced = slicedResolution(
+      1.6,
+      [
+        sliceLine({
+          field_key: "video_duration_seconds",
+          label: "Video seconds",
+          unit: "second",
+          rate: "0.2",
+          rate_per: 1,
+          part_of: "none",
+          billed: 8,
+          cost: "1.6",
+        }),
+      ],
+      "0",
+    );
+
+    const breakdown = priceSpan(openAiSpan({}, 1.6), priced);
+
+    expect(visibleLines(breakdown.lines, breakdown.units)).toEqual([]);
+    expect(visibleLines(breakdown.lines).map((line) => line.name)).toEqual([
+      "input",
+      "output",
     ]);
     expect(breakdown.addsUp).toBe(true);
   });
