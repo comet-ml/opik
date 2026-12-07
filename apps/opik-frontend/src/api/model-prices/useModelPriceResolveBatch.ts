@@ -38,8 +38,7 @@ type ResolveBatchOptions = {
   enabled?: boolean;
 };
 
-// Prices each request with its own usage, so custom rates, which follow each span's usage, can be shown per span.
-// Answers in request order; data stays undefined until every chunk has answered.
+// Custom rates follow each span's usage, so each span is priced with its own rather than once per model.
 export default function useModelPriceResolveBatch(
   requests: ModelPriceResolveRequest[],
   { enabled = true }: ResolveBatchOptions = {},

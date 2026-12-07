@@ -2,7 +2,6 @@ import type {
   BuiltInPrice,
   ModelPriceResolution,
   ModelPriceRow,
-  ModelPriceUnitLine,
   PriceField,
   PricedFieldPartOf,
 } from "./types";
@@ -42,11 +41,9 @@ export interface CostLine {
   ratePerMillion: string;
   usesInputRate: boolean;
   cost: number;
-  // Tokens taken out of this line because a custom rate bills them instead; absent when none were.
   carved?: number;
 }
 
-// What one custom rate added to the cost.
 export interface UnitCostLine {
   fieldKey: string;
   label: string;
@@ -250,18 +247,32 @@ type Carving = {
   units: UnitCostLine[];
 };
 
+// A count the provider reports as text only never held the carved tokens, so the backend takes nothing out of it.
+const TEXT_ONLY_COUNT = /(^|\.)text_tokens$/;
+
 // A carve-out bills tokens already counted as input or output at its own rate, so the backend takes them out of that
-// side and credits what they had cost as text. A text credit of 0 means nothing was carved: the side was counted as
-// text only, or had no rate.
+// side and credits what they had cost as text. The credit is the carved tokens at the side's text rate, so a credit of
+// 0 means nothing was carved, unless that rate is 0 and the credit can't tell.
+const carvesFrom = (
+  side: CostLineName,
+  textCredit: string,
+  rates: Record<string, string>,
+  sources: Record<CostLineName, string>,
+) =>
+  Number(textCredit) > 0 ||
+  (!isPositive(rates[side]) && !TEXT_ONLY_COUNT.test(sources[side] ?? ""));
+
 const carveUnits = (
   tokens: Record<CostLineName, number>,
-  unitLines?: ModelPriceUnitLine[] | null,
+  sources: Record<CostLineName, string>,
+  resolution?: Pick<ModelPriceResolution, "lines" | "unit_lines">,
 ): Carving => {
   const adjusted = { ...tokens };
   const carved: Partial<Record<CostLineName, number>> = {};
-  const units = (unitLines ?? []).map((line): UnitCostLine => {
-    if (line.part_of !== "none" && Number(line.text_credit) > 0) {
-      const side: CostLineName = line.part_of;
+  const rates = resolution ? ratesOf(resolution) : {};
+  const units = (resolution?.unit_lines ?? []).map((line): UnitCostLine => {
+    const side = line.part_of;
+    if (side !== "none" && carvesFrom(side, line.text_credit, rates, sources)) {
       const taken = Math.min(line.billed, adjusted[side]);
       adjusted[side] -= taken;
       carved[side] = (carved[side] ?? 0) + taken;
@@ -310,7 +321,6 @@ const mergeUnits = (units: UnitCostLine[]): UnitCostLine[] => {
   return Array.from(byKey.values());
 };
 
-// Whether the row the backend charges carries custom rates, so each span's charges depend on its own usage.
 export const hasCustomRates = (
   resolution: Pick<ModelPriceResolution, "match" | "unit_lines">,
 ) =>
@@ -376,7 +386,7 @@ export const priceSpan = (
   resolution: ModelPriceResolution,
 ): SpanBreakdown => {
   const { tokens, sources, hints } = readSpan(span);
-  const carving = carveUnits(tokens, resolution.unit_lines);
+  const carving = carveUnits(tokens, sources, resolution);
   const lines = withCarved(
     linesOf(carving.tokens, sources, resolution),
     carving.carved,
@@ -539,7 +549,8 @@ export const priceGroup = (
     const read = readSpan(span);
     const carving = carveUnits(
       read.tokens,
-      spanResolutions?.[index]?.unit_lines,
+      read.sources,
+      spanResolutions?.[index],
     );
     const spanLines = linesOf(carving.tokens, read.sources, resolution);
     const spanToday = sumOf([

@@ -296,8 +296,6 @@ describe("ThreadCostBreakdown", () => {
   });
 });
 
-// gpt-4.1-mini at $0.12 input per 1M, billing 40 audio input tokens inside the input at $40 per 1M and web searches
-// at $10 per 1K requests.
 const AUDIO_LINE = {
   field_key: "audio_input_tokens",
   label: "Audio input tokens",
@@ -413,6 +411,64 @@ describe("custom rates in the cost breakdown", () => {
     expect(resolveBatch.mock.calls[0][0]).toHaveLength(2);
     expect(screen.getByText("8 requests")).toBeTruthy();
     expect(screen.getByText("Still current", { exact: false })).toBeTruthy();
+  });
+
+  it("shows a custom rate on built-in audio tokens as its own line", () => {
+    // 50 text input tokens × $0.12 + 1 output × $0.6 per 1M, plus 40 audio tokens × $40 per 1M.
+    const cost = 0.000006 + 0.0000006 + 0.0016;
+    resolve.mockReturnValue({
+      data: {
+        ...customRated(0),
+        cost: String(cost),
+        unit_lines: [AUDIO_LINE],
+      },
+      isPending: false,
+    });
+    render(
+      <SpanCostBreakdown
+        span={{
+          ...span,
+          usage: {
+            prompt_tokens: 90,
+            completion_tokens: 1,
+            total_tokens: 91,
+            "prompt_tokens_details.audio_tokens": 40,
+          },
+          total_estimated_cost: cost,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Audio input tokens")).toBeTruthy();
+    expect(screen.getByText("40 tokens")).toBeTruthy();
+    expect(screen.getByText("50")).toBeTruthy();
+    expect(screen.getByText("· Still current")).toBeTruthy();
+    expect(screen.queryByText(/may not add up/)).toBeNull();
+  });
+
+  it("shows the group's token lines when each span's prices fail to load", () => {
+    resolve.mockReturnValue({ data: customRated(3), isPending: false });
+    resolveBatch.mockReturnValue({
+      data: undefined,
+      isPending: false,
+      isError: true,
+    });
+    threadSpans.mockReturnValue({
+      spans: [{ ...span, total_estimated_cost: Number(customRated(3).cost) }],
+      isPending: false,
+      isError: false,
+      isTruncated: false,
+      tracesShown: 1,
+      tracesTotal: 1,
+    });
+
+    render(<ThreadCostBreakdown projectId="p" threadId="t" cost={0.0316} />);
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+    expect(screen.getByText("Input")).toBeTruthy();
+    expect(screen.queryByText("Custom rate")).toBeNull();
+    expect(screen.getByText(/may not add up/)).toBeTruthy();
   });
 
   it("doesn't price spans one by one for a row without custom rates", () => {
