@@ -207,6 +207,19 @@ class LiteLLMChatModel(base_model.OpikBaseModel):
                 "Model %s does not support reasoning_effort, dropping.",
                 self.model_name,
             )
+        if "reasoning_effort" in filtered_params:
+            asked = filtered_params["reasoning_effort"]
+            taken = util.nearest_taken_reasoning_effort(self.model_name, asked)
+            if taken != asked:
+                filtered_params["reasoning_effort"] = taken
+                if f"reasoning_effort={asked}" not in self._unsupported_warned:
+                    _log_warning(
+                        "Model %s does not take reasoning_effort=%s. Sending reasoning_effort=%s, the nearest level it takes.",
+                        self.model_name,
+                        asked,
+                        taken,
+                    )
+                    self._unsupported_warned.add(f"reasoning_effort={asked}")
         # `seed` is an OpenAI-shape determinism knob; Anthropic (and a
         # few other providers) reject it outright via
         # `UnsupportedParamsError` rather than ignoring it. The native
