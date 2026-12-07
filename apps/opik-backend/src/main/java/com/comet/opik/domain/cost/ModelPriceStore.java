@@ -78,7 +78,7 @@ class ModelPriceStore {
         if (!fieldDiff.updated().isEmpty()) {
             dao.updateFields(organizationId,
                     fieldDiff.updated().stream().map(change -> change.before().id()).toList(),
-                    fieldDiff.updated().stream().map(ModelPriceFieldDiff.FieldChange::after).toList(), userName);
+                    fieldDiff.updated().stream().map(PricedFieldChange::after).toList(), userName);
         }
         if (!fieldDiff.deleted().isEmpty()) {
             dao.deleteFields(organizationId, fieldDiff.deleted().stream().map(ModelPriceFieldRow::id).toList());

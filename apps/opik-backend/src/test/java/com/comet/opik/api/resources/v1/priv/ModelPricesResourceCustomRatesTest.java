@@ -17,9 +17,11 @@ import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
+import com.comet.opik.domain.cost.BuiltInPricedField;
 import com.comet.opik.domain.cost.CustomModelPriceValidator;
 import com.comet.opik.domain.cost.ModelPriceField;
 import com.comet.opik.domain.cost.ModelPriceHistoryEntity;
+import com.comet.opik.domain.cost.PricedFieldUnit;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.utils.JsonUtils;
@@ -41,6 +43,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -186,13 +189,13 @@ class ModelPricesResourceCustomRatesTest {
         assertThat(list.fields()).singleElement().satisfies(field -> {
             assertThat(field.id()).isNotNull();
             assertThat(field.fieldKey()).isEqualTo(WEB_SEARCHES);
-            assertThat(field.unit()).isEqualTo(ModelPriceField.Unit.REQUEST);
+            assertThat(field.unit()).isEqualTo(PricedFieldUnit.REQUEST);
             assertThat(field.ratePer()).isEqualTo(1000);
             assertThat(field.builtIn()).isFalse();
         });
         assertThat(list.builtInFields()).extracting(CustomModelPriceField::fieldKey)
                 .containsExactlyElementsOf(ModelPriceField.BUILT_INS.stream()
-                        .map(ModelPriceField.BuiltIn::fieldKey)
+                        .map(BuiltInPricedField::fieldKey)
                         .toList());
         assertThat(list.rows()).singleElement().extracting(row -> row.customRates())
                 .isEqualTo(List.of(CustomModelPriceRate.builder().fieldKey(WEB_SEARCHES).rate("10").build()));
@@ -281,6 +284,18 @@ class ModelPricesResourceCustomRatesTest {
             assertThat(response.readEntity(CustomModelPriceResolutions.class).items())
                     .extracting(CustomModelPriceResolution::cost)
                     .containsExactly("10", "1");
+        }
+    }
+
+    @Test
+    void batchResolveRefusesANullItem() {
+        var items = new ArrayList<Object>();
+        items.add(null);
+
+        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/resolve/batch")
+                .request()
+                .post(Entity.json(Map.of("items", items)))) {
+            assertThat(response.getStatus()).isEqualTo(422);
         }
     }
 

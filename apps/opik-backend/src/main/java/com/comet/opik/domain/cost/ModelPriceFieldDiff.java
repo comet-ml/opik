@@ -12,7 +12,7 @@ import java.util.Map;
 @Builder(toBuilder = true)
 public record ModelPriceFieldDiff(
         @NonNull List<ModelPriceField> created,
-        @NonNull List<FieldChange> updated,
+        @NonNull List<PricedFieldChange> updated,
         @NonNull List<ModelPriceFieldRow> deleted,
         @NonNull List<ModelPriceFieldRow> unchanged) {
 
@@ -23,15 +23,11 @@ public record ModelPriceFieldDiff(
             .unchanged(List.of())
             .build();
 
-    @Builder(toBuilder = true)
-    public record FieldChange(@NonNull ModelPriceFieldRow before, @NonNull ModelPriceField after) {
-    }
-
     static ModelPriceFieldDiff of(@NonNull List<ModelPriceFieldRow> stored, @NonNull List<ModelPriceField> requested) {
         Map<String, ModelPriceFieldRow> storedByKey = new LinkedHashMap<>();
         stored.forEach(row -> storedByKey.put(row.field().fieldKey(), row));
         var created = new ArrayList<ModelPriceField>();
-        var updated = new ArrayList<FieldChange>();
+        var updated = new ArrayList<PricedFieldChange>();
         var unchanged = new ArrayList<ModelPriceFieldRow>();
         for (ModelPriceField field : requested) {
             ModelPriceFieldRow existing = storedByKey.remove(field.fieldKey());
@@ -40,7 +36,7 @@ public record ModelPriceFieldDiff(
             } else if (existing.field().equals(field)) {
                 unchanged.add(existing);
             } else {
-                updated.add(FieldChange.builder().before(existing).after(field).build());
+                updated.add(PricedFieldChange.builder().before(existing).after(field).build());
             }
         }
         return ModelPriceFieldDiff.builder()

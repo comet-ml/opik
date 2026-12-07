@@ -76,10 +76,12 @@ class ModelPriceMerger {
         }
         var merged = price.toBuilder();
         var unitRates = new ArrayList<>(price.unitRates());
+        boolean ratesTokenSlice = false;
         for (CustomRate rate : rates) {
-            Optional<ModelPriceField.BuiltIn> builtIn = ModelPriceField.builtIn(rate.fieldKey());
+            Optional<BuiltInPricedField> builtIn = ModelPriceField.builtIn(rate.fieldKey());
             if (builtIn.isPresent()) {
                 replaceBuiltInRate(price, merged, unitRates, builtIn.get(), rate);
+                ratesTokenSlice |= builtIn.get().splitsTokens();
                 continue;
             }
             ModelPriceField field = layers.field(rate.fieldKey());
@@ -87,13 +89,18 @@ class ModelPriceMerger {
                 unitRates.add(field.unitRate(rate));
             }
         }
-        return merged.unitRates(unitRates).build();
+        ModelPrice withRates = merged.unitRates(unitRates).build();
+        // A model with no built-in price has a calculator that bills nothing, which would drop an audio or reasoning
+        // rate. The text calculator reads those rates; its text rates are 0 unless the row set them.
+        return ratesTokenSlice && withRates.calculator() == SpanCostCalculator.DEFAULT_COST_CALCULATOR
+                ? withRates.toBuilder().calculator(SpanCostCalculator::textGenerationCost).build()
+                : withRates;
     }
 
     // Video seconds and TTS characters replace the built-in rate on a model whose calculator reads them; on any other
     // model no calculator reads those keys, so they bill on top as plain unit rates and nothing is counted twice.
     private void replaceBuiltInRate(ModelPrice price, ModelPrice.ModelPriceBuilder merged, List<UnitRate> unitRates,
-            ModelPriceField.BuiltIn builtIn, CustomRate rate) {
+            BuiltInPricedField builtIn, CustomRate rate) {
         BigDecimal perUnit = rate.rate().divide(BigDecimal.valueOf(builtIn.ratePer()), MathContext.DECIMAL128);
         switch (builtIn.fieldKey()) {
             case "audio_input_tokens" -> merged.inputAudioTokenPrice(perUnit);
@@ -117,12 +124,12 @@ class ModelPriceMerger {
         }
     }
 
-    private UnitRate plainUnitRate(ModelPriceField.BuiltIn builtIn, CustomRate rate) {
+    private UnitRate plainUnitRate(BuiltInPricedField builtIn, CustomRate rate) {
         return UnitRate.builder()
                 .fieldKey(builtIn.fieldKey())
                 .rate(rate.rate())
                 .ratePer(builtIn.ratePer())
-                .partOf(UnitRate.PartOf.NONE)
+                .partOf(UnitRatePartOf.NONE)
                 .build();
     }
 
