@@ -358,11 +358,12 @@ export const describeBilling = (field: ModelPriceFieldDef) => {
 };
 
 const IN_USE_CODE = /(^|_)in_use(_|$)/;
+const RATED_FIELD_CHANGED = "rated_field_changed";
 
-// Any code of the backend's in-use family, including ones added after this screen, whose messages quote request
-// row numbers.
+// Refusals because models rate the field: the in-use family, including codes added after this screen, and a
+// billing change on a rated field. Their messages quote request row numbers.
 export const isFieldInUseProblem = (found: ModelPriceProblem) =>
-  IN_USE_CODE.test(found.code);
+  IN_USE_CODE.test(found.code) || found.code === RATED_FIELD_CHANGED;
 
 export const countModels = (count: number) =>
   count === 1 ? "1 model" : `${count} models`;

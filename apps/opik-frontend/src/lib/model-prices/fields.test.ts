@@ -296,6 +296,7 @@ describe("priced fields", () => {
       isFieldInUseProblem({ row: null, field: null, code, message: "" });
     expect(of("rate_field_in_use")).toBe(true);
     expect(of("field_in_use_billing")).toBe(true);
+    expect(of("rated_field_changed")).toBe(true);
     expect(of("unknown_rate_field")).toBe(false);
   });
 
