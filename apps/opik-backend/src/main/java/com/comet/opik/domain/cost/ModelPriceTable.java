@@ -428,7 +428,6 @@ public class ModelPriceTable {
         return trimmedLowerCaseModelName(parseModelName(modelName));
     }
 
-    // A name's spelling with its provider prefix left on, as a row that is already saved keeps it.
     static String trimmedLowerCaseModelName(@NonNull String modelName) {
         return modelName.trim().toLowerCase(Locale.ROOT);
     }

@@ -124,9 +124,8 @@ public class CustomModelPriceValidator {
     }
 
     /**
-     * {@code savedRows} are the rows saved now. A row sent back under a saved row's name and provider keeps that name
-     * as is: saved names already had their provider prefix taken off, so taking off the next segment again would
-     * turn "local/llama3.2" into "llama3.2" on every save of a list read back from the API.
+     * A row sent back under a saved row's name and provider keeps that name: saved names already lost their provider
+     * prefix, and stripping again would turn "local/llama3.2" into "llama3.2".
      */
     public Result validate(@NonNull List<JsonNode> rows, @NonNull Collection<CustomModelPrice> savedRows) {
         // Nothing else is checked past the limit, so a rejected request costs the same whatever its size.
@@ -243,7 +242,6 @@ public class CustomModelPriceValidator {
                 .build());
     }
 
-    // Only a name with a "/" can differ from its saved form, and only when the whole name is already saved.
     private Optional<String> savedName(String sentModel, String rowProvider, Set<RowKey> savedKeys) {
         String name = ModelPriceTable.trimmedLowerCaseModelName(sentModel);
         if (name.indexOf('/') == -1 || !savedKeys.contains(keyOf(name, rowProvider))) {
@@ -252,8 +250,6 @@ public class CustomModelPriceValidator {
         return Optional.of(name);
     }
 
-    // A saved any-provider row sent back with no provider stays an any-provider row, rather than having its provider
-    // taken from its name's prefix as a new row's is.
     private Optional<String> savedAnyProviderName(Optional<String> provider, Optional<String> model,
             Set<RowKey> savedKeys) {
         if (provider.filter(sent -> !sent.isBlank()).isPresent()) {
@@ -430,7 +426,6 @@ public class CustomModelPriceValidator {
     // have is looked up. An any-provider row applies under every provider that prices the model.
     private List<ModelPrice> builtInBases(ParsedRow row) {
         CustomModelPrice price = row.price();
-        // A saved name with a "/" lost a prefix that its spans keep, and the lookup takes one off, so it gets one back.
         Stream<String> names = Stream.of(spanSpellingOf(price.modelName()), row.sentModel(), price.modelName())
                 .distinct();
         if (price.provider().isEmpty()) {
@@ -451,8 +446,8 @@ public class CustomModelPriceValidator {
                 .toList();
     }
 
-    // Built-in names keep their case and a saved name doesn't, so a saved name with a "/" is matched to the built-in
-    // names filed under it, which the lookup reads with their first segment taken off.
+    // Built-in names keep their case and saved names don't, so a kept name is matched through the built-in names
+    // filed under it.
     private static Stream<String> builtInSpellingsOfKeptName(CustomModelPrice price) {
         if (price.modelName().indexOf('/') == -1) {
             return Stream.empty();

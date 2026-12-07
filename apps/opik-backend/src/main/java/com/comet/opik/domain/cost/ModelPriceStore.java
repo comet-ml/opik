@@ -46,7 +46,6 @@ class ModelPriceStore {
                 .build();
     }
 
-    /** Locks the list, as a replace in the same transaction does, and returns the rows saved under that lock. */
     ModelPriceRows lockRows(@NonNull Handle handle, @NonNull String organizationId, @NonNull String userName) {
         var dao = handle.attach(ModelPriceDAO.class);
         dao.lockOrCreateList(organizationId, userName);

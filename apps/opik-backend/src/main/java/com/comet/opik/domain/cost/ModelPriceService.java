@@ -157,7 +157,6 @@ class ModelPriceServiceImpl implements ModelPriceService {
     public Mono<ModelPriceReplaceResult> previewReplaceAll(@NonNull String organizationId,
             @NonNull ModelPriceReplaceRequest request) {
         return Offload.blocking(() -> {
-            // One transaction, so the rows the names are checked against are the rows the change is shown against.
             return transactionTemplate.inTransaction(READ_ONLY, handle -> {
                 var validation = validate(request, store.findRows(handle, organizationId));
                 return store.previewReplaceAll(handle, organizationId, validation.rows(), request.expectedVersion())
@@ -218,7 +217,6 @@ class ModelPriceServiceImpl implements ModelPriceService {
         return loadLayers().map(layers -> ModelPriceExplainer.explain(request, layers));
     }
 
-    // Saved names decide how sent names are stored, so rows saved since the snapshot are checked against again.
     static CustomModelPriceValidator.Result validationUnderLock(@NonNull ModelPriceReplaceRequest request,
             @NonNull ModelPriceRows snapshot, @NonNull CustomModelPriceValidator.Result checked,
             @NonNull ModelPriceRows locked) {

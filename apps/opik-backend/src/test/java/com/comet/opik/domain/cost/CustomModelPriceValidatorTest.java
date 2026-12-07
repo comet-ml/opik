@@ -193,7 +193,6 @@ class CustomModelPriceValidatorTest {
                 layers), new PricedCost(BigDecimal.ZERO, CostSource.NONE));
     }
 
-    // The API returns saved names without their prefix, and the UI sends the whole list back on every save.
     @Test
     void validateKeepsASavedNameWithASlashWhenTheListIsSentBack() {
         String model = customName();
@@ -214,8 +213,6 @@ class CustomModelPriceValidatorTest {
                 layers), new PricedCost(input, CostSource.ORGANIZATION));
     }
 
-    // The first save is checked against together_ai's built-in price through the vendor prefix the sent name has. The
-    // name sent back has lost that prefix, and must still be checked against the same price.
     @Test
     void validateWarnsTheSameWhenAKeptNameWithASlashIsSentBack() {
         String sent = "together_ai/meta-llama/Llama-3.3-70B-Instruct-Turbo";

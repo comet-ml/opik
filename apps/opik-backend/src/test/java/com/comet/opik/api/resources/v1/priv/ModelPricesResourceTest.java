@@ -275,7 +275,6 @@ class ModelPricesResourceTest {
         }
     }
 
-    // A saved name has lost its provider prefix, so taking the next segment off on the way back renamed the row.
     @Test
     void rowsWithASlashInTheirNameCanBeSentBackUnchanged() {
         String model = randomModel();
@@ -289,7 +288,6 @@ class ModelPricesResourceTest {
         assertThat(list).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS).isEqualTo(expected);
 
         List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
-        // A dry run checks names the same way, so it shows nothing to change either.
         for (boolean dryRun : List.of(true, false)) {
             assertSentBackUnchanged(readBack, list.version(), dryRun);
         }
@@ -311,7 +309,6 @@ class ModelPricesResourceTest {
                             .unchanged(1)
                             .warnings(List.of())
                             .build());
-            // The name goes back as it was saved, so nothing says it was changed on the way in.
             assertThat(result.warnings()).extracting(CustomModelPriceValidator.Problem::code)
                     .doesNotContain(CustomModelPriceValidator.Code.NAME_NORMALIZED);
         }
