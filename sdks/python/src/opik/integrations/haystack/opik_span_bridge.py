@@ -1,11 +1,10 @@
 import logging
-from typing import Any, Dict, Union
+from typing import Any, Dict, List, Mapping, Union
 
 from haystack import dataclasses as haystack_dataclasses
 from haystack import tracing
 from haystack.tracing import utils as tracing_utils
 
-import opik.exceptions as exceptions
 from opik.api_objects import span as opik_span
 from opik.api_objects import trace as opik_trace
 
@@ -82,30 +81,12 @@ class OpikSpanBridge(tracing.Span):
 
         Args:
             value: The input tag value to process.
-
-        Raises:
-            OpikException: If message conversion fails.
         """
-        try:
-            if "messages" in value:
-                messages = [
-                    converters.convert_message_to_openai_format(message)
-                    for message in value["messages"]
-                ]
-                self._span_or_trace_data.update(input={"input": messages})
-            else:
-                self._span_or_trace_data.update(input={"input": value})
-        except Exception as e:
-            LOGGER.error(
-                "Failed to process input tag (type: %s, value: %r): %s",
-                type(value).__name__,
-                value,
-                e,
-                exc_info=True,
-            )
-            raise exceptions.OpikException(
-                f"Failed to process input tag (type: {type(value).__name__}, value: {value!r}): {e}"
-            ) from e
+        if isinstance(value, Mapping) and _is_chat_messages(value.get("messages")):
+            messages = _convert_messages_to_openai_format(value["messages"])
+            self._span_or_trace_data.update(input={"input": messages})
+        else:
+            self._span_or_trace_data.update(input={"input": value})
 
     def _convert_and_store_output_data(self, value: Any) -> None:
         """
@@ -113,41 +94,14 @@ class OpikSpanBridge(tracing.Span):
 
         Args:
             value: The output tag value to process.
-
-        Raises:
-            OpikException: If message conversion fails.
         """
-        try:
-            if "replies" in value:
-                if all(
-                    isinstance(reply, haystack_dataclasses.ChatMessage)
-                    for reply in value["replies"]
-                ):
-                    replies = [
-                        converters.convert_message_to_openai_format(message)
-                        for message in value["replies"]
-                    ]
-                else:
-                    replies = value["replies"]
-                self._span_or_trace_data.update(output={"replies": replies})
-            else:
-                self._span_or_trace_data.update(output={"output": value})
-        except Exception as e:
-            LOGGER.error(
-                "Failed to process output tag. Value: %r, Exception: %s",
-                value,
-                e,
-                exc_info=True,
-            )
-            # Try to include which key was being processed
-            key = (
-                "replies"
-                if isinstance(value, dict) and "replies" in value
-                else "output"
-            )
-            raise exceptions.OpikException(
-                f"Failed to process output tag for key '{key}' with value {value!r}: {e}"
-            ) from e
+        if isinstance(value, Mapping) and "replies" in value:
+            replies = value["replies"]
+            if _is_chat_messages(replies):
+                replies = _convert_messages_to_openai_format(replies)
+            self._span_or_trace_data.update(output={"replies": replies})
+        else:
+            self._span_or_trace_data.update(output={"output": value})
 
     def get_opik_span_or_trace_data(
         self,
@@ -285,3 +239,37 @@ class OpikSpanBridge(tracing.Span):
             input_data = self._data.get("haystack.pipeline.input_data", {})
             output_data = self._data.get("haystack.pipeline.output_data", {})
             self._span_or_trace_data.update(input=input_data, output=output_data)
+
+
+def _is_chat_messages(value: Any) -> bool:
+    # A content tag is not always the inputs or outputs of a component. An Agent
+    # also tags the arguments of a tool call and whatever the tool returned, so
+    # the tagged value, and anything under "messages" or "replies" in it, can be
+    # of any type.
+    return isinstance(value, list) and all(
+        isinstance(item, haystack_dataclasses.ChatMessage) for item in value
+    )
+
+
+def _convert_messages_to_openai_format(
+    messages: List[haystack_dataclasses.ChatMessage],
+) -> List[Union[Dict[str, Any], haystack_dataclasses.ChatMessage]]:
+    return [_convert_message_to_openai_format(message) for message in messages]
+
+
+def _convert_message_to_openai_format(
+    message: haystack_dataclasses.ChatMessage,
+) -> Union[Dict[str, Any], haystack_dataclasses.ChatMessage]:
+    try:
+        return converters.convert_message_to_openai_format(message)
+    except Exception:
+        # The OpenAI format cannot express every message (an image returned by a
+        # tool, for example). Haystack sets content tags in the middle of the
+        # user's run, so raising here would fail the run itself: the message is
+        # logged as it is instead.
+        LOGGER.debug(
+            "Failed to convert a Haystack message to the OpenAI format, "
+            "logging it unconverted",
+            exc_info=True,
+        )
+        return message
