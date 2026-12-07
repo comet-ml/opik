@@ -119,9 +119,17 @@ export class ConfigurationPage {
     });
   }
 
-  /** The one mounted tab panel — Radix unmounts the inactive ones. */
+  /**
+   * The Environments tab panel.
+   *
+   * Scoped by accessible name rather than taken as "the only mounted
+   * tabpanel": Radix does unmount the inactive `TabsContent`, but it also wires
+   * each panel's `aria-labelledby` to its trigger, so the name is available and
+   * naming it means this locator does not quietly start matching a sibling
+   * panel if that unmount behaviour is ever changed.
+   */
   private get environmentsPanel(): Locator {
-    return this.page.getByRole('tabpanel');
+    return this.page.getByRole('tabpanel', { name: ENVIRONMENTS_TAB_LABEL });
   }
 
   /** Every environment row currently rendered. Skeleton rows carry no `data-row-id`. */
