@@ -12,6 +12,7 @@ import { perMillionToPerToken } from "./litellm";
 import {
   canonicalPrice,
   identityOf,
+  isPriceEdited,
   inheritedPrice,
   isSameRow,
   priceKeyOf,
@@ -84,8 +85,7 @@ export const rebaseValues = (
 ): DrawerValues => {
   const prices: Partial<Record<PriceField, string>> = {};
   PRICE_FIELDS.forEach((field) => {
-    const edited =
-      canonicalPrice(mine.prices[field]) !== canonicalPrice(base.prices[field]);
+    const edited = isPriceEdited(base.prices[field], mine.prices[field]);
     const value = edited ? mine.prices[field] : theirs.prices[field];
     if (value !== undefined) {
       prices[field] = value;

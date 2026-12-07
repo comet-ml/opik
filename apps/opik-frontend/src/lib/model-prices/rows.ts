@@ -25,6 +25,11 @@ export const canonicalPrice = (value?: string | null): string => {
   return negative && plain !== "0" ? `-${plain}` : plain;
 };
 
+export const isPriceEdited = (
+  base?: string | null,
+  mine?: string | null,
+): boolean => canonicalPrice(mine) !== canonicalPrice(base);
+
 // Rates in one order with canonical numbers, so two lists that bill the same compare equal.
 export const canonicalRates = (
   rates?: ModelPriceRate[] | null,

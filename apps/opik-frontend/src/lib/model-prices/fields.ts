@@ -6,7 +6,12 @@ import type {
   ModelPriceReplace,
   ModelPriceRow,
 } from "./types";
-import { canonicalPrice, isDecimal, toEditableRow } from "./rows";
+import {
+  canonicalPrice,
+  isDecimal,
+  isPriceEdited,
+  toEditableRow,
+} from "./rows";
 import { describeRatePer } from "./units";
 
 // The backend's limits (PricedFieldChecks). It checks them again on save, so these only catch a mistake early.
@@ -407,11 +412,7 @@ export const rebaseRates = <T extends ModelPriceRate>(
   const kept = mine.flatMap((rate) => {
     const key = text(rate.field_key);
     const was = rateIn(base, key);
-    if (
-      !key ||
-      was === undefined ||
-      canonicalPrice(rate.rate) !== canonicalPrice(was)
-    ) {
+    if (!key || was === undefined || isPriceEdited(was, rate.rate)) {
       return [rate];
     }
     const now = rateIn(theirs, key);
