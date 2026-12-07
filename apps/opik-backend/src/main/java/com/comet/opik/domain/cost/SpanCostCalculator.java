@@ -123,13 +123,17 @@ class SpanCostCalculator {
             long audioCompletionTokens, long reasoningTokens) {
 
         static OpenAiBuckets of(ModelPrice modelPrice, OpenAiNativeUsage usage) {
-            long audioPromptTokens = isPositive(modelPrice.inputAudioTokenPrice()) ? usage.audioPromptTokens() : 0;
+            // Capped like every carve-out, so a span never bills more tokens than it has.
+            long uncachedPromptTokens = Math.max(0,
+                    usage.promptTokens() - usage.cachedTokens() - usage.cacheWriteTokens());
+            long audioPromptTokens = isPositive(modelPrice.inputAudioTokenPrice())
+                    ? Math.clamp(usage.audioPromptTokens(), 0, uncachedPromptTokens)
+                    : 0;
             // A reported text count is used as sent, so a negative one (corrupt input) is clamped like a derived one.
             long textPromptTokens = Math.max(0, Optional.ofNullable(usage.textPromptTokens())
-                    .orElse(usage.promptTokens() - usage.cachedTokens() - usage.cacheWriteTokens()
-                            - audioPromptTokens));
+                    .orElse(uncachedPromptTokens - audioPromptTokens));
             long audioCompletionTokens = isPositive(modelPrice.outputAudioTokenPrice())
-                    ? usage.audioCompletionTokens()
+                    ? Math.clamp(usage.audioCompletionTokens(), 0, Math.max(0, usage.completionTokens()))
                     : 0;
             long textCompletionTokens = Math.max(0, Optional.ofNullable(usage.textCompletionTokens())
                     .orElse(usage.completionTokens() - audioCompletionTokens));
