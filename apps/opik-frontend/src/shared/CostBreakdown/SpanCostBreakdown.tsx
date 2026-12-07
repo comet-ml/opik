@@ -12,7 +12,6 @@ import {
   spanCostOrigin,
   spanModelOf,
   usageRequestOf,
-  visibleLines,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
 import { Skeleton } from "@/ui/skeleton";
@@ -86,14 +85,7 @@ const SpanPrices: React.FC<SpanPricesProps> = ({
           {`Opik didn't record which prices this span used. The rates below are today's: this span would cost ${today} now.`}
         </CostNote>
       )}
-      {hasPrice && (resolution.lines.length > 0 || breakdown.units.length) ? (
-        <CostLinesTable
-          lines={visibleLines(breakdown.lines, breakdown.units)}
-          units={breakdown.units}
-        />
-      ) : (
-        <CostNote>No price applies to this model today.</CostNote>
-      )}
+      <CostLinesTable resolution={resolution} breakdown={breakdown} />
       {hasPrice && !breakdown.addsUp && (
         <CostNote>{describeMismatch(breakdown.hints)}</CostNote>
       )}

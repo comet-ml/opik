@@ -3,11 +3,14 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import {
   COST_LINE_LABELS,
   CostLine,
+  ModelPriceResolution,
   UnitCostLine,
   describeAmount,
   describeRatePer,
+  visibleLines,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
+import { CostNote } from "./CostCard";
 import { formatExactPrice, formatPrice, formatTokens } from "./format";
 
 const rateOf = (line: CostLine) => formatPrice(line.ratePerMillion) ?? "$0";
@@ -23,15 +26,24 @@ const unitFormulaOf = (unit: UnitCostLine) => {
 };
 
 type CostLinesTableProps = {
-  lines: CostLine[];
-  units?: UnitCostLine[];
+  resolution: ModelPriceResolution;
+  breakdown: { lines: CostLine[]; units: UnitCostLine[] };
 };
 
 const CostLinesTable: React.FC<CostLinesTableProps> = ({
-  lines,
-  units = [],
+  resolution,
+  breakdown,
 }) => {
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const { units } = breakdown;
+  if (
+    resolution.cost_source === "none" ||
+    (!resolution.lines.length && !units.length)
+  ) {
+    return <CostNote>No price applies to this model today.</CostNote>;
+  }
+
+  const lines = visibleLines(breakdown.lines, units);
   const DetailsIcon = isDetailsOpen ? ChevronDown : ChevronRight;
   const hasCarved = lines.some((line) => line.carved);
   const hasCapped = units.some((unit) => unit.capped);

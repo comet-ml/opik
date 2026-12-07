@@ -379,6 +379,43 @@ describe("custom rates in the cost breakdown", () => {
     ).toBeTruthy();
   });
 
+  it("says no price applies when the model has none", () => {
+    resolve.mockReturnValue({
+      data: { ...OVERRIDE, cost: "0", cost_source: "none", match: null },
+      isPending: false,
+    });
+    render(<SpanCostBreakdown span={{ ...span, total_estimated_cost: 0 }} />);
+
+    expect(
+      screen.getByText("No price applies to this model today."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Calculation details")).toBeNull();
+  });
+
+  it("shows a model priced only by custom rates without empty token lines", () => {
+    resolve.mockReturnValue({
+      data: {
+        ...customRated(3),
+        cost: "0.03",
+        lines: [],
+        unit_lines: [searchLine(3)],
+      },
+      isPending: false,
+    });
+    render(
+      <SpanCostBreakdown
+        span={{ ...span, usage: {}, total_estimated_cost: 0.03 }}
+      />,
+    );
+
+    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("3 requests")).toBeTruthy();
+    expect(screen.queryByText("Rate / 1M tok")).toBeNull();
+    expect(
+      screen.queryByText("No price applies to this model today."),
+    ).toBeNull();
+  });
+
   it("prices a group's spans one by one when the row has custom rates", () => {
     resolve.mockReturnValue({ data: customRated(3), isPending: false });
     resolveBatch.mockReturnValue({
