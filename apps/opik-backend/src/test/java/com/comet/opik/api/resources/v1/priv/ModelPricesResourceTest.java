@@ -276,6 +276,36 @@ class ModelPricesResourceTest {
     }
 
     @Test
+    void rowsWithASlashInTheirNameCanBeSentBackUnchanged() {
+        String model = "custom-llm/local/" + randomModel();
+        replace(List.of(fixed(model, "ollama:local", "2.00", "8.00")));
+        var list = find();
+        assertThat(list).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                .isEqualTo(CustomModelPriceList.builder()
+                        .version(list.version())
+                        .rows(List.of(listedFixed(model, "ollama:local", "2", "8")))
+                        .build());
+
+        List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
+        for (boolean dryRun : List.of(true, false)) {
+            try (var response = put(body(readBack, list.version()), dryRun)) {
+                assertThat(response.getStatus()).isEqualTo(200);
+                assertThat(response.readEntity(CustomModelPriceReplaceResult.class))
+                        .isEqualTo(CustomModelPriceReplaceResult.builder()
+                                .version(list.version())
+                                .saved(false)
+                                .created(List.of())
+                                .updated(List.of())
+                                .deleted(List.of())
+                                .unchanged(1)
+                                .warnings(warningsOf(readBack))
+                                .build());
+            }
+        }
+        assertThat(find()).isEqualTo(list);
+    }
+
+    @Test
     void dryRunReturnsTheDiffAndSavesNothing() {
         String model = randomModel();
         String added = randomModel();
