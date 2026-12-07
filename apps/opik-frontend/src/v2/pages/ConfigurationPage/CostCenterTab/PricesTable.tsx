@@ -110,7 +110,6 @@ const MODEL_COLUMN: ColumnData<CatalogEntry> = {
 
 export const CUSTOM_RATES_COLUMN_ID = "custom_rates";
 
-// "web_search_requests 10, audio_seconds 0.006": a row's own rates, by usage key.
 const ratesOf = (entry: CatalogEntry) =>
   entry.row?.kind === "alias"
     ? ""

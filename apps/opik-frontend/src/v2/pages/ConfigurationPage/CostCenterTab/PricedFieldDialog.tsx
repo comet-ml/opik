@@ -37,7 +37,6 @@ type PricedFieldDialogProps = {
   open: boolean;
   setOpen: (open: boolean) => void;
   list: ModelPriceList;
-  // The field being edited; absent adds one.
   field?: ModelPriceFieldDef;
 };
 
@@ -50,7 +49,6 @@ const emptyField: ModelPriceFieldDef = {
   part_of: "none",
 };
 
-// The inputs that show their own problems; any other problem shows under the form.
 const SHOWN_BY_FIELD = ["field_key", "label", "rate_per", "note"];
 
 // "fields[2].label" and "label" both name the label input.

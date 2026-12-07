@@ -88,7 +88,7 @@ export const canonicalFieldKey = (key: string) => {
     : trimmed;
 };
 
-// The usage parsers' normalization: camelCase and dashes to snake case, lower case, a namespace prefix dropped.
+// Mirrors the backend usage parsers, so a reserved key is caught however it's spelled.
 export const normalizeFieldKey = (key: string) => {
   const normalized = key
     .split(".")
@@ -106,7 +106,6 @@ export const normalizeFieldKey = (key: string) => {
   return namespace ? normalized.slice(namespace.length) : normalized;
 };
 
-// Built-in fields first, as the backend lists them, then the organization's own, by label.
 export const fieldsOf = (
   list?: ModelPriceList | null,
 ): ModelPriceFieldDef[] => [
@@ -122,7 +121,7 @@ export const fieldsOf = (
 export const fieldByKey = (fields: ModelPriceFieldDef[]) =>
   new Map(fields.map((field) => [field.field_key, field]));
 
-// The fields as the replace request takes them: no ids or audit stamps, which the backend refuses.
+// The replace request refuses ids and audit stamps.
 export const toEditableField = (
   field: ModelPriceFieldDef,
 ): ModelPriceFieldDef => {
@@ -139,8 +138,7 @@ export const toEditableField = (
   return editable;
 };
 
-// A save of the organization's fields with every row as it is. Rows keep their rates, so a field still rated on
-// a row can't be removed: the backend names the rows.
+// Rows are sent with their rates, so the backend refuses removing a field a row still rates.
 export const replaceFields = (
   list: ModelPriceList,
   fields: ModelPriceFieldDef[],
@@ -150,7 +148,6 @@ export const replaceFields = (
   expected_version: list.version,
 });
 
-// The rows that rate a field, so the screen can say why it can't be removed yet.
 export const rowsRating = (rows: ModelPriceRow[], fieldKey: string) =>
   rows.filter(
     (row) =>
@@ -273,7 +270,7 @@ export const validateRate = (
   return undefined;
 };
 
-// Problems with a row's rates, keyed custom_rates[i] as the backend reports them.
+// Keyed custom_rates[i], as the backend reports them.
 export const validateRates = (
   rates: ModelPriceRate[],
   known: Map<string, ModelPriceFieldDef>,
@@ -330,7 +327,6 @@ export const PART_OF_LABELS: Record<ModelPriceFieldDef["part_of"], string> = {
   output: "Part of the output tokens",
 };
 
-// "$0.01 per second", "$10 per 1K requests".
 export const describeFieldRate = (
   rate: string,
   field: Pick<ModelPriceFieldDef, "rate_per" | "unit">,

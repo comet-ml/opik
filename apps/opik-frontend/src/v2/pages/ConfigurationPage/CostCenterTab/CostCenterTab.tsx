@@ -376,7 +376,6 @@ const CostCenterTab: React.FC = () => {
     [list, send, toast],
   );
 
-  // Custom rates have a column only while the organization can set them.
   const customRatesEnabled = Boolean(list?.custom_rates_enabled);
   const visibleColumns = customRatesEnabled
     ? PRICE_COLUMNS

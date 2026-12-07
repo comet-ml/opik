@@ -23,7 +23,6 @@ type CustomRatesEditorProps = {
   lines: RateLine[];
   fields: ModelPriceFieldDef[];
   readOnly: boolean;
-  // Problems the save found, each on the line whose field it names; problemsOf answers them for a line.
   problemsOf: (line: RateLine) => ModelPriceProblem[];
   generalProblems: ModelPriceProblem[];
   onAdd: () => void;

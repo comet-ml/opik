@@ -52,7 +52,6 @@ export const describePrices = (row: ModelPriceRow) => {
   return parts.length ? parts.join(" · ") : "built-in prices";
 };
 
-// One line per custom rate that was added, removed or changed, by usage key.
 const describeRateChanges = (from: ModelPriceRow, to: ModelPriceRow) => {
   const before = new Map(
     (from.custom_rates ?? []).map((rate) => [rate.field_key, rate.rate]),
