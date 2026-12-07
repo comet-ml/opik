@@ -14,4 +14,5 @@ response = openai_client.chat.completions.create(
     model="gpt-4o-mini",
     messages=[{"role": "user", "content": prompt}],
 )
-print(response.choices[0].message.content)
+print("Question:", prompt)
+print("Answer:", response.choices[0].message.content)

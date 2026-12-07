@@ -19,7 +19,7 @@ import { useUserApiKey } from "@/store/AppStore";
 import useActiveProjectName from "@/hooks/useActiveProjectName";
 import { putConfigInCode } from "@/lib/formatCodeSnippets";
 import { Integration } from "@/constants/integrations";
-import { buildDemoConsoleLogs, getDemoRun } from "@/integrations/demo-traces";
+import { getDemoRun, getDemoScriptName } from "@/integrations/demo-traces";
 import HelpLinks from "./HelpLinks";
 import { ExternalLink } from "lucide-react";
 import { IntegrationStep } from "./IntegrationStep";
@@ -161,11 +161,8 @@ const IntegrationDetailsDialog: React.FunctionComponent<
               {shouldShowCodeExecutor ? (
                 <CodeExecutor
                   demoRun={demoRun!}
-                  executionLogs={buildDemoConsoleLogs(
-                    selectedIntegration.id,
-                    demoRun!,
-                    selectedIntegration.installCommand,
-                  )}
+                  installCommand={selectedIntegration.installCommand}
+                  scriptName={getDemoScriptName(selectedIntegration.id)}
                   data={codeWithConfig}
                   copyData={codeWithConfigToCopy}
                   workspaceName={workspaceName}

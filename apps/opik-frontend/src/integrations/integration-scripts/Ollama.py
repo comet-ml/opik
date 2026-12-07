@@ -39,4 +39,6 @@ def ollama_llm_call(user_message: str):
     return response["message"]
 
 
-print(ollama_llm_call("In one sentence, why do AI agents need tracing?")["content"])
+prompt = "In one sentence, why do AI agents need tracing?"
+print("Question:", prompt)
+print("Answer:", ollama_llm_call(prompt)["content"])

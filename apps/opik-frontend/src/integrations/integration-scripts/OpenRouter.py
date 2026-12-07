@@ -20,12 +20,14 @@ headers = {
 }
 
 # Make a chat completion call
+prompt = "In one sentence, why do AI agents need tracing?"
 response = client.chat.completions.create(
     model="openai/gpt-4",  # You can use any model available on OpenRouter
     extra_headers=headers,
-    messages=[{"role": "user", "content": "In one sentence, why do AI agents need tracing?"}],
+    messages=[{"role": "user", "content": prompt}],
     temperature=0.7,
     max_tokens=100,
 )
 
-print(response.choices[0].message.content)
+print("Question:", prompt)
+print("Answer:", response.choices[0].message.content)

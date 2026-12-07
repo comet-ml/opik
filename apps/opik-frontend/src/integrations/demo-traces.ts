@@ -1,8 +1,3 @@
-import {
-  FINAL_LOG_TEMPLATE,
-  REAL_LOGS_PLACEHOLDER,
-} from "@/integrations/integration-logs";
-
 export type DemoRun = {
   name: string;
   model: string;
@@ -101,16 +96,5 @@ const DEMO_RUNS: Record<string, DemoRun> = {
 export const getDemoRun = (integrationId: string): DemoRun | undefined =>
   DEMO_RUNS[integrationId];
 
-export const buildDemoConsoleLogs = (
-  integrationId: string,
-  demoRun: DemoRun,
-  installCommand: string,
-) => [
-  "Initializing Opik demo console",
-  `%cmd% ${installCommand}`,
-  `%cmd% python ${integrationId.replaceAll("-", "_")}_example.py`,
-  ...demoRun.answer.split("\n"),
-  REAL_LOGS_PLACEHOLDER,
-  FINAL_LOG_TEMPLATE,
-  "%cmd% sh shutdown_console.sh",
-];
+export const getDemoScriptName = (integrationId: string) =>
+  `${integrationId.replaceAll("-", "_")}_example.py`;

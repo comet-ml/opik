@@ -29,9 +29,6 @@ import ragasCode from "@/integrations/integration-scripts/Ragas.py?raw";
 import groqCode from "@/integrations/integration-scripts/Groq.py?raw";
 import dspyCode from "@/integrations/integration-scripts/DSPy.py?raw";
 
-import { integrationLogsMap } from "@/integrations/integration-logs";
-import { DemoRun } from "@/integrations/demo-traces";
-
 export type FrameworkIntegration = {
   label: string;
   logo: string;
@@ -39,8 +36,6 @@ export type FrameworkIntegration = {
   colab: string;
   documentation: string;
   code: string;
-  demoRun?: DemoRun;
-  executionLogs: string[];
 };
 
 export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
@@ -54,7 +49,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "#using-function-decorators",
     ),
     code: functionDecoratorsCode,
-    executionLogs: integrationLogsMap.FunctionDecorators,
   },
   {
     label: "OpenAI",
@@ -64,7 +58,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/openai.ipynb",
     documentation: buildDocsUrl("/integrations/openai"),
     code: openAiCode,
-    executionLogs: integrationLogsMap.OpenAI,
   },
   {
     label: "Anthropic",
@@ -73,7 +66,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/anthropic.ipynb",
     documentation: buildDocsUrl("/integrations/openai"),
     code: anthropicCode,
-    executionLogs: integrationLogsMap.Anthropic,
   },
   {
     label: "Bedrock",
@@ -83,7 +75,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/bedrock.ipynb",
     documentation: buildDocsUrl("/integrations/openai"),
     code: bedrockCode,
-    executionLogs: integrationLogsMap.Bedrock,
   },
   {
     label: "Gemini",
@@ -92,7 +83,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/gemini.ipynb",
     documentation: buildDocsUrl("/integrations/openai"),
     code: geminiCode,
-    executionLogs: integrationLogsMap.Gemini,
   },
   {
     label: "LangChain",
@@ -101,7 +91,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/langchain.ipynb",
     documentation: buildDocsUrl("/integrations/langchain"),
     code: langChainCode,
-    executionLogs: integrationLogsMap.LangChain,
   },
   {
     label: "LangGraph",
@@ -110,7 +99,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/langgraph.ipynb",
     documentation: buildDocsUrl("/integrations/langchain"),
     code: langGraphCode,
-    executionLogs: integrationLogsMap.LangGraph,
   },
   {
     label: "LlamaIndex",
@@ -119,7 +107,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/llama-index.ipynb",
     documentation: buildDocsUrl("/integrations/langchain"),
     code: llamaIndexCode,
-    executionLogs: integrationLogsMap.LlamaIndex,
   },
   {
     label: "Haystack",
@@ -128,7 +115,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/haystack.ipynb",
     documentation: buildDocsUrl("/integrations/langchain"),
     code: haystackCode,
-    executionLogs: integrationLogsMap.Haystack,
   },
   {
     label: "LiteLLM",
@@ -137,7 +123,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/litellm.ipynb",
     documentation: buildDocsUrl("/integrations/litellm"),
     code: liteLLMCode,
-    executionLogs: integrationLogsMap.LiteLLM,
   },
   {
     label: "Ragas",
@@ -146,7 +131,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/ragas.ipynb",
     documentation: buildDocsUrl("/integrations/ragas"),
     code: ragasCode,
-    executionLogs: integrationLogsMap.Ragas,
   },
   {
     label: "Groq",
@@ -155,7 +139,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/groq.ipynb",
     documentation: buildDocsUrl("/integrations/ragas"),
     code: groqCode,
-    executionLogs: integrationLogsMap.Groq,
   },
   {
     label: "DSPy",
@@ -164,6 +147,5 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/dspy.ipynb",
     documentation: buildDocsUrl("/integrations/ragas"),
     code: dspyCode,
-    executionLogs: integrationLogsMap.DSPy,
   },
 ];
