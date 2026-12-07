@@ -2623,6 +2623,29 @@ describe("CostCenterTab", () => {
       ).toBeNull();
     });
 
+    it("says why a field can't be added once the organization has 50", () => {
+      withRates();
+      listState.current = {
+        ...(listState.current as ModelPriceList),
+        fields: Array.from({ length: 50 }, (_, index) => ({
+          ...WEB_SEARCH,
+          id: `field-${index}`,
+          field_key: `${WEB_SEARCH.field_key}_${index}`,
+          label: `Web searches ${index}`,
+        })),
+      };
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByText("Priced fields"));
+      const add = screen.getByRole("button", { name: "Add field" });
+      expect(add).toHaveAttribute("aria-disabled", "true");
+      expect(add).toHaveAccessibleDescription(
+        "Your organization has 50 fields of its own, the most allowed. Remove one to add another.",
+      );
+      fireEvent.click(add);
+      expect(screen.queryByText("Add priced field")).toBeNull();
+    });
+
     it("adds a field with every row kept as it is", async () => {
       withRates();
       mutateAsync.mockImplementation(async ({ dryRun }) =>

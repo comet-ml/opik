@@ -106,12 +106,15 @@ const UsageKeyCell: React.FC<{ field: ModelPriceFieldDef }> = ({ field }) => {
 const removeBlockedId = (field: ModelPriceFieldDef) =>
   `remove-blocked-${field.field_key}`;
 
+const ADD_BLOCKED_ID = "add-field-blocked";
+const ADD_BLOCKED_REASON = `Your organization has ${MAX_FIELDS} fields of its own, the most allowed. Remove one to add another.`;
+
 const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
   list,
   canEdit,
 }) => {
   const fields = fieldsOf(list);
-  const ownCount = list.fields?.length ?? 0;
+  const atFieldLimit = (list.fields?.length ?? 0) >= MAX_FIELDS;
   const [dialog, setDialog] = useState<DialogTarget>();
   const [removing, setRemoving] = useState<ModelPriceFieldDef>();
   const { send } = useSaveModelPrices();
@@ -168,15 +171,24 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
           nothing.
         </p>
         {canEdit && (
-          <Button
-            variant="outline"
-            size="xs"
-            disabled={ownCount >= MAX_FIELDS}
-            onClick={() => setDialog({})}
-          >
-            <Plus className="mr-1 size-4" />
-            Add field
-          </Button>
+          <TooltipWrapper content={atFieldLimit ? ADD_BLOCKED_REASON : null}>
+            <Button
+              variant="outline"
+              size="xs"
+              aria-disabled={atFieldLimit || undefined}
+              aria-describedby={atFieldLimit ? ADD_BLOCKED_ID : undefined}
+              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              onClick={() => !atFieldLimit && setDialog({})}
+            >
+              <Plus className="mr-1 size-4" />
+              Add field
+            </Button>
+          </TooltipWrapper>
+        )}
+        {canEdit && atFieldLimit && (
+          <span id={ADD_BLOCKED_ID} className="sr-only">
+            {ADD_BLOCKED_REASON}
+          </span>
         )}
       </div>
       <div className="overflow-x-auto rounded-md border">
