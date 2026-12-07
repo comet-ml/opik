@@ -8,7 +8,7 @@ import {
   parsePriceUpload,
   upsertMany,
 } from "@/lib/model-prices";
-import { toExportRows } from "./exportPrices";
+import { toCsvExportRows, toExportRows } from "./exportPrices";
 
 const BUILT_INS = [
   {
@@ -68,6 +68,7 @@ describe("toExportRows", () => {
       cache_write_price_per_1m: "",
       note: "",
       last_updated_at: "",
+      custom_rates: [],
     });
     expect(rowOf("acme-llama").provider).toBe("Any provider");
   });
@@ -99,7 +100,7 @@ describe("toExportRows", () => {
   });
 
   it("changes nothing when the exported file is imported again", () => {
-    const upload = parsePriceCsv(toCsv(toExportRows(catalog)));
+    const upload = parsePriceCsv(toCsv(toCsvExportRows(catalog, [])));
     const { request } = upsertMany(LIST, upload.rows);
 
     expect(upload.errors).toEqual([]);
@@ -127,4 +128,91 @@ describe("toExportRows", () => {
       expect(isSameRow(row, LIST.rows[index])).toBe(true),
     );
   });
+});
+
+describe("custom rates in an export", () => {
+  const FIELDS = [
+    {
+      field_key: "web_search_requests",
+      label: "Web searches",
+      category: "request" as const,
+      unit: "request" as const,
+      rate_per: 1000,
+      part_of: "none" as const,
+    },
+    {
+      field_key: "video_duration_seconds",
+      label: "Video seconds",
+      category: "video" as const,
+      unit: "second" as const,
+      rate_per: 1,
+      part_of: "none" as const,
+      built_in: true,
+    },
+  ];
+  const RATED: ModelPriceList = {
+    ...LIST,
+    rows: [
+      {
+        ...LIST.rows[0],
+        custom_rates: [
+          { field_key: "web_search_requests", rate: "10.00" },
+          { field_key: "video_duration_seconds", rate: "0.5" },
+        ],
+      },
+      {
+        model: "search-only",
+        provider: "",
+        kind: "fixed",
+        custom_rates: [{ field_key: "web_search_requests", rate: "25" }],
+      },
+      ...LIST.rows.slice(1),
+    ],
+  };
+  const ratedCatalog = buildCatalog(BUILT_INS, RATED.rows);
+
+  it("writes each row's rates as the API has them to JSON", () => {
+    const rows = toExportRows(ratedCatalog);
+    expect(rows.find((row) => row.model === "gpt-4o")!.custom_rates).toEqual([
+      { field_key: "web_search_requests", rate: "10.00" },
+      { field_key: "video_duration_seconds", rate: "0.5" },
+    ]);
+    expect(
+      rows.find((row) => row.model === "claude-haiku-4-5")!.custom_rates,
+    ).toEqual([]);
+  });
+
+  it("writes them to one CSV column with the units each rate is quoted per", () => {
+    const rows = toCsvExportRows(ratedCatalog, FIELDS);
+    expect(rows.find((row) => row.model === "gpt-4o")!.custom_rates).toBe(
+      "web_search_requests=10/1000; video_duration_seconds=0.5/1",
+    );
+    expect(rows.find((row) => row.model === "team-model")!.custom_rates).toBe(
+      "",
+    );
+    expect(toCsv(rows).split("\n")[0]).toContain(",custom_rates");
+  });
+
+  it.each([
+    ["CSV", () => parsePriceCsv(toCsv(toCsvExportRows(ratedCatalog, FIELDS)))],
+    [
+      "JSON",
+      () => parsePriceUpload(JSON.stringify(toExportRows(ratedCatalog))),
+    ],
+  ])(
+    "keeps the saved rates when the %s file is imported again",
+    (_, upload) => {
+      const parsed = upload();
+      const { request } = upsertMany(RATED, parsed.rows);
+
+      expect(parsed.errors).toEqual([]);
+      expect(parsed.notes).toContain(
+        "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
+      );
+      expect(request.rows).toHaveLength(RATED.rows.length);
+      request.rows.forEach((row, index) =>
+        expect(isSameRow(row, RATED.rows[index])).toBe(true),
+      );
+    },
+  );
 });

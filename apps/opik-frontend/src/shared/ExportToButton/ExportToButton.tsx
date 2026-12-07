@@ -16,6 +16,8 @@ import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 type ExportToButtonProps = {
   generateFileName: (extension: string) => string;
   getData: () => Array<object> | Promise<Array<object>>;
+  // The rows to write as CSV when they differ from the JSON rows, as nested values don't fit a cell.
+  getCsvData?: () => Array<object> | Promise<Array<object>>;
   disabled: boolean;
   tooltipContent?: string | React.ReactElement;
   buttonVariant?: "outline" | "ghost" | "ghostInverted";
@@ -25,6 +27,7 @@ type ExportToButtonProps = {
 const ExportToButton: React.FC<ExportToButtonProps> = ({
   generateFileName,
   getData,
+  getCsvData,
   disabled,
   tooltipContent,
   buttonVariant = "outline",
@@ -35,10 +38,13 @@ const ExportToButton: React.FC<ExportToButtonProps> = ({
   const { toast } = useToast();
 
   const handleExport = useCallback(
-    async (exportFn: (data: Array<object>) => void) => {
+    async (
+      exportFn: (data: Array<object>) => void,
+      getRows: () => Array<object> | Promise<Array<object>> = getData,
+    ) => {
       setLoading(true);
       try {
-        const mappedRows = await Promise.resolve(getData());
+        const mappedRows = await Promise.resolve(getRows());
         exportFn(mappedRows);
         setOpen(false);
       } catch (error) {
@@ -77,8 +83,8 @@ const ExportToButton: React.FC<ExportToButtonProps> = ({
         ),
         fileName,
       );
-    });
-  }, [handleExport, generateFileName]);
+    }, getCsvData);
+  }, [handleExport, generateFileName, getCsvData]);
 
   const exportJSONHandler = useCallback(() => {
     handleExport((mappedRows: Array<object>) => {
