@@ -98,12 +98,11 @@ class SpanCostCalculatorUnitRatesTest {
                     "prompt_tokens_details.cached_tokens", 8_000, "image_input_tokens", 4_000);
 
             assertThat(total(price, usage)).isEqualByComparingTo("0.02");
-            assertThat(SpanCostCalculator.unitCharges(price, usage)).singleElement().satisfies(charge -> {
-                assertThat(charge.amount()).isEqualTo(4_000);
-                assertThat(charge.billed()).isEqualTo(2_000);
-                assertThat(charge.carved()).isEqualTo(2_000);
-                assertThat(charge.capped()).isTrue();
-            });
+            // The 2,000 carved tokens are credited at the $2.50/1M input rate.
+            assertThat(SpanCostCalculator.unitCharges(price, usage))
+                    .usingRecursiveFieldByFieldElementComparator(BY_VALUE)
+                    .containsExactly(UnitCharge.builder().rate(IMAGE_TOKENS).amount(4_000).billed(2_000).carved(2_000)
+                            .capped(true).cost(new BigDecimal("0.01")).textCredit(new BigDecimal("0.005")).build());
         }
 
         @Test
@@ -114,11 +113,10 @@ class SpanCostCalculatorUnitRatesTest {
                     "prompt_tokens_details.text_tokens", 6_000, "image_input_tokens", 4_000);
 
             assertThat(total(price, usage)).isEqualByComparingTo("0.035");
-            assertThat(SpanCostCalculator.unitCharges(price, usage)).singleElement().satisfies(charge -> {
-                assertThat(charge.carved()).isZero();
-                assertThat(charge.billed()).isEqualTo(4_000);
-                assertThat(charge.capped()).isFalse();
-            });
+            assertThat(SpanCostCalculator.unitCharges(price, usage))
+                    .usingRecursiveFieldByFieldElementComparator(BY_VALUE)
+                    .containsExactly(UnitCharge.builder().rate(IMAGE_TOKENS).amount(4_000).billed(4_000).carved(0)
+                            .capped(false).cost(new BigDecimal("0.02")).textCredit(BigDecimal.ZERO).build());
         }
 
         @Test
@@ -307,14 +305,22 @@ class SpanCostCalculatorUnitRatesTest {
             assertThat(SpanCostCalculator.netUnitCost(GPT_4O_LIKE, usage)).isZero();
         }
 
-        @Test
-        void aRateMustBeValid() {
-            var rate = WEB_SEARCHES.toBuilder();
-            assertThatThrownBy(() -> rate.ratePer(0).build()).isInstanceOf(IllegalArgumentException.class);
-            assertThatThrownBy(() -> rate.ratePer(1).rate(new BigDecimal("-1")).build())
-                    .isInstanceOf(IllegalArgumentException.class);
-            assertThatThrownBy(() -> rate.rate(BigDecimal.ONE).fieldKey(" ").build())
-                    .isInstanceOf(IllegalArgumentException.class);
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        void anInvalidRateIsRejected(String description, UnitRate.UnitRateBuilder rate, String message) {
+            assertThatThrownBy(rate::build)
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(message);
+        }
+
+        static Stream<Arguments> anInvalidRateIsRejected() {
+            return Stream.of(
+                    Arguments.of("rate per 0", WEB_SEARCHES.toBuilder().ratePer(0),
+                            "A unit rate is quoted per one or more units: 'web_search_requests'"),
+                    Arguments.of("negative rate", WEB_SEARCHES.toBuilder().rate(new BigDecimal("-1")),
+                            "A unit rate can't be negative: 'web_search_requests'"),
+                    Arguments.of("blank key", WEB_SEARCHES.toBuilder().fieldKey(" "),
+                            "A unit rate needs a usage key"));
         }
 
         private static BigDecimal textCost(ModelPrice price, SpanUsage usage) {
@@ -330,7 +336,7 @@ class SpanCostCalculatorUnitRatesTest {
     @Nested
     class EveryPriceFileModel {
 
-        private static final long EVERYTHING = 1_000_000_000L;
+        private static final int EVERYTHING = 1_000_000_000;
 
         @Test
         void carvingEveryTextTokenOutForFreeNeverGoesNegative() {
@@ -349,8 +355,8 @@ class SpanCostCalculatorUnitRatesTest {
                 ModelPrice carved = withRates(price, allInput, allOutput);
                 for (UsageCases.UsageCase usageCase : cases) {
                     var usage = new HashMap<>(usageCase.usage());
-                    usage.put("carve_all_input", (int) Math.min(EVERYTHING, Integer.MAX_VALUE));
-                    usage.put("carve_all_output", (int) Math.min(EVERYTHING, Integer.MAX_VALUE));
+                    usage.put("carve_all_input", EVERYTHING);
+                    usage.put("carve_all_output", EVERYTHING);
                     SpanUsage spanUsage = SpanUsageFactory.create(usageCase.provider(), Map.copyOf(usage));
                     BigDecimal before = price.calculator().apply(price, spanUsage);
                     BigDecimal after = total(carved, spanUsage);
