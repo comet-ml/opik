@@ -252,6 +252,7 @@ class ModelPricesResourceCustomRatesTest {
                 .cost("25")
                 .textCredit("0")
                 .capped(false)
+                .source(CostSource.ORGANIZATION)
                 .build());
     }
 
@@ -400,6 +401,7 @@ class ModelPricesResourceCustomRatesTest {
                 .cost("0.12")
                 .textCredit("0.003")
                 .capped(false)
+                .source(CostSource.ORGANIZATION)
                 .build();
         assertThat(resolution.unitLines()).containsExactly(audioLine);
         assertReconciles(resolution, new BigDecimal("0.01"));
@@ -435,6 +437,7 @@ class ModelPricesResourceCustomRatesTest {
                 .cost("0.01")
                 .textCredit("0.015")
                 .capped(false)
+                .source(CostSource.ORGANIZATION)
                 .build());
         assertReconciles(resolution, new BigDecimal("0.765"));
     }
@@ -458,6 +461,7 @@ class ModelPricesResourceCustomRatesTest {
                 .cost("0.4")
                 .textCredit("0")
                 .capped(false)
+                .source(CostSource.ORGANIZATION)
                 .build());
         assertReconciles(resolution, BigDecimal.ZERO);
     }

@@ -28,6 +28,9 @@ class ModelPriceExplainer {
         PricedCost priced = CostService.price(request.model(), request.provider(), usage, null, layers);
         Optional<ModelPriceResolver.PriceMatch> match = ModelPriceResolver.resolve(request.model(),
                 request.provider(), layers);
+        String provider = ProviderRegistry.resolve(request.provider(), request.model()).orElse(null);
+        SpanUsage spanUsage = SpanUsageFactory.create(provider, usage);
+        int tierBasis = SpanCostCalculator.tierBasis(spanUsage);
         return CustomModelPriceResolution.builder()
                 .model(request.model())
                 .provider(request.provider())
@@ -35,8 +38,8 @@ class ModelPriceExplainer {
                 .costSource(priced.source())
                 .listVersion(layers.getListVersion())
                 .match(match.map(ModelPriceExplainer::matchOf).orElse(null))
-                .lines(match.map(ModelPriceExplainer::linesOf).orElse(List.of()))
-                .unitLines(match.map(found -> unitLinesOf(request, usage, found.price(), layers))
+                .lines(match.map(found -> linesOf(found, tierBasis)).orElse(List.of()))
+                .unitLines(match.map(found -> unitLinesOf(spanUsage, found.price(), layers))
                         .filter(lines -> !lines.isEmpty())
                         .orElse(null))
                 .build();
@@ -51,34 +54,38 @@ class ModelPriceExplainer {
                 .build();
     }
 
-    private List<CustomModelPriceLine> linesOf(ModelPriceResolver.PriceMatch match) {
+    // Rates at the tier the usage's prompt size picks, so a long prompt's lines add up to its cost.
+    private List<CustomModelPriceLine> linesOf(ModelPriceResolver.PriceMatch match, int tierBasis) {
         CustomModelPrice decidingRow = fixedRowOf(match);
         ModelPrice price = match.price();
         return List.of(
-                line("input", price.inputPrice(), decidingRow, CustomModelPrice::inputPerMillion),
-                line("output", price.outputPrice(), decidingRow, CustomModelPrice::outputPerMillion),
-                line("cache_read", price.cacheReadInputTokenPrice(), decidingRow,
+                line("input", price.effectiveInputPrice(tierBasis), decidingRow, CustomModelPrice::inputPerMillion),
+                line("output", price.effectiveOutputPrice(tierBasis), decidingRow,
+                        CustomModelPrice::outputPerMillion),
+                line("cache_read", price.effectiveCacheReadInputTokenPrice(tierBasis), decidingRow,
                         CustomModelPrice::cacheReadPerMillion),
-                line("cache_write", price.cacheCreationInputTokenPrice(), decidingRow,
+                line("cache_write", price.effectiveCacheCreationInputTokenPrice(tierBasis), decidingRow,
                         CustomModelPrice::cacheWritePerMillion));
     }
 
     // Each line's cost is part of the cost above: a built-in slice's inside the calculator's cost, a unit rate's on
-    // top of it. Slices come first, as unit carve-outs take from what they leave.
-    private List<CustomModelPriceUnitLine> unitLinesOf(CustomModelPriceResolveRequest request,
-            Map<String, Integer> usage, ModelPrice price, PriceLayers layers) {
+    // top of it. Slices come first, as unit carve-outs take from what they leave. Slices still at Opik's rate show
+    // too once the row has custom rates, so the lines next to them add up.
+    private List<CustomModelPriceUnitLine> unitLinesOf(SpanUsage spanUsage, ModelPrice price, PriceLayers layers) {
         if (!price.hasUnitRates() && price.customBuiltInRates().isEmpty()) {
             return List.of();
         }
-        String provider = ProviderRegistry.resolve(request.provider(), request.model()).orElse(null);
-        SpanUsage spanUsage = SpanUsageFactory.create(provider, usage);
-        return Stream.concat(SpanCostCalculator.builtInRateCharges(price, spanUsage).stream(),
-                SpanCostCalculator.unitCharges(price, spanUsage).stream())
-                .map(charge -> unitLine(charge, layers))
-                .toList();
+        Stream<CustomModelPriceUnitLine> slices = SpanCostCalculator.builtInSliceCharges(price, spanUsage).stream()
+                .map(charge -> unitLine(charge, layers,
+                        price.customBuiltInRates().contains(charge.rate().fieldKey())
+                                ? CostSource.ORGANIZATION
+                                : CostSource.BUILT_IN));
+        Stream<CustomModelPriceUnitLine> units = SpanCostCalculator.unitCharges(price, spanUsage).stream()
+                .map(charge -> unitLine(charge, layers, CostSource.ORGANIZATION));
+        return Stream.concat(slices, units).toList();
     }
 
-    private CustomModelPriceUnitLine unitLine(UnitCharge charge, PriceLayers layers) {
+    private CustomModelPriceUnitLine unitLine(UnitCharge charge, PriceLayers layers, CostSource source) {
         UnitRate rate = charge.rate();
         ModelPriceField field = layers.field(rate.fieldKey());
         Optional<BuiltInPricedField> builtIn = ModelPriceField.builtIn(rate.fieldKey());
@@ -100,6 +107,7 @@ class ModelPriceExplainer {
                 .cost(plain(charge.cost()))
                 .textCredit(plain(charge.textCredit()))
                 .capped(charge.capped())
+                .source(source)
                 .build();
     }
 

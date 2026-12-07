@@ -218,6 +218,8 @@ export interface ModelPriceUnitLine {
   // What the carved tokens had cost as text, taken off the token cost, in USD.
   text_credit: string;
   capped: boolean;
+  // built_in for an audio or reasoning slice still at Opik's rate, listed so the lines next to it add up.
+  source?: PriceSource;
 }
 
 export interface ModelPriceResolveBatch {

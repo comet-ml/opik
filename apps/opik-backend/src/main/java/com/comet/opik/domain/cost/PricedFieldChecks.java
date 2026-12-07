@@ -174,10 +174,11 @@ class PricedFieldChecks {
         for (int i = 0; i < nodes.size(); i++) {
             String path = "%s[%d]".formatted(FIELDS, i);
             parseField(path, nodes.get(i), errors).ifPresent(field -> {
-                Integer first = firstByKey.putIfAbsent(field.fieldKey(), fields.size());
+                // Keys that differ only by case read as the same field to anyone choosing one.
+                Integer first = firstByKey.putIfAbsent(field.fieldKey().toLowerCase(Locale.ROOT), fields.size());
                 if (first != null) {
                     errors.add(problem(null, path + "." + FIELD_KEY, Code.DUPLICATE_FIELD,
-                            "Another field already reads '%s'".formatted(field.fieldKey())));
+                            "Another field already reads '%s'".formatted(fields.get(first).fieldKey())));
                 } else {
                     fields.add(field);
                 }
