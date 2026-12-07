@@ -104,10 +104,8 @@ class SpanCostCalculator {
                         buckets.reasoningTokens()));
     }
 
-    /**
-     * How OpenAI's usage splits into the buckets it bills. Audio and reasoning are subsets of the prompt and
-     * completion, split out only when they have a rate of their own; otherwise they bill as text.
-     */
+    // Audio and reasoning are subsets of the prompt and completion, split out only when they have a rate of their own;
+    // otherwise they bill as text.
     private record OpenAiBuckets(long textPromptTokens, long audioPromptTokens, long standardCompletionTokens,
             long audioCompletionTokens, long reasoningTokens) {
 
@@ -161,9 +159,8 @@ class SpanCostCalculator {
     }
 
     /**
-     * What each of the price's {@link UnitRate unit rates} adds to the span, in key order. A plain rate bills the amount
-     * its key carries. A carve-out (a rate counted inside input or output tokens) takes its tokens out of what that side
-     * bills at the text rate, after the built-in audio and reasoning slices, and bills them at its own rate instead:
+     * A carve-out takes its tokens out of what its side bills at the text rate, after the built-in audio and reasoning
+     * slices, and bills them at its own rate instead:
      * <ul>
      * <li>The side is the text remainder the usage format already bills at the text rate: OpenAI's prompt less cache and
      * audio, and completion less audio and reasoning; Anthropic's and Bedrock's uncached input and output; Gemini's prompt
@@ -218,15 +215,14 @@ class SpanCostCalculator {
         return List.copyOf(charges);
     }
 
-    /** The net cost the price's unit rates add to the calculator's cost; 0 for a price without them. */
     public static BigDecimal unitCost(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
         return unitCharges(modelPrice, usage).stream()
                 .map(UnitCharge::netCost)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
-    // amount × rate ÷ ratePer. The division is the only inexact step (a rate per 60 seconds), so it is done last and
-    // rounded to 34 digits rather than throwing, which would price the whole span at 0.
+    // The division is the only inexact step (a rate per 60 seconds), so it is done last and rounded to 34 digits rather
+    // than throwing, which would price the whole span at 0.
     private static BigDecimal unitCost(UnitRate rate, long billed) {
         BigDecimal total = rate.rate().multiply(BigDecimal.valueOf(billed));
         return rate.ratePer() == 1
@@ -234,13 +230,7 @@ class SpanCostCalculator {
                 : total.divide(BigDecimal.valueOf(rate.ratePer()), MathContext.DECIMAL128);
     }
 
-    /**
-     * One side of the text charge a carve-out can take tokens from.
-     *
-     * @param tokens   what the side bills at the text rate
-     * @param rate     that text rate, at the span's prompt tier
-     * @param carvable false when the side never held other tokens, so a carve-out takes nothing from it
-     */
+    // carvable is false when the side never held other tokens, so a carve-out takes nothing from it.
     private record TextSide(long tokens, @NonNull BigDecimal rate, boolean carvable) {
         static final TextSide NONE = new TextSide(0, BigDecimal.ZERO, false);
 
