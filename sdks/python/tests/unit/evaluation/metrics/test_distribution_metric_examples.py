@@ -20,7 +20,16 @@ from typing import Callable, Dict, List, Type
 
 import pytest
 
-from opik.evaluation.metrics import JSDistance, JSDivergence, KLDivergence
+from opik.evaluation.metrics import (
+    GLEU,
+    ROUGE,
+    AggregatedMetric,
+    ChrF,
+    ConversationDegenerationMetric,
+    JSDistance,
+    JSDivergence,
+    KLDivergence,
+)
 
 SKIP_DIRECTIVE = re.compile(r"[ \t]*#[ \t]*doctest:[ \t]*\+SKIP")
 
@@ -49,9 +58,22 @@ def _example_block(metric_class: Type[object]) -> str:
 
 
 @pytest.mark.parametrize(
-    "metric_class", [JSDivergence, JSDistance, KLDivergence], ids=lambda c: c.__name__
+    "metric_class",
+    [
+        JSDivergence,
+        JSDistance,
+        KLDivergence,
+        # Same drift outside distribution_metrics.py: GLEU, ChrF and
+        # ConversationDegenerationMetric printed values they never return, and
+        # the AggregatedMetric example raised TypeError on its first statement.
+        GLEU,
+        ChrF,
+        ConversationDegenerationMetric,
+        AggregatedMetric,
+    ],
+    ids=lambda c: c.__name__,
 )
-def test_distribution_metric_docstring_example__run_as_written__matches_printed_value(
+def test_metric_docstring_example__run_as_written__matches_printed_value(
     metric_class: Type[object],
 ) -> None:
     source = _example_block(metric_class) + "\n"
@@ -163,3 +185,11 @@ def test_distribution_metric_score__documented_case__matches_the_definition(
     ), (
         f"{metric_class.__name__} returned {result.value} for {output!r} vs {reference!r}"
     )
+
+
+def test_rouge_docstring__every_documented_rouge_type__is_accepted() -> None:
+    documented = re.findall(r'-\s+"(rouge\w+)"', ROUGE.__doc__ or "")
+    assert len(documented) == 4, documented
+
+    for rouge_type in documented:
+        ROUGE(rouge_type=rouge_type, track=False)
