@@ -2800,6 +2800,24 @@ describe("CostCenterTab", () => {
       );
     });
 
+    it("shows the rate example only for a whole number of units", () => {
+      withRates();
+      openFields();
+
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+      const ratePer = screen.getByLabelText("Rates are quoted per");
+
+      fireEvent.change(ratePer, { target: { value: "1000" } });
+      expect(ratePer).toHaveAccessibleDescription(
+        /^A rate of \$10 means \$10 per/,
+      );
+
+      fireEvent.change(ratePer, { target: { value: "0" } });
+      expect(ratePer).toHaveAccessibleDescription(
+        "A whole number, like 1 or 1000.",
+      );
+    });
+
     it("links a field's problem to its input", () => {
       withRates();
       openFields();

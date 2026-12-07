@@ -17,6 +17,7 @@ import {
   ModelPriceList,
   ModelPriceProblem,
   PART_OF_LABELS,
+  MAX_RATE_PER,
   PRICED_FIELD_CATEGORIES,
   PRICED_FIELD_CATEGORY_LABELS,
   PRICED_FIELD_UNITS,
@@ -183,9 +184,12 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
     value: partOf,
     label: PART_OF_LABELS[partOf],
   }));
-  const quotedPer = Number.isInteger(next.rate_per)
-    ? describeRatePer(next.rate_per, next.unit)
-    : undefined;
+  const quotedPer =
+    Number.isInteger(next.rate_per) &&
+    next.rate_per > 0 &&
+    next.rate_per <= MAX_RATE_PER
+      ? describeRatePer(next.rate_per, next.unit)
+      : undefined;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
