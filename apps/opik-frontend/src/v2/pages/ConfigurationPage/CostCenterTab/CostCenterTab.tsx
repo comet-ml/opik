@@ -45,7 +45,7 @@ import CostCenterHeader from "./CostCenterHeader";
 import useSaveModelPrices from "./useSaveModelPrices";
 import { useToast } from "@/ui/use-toast";
 import HistorySheet from "./HistorySheet";
-import { toExportRows } from "./exportPrices";
+import { toCsvExportRows, toExportRows } from "./exportPrices";
 import PricesTable, {
   DEFAULT_COLUMNS_ORDER,
   DEFAULT_SELECTED_COLUMNS,
@@ -464,6 +464,7 @@ const CostCenterTab: React.FC = () => {
             disabled={visible.length === 0}
             tooltipContent="Nothing to export"
             getData={() => toExportRows(sorted)}
+            getCsvData={() => toCsvExportRows(sorted)}
             generateFileName={(extension) => `model-prices.${extension}`}
           />
           <ColumnsButton

@@ -287,9 +287,10 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                   <code>priced_like</code> for an alias, like{" "}
                   <code>gpt-4o on openai</code>, and an optional{" "}
                   <code>note</code>. Rows whose <code>type</code> is Default are
-                  skipped, because they use the built-in price. Other columns
-                  are ignored. The file Export as JSON writes works the same
-                  way.
+                  skipped, because they use the built-in price. An empty cell
+                  clears that price or note of a saved model, and a column left
+                  out keeps it. Other columns are ignored. The file Export as
+                  JSON writes works the same way.
                 </p>
               </ExpandableHint>
               {parseErrors.length > 0 && (

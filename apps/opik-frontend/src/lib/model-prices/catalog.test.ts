@@ -12,6 +12,7 @@ import {
   describeBatchProblem,
   describePerToken,
   describeRowLimit,
+  errorsForRow,
   followInheritedCache,
   overrideFields,
   problemsForRow,
@@ -819,6 +820,47 @@ describe("saving one model", () => {
     expect(problemsForRow(problems, 2).map((p) => p.message)).toEqual([
       "mine",
       "list",
+    ]);
+  });
+
+  it("keeps the errors of other rows too, named after the row they are on", () => {
+    const rows = [
+      { model: "gpt-5", provider: "openai", kind: "fixed" as const },
+      {
+        model: "team-model",
+        provider: "gateway",
+        kind: "alias" as const,
+        alias_of: { model: "acme" },
+      },
+    ];
+    const errors = [
+      {
+        row: 1,
+        field: "alias_of",
+        code: "alias_target_unpriced",
+        message: "Neither the built-in prices nor these rows price 'acme'",
+      },
+      { row: 0, field: "input_price", code: "a", message: "mine" },
+      { row: 7, field: null, code: "b", message: "no such row" },
+    ];
+
+    expect(errorsForRow(errors, 0, rows)).toEqual([
+      {
+        row: null,
+        field: null,
+        code: "alias_target_unpriced",
+        message:
+          "team-model on gateway: Neither the built-in prices nor these rows price 'acme'",
+      },
+      errors[1],
+      { row: null, field: null, code: "b", message: "no such row" },
+    ]);
+    expect(
+      errorsForRow(errors, -1, rows).map((error) => error.message),
+    ).toEqual([
+      "team-model on gateway: Neither the built-in prices nor these rows price 'acme'",
+      "gpt-5 on openai: mine",
+      "no such row",
     ]);
   });
 });

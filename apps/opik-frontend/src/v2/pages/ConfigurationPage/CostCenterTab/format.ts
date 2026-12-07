@@ -1,9 +1,6 @@
 import { CatalogType } from "@/lib/model-prices";
-import { TagProps } from "@/ui/tag";
 import { PROVIDERS } from "@/constants/providers";
 import { PROVIDER_TYPE } from "@/types/providers";
-
-export { PRICE_UNIT_SUFFIX, formatPrice } from "@/shared/CostBreakdown/format";
 
 export const RESTORE_DEFAULTS_LABEL = "Restore all defaults";
 export const DELETE_MODEL_LABEL = "Delete model";
@@ -21,13 +18,6 @@ export const providerIconOf = (provider: string) => {
     provider.startsWith(prefix),
   );
   return PROVIDERS[(family ? family[1] : provider) as PROVIDER_TYPE]?.icon;
-};
-
-export const TYPE_TAG_VARIANT: Record<CatalogType, TagProps["variant"]> = {
-  default: "gray",
-  override: "yellow",
-  custom: "green",
-  alias: "blue",
 };
 
 export const TYPE_DESCRIPTIONS: Record<CatalogType, string> = {

@@ -13,6 +13,7 @@ import com.comet.opik.infrastructure.inference.Answer;
 import com.comet.opik.infrastructure.inference.DecideRequest;
 import com.comet.opik.infrastructure.inference.DecideResponse;
 import com.comet.opik.infrastructure.inference.InferenceClient;
+import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.inference.Question;
 import com.comet.opik.utils.JsonUtils;
 import io.dropwizard.util.Duration;
@@ -126,10 +127,9 @@ class GuardrailsValidationServiceTest {
         verifyNoInteractions(inference, models);
     }
 
-    // The model is read from the models cache, never MySQL, and only a usable one reaches the check, which fails
-    // closed while opik-inference serves no fine-tuned models.
+    // The model is read from the models cache, never MySQL, and only a usable one reaches the check.
     @Test
-    void modelRuleNeedsAUsableModelOfTheWorkspaceAndFailsClosedUntilServed() {
+    void modelRuleNeedsAUsableModelOfTheWorkspace() {
         var modelId = ID_GENERATOR.generateId();
         var request = request(
                 descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId)),
@@ -148,17 +148,109 @@ class GuardrailsValidationServiceTest {
                 .hasMessage(
                         "Guardrail model has no completed training run yet, field 'validations[0].config.model_id'");
 
+        verifyNoInteractions(inference);
+    }
+
+    // The model rule is the model's prompt as a noul question, answered by its serving run, in the same call as the
+    // other checks, and judged like the prompt rule.
+    @Test
+    void modelRuleAsksTheModelsPromptThroughItsServingRun() {
+        var modelId = ID_GENERATOR.generateId();
+        var runId = ID_GENERATOR.generateId();
+        when(models.findForCheck(WORKSPACE_ID, modelId))
+                .thenReturn(GuardrailModelCheck.builder()
+                        .id(modelId)
+                        .prompt("Does the text promise a refund?")
+                        .servingRunId(runId)
+                        .build());
+        when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of(
+                "0.custom", noul(0.8),
+                "1.injection", noul(0.1)))));
+        var request = request(
+                descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId)),
+                descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+
+        var response = validate(request);
+
+        assertThat(response.validationPassed()).isFalse();
+        var custom = response.validations().getFirst();
+        assertThat(custom.type()).isEqualTo(GuardrailType.CUSTOM_CLASSIFIER);
+        assertThat(custom.validationPassed()).isFalse();
+        assertThat(custom.validationConfig()).isEqualTo(request.validations().getFirst().config());
+        assertThat(custom.validationDetails().path("score").asDouble()).isEqualTo(0.8);
+        assertThat(custom.validationDetails().path("run_id").asText()).isEqualTo(runId.toString());
+        assertThat(response.validations().getLast().validationPassed()).isTrue();
+
+        var captor = ArgumentCaptor.forClass(DecideRequest.class);
+        verify(inference).decide(captor.capture(), any());
+        assertThat(captor.getValue().questions().keySet()).containsExactly("0.custom", "1.injection");
+        assertThat(captor.getValue().questions().get("0.custom"))
+                .isInstanceOfSatisfying(Question.NoulQuestion.class, question -> {
+                    assertThat(question.instructions().asText()).isEqualTo("Does the text promise a refund?");
+                    assertThat(question.criteria()).isNull();
+                    assertThat(question.fineTunedModel())
+                            .isEqualTo(Question.FineTunedModel.builder().runId(runId).build());
+                });
+        assertThat(captor.getValue().questions().get("1.injection"))
+                .isInstanceOfSatisfying(Question.NoulQuestion.class,
+                        question -> assertThat(question.fineTunedModel()).isNull());
+    }
+
+    // A cell that serves no fine-tuned models, or has no model at the run's folder, refuses the question as an
+    // invalid_request naming the field: the request fails closed with that reason, not the generic one.
+    @Test
+    void modelRuleRefusedByTheCellFailsClosedWithTheReason() {
+        var modelId = ID_GENERATOR.generateId();
         when(models.findForCheck(WORKSPACE_ID, modelId))
                 .thenReturn(GuardrailModelCheck.builder()
                         .id(modelId)
                         .prompt("Does the text promise a refund?")
                         .servingRunId(ID_GENERATOR.generateId())
                         .build());
+        var refusal = Mockito.mock(InferenceException.class);
+        when(refusal.getCode()).thenReturn("invalid_request");
+        when(refusal.getServiceMessage())
+                .thenReturn("questions.0.custom.fine_tuned_model: this cell does not serve fine-tuned models yet");
+        when(inference.decide(any(), any())).thenReturn(Mono.error(refusal));
+        var request = request(descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId)));
+
         assertThatThrownBy(() -> validate(request))
                 .isInstanceOf(ServiceUnavailableException.class)
-                .hasMessage(GuardrailsValidationServiceImpl.MODEL_CHECKS_UNAVAILABLE_MESSAGE);
+                .hasMessage(GuardrailsValidationServiceImpl.MODEL_CHECKS_UNAVAILABLE_MESSAGE)
+                .hasCause(refusal);
+    }
 
-        verifyNoInteractions(inference);
+    // Any other refusal, a code opik-inference marks as not retryable, says a retry will not help either, without the
+    // model wording; an outage, a retryable code, keeps the message that says to retry.
+    @Test
+    void refusalAndOutageFailClosedWithTheirOwnMessages() {
+        var request = request(descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+        var refusal = Mockito.mock(InferenceException.class);
+        when(refusal.getCode()).thenReturn("input_too_long");
+        when(inference.decide(any(), any())).thenReturn(Mono.error(refusal));
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessage(GuardrailsValidationServiceImpl.REFUSED_MESSAGE)
+                .hasCause(refusal);
+
+        var outage = Mockito.mock(InferenceException.class);
+        when(outage.getCode()).thenReturn("overloaded");
+        when(outage.isRetryable()).thenReturn(true);
+        when(inference.decide(any(), any())).thenReturn(Mono.error(outage));
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessage(GuardrailsValidationServiceImpl.UNAVAILABLE_MESSAGE)
+                .hasCause(outage);
+
+        // The client marks a call that ran out of time as not retryable, but it is no refusal: retry later.
+        var timeout = Mockito.mock(InferenceException.class);
+        when(timeout.getCode()).thenReturn(InferenceException.OUT_OF_TIME);
+        when(timeout.isOutOfTime()).thenReturn(true);
+        when(inference.decide(any(), any())).thenReturn(Mono.error(timeout));
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessage(GuardrailsValidationServiceImpl.UNAVAILABLE_MESSAGE)
+                .hasCause(timeout);
     }
 
     static Stream<Arguments> rejectedCustomClassifierConfigs() {

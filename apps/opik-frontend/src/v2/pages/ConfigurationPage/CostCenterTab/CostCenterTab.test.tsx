@@ -1582,7 +1582,46 @@ describe("CostCenterTab", () => {
       expect(
         await screen.findByText("input_price is over 100000 per 1M tokens"),
       ).toBeVisible();
-      expect(screen.queryByText("someone else's row")).toBeNull();
+      expect(
+        screen.getByText("acme-llama-70b on any provider: someone else's row"),
+      ).toBeVisible();
+    });
+
+    it("says why deleting a model failed when an alias still prices like it", async () => {
+      mutateAsync.mockRejectedValue({
+        response: {
+          status: 422,
+          data: {
+            errors: [
+              {
+                row: 1,
+                field: "alias_of",
+                code: "alias_target_unpriced",
+                message:
+                  "Neither the built-in prices nor these rows price 'acme-llama-70b' on any provider",
+              },
+            ],
+            warnings: [],
+          },
+        },
+      });
+      renderTab(ADMIN);
+
+      openRow("acme-llama-70b");
+      fireEvent.click(screen.getByRole("button", { name: /Delete model/ }));
+      fireEvent.click(
+        within(
+          screen.getByRole("dialog", { name: "Delete acme-llama-70b" }),
+        ).getByRole("button", { name: "Delete model" }),
+      );
+
+      expect(
+        await screen.findByText(
+          "team-model on gateway: Neither the built-in prices nor these rows price 'acme-llama-70b' on any provider",
+        ),
+      ).toBeVisible();
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      expect(mutateAsync.mock.lastCall![0].dryRun).toBe(true);
     });
 
     it("says in the drawer, not in a toast over its buttons, why a save failed", async () => {

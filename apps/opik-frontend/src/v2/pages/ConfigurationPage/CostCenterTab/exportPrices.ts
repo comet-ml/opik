@@ -1,3 +1,4 @@
+import mapValues from "lodash/mapValues";
 import {
   ANY_PROVIDER_LABEL,
   CATALOG_TYPE_LABELS,
@@ -6,6 +7,7 @@ import {
   PriceField,
   canonicalPrice,
   describeAliasTarget,
+  escapeCsvFormula,
 } from "@/lib/model-prices";
 
 // An organization row writes only the rates it sets itself. Writing the
@@ -39,3 +41,6 @@ export const toExportRows = (entries: CatalogEntry[]) =>
     row.last_updated_at = entry.lastUpdatedAt ?? "";
     return row;
   });
+
+export const toCsvExportRows = (entries: CatalogEntry[]) =>
+  toExportRows(entries).map((row) => mapValues(row, escapeCsvFormula));
