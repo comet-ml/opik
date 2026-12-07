@@ -142,10 +142,6 @@ public class CustomModelPriceValidator {
     private record RowKey(@NonNull String modelName, @NonNull String provider) {
     }
 
-    public Result validate(@NonNull List<JsonNode> rows) {
-        return validate(rows, null, true);
-    }
-
     /**
      * {@code fields} null leaves the saved fields as they are. With custom rates off, a request that sends fields or
      * sets a rate on any row is rejected; an empty {@code custom_rates} is accepted, as it is what a listed row reads
