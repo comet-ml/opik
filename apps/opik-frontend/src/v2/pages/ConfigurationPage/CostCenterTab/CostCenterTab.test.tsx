@@ -2469,9 +2469,16 @@ describe("CostCenterTab", () => {
       expect(within(panel).getByText("Audio input tokens")).toBeInTheDocument();
       expect(within(panel).getByText("Built-in")).toBeInTheDocument();
       expect(within(panel).getByText("1 model")).toBeInTheDocument();
-      expect(
-        within(panel).getByRole("button", { name: "Remove Web searches" }),
-      ).toBeDisabled();
+      expect(within(panel).getByText("gpt-4o on openai")).toBeVisible();
+      const remove = within(panel).getByRole("button", {
+        name: "Remove Web searches",
+      });
+      expect(remove).toHaveAttribute("aria-disabled", "true");
+      expect(remove).toHaveAccessibleDescription(
+        "Rated on gpt-4o on openai. Remove its rates from those models first.",
+      );
+      fireEvent.click(remove);
+      expect(screen.queryByText("Remove Web searches?")).toBeNull();
       expect(
         within(panel).queryByRole("button", {
           name: "Edit Audio input tokens",
@@ -2522,6 +2529,233 @@ describe("CostCenterTab", () => {
       expect(request.rows[0].custom_rates).toEqual([
         { field_key: "web_search_requests", rate: "10" },
       ]);
+    });
+
+    const IMAGES = {
+      ...WEB_SEARCH,
+      id: "field-2",
+      field_key: "image_count",
+      label: "Images",
+    };
+    const openFields = () => {
+      renderTab(ADMIN);
+      fireEvent.click(screen.getByText("Priced fields"));
+      return screen.getByTestId("priced-fields-panel");
+    };
+    const refuse = (code: string, message: string) =>
+      mutateAsync.mockRejectedValue({
+        response: {
+          status: 422,
+          data: {
+            errors: [{ row: null, field: "fields", code, message }],
+            warnings: [],
+          },
+        },
+      });
+
+    it("describes built-in fields as billed at Opik's price or inside the tokens", () => {
+      withRates();
+      listState.current = {
+        ...(listState.current as ModelPriceList),
+        built_in_fields: [
+          { ...AUDIO, part_of: "none" },
+          {
+            field_key: "video_duration_seconds",
+            label: "Video seconds",
+            category: "video",
+            unit: "second",
+            rate_per: 1,
+            part_of: "none",
+          },
+        ],
+      };
+      const panel = openFields();
+
+      const rowFor = (label: string) =>
+        within(panel).getByText(label).closest("tr")!;
+      expect(rowFor("Audio input tokens")).toHaveTextContent(
+        "Part of the input tokens",
+      );
+      expect(rowFor("Video seconds")).toHaveTextContent(
+        "Opik's built-in price unless a model sets a rate",
+      );
+      expect(rowFor("Web searches")).toHaveTextContent("Billed on its own");
+      expect(panel).toHaveTextContent(
+        "a built-in field bills at Opik's built-in price, and your own fields cost nothing",
+      );
+    });
+
+    it("lists every model rating a field without hover", () => {
+      withRates();
+      const loaded = listState.current as ModelPriceList;
+      const rated = (model: string) => ({
+        ...LIST.rows[1],
+        id: model,
+        model,
+        custom_rates: [{ field_key: "web_search_requests", rate: "1" }],
+      });
+      listState.current = {
+        ...loaded,
+        rows: [...loaded.rows, rated("m-2"), rated("m-3"), rated("m-4")],
+      };
+      const panel = openFields();
+
+      const cell = within(panel).getByText("4 models").closest("td")!;
+      const more = within(cell).getByRole("button", { name: "and 1 more" });
+      expect(cell).not.toHaveTextContent("m-4");
+      fireEvent.click(more);
+      expect(cell).toHaveTextContent(
+        "gpt-4o on openai, m-2 on any provider, m-3 on any provider, m-4 on any provider",
+      );
+    });
+
+    it("names the field and its models when the backend refuses a removal", async () => {
+      withRates();
+      listState.current = {
+        ...(listState.current as ModelPriceList),
+        fields: [WEB_SEARCH, IMAGES],
+      };
+      refuse(
+        "rate_field_in_use",
+        "'image_count' is still rated on rows 2 (acme-llama-70b): remove those rates in the same save",
+      );
+      refetch.mockResolvedValue({
+        data: {
+          ...LIST,
+          rows: [
+            {
+              ...LIST.rows[1],
+              custom_rates: [{ field_key: "image_count", rate: "1" }],
+            },
+          ],
+        },
+      });
+      const panel = openFields();
+
+      fireEvent.click(
+        within(panel).getByRole("button", { name: "Remove Images" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Remove field" }));
+
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: "Field not removed",
+            description:
+              "Images is still rated on acme-llama-70b on any provider. Remove its rates from those models first.",
+          }),
+        ),
+      );
+    });
+
+    it("locks how a rated field is billed and keeps its name editable", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      openFields();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Edit Web searches" }),
+      );
+
+      expect(
+        screen.getByText(
+          "Rated on 1 model; remove its rates to change how it's billed.",
+        ),
+      ).toBeVisible();
+      const ratePer = screen.getByLabelText("Rates are quoted per");
+      expect(ratePer).toBeDisabled();
+      expect(ratePer).toHaveAccessibleDescription(
+        expect.stringContaining("remove its rates to change how it's billed"),
+      );
+      expect(
+        screen.getByRole("combobox", { name: "Counted in" }),
+      ).toBeDisabled();
+      expect(screen.getByRole("combobox", { name: "Category" })).toBeEnabled();
+      fireEvent.change(screen.getByLabelText("Name"), {
+        target: { value: "Searches" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save field" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(mutateAsync.mock.lastCall![0].request.fields[0]).toEqual(
+        expect.objectContaining({ label: "Searches", rate_per: 1000 }),
+      );
+    });
+
+    it("shows the backend's in-use refusal of an edit without row numbers", async () => {
+      withRates();
+      listState.current = {
+        ...(listState.current as ModelPriceList),
+        fields: [WEB_SEARCH, IMAGES],
+      };
+      refuse("field_in_use_billing", "'image_count' is rated on rows 3");
+      openFields();
+
+      fireEvent.click(screen.getByRole("button", { name: "Edit Images" }));
+      fireEvent.change(screen.getByLabelText("Rates are quoted per"), {
+        target: { value: "1" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save field" }));
+
+      expect(
+        await screen.findByText(
+          "Models rate this field; remove its rates to change how it's billed.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByText(/rows 3/)).toBeNull();
+    });
+
+    it("offers counting a field in the input or output tokens only for tokens", () => {
+      withRates();
+      openFields();
+
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+      expect(screen.queryByRole("combobox", { name: "Billing" })).toBeNull();
+
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "Counted in" }), {
+        key: "Enter",
+      });
+      fireEvent.keyDown(screen.getByRole("option", { name: "tokens" }), {
+        key: "Enter",
+      });
+
+      expect(screen.getByRole("combobox", { name: "Billing" })).toBeEnabled();
+    });
+
+    it("links a field's problem to its input", () => {
+      withRates();
+      openFields();
+
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+      fireEvent.change(screen.getByLabelText("Usage key"), {
+        target: { value: "image_count" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+
+      const name = screen.getByLabelText("Name");
+      expect(name).toHaveAttribute("aria-invalid", "true");
+      expect(name).toHaveAccessibleDescription("Enter a name");
+    });
+
+    it("labels a rate's field picker and links its problem to the rate", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      const section = screen.getByTestId("custom-rates");
+      expect(
+        within(section).getByRole("combobox", { name: "Field" }),
+      ).toHaveTextContent("Web searches");
+      const rate = within(section).getByRole("textbox", {
+        name: "Rate for Web searches",
+      });
+      fireEvent.change(rate, { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(rate).toHaveAttribute("aria-invalid", "true");
+      expect(rate).toHaveAccessibleDescription("Enter a rate");
     });
 
     it("refuses a field on a key Opik already bills as tokens", () => {

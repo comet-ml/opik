@@ -1,10 +1,13 @@
 import {
+  billingOf,
   canonicalFieldKey,
+  describeBilling,
   describeFieldChanges,
   describeFieldRate,
   describeRates,
   fieldByKey,
   fieldsOf,
+  isFieldInUseProblem,
   normalizeFieldKey,
   rebaseRates,
   replaceFields,
@@ -253,6 +256,49 @@ describe("priced fields", () => {
     ]);
   });
 
+  it("lets only a field counted in tokens be part of the input or output tokens", () => {
+    const codes = (field: ModelPriceFieldDef) =>
+      validateField(field, []).map((problem) => problem.code);
+    expect(codes({ ...WEB_SEARCH, part_of: "input" })).toEqual([
+      "part_of_needs_tokens",
+    ]);
+    expect(
+      codes({
+        ...WEB_SEARCH,
+        field_key: "image_tokens",
+        unit: "token",
+        part_of: "input",
+      }),
+    ).toEqual([]);
+  });
+
+  it("describes built-in fields as Opik bills them", () => {
+    const builtIn = (field_key: string, unit: ModelPriceFieldDef["unit"]) => ({
+      ...AUDIO,
+      field_key,
+      unit,
+      part_of: "none" as const,
+    });
+    expect(billingOf(builtIn("audio_input_tokens", "token"))).toBe("input");
+    expect(billingOf(builtIn("audio_output_tokens", "token"))).toBe("output");
+    expect(billingOf(builtIn("reasoning_tokens", "token"))).toBe("output");
+    expect(describeBilling(builtIn("reasoning_tokens", "token"))).toBe(
+      "Part of the output tokens",
+    );
+    expect(describeBilling(builtIn("video_duration_seconds", "second"))).toBe(
+      "Opik's built-in price unless a model sets a rate",
+    );
+    expect(describeBilling(WEB_SEARCH)).toBe("Billed on its own");
+  });
+
+  it("recognizes every in-use refusal, including codes added later", () => {
+    const of = (code: string) =>
+      isFieldInUseProblem({ row: null, field: null, code, message: "" });
+    expect(of("rate_field_in_use")).toBe(true);
+    expect(of("field_in_use_billing")).toBe(true);
+    expect(of("unknown_rate_field")).toBe(false);
+  });
+
   it("checks rates like the backend", () => {
     expect(validateRate("10")).toBeUndefined();
     expect(validateRate("")?.code).toBe("missing_rate");
@@ -297,8 +343,8 @@ describe("priced fields", () => {
   it("describes rates with what they're quoted per", () => {
     expect(describeFieldRate("10.0", WEB_SEARCH)).toBe("$10 per 1K requests");
     expect(describeRates(ROW.custom_rates, fieldByKey([WEB_SEARCH]))).toEqual([
-      "web searches $10 per 1K requests",
-      "audio_input_tokens 40",
+      "Web searches: $10 per 1K requests",
+      "audio_input_tokens: 40",
     ]);
   });
 

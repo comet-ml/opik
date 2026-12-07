@@ -1,18 +1,22 @@
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/ui/button";
 import { Tag } from "@/ui/tag";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import { useToast } from "@/ui/use-toast";
+import useModelPrices from "@/api/model-prices/useModelPrices";
 import {
   MAX_FIELDS,
   ModelPriceFieldDef,
   ModelPriceList,
-  PART_OF_LABELS,
+  ModelPriceRow,
   PRICED_FIELD_CATEGORY_LABELS,
+  countModels,
+  describeBilling,
   describeRatePer,
   fieldsOf,
+  isFieldInUseProblem,
   replaceFields,
   rowLabel,
   rowsRating,
@@ -27,6 +31,41 @@ type PricedFieldsPanelProps = {
 
 type DialogTarget = { field?: ModelPriceFieldDef };
 
+const SHOWN_MODELS = 3;
+
+const modelNames = (rows: ModelPriceRow[]) =>
+  rows.map((row) => rowLabel(row)).join(", ");
+
+const RatedOn: React.FC<{ rows: ModelPriceRow[] }> = ({ rows }) => {
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
+  const hidden = rows.length - SHOWN_MODELS;
+  const shown = expanded || hidden <= 0 ? rows : rows.slice(0, SHOWN_MODELS);
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span>{countModels(rows.length)}</span>
+      <span id={listId} className="comet-body-xs text-muted-slate">
+        {modelNames(shown)}
+        {hidden > 0 && (
+          <Button
+            variant="link"
+            size="3xs"
+            className="ml-1 h-auto p-0"
+            aria-expanded={expanded}
+            aria-controls={listId}
+            onClick={() => setExpanded((current) => !current)}
+          >
+            {expanded ? "Show fewer" : `and ${hidden} more`}
+          </Button>
+        )}
+      </span>
+    </div>
+  );
+};
+
+const removeBlockedId = (field: ModelPriceFieldDef) =>
+  `remove-blocked-${field.field_key}`;
+
 const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
   list,
   canEdit,
@@ -36,6 +75,7 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
   const [dialog, setDialog] = useState<DialogTarget>();
   const [removing, setRemoving] = useState<ModelPriceFieldDef>();
   const { send } = useSaveModelPrices();
+  const { refetch } = useModelPrices();
   const { toast } = useToast();
 
   // A dry run first, as the model drawer does, so a removal the backend refuses never half-saves.
@@ -44,22 +84,38 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
       list,
       (list.fields ?? []).filter((own) => own.field_key !== field.field_key),
     );
-    // A conflict or a failed call is toasted by send; a refusal is toasted here, from the dry run or the save.
-    const refused = (outcome: SaveOutcome) => {
-      if (outcome.kind === "invalid") {
-        toast({
-          title: "Field not removed",
-          description: outcome.errors.map((error) => error.message).join(" "),
-          variant: "destructive",
-        });
+    // The backend names the rows by their place in the request, so the models are named from the latest list.
+    const inUseMessage = async () => {
+      let rows = rowsRating(request.rows, field.field_key);
+      if (!rows.length) {
+        const latest = await refetch();
+        rows = rowsRating(latest?.data?.rows ?? [], field.field_key);
       }
+      return rows.length
+        ? `${field.label} is still rated on ${modelNames(rows)}. Remove its rates from those models first.`
+        : `${field.label} is still rated on a model. Remove its rates first.`;
+    };
+    // A conflict or a failed call is toasted by send; a refusal is toasted here, from the dry run or the save.
+    const refused = async (outcome: SaveOutcome) => {
+      if (outcome.kind !== "invalid") return;
+      const inUse = outcome.errors.some(isFieldInUseProblem);
+      const others = outcome.errors
+        .filter((error) => !isFieldInUseProblem(error))
+        .map((error) => error.message);
+      toast({
+        title: "Field not removed",
+        description: [...(inUse ? [await inUseMessage()] : []), ...others].join(
+          " ",
+        ),
+        variant: "destructive",
+      });
     };
     const preview = await send(request, true);
     if (preview.kind !== "previewed") {
-      refused(preview);
+      await refused(preview);
       return;
     }
-    refused(await send(request, false));
+    await refused(await send(request, false));
   };
 
   return (
@@ -67,7 +123,8 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
       <div className="flex items-start justify-between gap-4">
         <p className="comet-body-s max-w-[720px] text-muted-slate">
           Fields Opik reads from each span&apos;s usage besides tokens. Set a
-          rate for one on a model to bill it there; without a rate it costs
+          rate for one on a model to bill it there. Without a rate, a built-in
+          field bills at Opik&apos;s built-in price, and your own fields cost
           nothing.
         </p>
         {canEdit && (
@@ -99,6 +156,7 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
             {fields.map((field) => {
               const rows = rowsRating(list.rows, field.field_key);
               const inUse = rows.length > 0;
+              const removeBlockedReason = `Rated on ${modelNames(rows)}. Remove its rates from those models first.`;
               return (
                 <tr key={field.field_key} className="border-t">
                   <td className="px-3 py-2">
@@ -121,20 +179,10 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
                   <td className="px-3 py-2">
                     {describeRatePer(field.rate_per, field.unit)}
                   </td>
-                  <td className="px-3 py-2">
-                    {PART_OF_LABELS[field.part_of] ?? field.part_of}
-                  </td>
+                  <td className="px-3 py-2">{describeBilling(field)}</td>
                   <td className="px-3 py-2">
                     {inUse ? (
-                      <TooltipWrapper
-                        content={rows.map((row) => rowLabel(row)).join(", ")}
-                      >
-                        <span>
-                          {rows.length === 1
-                            ? "1 model"
-                            : `${rows.length} models`}
-                        </span>
-                      </TooltipWrapper>
+                      <RatedOn rows={rows} />
                     ) : (
                       <span className="text-muted-slate">-</span>
                     )}
@@ -151,24 +199,27 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
                           <Pencil className="size-3.5" />
                         </Button>
                         <TooltipWrapper
-                          content={
-                            inUse
-                              ? "Remove its rate from every model first"
-                              : "Remove field"
-                          }
+                          content={inUse ? removeBlockedReason : "Remove field"}
                         >
-                          <span>
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Remove ${field.label}`}
-                              disabled={inUse}
-                              onClick={() => setRemoving(field)}
-                            >
-                              <Trash2 className="size-3.5" />
-                            </Button>
-                          </span>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Remove ${field.label}`}
+                            aria-disabled={inUse || undefined}
+                            aria-describedby={
+                              inUse ? removeBlockedId(field) : undefined
+                            }
+                            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                            onClick={() => !inUse && setRemoving(field)}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
                         </TooltipWrapper>
+                        {inUse && (
+                          <span id={removeBlockedId(field)} className="sr-only">
+                            {removeBlockedReason}
+                          </span>
+                        )}
                       </span>
                     )}
                   </td>

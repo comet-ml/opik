@@ -229,6 +229,15 @@ export const validateField = (
       ),
     );
   }
+  if (field.part_of !== "none" && field.unit !== "token") {
+    add(
+      problem(
+        "part_of",
+        "part_of_needs_tokens",
+        "Only a field counted in tokens can be part of the input or output tokens",
+      ),
+    );
+  }
   if (text(field.note).length > MAX_FIELD_NOTE_LENGTH) {
     add(
       problem(
@@ -327,26 +336,61 @@ export const PART_OF_LABELS: Record<ModelPriceFieldDef["part_of"], string> = {
   output: "Part of the output tokens",
 };
 
+// The backend sends part_of "none" for built-in token fields, but Opik splits them out of the prompt or completion.
+export const billingOf = (
+  field: Pick<
+    ModelPriceFieldDef,
+    "field_key" | "unit" | "part_of" | "built_in"
+  >,
+): ModelPriceFieldDef["part_of"] => {
+  if (!field.built_in || field.unit !== "token" || field.part_of !== "none") {
+    return field.part_of;
+  }
+  return field.field_key.includes("input") ? "input" : "output";
+};
+
+export const describeBilling = (field: ModelPriceFieldDef) => {
+  const partOf = billingOf(field);
+  if (partOf !== "none") return PART_OF_LABELS[partOf];
+  return field.built_in
+    ? "Opik's built-in price unless a model sets a rate"
+    : PART_OF_LABELS.none;
+};
+
+const IN_USE_CODE = /(^|_)in_use(_|$)/;
+
+// Any code of the backend's in-use family, including ones added after this screen, whose messages quote request
+// row numbers.
+export const isFieldInUseProblem = (found: ModelPriceProblem) =>
+  IN_USE_CODE.test(found.code);
+
+export const countModels = (count: number) =>
+  count === 1 ? "1 model" : `${count} models`;
+
 export const describeFieldRate = (
   rate: string,
   field: Pick<ModelPriceFieldDef, "rate_per" | "unit">,
 ) =>
   `$${canonicalPrice(rate)} per ${describeRatePer(field.rate_per, field.unit)}`;
 
-// "web_search_requests 10", for where the field's label and unit aren't at hand.
+// For where the field's label and unit aren't at hand.
 export const describeRawRate = (rate: ModelPriceRate) =>
   `${rate.field_key} ${canonicalPrice(rate.rate)}`;
+
+export const describeRate = (
+  rate: ModelPriceRate,
+  fields: Map<string, ModelPriceFieldDef>,
+) => {
+  const field = fields.get(rate.field_key);
+  return field
+    ? `${field.label}: ${describeFieldRate(rate.rate, field)}`
+    : `${rate.field_key}: ${canonicalPrice(rate.rate)}`;
+};
 
 export const describeRates = (
   rates: ModelPriceRate[] | null | undefined,
   fields: Map<string, ModelPriceFieldDef>,
-) =>
-  (rates ?? []).map((rate) => {
-    const field = fields.get(rate.field_key);
-    return field
-      ? `${field.label.toLowerCase()} ${describeFieldRate(rate.rate, field)}`
-      : describeRawRate(rate);
-  });
+) => (rates ?? []).map((rate) => describeRate(rate, fields));
 
 // Merges someone else's save into rates being edited, by usage key, as rebaseValues does for prices. A rate you
 // added, changed or removed keeps your change; every other key takes theirs, so a rate they added, changed or
