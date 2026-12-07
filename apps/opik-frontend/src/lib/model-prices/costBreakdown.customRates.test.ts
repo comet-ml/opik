@@ -116,7 +116,18 @@ describe("priceSpan with custom rates", () => {
     const input = breakdown.lines.find((line) => line.name === "input");
     expect(input?.tokens).toBe(1000);
     expect(input?.carved).toBeUndefined();
+    expect(breakdown.units[0].carved).toBe(false);
     expect(breakdown.addsUp).toBe(true);
+  });
+
+  it("marks a slice still at Opik's rate as built-in", () => {
+    const breakdown = priceSpan(span(0), {
+      ...resolution(0),
+      unit_lines: [AUDIO, { ...AUDIO, source: "built_in" }],
+    });
+
+    expect(breakdown.units.map((unit) => unit.builtIn)).toEqual([false, true]);
+    expect(breakdown.units[0].carved).toBe(true);
   });
 
   it("has no custom rate lines when the backend sends none", () => {
@@ -161,6 +172,15 @@ describe("hasCustomRates", () => {
       }),
     ).toBe(false);
     expect(hasCustomRates({ match: null })).toBe(false);
+  });
+
+  it("is false when the only lines are built-in slices", () => {
+    expect(
+      hasCustomRates({
+        match: null,
+        unit_lines: [{ ...AUDIO, source: "built_in" }],
+      }),
+    ).toBe(false);
   });
 });
 

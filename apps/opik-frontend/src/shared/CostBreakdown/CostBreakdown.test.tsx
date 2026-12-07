@@ -357,7 +357,7 @@ describe("custom rates in the cost breakdown", () => {
       />,
     );
 
-    expect(screen.getByText("Custom rate")).toBeTruthy();
+    expect(screen.getByText("Priced on its own")).toBeTruthy();
     expect(screen.getByText("Web searches")).toBeTruthy();
     expect(screen.getByText("3 requests")).toBeTruthy();
     expect(screen.getByText("$10 / 1K requests")).toBeTruthy();
@@ -365,9 +365,7 @@ describe("custom rates in the cost breakdown", () => {
     expect(screen.getByText("$40 / 1M tokens")).toBeTruthy();
     expect(screen.getByText("50")).toBeTruthy();
     expect(
-      screen.getByText(
-        "† Leaves out the tokens a custom rate below bills instead.",
-      ),
+      screen.getByText("† Leaves out the tokens a rate below bills instead."),
     ).toBeTruthy();
     expect(screen.queryByText(/may not add up/)).toBeNull();
 
@@ -446,6 +444,54 @@ describe("custom rates in the cost breakdown", () => {
     expect(screen.queryByText(/may not add up/)).toBeNull();
   });
 
+  it("lists a built-in audio slice next to a custom rate so the lines add up", () => {
+    // 50 text input × $0.12, 1 text output × $0.6, 40 audio input × $40 (custom), 10 audio output × $80 (built-in),
+    // per 1M.
+    const cost = 0.000006 + 0.0000006 + 0.0016 + 0.0008;
+    resolve.mockReturnValue({
+      data: {
+        ...customRated(0),
+        cost: String(cost),
+        unit_lines: [
+          AUDIO_LINE,
+          {
+            ...AUDIO_LINE,
+            field_key: "audio_output_tokens",
+            label: "Audio output tokens",
+            rate: "80",
+            part_of: "output" as const,
+            amount: 10,
+            billed: 10,
+            cost: "0.0008",
+            text_credit: "0.000006",
+            source: "built_in" as const,
+          },
+        ],
+      },
+      isPending: false,
+    });
+    render(
+      <SpanCostBreakdown
+        span={{
+          ...span,
+          usage: {
+            prompt_tokens: 90,
+            completion_tokens: 11,
+            total_tokens: 101,
+            "prompt_tokens_details.audio_tokens": 40,
+            "completion_tokens_details.audio_tokens": 10,
+          },
+          total_estimated_cost: cost,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("(built-in rate)")).toBeTruthy();
+    expect(screen.getByText("$80 / 1M tokens")).toBeTruthy();
+    expect(screen.getByText("1")).toBeTruthy();
+    expect(screen.queryByText(/may not add up/)).toBeNull();
+  });
+
   it("shows the group's token lines when each span's prices fail to load", () => {
     resolve.mockReturnValue({ data: customRated(3), isPending: false });
     resolveBatch.mockReturnValue({
@@ -467,7 +513,7 @@ describe("custom rates in the cost breakdown", () => {
 
     expect(screen.queryByText(/Couldn't load/)).toBeNull();
     expect(screen.getByText("Input")).toBeTruthy();
-    expect(screen.queryByText("Custom rate")).toBeNull();
+    expect(screen.queryByText("Priced on its own")).toBeNull();
     expect(screen.getByText(/may not add up/)).toBeTruthy();
   });
 
@@ -486,6 +532,6 @@ describe("custom rates in the cost breakdown", () => {
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(resolveBatch).not.toHaveBeenCalled();
-    expect(screen.queryByText("Custom rate")).toBeNull();
+    expect(screen.queryByText("Priced on its own")).toBeNull();
   });
 });

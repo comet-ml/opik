@@ -55,6 +55,8 @@ export interface UnitCostLine {
   billed: number;
   cost: number;
   capped: boolean;
+  builtIn: boolean;
+  carved: boolean;
 }
 
 export type FreshnessStatus = "current" | "changed" | "unrecorded";
@@ -272,7 +274,9 @@ const carveUnits = (
   const rates = resolution ? ratesOf(resolution) : {};
   const units = (resolution?.unit_lines ?? []).map((line): UnitCostLine => {
     const side = line.part_of;
-    if (side !== "none" && carvesFrom(side, line.text_credit, rates, sources)) {
+    const carves =
+      side !== "none" && carvesFrom(side, line.text_credit, rates, sources);
+    if (carves) {
       const taken = Math.min(line.billed, adjusted[side]);
       adjusted[side] -= taken;
       carved[side] = (carved[side] ?? 0) + taken;
@@ -288,6 +292,8 @@ const carveUnits = (
       billed: line.billed,
       cost: Number(line.cost) || 0,
       capped: line.capped,
+      builtIn: line.source === "built_in",
+      carved: carves,
     };
   });
   return { tokens: adjusted, carved, units };
@@ -314,6 +320,7 @@ const mergeUnits = (units: UnitCostLine[]): UnitCostLine[] => {
             billed: merged.billed + unit.billed,
             cost: merged.cost + unit.cost,
             capped: merged.capped || unit.capped,
+            carved: merged.carved || unit.carved,
           }
         : unit,
     );
@@ -324,7 +331,7 @@ const mergeUnits = (units: UnitCostLine[]): UnitCostLine[] => {
 export const hasCustomRates = (
   resolution: Pick<ModelPriceResolution, "match" | "unit_lines">,
 ) =>
-  Boolean(resolution.unit_lines?.length) ||
+  Boolean(resolution.unit_lines?.some((line) => line.source !== "built_in")) ||
   Boolean(pricingRowOf(resolution)?.custom_rates?.length);
 
 const readSpan = (span: CostedSpan) => {
