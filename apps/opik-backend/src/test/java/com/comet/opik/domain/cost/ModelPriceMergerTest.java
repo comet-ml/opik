@@ -148,19 +148,36 @@ class ModelPriceMergerTest {
         ModelPrice merged = ModelPriceMerger.merge(base, row);
 
         assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo("0");
-        assertThat(merged.cacheReadInputTokenPrice()).isEqualByComparingTo("0");
-        assertThat(merged.cacheCreationInputTokenPrice()).isEqualByComparingTo("0");
-        assertThat(merged.cacheCreationInputTokenPriceAbove1hr()).isEqualByComparingTo("0");
+        assertThat(merged).usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                .isEqualTo(base.toBuilder()
+                        .inputPrice(BigDecimal.ZERO)
+                        .outputPrice(BigDecimal.ZERO)
+                        .cacheReadInputTokenPrice(BigDecimal.ZERO)
+                        .cacheCreationInputTokenPrice(BigDecimal.ZERO)
+                        .cacheCreationInputTokenPriceAbove1hr(BigDecimal.ZERO)
+                        .build());
     }
 
     @Test
     void mergeWithAFreeInputRateKeepsTheCacheRateTheRowSets() {
+        var base = randomTextPrice().toBuilder()
+                .cacheCreationInputTokenPrice(randomRate())
+                .cacheCreationInputTokenPriceAbove1hr(randomRate())
+                .build();
         var cacheReadPerMillion = randomPerMillion();
         var row = fixedRow().inputPerMillion(BigDecimal.ZERO).cacheReadPerMillion(cacheReadPerMillion).build();
 
-        ModelPrice merged = ModelPriceMerger.merge(randomTextPrice(), row);
+        ModelPrice merged = ModelPriceMerger.merge(base, row);
 
-        assertThat(merged.cacheReadInputTokenPrice()).isEqualByComparingTo(perToken(cacheReadPerMillion));
+        assertThat(merged).usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                .isEqualTo(base.toBuilder()
+                        .inputPrice(BigDecimal.ZERO)
+                        .cacheReadInputTokenPrice(perToken(cacheReadPerMillion))
+                        .cacheCreationInputTokenPrice(BigDecimal.ZERO)
+                        .cacheCreationInputTokenPriceAbove1hr(BigDecimal.ZERO)
+                        .build());
     }
 
     @Test
