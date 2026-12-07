@@ -66,9 +66,13 @@ describe("TopicSampleTraces", () => {
     window.history.replaceState({}, "", "/topics");
   });
 
-  it("opens the logs panel locked to the topic, with the sample's filter", () => {
-    // Left over from the last open.
-    window.history.replaceState({}, "", "/topics?tls_search=key&tls_page=3");
+  it("opens the logs panel locked to the topic, with the sample's filter and the past 30 days", () => {
+    // Left over from the last open, including a range picked in the panel.
+    window.history.replaceState(
+      {},
+      "",
+      "/topics?tls_search=key&tls_page=3&tls_time_range=past7days",
+    );
     renderSample();
     fireEvent.click(
       screen.getByRole("button", { name: "View all 1,200 logs" }),
@@ -77,6 +81,7 @@ describe("TopicSampleTraces", () => {
     const params = readParams();
     expect(params.get("tls_open")).toBe("1");
     expect(params.get("tls_scopeLabel")).toBe("Plan a garden layout");
+    expect(params.get("tls_time_range")).toBe("past30days");
     // Locked, so nothing lands in the editable filters.
     expect(params.get("tls_filters")).toBeNull();
     expect(params.get("tls_search")).toBeNull();

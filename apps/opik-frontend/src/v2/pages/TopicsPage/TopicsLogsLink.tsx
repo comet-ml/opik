@@ -1,4 +1,5 @@
 import React from "react";
+import { StringParam, useQueryParam } from "use-query-params";
 import { Filters } from "@/types/filters";
 import { LOGS_SOURCE, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { useActiveProjectId } from "@/store/AppStore";
@@ -9,6 +10,7 @@ import {
   DEFAULT_TRACE_LOGS_VIEW_CONFIG,
   TraceLogsViewConfig,
 } from "@/v2/pages-shared/traces/TraceLogsView/TraceLogsView";
+import { TLS_QUERY_PREFIX } from "@/v2/pages-shared/traces/TraceLogsView/constants";
 import { TOPICS_LOGS_DATE_RANGE } from "@/v2/pages/TopicsPage/helpers/topicFilter";
 
 // The traces Logs shows, so the panel's total matches a topic's count.
@@ -58,6 +60,17 @@ const TopicsLogsLink: React.FC<TopicsLogsLinkProps> = ({
   children,
 }) => {
   const projectId = useActiveProjectId() ?? "";
+  const [, setTimeRange] = useQueryParam(
+    `${TLS_QUERY_PREFIX}time_range`,
+    StringParam,
+    { updateType: "replaceIn" },
+  );
+
+  const handleOpen = () => {
+    // The link counts traces in this window, so the panel opens on it even after the user picked another range there.
+    setTimeRange(TOPICS_LOGS_DATE_RANGE);
+    onClick?.();
+  };
 
   return (
     <div className={className}>
@@ -69,7 +82,7 @@ const TopicsLogsLink: React.FC<TopicsLogsLinkProps> = ({
         label={children}
         variant="link"
         renderSidebar={false}
-        onOpen={onClick}
+        onOpen={handleOpen}
       />
     </div>
   );

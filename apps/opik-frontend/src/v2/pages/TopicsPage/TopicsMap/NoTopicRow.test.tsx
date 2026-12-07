@@ -44,13 +44,14 @@ describe("NoTopicRow", () => {
     );
   });
 
-  it("opens the logs panel locked to traces with no topic as Other", () => {
+  it("opens the logs panel on the past 30 days, locked to traces with no topic as Other", () => {
     renderRow();
     fireEvent.click(screen.getByRole("button", { name: "View logs" }));
 
     const params = readParams();
     expect(params.get("tls_open")).toBe("1");
     expect(params.get("tls_scopeLabel")).toBe("Other");
+    expect(params.get("tls_time_range")).toBe("past30days");
     expect(params.get("tls_filters")).toBeNull();
     expect(JSON.parse(params.get("tls_scope")!)).toMatchObject([
       { field: "topic_id", operator: "=", value: NO_TOPIC_ID },
