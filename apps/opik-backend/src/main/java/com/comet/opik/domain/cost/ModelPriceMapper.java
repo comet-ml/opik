@@ -18,6 +18,7 @@ import javax.annotation.Nullable;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 @Mapper
 public interface ModelPriceMapper {
@@ -101,21 +102,26 @@ public interface ModelPriceMapper {
                 .build();
     }
 
-    default CustomModelPriceReplaceResult toReplaceResult(@NonNull ModelPriceReplaceResult result) {
+    /** Custom rates off, the rows leave out their rates, as {@link #toList} does. */
+    default CustomModelPriceReplaceResult toReplaceResult(@NonNull ModelPriceReplaceResult result,
+            boolean customRatesEnabled) {
         var diff = result.diff();
         var fieldDiff = result.fieldDiff();
         boolean fieldsChanged = !fieldDiff.isEmpty();
+        UnaryOperator<CustomModelPriceRow> shown = customRatesEnabled
+                ? UnaryOperator.identity()
+                : row -> row.toBuilder().customRates(null).build();
         return CustomModelPriceReplaceResult.builder()
                 .version(result.version())
                 .saved(result.saved())
-                .created(diff.created().stream().map(this::toRow).toList())
+                .created(diff.created().stream().map(this::toRow).map(shown).toList())
                 .updated(diff.updated().stream()
                         .map(change -> CustomModelPriceChange.builder()
-                                .before(toRow(change.before()))
-                                .after(toRow(change.after()))
+                                .before(shown.apply(toRow(change.before())))
+                                .after(shown.apply(toRow(change.after())))
                                 .build())
                         .toList())
-                .deleted(diff.deleted().stream().map(this::toRow).toList())
+                .deleted(diff.deleted().stream().map(this::toRow).map(shown).toList())
                 .unchanged(diff.unchanged().size())
                 .fieldsCreated(fieldsChanged ? fieldDiff.created().stream().map(this::toField).toList() : null)
                 .fieldsUpdated(fieldsChanged

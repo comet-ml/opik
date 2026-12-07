@@ -112,10 +112,11 @@ public class ModelPricesResource {
                     replace.rows().size(), dryRun);
             try {
                 var result = organizationResolver.requireOrganizationAdmin()
-                        .flatMap(organizationId -> dryRun
+                        .flatMap(organizationId -> (dryRun
                                 ? modelPriceService.previewReplaceAll(organizationId, request)
                                 : modelPriceService.replaceAll(organizationId, request, userName))
-                        .map(ModelPriceMapper.INSTANCE::toReplaceResult)
+                                .map(replaced -> ModelPriceMapper.INSTANCE.toReplaceResult(replaced,
+                                        modelPriceService.isCustomRatesEnabled(organizationId))))
                         .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                         .block();
                 log.info("Finished replacing model prices, workspace '{}', dry run '{}', version '{}', saved '{}'",

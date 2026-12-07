@@ -521,6 +521,22 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     @Test
+    void replaceResultLeavesOutRatesWhileCustomRatesAreOff() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+
+        withCustomRatesOff(() -> {
+            var result = replace(List.of(fixedWithRate(model, "2", WEB_SEARCHES, "10").without("custom_rates")),
+                    null);
+
+            assertThat(result.updated()).singleElement().satisfies(change -> {
+                assertThat(change.before().customRates()).isNull();
+                assertThat(change.after().customRates()).isNull();
+            });
+        });
+    }
+
+    @Test
     void historyRecordsFieldChanges() {
         replace(List.of(), List.of(webSearchesField()));
 
