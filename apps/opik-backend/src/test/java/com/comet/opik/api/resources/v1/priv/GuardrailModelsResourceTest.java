@@ -538,7 +538,9 @@ class GuardrailModelsResourceTest {
                 new Call("list", "", false, Invocation.Builder::get),
                 new Call("get", id, false, Invocation.Builder::get),
                 new Call("list runs", id + "/runs", false, Invocation.Builder::get),
-                new Call("get run", id + "/runs/" + randomUUID(), false, Invocation.Builder::get));
+                new Call("get run", id + "/runs/" + randomUUID(), false, Invocation.Builder::get),
+                new Call("download dataset", id + "/runs/" + randomUUID() + "/dataset", false,
+                        Invocation.Builder::get));
     }
 
     Stream<Call> writes() {
@@ -1173,12 +1175,13 @@ class GuardrailModelsResourceTest {
                         equalTo("s3://" + BUCKET + "/" + datasetKey(workspace, first.id())))));
         assertThat(object(datasetKey(workspace, first.id()))).isEqualTo(VALID_DATASET + "\n");
 
-        // The second attempt is the last one: its failure is not trained again, and the dataset goes with it.
+        // The second attempt is the last one: its failure is not trained again. The dataset stays, for people to
+        // download, until the model goes.
         stubStatus(view(second.id(), "failed", "\"failure_reason\":\"fake-fail-transient\",\"retryable\":true"));
         trainingService.poll();
         assertThat(get(workspace, id).latestRun().status()).isEqualTo(FAILED);
         assertThat(getRuns(workspace, id, 1, 10).total()).isEqualTo(2);
-        assertThat(keys("guardrails/" + workspace.id() + "/")).isEmpty();
+        assertThat(keys("guardrails/" + workspace.id() + "/")).containsExactly(datasetKey(workspace, first.id()));
     }
 
     @Test
