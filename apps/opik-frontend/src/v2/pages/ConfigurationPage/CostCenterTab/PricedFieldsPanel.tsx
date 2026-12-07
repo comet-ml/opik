@@ -170,7 +170,20 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
                     </span>
                   </td>
                   <td className="px-3 py-2 font-mono text-muted-slate">
-                    {field.field_key}
+                    <TooltipWrapper
+                      content={
+                        <span className="break-all font-mono">
+                          {field.field_key}
+                        </span>
+                      }
+                    >
+                      <span
+                        className="block max-w-60 truncate"
+                        data-testid="priced-field-usage-key"
+                      >
+                        {field.field_key}
+                      </span>
+                    </TooltipWrapper>
                   </td>
                   <td className="px-3 py-2">
                     {PRICED_FIELD_CATEGORY_LABELS[field.category] ??
@@ -187,7 +200,7 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
                       <span className="text-muted-slate">-</span>
                     )}
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="whitespace-nowrap px-3 py-2">
                     {canEdit && !field.built_in && (
                       <span className="flex justify-end gap-1">
                         <Button
