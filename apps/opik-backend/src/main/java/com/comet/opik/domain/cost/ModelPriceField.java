@@ -57,7 +57,6 @@ public record ModelPriceField(
         return Optional.ofNullable(BUILT_IN_KEYS.get(fieldKey));
     }
 
-    /** The unit rate this field gives a row's {@code rate}. */
     UnitRate unitRate(@NonNull CustomRate rate) {
         return UnitRate.builder().fieldKey(fieldKey).rate(rate.rate()).ratePer(ratePer).partOf(partOf).build();
     }

@@ -64,8 +64,6 @@ class PricedFieldChecks {
     record ParsedRates(@NonNull List<CustomRate> rates, boolean omitted) {
     }
 
-    // ----- rates on a row
-
     ParsedRates parseRates(int index, JsonNode row, boolean customRatesEnabled, List<Problem> errors) {
         JsonNode value = row.get(CUSTOM_RATES);
         if (value == null || value.isNull()) {
@@ -156,8 +154,6 @@ class PricedFieldChecks {
         }
         return errors.size() == before ? Optional.of(rate) : Optional.empty();
     }
-
-    // ----- fields
 
     /** The fields to save, or empty when any has an error. */
     List<ModelPriceField> parseFields(@NonNull List<JsonNode> nodes, boolean customRatesEnabled,
@@ -290,8 +286,6 @@ class PricedFieldChecks {
                 || ModelPriceField.BUILT_IN_KEYS.containsKey(BilledUsageKeys.normalize(key));
     }
 
-    // ----- under the lock
-
     /**
      * Every rate must name a field the save leaves, or a built-in key. A rate for a field this save removes reports
      * {@code rate_field_in_use} once per field, naming the rows; any other unknown key {@code unknown_rate_field} on
@@ -376,8 +370,6 @@ class PricedFieldChecks {
                         .collect(Collectors.toCollection(TreeSet::new)).stream()
                         .collect(Collectors.joining(", ")));
     }
-
-    // ----- helpers
 
     private void unknownProperties(@Nullable Integer index, String path, JsonNode node, Set<String> known,
             Set<String> readOnly, List<Problem> errors) {

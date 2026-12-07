@@ -66,7 +66,6 @@ public interface ModelPriceService {
     /** {@link #resolve} for several spans, priced with one load of the layers. */
     Mono<List<CustomModelPriceResolution>> resolveAll(List<CustomModelPriceResolveRequest> requests);
 
-    /** Whether the organization can define priced fields and set custom rates. */
     boolean isCustomRatesEnabled(String organizationId);
 }
 

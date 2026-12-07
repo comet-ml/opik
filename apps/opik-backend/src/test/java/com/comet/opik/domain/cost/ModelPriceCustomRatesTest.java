@@ -15,7 +15,6 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Storage-side pieces of custom rates: keeping omitted rates, the field diff, the cache shape and the explanation. */
 class ModelPriceCustomRatesTest {
 
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
