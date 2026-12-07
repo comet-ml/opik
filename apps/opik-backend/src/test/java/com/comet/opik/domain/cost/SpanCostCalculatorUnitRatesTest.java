@@ -135,17 +135,22 @@ class SpanCostCalculatorUnitRatesTest {
         }
 
         @Test
-        void builtInAudioSlicesAreCappedAtTheTokensTheSpanHas() {
-            // 200 audio tokens against 100 prompt tokens bill 100 at the audio rate and no text; 300 audio against 250
-            // completion tokens bill 250. 100 × $40/1M + 250 × $80/1M = 0.004 + 0.02.
-            ModelPrice price = GPT_4O_LIKE.toBuilder()
+        void aCarveOutTakesNothingWhenCachedAudioLeavesNoText() {
+            // Realtime counts cached audio inside the audio tokens, so 8,000 cached and 9,000 audio of a 10,000 prompt
+            // leave no text: the image tokens carve and bill nothing, and the cost never drops below the other buckets.
+            // 8,000 × $1.25/1M + 9,000 × $40/1M = 0.01 + 0.36.
+            ModelPrice price = withRates(GPT_4O_LIKE.toBuilder()
                     .inputAudioTokenPrice(new BigDecimal("0.00004"))
-                    .outputAudioTokenPrice(new BigDecimal("0.00008"))
-                    .build();
-            SpanUsage usage = spanUsage("openai", "prompt_tokens", 100, "completion_tokens", 250,
-                    "prompt_tokens_details.audio_tokens", 200, "completion_tokens_details.audio_tokens", 300);
+                    .build(), IMAGE_TOKENS);
+            SpanUsage usage = spanUsage("openai", "prompt_tokens", 10_000, "completion_tokens", 0,
+                    "prompt_tokens_details.cached_tokens", 8_000, "prompt_tokens_details.audio_tokens", 9_000,
+                    "image_input_tokens", 500);
 
-            assertThat(total(price, usage)).isEqualByComparingTo("0.024");
+            assertThat(SpanCostCalculator.unitCharges(price, usage))
+                    .usingRecursiveFieldByFieldElementComparator(BY_VALUE)
+                    .containsExactly(UnitCharge.builder().rate(IMAGE_TOKENS).amount(500).billed(0).carved(0)
+                            .capped(true).cost(BigDecimal.ZERO).textCredit(BigDecimal.ZERO).build());
+            assertThat(total(price, usage)).isEqualByComparingTo("0.37");
         }
 
         @Test

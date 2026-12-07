@@ -205,6 +205,11 @@ class SpanCostCalculatorTest {
                     .inputAudioTokenPrice(new BigDecimal("0.05"))
                     .outputAudioTokenPrice(new BigDecimal("0.08"))
                     .build();
+            ModelPrice realtimePrices = ModelPrice.defaultBuilder()
+                    .inputPrice(new BigDecimal("0.000004"))
+                    .inputAudioTokenPrice(new BigDecimal("0.000032"))
+                    .cacheReadInputTokenPrice(new BigDecimal("0.0000004"))
+                    .build();
             return Stream.of(
                     // (1000 - 200 - 300) * 0.01 + 300 * 0.05 + (500 - 100) * 0.02 + 100 * 0.08 + 200 * 0.005
                     // = 5 + 15 + 8 + 8 + 1
@@ -235,7 +240,15 @@ class SpanCostCalculatorTest {
                                     "original_usage.prompt_tokens_details.text_tokens", 480,
                                     "original_usage.completion_tokens_details.audio_tokens", 100,
                                     "original_usage.completion_tokens_details.text_tokens", 400),
-                            "36.80"));
+                            "36.80"),
+                    // 1,000 * $4/1M + 9,000 * $32/1M + 8,000 * $0.40/1M = 0.004 + 0.288 + 0.0032: the audio count holds
+                    // cached audio too, so it isn't capped at the 2,000 uncached tokens
+                    Arguments.of("cached audio counted inside the audio tokens", realtimePrices,
+                            spanUsage("openai", "prompt_tokens", 10_000, "completion_tokens", 0,
+                                    "prompt_tokens_details.cached_tokens", 8_000,
+                                    "prompt_tokens_details.audio_tokens", 9_000,
+                                    "prompt_tokens_details.text_tokens", 1_000),
+                            "0.2952"));
         }
 
         @Test
