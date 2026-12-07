@@ -2689,6 +2689,9 @@ describe("CostCenterTab", () => {
       expect(request.rows[0].custom_rates).toEqual([
         { field_key: "web_search_requests", rate: "10" },
       ]);
+      expect(toast).toHaveBeenCalledWith({
+        description: "Priced fields saved as version 4",
+      });
     });
 
     const IMAGES = {
@@ -2780,6 +2783,29 @@ describe("CostCenterTab", () => {
       fireEvent.click(more);
       expect(cell).toHaveTextContent(
         "gpt-4o on openai, m-2 on any provider, m-3 on any provider, m-4 on any provider",
+      );
+    });
+
+    it("says the priced fields were saved when a field is removed", async () => {
+      withRates();
+      listState.current = {
+        ...(listState.current as ModelPriceList),
+        fields: [WEB_SEARCH, IMAGES],
+      };
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      const panel = openFields();
+
+      fireEvent.click(
+        within(panel).getByRole("button", { name: "Remove Images" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Remove field" }));
+
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith({
+          description: "Priced fields saved as version 4",
+        }),
       );
     });
 

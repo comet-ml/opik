@@ -74,7 +74,10 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
   const [ratePer, setRatePer] = useState(String(draft.rate_per));
   const [problems, setProblems] = useState<ModelPriceProblem[]>([]);
   const [failure, setFailure] = useState<string>();
-  const { send, isSaving } = useSaveModelPrices({ toastFailures: false });
+  const { send, isSaving } = useSaveModelPrices({
+    toastFailures: false,
+    subject: "Priced fields",
+  });
   const rated = field ? rowsRating(list.rows, field.field_key) : [];
   const isBillingLocked = rated.length > 0;
   const showsPartOf = draft.unit === "token" || draft.part_of !== "none";

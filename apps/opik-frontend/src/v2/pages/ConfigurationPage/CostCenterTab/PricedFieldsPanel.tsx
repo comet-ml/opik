@@ -117,7 +117,7 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
   const atFieldLimit = (list.fields?.length ?? 0) >= MAX_FIELDS;
   const [dialog, setDialog] = useState<DialogTarget>();
   const [removing, setRemoving] = useState<ModelPriceFieldDef>();
-  const { send } = useSaveModelPrices();
+  const { send } = useSaveModelPrices({ subject: "Priced fields" });
   const { refetch } = useModelPrices();
   const { toast } = useToast();
 
