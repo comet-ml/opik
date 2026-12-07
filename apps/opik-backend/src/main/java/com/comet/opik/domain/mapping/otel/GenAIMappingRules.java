@@ -16,6 +16,7 @@ public final class GenAIMappingRules {
 
     /** Current semantic-convention provider attribute; replaced the deprecated {@code gen_ai.system}. */
     public static final String PROVIDER_NAME_ATTR = "gen_ai.provider.name";
+    public static final String OPERATION_NAME_ATTR = "gen_ai.operation.name";
 
     private static final List<OpenTelemetryMappingRule> RULES = List.of(
             OpenTelemetryMappingRule.builder()
@@ -65,6 +66,16 @@ public final class GenAIMappingRules {
                     .rule("gen_ai.usage.cost").source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.COST).spanType(SpanType.llm).build(),
             OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.usage.cost.amount").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.COST).spanType(SpanType.llm).build(),
+            // String `gen_ai.usage.cost.*` attributes must match before the `gen_ai.usage.` prefix, which rejects the request on non-numeric strings.
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.usage.cost.currency").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).spanType(SpanType.llm).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.usage.cost.source").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).spanType(SpanType.llm).build(),
+            OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.usage.").isPrefix(true).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.USAGE).spanType(SpanType.llm).build(),
             OpenTelemetryMappingRule.builder()
@@ -109,7 +120,7 @@ public final class GenAIMappingRules {
                     .rule("gen_ai.response").isPrefix(true).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.OUTPUT).build(),
             OpenTelemetryMappingRule.builder()
-                    .rule("gen_ai.operation.name").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
+                    .rule(OPERATION_NAME_ATTR).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
                     .build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.conversation.id").source(SOURCE)

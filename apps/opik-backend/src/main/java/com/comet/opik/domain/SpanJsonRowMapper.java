@@ -29,8 +29,10 @@ import static com.comet.opik.utils.SentinelTranslation.nullToNaN;
  * <ul>
  * <li>{@code metadata} uses {@code JsonNode.toString()}, <b>not</b> {@code TruncationUtils.toJsonString}
  * as {@code input} / {@code output} do. That asymmetry is in the binder; reproducing it is the point.</li>
- * <li>{@code total_estimated_cost_version} is stamped only when the cost was <em>computed here</em> and
- * came out positive — a caller-supplied cost, or a computed zero, leaves it empty.</li>
+ * <li>{@code total_estimated_cost_version} is stamped only when the cost was <em>computed here</em>, as
+ * {@code CostVersion.of} decides: a positive cost always, a zero only as {@code 1.1;o<n>} (the organization's
+ * rows priced it) or {@code 1.1;fb} (its prices failed to load for a span with usage). A caller-supplied
+ * cost, or any other computed zero, leaves it empty.</li>
  * <li>{@code end_time} and {@code ttft} are mid-migration: {@code Nullable} until
  * {@code spanColumnsNonNullable} flips, epoch / NaN sentinels after. Both states are live in different
  * environments, so this mirrors {@code bindEpochSentinel} / {@code bindNanSentinel} branch for branch.</li>
@@ -46,24 +48,21 @@ class SpanJsonRowMapper {
      * @param cost               the resolved cost — supplied by the caller because deriving it needs the
      *                           DAO's cost model.
      * @param costVersion        the cost-model version to stamp, or {@code ""}. Resolved by the caller
-     *                           because the rule and the version constant both belong to the DAO: it is
-     *                           stamped only when the cost was computed there rather than supplied on the
-     *                           span, and came out positive.
+     *                           with {@code CostVersion.of}, and only for a cost computed there rather than
+     *                           supplied on the span.
      * @param nonNullableColumns {@code spanColumnsNonNullable} — whether {@code end_time} / {@code ttft}
      *                           have been migrated off {@code Nullable} to their sentinels.
      * @param truncationSize     {@code responseFormatting.truncationSize}. Non-positive leaves the column
      *                           out so its DDL default applies, matching the binder's {@code bindNull}.
+     * @param streamPayloads     {@code databaseAnalytics.streamPayloads}: false writes {@code input} / {@code output}
+     *                           and their slim copies as escaped strings (the string path).
      * @param nowForBatch        fallback for an absent {@code last_updated_at}, already rendered.
      *                           Resolved AND formatted once per batch by the caller, so a
      *                           batch-invariant value is not reformatted per row.
      */
     ObjectNode toJsonRow(@NonNull Span span, @NonNull String userName, @NonNull String workspaceId,
             @NonNull String nowForBatch, @NonNull BigDecimal cost, @NonNull String costVersion,
-            boolean nonNullableColumns, int truncationSize) {
-
-        // Computed once: each is also the input to its *_slim counterpart below.
-        String inputValue = TruncationUtils.toJsonString(span.input());
-        String outputValue = TruncationUtils.toJsonString(span.output());
+            boolean nonNullableColumns, int truncationSize, boolean streamPayloads) {
 
         var node = JsonUtils.createObjectNode();
 
@@ -85,8 +84,19 @@ class SpanJsonRowMapper {
             node.putNull("end_time");
         }
 
-        node.put("input", inputValue);
-        node.put("output", outputValue);
+        // Streamed: each with its *_slim column, written from the node when the row is serialized. Otherwise escaped
+        // strings, each slim copy reparsed from its full string.
+        if (streamPayloads) {
+            JsonRowValues.putJsonWithSlim(node, "input", "input_slim", span.input());
+            JsonRowValues.putJsonWithSlim(node, "output", "output_slim", span.output());
+        } else {
+            String inputValue = TruncationUtils.toJsonString(span.input());
+            String outputValue = TruncationUtils.toJsonString(span.output());
+            node.put("input", inputValue);
+            node.put("output", outputValue);
+            node.put("input_slim", TruncationUtils.createSlimJsonString(inputValue));
+            node.put("output_slim", TruncationUtils.createSlimJsonString(outputValue));
+        }
         // toString(), not toJsonString() -- see the class javadoc. Matches the binder.
         node.put("metadata", span.metadata() != null ? span.metadata().toString() : "");
         node.put("model", StringUtils.defaultIfBlank(span.model(), ""));
@@ -111,8 +121,6 @@ class SpanJsonRowMapper {
         node.put("error_info", span.errorInfo() != null ? JsonUtils.readTree(span.errorInfo()).toString() : "");
         node.put("created_by", userName);
         node.put("last_updated_by", userName);
-        node.put("input_slim", TruncationUtils.createSlimJsonString(inputValue));
-        node.put("output_slim", TruncationUtils.createSlimJsonString(outputValue));
 
         // Mirrors bindNanSentinel.
         if (nonNullableColumns) {

@@ -7,6 +7,7 @@ import com.comet.opik.api.resources.v1.jobs.AnnotationQueueRoutingFlushJob;
 import com.comet.opik.api.resources.v1.jobs.ClickHousePartitionMetricsJob;
 import com.comet.opik.api.resources.v1.jobs.DatasetVersionItemsTotalMigrationJob;
 import com.comet.opik.api.resources.v1.jobs.ExperimentDenormalizationJob;
+import com.comet.opik.api.resources.v1.jobs.GuardrailTrainingRunsJob;
 import com.comet.opik.api.resources.v1.jobs.LocalRunnerReaperJob;
 import com.comet.opik.api.resources.v1.jobs.MetricsAlertJob;
 import com.comet.opik.api.resources.v1.jobs.OptimizationStalledReaperJob;
@@ -16,6 +17,9 @@ import com.comet.opik.api.resources.v1.jobs.RetentionEstimationJob;
 import com.comet.opik.api.resources.v1.jobs.RetentionSlidingWindowJob;
 import com.comet.opik.api.resources.v1.jobs.SpanWeeksBackfillJob;
 import com.comet.opik.api.resources.v1.jobs.StreamConsumerReaperJob;
+import com.comet.opik.api.resources.v1.jobs.TopicVectorsJob;
+import com.comet.opik.api.resources.v1.jobs.TopicsDiscoveryJob;
+import com.comet.opik.api.resources.v1.jobs.TopicsSweepJob;
 import com.comet.opik.api.resources.v1.jobs.TraceThreadsClosingJob;
 import com.comet.opik.infrastructure.AnnotationQueueRoutingConfig;
 import com.comet.opik.infrastructure.ExperimentDenormalizationConfig;
@@ -34,6 +38,7 @@ import io.dropwizard.jobs.GuiceJobManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.CronScheduleBuilder;
+import org.quartz.InterruptableJob;
 import org.quartz.JobBuilder;
 import org.quartz.JobKey;
 import org.quartz.Scheduler;
@@ -72,9 +77,13 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
                 setProjectLastUpdatedFlushJob();
                 setAnnotationQueueRoutingFlushJob();
                 setAiLabelsJob();
+                setTopicVectorsJob();
+                setTopicsDiscoveryJob();
+                setTopicsSweepJob();
                 setLocalRunnerReaperJob();
                 setStreamConsumerReaperJob();
                 setOptimizationStalledReaperJob();
+                setGuardrailTrainingRunsJob();
                 setRetentionJobs();
                 setPartitionMetricsJob();
                 setSpanWeeksBackfillJob();
@@ -191,6 +200,42 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
         scheduleRepeatingJob(AiLabelsJob.class, aiLabelsConfig.getTickInterval().toJavaDuration(), null);
     }
 
+    private void setTopicVectorsJob() {
+        var topicsConfig = injector.get().getInstance(OpikConfiguration.class).getTopics();
+
+        if (!topicsConfig.isEnabled()) {
+            log.info("Topic vectors are disabled, skipping job setup");
+            return;
+        }
+
+        scheduleRepeatingJob(TopicVectorsJob.class, topicsConfig.getVectors().getTickInterval().toJavaDuration(),
+                null);
+    }
+
+    private void setTopicsDiscoveryJob() {
+        var topicsConfig = injector.get().getInstance(OpikConfiguration.class).getTopics();
+
+        if (!topicsConfig.isEnabled()) {
+            log.info("Topics discovery job is disabled, skipping job setup");
+            return;
+        }
+
+        scheduleRepeatingJob(TopicsDiscoveryJob.class, topicsConfig.getRuns().getPlanInterval().toJavaDuration(),
+                null);
+    }
+
+    private void setTopicsSweepJob() {
+        var topicsConfig = injector.get().getInstance(OpikConfiguration.class).getTopics();
+
+        if (!topicsConfig.isEnabled()) {
+            log.info("Topics sweep job is disabled, skipping job setup");
+            return;
+        }
+
+        scheduleRepeatingJob(TopicsSweepJob.class, topicsConfig.getStorage().getSweepInterval().toJavaDuration(),
+                null);
+    }
+
     private void setLocalRunnerReaperJob() {
         LocalRunnerConfig localRunnerConfig = injector.get().getInstance(OpikConfiguration.class).getLocalRunner();
 
@@ -210,6 +255,19 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
         scheduleRepeatingJob(StreamConsumerReaperJob.class,
                 reaperConfig.jobInterval().toJavaDuration(),
                 reaperConfig.startupDelay().toJavaDuration());
+    }
+
+    private void setGuardrailTrainingRunsJob() {
+        var configuration = injector.get().getInstance(OpikConfiguration.class);
+        var trainingConfig = configuration.getGuardrailsTraining();
+
+        if (!configuration.getServiceToggles().isGuardrailsFineTuningEnabled() || !trainingConfig.pollEnabled()) {
+            log.info("Guardrail training runs poll is disabled, skipping job setup");
+            return;
+        }
+
+        scheduleRepeatingJob(GuardrailTrainingRunsJob.class, trainingConfig.pollInterval().toJavaDuration(),
+                trainingConfig.startupDelay().toJavaDuration());
     }
 
     private void setOptimizationStalledReaperJob() {
@@ -376,6 +434,7 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
             log.info("GuiceJobManager instance already cleared, nothing to shutdown");
             return;
         }
+        interruptTopicsJobs();
         var scheduler = jobManager.getScheduler();
         try {
             log.info("Attempting to delete all jobs from the scheduler...");
@@ -393,6 +452,28 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
         }
         guiceJobManager.set(null);
         log.info("Cleared GuiceJobManager instance");
+    }
+
+    /**
+     * A topics job runs detached from its Quartz fire, so the scheduler's shutdown never reaches it: interrupt it here,
+     * which cancels its run in flight and frees its lock. The checks match {@link #setTopicVectorsJob()},
+     * {@link #setTopicsDiscoveryJob()} and {@link #setTopicsSweepJob()}, so a disabled job is never created at
+     * shutdown. Each job has its own try: a failure is logged, and the next job and the rest of the shutdown still run.
+     */
+    private void interruptTopicsJobs() {
+        if (injector.get().getInstance(OpikConfiguration.class).getTopics().isEnabled()) {
+            interruptJob(TopicVectorsJob.class);
+            interruptJob(TopicsDiscoveryJob.class);
+            interruptJob(TopicsSweepJob.class);
+        }
+    }
+
+    private void interruptJob(Class<? extends InterruptableJob> jobClass) {
+        try {
+            injector.get().getInstance(jobClass).interrupt();
+        } catch (Exception exception) {
+            log.warn("Error interrupting {} during scheduler shutdown", jobClass.getSimpleName(), exception);
+        }
     }
 
     private void setLlmModelRegistryRefreshJob() {

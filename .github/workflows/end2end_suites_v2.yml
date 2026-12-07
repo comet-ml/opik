@@ -63,22 +63,22 @@ jobs:
       OPIK_BASE_URL: http://localhost:5173
       OPIK_WORKSPACE: default
       WORKERS: 2
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_E2E_APP }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_E2E_TESTS }}
 
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '26'
           cache: 'npm'
           cache-dependency-path: tests_end_to_end/e2e/package-lock.json
 
       - name: Setup uv & Python
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: '3.12'
 
@@ -94,7 +94,7 @@ jobs:
 
       - name: Install allurectl
         if: ${{ env.ALLURE_TOKEN != '' }}
-        uses: allure-framework/setup-allurectl@v1
+        uses: allure-framework/setup-allurectl@2d89ee0b7ba2f59dbe9849b6df5763cab78e14db # v1
 
       - name: Install Opik (Local)
         env:
@@ -103,6 +103,9 @@ jobs:
           COMPOSE_BAKE: false
         run: |
           cd ${{ github.workspace }}
+          # The suites point the backend at mocks on loopback and the runner, which the strict default refuses
+          export LLM_PROVIDER_DESTINATION_GUARD=relaxed LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD=relaxed \
+            LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD=relaxed WEBHOOK_DESTINATION_GUARD=relaxed
           TOGGLE_WELCOME_WIZARD_ENABLED="false" ./opik.sh --build
 
       - name: Check Docker pods are up (Local)
@@ -134,25 +137,40 @@ jobs:
             npm run "test:${TIER}"
           fi
 
-      - name: Upload Allure Results
+      # Artifacts of this public repo are downloadable by anyone, and GitHub masks
+      # secrets only in logs: refuse to upload a report that contains a key.
+      - name: Check reports for provider keys
+        id: secret-scan
         if: always()
-        uses: actions/upload-artifact@v7
+        env:
+          SCAN_SECRET_OPENAI_API_KEY_E2E_APP: ${{ secrets.OPENAI_API_KEY_E2E_APP }}
+          SCAN_SECRET_ANTHROPIC_API_KEY_E2E_TESTS: ${{ secrets.ANTHROPIC_API_KEY_E2E_TESTS }}
+          SCAN_SECRET_ALLURE_TOKEN: ${{ secrets.ALLURE_TOKEN }}
+        run: |
+          python3 .github/scripts/check_reports_for_secrets.py \
+            tests_end_to_end/e2e/allure-results \
+            tests_end_to_end/e2e/playwright-report \
+            tests_end_to_end/e2e/test-results
+
+      - name: Upload Allure Results
+        if: always() && steps.secret-scan.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: allure-results-v2
           path: tests_end_to_end/e2e/allure-results
           retention-days: 7
 
       - name: Upload Playwright Report
-        if: always()
-        uses: actions/upload-artifact@v7
+        if: always() && steps.secret-scan.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-report-v2
           path: tests_end_to_end/e2e/playwright-report
           retention-days: 7
 
       - name: Upload Test Results (traces, videos)
-        if: always()
-        uses: actions/upload-artifact@v7
+        if: always() && steps.secret-scan.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-results-v2
           path: tests_end_to_end/e2e/test-results

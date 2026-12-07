@@ -169,7 +169,7 @@ public class InsightsViewsResource {
 
     @POST
     @Path("/{insightsViewId}/widgets/{widgetId}/query")
-    @Operation(operationId = "runInsightsViewWidgetQuery", summary = "Run a saved widget query", description = "Runs the query saved on an Ollie chart widget of this insights view over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.", responses = {
+    @Operation(operationId = "runInsightsViewWidgetQuery", summary = "Run a saved widget query", description = "Runs the query saved on an Ollie chart widget of this insights view, or the query of the given input of the view version a view widget pins, over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.", responses = {
             @ApiResponse(responseCode = "200", description = "Query results", content = @Content(schema = @Schema(implementation = AnalyticsQueryResponse.class))),
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Insights view not found, or the widget has no dashboard saved query"),
@@ -179,7 +179,6 @@ public class InsightsViewsResource {
     })
     // The rows are project data, so this is gated like the endpoints behind the built-in charts.
     @RequiredPermissions({WorkspaceUserPermission.DASHBOARD_VIEW, WorkspaceUserPermission.PROJECT_DATA_VIEW})
-    @RateLimited(value = "dashboardWidgetQueries:{workspaceId}", shouldAffectWorkspaceLimit = false, shouldAffectUserGeneralLimit = false)
     public Response runWidgetQuery(
             @PathParam("insightsViewId") UUID id,
             @PathParam("widgetId") String widgetId,

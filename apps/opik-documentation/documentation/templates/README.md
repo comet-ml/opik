@@ -98,10 +98,10 @@ Screenshots must be placed in the correct directory structure:
 ### OpenAI-Based Integration Placeholders
 
 - `[INTEGRATION_NAME]` → "BytePlus"
-- `[INTEGRATION_WEBSITE_URL]` → "https://www.byteplus.com/"
+- `[INTEGRATION_WEBSITE_URL]` → "<https://www.byteplus.com/>"
 - `[INTEGRATION_DESCRIPTION]` → "ByteDance's AI-native enterprise platform"
 - `[SPECIFIC_DESCRIPTION]` → "OpenAI-compatible API endpoints"
-- `[INTEGRATION_BASE_URL]` → "https://ark.ap-southeast.bytepluses.com/api/v3"
+- `[INTEGRATION_BASE_URL]` → "<https://ark.ap-southeast.bytepluses.com/api/v3>"
 - `[INTEGRATION_API_KEY_NAME]` → "BYTEPLUS_API_KEY"
 - `[EXAMPLE_MODEL_NAME]` → "kimi-k2-250711"
 
@@ -113,12 +113,6 @@ Screenshots must be placed in the correct directory structure:
 
 ## 📖 Complete Guidelines
 
-For detailed guidelines on integration documentation, see:
-**`.agents/rules/integration-documentation.mdc`**
-
-This includes:
-
-- Quality checklist
-- Integration-specific guidance
-- Publication process
-- Maintenance guidelines
+For detailed guidelines on integration documentation, see the `write-docs` skill
+(`.agents/skills/write-docs/SKILL.md`) for Fern authoring and routing, and the documentation phase of the
+`opik-integrations` skill (`.agents/skills/opik-integrations/`) for what an integration page must cover.

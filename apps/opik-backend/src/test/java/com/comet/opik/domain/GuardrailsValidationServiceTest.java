@@ -1,10 +1,12 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.GuardrailType;
 import com.comet.opik.api.GuardrailsValidationRequest;
 import com.comet.opik.api.GuardrailsValidationRequest.ValidationDescriptor;
 import com.comet.opik.api.GuardrailsValidationResponse;
 import com.comet.opik.api.GuardrailsValidationResponse.ValidationResult;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.inference.Answer;
@@ -13,8 +15,12 @@ import com.comet.opik.infrastructure.inference.DecideResponse;
 import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.Question;
 import com.comet.opik.utils.JsonUtils;
+import io.dropwizard.util.Duration;
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.ServerErrorException;
+import jakarta.ws.rs.ServiceUnavailableException;
+import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -24,7 +30,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import reactor.core.publisher.Mono;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -44,14 +49,144 @@ class GuardrailsValidationServiceTest {
     private static final String WORKSPACE_ID = "workspace-1";
     private static final String TEXT = "My email is a@b.c";
 
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
+
     private final InferenceClient inference = Mockito.mock(InferenceClient.class);
+    private final GuardrailModelService models = Mockito.mock(GuardrailModelService.class);
     private OpikConfiguration configuration;
     private GuardrailsValidationServiceImpl service;
 
     @BeforeEach
     void setUp() {
         configuration = new OpikConfiguration();
-        service = new GuardrailsValidationServiceImpl(inference, configuration);
+        // The thresholds default in config.yml alone: config-test.yml mirrors them.
+        configuration.setGuardrails(TestConfigUtils.loadConfigTest().getGuardrails());
+        configuration.setInference(TestConfigUtils.loadConfigTest().getInference());
+        var realtime = configuration.getInference().getRealtime();
+        realtime.setDecideDeadline(Duration.milliseconds(RandomUtils.secure().randomLong(1, 5_001)));
+        realtime.setDecideMargin(Duration.milliseconds(RandomUtils.secure().randomLong(0, 5_001)));
+        configuration.getServiceToggles().setGuardrailsFineTuningEnabled(true);
+        service = new GuardrailsValidationServiceImpl(inference, models, configuration,
+                new FeatureFlags(configuration));
+    }
+
+    @Test
+    void promptRuleAsksThePromptAsItIsAndAppliesTheThreshold() {
+        var request = request(
+                descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"prompt\":\"  Does the text promise a refund?  \"}"),
+                descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+        when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of(
+                "0.custom", noul(0.5),
+                "1.injection", noul(0.1)))));
+
+        var response = validate(request);
+
+        assertThat(response.validationPassed()).isFalse();
+        var custom = response.validations().get(0);
+        assertThat(custom.type()).isEqualTo(GuardrailType.CUSTOM_CLASSIFIER);
+        // At the threshold fails, as for the other yes/no checks.
+        assertThat(custom.validationPassed()).isFalse();
+        assertThat(custom.error()).isNull();
+        assertThat(custom.validationConfig()).isEqualTo(request.validations().get(0).config());
+        assertThat(custom.validationDetails().path("score").asDouble()).isEqualTo(0.5);
+        assertThat(response.validations().get(1).validationPassed()).isTrue();
+
+        var captor = ArgumentCaptor.forClass(DecideRequest.class);
+        verify(inference).decide(captor.capture(), any());
+        assertThat(captor.getValue().questions().keySet()).containsExactly("0.custom", "1.injection");
+        assertThat(captor.getValue().questions().get("0.custom"))
+                .isInstanceOfSatisfying(Question.NoulQuestion.class, question -> {
+                    assertThat(question.instructions().asText()).isEqualTo("Does the text promise a refund?");
+                    assertThat(question.criteria()).isNull();
+                });
+        verifyNoInteractions(models);
+    }
+
+    @Test
+    void promptRuleJustBelowTheThresholdPasses() {
+        var request = request(descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"prompt\":\"Is this spam?\"}"));
+        when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of("0.custom", noul(0.49)))));
+
+        var response = validate(request);
+
+        assertThat(response.validationPassed()).isTrue();
+        assertThat(response.validations().getFirst().validationDetails().path("score").asDouble()).isEqualTo(0.49);
+    }
+
+    // A model rule is fine-tuning, which the deployment can have off: refused before the model is looked up.
+    @Test
+    void modelRuleNeedsTheFineTuningToggle() {
+        configuration.getServiceToggles().setGuardrailsFineTuningEnabled(false);
+        var request = request(descriptor(GuardrailType.CUSTOM_CLASSIFIER,
+                "{\"model_id\":\"%s\"}".formatted(ID_GENERATOR.generateId())));
+
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Guardrail fine-tuning is not enabled");
+        verifyNoInteractions(inference, models);
+    }
+
+    // The model is read from the models cache, never MySQL, and only a usable one reaches the check, which fails
+    // closed while opik-inference serves no fine-tuned models.
+    @Test
+    void modelRuleNeedsAUsableModelOfTheWorkspaceAndFailsClosedUntilServed() {
+        var modelId = ID_GENERATOR.generateId();
+        var request = request(
+                descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId)),
+                descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+
+        when(models.findForCheck(WORKSPACE_ID, modelId)).thenReturn(null);
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Guardrail model not found in the workspace, field 'validations[0].config.model_id'");
+
+        when(models.findForCheck(WORKSPACE_ID, modelId))
+                .thenReturn(
+                        GuardrailModelCheck.builder().id(modelId).prompt("Does the text promise a refund?").build());
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(
+                        "Guardrail model has no completed training run yet, field 'validations[0].config.model_id'");
+
+        when(models.findForCheck(WORKSPACE_ID, modelId))
+                .thenReturn(GuardrailModelCheck.builder()
+                        .id(modelId)
+                        .prompt("Does the text promise a refund?")
+                        .servingRunId(ID_GENERATOR.generateId())
+                        .build());
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessage(GuardrailsValidationServiceImpl.MODEL_CHECKS_UNAVAILABLE_MESSAGE);
+
+        verifyNoInteractions(inference);
+    }
+
+    static Stream<Arguments> rejectedCustomClassifierConfigs() {
+        return Stream.of(
+                Arguments.of("neither a prompt nor a model", "{}",
+                        "validations[0].config needs prompt or model_id"),
+                Arguments.of("both a prompt and a model",
+                        "{\"prompt\":\"Is this spam?\",\"model_id\":\"%s\"}".formatted(ID_GENERATOR.generateId()),
+                        "validations[0].config needs prompt or model_id, not both"),
+                Arguments.of("a blank prompt", "{\"prompt\":\"  \"}",
+                        "validations[0].config.prompt must be a non-blank string"),
+                Arguments.of("a prompt that is not a string", "{\"prompt\":[\"Is this spam?\"]}",
+                        "validations[0].config.prompt must be a non-blank string"),
+                Arguments.of("a prompt over the length limit", "{\"prompt\":\"" + "p".repeat(10_001) + "\"}",
+                        "validations[0].config.prompt cannot exceed 10,000 characters"),
+                Arguments.of("a model id that is not a UUID", "{\"model_id\":\"the-model\"}",
+                        "validations[0].config.model_id must be a UUID"),
+                Arguments.of("a key the rule does not take", "{\"prompt\":\"Is this spam?\",\"language\":\"en\"}",
+                        "Custom classifier config has unsupported keys, config 'validations[0].config', keys 'language'"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("rejectedCustomClassifierConfigs")
+    void customClassifierConfigIsRejected(String scenario, String config, String expectedMessage) {
+        assertThatThrownBy(() -> validate(request(descriptor(GuardrailType.CUSTOM_CLASSIFIER, config))))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(expectedMessage);
+        verifyNoInteractions(inference, models);
     }
 
     @Test
@@ -69,7 +204,9 @@ class GuardrailsValidationServiceTest {
                 "1.topic.allowed", choice(Map.of("billing", 0.65, "shipping", 0.05, "none of these", 0.3)),
                 "2.injection", noul(0.12)))));
 
+        var before = Instant.now();
         var response = validate(request);
+        var after = Instant.now();
 
         assertThat(response.validationPassed()).isFalse();
         assertThat(response.validations()).hasSize(3);
@@ -104,10 +241,11 @@ class GuardrailsValidationServiceTest {
         assertThat(sent.orgId()).isEqualTo(WORKSPACE_ID);
         assertThat(sent.state().asText()).isEqualTo(TEXT);
         assertThat(sent.lane()).isEqualTo(DecideRequest.REALTIME_LANE);
-        // opik-inference's longest realtime deadline, and a second more for the client.
-        assertThat(sent.deadlineMs()).isEqualTo(5_000L);
-        assertThat(Duration.between(Instant.now(), deadline.getValue()))
-                .isBetween(Duration.ofSeconds(5), Duration.ofSeconds(6));
+        // inference.realtime.decideDeadline, and decideMargin more for the client.
+        var realtime = configuration.getInference().getRealtime();
+        assertThat(sent.deadlineMs()).isEqualTo(realtime.getDecideDeadline().toMilliseconds());
+        var wait = realtime.getDecideDeadline().toJavaDuration().plus(realtime.getDecideMargin().toJavaDuration());
+        assertThat(deadline.getValue()).isBetween(before.plus(wait), after.plus(wait));
         var questions = sent.questions();
         assertThat(questions.keySet()).containsExactly(
                 "0.pii.EMAIL_ADDRESS", "0.pii.PHONE_NUMBER", "1.topic.restricted", "1.topic.allowed", "2.injection");
@@ -202,14 +340,14 @@ class GuardrailsValidationServiceTest {
     }
 
     @Test
-    void topicMissingFromTheAnswerFailsOpenWithTheError() {
+    void topicMissingFromTheAnswerFailsClosed() {
         var request = request(descriptor(GuardrailType.TOPIC, "{\"restricted_topics\":[\"legal advice\"]}"));
         when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of("0.topic.restricted",
                 choice(Map.of("Legal Advice", 0.9, GuardrailQuestions.NONE_OF_THESE, 0.1))))));
 
-        var response = validate(request);
-
-        assertThat(response.validations().get(0).error()).isEqualTo(GuardrailsValidationServiceImpl.FAIL_OPEN_MESSAGE);
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessage(GuardrailsValidationServiceImpl.UNAVAILABLE_MESSAGE);
     }
 
     @Test
@@ -273,23 +411,20 @@ class GuardrailsValidationServiceTest {
         verifyNoInteractions(inference);
     }
 
+    // The cause rides along for the log and the error metric: the caller gets a stable message, not the upstream
+    // status or host.
     @Test
-    void inferenceFailureFailsOpenWithTheErrorOnEveryEntry() {
+    void inferenceFailureFailsClosedWithoutAVerdict() {
         var request = request(
                 descriptor(GuardrailType.PII, "{\"entities\":[\"EMAIL_ADDRESS\"]}"),
                 descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
         when(inference.decide(any(), any())).thenReturn(Mono.error(
                 new ServerErrorException("opik-inference decide request failed, status '503'", 503)));
 
-        var response = validate(request);
-
-        assertThat(response.validationPassed()).isTrue();
-        assertThat(response.validations()).hasSize(2).allSatisfy(result -> {
-            assertThat(result.validationPassed()).isTrue();
-            assertThat(result.error()).isEqualTo(GuardrailsValidationServiceImpl.FAIL_OPEN_MESSAGE);
-            assertThat(result.validationDetails().path("error").asText())
-                    .isEqualTo(GuardrailsValidationServiceImpl.FAIL_OPEN_MESSAGE);
-        });
+        assertThatThrownBy(() -> validate(request))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessage(GuardrailsValidationServiceImpl.UNAVAILABLE_MESSAGE)
+                .hasCauseInstanceOf(ServerErrorException.class);
     }
 
     // The limits are the documented contract (254 topics of up to 256 characters), written out rather than read from
@@ -300,9 +435,10 @@ class GuardrailsValidationServiceTest {
                 .mapToObj(i -> i == 0 ? "t".repeat(256) : "topic " + i)
                 .toList();
         var request = request(topicDescriptor(topics));
+        // Accepted means the checks reach inference; what it answers is not this test's concern.
         when(inference.decide(any(), any())).thenReturn(Mono.error(new IllegalStateException("not answered")));
 
-        validate(request);
+        assertThatThrownBy(() -> validate(request)).isInstanceOf(ServiceUnavailableException.class);
 
         var captor = ArgumentCaptor.forClass(DecideRequest.class);
         verify(inference).decide(captor.capture(), any());

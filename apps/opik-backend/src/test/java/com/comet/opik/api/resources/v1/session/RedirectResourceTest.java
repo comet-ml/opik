@@ -13,6 +13,7 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.DatasetResourceClient;
+import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.RedirectResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
@@ -22,6 +23,7 @@ import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.redis.testcontainers.RedisContainer;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,8 +43,13 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -70,6 +77,7 @@ class RedirectResourceTest {
     private static final String EXPERIMENT_REDIRECT_URL = "%s/%s/experiments/%s/compare?experiments=%s";
     private static final String OPTIMIZATION_REDIRECT_URL = "%s/%s/optimizations/%s/compare?optimizations=%s";
     public static final String NO_SUCH_WORKSPACE = "No such workspace: %s";
+    private static final String WORKSPACE_NAME_PATH = "/workspaces/workspace-name";
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer();
@@ -102,6 +110,7 @@ class RedirectResourceTest {
     private RedirectResourceClient redirectResourceClient;
     private TraceResourceClient traceResourceClient;
     private DatasetResourceClient datasetResourceClient;
+    private ProjectResourceClient projectResourceClient;
 
     @BeforeAll
     void setUpAll(ClientSupport client) {
@@ -110,6 +119,7 @@ class RedirectResourceTest {
         this.redirectResourceClient = new RedirectResourceClient(client);
         this.traceResourceClient = new TraceResourceClient(client, baseURI);
         this.datasetResourceClient = new DatasetResourceClient(client, baseURI);
+        this.projectResourceClient = new ProjectResourceClient(client, baseURI, factory);
 
         ClientSupportUtils.config(client);
     }
@@ -120,14 +130,14 @@ class RedirectResourceTest {
         mockTargetWorkspace(API_KEY, NON_EXISTING_WORKSPACE_NAME, NON_EXISTING_WORKSPACE_ID);
 
         wireMock.server().stubFor(
-                get(urlPathEqualTo("/api/workspaces/workspace-name"))
+                get(urlPathEqualTo(WORKSPACE_NAME_PATH))
                         .withQueryParam("id", equalTo(WORKSPACE_ID))
                         .willReturn(aResponse()
                                 .withStatus(200)
                                 .withBody(WORKSPACE_NAME)));
 
         wireMock.server().stubFor(
-                get(urlPathEqualTo("/api/workspaces/workspace-name"))
+                get(urlPathEqualTo(WORKSPACE_NAME_PATH))
                         .withQueryParam("id", equalTo(NON_EXISTING_WORKSPACE_ID))
                         .willReturn(WireMock.badRequest().withHeader("Content-Type", "application/json")
                                 .withJsonBody(JsonUtils.readTree(
@@ -189,6 +199,28 @@ class RedirectResourceTest {
                 404);
     }
 
+    @Test
+    @DisplayName("when a trace id exists in two projects, then redirect to the project with the highest project id")
+    void projectRedirect__whenTraceIdExistsInTwoProjects__thenRedirectToHighestProjectId() {
+        var projectNames = List.of(
+                "project-" + RandomStringUtils.secure().nextAlphanumeric(32),
+                "project-" + RandomStringUtils.secure().nextAlphanumeric(32));
+        var projectIds = projectNames.stream()
+                .map(name -> projectResourceClient.createProject(name, API_KEY, WORKSPACE_NAME))
+                .toList();
+        var trace = factory.manufacturePojo(Trace.class);
+        projectNames.forEach(name -> traceResourceClient.batchCreateTraces(
+                List.of(trace.toBuilder().projectName(name).build()), API_KEY, WORKSPACE_NAME));
+
+        // ClickHouse compares project_id as a string, so the larger UUID string wins.
+        var expectedProjectId = projectIds.stream().max(Comparator.comparing(UUID::toString)).orElseThrow();
+        var redirectURL = redirectResourceClient.projectsRedirect(trace.id(), UUID.randomUUID().toString(),
+                WORKSPACE_NAME, getBaseUrlEncoded(), 303);
+
+        assertThat(redirectURL).isEqualTo(redirectResourceClient.expectedProjectRedirectUrl(
+                wireMock.runtimeInfo().getHttpBaseUrl(), WORKSPACE_NAME, expectedProjectId, trace.id()));
+    }
+
     @ParameterizedTest
     @MethodSource("parameters")
     @DisplayName("Create dataset redirect URL")
@@ -200,7 +232,7 @@ class RedirectResourceTest {
                 workspaceNameForRedirectRequest, getBaseUrlEncoded(), expectedStatus);
         if (expectedStatus == 303) {
             assertThat(redirectURL)
-                    .isEqualTo(DATASET_REDIRECT_URL.formatted(wireMock.runtimeInfo().getHttpBaseUrl(), workspaceName,
+                    .isEqualTo(DATASET_REDIRECT_URL.formatted(frontendBasePath(), workspaceName,
                             datasetId));
         }
     }
@@ -227,7 +259,7 @@ class RedirectResourceTest {
                 UUID.randomUUID().toString(), workspaceNameForRedirectRequest, getBaseUrlEncoded(), expectedStatus);
         if (expectedStatus == 303) {
             var experimentIdEncoded = URLEncoder.encode("[\"%s\"]".formatted(experimentId), StandardCharsets.UTF_8);
-            assertThat(redirectURL).isEqualTo(EXPERIMENT_REDIRECT_URL.formatted(wireMock.runtimeInfo().getHttpBaseUrl(),
+            assertThat(redirectURL).isEqualTo(EXPERIMENT_REDIRECT_URL.formatted(frontendBasePath(),
                     workspaceName, datasetId, experimentIdEncoded));
         }
     }
@@ -246,9 +278,32 @@ class RedirectResourceTest {
         if (expectedStatus == 303) {
             var optimizationIdEncoded = URLEncoder.encode("[\"%s\"]".formatted(optimizationId), StandardCharsets.UTF_8);
             assertThat(redirectURL)
-                    .isEqualTo(OPTIMIZATION_REDIRECT_URL.formatted(wireMock.runtimeInfo().getHttpBaseUrl(),
+                    .isEqualTo(OPTIMIZATION_REDIRECT_URL.formatted(frontendBasePath(),
                             workspaceName, datasetId, optimizationIdEncoded));
         }
+    }
+
+    @Test
+    @DisplayName("Dataset redirect resolves the workspace name when the frontend host differs from the React service")
+    void datasetsRedirectWhenFrontendHostDiffersFromReactService() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        var workspaceId = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+        wireMock.server().stubFor(
+                get(urlPathEqualTo(WORKSPACE_NAME_PATH))
+                        .withQueryParam("id", equalTo(workspaceId))
+                        .willReturn(aResponse().withStatus(200).withBody(workspaceName)));
+
+        var datasetId = datasetResourceClient.createDataset(buildDataset(), apiKey, workspaceName);
+        var frontendBaseUrl = "http://localhost:1";
+
+        var redirectURL = redirectResourceClient.datasetsRedirect(datasetId, UUID.randomUUID().toString(), null,
+                redirectResourceClient.encodedBackendPath(frontendBaseUrl), 303);
+
+        assertThat(redirectURL)
+                .isEqualTo(DATASET_REDIRECT_URL.formatted(URI.create(frontendBaseUrl).getRawPath(), workspaceName,
+                        datasetId));
     }
 
     @Test
@@ -256,11 +311,117 @@ class RedirectResourceTest {
         redirectResourceClient.datasetsRedirect(UUID.randomUUID(), UUID.randomUUID().toString(), null, "path", 404);
     }
 
+    enum Endpoint {
+        PROJECTS,
+        DATASETS,
+        EXPERIMENTS,
+        OPTIMIZATIONS
+    }
+
+    /** The Location of one redirect, and the part of it after the workspace segment that the request should get. */
+    private record Redirect(String location, String expectedSuffix) {
+    }
+
+    private Redirect redirect(Endpoint endpoint, String workspaceName, String path, int expectedStatus) {
+        var sessionToken = UUID.randomUUID().toString();
+        if (endpoint == Endpoint.PROJECTS) {
+            var trace = factory.manufacturePojo(Trace.class);
+            traceResourceClient.createTrace(trace, API_KEY, WORKSPACE_NAME);
+            trace = traceResourceClient.getById(trace.id(), WORKSPACE_NAME, API_KEY);
+            var location = redirectResourceClient.projectsRedirect(trace.id(), sessionToken, workspaceName, path,
+                    expectedStatus);
+            return new Redirect(location, "/projects/%s/traces?tab=logs&logsType=traces&trace=%s"
+                    .formatted(trace.projectId(), trace.id()));
+        }
+
+        var datasetId = datasetResourceClient.createDataset(buildDataset(), API_KEY, WORKSPACE_NAME);
+        var entityId = UUID.randomUUID();
+        var entityIdEncoded = URLEncoder.encode("[\"%s\"]".formatted(entityId), StandardCharsets.UTF_8);
+        return switch (endpoint) {
+            case DATASETS -> new Redirect(
+                    redirectResourceClient.datasetsRedirect(datasetId, sessionToken, workspaceName, path,
+                            expectedStatus),
+                    "/datasets/%s/items".formatted(datasetId));
+            case EXPERIMENTS -> new Redirect(
+                    redirectResourceClient.experimentsRedirect(datasetId, entityId, sessionToken, workspaceName,
+                            path, expectedStatus),
+                    "/experiments/%s/compare?experiments=%s".formatted(datasetId, entityIdEncoded));
+            case OPTIMIZATIONS -> new Redirect(
+                    redirectResourceClient.optimizationsRedirect(datasetId, entityId, sessionToken, workspaceName,
+                            path, expectedStatus),
+                    "/optimizations/%s/compare?optimizations=%s".formatted(datasetId, entityIdEncoded));
+            case PROJECTS -> throw new IllegalStateException();
+        };
+    }
+
+    private static String encodedOpikUrl(String opikUrl) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(opikUrl.getBytes(StandardCharsets.UTF_8));
+    }
+
+    Stream<Arguments> opikUrls() {
+        return Arrays.stream(Endpoint.values()).flatMap(endpoint -> Stream.of(
+                arguments(endpoint, "http://localhost:5173/api", ""),
+                arguments(endpoint, "http://localhost:5173/api/", ""),
+                arguments(endpoint, "https://www.example.com/opik/api", "/opik"),
+                arguments(endpoint, "https://other.example.com/api", ""),
+                arguments(endpoint, "//other.example.com/opik/api", "/opik"),
+                arguments(endpoint, "https://api.example.com/api", ""),
+                arguments(endpoint, "https://www.example.com/a/b/api/", "/a/b")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("opikUrls")
+    @DisplayName("Redirect goes to the frontend base path on the host the link was opened on")
+    void redirectKeepsOnlyTheFrontendBasePath(Endpoint endpoint, String opikUrl, String expectedBasePath) {
+        var redirect = redirect(endpoint, WORKSPACE_NAME, encodedOpikUrl(opikUrl), 303);
+
+        assertThat(redirect.location())
+                .isEqualTo(expectedBasePath + "/" + WORKSPACE_NAME + redirect.expectedSuffix());
+    }
+
+    Stream<Arguments> unexpectedOpikUrls() {
+        return Arrays.stream(Endpoint.values()).flatMap(endpoint -> Stream.of(
+                arguments(endpoint, "https://www.example.com"),
+                arguments(endpoint, "https://www.example.com/apis"),
+                arguments(endpoint, "https://www.example.com//other.example.com/api"),
+                arguments(endpoint, "https://www.example.com/../api"),
+                arguments(endpoint, "https://www.example.com/a\\b/api"),
+                arguments(endpoint, "https://www.example.com/a@b/api")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("unexpectedOpikUrls")
+    @DisplayName("Redirect rejects an Opik URL without a plain frontend base path")
+    void redirectRejectsUnexpectedOpikUrl(Endpoint endpoint, String opikUrl) {
+        redirect(endpoint, WORKSPACE_NAME, encodedOpikUrl(opikUrl), 400);
+    }
+
+    Stream<Arguments> workspaceNames() {
+        return Arrays.stream(Endpoint.values()).flatMap(endpoint -> Stream.of(
+                arguments(endpoint, "a/b", "a%2Fb"),
+                arguments(endpoint, "//other.example.com", "%2F%2Fother.example.com"),
+                arguments(endpoint, "a b", "a%20b"),
+                arguments(endpoint, "", WORKSPACE_NAME)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("workspaceNames")
+    @DisplayName("Redirect keeps the workspace name inside one path segment")
+    void redirectEncodesWorkspaceName(Endpoint endpoint, String workspaceName, String expectedSegment) {
+        var redirect = redirect(endpoint, workspaceName, getBaseUrlEncoded(), 303);
+
+        assertThat(redirect.location()).isEqualTo("/" + expectedSegment + redirect.expectedSuffix());
+    }
+
     Stream<Arguments> parameters() {
         return Stream.of(
                 arguments(WORKSPACE_NAME, WORKSPACE_NAME, 303),
                 arguments(WORKSPACE_NAME, null, 303),
                 arguments(NON_EXISTING_WORKSPACE_NAME, null, 404));
+    }
+
+    private String frontendBasePath() {
+        return URI.create(wireMock.runtimeInfo().getHttpBaseUrl()).getRawPath();
     }
 
     private String getBaseUrlEncoded() {

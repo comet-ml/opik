@@ -2,11 +2,13 @@ import { useCallback } from "react";
 import {
   BooleanParam,
   JsonParam,
+  NumberParam,
   StringParam,
   useQueryParam,
 } from "use-query-params";
 
 import { Filter } from "@/types/filters";
+import { DateRangePreset } from "@/shared/DateRangeSelect";
 import { TLS_QUERY_PREFIX } from "@/v2/pages-shared/traces/TraceLogsView/constants";
 
 /**
@@ -44,6 +46,19 @@ export const useTraceLogsSidebarControls = () => {
   const [, setTlsSpan] = useQueryParam(`${TLS_QUERY_PREFIX}span`, StringParam, {
     updateType: "replaceIn",
   });
+  const [, setTlsTimeRange] = useQueryParam(
+    `${TLS_QUERY_PREFIX}time_range`,
+    StringParam,
+    { updateType: "replaceIn" },
+  );
+  const [, setTlsSearch] = useQueryParam(
+    `${TLS_QUERY_PREFIX}search`,
+    StringParam,
+    { updateType: "replaceIn" },
+  );
+  const [, setTlsPage] = useQueryParam(`${TLS_QUERY_PREFIX}page`, NumberParam, {
+    updateType: "replaceIn",
+  });
   const [, setTlsThread] = useQueryParam(
     `${TLS_QUERY_PREFIX}thread`,
     StringParam,
@@ -56,6 +71,9 @@ export const useTraceLogsSidebarControls = () => {
     (
       sourceFilters?: Filter[],
       scope?: { locked?: boolean; label?: string },
+      // Opens the view on this range instead of the one it last kept, for triggers whose label
+      // counts traces in a fixed window. The user can still change it inside the view.
+      dateRange?: DateRangePreset,
     ) => {
       // A locked scope (e.g. the per-evaluator Evaluation traces sidebar) constrains the query but
       // is not user-editable; a plain source filter is seeded into the editable filter bar. Always
@@ -69,9 +87,23 @@ export const useTraceLogsSidebarControls = () => {
         setTlsScope(undefined);
         setTlsScopeLabel(undefined);
       }
+      if (dateRange) {
+        setTlsTimeRange(dateRange);
+      }
+      // A search or page kept from the last open would hide part of the new trigger's traces.
+      setTlsSearch(undefined);
+      setTlsPage(undefined);
       setOpen(true);
     },
-    [setTlsFilters, setTlsScope, setTlsScopeLabel, setOpen],
+    [
+      setTlsFilters,
+      setTlsScope,
+      setTlsScopeLabel,
+      setTlsTimeRange,
+      setTlsSearch,
+      setTlsPage,
+      setOpen,
+    ],
   );
 
   const closeSidebar = useCallback(() => {

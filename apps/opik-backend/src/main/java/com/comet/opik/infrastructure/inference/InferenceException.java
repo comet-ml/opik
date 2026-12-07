@@ -46,12 +46,29 @@ public class InferenceException extends RuntimeException {
         return InferenceErrorCode.QUOTA_EXCEEDED.getValue().equals(code);
     }
 
+    public boolean isSchemaViolation() {
+        return InferenceErrorCode.SCHEMA_VIOLATION.getValue().equals(code);
+    }
+
     public boolean isDeadlineExceeded() {
         return InferenceErrorCode.DEADLINE_EXCEEDED.getValue().equals(code);
     }
 
     public boolean isOutOfTime() {
         return OUT_OF_TIME.equals(code);
+    }
+
+    /**
+     * Whether the service refused this request for good: a code it marks not retryable, about the request rather than
+     * about this deployment. A 401 is this deployment's credential, and a verdict this client reached on its own (out
+     * of time, a redirect, a body over the cap) is no answer at all, so neither is a refusal: the same request may
+     * well be taken once the deployment is fixed.
+     */
+    public boolean isRefusal() {
+        return !retryable
+                && !isOutOfTime()
+                && !InferenceErrorCode.UNAUTHORIZED.getValue().equals(code)
+                && !InferenceErrorCode.UPSTREAM_ERROR.getValue().equals(code);
     }
 
     /**

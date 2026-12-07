@@ -1,11 +1,15 @@
 import logging
 import sys
 import types
+from io import BytesIO, TextIOWrapper
 from pathlib import Path
 from collections.abc import Generator
 
 import pytest
+from rich.console import Console
 
+from opik_optimizer.constants import OPIK_OPTIMIZER_NO_BANNER_ENV
+from opik_optimizer.utils import logging as optimizer_logging
 from opik_optimizer.utils.logging import setup_logging
 
 
@@ -62,3 +66,27 @@ def test_setup_logging_honours_env_override(monkeypatch: pytest.MonkeyPatch) -> 
     setup_logging(level="INFO", force=True)
     package_logger = logging.getLogger("opik_optimizer")
     assert package_logger.level == logging.ERROR
+
+
+@pytest.mark.parametrize(
+    "encoding, show_art",
+    [("cp1252", False), ("utf-8", True), ("utf-8:replace", False)],
+)
+def test_setup_logging_banner__output_encoding__prints_compatible_banner(
+    monkeypatch: pytest.MonkeyPatch, encoding: str, show_art: bool
+) -> None:
+    monkeypatch.delenv(OPIK_OPTIMIZER_NO_BANNER_ENV, raising=False)
+    codec = encoding.partition(":")[0]
+    output = BytesIO()
+    with TextIOWrapper(output, encoding=codec) as stream:
+        console = Console(file=stream, color_system=None)
+        with monkeypatch.context() as patch_console:
+            patch_console.setattr(optimizer_logging, "get_console", lambda: console)
+            patch_console.setattr(Console, "encoding", property(lambda _: encoding))
+            setup_logging(force=True)
+
+        stream.flush()
+        banner = output.getvalue().decode(codec)
+
+    assert "Opik Optimizer SDK Version:" in banner
+    assert ("░██" in banner) is show_art

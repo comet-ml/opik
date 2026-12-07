@@ -19,7 +19,6 @@ export interface GetTeams {
 }
 
 export interface Team {
-  academic: boolean;
   admin: boolean;
   default_team: boolean;
   organizationId: string;
@@ -52,7 +51,6 @@ export interface Organization {
   id: string;
   name: string;
   paymentPlan: string;
-  academic: boolean;
   role: ORGANIZATION_ROLE_TYPE;
   onlyAdminsInviteByEmail: boolean;
   workspaceRolesEnabled: boolean;
@@ -94,6 +92,8 @@ export enum ManagementPermissionsNames {
   ONLINE_EVALUATION_RULE_UPDATE = "online_evaluation_rule_update",
   ALERT_VIEW = "alert_view",
   ALERT_UPDATE = "alert_update",
+  GUARDRAIL_POLICY_VIEW = "guardrail_policy_view",
+  GUARDRAIL_POLICY_UPDATE = "guardrail_policy_update",
   PLAYGROUND_USE = "playground_use",
   AGENT_PLAYGROUND_USE = "agent_playground_use",
   OPTIMIZATION_STUDIO_USE = "optimization_studio_use",

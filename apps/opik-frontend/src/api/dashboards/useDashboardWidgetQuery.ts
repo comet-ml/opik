@@ -7,13 +7,15 @@ import api, {
 } from "@/api/api";
 import { DASHBOARD_SCOPE } from "@/types/dashboard";
 
-type UseDashboardWidgetQueryParams = {
+export type DashboardWidgetQueryParams = {
   dashboardId: string;
   scope: DASHBOARD_SCOPE;
   widgetId: string;
   intervalStart?: string;
   intervalEnd?: string;
-  queryId: string;
+  queryId?: string;
+  input?: string;
+  version?: number;
 };
 
 type AnalyticsQueryResponse = {
@@ -22,20 +24,36 @@ type AnalyticsQueryResponse = {
 
 type ErrorBody = { message?: string; errors?: string[] };
 
-// Retried, with react-query's backoff: a widget added or duplicated in this browser 404s until the next autosave
-// (only retried while the widget isn't saved), and a dashboard loading many widgets at once can hit the account's
-// concurrent-query cap (429).
-const RETRIES_BY_STATUS: Record<number, number> = { 404: 3, 429: 4 };
+// Retried: a widget added or duplicated in this browser 404s until the next autosave (only retried while the widget
+// isn't saved), and a dashboard loading more widgets than the workspace's concurrent-query cap gets 429 until earlier
+// widgets finish. A 429 is retried for about a minute, at most 5s apart and jittered so waiting widgets spread out.
+const RETRIES_BY_STATUS: Record<number, number> = { 404: 3, 429: 12 };
+const MAX_429_RETRY_DELAY_MS = 5000;
 
-const getDashboardWidgetQuery = async (
-  { signal }: QueryFunctionContext,
+export const statusOf = (error: unknown) =>
+  (error as { status?: number } | null)?.status ??
+  (error as AxiosError | null)?.response?.status;
+
+export const dashboardWidgetQueryRetryDelay = (
+  attempt: number,
+  error: unknown,
+) =>
+  statusOf(error) === 429
+    ? Math.min(1000 * 2 ** attempt, MAX_429_RETRY_DELAY_MS) +
+      Math.random() * 1000
+    : Math.min(1000 * 2 ** attempt, 30000);
+
+export const getDashboardWidgetQuery = async (
+  { signal }: Pick<QueryFunctionContext, "signal">,
   {
     dashboardId,
     scope,
     widgetId,
     intervalStart,
     intervalEnd,
-  }: UseDashboardWidgetQueryParams,
+    input,
+    version,
+  }: DashboardWidgetQueryParams,
 ) => {
   const base =
     scope === DASHBOARD_SCOPE.INSIGHTS
@@ -48,6 +66,8 @@ const getDashboardWidgetQuery = async (
       {
         interval_start: intervalStart ?? null,
         interval_end: intervalEnd ?? null,
+        ...(input ? { input } : {}),
+        ...(version ? { version } : {}),
       },
       { signal },
     );
@@ -64,8 +84,15 @@ const getDashboardWidgetQuery = async (
   }
 };
 
+export const dashboardWidgetQueryRetry =
+  (retryNotFound: boolean) => (failureCount: number, error: unknown) => {
+    const status = statusOf(error);
+    if (status === 404 && !retryNotFound) return false;
+    return failureCount < (RETRIES_BY_STATUS[status ?? 0] ?? 0);
+  };
+
 export default function useDashboardWidgetQuery(
-  params: UseDashboardWidgetQueryParams,
+  params: DashboardWidgetQueryParams,
   {
     retryNotFound = true,
     ...options
@@ -74,13 +101,8 @@ export default function useDashboardWidgetQuery(
   return useQuery({
     queryKey: ["dashboard-widget-query", params],
     queryFn: (context) => getDashboardWidgetQuery(context, params),
-    retry: (failureCount, error) => {
-      const status =
-        (error as { status?: number }).status ??
-        (error as AxiosError).response?.status;
-      if (status === 404 && !retryNotFound) return false;
-      return failureCount < (RETRIES_BY_STATUS[status ?? 0] ?? 0);
-    },
+    retry: dashboardWidgetQueryRetry(retryNotFound),
+    retryDelay: dashboardWidgetQueryRetryDelay,
     ...options,
   });
 }

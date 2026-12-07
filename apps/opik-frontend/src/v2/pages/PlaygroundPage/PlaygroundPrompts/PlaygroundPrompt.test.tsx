@@ -71,6 +71,10 @@ vi.mock("@/api/llm/useLlmModels", () => ({
   }),
 }));
 
+vi.mock("@/api/provider-keys/useOpenRouterRegion", () => ({
+  default: () => ({ data: undefined, isFetched: true }),
+}));
+
 vi.mock("@/api/llm/useLlmModelProfiles", () => ({
   default: () => ({ data: undefined }),
 }));
@@ -84,6 +88,8 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 vi.mock("@/store/AppStore", () => ({
+  default: (selector: (state: { activeWorkspaceName: string }) => unknown) =>
+    selector({ activeWorkspaceName: "default" }),
   useActiveProjectId: () => "project-id",
 }));
 

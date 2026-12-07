@@ -140,4 +140,14 @@ public class AuthTestUtils {
                         .willReturn(okJson(AuthTestUtils.newWorkspaceAuthResponse(user, workspaceId, "",
                                 quotas))));
     }
+
+    /** The platform's answer on whether the workspace's organization has a feature, guardrails for the guardrails tests. */
+    public static void mockWorkspaceFeature(WireMockServer server, String apiKey, String workspaceName, String feature,
+            boolean enabled) {
+        server.stubFor(post(urlPathEqualTo("/opik/workspace-features"))
+                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(apiKey))
+                .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspaceName)))
+                .willReturn(okJson("{\"workspaceName\":\"%s\",\"features\":{\"%s\":%s}}"
+                        .formatted(workspaceName, feature, enabled))));
+    }
 }

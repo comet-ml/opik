@@ -20,6 +20,7 @@
     "apps/opik-python-backend/**",
     "apps/opik-sandbox-executor-python/**",
     "deployment/helm_chart/opik/**",
+    "sdks/genui/**",
     "sdks/python/setup.py",
     "tests_end_to_end/e2e/**"
   ],
@@ -45,26 +46,6 @@
       "matchManagers": ["helmv3"],
       "matchDepNames": ["mysql"],
       "enabled": false
-    },
-    {
-      "description": "Altinity tags are <year>.<month>.<patch>.<build>.altinitystable; a new year.month line is an upgrade, so it waits for a Dependency Dashboard tick",
-      "matchDepNames": ["altinity/clickhouse-server"],
-      "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\.(?<build>\\d+)(?<compatibility>\\.altinitystable)$"
-    },
-    {
-      "matchDepNames": ["altinity/clickhouse-server"],
-      "matchUpdateTypes": ["major", "minor"],
-      "dependencyDashboardApproval": true
-    },
-    {
-      "description": "The chart's ClickHouse stays on an LTS line (year.3 or year.8), the one the backend tests and docker-compose run, so a new line waits for a Dependency Dashboard tick and moves with them",
-      "matchDepNames": ["clickhouse/clickhouse-server"],
-      "allowedVersions": "/^\\d+\\.(3|8)\\./"
-    },
-    {
-      "matchDepNames": ["clickhouse/clickhouse-server"],
-      "matchUpdateTypes": ["major", "minor"],
-      "dependencyDashboardApproval": true
     },
     {
       "description": "litellm 1.106+ breaks completion() with tools (BerriAI/litellm#46045), so the SDK this backend installs caps it below 1.106 (sdks/python/setup.py). Lift together",

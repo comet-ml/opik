@@ -102,11 +102,15 @@ function endpoint(path = ''): string {
   return `${env.apiBaseUrl}/v1/private/llm-provider-key${path}`;
 }
 
-export async function findProviderKeyByName(providerName: string): Promise<ProviderKeyRef | null> {
+async function listProviderKeys(): Promise<ProviderKeyRef[]> {
   const response = await fetch(endpoint(), { headers: restHeaders() });
   if (!response.ok) throw new Error(`list provider keys returned ${response.status}`);
   const body = (await response.json()) as { content: ProviderKeyRef[] };
-  return body.content.find((key) => key.provider_name === providerName) ?? null;
+  return body.content;
+}
+
+export async function findProviderKeyByName(providerName: string): Promise<ProviderKeyRef | null> {
+  return (await listProviderKeys()).find((key) => key.provider_name === providerName) ?? null;
 }
 
 /**
@@ -121,10 +125,7 @@ export async function findProviderKeyByName(providerName: string): Promise<Provi
  * real key on a shared workspace is not recoverable from a test run.
  */
 export async function findProviderKeyByProvider(provider: string): Promise<ProviderKeyRef | null> {
-  const response = await fetch(endpoint(), { headers: restHeaders() });
-  if (!response.ok) throw new Error(`list provider keys returned ${response.status}`);
-  const body = (await response.json()) as { content: ProviderKeyRef[] };
-  return body.content.find((key) => key.provider === provider) ?? null;
+  return (await listProviderKeys()).find((key) => key.provider === provider) ?? null;
 }
 
 /** Delete one provider key by id — for built-ins, which have no name to look up. */
@@ -161,15 +162,16 @@ export const backendSelfUrl = process.env.OPIK_BACKEND_SELF_URL || 'http://local
  * `strict` the APPLICATION default, and under it `127.0.0.1`, `localhost` and
  * every RFC 1918 address are refused with a 400 *on save* — so a fixture that
  * seeds a loopback `base_url` does not produce a provider that fails to
- * answer, it produces no provider at all. Both shipped deployment manifests set
- * `relaxed`, because a self-hosted gateway legitimately lives on an internal
- * network; cloud runs `strict`.
+ * answer, it produces no provider at all. Every shipped deployment defaults to
+ * `strict`; the E2E workflows start Docker Compose with `relaxed` so the suites
+ * can point the backend at loopback and runner-hosted mocks.
  *
  * Inferred from the deployment shape rather than probed, so no seed has to be
  * attempted and thrown away to find out: `cloud` is the deployment that runs
- * `strict`. `OPIK_PROVIDER_DESTINATION_GUARD` overrides it for a deployment
- * configured against that grain — a self-hosted stack that has deliberately
- * turned the guard on, or a cloud-shaped target running `relaxed`.
+ * `strict`, and an `oss` or self-hosted target is assumed to run `relaxed`, as
+ * the E2E workflows start it. `OPIK_PROVIDER_DESTINATION_GUARD` overrides it
+ * for a target left on the shipped `strict` default, or a cloud-shaped target
+ * running `relaxed`.
  */
 export function guardRefusesInternalDestinations(): boolean {
   const override = process.env.OPIK_PROVIDER_DESTINATION_GUARD;
@@ -382,10 +384,7 @@ export async function createProviderKey(payload: {
  * the user-defined `provider_name` only custom providers carry.
  */
 export async function listConfiguredProviderTypes(): Promise<string[]> {
-  const response = await fetch(endpoint(), { headers: restHeaders() });
-  if (!response.ok) throw new Error(`list provider keys returned ${response.status}`);
-  const body = (await response.json()) as { content: ProviderKeyRef[] };
-  return body.content.map((key) => key.provider);
+  return (await listProviderKeys()).map((key) => key.provider);
 }
 
 /**
@@ -413,18 +412,61 @@ export async function ensureBuiltInProviderKey(
   provider: string,
   apiKey: string,
 ): Promise<{ added: boolean }> {
-  if ((await listConfiguredProviderTypes()).includes(provider)) return { added: false };
+  // Only `provider` and `api_key`: a built-in provider carries no name of
+  // its own and no base URL, and sending empty ones would store them.
+  return ensureProviderKey(
+    async () => (await listConfiguredProviderTypes()).includes(provider),
+    { provider, api_key: apiKey },
+  );
+}
+
+async function ensureProviderKey(
+  isConfigured: () => Promise<boolean>,
+  payload: Parameters<typeof createProviderKey>[0],
+): Promise<{ added: boolean }> {
+  if (await isConfigured()) return { added: false };
   try {
-    // Only `provider` and `api_key`: a built-in provider carries no name of
-    // its own and no base URL, and sending empty ones would store them.
-    await createProviderKey({ provider, api_key: apiKey });
+    await createProviderKey(payload);
   } catch (err) {
     // A parallel worker may have created it between the read and this write.
     // The endpoint refuses the duplicate, which is the outcome we wanted.
-    if (!(await listConfiguredProviderTypes()).includes(provider)) throw err;
+    if (!(await isConfigured())) throw err;
     return { added: false };
   }
   return { added: true };
+}
+
+/** The dialog stores custom model ids as `custom-llm/<provider_name>/<model>` (convertCustomProviderModels). */
+export function customProviderModelIds(models: string, providerName: string): string {
+  return models
+    .split(',')
+    .map((model) => model.trim())
+    .filter(Boolean)
+    .map((model) => `custom-llm/${providerName}/${model}`)
+    .join(',');
+}
+
+/** As {@link ensureBuiltInProviderKey}, for a static-key custom provider addressed by `provider_name`. */
+export async function ensureCustomProviderKey(config: {
+  providerName: string;
+  baseUrl: string;
+  apiKey?: string;
+  models: string;
+}): Promise<{ added: boolean }> {
+  return ensureProviderKey(() => hasCustomProviderKey(config.providerName), {
+    provider: 'custom-llm',
+    provider_name: config.providerName,
+    base_url: config.baseUrl,
+    ...(config.apiKey && { api_key: config.apiKey }),
+    configuration: { models: customProviderModelIds(config.models, config.providerName) },
+  });
+}
+
+/** Bedrock keys carry a `provider_name` too, so a name match alone could be one of those. */
+async function hasCustomProviderKey(providerName: string): Promise<boolean> {
+  return (await listProviderKeys()).some(
+    (key) => key.provider === 'custom-llm' && key.provider_name === providerName,
+  );
 }
 
 export async function deleteProviderKeyByName(providerName: string): Promise<void> {
