@@ -1,16 +1,16 @@
 import { useState } from "react";
-import { logDemoTrace } from "@/api/onboarding/logDemoTrace";
-import { DemoTrace } from "@/integrations/demo-traces";
+import { logDemoRun } from "@/api/onboarding/logDemoRun";
+import { DemoRun } from "@/integrations/demo-traces";
 import { REAL_LOGS_PLACEHOLDER } from "@/integrations/integration-logs";
 
 type UseRunCodeSnippetArgs = {
-  demoTrace: DemoTrace;
+  demoRun: DemoRun;
   executionLogs: string[];
   projectName: string;
 };
 
 const useRunCodeSnippet = ({
-  demoTrace,
+  demoRun,
   executionLogs,
   projectName,
 }: UseRunCodeSnippetArgs) => {
@@ -24,7 +24,7 @@ const useRunCodeSnippet = ({
     for (const log of executionLogs) {
       if (log === REAL_LOGS_PLACEHOLDER) {
         try {
-          await logDemoTrace(demoTrace, projectName);
+          await logDemoRun(demoRun, projectName);
           continue;
         } catch (error) {
           const errorText =

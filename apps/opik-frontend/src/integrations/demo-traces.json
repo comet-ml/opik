@@ -1,0 +1,1054 @@
+{
+  "openai": {
+    "scriptName": "openai_example.py",
+    "stdout": [
+      "Code and circuits hum",
+      "AI engineers give life",
+      "Innovation blooms"
+    ],
+    "traces": [
+      {
+        "name": "chat_completion_create",
+        "input": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "Write a haiku about AI engineering."
+            }
+          ]
+        },
+        "metadata": {
+          "model": "gpt-4o-mini-2024-07-18",
+          "created_from": "openai",
+          "type": "openai_chat",
+          "id": "chatcmpl-BX4mE2kQd8Yp1Lr7sVnT3aZcHu9fJ",
+          "created": 1796634512,
+          "object": "chat.completion",
+          "moderation": null,
+          "service_tier": "default",
+          "system_fingerprint": "fp_560af6e559",
+          "usage": {
+            "completion_tokens": 13,
+            "prompt_tokens": 14,
+            "total_tokens": 27,
+            "completion_tokens_details": {
+              "accepted_prediction_tokens": 0,
+              "audio_tokens": 0,
+              "reasoning_tokens": 0,
+              "rejected_prediction_tokens": 0
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": 0,
+              "cache_write_tokens": null,
+              "cached_tokens": 0
+            }
+          }
+        },
+        "tags": ["openai"],
+        "output": {
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "Code and circuits hum\nAI engineers give life\nInnovation blooms",
+                "refusal": null,
+                "role": "assistant",
+                "annotations": [],
+                "audio": null,
+                "function_call": null,
+                "tool_calls": null
+              }
+            }
+          ]
+        },
+        "startOffsetMs": 0,
+        "durationMs": 1029,
+        "spans": [
+          {
+            "key": "span0",
+            "parentKey": null,
+            "name": "chat_completion_create",
+            "type": "llm",
+            "input": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Write a haiku about AI engineering."
+                }
+              ]
+            },
+            "metadata": {
+              "model": "gpt-4o-mini-2024-07-18",
+              "created_from": "openai",
+              "type": "openai_chat",
+              "id": "chatcmpl-BX4mE2kQd8Yp1Lr7sVnT3aZcHu9fJ",
+              "created": 1796634512,
+              "object": "chat.completion",
+              "moderation": null,
+              "service_tier": "default",
+              "system_fingerprint": "fp_560af6e559",
+              "usage": {
+                "completion_tokens": 13,
+                "prompt_tokens": 14,
+                "total_tokens": 27,
+                "completion_tokens_details": {
+                  "accepted_prediction_tokens": 0,
+                  "audio_tokens": 0,
+                  "reasoning_tokens": 0,
+                  "rejected_prediction_tokens": 0
+                },
+                "prompt_tokens_details": {
+                  "audio_tokens": 0,
+                  "cache_write_tokens": null,
+                  "cached_tokens": 0
+                }
+              }
+            },
+            "tags": ["openai"],
+            "output": {
+              "choices": [
+                {
+                  "finish_reason": "stop",
+                  "index": 0,
+                  "logprobs": null,
+                  "message": {
+                    "content": "Code and circuits hum\nAI engineers give life\nInnovation blooms",
+                    "refusal": null,
+                    "role": "assistant",
+                    "annotations": [],
+                    "audio": null,
+                    "function_call": null,
+                    "tool_calls": null
+                  }
+                }
+              ]
+            },
+            "model": "gpt-4o-mini-2024-07-18",
+            "provider": "openai",
+            "usage": {
+              "completion_tokens": 13,
+              "prompt_tokens": 14,
+              "total_tokens": 27,
+              "original_usage.completion_tokens": 13,
+              "original_usage.prompt_tokens": 14,
+              "original_usage.total_tokens": 27,
+              "original_usage.completion_tokens_details.accepted_prediction_tokens": 0,
+              "original_usage.completion_tokens_details.audio_tokens": 0,
+              "original_usage.completion_tokens_details.reasoning_tokens": 0,
+              "original_usage.completion_tokens_details.rejected_prediction_tokens": 0,
+              "original_usage.prompt_tokens_details.audio_tokens": 0,
+              "original_usage.prompt_tokens_details.cached_tokens": 0
+            },
+            "startOffsetMs": 0,
+            "durationMs": 1029
+          }
+        ]
+      }
+    ]
+  },
+  "function-decorators": {
+    "scriptName": "function_decorators_example.py",
+    "stdout": [
+      "I'm doing well, thank you for asking! What specific information are you looking for today? I'm happy to help with any topic you'd like to explore or learn more about."
+    ],
+    "traces": [
+      {
+        "name": "retrieve_context",
+        "input": {
+          "input_text": "Hi how are you?"
+        },
+        "output": {
+          "output": [
+            "What specific information are you looking for?",
+            "How can I assist you with your interests today?",
+            "Are there any topics you'd like to explore or learn more about?"
+          ]
+        },
+        "startOffsetMs": 0,
+        "durationMs": 8,
+        "spans": [
+          {
+            "key": "span0",
+            "parentKey": null,
+            "name": "retrieve_context",
+            "type": "general",
+            "input": {
+              "input_text": "Hi how are you?"
+            },
+            "output": {
+              "output": [
+                "What specific information are you looking for?",
+                "How can I assist you with your interests today?",
+                "Are there any topics you'd like to explore or learn more about?"
+              ]
+            },
+            "startOffsetMs": 0,
+            "durationMs": 8
+          }
+        ]
+      },
+      {
+        "name": "generate_response",
+        "input": {
+          "input_text": "Hi how are you?",
+          "context": [
+            "What specific information are you looking for?",
+            "How can I assist you with your interests today?",
+            "Are there any topics you'd like to explore or learn more about?"
+          ]
+        },
+        "output": {
+          "output": "I'm doing well, thank you for asking! What specific information are you looking for today? I'm happy to help with any topic you'd like to explore or learn more about."
+        },
+        "startOffsetMs": 8,
+        "durationMs": 1481,
+        "spans": [
+          {
+            "key": "span1",
+            "parentKey": null,
+            "name": "generate_response",
+            "type": "general",
+            "input": {
+              "input_text": "Hi how are you?",
+              "context": [
+                "What specific information are you looking for?",
+                "How can I assist you with your interests today?",
+                "Are there any topics you'd like to explore or learn more about?"
+              ]
+            },
+            "output": {
+              "output": "I'm doing well, thank you for asking! What specific information are you looking for today? I'm happy to help with any topic you'd like to explore or learn more about."
+            },
+            "startOffsetMs": 8,
+            "durationMs": 1481
+          }
+        ]
+      }
+    ]
+  },
+  "anthropic": {
+    "scriptName": "anthropic_example.py",
+    "stdout": [
+      "Response Here's a haiku about AI engineering:",
+      "Code flows like rivers",
+      "Neural nets learn and grow deep",
+      "Machines wake to think"
+    ],
+    "traces": [
+      {
+        "name": "anthropic_messages_create",
+        "input": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "Write a haiku about AI engineering."
+            }
+          ]
+        },
+        "metadata": {
+          "base_url": "https://api.anthropic.com",
+          "model": "claude-sonnet-4-6",
+          "max_tokens": 1024,
+          "created_from": "anthropic",
+          "id": "msg_01XFDUDYJgAACzvnptvVoYEL",
+          "container": null,
+          "diagnostics": null,
+          "role": "assistant",
+          "stop_details": null,
+          "stop_reason": "end_turn",
+          "stop_sequence": null,
+          "type": "message",
+          "usage": {
+            "cache_creation": null,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "inference_geo": null,
+            "input_tokens": 15,
+            "output_tokens": 28,
+            "output_tokens_details": null,
+            "server_tool_use": null,
+            "service_tier": null,
+            "speed": null
+          }
+        },
+        "tags": ["anthropic"],
+        "output": {
+          "content": [
+            {
+              "citations": null,
+              "text": "Here's a haiku about AI engineering:\n\nCode flows like rivers\nNeural nets learn and grow deep\nMachines wake to think",
+              "type": "text"
+            }
+          ]
+        },
+        "startOffsetMs": 0,
+        "durationMs": 1962,
+        "spans": [
+          {
+            "key": "span0",
+            "parentKey": null,
+            "name": "anthropic_messages_create",
+            "type": "llm",
+            "input": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Write a haiku about AI engineering."
+                }
+              ]
+            },
+            "output": {
+              "content": [
+                {
+                  "citations": null,
+                  "text": "Here's a haiku about AI engineering:\n\nCode flows like rivers\nNeural nets learn and grow deep\nMachines wake to think",
+                  "type": "text"
+                }
+              ]
+            },
+            "metadata": {
+              "base_url": "https://api.anthropic.com",
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 1024,
+              "created_from": "anthropic",
+              "id": "msg_01XFDUDYJgAACzvnptvVoYEL",
+              "container": null,
+              "diagnostics": null,
+              "role": "assistant",
+              "stop_details": null,
+              "stop_reason": "end_turn",
+              "stop_sequence": null,
+              "type": "message",
+              "usage": {
+                "cache_creation": null,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "inference_geo": null,
+                "input_tokens": 15,
+                "output_tokens": 28,
+                "output_tokens_details": null,
+                "server_tool_use": null,
+                "service_tier": null,
+                "speed": null
+              }
+            },
+            "model": "claude-sonnet-4-6",
+            "provider": "anthropic",
+            "tags": ["anthropic"],
+            "usage": {
+              "completion_tokens": 28,
+              "prompt_tokens": 15,
+              "total_tokens": 43,
+              "original_usage.input_tokens": 15,
+              "original_usage.output_tokens": 28,
+              "original_usage.cache_creation_input_tokens": 0,
+              "original_usage.cache_read_input_tokens": 0
+            },
+            "startOffsetMs": 0,
+            "durationMs": 1962
+          }
+        ]
+      }
+    ]
+  },
+  "deepseek": {
+    "scriptName": "deepseek_example.py",
+    "stdout": ["Hello! How can I assist you today? 😊"],
+    "traces": [
+      {
+        "name": "chat_completion_create",
+        "input": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You are a helpful assistant"
+            },
+            {
+              "role": "user",
+              "content": "Hello"
+            }
+          ]
+        },
+        "metadata": {
+          "model": "deepseek-chat",
+          "stream": false,
+          "created_from": "openai",
+          "type": "openai_chat",
+          "id": "2f8c5a1e-6b3d-4e9a-8c7f-1d2e3b4a5c6d",
+          "created": 1796634518,
+          "object": "chat.completion",
+          "moderation": null,
+          "service_tier": null,
+          "system_fingerprint": "fp_8802369eaa_prod0623_fp8_kvcache",
+          "usage": {
+            "completion_tokens": 11,
+            "prompt_tokens": 11,
+            "total_tokens": 22,
+            "completion_tokens_details": null,
+            "prompt_tokens_details": {
+              "audio_tokens": null,
+              "cache_write_tokens": null,
+              "cached_tokens": 0
+            },
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 11
+          }
+        },
+        "tags": ["openai"],
+        "output": {
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "Hello! How can I assist you today? 😊",
+                "refusal": null,
+                "role": "assistant",
+                "annotations": null,
+                "audio": null,
+                "function_call": null,
+                "tool_calls": null
+              }
+            }
+          ]
+        },
+        "startOffsetMs": 0,
+        "durationMs": 1408,
+        "spans": [
+          {
+            "key": "span0",
+            "parentKey": null,
+            "name": "chat_completion_create",
+            "type": "llm",
+            "input": {
+              "messages": [
+                {
+                  "role": "system",
+                  "content": "You are a helpful assistant"
+                },
+                {
+                  "role": "user",
+                  "content": "Hello"
+                }
+              ]
+            },
+            "metadata": {
+              "model": "deepseek-chat",
+              "stream": false,
+              "created_from": "openai",
+              "type": "openai_chat",
+              "id": "2f8c5a1e-6b3d-4e9a-8c7f-1d2e3b4a5c6d",
+              "created": 1796634518,
+              "object": "chat.completion",
+              "moderation": null,
+              "service_tier": null,
+              "system_fingerprint": "fp_8802369eaa_prod0623_fp8_kvcache",
+              "usage": {
+                "completion_tokens": 11,
+                "prompt_tokens": 11,
+                "total_tokens": 22,
+                "completion_tokens_details": null,
+                "prompt_tokens_details": {
+                  "audio_tokens": null,
+                  "cache_write_tokens": null,
+                  "cached_tokens": 0
+                },
+                "prompt_cache_hit_tokens": 0,
+                "prompt_cache_miss_tokens": 11
+              }
+            },
+            "tags": ["openai"],
+            "output": {
+              "choices": [
+                {
+                  "finish_reason": "stop",
+                  "index": 0,
+                  "logprobs": null,
+                  "message": {
+                    "content": "Hello! How can I assist you today? 😊",
+                    "refusal": null,
+                    "role": "assistant",
+                    "annotations": null,
+                    "audio": null,
+                    "function_call": null,
+                    "tool_calls": null
+                  }
+                }
+              ]
+            },
+            "model": "deepseek-chat",
+            "provider": "api.deepseek.com",
+            "usage": {
+              "completion_tokens": 11,
+              "prompt_tokens": 11,
+              "total_tokens": 22,
+              "original_usage.completion_tokens": 11,
+              "original_usage.prompt_tokens": 11,
+              "original_usage.total_tokens": 22,
+              "original_usage.prompt_tokens_details.cached_tokens": 0,
+              "original_usage.prompt_cache_hit_tokens": 0,
+              "original_usage.prompt_cache_miss_tokens": 11
+            },
+            "startOffsetMs": 0,
+            "durationMs": 1407
+          }
+        ]
+      }
+    ]
+  },
+  "gemini": {
+    "scriptName": "gemini_example.py",
+    "stdout": [
+      "Code learns to think,",
+      "Algorithms weave their dreams,",
+      "Future takes its shape."
+    ],
+    "traces": [
+      {
+        "name": "generate_content: gemini-2.0-flash-001",
+        "input": {
+          "contents": "Write a haiku about AI engineering."
+        },
+        "metadata": {
+          "model": "gemini-2.0-flash-001",
+          "created_from": "genai",
+          "sdk_http_response": {
+            "headers": {
+              "content-type": "application/json",
+              "content-length": "487"
+            },
+            "body": null
+          },
+          "create_time": null,
+          "model_version": "gemini-2.0-flash-001",
+          "prompt_feedback": null,
+          "response_id": "kM9xaPbWJ8Gv1MkP3sDr0Ao",
+          "usage_metadata": {
+            "cache_tokens_details": null,
+            "cached_content_token_count": null,
+            "candidates_token_count": 19,
+            "candidates_tokens_details": [
+              {
+                "modality": "TEXT",
+                "token_count": 19
+              }
+            ],
+            "prompt_token_count": 7,
+            "prompt_tokens_details": [
+              {
+                "modality": "TEXT",
+                "token_count": 7
+              }
+            ],
+            "thoughts_token_count": null,
+            "tool_use_prompt_token_count": null,
+            "tool_use_prompt_tokens_details": null,
+            "total_token_count": 26,
+            "traffic_type": null
+          },
+          "model_status": null,
+          "automatic_function_calling_history": [],
+          "parsed": null
+        },
+        "tags": ["genai"],
+        "output": {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "media_resolution": null,
+                    "code_execution_result": null,
+                    "executable_code": null,
+                    "file_data": null,
+                    "function_call": null,
+                    "function_response": null,
+                    "inline_data": null,
+                    "text": "Code learns to think,\nAlgorithms weave their dreams,\nFuture takes its shape.\n",
+                    "thought": null,
+                    "thought_signature": null,
+                    "video_metadata": null,
+                    "tool_call": null,
+                    "tool_response": null,
+                    "part_metadata": null,
+                    "audio_transcription": null,
+                    "media_processing": null,
+                    "speech_metadata": null,
+                    "document_metadata": null,
+                    "spreadsheet_metadata": null,
+                    "audio_metadata": null
+                  }
+                ],
+                "role": "model"
+              },
+              "citation_metadata": null,
+              "finish_message": null,
+              "token_count": null,
+              "finish_reason": "STOP",
+              "grounding_metadata": null,
+              "avg_logprobs": -0.21432892481486,
+              "index": null,
+              "logprobs_result": null,
+              "safety_ratings": null,
+              "url_context_metadata": null,
+              "continuation_token": null
+            }
+          ]
+        },
+        "startOffsetMs": 0,
+        "durationMs": 1166,
+        "spans": [
+          {
+            "key": "span0",
+            "parentKey": null,
+            "name": "generate_content: gemini-2.0-flash-001",
+            "type": "llm",
+            "input": {
+              "contents": "Write a haiku about AI engineering."
+            },
+            "metadata": {
+              "model": "gemini-2.0-flash-001",
+              "created_from": "genai",
+              "sdk_http_response": {
+                "headers": {
+                  "content-type": "application/json",
+                  "content-length": "487"
+                },
+                "body": null
+              },
+              "create_time": null,
+              "model_version": "gemini-2.0-flash-001",
+              "prompt_feedback": null,
+              "response_id": "kM9xaPbWJ8Gv1MkP3sDr0Ao",
+              "usage_metadata": {
+                "cache_tokens_details": null,
+                "cached_content_token_count": null,
+                "candidates_token_count": 19,
+                "candidates_tokens_details": [
+                  {
+                    "modality": "TEXT",
+                    "token_count": 19
+                  }
+                ],
+                "prompt_token_count": 7,
+                "prompt_tokens_details": [
+                  {
+                    "modality": "TEXT",
+                    "token_count": 7
+                  }
+                ],
+                "thoughts_token_count": null,
+                "tool_use_prompt_token_count": null,
+                "tool_use_prompt_tokens_details": null,
+                "total_token_count": 26,
+                "traffic_type": null
+              },
+              "model_status": null,
+              "automatic_function_calling_history": [],
+              "parsed": null,
+              "usage": {
+                "candidates_token_count": 19,
+                "prompt_token_count": 7,
+                "total_token_count": 26,
+                "candidates_tokens_details": [
+                  {
+                    "modality": "TEXT",
+                    "token_count": 19
+                  }
+                ],
+                "prompt_tokens_details": [
+                  {
+                    "modality": "TEXT",
+                    "token_count": 7
+                  }
+                ]
+              }
+            },
+            "tags": ["genai"],
+            "output": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "media_resolution": null,
+                        "code_execution_result": null,
+                        "executable_code": null,
+                        "file_data": null,
+                        "function_call": null,
+                        "function_response": null,
+                        "inline_data": null,
+                        "text": "Code learns to think,\nAlgorithms weave their dreams,\nFuture takes its shape.\n",
+                        "thought": null,
+                        "thought_signature": null,
+                        "video_metadata": null,
+                        "tool_call": null,
+                        "tool_response": null,
+                        "part_metadata": null,
+                        "audio_transcription": null,
+                        "media_processing": null,
+                        "speech_metadata": null,
+                        "document_metadata": null,
+                        "spreadsheet_metadata": null,
+                        "audio_metadata": null
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "citation_metadata": null,
+                  "finish_message": null,
+                  "token_count": null,
+                  "finish_reason": "STOP",
+                  "grounding_metadata": null,
+                  "avg_logprobs": -0.21432892481486,
+                  "index": null,
+                  "logprobs_result": null,
+                  "safety_ratings": null,
+                  "url_context_metadata": null,
+                  "continuation_token": null
+                }
+              ]
+            },
+            "model": "gemini-2.0-flash-001",
+            "provider": "google_ai",
+            "usage": {
+              "completion_tokens": 19,
+              "prompt_tokens": 7,
+              "total_tokens": 26,
+              "original_usage.candidates_token_count": 19,
+              "original_usage.prompt_token_count": 7,
+              "original_usage.total_token_count": 26
+            },
+            "startOffsetMs": 0,
+            "durationMs": 1166
+          }
+        ]
+      }
+    ]
+  },
+  "langchain": {
+    "scriptName": "langchain_example.py",
+    "stdout": [
+      "Lines of code take flight",
+      "Machines learn from human minds",
+      "The future is built"
+    ],
+    "traces": [
+      {
+        "name": "OpenAI",
+        "input": {
+          "prompts": ["Write a haiku about AI engineering"]
+        },
+        "metadata": {
+          "created_from": "langchain",
+          "ls_provider": "openai",
+          "ls_model_type": "llm",
+          "ls_model_name": "gpt-3.5-turbo-instruct",
+          "ls_temperature": 0.0,
+          "ls_max_tokens": 256
+        },
+        "output": {
+          "generations": [
+            [
+              {
+                "text": "\n\nLines of code take flight\nMachines learn from human minds\nThe future is built",
+                "generation_info": {
+                  "finish_reason": "stop",
+                  "logprobs": null
+                },
+                "type": "Generation"
+              }
+            ]
+          ],
+          "llm_output": {
+            "token_usage": {
+              "completion_tokens": 19,
+              "total_tokens": 26,
+              "prompt_tokens": 7
+            },
+            "model_name": "gpt-3.5-turbo-instruct"
+          },
+          "run": null,
+          "type": "LLMResult"
+        },
+        "startOffsetMs": 0,
+        "durationMs": 1011,
+        "spans": [
+          {
+            "key": "span0",
+            "parentKey": null,
+            "name": "OpenAI",
+            "type": "llm",
+            "input": {
+              "prompts": ["Write a haiku about AI engineering"]
+            },
+            "metadata": {
+              "created_from": "langchain",
+              "ls_provider": "openai",
+              "ls_model_type": "llm",
+              "ls_model_name": "gpt-3.5-turbo-instruct",
+              "ls_temperature": 0.0,
+              "ls_max_tokens": 256,
+              "usage": {
+                "completion_tokens": 19,
+                "prompt_tokens": 7,
+                "total_tokens": 26,
+                "completion_tokens_details": null,
+                "prompt_tokens_details": null
+              }
+            },
+            "output": {
+              "generations": [
+                [
+                  {
+                    "text": "\n\nLines of code take flight\nMachines learn from human minds\nThe future is built",
+                    "generation_info": {
+                      "finish_reason": "stop",
+                      "logprobs": null
+                    },
+                    "type": "Generation"
+                  }
+                ]
+              ],
+              "llm_output": {
+                "token_usage": {
+                  "completion_tokens": 19,
+                  "total_tokens": 26,
+                  "prompt_tokens": 7
+                },
+                "model_name": "gpt-3.5-turbo-instruct"
+              },
+              "run": null,
+              "type": "LLMResult"
+            },
+            "model": "gpt-3.5-turbo-instruct",
+            "provider": "openai",
+            "usage": {
+              "completion_tokens": 19,
+              "prompt_tokens": 7,
+              "total_tokens": 26,
+              "original_usage.completion_tokens": 19,
+              "original_usage.prompt_tokens": 7,
+              "original_usage.total_tokens": 26
+            },
+            "startOffsetMs": 0,
+            "durationMs": 1011
+          }
+        ]
+      }
+    ]
+  },
+  "openrouter": {
+    "scriptName": "openrouter_example.py",
+    "stdout": ["Hello! How can I assist you today?"],
+    "traces": [
+      {
+        "name": "chat_completion_create",
+        "input": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "Hello, world!"
+            }
+          ]
+        },
+        "metadata": {
+          "model": "openai/gpt-4",
+          "extra_headers": {
+            "HTTP-Referer": "YOUR_SITE_URL",
+            "X-Title": "YOUR_SITE_NAME"
+          },
+          "temperature": 0.7,
+          "max_tokens": 100,
+          "created_from": "openai",
+          "type": "openai_chat",
+          "id": "gen-1796634521-kQ3vT8nWx2LpR6sYbZ4c",
+          "created": 1796634521,
+          "object": "chat.completion",
+          "moderation": null,
+          "service_tier": null,
+          "system_fingerprint": null,
+          "usage": {
+            "completion_tokens": 9,
+            "prompt_tokens": 11,
+            "total_tokens": 20,
+            "completion_tokens_details": null,
+            "prompt_tokens_details": null
+          },
+          "provider": "OpenAI"
+        },
+        "tags": ["openai"],
+        "output": {
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "logprobs": null,
+              "message": {
+                "content": "Hello! How can I assist you today?",
+                "refusal": null,
+                "role": "assistant",
+                "annotations": null,
+                "audio": null,
+                "function_call": null,
+                "tool_calls": null,
+                "reasoning": null
+              },
+              "native_finish_reason": "stop"
+            }
+          ]
+        },
+        "startOffsetMs": 0,
+        "durationMs": 1617,
+        "spans": [
+          {
+            "key": "span0",
+            "parentKey": null,
+            "name": "chat_completion_create",
+            "type": "llm",
+            "input": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hello, world!"
+                }
+              ]
+            },
+            "metadata": {
+              "model": "openai/gpt-4",
+              "extra_headers": {
+                "HTTP-Referer": "YOUR_SITE_URL",
+                "X-Title": "YOUR_SITE_NAME"
+              },
+              "temperature": 0.7,
+              "max_tokens": 100,
+              "created_from": "openai",
+              "type": "openai_chat",
+              "id": "gen-1796634521-kQ3vT8nWx2LpR6sYbZ4c",
+              "created": 1796634521,
+              "object": "chat.completion",
+              "moderation": null,
+              "service_tier": null,
+              "system_fingerprint": null,
+              "usage": {
+                "completion_tokens": 9,
+                "prompt_tokens": 11,
+                "total_tokens": 20,
+                "completion_tokens_details": null,
+                "prompt_tokens_details": null
+              },
+              "provider": "OpenAI"
+            },
+            "tags": ["openai"],
+            "output": {
+              "choices": [
+                {
+                  "finish_reason": "stop",
+                  "index": 0,
+                  "logprobs": null,
+                  "message": {
+                    "content": "Hello! How can I assist you today?",
+                    "refusal": null,
+                    "role": "assistant",
+                    "annotations": null,
+                    "audio": null,
+                    "function_call": null,
+                    "tool_calls": null,
+                    "reasoning": null
+                  },
+                  "native_finish_reason": "stop"
+                }
+              ]
+            },
+            "model": "openai/gpt-4",
+            "provider": "openrouter.ai",
+            "usage": {
+              "completion_tokens": 9,
+              "prompt_tokens": 11,
+              "total_tokens": 20,
+              "original_usage.completion_tokens": 9,
+              "original_usage.prompt_tokens": 11,
+              "original_usage.total_tokens": 20
+            },
+            "startOffsetMs": 0,
+            "durationMs": 1617
+          }
+        ]
+      }
+    ]
+  },
+  "ollama": {
+    "scriptName": "ollama_example.py",
+    "stdout": [],
+    "traces": [
+      {
+        "name": "ollama_llm_call",
+        "input": {
+          "user_message": "Say this is a test"
+        },
+        "tags": ["ollama"],
+        "output": {
+          "output": {
+            "role": "assistant",
+            "content": "This is a test.",
+            "thinking": null,
+            "images": null,
+            "tool_name": null,
+            "tool_calls": null
+          }
+        },
+        "startOffsetMs": 0,
+        "durationMs": 723,
+        "spans": [
+          {
+            "key": "span0",
+            "parentKey": null,
+            "name": "ollama_llm_call",
+            "type": "general",
+            "input": {
+              "user_message": "Say this is a test"
+            },
+            "output": {
+              "output": {
+                "role": "assistant",
+                "content": "This is a test.",
+                "thinking": null,
+                "images": null,
+                "tool_name": null,
+                "tool_calls": null
+              }
+            },
+            "metadata": {
+              "model": "llama3.1",
+              "eval_duration": 524716000,
+              "load_duration": 18493125,
+              "prompt_eval_duration": 156847000,
+              "prompt_eval_count": 15,
+              "done": true,
+              "done_reason": "stop",
+              "usage": {
+                "completion_tokens": 6,
+                "prompt_tokens": 15,
+                "total_tokens": 21
+              }
+            },
+            "tags": ["ollama"],
+            "usage": {
+              "completion_tokens": 6,
+              "prompt_tokens": 15,
+              "total_tokens": 21,
+              "original_usage.completion_tokens": 6,
+              "original_usage.prompt_tokens": 15,
+              "original_usage.total_tokens": 21
+            },
+            "startOffsetMs": 0,
+            "durationMs": 722
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -30,7 +30,7 @@ import groqCode from "@/integrations/integration-scripts/Groq.py?raw";
 import dspyCode from "@/integrations/integration-scripts/DSPy.py?raw";
 
 import { integrationLogsMap } from "@/integrations/integration-logs";
-import { DemoTrace } from "@/integrations/demo-traces";
+import { DemoRun } from "@/integrations/demo-traces";
 
 export type FrameworkIntegration = {
   label: string;
@@ -39,7 +39,7 @@ export type FrameworkIntegration = {
   colab: string;
   documentation: string;
   code: string;
-  demoTrace?: DemoTrace;
+  demoRun?: DemoRun;
   executionLogs: string[];
 };
 

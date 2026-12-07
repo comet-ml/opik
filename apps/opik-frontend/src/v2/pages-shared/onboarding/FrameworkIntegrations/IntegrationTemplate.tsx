@@ -11,12 +11,12 @@ import {
   INSTALL_OPIK_SECTION_TITLE,
   SNIPPET_PROJECT_NAME,
 } from "@/constants/shared";
-import { DemoTrace } from "@/integrations/demo-traces";
+import { DemoRun } from "@/integrations/demo-traces";
 
 type IntegrationTemplateProps = {
   apiKey?: string;
   code: string;
-  demoTrace?: DemoTrace;
+  demoRun?: DemoRun;
   executionLogs?: string[];
   withLineHighlights?: boolean;
   onRunCodeCallback?: () => void;
@@ -26,7 +26,7 @@ type IntegrationTemplateProps = {
 const IntegrationTemplate: React.FC<IntegrationTemplateProps> = ({
   apiKey,
   code,
-  demoTrace,
+  demoRun,
   executionLogs = [],
   withLineHighlights,
   onRunCodeCallback,
@@ -51,13 +51,13 @@ const IntegrationTemplate: React.FC<IntegrationTemplateProps> = ({
     projectName,
   });
 
-  const canExecuteCode = demoTrace && executionLogs.length && apiKey;
+  const canExecuteCode = demoRun && executionLogs.length && apiKey;
 
   const renderCodeSection = () => {
     if (canExecuteCode) {
       return (
         <CodeExecutor
-          demoTrace={demoTrace}
+          demoRun={demoRun}
           executionLogs={executionLogs}
           data={codeWithConfig}
           copyData={codeWithConfigToCopy}

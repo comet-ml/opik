@@ -14,7 +14,7 @@ import useRunCodeSnippet from "./useRunCodeSnippet";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { FINAL_LOG_TEMPLATE } from "@/integrations/integration-logs";
-import { DemoTrace } from "@/integrations/demo-traces";
+import { DemoRun } from "@/integrations/demo-traces";
 
 export enum SUPPORTED_LANGUAGE {
   json = "json",
@@ -32,7 +32,7 @@ type CodeExecutorProps = {
   data: string;
   copyData?: string;
   language?: SUPPORTED_LANGUAGE;
-  demoTrace: DemoTrace;
+  demoRun: DemoRun;
   workspaceName: string;
   projectName: string;
   executionLogs: string[];
@@ -44,7 +44,7 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
   data,
   copyData,
   language = SUPPORTED_LANGUAGE.python,
-  demoTrace,
+  demoRun,
   workspaceName,
   projectName,
   executionLogs,
@@ -57,7 +57,7 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
   });
 
   const { consoleOutput, isRunning, executeCode } = useRunCodeSnippet({
-    demoTrace,
+    demoRun,
     executionLogs,
     projectName,
   });
