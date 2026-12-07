@@ -503,8 +503,10 @@ const CostCenterTab: React.FC = () => {
               <ExportToButton
                 disabled={visible.length === 0}
                 tooltipContent="Nothing to export"
-                getData={() => toExportRows(sorted)}
-                getCsvData={() => toCsvExportRows(sorted, fields)}
+                getData={() => toExportRows(sorted, customRatesEnabled)}
+                getCsvData={() =>
+                  toCsvExportRows(sorted, fields, customRatesEnabled)
+                }
                 generateFileName={(extension) => `model-prices.${extension}`}
               />
               <ColumnsButton

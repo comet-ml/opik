@@ -49,17 +49,21 @@ const ratesOf = (entry: CatalogEntry): ModelPriceRate[] =>
 
 export const toExportRows = (
   entries: CatalogEntry[],
+  customRatesEnabled: boolean,
 ): Record<string, string | ModelPriceRate[]>[] =>
-  entries.map((entry) => ({
-    ...columnsOf(entry),
-    custom_rates: ratesOf(entry),
-  }));
+  entries.map((entry) =>
+    customRatesEnabled
+      ? { ...columnsOf(entry), custom_rates: ratesOf(entry) }
+      : columnsOf(entry),
+  );
 
 // One cell per row, like "web_search_requests=10/1000; image_count=0.04/1": USD per the units after the slash.
 export const toCsvExportRows = (
   entries: CatalogEntry[],
   fields: ModelPriceFieldDef[],
+  customRatesEnabled: boolean,
 ): Record<string, string>[] => {
+  if (!customRatesEnabled) return entries.map(columnsOf);
   const ratePer = new Map(
     fields.map((field) => [field.field_key, field.rate_per]),
   );

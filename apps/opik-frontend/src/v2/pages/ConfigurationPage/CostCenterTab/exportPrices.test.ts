@@ -49,7 +49,7 @@ const LIST: ModelPriceList = {
 
 const catalog = buildCatalog(BUILT_INS, LIST.rows);
 const rowOf = (model: string) =>
-  toExportRows(catalog).find((row) => row.model === model)!;
+  toExportRows(catalog, false).find((row) => row.model === model)!;
 
 // The same options ExportToButton writes its CSV with.
 const toCsv = (rows: object[]) =>
@@ -68,7 +68,6 @@ describe("toExportRows", () => {
       cache_write_price_per_1m: "",
       note: "",
       last_updated_at: "",
-      custom_rates: [],
     });
     expect(rowOf("acme-llama").provider).toBe("Any provider");
   });
@@ -95,12 +94,12 @@ describe("toExportRows", () => {
 
   it("keeps the order of the entries it is given", () => {
     expect(
-      toExportRows([...catalog].reverse()).map((row) => row.model),
+      toExportRows([...catalog].reverse(), false).map((row) => row.model),
     ).toEqual([...catalog].reverse().map((entry) => entry.model));
   });
 
   it("changes nothing when the exported file is imported again", () => {
-    const upload = parsePriceCsv(toCsv(toCsvExportRows(catalog, [])));
+    const upload = parsePriceCsv(toCsv(toExportRows(catalog, false)));
     const { request } = upsertMany(LIST, upload.rows);
 
     expect(upload.errors).toEqual([]);
@@ -115,7 +114,7 @@ describe("toExportRows", () => {
 
   it("changes nothing when the file Export as JSON writes is imported again", () => {
     const upload = parsePriceUpload(
-      JSON.stringify(toExportRows(catalog), null, 2),
+      JSON.stringify(toExportRows(catalog, false), null, 2),
     );
     const { request } = upsertMany(LIST, upload.rows);
 
@@ -131,6 +130,8 @@ describe("toExportRows", () => {
 });
 
 describe("custom rates in an export", () => {
+  const HEADER_WITHOUT_RATES =
+    "model,provider,type,priced_like,input_price_per_1m,output_price_per_1m,cache_read_price_per_1m,cache_write_price_per_1m,note,last_updated_at";
   const FIELDS = [
     {
       field_key: "web_search_requests",
@@ -171,8 +172,26 @@ describe("custom rates in an export", () => {
   };
   const ratedCatalog = buildCatalog(BUILT_INS, RATED.rows);
 
+  it("writes the files as before while custom rates are off", () => {
+    const json = toExportRows(ratedCatalog, false);
+    const csv = toCsvExportRows(ratedCatalog, FIELDS, false);
+
+    json.forEach((row) => expect(row).not.toHaveProperty("custom_rates"));
+    expect(toCsv(csv).split("\n")[0]).toBe(HEADER_WITHOUT_RATES);
+  });
+
+  it("adds a custom_rates field to both files while custom rates are on", () => {
+    const json = toExportRows(ratedCatalog, true);
+    const csv = toCsvExportRows(ratedCatalog, FIELDS, true);
+
+    json.forEach((row) => expect(row).toHaveProperty("custom_rates"));
+    expect(toCsv(csv).split("\n")[0]).toBe(
+      `${HEADER_WITHOUT_RATES},custom_rates`,
+    );
+  });
+
   it("writes each row's rates as the API has them to JSON", () => {
-    const rows = toExportRows(ratedCatalog);
+    const rows = toExportRows(ratedCatalog, true);
     expect(rows.find((row) => row.model === "gpt-4o")!.custom_rates).toEqual([
       { field_key: "web_search_requests", rate: "10.00" },
       { field_key: "video_duration_seconds", rate: "0.5" },
@@ -183,7 +202,7 @@ describe("custom rates in an export", () => {
   });
 
   it("writes them to one CSV column with the units each rate is quoted per", () => {
-    const rows = toCsvExportRows(ratedCatalog, FIELDS);
+    const rows = toCsvExportRows(ratedCatalog, FIELDS, true);
     expect(rows.find((row) => row.model === "gpt-4o")!.custom_rates).toBe(
       "web_search_requests=10/1000; video_duration_seconds=0.5/1",
     );
@@ -194,10 +213,13 @@ describe("custom rates in an export", () => {
   });
 
   it.each([
-    ["CSV", () => parsePriceCsv(toCsv(toCsvExportRows(ratedCatalog, FIELDS)))],
+    [
+      "CSV",
+      () => parsePriceCsv(toCsv(toCsvExportRows(ratedCatalog, FIELDS, true))),
+    ],
     [
       "JSON",
-      () => parsePriceUpload(JSON.stringify(toExportRows(ratedCatalog))),
+      () => parsePriceUpload(JSON.stringify(toExportRows(ratedCatalog, true))),
     ],
   ])(
     "keeps the saved rates when the %s file is imported again",
