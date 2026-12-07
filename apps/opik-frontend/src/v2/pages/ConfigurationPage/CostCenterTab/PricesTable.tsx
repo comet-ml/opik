@@ -112,17 +112,60 @@ const MODEL_COLUMN: ColumnData<CatalogEntry> = {
 
 export const CUSTOM_RATES_COLUMN_ID = "custom_rates";
 
+type CustomRatesMeta = { fields: Map<string, ModelPriceFieldDef> };
+
+const ratesOf = (
+  entry: CatalogEntry,
+  fields: Map<string, ModelPriceFieldDef>,
+) =>
+  entry.row?.kind === "alias"
+    ? []
+    : describeRates(entry.row?.custom_rates, fields);
+
+const CustomRatesCell = (context: CellContext<CatalogEntry, unknown>) => {
+  const { fields } = (context.column.columnDef.meta?.custom ??
+    {}) as Partial<CustomRatesMeta>;
+  const [first, ...more] = ratesOf(context.row.original, fields ?? new Map());
+  return (
+    <CellWrapper
+      metadata={context.column.columnDef.meta}
+      tableMetadata={context.table.options.meta}
+    >
+      {first ? (
+        <TooltipWrapper
+          content={
+            <span className="flex flex-col gap-0.5">
+              {[first, ...more].map((rate) => (
+                <span key={rate}>{rate}</span>
+              ))}
+            </span>
+          }
+        >
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="truncate">{first}</span>
+            {more.length > 0 && (
+              <span className="shrink-0 text-muted-slate">
+                +{more.length} more
+              </span>
+            )}
+          </span>
+        </TooltipWrapper>
+      ) : (
+        <span>{NO_VALUE}</span>
+      )}
+    </CellWrapper>
+  );
+};
+
 const customRatesColumn = (
   fields: Map<string, ModelPriceFieldDef>,
 ): ColumnData<CatalogEntry> => ({
   id: CUSTOM_RATES_COLUMN_ID,
   label: "Custom rates",
   type: COLUMN_TYPE.string,
-  accessorFn: (entry) =>
-    (entry.row?.kind === "alias"
-      ? ""
-      : describeRates(entry.row?.custom_rates, fields).join(" · ")) || NO_VALUE,
-  cell: TextCell as never,
+  accessorFn: (entry) => ratesOf(entry, fields).join(" · ") || NO_VALUE,
+  cell: CustomRatesCell as never,
+  customMeta: { fields } satisfies CustomRatesMeta,
   size: 200,
 });
 

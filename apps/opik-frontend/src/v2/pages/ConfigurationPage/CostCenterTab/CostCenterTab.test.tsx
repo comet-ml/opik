@@ -2399,6 +2399,32 @@ describe("CostCenterTab", () => {
       ).toBeInTheDocument();
     });
 
+    it("says how many more rates a model has than the column shows", () => {
+      withRates();
+      const loaded = listState.current as ModelPriceList;
+      listState.current = {
+        ...loaded,
+        rows: [
+          {
+            ...loaded.rows[0],
+            custom_rates: [
+              { field_key: "audio_input_tokens", rate: "40" },
+              { field_key: "web_search_requests", rate: "10" },
+            ],
+          },
+          ...loaded.rows.slice(1),
+        ],
+      };
+      renderTab(ADMIN);
+
+      const row = rowOf("gpt-4o");
+      expect(
+        within(row).getByText("Audio input tokens: $40 per 1M tokens"),
+      ).toBeInTheDocument();
+      expect(within(row).getByText("+1 more")).toBeInTheDocument();
+      expect(within(row).queryByText(/^Web searches/)).toBeNull();
+    });
+
     it("changes a model's rate in its drawer", async () => {
       withRates();
       renderTab(ADMIN);
