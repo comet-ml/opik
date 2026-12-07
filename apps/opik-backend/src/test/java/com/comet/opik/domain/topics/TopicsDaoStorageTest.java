@@ -645,8 +645,8 @@ class TopicsDaoStorageTest {
     }
 
     @Test
-    @DisplayName("failed discovery runs count from the first one's start until a save; a run whose heartbeat went stale "
-            + "is recorded abandoned and counts, only once its heartbeat is older than the cutoff")
+    @DisplayName("failed discovery runs count until a save, which clears when the last one failed; a run whose heartbeat "
+            + "went stale is recorded abandoned and counts, only once its heartbeat is older than the cutoff")
     void failedAttemptsCountUntilASave() {
         var workspaceId = newId().toString();
         var projectId = newId();
@@ -672,8 +672,8 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
-                TopicProject::failedRuns)
-                .containsExactly(leftRun, TopicProject.RunStatus.RUNNING, 1);
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
+                .containsExactly(leftRun, TopicProject.RunStatus.RUNNING, 1, firstStart.plusSeconds(60));
 
         template.inTransaction(WRITE, handle -> {
             var projectDAO = handle.attach(TopicProjectDAO.class);
@@ -683,8 +683,9 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runStatus, TopicProject::runErrorCode,
-                TopicProject::runFinishedAt, TopicProject::failedRuns)
-                .containsExactly(TopicProject.RunStatus.FAILED, TopicProject.RunError.ABANDONED, abandonedAt, 2);
+                TopicProject::runFinishedAt, TopicProject::failedRuns, TopicProject::lastFailedAt)
+                .containsExactly(TopicProject.RunStatus.FAILED, TopicProject.RunError.ABANDONED, abandonedAt, 2,
+                        abandonedAt);
 
         template.inTransaction(WRITE, handle -> {
             var projectDAO = handle.attach(TopicProjectDAO.class);
@@ -696,8 +697,8 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runStatus, TopicProject::runErrorCode,
-                TopicProject::failedRuns)
-                .containsExactly(TopicProject.RunStatus.SAVED, null, 0);
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
+                .containsExactly(TopicProject.RunStatus.SAVED, null, 0, null);
     }
 
     @Test
@@ -739,10 +740,11 @@ class TopicsDaoStorageTest {
         // A deadline cancel is the run's fault: it ends as timeout and counts; the requeue did not count.
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
                 TopicProject::runErrorCode, TopicProject::cancelReason, TopicProject::runStartedAt,
-                TopicProject::deadlineAt, TopicProject::runFinishedAt, TopicProject::failedRuns)
+                TopicProject::deadlineAt, TopicProject::runFinishedAt, TopicProject::failedRuns,
+                TopicProject::lastFailedAt)
                 .containsExactly(runId, TopicProject.RunStatus.FAILED, TopicProject.RunError.TIMEOUT,
                         TopicProject.CancelReason.DEADLINE, claimedAt.plusSeconds(50), deadline,
-                        claimedAt.plusSeconds(80), 1);
+                        claimedAt.plusSeconds(80), 1, claimedAt.plusSeconds(80));
         Optional<TopicProject.RunError> runError = template.inTransaction(READ_ONLY,
                 handle -> handle.attach(TopicProjectDAO.class).findRunError(workspaceId, projectId, runId));
         assertThat(runError).contains(TopicProject.RunError.TIMEOUT);
@@ -850,8 +852,8 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
-                TopicProject::failedRuns)
-                .containsExactly(savedPass, TopicProject.RunStatus.SAVED, 1);
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
+                .containsExactly(savedPass, TopicProject.RunStatus.SAVED, 1, NIGHT.plusSeconds(1));
     }
 
     @Test

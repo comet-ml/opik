@@ -461,6 +461,7 @@ class TopicsRunsIntegrationTest {
 
         awaitBuilt(failedAnHourAgo);
         assertThat(data.topicProject(failedAnHourAgo).failedRuns()).isZero();
+        assertThat(data.topicProject(failedAnHourAgo).lastFailedAt()).isNull();
         assertProject(failedRecently, TopicProject.builder().workspaceId(workspaceId).projectId(failedRecently)
                 .runId(failedRecentlyRun).runMode(TopicProject.RunMode.DISCOVERY)
                 .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.LLM_ERROR).failedRuns(1)
