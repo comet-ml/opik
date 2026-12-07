@@ -2,6 +2,11 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ModelPriceResolution } from "@/lib/model-prices";
+import {
+  CUSTOM_RATES,
+  audioInputLine,
+  searchLine,
+} from "@/lib/model-prices/customRates.fixture";
 import SpanCostBreakdown from "./SpanCostBreakdown";
 import ThreadCostBreakdown from "./ThreadCostBreakdown";
 
@@ -296,32 +301,11 @@ describe("ThreadCostBreakdown", () => {
   });
 });
 
-const AUDIO_LINE = {
-  field_key: "audio_input_tokens",
-  label: "Audio input tokens",
-  unit: "token" as const,
-  rate: "40",
-  rate_per: 1_000_000,
-  part_of: "input" as const,
+const AUDIO_LINE = audioInputLine({
   amount: 40,
   billed: 40,
   cost: "0.0016",
   text_credit: "0.0000048",
-  capped: false,
-};
-
-const searchLine = (searches: number) => ({
-  field_key: "web_search_requests",
-  label: "Web searches",
-  unit: "request" as const,
-  rate: "10",
-  rate_per: 1000,
-  part_of: "none" as const,
-  amount: searches,
-  billed: searches,
-  cost: String((searches * 10) / 1000),
-  text_credit: "0",
-  capped: false,
 });
 
 const customRated = (searches: number): ModelPriceResolution => ({
@@ -333,10 +317,7 @@ const customRated = (searches: number): ModelPriceResolution => ({
     name_form: "exact",
     row: {
       ...OVERRIDE.match!.row!,
-      custom_rates: [
-        { field_key: "audio_input_tokens", rate: "40" },
-        { field_key: "web_search_requests", rate: "10" },
-      ],
+      custom_rates: CUSTOM_RATES,
     },
   },
   unit_lines: [AUDIO_LINE, searchLine(searches)],
@@ -377,6 +358,43 @@ describe("custom rates in the cost breakdown", () => {
         "Audio input tokens are counted in the input tokens, so they're taken out of that line and billed at this rate instead.",
       ),
     ).toBeTruthy();
+  });
+
+  it("says no price applies when the model has none", () => {
+    resolve.mockReturnValue({
+      data: { ...OVERRIDE, cost: "0", cost_source: "none", match: null },
+      isPending: false,
+    });
+    render(<SpanCostBreakdown span={{ ...span, total_estimated_cost: 0 }} />);
+
+    expect(
+      screen.getByText("No price applies to this model today."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Calculation details")).toBeNull();
+  });
+
+  it("shows a model priced only by custom rates without empty token lines", () => {
+    resolve.mockReturnValue({
+      data: {
+        ...customRated(3),
+        cost: "0.03",
+        lines: [],
+        unit_lines: [searchLine(3)],
+      },
+      isPending: false,
+    });
+    render(
+      <SpanCostBreakdown
+        span={{ ...span, usage: {}, total_estimated_cost: 0.03 }}
+      />,
+    );
+
+    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("3 requests")).toBeTruthy();
+    expect(screen.queryByText("Rate / 1M tok")).toBeNull();
+    expect(
+      screen.queryByText("No price applies to this model today."),
+    ).toBeNull();
   });
 
   it("prices a group's spans one by one when the row has custom rates", () => {

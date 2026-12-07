@@ -347,10 +347,7 @@ const readSpan = (span: CostedSpan) => {
 
 // With no tokens at all, input and output still show at 0 so a token model reads as unused, unless custom rates
 // carry the cost, as on a video model.
-export const visibleLines = (
-  lines: CostLine[],
-  units: readonly unknown[] = [],
-) => {
+export const visibleLines = (lines: CostLine[], units: UnitCostLine[] = []) => {
   const used = lines.filter((line) => line.tokens !== 0);
   if (used.length || units.length) return used;
   return lines.filter(

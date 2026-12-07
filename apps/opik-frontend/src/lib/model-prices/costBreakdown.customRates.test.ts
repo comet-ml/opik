@@ -7,6 +7,11 @@ import {
 } from "./costBreakdown";
 import type { CostedSpan, ModelCostGroup } from "./costBreakdown";
 import type { ModelPriceResolution, ModelPriceUnitLine } from "./types";
+import {
+  CUSTOM_RATES,
+  audioInputLine,
+  searchLine,
+} from "./customRates.fixture";
 
 const usage = (searches: number) => ({
   prompt_tokens: 1000,
@@ -19,33 +24,7 @@ const usage = (searches: number) => ({
   "original_usage.web_search_requests": searches,
 });
 
-const AUDIO: ModelPriceUnitLine = {
-  field_key: "audio_input_tokens",
-  label: "Audio input tokens",
-  unit: "token",
-  rate: "40",
-  rate_per: 1_000_000,
-  part_of: "input",
-  amount: 100,
-  billed: 100,
-  cost: "0.004",
-  text_credit: "0.001",
-  capped: false,
-};
-
-const searchLine = (searches: number): ModelPriceUnitLine => ({
-  field_key: "web_search_requests",
-  label: "Web searches",
-  unit: "request",
-  rate: "10",
-  rate_per: 1000,
-  part_of: "none",
-  amount: searches,
-  billed: searches,
-  cost: String((searches * 10) / 1000),
-  text_credit: "0",
-  capped: false,
-});
+const AUDIO = audioInputLine();
 
 const ROW = {
   model: "gpt-4o-audio",
@@ -53,10 +32,7 @@ const ROW = {
   kind: "fixed" as const,
   input_price: "10",
   output_price: "20",
-  custom_rates: [
-    { field_key: "audio_input_tokens", rate: "40" },
-    { field_key: "web_search_requests", rate: "10" },
-  ],
+  custom_rates: CUSTOM_RATES,
 };
 
 // 900 text input tokens × $10 + 500 output × $20 + 100 audio × $40 per 1M, plus searches × $10 per 1K.

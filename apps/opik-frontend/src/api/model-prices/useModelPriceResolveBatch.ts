@@ -1,4 +1,5 @@
 import { QueryFunctionContext, useQueries } from "@tanstack/react-query";
+import chunk from "lodash/chunk";
 import api, {
   MODEL_PRICE_RESOLVE_KEY,
   MODEL_PRICES_REST_ENDPOINT,
@@ -8,8 +9,7 @@ import {
   ModelPriceResolutions,
   ModelPriceResolveRequest,
 } from "@/lib/model-prices";
-
-const RESOLVE_STALE_TIME = 30 * 1000;
+import { RESOLVE_STALE_TIME } from "@/api/model-prices/useModelPriceResolve";
 
 // The most items the backend prices in one call.
 export const RESOLVE_BATCH_SIZE = 100;
@@ -26,14 +26,6 @@ const resolveBatch = async (
   return data.items;
 };
 
-const chunksOf = <T>(items: T[], size: number) => {
-  const chunks: T[][] = [];
-  for (let start = 0; start < items.length; start += size) {
-    chunks.push(items.slice(start, start + size));
-  }
-  return chunks;
-};
-
 type ResolveBatchOptions = {
   enabled?: boolean;
 };
@@ -43,7 +35,7 @@ export default function useModelPriceResolveBatch(
   requests: ModelPriceResolveRequest[],
   { enabled = true }: ResolveBatchOptions = {},
 ) {
-  const chunks = chunksOf(requests, RESOLVE_BATCH_SIZE);
+  const chunks = chunk(requests, RESOLVE_BATCH_SIZE);
   return useQueries({
     queries: chunks.map((items) => ({
       // Under the resolve key, so a saved price list refetches these with the single resolves.

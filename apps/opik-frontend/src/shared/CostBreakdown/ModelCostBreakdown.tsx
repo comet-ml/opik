@@ -12,7 +12,6 @@ import {
   priceTypeOf,
   usageForPrices,
   usageRequestOf,
-  visibleLines,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
 import { formatTokens } from "./format";
@@ -141,14 +140,7 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
           } would cost ${formatExactCost(breakdown.today)} now.`}
         </CostNote>
       )}
-      {hasPrice && (resolution.lines.length > 0 || breakdown.units.length) ? (
-        <CostLinesTable
-          lines={visibleLines(breakdown.lines, breakdown.units)}
-          units={breakdown.units}
-        />
-      ) : (
-        <CostNote>No price applies to this model today.</CostNote>
-      )}
+      <CostLinesTable resolution={resolution} breakdown={breakdown} />
       {hasPrice && breakdown.unexplainedSpans > 0 && (
         <CostNote>{describeMismatch(breakdown.hints)}</CostNote>
       )}
