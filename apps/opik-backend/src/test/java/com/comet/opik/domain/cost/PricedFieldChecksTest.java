@@ -83,7 +83,13 @@ class PricedFieldChecksTest {
         @ParameterizedTest
         @ValueSource(strings = {"input_tokens", "promptTokens", "gen_ai.usage.input_tokens",
                 "llm.token_count.completion_tokens", "promptTokensDetails.cachedTokens",
-                "completion_tokens_details.reasoning_tokens", "audio_input_tokens", "video_duration_seconds"})
+                "completion_tokens_details.reasoning_tokens", "audio_input_tokens", "video_duration_seconds",
+                "cache_creation.ephemeral_1h_input_tokens", "cacheCreation.ephemeral_5m_input_tokens",
+                "cache_creation_token_details.ephemeral_1h_input_tokens",
+                "prompt_tokens_details.cache_creation_token_details.ephemeral_5m_input_tokens",
+                "cache_details.1h.input_tokens", "cache_details.5m.input_tokens", "iterations",
+                "iterations.0.input_tokens", "iterations.3.cache_creation_input_tokens", "prompt", "completion",
+                "total"})
         void keyAlreadyBilledIsReserved(String key) {
             var result = CustomModelPriceValidator.validate(List.of(), List.of(field(key, "token")), true);
 

@@ -2,6 +2,7 @@ package com.comet.opik.domain.cost;
 
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Code;
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Problem;
+import com.comet.opik.domain.token_usage.BilledUsageKeys;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Builder;
 import lombok.NonNull;
@@ -58,30 +59,6 @@ class PricedFieldChecks {
     private static final Set<String> RATE_PROPERTIES = Set.of(FIELD_KEY, RATE);
 
     private static final Pattern FIELD_KEY_PATTERN = Pattern.compile("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*");
-    private static final Pattern CAMEL_CASE_BOUNDARY = Pattern.compile("([a-z0-9])([A-Z])");
-    private static final List<String> NAMESPACES = List.of("gen_ai.usage.", "llm.token_count.");
-
-    /**
-     * The keys the usage parsers already bill as tokens (domain/token_usage/format), in their normalized form. A field
-     * on one would bill those tokens twice. Matched after the same normalization the parsers use, so camelCase and
-     * namespaced spellings are reserved too.
-     */
-    static final Set<String> RESERVED_USAGE_KEYS = Set.of(
-            "input_tokens", "output_tokens", "prompt_tokens", "completion_tokens", "total_tokens", "total",
-            "cache_creation_input_tokens", "cache_read_input_tokens", "cache_creation.input_tokens",
-            "cache_read.input_tokens", "cache_creation_tokens", "cache_read_tokens", "cache_write_input_tokens",
-            "cache_write_tokens", "cached_tokens", "cached_content_token_count", "candidates_token_count",
-            "prompt_token_count", "thoughts_token_count", "tool_use_prompt_token_count", "total_token_count",
-            "prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "generation_token_count",
-            "reasoning.output_tokens", "completion_tokens_details.audio_tokens",
-            "completion_tokens_details.reasoning_tokens", "completion_tokens_details.text_tokens",
-            "input_tokens_details.audio_tokens", "input_tokens_details.cached_tokens",
-            "input_tokens_details.text_tokens", "output_tokens_details.audio_tokens",
-            "output_tokens_details.reasoning_tokens", "output_tokens_details.text_tokens",
-            "prompt_tokens_details.audio_tokens", "prompt_tokens_details.cache_creation_tokens",
-            "prompt_tokens_details.cache_write_tokens", "prompt_tokens_details.cached_tokens",
-            "prompt_tokens_details.text_tokens", "completion_details.audio", "completion_details.reasoning",
-            "prompt_details.audio", "prompt_details.cache_read", "prompt_details.cache_write");
 
     @Builder(toBuilder = true)
     record ParsedRates(@NonNull List<CustomRate> rates, boolean omitted) {
@@ -309,23 +286,8 @@ class PricedFieldChecks {
     }
 
     static boolean isReserved(@NonNull String key) {
-        String normalized = normalize(key);
-        return RESERVED_USAGE_KEYS.contains(normalized) || ModelPriceField.BUILT_IN_KEYS.containsKey(normalized);
-    }
-
-    // The usage parsers' own normalization (UsageKeys.normalize): camelCase and dashes to snake case, lower case, and
-    // the namespaces some clients prefix every key with dropped.
-    static String normalize(@NonNull String key) {
-        String normalized = Arrays.stream(key.split("\\.", -1))
-                .map(segment -> CAMEL_CASE_BOUNDARY.matcher(segment).replaceAll("$1_$2")
-                        .replace('-', '_')
-                        .toLowerCase(Locale.ROOT))
-                .collect(Collectors.joining("."));
-        return NAMESPACES.stream()
-                .filter(namespace -> normalized.startsWith(namespace) && normalized.length() > namespace.length())
-                .findFirst()
-                .map(namespace -> normalized.substring(namespace.length()))
-                .orElse(normalized);
+        return BilledUsageKeys.isBilled(key)
+                || ModelPriceField.BUILT_IN_KEYS.containsKey(BilledUsageKeys.normalize(key));
     }
 
     // ----- under the lock
