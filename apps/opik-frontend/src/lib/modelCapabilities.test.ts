@@ -96,7 +96,7 @@ describe("getOpenRouterMaxOutputTokens", () => {
     {
       reads: "a model's own OpenRouter row",
       model: PROVIDER_MODEL_TYPE.NVIDIA_NEMOTRON_3_5_LIGHTNING,
-      limit: 235929,
+      limit: 32768,
     },
     {
       reads: "a variant's own row over its base model's",

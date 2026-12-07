@@ -116,8 +116,7 @@ class ElasticInferenceServiceOtelPipelineTest {
                 // --- rerankers ---
                 Arguments.of("jina-reranker-v2-base-multilingual", "jina_ai", "jina-reranker-v2-base-multilingual",
                         true),
-                // Known gap: pricing for jina-reranker-v3 hasn't been published; mapper must still resolve cleanly.
-                Arguments.of("jina-reranker-v3", "jina_ai", "jina-reranker-v3", false));
+                Arguments.of("jina-reranker-v3", "jina_ai", "jina-reranker-v3", true));
     }
 
     private static KeyValue stringAttr(String key, String value) {
