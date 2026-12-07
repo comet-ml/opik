@@ -140,8 +140,20 @@ jobs:
           docker compose logs backend > ${{ github.workspace }}/backend.log 2>&1 || true
           docker compose logs python-backend > ${{ github.workspace }}/python-backend.log 2>&1 || true
 
-      - name: Upload BE logs
+      # GitHub masks secrets in logs, not in uploaded artifacts.
+      - name: Check BE logs for secrets
+        id: secret-scan
         if: failure()
+        env:
+          SCAN_SECRET_OPENAI_API_KEY_PYTHON_BACKEND_TESTS: ${{ secrets.OPENAI_API_KEY_PYTHON_BACKEND_TESTS }}
+          SCAN_SECRET_ANTHROPIC_API_KEY_E2E_TESTS: ${{ secrets.ANTHROPIC_API_KEY_E2E_TESTS }}
+        run: |
+          python3 .github/scripts/check_reports_for_secrets.py \
+            "${{ github.workspace }}/backend.log" \
+            "${{ github.workspace }}/python-backend.log"
+
+      - name: Upload BE logs
+        if: failure() && steps.secret-scan.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: python-be-e2e-be-logs

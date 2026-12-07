@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { PortalContainerProvider } from "@/lib/portal-container";
 import { Sheet, SheetContent, SheetTopBar } from "@/ui/sheet";
 import ResizableSidePanelArrowNavigation from "@/shared/ResizableSidePanel/ResizableSidePanelArrowNavigation";
+import { useTraceLogsSidebarControls } from "@/v2/pages-shared/traces/TraceLogsSidebar/useTraceLogsSidebarControls";
 
 type TopicPanelSheetProps = {
   // The map's topics, in its order: Previous and Next follow it.
@@ -33,6 +34,8 @@ const TopicPanelSheet: React.FC<TopicPanelSheetProps> = ({
   // The sample rows keep the open trace in this URL param (useTraceThreadPanelsState).
   const [traceId] = useQueryParam("trace", StringParam);
   const isTraceOpen = Boolean(traceId);
+  // The logs panel opens over the drawer; J/K there must not switch the topic underneath.
+  const { open: isLogsOpen } = useTraceLogsSidebarControls();
   // Portals from the drawer go into a full-screen layer inside it: the modal sheet blocks clicks and focus
   // outside its own DOM, and the trace panel must stack above it.
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
@@ -57,7 +60,7 @@ const TopicPanelSheet: React.FC<TopicPanelSheetProps> = ({
                 onChange: (shift) => onSelect(topics[index + shift].id),
               }}
               showSeparator={false}
-              ignoreHotkeys={isTraceOpen}
+              ignoreHotkeys={isTraceOpen || isLogsOpen}
             />
           </SheetTopBar>
         }

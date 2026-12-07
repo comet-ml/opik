@@ -5,7 +5,7 @@ import NewTag from "@/v2/pages/TopicsPage/Topic/NewTag";
 import RankBadge from "@/v2/pages/TopicsPage/Topic/RankBadge";
 import TopicMetric from "@/v2/pages/TopicsPage/TopicsMap/TopicMetric";
 import TopicSparkline from "@/v2/pages/TopicsPage/TopicsMap/TopicSparkline";
-import { CHANGE_TITLE } from "@/v2/pages/TopicsPage/constants";
+import { CHANGE_TITLE, TODAY_SO_FAR } from "@/v2/pages/TopicsPage/constants";
 import {
   formatShareChange,
   formatShareChip,
@@ -28,10 +28,10 @@ const TopicHoverCard: React.FC<TopicHoverCardProps> = ({
   trend,
   labelledFrom,
 }) => {
-  const values = toOccurrencePoints(topic.series, labelledFrom).map(
-    ({ traces }) => traces,
-  );
+  const points = toOccurrencePoints(topic.series, labelledFrom);
+  const values = points.map(({ traces }) => traces);
   const hasLine = values.some((value) => value !== null);
+  const isTodayOnly = points.some(({ isToday }) => isToday);
   const change = formatShareChange(trend);
 
   return (
@@ -67,7 +67,16 @@ const TopicHoverCard: React.FC<TopicHoverCardProps> = ({
             {formatTopicDate(topic.born)}
           </TopicMetric>
         </div>
-        {hasLine && <TopicSparkline values={values} />}
+        {hasLine && (
+          <div className="flex flex-col gap-0.5">
+            <TopicSparkline values={values} />
+            {isTodayOnly && (
+              <span className="comet-body-xs text-muted-slate">
+                {TODAY_SO_FAR}
+              </span>
+            )}
+          </div>
+        )}
         <p className="comet-body-xs line-clamp-3 text-foreground">
           {topic.definition}
         </p>

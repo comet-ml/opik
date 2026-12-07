@@ -12,6 +12,9 @@ jobs:
   update-span-cost:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      BRANCH_PREFIX: github-actions/NA-automatically-update-model-prices-file-
+      OPENROUTER_FAILED_NOTE: The OpenRouter price fetch failed in this run
 
     steps:
       - name: Checkout Repository
@@ -21,13 +24,14 @@ jobs:
 
       - name: Set branch name and update the file
         run: |
-          echo "BRANCH_NAME=github-actions/NA-automatically-update-model-prices-file-$(date +%Y-%m-%d-%H-%M-%S)" >> "$GITHUB_ENV"
-          curl -o apps/opik-backend/src/main/resources/model_prices_and_context_window.json https://raw.githubusercontent.com/BerriAI/litellm/refs/heads/main/model_prices_and_context_window.json
+          echo "BRANCH_NAME=${BRANCH_PREFIX}$(date +%Y-%m-%d-%H-%M-%S)" >> "$GITHUB_ENV"
+          curl -fsSL -o apps/opik-backend/src/main/resources/model_prices_and_context_window.json https://raw.githubusercontent.com/BerriAI/litellm/refs/heads/main/model_prices_and_context_window.json
           cp apps/opik-backend/src/main/resources/model_prices_and_context_window.json apps/opik-frontend/src/data/model_prices_and_context_window.json
 
       # LiteLLM's file no longer lists OpenRouter models. A failed fetch keeps the current OpenRouter prices and shows
       # this step as failed, while the LiteLLM update still goes out.
       - name: Update the OpenRouter prices file
+        id: openrouter
         continue-on-error: true
         run: python3 scripts/update_openrouter_model_prices.py
 
@@ -55,6 +59,7 @@ jobs:
           git commit -m "[NA] [BE] Update model prices file"
 
       - name: Create Pull Request
+        id: create_pr
         if: steps.check_changes.outputs.has_changes == 'true'
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
         with:
@@ -64,7 +69,9 @@ jobs:
           body: |
             ## Details
             Automated update of `model_prices_and_context_window.json` file and regeneration of supported models documentation.
-            
+
+            ${{ steps.openrouter.outcome == 'failure' && format('**{0}, so this PR keeps the OpenRouter prices from main ([run log]({1}/{2}/actions/runs/{3})).**', env.OPENROUTER_FAILED_NOTE, github.server_url, github.repository, github.run_id) || '' }}
+
             **Files updated:**
             - `apps/opik-backend/src/main/resources/model_prices_and_context_window.json` - Latest model pricing data from LiteLLM
             - `apps/opik-frontend/src/data/model_prices_and_context_window.json` - Frontend copy kept in sync with backend
@@ -86,3 +93,14 @@ jobs:
             - https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json
             - https://openrouter.ai/api/v1/models
           base: main
+
+      - name: Close the older price PRs this one replaces
+        if: steps.create_pr.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.COMET_ACTION_CREATE_PR }}
+          PR_OPERATION: ${{ steps.create_pr.outputs.pull-request-operation }}
+          NEW_PR: ${{ steps.create_pr.outputs.pull-request-number }}
+          # A failed OpenRouter fetch kept main's OpenRouter prices. An older PR from a run where it worked may have newer
+          # ones, so only older PRs where it failed too are closed.
+          CLOSE_ONLY_IF_BODY_HAS: ${{ steps.openrouter.outcome == 'failure' && env.OPENROUTER_FAILED_NOTE || '' }}
+        run: .github/scripts/close-superseded-bot-prs.sh "$BRANCH_PREFIX"

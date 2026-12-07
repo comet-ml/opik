@@ -81,6 +81,7 @@ const ProjectDashboardsContent: React.FunctionComponent<
     enabled: Boolean(dashboardId),
     scope: DASHBOARD_SCOPE.INSIGHTS,
     readOnly: !canEditDashboards,
+    projectId,
   });
 
   useEffect(() => {

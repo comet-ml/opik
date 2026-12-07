@@ -1,0 +1,6 @@
+interface:
+  display_name: "share-diagram"
+  short_description: "Generate an architecture diagram for my branch"
+  default_prompt: "Use $share-diagram for my current branch."
+policy:
+  allow_implicit_invocation: false

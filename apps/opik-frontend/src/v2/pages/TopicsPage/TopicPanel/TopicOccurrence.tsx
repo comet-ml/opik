@@ -1,10 +1,12 @@
-import React, { useMemo } from "react";
+import React, { useCallback, useMemo } from "react";
 import { TopicStats } from "@/types/topics";
 import { ChartConfig } from "@/ui/chart";
+import { ChartTooltipRenderHeaderArguments } from "@/shared/Charts/ChartTooltipContent/ChartTooltipContent";
 import LineChart from "@/shared/Charts/LineChart/LineChart";
 import {
   renderOccurrenceTooltipHeader,
   renderOccurrenceXTick,
+  XTickProps,
 } from "@/v2/pages/TopicsPage/TopicPanel/OccurrenceChartParts";
 import TopicSection from "@/v2/pages/TopicsPage/TopicPanel/TopicSection";
 import { formatTraceCount } from "@/v2/pages/TopicsPage/helpers/format";
@@ -31,9 +33,19 @@ const TopicOccurrence: React.FC<TopicOccurrenceProps> = ({
   topic,
   labelledFrom,
 }) => {
-  const data = useMemo(
+  const points = useMemo(
     () => toChartOccurrencePoints(topic.series, labelledFrom),
     [topic.series, labelledFrom],
+  );
+  const todayDay = points.find(({ isToday }) => isToday)?.day;
+  const data = useMemo(
+    () => points.map(({ day, traces }) => ({ day, traces })),
+    [points],
+  );
+  const renderTooltipHeader = useCallback(
+    (args: ChartTooltipRenderHeaderArguments) =>
+      renderOccurrenceTooltipHeader({ ...args, todayDay }),
+    [todayDay],
   );
   const xAxisProps = useMemo(
     () => ({
@@ -43,13 +55,14 @@ const TopicOccurrence: React.FC<TopicOccurrenceProps> = ({
         X_TICK_COUNT,
       ),
       interval: 0 as const,
-      tick: renderOccurrenceXTick,
+      tick: (props: XTickProps) =>
+        renderOccurrenceXTick({ ...props, todayDay }),
       // Labels 4 px under the grid, 8 px of room under them, as in the design.
       height: 19,
       tickSize: 0,
       tickMargin: 7,
     }),
-    [data],
+    [data, todayDay],
   );
 
   return (
@@ -66,7 +79,7 @@ const TopicOccurrence: React.FC<TopicOccurrenceProps> = ({
           config={CONFIG}
           data={data}
           xAxisKey="day"
-          renderTooltipHeader={renderOccurrenceTooltipHeader}
+          renderTooltipHeader={renderTooltipHeader}
           showLegend={false}
           showYAxis={false}
           areaFill={AREA_FILL}
