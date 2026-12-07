@@ -1,4 +1,4 @@
-import React, { MouseEventHandler } from "react";
+import React, { MouseEventHandler, useState } from "react";
 import { Link } from "@tanstack/react-router";
 
 import { cn } from "@/lib/utils";
@@ -10,7 +10,6 @@ import PinnedMenuSubItems from "@/v2/layout/SideBar/MenuItem/PinnedMenuSubItems"
 import SidebarActionButton from "@/v2/layout/SideBar/MenuItem/SidebarActionButton";
 import CollapsedMenuPopover from "@/v2/layout/SideBar/MenuItem/CollapsedMenuPopover";
 import useRouteSidebar from "@/v2/layout/SideBar/MenuItem/useRouteSidebar";
-import useSidebarAction from "@/v2/layout/SideBar/MenuItem/useSidebarAction";
 
 export enum MENU_ITEM_TYPE {
   link = "link",
@@ -51,7 +50,8 @@ const SidebarMenuItem: React.FunctionComponent<SidebarMenuItemProps> = ({
   const activeProjectId = useActiveProjectId();
   const isFeatureEnabled = useIsFeatureEnabled(item.featureFlag!);
   const { pinned, action, projectId } = useRouteSidebar(item.path);
-  const sidebarAction = useSidebarAction(action, projectId);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogKey, setDialogKey] = useState(0);
 
   if (item.featureFlag && !isFeatureEnabled) {
     return null;
@@ -76,11 +76,25 @@ const SidebarMenuItem: React.FunctionComponent<SidebarMenuItemProps> = ({
     </>
   );
 
+  const openDialog = () => {
+    setDialogKey((key) => key + 1);
+    setDialogOpen(true);
+  };
+
+  const dialog = action && (
+    <action.Dialog
+      key={dialogKey}
+      open={dialogOpen}
+      setOpen={setDialogOpen}
+      projectId={projectId}
+    />
+  );
+
   const linkClasses = cn(
     "comet-body-xs group relative flex items-center gap-1.5 rounded-md hover:bg-primary-foreground data-[status=active]:bg-primary-100 data-[status=active]:text-primary",
     item.muted ? "text-muted-slate" : "text-foreground",
     expanded ? "h-6 w-full px-1.5" : "size-6 justify-center",
-    expanded && sidebarAction && "pr-6",
+    expanded && action && "pr-6",
   );
 
   if (item.disabled) {
@@ -104,25 +118,20 @@ const SidebarMenuItem: React.FunctionComponent<SidebarMenuItemProps> = ({
       params.projectId = activeProjectId;
     }
     itemElement = (
-      <li className="flex flex-col">
-        <div className="group/menu-item relative flex">
-          <Link
-            to={item.path}
-            params={params}
-            activeOptions={{ exact: item.exact ?? false }}
-            className={linkClasses}
-          >
-            {content}
-          </Link>
-          {expanded && sidebarAction && (
-            <div className="absolute right-1.5 top-1/2 hidden -translate-y-1/2 group-focus-within/menu-item:flex group-hover/menu-item:flex">
-              <SidebarActionButton
-                label={sidebarAction.label}
-                onClick={sidebarAction.openDialog}
-              />
-            </div>
-          )}
-        </div>
+      <li className="relative flex flex-col">
+        <Link
+          to={item.path}
+          params={params}
+          activeOptions={{ exact: item.exact ?? false }}
+          className={cn(linkClasses, "peer")}
+        >
+          {content}
+        </Link>
+        {expanded && action && (
+          <div className="absolute right-1.5 top-[5px] flex opacity-0 focus-within:opacity-100 hover:opacity-100 peer-hover:opacity-100 peer-focus-visible:opacity-100">
+            <SidebarActionButton label={action.label} onClick={openDialog} />
+          </div>
+        )}
         {expanded && pinned && (
           <PinnedMenuSubItems pinned={pinned} projectId={projectId} guide />
         )}
@@ -157,23 +166,23 @@ const SidebarMenuItem: React.FunctionComponent<SidebarMenuItemProps> = ({
     return (
       <>
         {itemElement}
-        {sidebarAction?.dialog}
+        {dialog}
       </>
     );
   }
 
-  if (pinned || sidebarAction) {
+  if (pinned || action) {
     return (
       <>
         <CollapsedMenuPopover
           label={item.label}
           pinned={pinned}
           projectId={projectId}
-          action={sidebarAction}
+          action={action && { label: action.label, openDialog }}
         >
           {itemElement}
         </CollapsedMenuPopover>
-        {sidebarAction?.dialog}
+        {dialog}
       </>
     );
   }
