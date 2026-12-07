@@ -44,6 +44,7 @@ import {
   PRICE_LABELS,
   PriceField,
   blockingWarnings,
+  byFieldKey,
   canonicalPrice,
   canonicalRates,
   describePerToken,
@@ -597,17 +598,16 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     }
   };
 
-  // The backend and validateRates number rates in the order they're sent, which is by usage key.
-  const sentRateKeys = canonicalRates(
-    rateLines.map((line) => ({ field_key: line.fieldKey, rate: line.rate })),
-  ).map((rate) => rate.field_key);
+  // The backend and validateRates number rates in the order they're sent, a stable sort by usage key. A problem is
+  // matched to the line at its place in that order, not by key, as new lines with no field picked share the key "".
+  const sentLineIds = rateLines
+    .map((line) => ({ id: line.id, field_key: line.fieldKey.trim() }))
+    .sort(byFieldKey)
+    .map((line) => line.id);
   const rateProblemsOf = (line: RateLine) =>
     problems.filter((problem) => {
       const index = RATE_PROBLEM_INDEX.exec(problem.field ?? "")?.[1];
-      return (
-        index !== undefined &&
-        sentRateKeys[Number(index)] === line.fieldKey.trim()
-      );
+      return index !== undefined && sentLineIds[Number(index)] === line.id;
     });
   const fieldProblems = (field: string) =>
     problems.filter((problem) => problem.field === field);

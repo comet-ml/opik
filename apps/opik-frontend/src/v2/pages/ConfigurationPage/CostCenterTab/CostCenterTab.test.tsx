@@ -2509,6 +2509,30 @@ describe("CostCenterTab", () => {
       expect(mutateAsync).not.toHaveBeenCalled();
     });
 
+    it("shows each new rate's problems once when two have no field picked", async () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      const section = screen.getByTestId("custom-rates");
+      const add = within(section).getByRole("button", {
+        name: "Add custom rate",
+      });
+      fireEvent.click(add);
+      fireEvent.click(add);
+      const [first] = within(section).getAllByRole("textbox", {
+        name: "Rate for this field",
+      });
+      fireEvent.change(first, { target: { value: "40" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        await within(section).findAllByText("Pick a field", { selector: "p" }),
+      ).toHaveLength(2);
+      expect(within(section).getAllByText("Enter a rate")).toHaveLength(1);
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
     it("keeps my added rate and takes their change to another rate when someone else saves", async () => {
       withRates();
       const view = renderTab(ADMIN);

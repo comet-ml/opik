@@ -31,6 +31,11 @@ export const isPriceEdited = (
 ): boolean => canonicalPrice(mine) !== canonicalPrice(base);
 
 // Rates in one order with canonical numbers, so two lists that bill the same compare equal.
+export const byFieldKey = (
+  left: { field_key: string },
+  right: { field_key: string },
+) => left.field_key.localeCompare(right.field_key);
+
 export const canonicalRates = (
   rates?: ModelPriceRate[] | null,
 ): ModelPriceRate[] =>
@@ -39,7 +44,7 @@ export const canonicalRates = (
       field_key: text(rate.field_key),
       rate: canonicalPrice(rate.rate),
     }))
-    .sort((left, right) => left.field_key.localeCompare(right.field_key));
+    .sort(byFieldKey);
 
 export const toEditableRow = (row: ModelPriceRow): ModelPriceRow => {
   const editable: ModelPriceRow = {
