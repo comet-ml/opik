@@ -4,6 +4,7 @@ import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.api.modelprice.CustomModelPriceUnitLine;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
+import com.comet.opik.utils.JsonUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
 
@@ -134,6 +135,25 @@ class ModelPriceCustomRatesTest {
         // 1M input tokens at $1 per 1M, plus 2,000 searches at $10 per 1,000 when custom rates are on
         assertThat(withoutRates).isEqualByComparingTo("1");
         assertThat(withRates).isEqualByComparingTo("21");
+    }
+
+    @Test
+    void rowThatOnlySetRatesIsLeftOutWithCustomRatesOff() {
+        var list = ModelPriceList.builder()
+                .organizationId(ORGANIZATION_ID)
+                .version(3)
+                .rows(List.of(fixed("gpt-4o", null, rate("web_search_requests", "10"))))
+                .fields(List.of(WEB_SEARCHES))
+                .build();
+        Map<String, Integer> usage = Map.of("web_search_requests", 3);
+        var metadata = JsonUtils.createObjectNode();
+        metadata.putObject("cost").put("currency", "USD").put("total_cost", 0.5);
+
+        PricedCost priced = CostService.price("gpt-4o", "openai", usage, metadata, list.toLayers(false));
+
+        assertThat(list.toLayers(false).find("gpt-4o", "openai")).isNull();
+        assertThat(priced.source()).isEqualTo(CostSource.METADATA);
+        assertThat(priced.cost()).isEqualByComparingTo("0.5");
     }
 
     @Test

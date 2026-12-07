@@ -23,13 +23,15 @@ public record ModelPriceList(@NonNull String organizationId, long version, @NonN
 
     /**
      * With custom rates off for the organization, its saved fields and rates stay stored but price nothing: the rows
-     * are layered without their rates, so spans are priced as before custom rates.
+     * are layered without their rates, so spans are priced as before custom rates. A fixed row that only set rates is
+     * left out, or its spans would be stamped as priced by the organization and lose their metadata cost.
      */
     public PriceLayers toLayers(boolean customRatesEnabled) {
         if (customRatesEnabled) {
             return PriceLayers.of(organizationId, version, rows, fields);
         }
         return PriceLayers.of(organizationId, version, rows.stream()
+                .filter(row -> row.kind() != CustomModelPrice.Kind.FIXED || row.hasTokenPrices())
                 .map(row -> row.hasCustomRates() ? row.toBuilder().customRates(List.of()).build() : row)
                 .toList(), List.of());
     }

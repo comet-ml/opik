@@ -18,6 +18,7 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.domain.cost.BuiltInPricedField;
+import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CustomModelPriceValidator;
 import com.comet.opik.domain.cost.ModelPriceField;
 import com.comet.opik.domain.cost.ModelPriceHistoryEntity;
@@ -504,6 +505,19 @@ class ModelPricesResourceCustomRatesTest {
 
         assertThat(result.fieldsUpdated()).singleElement()
                 .satisfies(change -> assertThat(change.after().ratePer()).isEqualTo(1));
+    }
+
+    @Test
+    void rateOnlyRowPricesNothingWhileCustomRatesAreOff() {
+        replace(List.of(rateOnly("gpt-4o", "openai", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+
+        withCustomRatesOff(() -> {
+            var resolution = resolve("gpt-4o", Map.of("prompt_tokens", 1_000, WEB_SEARCHES, 3));
+
+            assertThat(resolution.costSource()).isEqualTo(CostSource.BUILT_IN);
+            assertThat(resolution.match().row()).isNull();
+            assertThat(resolution.unitLines()).isNull();
+        });
     }
 
     @Test
