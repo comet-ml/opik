@@ -20,6 +20,8 @@ import {
   replaceFields,
   rowLabel,
   rowsRating,
+  UsageKeyRead,
+  usageKeysRead,
 } from "@/lib/model-prices";
 import PricedFieldDialog from "./PricedFieldDialog";
 import useSaveModelPrices, { SaveOutcome } from "./useSaveModelPrices";
@@ -60,6 +62,44 @@ const RatedOn: React.FC<{ rows: ModelPriceRow[] }> = ({ rows }) => {
         )}
       </span>
     </div>
+  );
+};
+
+const UsageKeyCell: React.FC<{ field: ModelPriceFieldDef }> = ({ field }) => {
+  const [first, ...others] = usageKeysRead(field);
+  const withSource = (read: UsageKeyRead) =>
+    read.source ? `${read.key} (${read.source})` : read.key;
+  return (
+    <TooltipWrapper
+      content={
+        <span className="flex flex-col gap-0.5 break-all font-mono">
+          {[first, ...others].map((read) => (
+            <span key={read.key}>{withSource(read)}</span>
+          ))}
+        </span>
+      }
+    >
+      <span className="flex items-center gap-1">
+        <span
+          className="line-clamp-2 min-w-[26ch] max-w-[30ch] [overflow-wrap:anywhere]"
+          data-testid="priced-field-usage-key"
+        >
+          {first.key.split(".").map((part, i) => (
+            <React.Fragment key={i}>
+              {i > 0 && (
+                <>
+                  .<wbr />
+                </>
+              )}
+              {part}
+            </React.Fragment>
+          ))}
+        </span>
+        {others.length > 0 && (
+          <span className="shrink-0 font-sans text-xs">+{others.length}</span>
+        )}
+      </span>
+    </TooltipWrapper>
   );
 };
 
@@ -170,20 +210,7 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
                     </span>
                   </td>
                   <td className="px-3 py-2 font-mono text-muted-slate">
-                    <TooltipWrapper
-                      content={
-                        <span className="break-all font-mono">
-                          {field.field_key}
-                        </span>
-                      }
-                    >
-                      <span
-                        className="block max-w-60 truncate"
-                        data-testid="priced-field-usage-key"
-                      >
-                        {field.field_key}
-                      </span>
-                    </TooltipWrapper>
+                    <UsageKeyCell field={field} />
                   </td>
                   <td className="px-3 py-2">
                     {PRICED_FIELD_CATEGORY_LABELS[field.category] ??

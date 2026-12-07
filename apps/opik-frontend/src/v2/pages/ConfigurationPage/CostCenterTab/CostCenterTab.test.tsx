@@ -2613,6 +2613,20 @@ describe("CostCenterTab", () => {
       );
     });
 
+    it("shows the provider key Opik reads for a built-in token field, and a field's own key otherwise", () => {
+      withRates();
+      const panel = openFields();
+
+      const keyIn = (label: string) =>
+        within(within(panel).getByText(label).closest("tr")!).getByTestId(
+          "priced-field-usage-key",
+        );
+      expect(keyIn("Audio input tokens")).toHaveTextContent(
+        "prompt_tokens_details.audio_tokens",
+      );
+      expect(keyIn("Web searches")).toHaveTextContent("web_search_requests");
+    });
+
     it("lists every model rating a field without hover", () => {
       withRates();
       const loaded = listState.current as ModelPriceList;

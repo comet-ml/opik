@@ -13,6 +13,7 @@ import {
   replaceFields,
   rowsRating,
   toEditableField,
+  usageKeysRead,
   validateField,
   validateFieldKey,
   validateRate,
@@ -476,5 +477,32 @@ describe("rebaseRates", () => {
     ];
 
     expect(rebaseRates(base, mine, theirs, fromTheirs)).toEqual(mine);
+  });
+});
+
+describe("usageKeysRead", () => {
+  it("names the provider keys a built-in token field is read from", () => {
+    expect(
+      usageKeysRead({ field_key: "reasoning_tokens", built_in: true }),
+    ).toEqual([
+      {
+        key: "completion_tokens_details.reasoning_tokens",
+        source: "OpenAI Chat Completions",
+      },
+      {
+        key: "output_tokens_details.reasoning_tokens",
+        source: "OpenAI Responses",
+      },
+      { key: "thoughtsTokenCount", source: "Gemini" },
+    ]);
+  });
+
+  it("reads other built-in fields and own fields by their key", () => {
+    expect(
+      usageKeysRead({ field_key: "video_duration_seconds", built_in: true }),
+    ).toEqual([{ key: "video_duration_seconds" }]);
+    expect(usageKeysRead({ field_key: "reasoning_tokens" })).toEqual([
+      { key: "reasoning_tokens" },
+    ]);
   });
 });

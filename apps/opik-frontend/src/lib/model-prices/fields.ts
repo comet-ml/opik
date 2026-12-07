@@ -77,6 +77,47 @@ const RESERVED_USAGE_KEYS = new Set([
   "prompt_details.cache_write",
 ]);
 
+export interface UsageKeyRead {
+  key: string;
+  source?: string;
+}
+
+// Built-in token fields are read from the provider's own usage keys, never from the field's key.
+const BUILT_IN_READ_KEYS: Record<string, UsageKeyRead[]> = {
+  audio_input_tokens: [
+    {
+      key: "prompt_tokens_details.audio_tokens",
+      source: "OpenAI Chat Completions",
+    },
+    { key: "input_tokens_details.audio_tokens", source: "OpenAI Responses" },
+  ],
+  audio_output_tokens: [
+    {
+      key: "completion_tokens_details.audio_tokens",
+      source: "OpenAI Chat Completions",
+    },
+    { key: "output_tokens_details.audio_tokens", source: "OpenAI Responses" },
+  ],
+  reasoning_tokens: [
+    {
+      key: "completion_tokens_details.reasoning_tokens",
+      source: "OpenAI Chat Completions",
+    },
+    {
+      key: "output_tokens_details.reasoning_tokens",
+      source: "OpenAI Responses",
+    },
+    { key: "thoughtsTokenCount", source: "Gemini" },
+  ],
+};
+
+export const usageKeysRead = (
+  field: Pick<ModelPriceFieldDef, "field_key" | "built_in">,
+): UsageKeyRead[] =>
+  (field.built_in && BUILT_IN_READ_KEYS[field.field_key]) || [
+    { key: field.field_key },
+  ];
+
 const text = (value?: string | null) => (value ?? "").trim();
 
 const problem = (
