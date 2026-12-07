@@ -24,6 +24,7 @@ describe("parsePriceCsv", () => {
         input_price: "2",
         output_price: "8",
         cache_read_price: "1",
+        cache_write_price: null,
       },
       {
         model: "acme-llama",
@@ -31,6 +32,8 @@ describe("parsePriceCsv", () => {
         kind: "fixed",
         input_price: "0.6",
         output_price: "0.6",
+        cache_read_price: null,
+        cache_write_price: null,
       },
       {
         model: "team-model",
@@ -64,11 +67,34 @@ describe("parsePriceCsv", () => {
         provider: "openai",
         kind: "fixed",
         input_price: "2",
+        output_price: null,
+        cache_read_price: null,
+        cache_write_price: null,
         note: "Contract rate",
       },
     ]);
     expect(upload.notes).toEqual([
       "Skipped 2 rows of type Default: they use the built-in price. To set your own price, change the type to Override.",
+    ]);
+  });
+
+  it("reads an empty cell as cleared and a missing column as kept", () => {
+    const upload = parsePriceCsv(
+      [
+        "model,provider,input_price_per_1m,output_price_per_1m,note",
+        "gpt-4o,openai,1.9,,",
+      ].join("\n"),
+    );
+
+    expect(upload.rows).toEqual([
+      {
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "1.9",
+        output_price: null,
+        note: null,
+      },
     ]);
   });
 
@@ -86,6 +112,42 @@ describe("parsePriceCsv", () => {
     );
 
     expect(upload.rows[0].input_price).toBe("0.0000001");
+  });
+
+  it("reads the exponent Excel writes for small numbers", () => {
+    const upload = parsePriceCsv(
+      [
+        "model,provider,input_price_per_1m,output_price_per_1m,cache_read_price_per_1m",
+        "cheap,acme,1E-07,2.5e-3,1.5E+02",
+        "tiny,acme,1.25E-12,0E+00,",
+      ].join("\n"),
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(
+      upload.rows.map((row) => [
+        row.input_price,
+        row.output_price,
+        row.cache_read_price,
+      ]),
+    ).toEqual([
+      ["0.0000001", "0.0025", "150"],
+      ["0.00000000000125", "0", null],
+    ]);
+  });
+
+  it("still refuses a negative or absurd exponent", () => {
+    const upload = parsePriceCsv(
+      "model,provider,input_price_per_1m\nneg,acme,-1E-07\nhuge,acme,1E-400",
+    );
+
+    expect(upload.rows).toEqual([]);
+    expect(upload.errors).toEqual([
+      "neg: input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
+      "neg: no price columns found.",
+      "huge: input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
+      "huge: no price columns found.",
+    ]);
   });
 
   it("explains rows it can't use", () => {
@@ -218,6 +280,7 @@ describe("parsePriceUpload", () => {
         provider: "",
         kind: "alias",
         alias_of: { model: "gpt-5", provider: "openai" },
+        note: null,
       },
     ]);
     expect(upload.errors).toEqual(["Row 2: model is empty."]);

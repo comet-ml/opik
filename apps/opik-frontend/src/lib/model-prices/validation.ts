@@ -1,8 +1,6 @@
 import type { ModelPriceProblem, ModelPriceRow, PriceField } from "./types";
 import { PRICE_FIELDS } from "./types";
-import type { ModelPricesDraft } from "./draft";
-import { inSaveOrder } from "./draft";
-import { canonicalPrice, identityOf, isDecimal } from "./rows";
+import { canonicalPrice, isDecimal } from "./rows";
 
 export const MAX_NAME_LENGTH = 255;
 export const MAX_NOTE_LENGTH = 500;
@@ -143,34 +141,5 @@ export const validateRow = (row: ModelPriceRow): ModelPriceProblem[] => {
       problem("note", "note_too_long", `At most ${MAX_NOTE_LENGTH} characters`),
     );
   }
-  return problems;
-};
-
-export const validateDraft = (
-  draft: ModelPricesDraft,
-): Record<string, ModelPriceProblem[]> => {
-  const problems: Record<string, ModelPriceProblem[]> = {};
-  const firstKeyByIdentity = new Map<string, string>();
-  inSaveOrder(draft.rows).forEach((draftRow) => {
-    if (draftRow.deleted) {
-      return;
-    }
-    const rowProblems = validateRow(draftRow.row);
-    const identity = identityOf(draftRow.row);
-    if (draftRow.row.model?.trim() && firstKeyByIdentity.has(identity)) {
-      rowProblems.push(
-        problem(
-          "model",
-          "duplicate_row",
-          "Another row already prices this model on this provider",
-        ),
-      );
-    } else {
-      firstKeyByIdentity.set(identity, draftRow.key);
-    }
-    if (rowProblems.length) {
-      problems[draftRow.key] = rowProblems;
-    }
-  });
   return problems;
 };
