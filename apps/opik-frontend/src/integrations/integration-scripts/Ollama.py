@@ -39,4 +39,4 @@ def ollama_llm_call(user_message: str):
     return response["message"]
 
 
-ollama_llm_call("Say this is a test")
+print(ollama_llm_call("In one sentence, why do AI agents need tracing?")["content"])

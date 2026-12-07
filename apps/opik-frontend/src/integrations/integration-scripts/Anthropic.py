@@ -13,6 +13,6 @@ anthropic_client = track_anthropic(anthropic_client)  # HIGHLIGHTED_LINE
 response = anthropic_client.messages.create(
     model="claude-sonnet-4-6",
     max_tokens=1024,
-    messages=[{"role": "user", "content": "Write a haiku about AI engineering."}],
+    messages=[{"role": "user", "content": "In one sentence, why do AI agents need tracing?"}],
 )
 print("Response", response.content[0].text)

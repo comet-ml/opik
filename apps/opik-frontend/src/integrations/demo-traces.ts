@@ -7,77 +7,72 @@ export type DemoRun = {
   name: string;
   model: string;
   provider: string;
-  prompt: string;
   answer: string;
   promptTokens: number;
   completionTokens: number;
   durationMs: number;
 };
 
-const HAIKU_PROMPT = "Write a haiku about AI engineering.";
+export const DEMO_PROMPT = "In one sentence, why do AI agents need tracing?";
 
 const DEMO_RUNS: Record<string, DemoRun> = {
   openai: {
     name: "chat_completion_create",
     model: "gpt-4o-mini",
     provider: "openai",
-    prompt: HAIKU_PROMPT,
-    answer: "Code and circuits hum\nAI engineers give life\nInnovation blooms",
-    promptTokens: 14,
-    completionTokens: 13,
+    answer:
+      "Because when an agent goes wrong, a trace shows you exactly which step, tool call or prompt caused it.",
+    promptTokens: 16,
+    completionTokens: 23,
     durationMs: 1029,
   },
   "function-decorators": {
     name: "generate_response",
     model: "gpt-4o-mini",
     provider: "openai",
-    prompt: "Hi how are you?",
     answer:
-      "I'm doing well, thank you for asking! What specific information are you looking for today?",
-    promptTokens: 67,
-    completionTokens: 21,
+      "AI agents need tracing because it records every LLM call and tool call with its input, output, latency and cost, so you can see the exact step that went wrong and fix it.",
+    promptTokens: 74,
+    completionTokens: 37,
     durationMs: 1481,
   },
   anthropic: {
     name: "anthropic_messages_create",
     model: "claude-sonnet-4-6",
     provider: "anthropic",
-    prompt: HAIKU_PROMPT,
     answer:
-      "Code flows like rivers\nNeural nets learn and grow deep\nMachines wake to think",
-    promptTokens: 15,
-    completionTokens: 28,
+      "Agents make dozens of hidden decisions per task, and tracing turns that black box into a step-by-step record you can debug, evaluate and improve.",
+    promptTokens: 19,
+    completionTokens: 31,
     durationMs: 1962,
   },
   deepseek: {
     name: "chat_completion_create",
     model: "deepseek-chat",
     provider: "deepseek",
-    prompt: "Hello",
-    answer: "Hello! How can I assist you today? 😊",
-    promptTokens: 11,
-    completionTokens: 11,
+    answer:
+      "Tracing lets you see every reasoning step and tool call an agent makes, so you can find and fix failures fast. 🔍",
+    promptTokens: 21,
+    completionTokens: 25,
     durationMs: 1408,
   },
   gemini: {
     name: "generate_content",
     model: "gemini-2.0-flash-001",
     provider: "google_ai",
-    prompt: HAIKU_PROMPT,
     answer:
-      "Code learns to think,\nAlgorithms weave their dreams,\nFuture takes its shape.",
-    promptTokens: 7,
-    completionTokens: 19,
+      "Tracing gives you visibility into every LLM call, tool use and decision an agent makes, so you can debug failures and measure quality.",
+    promptTokens: 12,
+    completionTokens: 27,
     durationMs: 1166,
   },
   langchain: {
     name: "OpenAI",
     model: "gpt-3.5-turbo-instruct",
     provider: "openai",
-    prompt: "Write a haiku about AI engineering",
     answer:
-      "Lines of code take flight\nMachines learn from human minds\nThe future is built",
-    promptTokens: 7,
+      "Tracing helps developers understand, debug and improve the decisions their AI agents make at each step.",
+    promptTokens: 12,
     completionTokens: 19,
     durationMs: 1011,
   },
@@ -85,20 +80,20 @@ const DEMO_RUNS: Record<string, DemoRun> = {
     name: "chat_completion_create",
     model: "openai/gpt-4",
     provider: "openrouter",
-    prompt: "Hello, world!",
-    answer: "Hello! How can I assist you today?",
-    promptTokens: 11,
-    completionTokens: 9,
+    answer:
+      "Without tracing, you can see what an agent answered but not why it answered that way.",
+    promptTokens: 16,
+    completionTokens: 18,
     durationMs: 1617,
   },
   ollama: {
     name: "ollama_llm_call",
     model: "llama3.1",
     provider: "ollama",
-    prompt: "Say this is a test",
-    answer: "This is a test.",
-    promptTokens: 15,
-    completionTokens: 6,
+    answer:
+      "Tracing records every step an AI agent takes, which makes it possible to debug errors and improve its performance over time.",
+    promptTokens: 21,
+    completionTokens: 24,
     durationMs: 723,
   },
 };

@@ -1,7 +1,7 @@
 import { v7 } from "uuid";
 
 import api, { SPANS_REST_ENDPOINT, TRACES_REST_ENDPOINT } from "@/api/api";
-import { DemoRun } from "@/integrations/demo-traces";
+import { DEMO_PROMPT, DemoRun } from "@/integrations/demo-traces";
 import { LOGS_SOURCE, SPAN_TYPE } from "@/types/traces";
 
 export const logDemoRun = async (demoRun: DemoRun, projectName: string) => {
@@ -14,7 +14,7 @@ export const logDemoRun = async (demoRun: DemoRun, projectName: string) => {
     name: demoRun.name,
     start_time: startTime.toISOString(),
     end_time: endTime.toISOString(),
-    input: { messages: [{ role: "user", content: demoRun.prompt }] },
+    input: { messages: [{ role: "user", content: DEMO_PROMPT }] },
     output: {
       choices: [
         {

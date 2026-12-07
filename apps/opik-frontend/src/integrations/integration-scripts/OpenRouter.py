@@ -23,7 +23,7 @@ headers = {
 response = client.chat.completions.create(
     model="openai/gpt-4",  # You can use any model available on OpenRouter
     extra_headers=headers,
-    messages=[{"role": "user", "content": "Hello, world!"}],
+    messages=[{"role": "user", "content": "In one sentence, why do AI agents need tracing?"}],
     temperature=0.7,
     max_tokens=100,
 )
