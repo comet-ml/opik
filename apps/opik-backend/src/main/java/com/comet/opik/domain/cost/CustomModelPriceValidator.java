@@ -1,6 +1,6 @@
 package com.comet.opik.domain.cost;
 
-import com.comet.opik.domain.token_usage.format.UsageFormats;
+import com.comet.opik.domain.token_usage.BilledUsageKeys;
 import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Builder;
@@ -455,7 +455,7 @@ public class CustomModelPriceValidator {
         return price.customRates().stream()
                 .map(CustomRate::fieldKey)
                 .filter(ModelPriceField::splitsTokens)
-                .filter(key -> !UsageFormats.reportsSlice(price.provider(), key))
+                .filter(key -> !BilledUsageKeys.reportsSlice(price.provider(), key))
                 .map(key -> problem(index, PricedFieldChecks.CUSTOM_RATES, Code.RATE_NEVER_BILLS,
                         "%s usage doesn't report %s on their own, so this rate bills nothing".formatted(
                                 describeProvider(price.provider()),
