@@ -16,9 +16,9 @@ class PII(rule.Rule):
         Initialize a PII rule.
 
         Args:
-            entities: Classes of personal data to detect, any of "CREDIT_CARD", "PHONE_NUMBER",
-                "EMAIL_ADDRESS", "IBAN_CODE", "IP_ADDRESS", "NRP" (vehicle registration plate),
-                "LOCATION" (postal address), "PERSON", "CRYPTO", "MEDICAL_LICENSE" and "URL".
+            entities: Classes of personal data to detect, any of "PERSON", "EMAIL_ADDRESS",
+                "PHONE_NUMBER", "LOCATION" (postal address), "CREDIT_CARD", "IP_ADDRESS", "URL"
+                and "MEDICAL_LICENSE".
         """
         self._entities = entities
 

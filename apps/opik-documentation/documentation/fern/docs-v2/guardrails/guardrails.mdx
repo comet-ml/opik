@@ -59,7 +59,7 @@ Detects sensitive personal information such as names, addresses, email addresses
 
 **What you configure**
 
-- **Personal data to block** — which categories to look for: credit card numbers, phone numbers, email addresses, bank account numbers (IBAN), IP addresses, vehicle registration plates, postal addresses, person names, cryptocurrency wallet addresses, medical license numbers, and URLs.
+- **Personal data to block** — which categories to look for: person names, email addresses, phone numbers, postal addresses, credit and debit card numbers, IP addresses, URLs, and medical license numbers. Values are detected in any format, such as digits separated by spaces or dots, or spelled out in words.
 
 _Each category is one yes-or-no question to a small language model._
 
@@ -175,7 +175,7 @@ Each rule type has a matching class, taking the same settings the UI exposes:
 
 | Rule | Class | Arguments |
 | --- | --- | --- |
-| PII | `PII` | `entities` (any of `CREDIT_CARD`, `PHONE_NUMBER`, `EMAIL_ADDRESS`, `IBAN_CODE`, `IP_ADDRESS`, `NRP`, `LOCATION`, `PERSON`, `CRYPTO`, `MEDICAL_LICENSE`, `URL`) |
+| PII | `PII` | `entities` (any of `PERSON`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `LOCATION`, `CREDIT_CARD`, `IP_ADDRESS`, `URL`, `MEDICAL_LICENSE`) |
 | Topic | `Topic` | `restricted_topics`, `allowed_topics` |
 | Prompt injection | `PromptInjection` | none |
 | LLM judge | `LLMJudge` | `name`, `instructions`, `model` |

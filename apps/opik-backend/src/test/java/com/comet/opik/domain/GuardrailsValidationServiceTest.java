@@ -399,12 +399,10 @@ class GuardrailsValidationServiceTest {
         verifyNoInteractions(inference);
     }
 
-    // The thresholds are the evaluated defaults (PII 0.5, topics 0.3, injection 0.4), written out so a changed default
-    // fails here. A score at the threshold counts; the next smaller double doesn't.
+    // The thresholds are the evaluated defaults (topics 0.3, injection 0.4; PII per class below), written out so a
+    // changed default fails here. A score at the threshold counts; the next smaller double doesn't.
     static Stream<Arguments> scoresAroundTheThresholds() {
         return Stream.of(
-                Arguments.of("PII at the threshold", GuardrailType.PII, 0.5, false),
-                Arguments.of("PII just below", GuardrailType.PII, Math.nextDown(0.5), true),
                 Arguments.of("a restricted topic at the threshold", GuardrailType.TOPIC, 0.3, false),
                 Arguments.of("a restricted topic just below", GuardrailType.TOPIC, Math.nextDown(0.3), true),
                 Arguments.of("injection at the threshold", GuardrailType.PROMPT_INJECTION, 0.4, false),
@@ -416,12 +414,10 @@ class GuardrailsValidationServiceTest {
     void scoreAtTheThresholdFailsAndJustBelowPasses(String scenario, GuardrailType type, double score,
             boolean expectedPassed) {
         var check = switch (type) {
-            case PII -> descriptor(type, "{\"entities\":[\"EMAIL_ADDRESS\"]}");
             case TOPIC -> descriptor(type, "{\"restricted_topics\":[\"legal advice\"]}");
             default -> descriptor(type, "{}");
         };
         var answer = switch (type) {
-            case PII -> Map.of("0.pii.EMAIL_ADDRESS", noul(score));
             case TOPIC -> Map.of("0.topic.restricted",
                     choice(Map.of("legal advice", score, GuardrailQuestions.NONE_OF_THESE, 1 - score)));
             default -> Map.of("0.injection", noul(score));
@@ -429,6 +425,64 @@ class GuardrailsValidationServiceTest {
         when(inference.decide(any(), any())).thenReturn(Mono.just(answers(answer)));
 
         assertThat(validate(request(check)).validationPassed()).isEqualTo(expectedPassed);
+    }
+
+    // Each offered class at the threshold its question was evaluated at; the classes kept only for existing policies
+    // fall back to piiThreshold.
+    static Stream<Arguments> piiThresholds() {
+        return Stream.of(
+                Arguments.of("PERSON", 0.6),
+                Arguments.of("EMAIL_ADDRESS", 0.6),
+                Arguments.of("PHONE_NUMBER", 0.45),
+                Arguments.of("LOCATION", 0.3),
+                Arguments.of("CREDIT_CARD", 0.5),
+                Arguments.of("IP_ADDRESS", 0.6),
+                Arguments.of("URL", 0.6),
+                Arguments.of("MEDICAL_LICENSE", 0.1),
+                Arguments.of("IBAN_CODE", 0.5),
+                Arguments.of("CRYPTO", 0.5),
+                Arguments.of("NRP", 0.5));
+    }
+
+    @ParameterizedTest(name = "{0} at {1}")
+    @MethodSource("piiThresholds")
+    void piiClassFailsAtItsThresholdAndPassesJustBelow(String entity, double threshold) {
+        var check = request(descriptor(GuardrailType.PII, "{\"entities\":[\"%s\"]}".formatted(entity)));
+        var questionId = "0.pii." + entity;
+
+        when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of(questionId, noul(threshold)))));
+        assertThat(validate(check).validationPassed()).isFalse();
+
+        when(inference.decide(any(), any()))
+                .thenReturn(Mono.just(answers(Map.of(questionId, noul(Math.nextDown(threshold))))));
+        assertThat(validate(check).validationPassed()).isTrue();
+    }
+
+    @Test
+    void offeredPiiClassAsksItsTunedQuestionAndAKeptOneThePlainQuestion() {
+        var request = request(descriptor(GuardrailType.PII, "{\"entities\":[\"CREDIT_CARD\",\"IBAN_CODE\"]}"));
+        when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of(
+                "0.pii.CREDIT_CARD", noul(0.1),
+                "0.pii.IBAN_CODE", noul(0.1)))));
+
+        validate(request);
+
+        var captor = ArgumentCaptor.forClass(DecideRequest.class);
+        verify(inference).decide(captor.capture(), any());
+        var questions = captor.getValue().questions();
+        assertThat(questions.get("0.pii.CREDIT_CARD"))
+                .isInstanceOfSatisfying(Question.NoulQuestion.class, question -> {
+                    assertThat(question.instructions().asText())
+                            .startsWith("Does this text contain a credit or debit card number");
+                    assertThat(question.criteria().whenTrue().asText()).isNotBlank();
+                    assertThat(question.criteria().whenFalse().asText()).isNotBlank();
+                });
+        assertThat(questions.get("0.pii.IBAN_CODE"))
+                .isInstanceOfSatisfying(Question.NoulQuestion.class, question -> {
+                    assertThat(question.instructions().asText())
+                            .isEqualTo("Does this text contain an IBAN (international bank account number)?");
+                    assertThat(question.criteria()).isNull();
+                });
     }
 
     @Test

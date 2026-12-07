@@ -277,7 +277,7 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
             for (var entity : entities) {
                 double score = yes(answers, questionId(entity));
                 scores.put(entity, score);
-                if (score >= thresholds.getPiiThreshold()) {
+                if (score >= thresholds.getPiiThreshold(entity)) {
                     detected.putArray(entity).addObject().put("score", score);
                 }
             }

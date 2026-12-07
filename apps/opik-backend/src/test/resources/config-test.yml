@@ -1759,8 +1759,28 @@ annotationQueueRouting:
 # server-side only; the validations endpoint rejects a threshold sent by the caller.
 guardrails:
   # Default: 0.5
-  # Description: A PII check fails when any selected class scores at or above this
+  # Description: A PII check fails when a selected class scores at or above this. Applies to the classes with no
+  # entry in piiClassThresholds: the ones kept for existing policies but no longer offered
   piiThreshold: 0.5
+  # Description: The thresholds of the classes asked a tuned question, evaluated with that question. A PII check fails
+  # when a selected class scores at or above its own
+  piiClassThresholds:
+    # Default: 0.6
+    PERSON: 0.6
+    # Default: 0.6
+    EMAIL_ADDRESS: 0.6
+    # Default: 0.45
+    PHONE_NUMBER: 0.45
+    # Default: 0.3
+    LOCATION: 0.3
+    # Default: 0.5
+    CREDIT_CARD: 0.5
+    # Default: 0.6
+    IP_ADDRESS: 0.6
+    # Default: 0.6
+    URL: 0.6
+    # Default: 0.1
+    MEDICAL_LICENSE: 0.1
   # Default: 0.3
   # Description: A topic counts as matched when its probability is at or above this
   topicThreshold: 0.3

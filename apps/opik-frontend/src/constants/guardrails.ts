@@ -143,19 +143,19 @@ export const GuardrailExecutionScopeTagVariantMap: Record<
     "gray",
 };
 
-/** The PII classes a policy can detect: the ones the guardrails check supports. */
+/**
+ * The PII classes offered for a policy. The backend still accepts IBAN_CODE, CRYPTO and NRP, so a policy that
+ * already holds one keeps it (the form lists it with the others), but they are not offered for new selections.
+ */
 export const POLICY_PII_ENTITIES: PiiSupportedEntities[] = [
-  PiiSupportedEntities.CREDIT_CARD,
-  PiiSupportedEntities.PHONE_NUMBER,
-  PiiSupportedEntities.EMAIL_ADDRESS,
-  PiiSupportedEntities.IBAN_CODE,
-  PiiSupportedEntities.IP_ADDRESS,
-  PiiSupportedEntities.NRP,
-  PiiSupportedEntities.LOCATION,
   PiiSupportedEntities.PERSON,
-  PiiSupportedEntities.CRYPTO,
-  PiiSupportedEntities.MEDICAL_LICENSE,
+  PiiSupportedEntities.EMAIL_ADDRESS,
+  PiiSupportedEntities.PHONE_NUMBER,
+  PiiSupportedEntities.LOCATION,
+  PiiSupportedEntities.CREDIT_CARD,
+  PiiSupportedEntities.IP_ADDRESS,
   PiiSupportedEntities.URL,
+  PiiSupportedEntities.MEDICAL_LICENSE,
 ];
 
 export const PIIEntitiesLabelMap: Partial<
