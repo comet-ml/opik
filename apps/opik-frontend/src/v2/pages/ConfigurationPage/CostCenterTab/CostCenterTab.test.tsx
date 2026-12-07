@@ -2694,6 +2694,61 @@ describe("CostCenterTab", () => {
       });
     });
 
+    it("adds a field from Enter in the dialog's form", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+      fireEvent.change(screen.getByLabelText("Usage key"), {
+        target: { value: "audio_seconds" },
+      });
+      fireEvent.change(screen.getByLabelText("Name"), {
+        target: { value: "Audio seconds" },
+      });
+      const form = screen.getByLabelText("Name").closest("form");
+      expect(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Add field",
+        }),
+      ).toHaveAttribute("type", "submit");
+      fireEvent.submit(form!);
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+    });
+
+    it("asks before Escape throws away a changed field, and closes an unchanged one at once", async () => {
+      withRates();
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+      fireEvent.keyDown(screen.getByLabelText("Usage key"), { key: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByText("Add priced field")).toBeNull(),
+      );
+      expect(screen.queryByText("Discard your changes?")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+      fireEvent.change(screen.getByLabelText("Usage key"), {
+        target: { value: "audio_seconds" },
+      });
+      fireEvent.keyDown(screen.getByLabelText("Usage key"), { key: "Escape" });
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Keep editing" }),
+      );
+      expect(screen.getByLabelText("Usage key")).toHaveValue("audio_seconds");
+
+      fireEvent.keyDown(screen.getByLabelText("Usage key"), { key: "Escape" });
+      fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+      await waitFor(() =>
+        expect(screen.queryByText("Add priced field")).toBeNull(),
+      );
+    });
+
     const IMAGES = {
       ...WEB_SEARCH,
       id: "field-2",

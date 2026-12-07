@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import isEqual from "lodash/isEqual";
 import { Button } from "@/ui/button";
 import {
   Dialog,
@@ -12,6 +13,7 @@ import { Input } from "@/ui/input";
 import { Label } from "@/ui/label";
 import { Textarea } from "@/ui/textarea";
 import SelectBox from "@/shared/SelectBox/SelectBox";
+import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import {
   ModelPriceFieldDef,
   ModelPriceList,
@@ -56,6 +58,8 @@ const emptyField: ModelPriceFieldDef = {
 
 const SHOWN_BY_FIELD = ["field_key", "label", "rate_per", "note"];
 
+const FORM_ID = "priced-field-form";
+
 const LOCKED_HINT_ID = "priced-field-locked";
 const errorIdOf = (name: string) => `priced-field-${name}-error`;
 
@@ -74,6 +78,7 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
   const [ratePer, setRatePer] = useState(String(draft.rate_per));
   const [problems, setProblems] = useState<ModelPriceProblem[]>([]);
   const [failure, setFailure] = useState<string>();
+  const [isConfirmingDiscard, setIsConfirmingDiscard] = useState(false);
   const { send, isSaving } = useSaveModelPrices({
     toastFailures: false,
     subject: "Priced fields",
@@ -93,6 +98,10 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
     ...draft,
     rate_per: /^\d+$/.test(ratePer.trim()) ? Number(ratePer.trim()) : NaN,
   };
+
+  const isDirty = !isEqual(next, field ?? emptyField);
+  const requestClose = () =>
+    isDirty ? setIsConfirmingDiscard(true) : setOpen(false);
 
   const readable = (found: ModelPriceProblem[]) =>
     found.map((problem) => {
@@ -195,7 +204,10 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
       : undefined;
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(isOpen) => (isOpen ? setOpen(true) : requestClose())}
+    >
       <DialogContent className="max-w-lg sm:max-w-[560px]">
         <DialogHeader>
           <DialogTitle>
@@ -207,7 +219,15 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
             bills nothing for it.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-4">
+        <form
+          id={FORM_ID}
+          className="flex flex-col gap-4"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            save();
+          }}
+        >
           <div className="space-y-1.5">
             <Label htmlFor="priced-field-key">Usage key</Label>
             <Input
@@ -351,15 +371,25 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
           {failure && (
             <p className="comet-body-xs text-destructive">{failure}</p>
           )}
-        </div>
+        </form>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>
+          <Button variant="outline" onClick={requestClose}>
             Cancel
           </Button>
-          <Button onClick={save} disabled={isSaving}>
+          <Button type="submit" form={FORM_ID} disabled={isSaving}>
             {isNew ? "Add field" : "Save field"}
           </Button>
         </DialogFooter>
+        <ConfirmDialog
+          open={isConfirmingDiscard}
+          setOpen={setIsConfirmingDiscard}
+          onConfirm={() => setOpen(false)}
+          title="Discard your changes?"
+          description="Your changes to this field aren't saved yet."
+          confirmText="Discard"
+          cancelText="Keep editing"
+          confirmButtonVariant="destructive"
+        />
       </DialogContent>
     </Dialog>
   );
