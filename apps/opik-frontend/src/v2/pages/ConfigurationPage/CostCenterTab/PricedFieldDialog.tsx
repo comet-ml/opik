@@ -215,9 +215,21 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
               id="priced-field-key-hint"
               className="comet-body-xs text-light-slate"
             >
-              {isNew
-                ? "The key spans report it under in usage. It can't change once saved."
-                : "The key can't change. Add a new field to read another key."}
+              {isNew ? (
+                <span>
+                  Use the key exactly as the provider&apos;s usage reports it,
+                  with dots for nested keys: for example{" "}
+                  <code className="font-mono">
+                    server_tool_use.web_search_requests
+                  </code>{" "}
+                  for Anthropic web searches. It can&apos;t change once saved.
+                </span>
+              ) : (
+                <span>
+                  The key can&apos;t change. Add a new field to read another
+                  key.
+                </span>
+              )}
             </p>
             {errorsOf("field_key")}
           </div>

@@ -2766,6 +2766,17 @@ describe("CostCenterTab", () => {
       expect(screen.getByRole("combobox", { name: "Billing" })).toBeEnabled();
     });
 
+    it("says to use the usage key as the provider reports it", () => {
+      withRates();
+      openFields();
+
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+
+      expect(screen.getByLabelText("Usage key")).toHaveAccessibleDescription(
+        "Use the key exactly as the provider's usage reports it, with dots for nested keys: for example server_tool_use.web_search_requests for Anthropic web searches. It can't change once saved.",
+      );
+    });
+
     it("links a field's problem to its input", () => {
       withRates();
       openFields();
