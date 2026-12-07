@@ -104,6 +104,7 @@ public class CustomModelPriceValidator {
         INVALID_RATE_PER,
         PART_OF_NEEDS_TOKENS,
         UNKNOWN_RATE_FIELD,
+        RATE_NOT_POSITIVE,
         RATE_FIELD_IN_USE;
 
         @JsonValue
@@ -470,9 +471,13 @@ public class CustomModelPriceValidator {
                 .toList();
     }
 
+    // Token prices, or a rate on audio or reasoning tokens: none of them apply on a model priced per unit.
     private boolean hasTokenPrice(CustomModelPrice price) {
         return Stream.of(price.inputPerMillion(), price.outputPerMillion(), price.cacheReadPerMillion(),
-                price.cacheWritePerMillion()).anyMatch(java.util.Objects::nonNull);
+                price.cacheWritePerMillion()).anyMatch(java.util.Objects::nonNull)
+                || price.customRates().stream()
+                        .anyMatch(rate -> ModelPriceField.builtIn(rate.fieldKey())
+                                .filter(BuiltInPricedField::splitsTokens).isPresent());
     }
 
     private List<Problem> fixedRowWarnings(int index, CustomModelPrice price, List<ModelPrice> bases) {

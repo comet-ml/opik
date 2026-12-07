@@ -29,8 +29,8 @@ record ModelPriceHistorySnapshot(@NonNull String model, @NonNull String provider
     @Builder(toBuilder = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Field(@NonNull String fieldKey, @NonNull String label, @NonNull ModelPriceField.Category category,
-            @NonNull ModelPriceField.Unit unit, long ratePer, @NonNull String partOf, @Nullable String note) {
+    record Field(@NonNull String fieldKey, @NonNull String label, @NonNull PricedFieldCategory category,
+            @NonNull PricedFieldUnit unit, long ratePer, @NonNull String partOf, @Nullable String note) {
     }
 
     static String jsonOf(@NonNull CustomModelPrice price, @Nullable String note) {

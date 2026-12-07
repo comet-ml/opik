@@ -1,6 +1,7 @@
 package com.comet.opik.api.modelprice;
 
-import com.comet.opik.domain.cost.ModelPriceField;
+import com.comet.opik.domain.cost.PricedFieldCategory;
+import com.comet.opik.domain.cost.PricedFieldUnit;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -19,8 +20,8 @@ public record CustomModelPriceField(
         @Schema(accessMode = Schema.AccessMode.READ_ONLY) @Nullable UUID id,
         @Schema(description = "The usage key spans carry, as sent; original_usage. is dropped", example = "web_search_requests") @NonNull String fieldKey,
         @NonNull String label,
-        @NonNull ModelPriceField.Category category,
-        @NonNull ModelPriceField.Unit unit,
+        @NonNull PricedFieldCategory category,
+        @NonNull PricedFieldUnit unit,
         @Schema(description = "The rates on rows are quoted per this many units", example = "1000") long ratePer,
         @Schema(description = "input or output: the units are tokens already counted there, billed at the rate instead") @NonNull String partOf,
         @Nullable String note,

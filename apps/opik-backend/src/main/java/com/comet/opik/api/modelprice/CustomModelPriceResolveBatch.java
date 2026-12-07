@@ -13,5 +13,5 @@ import java.util.List;
 @Builder(toBuilder = true)
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record CustomModelPriceResolveBatch(
-        @NotNull @Size(min = 1, max = 100) @Valid @Schema(description = "Up to 100 spans, priced with one load of the prices") List<CustomModelPriceResolveRequest> items) {
+        @NotNull @Size(min = 1, max = 100) @Valid @Schema(description = "Up to 100 spans, priced with one load of the prices") List<@NotNull @Valid CustomModelPriceResolveRequest> items) {
 }

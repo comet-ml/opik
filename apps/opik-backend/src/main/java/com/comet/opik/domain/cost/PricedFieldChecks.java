@@ -126,6 +126,14 @@ class PricedFieldChecks {
             if (key.isEmpty() || amount.isEmpty()) {
                 continue;
             }
+            // As with a cache price, 0 can't mean free on a token slice: the calculator bills the slice as text then.
+            if (amount.get().signum() == 0
+                    && ModelPriceField.builtIn(key.get()).filter(BuiltInPricedField::splitsTokens).isPresent()) {
+                errors.add(problem(index, path + "." + RATE, Code.RATE_NOT_POSITIVE,
+                        "%s.%s must be above 0 for '%s'; leave the rate out to keep the built-in price"
+                                .formatted(path, RATE, key.get())));
+                continue;
+            }
             Integer first = firstByKey.putIfAbsent(key.get(), i);
             if (first != null) {
                 errors.add(problem(index, path + "." + FIELD_KEY, Code.DUPLICATE_FIELD,
@@ -224,20 +232,20 @@ class PricedFieldChecks {
         label.filter(text -> text.codePoints().anyMatch(Character::isISOControl)).ifPresent(text -> errors.add(
                 problem(null, path + "." + LABEL, Code.CONTROL_CHARACTERS,
                         "The label can't contain control characters")));
-        Optional<ModelPriceField.Category> category = enumValue(path + "." + CATEGORY, node.get(CATEGORY),
-                ModelPriceField.Category.values(), ModelPriceField.Category::getValue, Code.UNKNOWN_CATEGORY, errors);
-        Optional<ModelPriceField.Unit> unit = enumValue(path + "." + UNIT, node.get(UNIT),
-                ModelPriceField.Unit.values(), ModelPriceField.Unit::getValue, Code.UNKNOWN_UNIT, errors);
+        Optional<PricedFieldCategory> category = enumValue(path + "." + CATEGORY, node.get(CATEGORY),
+                PricedFieldCategory.values(), PricedFieldCategory::getValue, Code.UNKNOWN_CATEGORY, errors);
+        Optional<PricedFieldUnit> unit = enumValue(path + "." + UNIT, node.get(UNIT),
+                PricedFieldUnit.values(), PricedFieldUnit::getValue, Code.UNKNOWN_UNIT, errors);
         if (!isSet(node, UNIT)) {
             errors.add(problem(null, path + "." + UNIT, Code.UNKNOWN_UNIT, "Every field needs a unit: %s"
-                    .formatted(valuesOf(ModelPriceField.Unit.values(), ModelPriceField.Unit::getValue))));
+                    .formatted(valuesOf(PricedFieldUnit.values(), PricedFieldUnit::getValue))));
         }
         long ratePer = ratePer(path + "." + RATE_PER, node.get(RATE_PER), errors);
-        Optional<UnitRate.PartOf> partOf = enumValue(path + "." + PART_OF, node.get(PART_OF),
-                UnitRate.PartOf.values(), partOfValue -> partOfValue.name().toLowerCase(Locale.ROOT),
+        Optional<UnitRatePartOf> partOf = enumValue(path + "." + PART_OF, node.get(PART_OF),
+                UnitRatePartOf.values(), UnitRatePartOf::getValue,
                 Code.UNKNOWN_PART_OF, errors);
-        if (partOf.filter(value -> value != UnitRate.PartOf.NONE).isPresent()
-                && unit.filter(value -> value != ModelPriceField.Unit.TOKEN).isPresent()) {
+        if (partOf.filter(value -> value != UnitRatePartOf.NONE).isPresent()
+                && unit.filter(value -> value != PricedFieldUnit.TOKEN).isPresent()) {
             errors.add(problem(null, path + "." + PART_OF, Code.PART_OF_NEEDS_TOKENS,
                     "Only a field that counts tokens can be counted inside input or output tokens"));
         }
@@ -251,10 +259,10 @@ class PricedFieldChecks {
         return Optional.of(ModelPriceField.builder()
                 .fieldKey(key.get())
                 .label(label.get())
-                .category(category.orElse(ModelPriceField.Category.OTHER))
+                .category(category.orElse(PricedFieldCategory.OTHER))
                 .unit(unit.get())
                 .ratePer(ratePer)
-                .partOf(partOf.orElse(UnitRate.PartOf.NONE))
+                .partOf(partOf.orElse(UnitRatePartOf.NONE))
                 .note(note.orElse(null))
                 .build());
     }

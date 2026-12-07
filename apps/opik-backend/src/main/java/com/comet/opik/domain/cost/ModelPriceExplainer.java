@@ -78,13 +78,13 @@ class ModelPriceExplainer {
     private CustomModelPriceUnitLine unitLine(UnitCharge charge, PriceLayers layers) {
         UnitRate rate = charge.rate();
         ModelPriceField field = layers.field(rate.fieldKey());
-        Optional<ModelPriceField.BuiltIn> builtIn = ModelPriceField.builtIn(rate.fieldKey());
+        Optional<BuiltInPricedField> builtIn = ModelPriceField.builtIn(rate.fieldKey());
         String label = field != null
                 ? field.label()
-                : builtIn.map(ModelPriceField.BuiltIn::label).orElse(rate.fieldKey());
+                : builtIn.map(BuiltInPricedField::label).orElse(rate.fieldKey());
         String unit = field != null
                 ? field.unitValue()
-                : builtIn.map(value -> value.unit().getValue()).orElse(ModelPriceField.Unit.UNIT.getValue());
+                : builtIn.map(value -> value.unit().getValue()).orElse(PricedFieldUnit.UNIT.getValue());
         return CustomModelPriceUnitLine.builder()
                 .fieldKey(rate.fieldKey())
                 .label(label)
