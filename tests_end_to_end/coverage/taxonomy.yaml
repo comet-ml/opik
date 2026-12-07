@@ -637,6 +637,30 @@ areas:
       diagnostics-list:   { covered: false, state: default }
       diagnostics-empty:  { covered: false, state: empty }
 
+  topics:
+    label: Topics
+    nav_group: Observability
+    routes: ["/projects/$projectId/topics"]
+    # New surface, read off main @ 316de6f5b3. No spec_dir yet — nothing in the
+    # estate reaches it, so naming the dir is the spec author's call.
+    #
+    # Gated by the TOPICS_ENABLED feature toggle alone (useTopicsRead reads the
+    # toggles query directly). A toggle, not a plugin component, so NOT
+    # cloud_only — with it off the route redirects to the project home, which is
+    # what a spec has to seed around rather than skip on.
+    specs: []
+    capabilities:
+      topics-map:            { covered: false, note: "TopicsMap — the treemap of the window's live topics, cells sized by trace count, plus the Other row standing for traces with no live topic" }
+      sort-topics:           { covered: false, note: "TopicsSortMenu — Volume / Growth / First seen, held in the `sort` query param; Growth sorts on the weekly share delta and falls back to rank where there is none (helpers/sortTopics.ts)" }
+      select-topic:          { covered: false, note: "a map cell selects a topic into the `topic` query param. Two layouts: at or above 820px of content width the panel sits beside the map and the top-ranked topic is selected by default, below it the panel opens as TopicPanelSheet and only a clicked topic selects" }
+      topic-panel:           { covered: false, note: "TopicPanel — header, the count/share meta chips, Summary, and TopicChanges' 7-day-vs-previous-7-day share delta" }
+      topic-occurrence:      { covered: false, note: "TopicOccurrence — a topic's daily series, incl. the 'Today, so far' point drawn only while the project has no full labelled day" }
+      topic-sample-traces:   { covered: false, note: "TopicSampleTraces — the example traces the panel lists for a topic" }
+      topic-traces-in-logs:  { covered: false, note: "TopicsLogsLink — opens the Logs sidebar on a locked filter scope, so the panel's count and the Logs total agree; filters can be added on top but not removed" }
+      topics-first-run:      { covered: false, note: "TopicsFirstRun — collecting (below min_vectors), the build steps, a failed build, and the built-but-no-topics outcome" }
+      topics-no-data:        { covered: false, note: "the four remaining states in helpers/pageState.ts — too_large (the backend's size guard, final), empty_window, not_found and load_error" }
+      topics-nav-badge:      { covered: false, note: "TopicsNavBadge — the 'Ready' tag on the nav item, a dot on the collapsed rail, cleared once the map has been seen (useTopicsSeen)" }
+
   dashboards:
     label: Dashboards
     nav_group: Observability
@@ -1595,6 +1619,33 @@ areas:
       projects-page: { covered: true,  state: default, spec: "visual-comparison.spec.ts 01" }
       project-home:  { covered: false, state: default }
 
+  guardrails:
+    label: Guardrails
+    nav_group: Workspace
+    routes: ["/$workspaceName/guardrails"]
+    # New surface, read off main @ 316de6f5b3. No spec_dir yet.
+    #
+    # NOT cloud_only, though the guard does touch PluginsStore: useGuardrailsEnabled
+    # gates on the GUARDRAILS_VALIDATIONS_ENABLED toggle, and the plugin-supplied
+    # getGuardrailsEnabled org check only narrows it further where a plugin supplies
+    # one — without the plugin the toggle alone decides, so the page exists in OSS.
+    #
+    # NOTE for a human, deliberately not acted on: traces.set-guardrail and
+    # traces.guardrail-results are the trace-side half of the same feature and
+    # arguably belong in this area. Neither is tagged by any spec today, so a move
+    # would orphan nothing — but moving a key is a rename, so it is left alone.
+    specs: []
+    capabilities:
+      list-policies:      { covered: false, note: "the Policies table on /guardrails: search, the sortable Name/Created/Last updated columns, the rule-types and execution-scope cells, the columns picker and pagination" }
+      create-policy:      { covered: false, note: "GuardrailPolicyPanel mode=create" }
+      edit-policy:        { covered: false, note: "GuardrailPolicyPanel mode=edit, reached by a row click or the row menu's Edit. A policy has no route of its own: the open one is the `policy` query param, so a link to a policy that is not on the current page is looked up by id, and a link to a deleted one drops the param with a toast rather than leaving a panel that never opens" }
+      duplicate-policy:   { covered: false, note: "GuardrailPolicyPanel mode=duplicate, incl. the '(copy)' name de-duplication, which is checked against the names on the current page only" }
+      delete-policy:      { covered: false, note: "the row menu's Delete and the toolbar's multi-select delete, both through useGuardrailPolicyBatchDeleteMutation and both behind a ConfirmDialog" }
+      policy-rules:       { covered: false, note: "the Rules section — PII with its entity list, Topic with its restricted and allowed lists, and Prompt injection; at most one rule of each type per policy" }
+      execution-scope:    { covered: false, note: "the On request / Global radio pair (GUARDRAIL_EXECUTION_SCOPE)" }
+      policy-validation:  { covered: false, note: "the panel's refusals — a blank or over-255-character name, no rule switched on (NO_RULE_MESSAGE), and the empty PII-entity and topic lists validateRules rejects — and that none of them writes" }
+      guardrails-gate:    { covered: false, note: "GuardrailsPageGuard — the 'Guardrails are not enabled for this workspace' screen, the no-permission screen, and the retry offered when the enablement check itself fails rather than reporting guardrails as off" }
+
   configuration:
     label: Configuration
     nav_group: Workspace
@@ -1602,7 +1653,7 @@ areas:
     specs:
       - ai-providers/token-auth-dialog.spec.ts
       - ai-providers/token-auth-refetch.spec.ts
-    # Split per-tab: the page has 5 distinct tabs (CONFIGURATION_TABS), each with
+    # Split per-tab: the page has 6 distinct tabs (CONFIGURATION_TABS), each with
     # its own CRUD surface, so one capability per tab was too coarse. Capabilities
     # below are read off the tab components on origin/main.
     capabilities:
@@ -1623,6 +1674,20 @@ areas:
       ai-provider-edit:         { covered: true,  tier: t1-smoke }
       ai-provider-delete:       { covered: false, note: "exercised as spec teardown (token-auth-dialog.spec.ts), never asserted" }
       ai-provider-token-refetch: { covered: true,  tier: t1-smoke, note: "OAuth2 token auth (OPIK-7940): gateway-revoked bearer is refetched and the request retried transparently" }
+      # -- Cost center tab --
+      # New tab, read off main @ 316de6f5b3. Gated by the MODEL_PRICES_ENABLED
+      # toggle, not by a plugin component, so NOT cloud_only; ?tab=cost-center
+      # falls back to the default tab at render time while the toggle is off. The
+      # keys are entity-named (model price) rather than tab-named, as the AI
+      # providers block above is. Distinct from the Cost Intelligence product,
+      # which is a separate docs tab and not an opik-frontend surface.
+      model-price-list:         { covered: false, note: "PricesTable — the model/provider list with its search, the Provider/Type/Input price/Output price/Has cache prices filter chips, sorting, the columns picker, pinned models and pagination" }
+      model-price-add:          { covered: false, note: "ModelPriceDrawer on a model with no override, incl. PriceFormula" }
+      model-price-edit:         { covered: false, note: "ModelPriceDrawer on an existing override, and the save through useSaveModelPrices — incl. SaveWarnings/WarningCallout and the 'Prices not saved' failure toast" }
+      model-price-delete:       { covered: false, note: "PriceRowActionsCell — dropping an override back to the built-in price (useBuiltInPrices)" }
+      model-price-batch-update: { covered: false, note: "BatchUpdateDrawer's Upload tab — prices pasted or uploaded, through parsePriceUpload/upsertMany, with the parse errors, the duplicate report and the unsaved-changes guard. Its sibling 'Use the Opik skill' tab is not a second capability: it renders an install command and prose, and takes no input" }
+      model-price-export:       { covered: false, note: "ExportToButton over the current table scope (exportPrices.ts)" }
+      model-price-history:      { covered: false, note: "HistorySheet — who changed a price and when (useModelPriceHistory)" }
       # -- Workspace preferences tab --
       pref-thread-timeout:      { covered: false, note: "EditThreadTimeoutDialog" }
       pref-truncation-toggle:   { covered: false, note: "EditTruncationToggleDialog" }
