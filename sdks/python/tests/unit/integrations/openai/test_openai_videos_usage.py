@@ -1,15 +1,16 @@
+from typing import Any, Dict, Optional
+
 import httpx
 import openai
 import pytest
 
 import opik
 from opik.integrations.openai import track_openai
-from opik.integrations.openai.videos import videos_create_decorator
 
 MODEL = "sora-2"
 
 
-def _video_payload(seconds: str) -> dict:
+def _video_payload(seconds: Optional[str]) -> Dict[str, Any]:
     return {
         "id": "video_123",
         "object": "video",
@@ -23,7 +24,7 @@ def _video_payload(seconds: str) -> dict:
     }
 
 
-def _client(seconds: str) -> openai.OpenAI:
+def _client(seconds: Optional[str]) -> openai.OpenAI:
     transport = httpx.MockTransport(
         lambda request: httpx.Response(200, json=_video_payload(seconds))
     )
@@ -64,19 +65,29 @@ def test_openai_videos_remix__seconds_in_response__video_seconds_logged_as_usage
     assert llm_span.usage == {"original_usage.video_duration_seconds": 12}
 
 
-@pytest.mark.parametrize(
-    "value, expected",
-    [
-        ("8", 8),
-        (12, 12),
-        ("4.0", 4),
-        ("4.5", None),
-        ("-1", None),
-        ("not a number", None),
-        (None, None),
-        (True, None),
-        (str(2**31), None),
-    ],
-)
-def test_whole_seconds(value, expected):
-    assert videos_create_decorator._whole_seconds(value) == expected
+def test_openai_videos_create__seconds_with_zero_fraction__video_seconds_logged_as_usage(
+    fake_backend,
+):
+    wrapped_client = track_openai(openai_client=_client(seconds="4.0"))
+
+    wrapped_client.videos.create(model=MODEL, prompt="A cat on a skateboard")
+
+    opik.flush_tracker()
+
+    llm_span = fake_backend.trace_trees[0].spans[0]
+    assert llm_span.usage == {"original_usage.video_duration_seconds": 4}
+
+
+@pytest.mark.parametrize("seconds", ["4.5", "-1", "not a number", str(2**31), None])
+def test_openai_videos_create__seconds_not_a_whole_number_in_range__usage_not_logged(
+    fake_backend, seconds
+):
+    wrapped_client = track_openai(openai_client=_client(seconds=seconds))
+
+    wrapped_client.videos.create(model=MODEL, prompt="A cat on a skateboard")
+
+    opik.flush_tracker()
+
+    llm_span = fake_backend.trace_trees[0].spans[0]
+    assert llm_span.usage is None
+    assert "video_seconds" not in llm_span.metadata
