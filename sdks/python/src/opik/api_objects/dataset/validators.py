@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, List, Optional, TYPE_CHECKING
 
+from . import dataset_item
+
 if TYPE_CHECKING:
     from opik.evaluation.suite_evaluators.llm_judge import LLMJudge
 
@@ -117,6 +119,16 @@ def validate_suite_items(items: List[Any]) -> None:
             raise TypeError(
                 f"Item at index {i} 'data' must be a dict, "
                 f"got {type(item['data']).__name__}"
+            )
+
+        # The item is built as DatasetItem(**data), so these keys would set the
+        # item's own fields (or clash with them) instead of being stored as data.
+        reserved_keys = item["data"].keys() & dataset_item.DatasetItem.model_fields
+        if reserved_keys:
+            raise ValueError(
+                f"Item at index {i} 'data' has keys that are reserved for "
+                f"dataset item fields: {sorted(reserved_keys)}. "
+                f"Rename these keys to store them in the test case data."
             )
 
         if "assertions" in item:

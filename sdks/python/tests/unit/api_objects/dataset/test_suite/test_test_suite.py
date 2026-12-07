@@ -164,6 +164,21 @@ class TestEvaluatorValidation:
         call_args = mock_dataset.__internal_api__insert_items_as_dataclasses__.call_args
         assert call_args[1]["deduplication"] is deduplication
 
+    @pytest.mark.parametrize("reserved_key", ["description", "source"])
+    def test_insert__data_key_reserved_for_item_field__raises_without_inserting(
+        self, reserved_key
+    ):
+        mock_dataset = _create_mock_dataset()
+        suite = test_suite.TestSuite(
+            name="test_suite",
+            dataset_=mock_dataset,
+        )
+
+        with pytest.raises(ValueError, match=f"reserved.*'{reserved_key}'"):
+            suite.insert([{"data": {"input": "test", reserved_key: "faq"}}])
+
+        mock_dataset.__internal_api__insert_items_as_dataclasses__.assert_not_called()
+
     def test_resolve_evaluators__with_both_assertions_and_evaluators__raises_value_error(
         self,
     ):
@@ -286,6 +301,30 @@ class TestValidateSuiteItems:
             validators.validate_suite_items(
                 [
                     {"data": {"q": "Hello"}, "assertions": "not a list"},
+                ]
+            )
+
+    @pytest.mark.parametrize(
+        "reserved_key",
+        [
+            "id",
+            "trace_id",
+            "span_id",
+            "source",
+            "description",
+            "evaluators",
+            "execution_policy",
+        ],
+    )
+    def test_data_key_reserved_for_item_field__raises_value_error(self, reserved_key):
+        with pytest.raises(
+            ValueError,
+            match=rf"Item at index 1 'data' has keys that are reserved .*'{reserved_key}'",
+        ):
+            validators.validate_suite_items(
+                [
+                    {"data": {"q": "Hello"}},
+                    {"data": {"q": "Hello", reserved_key: "value"}},
                 ]
             )
 
