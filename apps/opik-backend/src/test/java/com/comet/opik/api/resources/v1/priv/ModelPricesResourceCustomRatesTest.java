@@ -257,6 +257,33 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     @Test
+    void listReadBackAndSentUnchangedSavesNothing() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var before = find();
+
+        var result = replace(asSent(before.rows()), asSent(before.fields()));
+
+        assertThat(result).isEqualTo(CustomModelPriceReplaceResult.builder()
+                .version(before.version())
+                .saved(false)
+                .created(List.of())
+                .updated(List.of())
+                .deleted(List.of())
+                .unchanged(1)
+                .warnings(List.of(CustomModelPriceValidator.Problem.builder()
+                        .row(0)
+                        .field("model")
+                        .code(CustomModelPriceValidator.Code.NO_BASE)
+                        .message(
+                                "No built-in price for '%s' on 'openai': rates left unset bill nothing, and cached tokens bill at the input price"
+                                        .formatted(model))
+                        .build()))
+                .build());
+        assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
     void rowSentWithoutRatesAndNoFieldsKeepsBoth() {
         String model = randomModel();
         replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));

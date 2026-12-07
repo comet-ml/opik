@@ -54,8 +54,8 @@ class PricedFieldChecks {
     private static final Set<String> FIELD_PROPERTIES = Set.of(FIELD_KEY, LABEL, CATEGORY, UNIT, RATE_PER, PART_OF,
             NOTE);
     // What a listed field also carries, so fields read from the API can be sent back unchanged.
-    private static final Set<String> FIELD_READ_ONLY = Set.of("id", "created_at", "created_by", "last_updated_at",
-            "last_updated_by");
+    private static final Set<String> FIELD_READ_ONLY = Set.of("id", "built_in", "created_at", "created_by",
+            "last_updated_at", "last_updated_by");
     private static final Set<String> RATE_PROPERTIES = Set.of(FIELD_KEY, RATE);
 
     private static final Pattern FIELD_KEY_PATTERN = Pattern.compile("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*");
