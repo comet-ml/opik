@@ -463,6 +463,50 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     @Test
+    void changingHowARatedFieldIsQuotedIsRefused() {
+        String model = randomModel();
+        var row = fixedWithRate(model, "1", WEB_SEARCHES, "10");
+        replace(List.of(row), List.of(webSearchesField()));
+        var before = find();
+
+        var problems = refused(List.of(row), List.of(webSearchesField().put("rate_per", 1).put("part_of", "none")));
+
+        assertThat(problems.errors()).singleElement().satisfies(problem -> {
+            assertThat(problem.field()).isEqualTo("fields[0]");
+            assertThat(problem.code()).isEqualTo(CustomModelPriceValidator.Code.RATED_FIELD_CHANGED);
+            assertThat(problem.message()).isEqualTo(
+                    "'%s' is rated on rows 1 (%s), so changing its rate_per would reprice them: remove those rates in the same save, or add a new field"
+                            .formatted(WEB_SEARCHES, model));
+        });
+        assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
+    void relabellingARatedFieldIsAllowed() {
+        var row = fixedWithRate(randomModel(), "1", WEB_SEARCHES, "10");
+        replace(List.of(row), List.of(webSearchesField()));
+
+        var result = replace(List.of(row), List.of(webSearchesField().put("label", "Searches")
+                .put("category", "other").put("note", "Billed by the search API")));
+
+        assertThat(result.fieldsUpdated()).singleElement()
+                .satisfies(change -> assertThat(change.after().label()).isEqualTo("Searches"));
+    }
+
+    @Test
+    void fieldIsRequotedInTheSaveThatRemovesItsRates() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var unrated = fixedWithRate(model, "1", WEB_SEARCHES, "10");
+        unrated.putArray("custom_rates");
+
+        var result = replace(List.of(unrated), List.of(webSearchesField().put("rate_per", 1)));
+
+        assertThat(result.fieldsUpdated()).singleElement()
+                .satisfies(change -> assertThat(change.after().ratePer()).isEqualTo(1));
+    }
+
+    @Test
     void historyRecordsFieldChanges() {
         replace(List.of(), List.of(webSearchesField()));
 

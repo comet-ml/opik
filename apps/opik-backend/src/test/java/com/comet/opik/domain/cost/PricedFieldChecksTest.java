@@ -8,6 +8,8 @@ import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -363,5 +366,46 @@ class PricedFieldChecksTest {
                     .build());
         }
 
+        @ParameterizedTest
+        @MethodSource
+        void changingHowARatedFieldPricesIsRefused(ModelPriceField changed, String properties) {
+            var stored = pricedField("web_search_requests");
+
+            var problems = CustomModelPriceValidator.checkSavedRows(
+                    List.of(draft("b-model", "web_search_requests"), draft("a-model"),
+                            draft("a-model-2", "web_search_requests")),
+                    List.of(pricedField("frames"), changed), List.of(stored, pricedField("frames")));
+
+            assertThat(problems).containsExactly(Problem.builder()
+                    .field("fields[1]")
+                    .code(Code.RATED_FIELD_CHANGED)
+                    .message("'web_search_requests' is rated on rows 1, 3 (a-model-2, b-model), so changing its %s"
+                            .formatted(properties)
+                            + " would reprice them: remove those rates in the same save, or add a new field")
+                    .build());
+        }
+
+        static Stream<Arguments> changingHowARatedFieldPricesIsRefused() {
+            var stored = pricedField("web_search_requests");
+            return Stream.of(
+                    Arguments.of(stored.toBuilder().ratePer(1000).build(), "rate_per"),
+                    Arguments.of(stored.toBuilder().unit(PricedFieldUnit.TOKEN).build(), "unit"),
+                    Arguments.of(stored.toBuilder().unit(PricedFieldUnit.TOKEN).partOf(UnitRatePartOf.INPUT)
+                            .ratePer(1_000_000).build(), "rate_per, unit, part_of"));
+        }
+
+        @Test
+        void describingARatedFieldOrRequotingAnUnratedOnePasses() {
+            var rated = pricedField("web_search_requests");
+            var unrated = pricedField("frames");
+
+            var problems = CustomModelPriceValidator.checkSavedRows(
+                    List.of(draft("a", "web_search_requests")),
+                    List.of(rated.toBuilder().label("Searches").category(PricedFieldCategory.REQUEST)
+                            .note("Per call").build(), unrated.toBuilder().ratePer(1000).build()),
+                    List.of(rated, unrated));
+
+            assertThat(problems).isEmpty();
+        }
     }
 }

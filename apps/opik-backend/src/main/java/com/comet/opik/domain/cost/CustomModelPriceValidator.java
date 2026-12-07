@@ -105,7 +105,8 @@ public class CustomModelPriceValidator {
         PART_OF_NEEDS_TOKENS,
         UNKNOWN_RATE_FIELD,
         RATE_NOT_POSITIVE,
-        RATE_FIELD_IN_USE;
+        RATE_FIELD_IN_USE,
+        RATED_FIELD_CHANGED;
 
         @JsonValue
         public String value() {
@@ -201,9 +202,9 @@ public class CustomModelPriceValidator {
 
     /**
      * The checks that need the saved list, run under its lock on the rows as they will be saved, omitted rates
-     * restored: every fixed row has a price or a rate, and every rate names a field the save leaves.
-     * {@code fields} null leaves the saved fields as they are. Drafts are in request order, so a draft's position is
-     * its row.
+     * restored: every fixed row has a price or a rate, every rate names a field the save leaves, and no field a row
+     * rates changes how it prices. {@code fields} null leaves the saved fields as they are. Drafts are in request
+     * order, so a draft's position is its row.
      */
     public List<Problem> checkSavedRows(@NonNull List<ModelPriceDraft> drafts, @Nullable List<ModelPriceField> fields,
             @NonNull List<ModelPriceField> stored) {
@@ -215,6 +216,9 @@ public class CustomModelPriceValidator {
             }
         }
         errors.addAll(PricedFieldChecks.checkRateFields(drafts, fields == null ? stored : fields, stored));
+        if (fields != null) {
+            errors.addAll(PricedFieldChecks.checkRepricedFields(drafts, fields, stored));
+        }
         return List.copyOf(errors);
     }
 

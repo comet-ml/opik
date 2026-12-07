@@ -356,12 +356,63 @@ class PricedFieldChecks {
             }
         }
         rowsByRemovedField.forEach((key, rows) -> errors.add(problem(null, FIELDS, Code.RATE_FIELD_IN_USE,
-                "'%s' is still rated on rows %s (%s): remove those rates in the same save".formatted(key,
-                        rows.stream().map(row -> String.valueOf(row + 1)).collect(Collectors.joining(", ")),
-                        rows.stream().map(row -> drafts.get(row).price().modelName())
-                                .collect(Collectors.toCollection(TreeSet::new)).stream()
-                                .collect(Collectors.joining(", "))))));
+                "'%s' is still rated on rows %s: remove those rates in the same save".formatted(key,
+                        describeRows(drafts, rows)))));
         return List.copyOf(errors);
+    }
+
+    /**
+     * Rows store only a rate, and read rate_per, unit and part_of from the field when they price, so changing any of
+     * them would silently reprice every row that rates the field. That's refused while a row of the save rates it.
+     */
+    List<Problem> checkRepricedFields(@NonNull List<ModelPriceDraft> drafts, @NonNull List<ModelPriceField> requested,
+            @NonNull List<ModelPriceField> stored) {
+        Map<String, ModelPriceField> storedByKey = stored.stream()
+                .collect(Collectors.toMap(ModelPriceField::fieldKey, field -> field));
+        var errors = new ArrayList<Problem>();
+        for (int i = 0; i < requested.size(); i++) {
+            ModelPriceField after = requested.get(i);
+            ModelPriceField before = storedByKey.get(after.fieldKey());
+            if (before == null) {
+                continue;
+            }
+            List<String> changed = new ArrayList<>();
+            if (before.ratePer() != after.ratePer()) {
+                changed.add(RATE_PER);
+            }
+            if (before.unit() != after.unit()) {
+                changed.add(UNIT);
+            }
+            if (before.partOf() != after.partOf()) {
+                changed.add(PART_OF);
+            }
+            if (changed.isEmpty()) {
+                continue;
+            }
+            List<Integer> rows = new ArrayList<>();
+            for (int index = 0; index < drafts.size(); index++) {
+                if (drafts.get(index).price().customRates().stream()
+                        .anyMatch(rate -> rate.fieldKey().equals(after.fieldKey()))) {
+                    rows.add(index);
+                }
+            }
+            if (!rows.isEmpty()) {
+                errors.add(problem(null, "%s[%d]".formatted(FIELDS, i), Code.RATED_FIELD_CHANGED,
+                        "'%s' is rated on rows %s, so changing its %s would reprice them: remove those rates in the same save, or add a new field"
+                                .formatted(after.fieldKey(), describeRows(drafts, rows),
+                                        String.join(", ", changed))));
+            }
+        }
+        return List.copyOf(errors);
+    }
+
+    // Row numbers count from 1, then the models they price.
+    private String describeRows(List<ModelPriceDraft> drafts, List<Integer> rows) {
+        return "%s (%s)".formatted(
+                rows.stream().map(row -> String.valueOf(row + 1)).collect(Collectors.joining(", ")),
+                rows.stream().map(row -> drafts.get(row).price().modelName())
+                        .collect(Collectors.toCollection(TreeSet::new)).stream()
+                        .collect(Collectors.joining(", ")));
     }
 
     // ----- helpers
