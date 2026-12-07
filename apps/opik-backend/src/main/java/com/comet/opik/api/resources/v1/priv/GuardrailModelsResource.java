@@ -44,8 +44,10 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.StreamingOutput;
 import jakarta.ws.rs.core.UriInfo;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -73,6 +75,7 @@ import java.util.UUID;
 @Tag(name = "Guardrail models", description = "Guardrail models a workspace trains on its own labelled data")
 public class GuardrailModelsResource {
 
+    private static final String DATASET_MEDIA_TYPE = "application/x-ndjson";
     private static final String FORBIDDEN = "The caller lacks the workspace settings permission, or guardrail fine-tuning is not enabled for this deployment, or guardrails are not enabled for the workspace's organization";
     private static final String FORBIDDEN_READ = "Guardrail fine-tuning is not enabled for this deployment, or guardrails are not enabled for the workspace's organization";
     private static final String UNAVAILABLE = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later";
@@ -235,6 +238,29 @@ public class GuardrailModelsResource {
         checkAccess();
 
         return Response.ok(trainingService.get(id, runId)).build();
+    }
+
+    @GET
+    @Path("/{id}/runs/{runId}/dataset")
+    @Operation(operationId = "downloadGuardrailTrainingRunDataset", summary = "Download guardrail model training run dataset", description = "The labelled rows the run trained on, as stored for the trainer: JSON Lines in UTF-8, one {\"text\", \"label\"} object per line, sent as an attachment. An attempt after the first serves the file of the attempt it trains on. The file stays until the model is deleted", responses = {
+            @ApiResponse(responseCode = "200", description = "The dataset", content = @Content(mediaType = DATASET_MEDIA_TYPE, schema = @Schema(type = "string", format = "binary"))),
+            @ApiResponse(responseCode = "403", description = FORBIDDEN_READ, content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "404", description = "Training run or its dataset not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
+            @ApiResponse(responseCode = "503", description = UNAVAILABLE, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
+    public Response downloadGuardrailTrainingRunDataset(@PathParam("id") UUID id, @PathParam("runId") UUID runId) {
+        checkAccess();
+
+        var run = trainingService.get(id, runId);
+        var dataset = trainingService.dataset(run);
+        StreamingOutput body = output -> {
+            try (dataset) {
+                dataset.transferTo(output);
+            }
+        };
+        return Response.ok(body)
+                .type(DATASET_MEDIA_TYPE)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"train-%s.jsonl\"".formatted(runId))
+                .build();
     }
 
     @POST

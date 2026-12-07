@@ -29,6 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
+import java.io.InputStream;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
@@ -61,7 +62,7 @@ public interface GuardrailTrainingService {
      * The first attempt of a new training, QUEUED, in the caller's transaction. The run id is the caller's: its
      * dataset is stored under it before the row exists.
      */
-    GuardrailTrainingRun create(UUID modelId, UUID runId);
+    GuardrailTrainingRun create(UUID modelId, UUID runId, GuardrailTrainingRunMetadata.Dataset dataset);
 
     GuardrailTrainingRun get(UUID modelId, UUID runId);
 
@@ -80,6 +81,12 @@ public interface GuardrailTrainingService {
 
     /** Removes the dataset of a run whose row was not created after all; best effort. */
     void discardDataset(UUID runId);
+
+    /**
+     * The run's dataset as stored for the trainer, to be closed by the caller: an attempt after the first reads the
+     * file of the attempt it trains on. 404 when the file is gone.
+     */
+    InputStream dataset(GuardrailTrainingRun run);
 
     /**
      * Submits the run to opik-inference, with the model's config, which the trainer renders the adapter's question
@@ -122,6 +129,7 @@ public interface GuardrailTrainingService {
 class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
 
     private static final String RUN_NOT_FOUND = "Guardrail training run not found";
+    static final String DATASET_NOT_FOUND = "Training run dataset not found";
     static final String STORAGE_UNAVAILABLE_MESSAGE = "Could not store the training data; retry later";
     static final String LOST_MESSAGE = "Lost by opik-inference: it stopped reporting the run";
     static final String FAILED_MESSAGE = "Failed on opik-inference";
@@ -158,14 +166,15 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     }
 
     @Override
-    public GuardrailTrainingRun create(@NonNull UUID modelId, @NonNull UUID runId) {
+    public GuardrailTrainingRun create(@NonNull UUID modelId, @NonNull UUID runId,
+            @NonNull GuardrailTrainingRunMetadata.Dataset dataset) {
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
         var run = template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(GuardrailTrainingRunDAO.class);
             dao.insert(runId, modelId, workspaceId, 1,
-                    JsonUtils.valueToTree(GuardrailTrainingRunMetadata.firstAttempt(runId)), userName);
+                    JsonUtils.valueToTree(GuardrailTrainingRunMetadata.firstAttempt(runId, dataset)), userName);
             return dao.findById(runId, workspaceId).orElseThrow();
         });
         log.info("Created guardrail training run, id '{}', modelId '{}', workspaceId '{}'", runId, modelId,
@@ -231,6 +240,16 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     }
 
     @Override
+    public InputStream dataset(@NonNull GuardrailTrainingRun run) {
+        try {
+            return storage.downloadDataset(run.workspaceId(), datasetRunId(run, metadata(run)));
+        } catch (NotFoundException exception) {
+            // Not the storage's message: the key is this side's business.
+            throw new NotFoundException(DATASET_NOT_FOUND, exception);
+        }
+    }
+
+    @Override
     public void discardDataset(@NonNull UUID runId) {
         String workspaceId = requestContext.get().getWorkspaceId();
         try {
@@ -266,7 +285,6 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
             log.info("Cancelled guardrail training run, id '{}', modelId '{}', workspaceId '{}'", runId, modelId,
                     workspaceId);
             cancelOnInference(runId, workspaceId);
-            releaseDataset(get(modelId, runId));
             return;
         }
         // Nothing written: the read tells a run the model does not have (404) from one already cancelled, which a
@@ -440,9 +458,6 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
         boolean written = fail(run, message, false, userName);
         log.warn("Guardrail training run refused by opik-inference, failed, runId '{}', workspaceId '{}', code '{}'",
                 run.id(), run.workspaceId(), exception.getCode(), exception);
-        if (written) {
-            releaseDataset(run);
-        }
         return written;
     }
 
@@ -538,22 +553,11 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
 
     /**
      * A run that ended on this side's row: trained again as a new attempt on the same dataset when its failure may be
-     * retried and an attempt is left, else its dataset is deleted, as nothing reads it any more.
+     * retried and an attempt is left. Its dataset stays either way, for people to download, until the model goes.
      */
     private void ended(GuardrailTrainingRun run, boolean retryable) {
-        if (retryable && retry(run)) {
-            return;
-        }
-        releaseDataset(run);
-    }
-
-    /** Best effort: a dataset left behind is swept when the model is deleted. */
-    private void releaseDataset(GuardrailTrainingRun run) {
-        try {
-            storage.deleteDataset(run.workspaceId(), datasetRunId(run, metadata(run)));
-        } catch (RuntimeException exception) {
-            log.warn("Could not delete the dataset of an ended guardrail training run, runId '{}', workspaceId '{}'",
-                    run.id(), run.workspaceId(), exception);
+        if (retryable) {
+            retry(run);
         }
     }
 
@@ -571,6 +575,7 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
         var metadata = GuardrailTrainingRunMetadata.builder()
                 .layout(GuardrailTrainingRunMetadata.LAYOUT)
                 .datasetRunId(datasetRunId(failed, metadata(failed)))
+                .dataset(metadata(failed).dataset())
                 .build();
         var next = template.inTransaction(WRITE, handle -> {
             var models = handle.attach(GuardrailModelDAO.class);

@@ -9,6 +9,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
+import java.io.InputStream;
 import java.util.Set;
 import java.util.UUID;
 
@@ -39,6 +40,11 @@ public class GuardrailTrainingStorage {
 
     public void storeDataset(@NonNull String workspaceId, @NonNull UUID runId, byte @NonNull [] dataset) {
         fileService.upload(datasetKey(workspaceId, runId), dataset, DATASET_CONTENT_TYPE);
+    }
+
+    /** The stored file; the caller closes it. 404 when there is none. */
+    public InputStream downloadDataset(@NonNull String workspaceId, @NonNull UUID runId) {
+        return fileService.download(datasetKey(workspaceId, runId));
     }
 
     public void deleteDataset(@NonNull String workspaceId, @NonNull UUID runId) {
