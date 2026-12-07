@@ -1,5 +1,6 @@
 import logging
 
+import pydantic_core
 import pytest
 
 from opik import llm_usage
@@ -177,3 +178,39 @@ def test_no_float_usage__not_warned(caplog, usage):
         )
 
     assert _warnings(caplog) == []
+
+
+def test_float_usage__provider_usage_cannot_be_dumped__check_skipped(
+    caplog, monkeypatch
+):
+    usage = llm_usage.build_opik_usage_from_unknown_provider(
+        {"prompt_tokens": 3, "completion_tokens": 2, "audio_seconds": 1.5}
+    )
+
+    def fail_dump(*args, **kwargs):
+        raise pydantic_core.PydanticSerializationError("cycle")
+
+    monkeypatch.setattr(type(usage.provider_usage), "model_dump", fail_dump)
+
+    with caplog.at_level(logging.WARNING):
+        validation_helpers.validate_and_parse_usage(
+            usage=usage, logger=LOGGER, provider=None
+        )
+
+    assert _warnings(caplog) == []
+
+
+def test_float_usage__provider_usage_fails_unexpectedly__error_raised(monkeypatch):
+    usage = llm_usage.build_opik_usage_from_unknown_provider(
+        {"prompt_tokens": 3, "completion_tokens": 2}
+    )
+
+    def fail_dump(*args, **kwargs):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(type(usage.provider_usage), "model_dump", fail_dump)
+
+    with pytest.raises(RuntimeError):
+        validation_helpers.validate_and_parse_usage(
+            usage=usage, logger=LOGGER, provider=None
+        )

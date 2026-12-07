@@ -2,10 +2,14 @@ import logging
 import threading
 from typing import Any, Optional, cast, Union, Dict, List
 
+import pydantic_core
+
 from ..types import BatchFeedbackScoreDict
 from ..validation import feedback_score as feedback_score_validator
 from .. import dict_utils, logging_messages, llm_usage
 from opik.types import LLMProvider
+
+LOGGER = logging.getLogger(__name__)
 
 _dropped_float_usage_lock = threading.Lock()
 _dropped_float_usage_reported = False
@@ -121,7 +125,12 @@ def _usage_as_dict(usage: Any) -> Optional[Dict[str, Any]]:
         # provider usage (as extras), which flattens under ``original_usage.``.
         try:
             return usage.provider_usage.model_dump()
-        except Exception:
+        except pydantic_core.PydanticSerializationError:
+            # An extra that can't be dumped, such as a cycle: the warning is
+            # skipped rather than failing the span over a log line.
+            LOGGER.debug(
+                "Unreadable provider usage, float check skipped", exc_info=True
+            )
             return None
 
     return None
