@@ -777,6 +777,44 @@ describe("CostCenterTab", () => {
       expect(screen.queryByLabelText("Model name")).toBeNull();
     });
 
+    it("names the alias that blocks deleting a model from its row", async () => {
+      mutateAsync.mockRejectedValue({
+        response: {
+          status: 422,
+          data: {
+            errors: [
+              {
+                row: 1,
+                field: "alias_of",
+                code: "alias_target_unpriced",
+                message:
+                  "Neither the built-in prices nor these rows price 'acme-llama-70b' on any provider",
+              },
+            ],
+            warnings: [],
+          },
+        },
+      });
+      renderTab(ADMIN);
+
+      fireEvent.click(rowAction("acme-llama-70b", /^Delete/)!);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Delete model" }),
+      );
+
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: "Prices not saved",
+            description:
+              "team-model on gateway: Neither the built-in prices nor these rows price 'acme-llama-70b' on any provider",
+          }),
+        ),
+      );
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      expect(mutateAsync.mock.lastCall![0].dryRun).toBe(true);
+    });
+
     it("restores the defaults of an override from its row", async () => {
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),

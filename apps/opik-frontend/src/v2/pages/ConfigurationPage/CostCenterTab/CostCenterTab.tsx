@@ -36,6 +36,7 @@ import {
   buildCatalog,
   filterCatalog,
   replaceOne,
+  errorsForRow,
   builtInLookup,
   groupLoadedHistory,
   providersOf,
@@ -355,12 +356,14 @@ const CostCenterTab: React.FC = () => {
   const removeEntry = useCallback(
     async (entry: CatalogEntry) => {
       if (!list || !entry.row) return;
-      const { request } = replaceOne(list, entry.row, undefined);
+      const { request, index } = replaceOne(list, entry.row, undefined);
       const preview = await send(request, true);
       if (preview.kind === "invalid") {
         toast({
           title: "Prices not saved",
-          description: preview.errors.map((error) => error.message).join(" "),
+          description: errorsForRow(preview.errors, index, request.rows)
+            .map((error) => error.message)
+            .join(" "),
           variant: "destructive",
         });
         return;
