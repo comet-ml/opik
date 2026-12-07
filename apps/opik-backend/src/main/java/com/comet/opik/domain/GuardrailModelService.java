@@ -29,10 +29,12 @@ import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.sql.SQLIntegrityConstraintViolationException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -71,6 +73,12 @@ public interface GuardrailModelService {
 
     /** 409 while a policy rule references the model. Deletes its runs with it. */
     void delete(UUID id);
+
+    /**
+     * As {@link #delete(UUID)}, for several: all of them or none, with a 409 naming each model a policy rule
+     * references. Ids the workspace does not have are skipped.
+     */
+    void delete(Set<UUID> ids);
 
     /**
      * What a check with the model reads: its current prompt and its serving run, cached under
@@ -264,6 +272,38 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
         // After the rows, best effort: a file left behind is storage to clean, not state.
         trainingService.deleteFiles(runs);
         log.info("Deleted guardrail model, id '{}', workspaceId '{}'", id, workspaceId);
+    }
+
+    @Override
+    public void delete(@NonNull Set<UUID> ids) {
+        String workspaceId = requestContext.get().getWorkspaceId();
+
+        // The locks and the guard as for one model, over all of them at once, so no used model is passed over.
+        var deleted = template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(GuardrailModelDAO.class);
+            var found = dao.lockAll(ids, workspaceId);
+            if (found.isEmpty()) {
+                return new Deleted(List.of(), List.of());
+            }
+            var used = dao.usedByCustomClassifierRule(found, workspaceId);
+            if (!used.isEmpty()) {
+                throw new ClientErrorException(Response.status(Response.Status.CONFLICT)
+                        .entity(new ErrorMessage(used.stream().sorted()
+                                .map("Guardrail model is used by a policy rule, id '%s'"::formatted)
+                                .toList()))
+                        .build());
+            }
+            var runs = new ArrayList<GuardrailTrainingRun>();
+            found.forEach(id -> runs.addAll(trainingService.deleteByModel(id)));
+            dao.deleteAll(found, workspaceId);
+            return new Deleted(found, runs);
+        });
+        deleted.ids().forEach(id -> evictCheck(workspaceId, id));
+        trainingService.deleteFiles(deleted.runs());
+        log.info("Deleted guardrail models, workspaceId '{}', count '{}'", workspaceId, deleted.ids().size());
+    }
+
+    private record Deleted(List<UUID> ids, List<GuardrailTrainingRun> runs) {
     }
 
     @Override

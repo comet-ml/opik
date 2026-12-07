@@ -57,6 +57,9 @@ public interface GuardrailPolicyService {
     void update(UUID id, GuardrailPolicy policy);
 
     void delete(UUID id);
+
+    /** As {@link #delete(UUID)}, for several; ids the workspace does not have are skipped. */
+    void delete(Set<UUID> ids);
 }
 
 @Slf4j
@@ -181,6 +184,24 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
             return null;
         });
         log.info("Deleted guardrail policy with id '{}' in workspace '{}'", id, workspaceId);
+    }
+
+    @Override
+    public void delete(@NonNull Set<UUID> ids) {
+        String workspaceId = requestContext.get().getWorkspaceId();
+
+        int deleted = template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(GuardrailPolicyDAO.class);
+            // Only this workspace's: rules carry no workspace, so another's policy keeps its rules.
+            var found = dao.findIds(ids, workspaceId);
+            if (found.isEmpty()) {
+                return 0;
+            }
+            int count = dao.deleteAll(found, workspaceId);
+            dao.deleteRules(found);
+            return count;
+        });
+        log.info("Deleted guardrail policies in workspace '{}', count '{}'", workspaceId, deleted);
     }
 
     /** A rule naming a model is fine-tuning, which the deployment has on or off, as for the models API. */

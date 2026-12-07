@@ -118,4 +118,12 @@ public interface GuardrailPolicyDAO {
 
     @SqlUpdate("DELETE FROM guardrail_policies WHERE workspace_id = :workspaceId AND id = :id")
     int delete(@Bind("id") UUID id, @Bind("workspaceId") String workspaceId);
+
+    @SqlQuery("SELECT id FROM guardrail_policies WHERE workspace_id = :workspaceId AND id IN (<ids>)")
+    @UseStringTemplateEngine
+    List<UUID> findIds(@BindList("ids") Collection<UUID> ids, @Bind("workspaceId") String workspaceId);
+
+    @SqlUpdate("DELETE FROM guardrail_policies WHERE workspace_id = :workspaceId AND id IN (<ids>)")
+    @UseStringTemplateEngine
+    int deleteAll(@BindList("ids") Collection<UUID> ids, @Bind("workspaceId") String workspaceId);
 }
