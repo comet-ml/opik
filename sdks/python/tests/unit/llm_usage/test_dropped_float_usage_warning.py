@@ -1,12 +1,15 @@
-import logging
+import json
+import os
+import subprocess
+import sys
+import textwrap
 
 import pydantic_core
 import pytest
 
-from opik import llm_usage
+import opik
+from opik import llm_usage, logging_messages, opik_context
 from opik.api_objects import validation_helpers
-
-LOGGER = logging.getLogger(__name__)
 
 
 @pytest.fixture(autouse=True)
@@ -14,165 +17,157 @@ def reset_once_per_process_flag(monkeypatch):
     monkeypatch.setattr(validation_helpers, "_dropped_float_usage_reported", False)
 
 
-def _warnings(caplog):
-    return [r for r in caplog.records if r.levelno == logging.WARNING]
+def _float_usage_warnings(capture_log):
+    return [
+        record
+        for record in capture_log.records
+        if record.msg == logging_messages.FLOAT_USAGE_VALUES_DROPPED
+    ]
 
 
-def test_float_usage__unknown_provider__dropped_keys_warned_without_values(caplog):
-    with caplog.at_level(logging.WARNING):
-        result = validation_helpers.validate_and_parse_usage(
-            usage={"audio_seconds": 12.5, "video_seconds": 3, "images": 2.25},
-            logger=LOGGER,
-            provider=None,
-        )
+def _log_span_and_get_usage(fake_backend, usage, provider=None):
+    client = opik.Opik()
+    client.span(name="llm-call", type="llm", usage=usage, provider=provider)
+    client.end()
 
-    assert result == {"original_usage.video_seconds": 3}
-    [record] = _warnings(caplog)
+    return fake_backend.trace_trees[0].spans[0].usage
+
+
+def test_span__float_usage_of_unknown_provider__dropped_keys_warned_without_values(
+    fake_backend, capture_log
+):
+    logged_usage = _log_span_and_get_usage(
+        fake_backend, usage={"audio_seconds": 12.5, "video_seconds": 3, "images": 2.25}
+    )
+
+    assert logged_usage == {"original_usage.video_seconds": 3}
+    [record] = _float_usage_warnings(capture_log)
     message = record.getMessage()
     assert "audio_seconds, images" in message
     assert "12.5" not in message
     assert "2.25" not in message
 
 
-def test_float_usage__warned_once_per_process(caplog):
-    with caplog.at_level(logging.WARNING):
-        for _ in range(3):
-            validation_helpers.validate_and_parse_usage(
-                usage={"audio_seconds": 12.5}, logger=LOGGER, provider=None
-            )
-        validation_helpers.validate_and_parse_usage(
-            usage={"other_seconds": 1.5}, logger=LOGGER, provider=None
-        )
+def test_span__float_usage_logged_many_times__warned_once_per_process(
+    fake_backend, capture_log
+):
+    client = opik.Opik()
+    for _ in range(3):
+        client.span(name="llm-call", usage={"audio_seconds": 12.5})
+    client.span(name="llm-call", usage={"other_seconds": 1.5})
+    client.end()
 
-    assert len(_warnings(caplog)) == 1
-
-
-def test_float_usage__after_fork__warned_again(caplog):
-    with caplog.at_level(logging.WARNING):
-        validation_helpers.validate_and_parse_usage(
-            usage={"audio_seconds": 12.5}, logger=LOGGER, provider=None
-        )
-        validation_helpers._reset_dropped_float_usage_after_fork()
-        validation_helpers.validate_and_parse_usage(
-            usage={"audio_seconds": 12.5}, logger=LOGGER, provider=None
-        )
-
-    assert len(_warnings(caplog)) == 2
+    assert len(_float_usage_warnings(capture_log)) == 1
 
 
-def test_float_usage__nested_value_of_known_provider__warned_by_flattened_key(caplog):
-    with caplog.at_level(logging.WARNING):
-        result = validation_helpers.validate_and_parse_usage(
-            usage={
-                "prompt_tokens": 10,
-                "completion_tokens": 5,
-                "total_tokens": 15,
-                "tool_usage": {"search_seconds": 2.5},
-            },
-            logger=LOGGER,
-            provider="openai",
-        )
+def test_span__nested_float_of_known_provider__warned_by_flattened_key(
+    fake_backend, capture_log
+):
+    logged_usage = _log_span_and_get_usage(
+        fake_backend,
+        usage={
+            "prompt_tokens": 10,
+            "completion_tokens": 5,
+            "total_tokens": 15,
+            "tool_usage": {"search_seconds": 2.5},
+        },
+        provider="openai",
+    )
 
-    assert result["prompt_tokens"] == 10
-    assert "original_usage.tool_usage.search_seconds" not in result
-    [record] = _warnings(caplog)
+    assert logged_usage["prompt_tokens"] == 10
+    assert "original_usage.tool_usage.search_seconds" not in logged_usage
+    [record] = _float_usage_warnings(capture_log)
     assert "tool_usage.search_seconds" in record.getMessage()
 
 
-def test_float_usage__typed_field_coerced_by_provider_model__not_warned(caplog):
+def test_span__typed_field_coerced_by_provider_model__not_warned(
+    fake_backend, capture_log
+):
     # OpenAI's usage model reads cached_tokens as an int, so 2.0 is kept as 2.
-    with caplog.at_level(logging.WARNING):
-        result = validation_helpers.validate_and_parse_usage(
-            usage={
-                "prompt_tokens": 10,
-                "completion_tokens": 5,
-                "total_tokens": 15,
-                "prompt_tokens_details": {"cached_tokens": 2.0},
-            },
-            logger=LOGGER,
-            provider="openai",
-        )
+    logged_usage = _log_span_and_get_usage(
+        fake_backend,
+        usage={
+            "prompt_tokens": 10,
+            "completion_tokens": 5,
+            "total_tokens": 15,
+            "prompt_tokens_details": {"cached_tokens": 2.0},
+        },
+        provider="openai",
+    )
 
-    assert result["original_usage.prompt_tokens_details.cached_tokens"] == 2
-    assert _warnings(caplog) == []
-
-
-def test_float_usage__value_kept_in_another_form__not_warned(caplog):
-    # Unknown-provider parsing turns a float token total into an int, so nothing
-    # the backend needs was lost.
-    with caplog.at_level(logging.WARNING):
-        result = validation_helpers.validate_and_parse_usage(
-            usage={"prompt_tokens": 12.0, "completion_tokens": 3},
-            logger=LOGGER,
-            provider=None,
-        )
-
-    assert result["prompt_tokens"] == 12
-    assert _warnings(caplog) == []
+    assert logged_usage["original_usage.prompt_tokens_details.cached_tokens"] == 2
+    assert _float_usage_warnings(capture_log) == []
 
 
-def test_float_usage__backend_format__dropped_key_warned(caplog):
-    with caplog.at_level(logging.WARNING):
-        result = validation_helpers.validate_and_parse_usage(
-            usage={
-                "original_usage.prompt_tokens": 3,
-                "original_usage.audio_seconds": 1.5,
-            },
-            logger=LOGGER,
-            provider="openai",
-        )
+def test_span__integral_float_token_count__kept_and_not_warned(
+    fake_backend, capture_log
+):
+    logged_usage = _log_span_and_get_usage(
+        fake_backend, usage={"prompt_tokens": 12.0, "completion_tokens": 3}
+    )
 
-    assert result == {"original_usage.prompt_tokens": 3}
-    [record] = _warnings(caplog)
+    assert logged_usage["prompt_tokens"] == 12
+    assert _float_usage_warnings(capture_log) == []
+
+
+def test_span__backend_format_usage_with_float__dropped_key_warned(
+    fake_backend, capture_log
+):
+    logged_usage = _log_span_and_get_usage(
+        fake_backend,
+        usage={
+            "original_usage.prompt_tokens": 3,
+            "original_usage.audio_seconds": 1.5,
+        },
+        provider="openai",
+    )
+
+    assert logged_usage == {"original_usage.prompt_tokens": 3}
+    [record] = _float_usage_warnings(capture_log)
     assert "original_usage.audio_seconds" in record.getMessage()
 
 
 @pytest.mark.parametrize("provider", [None, "openai"])
-def test_float_usage__fractional_value_truncated__warned(caplog, provider):
-    # The token total survives as an int, but 12.5 -> 12 loses part of it.
-    with caplog.at_level(logging.WARNING):
-        result = validation_helpers.validate_and_parse_usage(
-            usage={"prompt_tokens": 12.5, "completion_tokens": 3, "total_tokens": 15},
-            logger=LOGGER,
-            provider=provider,
-        )
+def test_span__fractional_token_count_truncated__warned(
+    fake_backend, capture_log, provider
+):
+    # The token count survives as an int, but 12.5 -> 12 loses part of it.
+    logged_usage = _log_span_and_get_usage(
+        fake_backend,
+        usage={"prompt_tokens": 12.5, "completion_tokens": 3, "total_tokens": 15},
+        provider=provider,
+    )
 
-    assert result["prompt_tokens"] == 12
-    [record] = _warnings(caplog)
+    assert logged_usage["prompt_tokens"] == 12
+    [record] = _float_usage_warnings(capture_log)
     message = record.getMessage()
     assert "prompt_tokens" in message
     assert "12.5" not in message
 
 
-def test_float_usage__opik_usage_with_float_extra__warned(caplog):
+def test_span__opik_usage_with_float_extra__warned(fake_backend, capture_log):
     usage = llm_usage.build_opik_usage_from_unknown_provider(
         {"prompt_tokens": 3, "completion_tokens": 2, "audio_seconds": 1.5}
     )
 
-    with caplog.at_level(logging.WARNING):
-        result = validation_helpers.validate_and_parse_usage(
-            usage=usage, logger=LOGGER, provider=None
-        )
+    logged_usage = _log_span_and_get_usage(fake_backend, usage=usage)
 
-    assert "original_usage.audio_seconds" not in result
-    [record] = _warnings(caplog)
+    assert "original_usage.audio_seconds" not in logged_usage
+    [record] = _float_usage_warnings(capture_log)
     message = record.getMessage()
     assert "audio_seconds" in message
     assert "1.5" not in message
 
 
-def test_no_float_usage__opik_usage_with_int_values__not_warned(caplog):
+def test_span__opik_usage_with_int_values__not_warned(fake_backend, capture_log):
     usage = llm_usage.build_opik_usage_from_unknown_provider(
         {"prompt_tokens": 3, "completion_tokens": 2, "video_seconds": 8}
     )
 
-    with caplog.at_level(logging.WARNING):
-        result = validation_helpers.validate_and_parse_usage(
-            usage=usage, logger=LOGGER, provider=None
-        )
+    logged_usage = _log_span_and_get_usage(fake_backend, usage=usage)
 
-    assert result["original_usage.video_seconds"] == 8
-    assert _warnings(caplog) == []
+    assert logged_usage["original_usage.video_seconds"] == 8
+    assert _float_usage_warnings(capture_log) == []
 
 
 @pytest.mark.parametrize(
@@ -184,17 +179,16 @@ def test_no_float_usage__opik_usage_with_int_values__not_warned(caplog):
         {"flag": True},
     ],
 )
-def test_no_float_usage__not_warned(caplog, usage):
-    with caplog.at_level(logging.WARNING):
-        validation_helpers.validate_and_parse_usage(
-            usage=usage, logger=LOGGER, provider="openai"
-        )
+def test_span__no_float_usage__not_warned(fake_backend, capture_log, usage):
+    client = opik.Opik()
+    client.span(name="llm-call", usage=usage, provider="openai")
+    client.end()
 
-    assert _warnings(caplog) == []
+    assert _float_usage_warnings(capture_log) == []
 
 
-def test_float_usage__provider_usage_cannot_be_dumped__check_skipped(
-    caplog, monkeypatch
+def test_span__provider_usage_cannot_be_dumped__span_logged_without_warning(
+    fake_backend, capture_log, monkeypatch
 ):
     usage = llm_usage.build_opik_usage_from_unknown_provider(
         {"prompt_tokens": 3, "completion_tokens": 2, "audio_seconds": 1.5}
@@ -205,15 +199,15 @@ def test_float_usage__provider_usage_cannot_be_dumped__check_skipped(
 
     monkeypatch.setattr(type(usage.provider_usage), "model_dump", fail_dump)
 
-    with caplog.at_level(logging.WARNING):
-        validation_helpers.validate_and_parse_usage(
-            usage=usage, logger=LOGGER, provider=None
-        )
+    logged_usage = _log_span_and_get_usage(fake_backend, usage=usage)
 
-    assert _warnings(caplog) == []
+    assert logged_usage["prompt_tokens"] == 3
+    assert _float_usage_warnings(capture_log) == []
 
 
-def test_float_usage__provider_usage_fails_unexpectedly__error_raised(monkeypatch):
+def test_span__provider_usage_fails_unexpectedly__error_raised(
+    fake_backend, monkeypatch
+):
     usage = llm_usage.build_opik_usage_from_unknown_provider(
         {"prompt_tokens": 3, "completion_tokens": 2}
     )
@@ -223,7 +217,155 @@ def test_float_usage__provider_usage_fails_unexpectedly__error_raised(monkeypatc
 
     monkeypatch.setattr(type(usage.provider_usage), "model_dump", fail_dump)
 
+    client = opik.Opik()
     with pytest.raises(RuntimeError):
-        validation_helpers.validate_and_parse_usage(
-            usage=usage, logger=LOGGER, provider=None
+        client.span(name="llm-call", usage=usage)
+    client.end()
+
+
+def _usage_via_trace_span(client, usage):
+    client.trace(name="trace").span(name="llm-call", usage=usage)
+
+
+def _usage_via_span_span(client, usage):
+    client.span(name="parent").span(name="llm-call", usage=usage)
+
+
+def _usage_via_span_update(client, usage):
+    client.span(name="llm-call").update(usage=usage)
+
+
+def _usage_via_span_end(client, usage):
+    client.span(name="llm-call").end(usage=usage)
+
+
+def _usage_via_client_update_span(client, usage):
+    span = client.span(name="llm-call")
+    client.update_span(
+        id=span.id,
+        trace_id=span.trace_id,
+        parent_span_id=None,
+        project_name="Default Project",
+        usage=usage,
+    )
+
+
+def _usage_via_update_current_span(client, usage):
+    @opik.track(type="llm")
+    def llm_call():
+        opik_context.update_current_span(usage=usage)
+
+    llm_call()
+
+
+@pytest.mark.parametrize(
+    "log_usage",
+    [
+        _usage_via_trace_span,
+        _usage_via_span_span,
+        _usage_via_span_update,
+        _usage_via_span_end,
+        _usage_via_client_update_span,
+        _usage_via_update_current_span,
+    ],
+)
+def test_user_passed_usage__float_value__warned(fake_backend, capture_log, log_usage):
+    client = opik.Opik()
+
+    log_usage(client, {"prompt_tokens": 3, "audio_seconds": 12.5})
+    client.end()
+    opik.flush_tracker()
+
+    [record] = _float_usage_warnings(capture_log)
+    assert "audio_seconds" in record.getMessage()
+
+
+def test_update_current_span__float_kept_by_provider_set_earlier__not_warned(
+    fake_backend, capture_log
+):
+    @opik.track(type="llm")
+    def llm_call():
+        opik_context.update_current_span(provider="openai")
+        opik_context.update_current_span(
+            usage={
+                "prompt_tokens": 10,
+                "completion_tokens": 5,
+                "total_tokens": 15,
+                "prompt_tokens_details": {"cached_tokens": 2.0},
+            }
         )
+
+    llm_call()
+    opik.flush_tracker()
+
+    assert _float_usage_warnings(capture_log) == []
+
+
+FORK_SCRIPT = textwrap.dedent(
+    """
+    import json
+    import logging
+    import os
+
+    import opik
+    from opik import logging_messages
+
+    warnings = []
+
+    class FloatUsageWarnings(logging.Handler):
+        def emit(self, record):
+            if record.msg == logging_messages.FLOAT_USAGE_VALUES_DROPPED:
+                warnings.append(record)
+
+    logging.getLogger("opik").addHandler(FloatUsageWarnings())
+
+    parent_client = opik.Opik()
+    parent_client.span(name="parent", usage={"audio_seconds": 12.5})
+    parent_client.span(name="parent", usage={"audio_seconds": 12.5})
+    parent_warnings = len(warnings)
+
+    read_end, write_end = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(read_end)
+        del warnings[:]
+        child_client = opik.Opik()
+        child_client.span(name="child", usage={"audio_seconds": 12.5})
+        os.write(write_end, str(len(warnings)).encode())
+        os._exit(0)
+
+    os.close(write_end)
+    child_warnings = int(os.read(read_end, 16))
+    os.waitpid(pid, 0)
+    parent_client.end(timeout=1, flush=False)
+    print(json.dumps({"parent": parent_warnings, "child": child_warnings}))
+    """
+)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="os.fork is not available")
+def test_fork__float_usage_warned_in_parent__warned_again_in_child():
+    # The fork runs in a subprocess, so the pytest process never forks while its
+    # own threads are running.
+    env = dict(
+        os.environ,
+        OPIK_URL_OVERRIDE="http://127.0.0.1:9/api",
+        OPIK_API_KEY="",
+        OPIK_WORKSPACE="default",
+        OPIK_CONFIG_PATH=os.devnull,
+        OPIK_ANALYTICS_ENABLE="false",
+        # With no proxy variable set, macOS looks proxies up through
+        # CoreFoundation, which crashes a forked child.
+        NO_PROXY="127.0.0.1",
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", FORK_SCRIPT],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert result == {"parent": 1, "child": 1}

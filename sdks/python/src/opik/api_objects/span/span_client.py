@@ -260,6 +260,9 @@ class Span:
         Returns:
             Span: The created child span object.
         """
+        validation_helpers.warn_once_if_float_usage_dropped(
+            usage=usage, provider=provider
+        )
         return create_span(
             trace_id=self.trace_id,
             project_name=self._project_name,
@@ -437,6 +440,7 @@ def update_span(
     attachments: Optional[List[attachment.Attachment]] = None,
     environment: Optional[str] = None,
 ) -> None:
+    validation_helpers.warn_once_if_float_usage_dropped(usage=usage, provider=provider)
     backend_compatible_usage = validation_helpers.validate_and_parse_usage(
         usage=usage,
         logger=LOGGER,

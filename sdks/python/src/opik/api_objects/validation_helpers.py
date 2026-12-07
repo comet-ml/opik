@@ -1,7 +1,7 @@
 import logging
 import os
 import threading
-from typing import Any, Optional, cast, Union, Dict, List
+from typing import Any, Optional, cast, Union, Dict
 
 import pydantic_core
 
@@ -39,16 +39,6 @@ def _is_already_backend_format(usage: Dict[str, Any]) -> bool:
 
 
 def validate_and_parse_usage(
-    usage: Any,
-    logger: logging.Logger,
-    provider: Optional[Union[LLMProvider, str]],
-) -> Optional[Dict[str, int]]:
-    parsed = _parse_usage(usage=usage, logger=logger, provider=provider)
-    _warn_once_if_float_usage_dropped(usage=usage, parsed=parsed, logger=logger)
-    return parsed
-
-
-def _parse_usage(
     usage: Any,
     logger: logging.Logger,
     provider: Optional[Union[LLMProvider, str]],
@@ -102,12 +92,13 @@ def _parse_usage_of_unknown_provider(
         return None
 
 
-def _warn_once_if_float_usage_dropped(
-    usage: Any, parsed: Optional[Dict[str, int]], logger: logging.Logger
+def warn_once_if_float_usage_dropped(
+    usage: Any, provider: Optional[Union[LLMProvider, str]]
 ) -> None:
-    # The backend stores whole numbers only, so a dropped float leaves the span
-    # priced as if that usage never happened. Only keys are logged: usage is
-    # arbitrary caller data.
+    # Called only where a user hands usage to the SDK, not from
+    # validate_and_parse_usage: integrations parse provider fields too (OpenRouter's
+    # cost, Groq's timings), and a warning about those is one the user can't act
+    # on. Only keys are logged: usage is arbitrary caller data.
     global _dropped_float_usage_reported
 
     if _dropped_float_usage_reported:
@@ -117,7 +108,16 @@ def _warn_once_if_float_usage_dropped(
     if source is None:
         return
 
-    dropped = _dropped_float_keys(usage=source, parsed=parsed or {})
+    float_values = _float_values(source)
+    if not float_values:
+        return
+
+    parsed = validate_and_parse_usage(usage=usage, logger=LOGGER, provider=provider)
+    dropped = sorted(
+        key
+        for key, value in float_values.items()
+        if not _float_kept(key, value, parsed or {})
+    )
     if not dropped:
         return
 
@@ -126,7 +126,7 @@ def _warn_once_if_float_usage_dropped(
             return
         _dropped_float_usage_reported = True
 
-    logger.warning(logging_messages.FLOAT_USAGE_VALUES_DROPPED, ", ".join(dropped))
+    LOGGER.warning(logging_messages.FLOAT_USAGE_VALUES_DROPPED, ", ".join(dropped))
 
 
 def _usage_as_dict(usage: Any) -> Optional[Dict[str, Any]]:
@@ -149,19 +149,15 @@ def _usage_as_dict(usage: Any) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _dropped_float_keys(usage: Dict[str, Any], parsed: Dict[str, int]) -> List[str]:
+def _float_values(usage: Dict[str, Any]) -> Dict[str, float]:
     try:
         flat = dict_utils.flatten_dict(d=usage, parent_key="", delim=".")
     except RecursionError:
         # Cyclic or very deep input: parsing already reports it, and a warning is
         # not worth a second traceback.
-        return []
+        return {}
 
-    return sorted(
-        key
-        for key, value in flat.items()
-        if isinstance(value, float) and not _float_kept(key, value, parsed)
-    )
+    return {key: value for key, value in flat.items() if isinstance(value, float)}
 
 
 def _float_kept(key: str, value: float, parsed: Dict[str, int]) -> bool:
