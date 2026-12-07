@@ -182,6 +182,18 @@ class PricedFieldChecksTest {
         }
 
         @Test
+        void rowSentWithoutRatesOrAPriceIsLeftForTheSavedRatesCheck() {
+            var omitted = node("model", MODEL, "provider", "openai", "kind", "fixed");
+            var emptyWhileOff = node("model", MODEL, "provider", "openai", "kind", "fixed", "custom_rates", List.of());
+
+            assertThat(CustomModelPriceValidator.validate(List.of(omitted), null, true).errors()).isEmpty();
+            assertThat(CustomModelPriceValidator.validate(List.of(omitted), null, false).errors()).isEmpty();
+            assertThat(CustomModelPriceValidator.validate(List.of(emptyWhileOff), null, false).errors()).isEmpty();
+            assertThat(errorCodes(CustomModelPriceValidator.validate(List.of(emptyWhileOff), null, true)))
+                    .containsExactly(Code.NO_PRICE);
+        }
+
+        @Test
         void emptyCustomRatesClearsThem() {
             var result = CustomModelPriceValidator.validate(
                     List.of(node("model", MODEL, "provider", "openai", "kind", "fixed", "input_price", "1",
@@ -266,7 +278,7 @@ class PricedFieldChecksTest {
     }
 
     @Nested
-    class RateFieldsUnderTheLock {
+    class SavedRowsUnderTheLock {
 
         private static ModelPriceField pricedField(String key) {
             return ModelPriceField.builder()
@@ -285,6 +297,7 @@ class PricedFieldChecksTest {
                             .modelName(model)
                             .provider("openai")
                             .kind(CustomModelPrice.Kind.FIXED)
+                            .inputPerMillion(BigDecimal.ONE)
                             .customRates(java.util.Arrays.stream(keys)
                                     .map(key -> CustomRate.builder().fieldKey(key).rate(BigDecimal.ONE).build())
                                     .toList())
@@ -294,7 +307,7 @@ class PricedFieldChecksTest {
 
         @Test
         void builtInAndRemainingFieldsPass() {
-            var problems = CustomModelPriceValidator.checkRateFields(
+            var problems = CustomModelPriceValidator.checkSavedRows(
                     List.of(draft("a", "audio_input_tokens", "web_search_requests")),
                     List.of(pricedField("web_search_requests")), List.of());
 
@@ -303,7 +316,7 @@ class PricedFieldChecksTest {
 
         @Test
         void fieldThisSaveRemovesIsReportedOnceWithItsRows() {
-            var problems = CustomModelPriceValidator.checkRateFields(
+            var problems = CustomModelPriceValidator.checkSavedRows(
                     List.of(draft("b-model", "web_search_requests"), draft("a-model"),
                             draft("a-model-2", "web_search_requests")),
                     List.of(), List.of(pricedField("web_search_requests")));
@@ -318,8 +331,8 @@ class PricedFieldChecksTest {
 
         @Test
         void unknownKeyIsReportedOnItsRow() {
-            var problems = CustomModelPriceValidator.checkRateFields(
-                    List.of(draft("a"), draft("b", "frames")), List.of(), List.of());
+            var problems = CustomModelPriceValidator.checkSavedRows(
+                    List.of(draft("a"), draft("b", "frames")), null, List.of());
 
             assertThat(problems).containsExactly(Problem.builder()
                     .row(1)
@@ -328,5 +341,27 @@ class PricedFieldChecksTest {
                     .message("No field reads 'frames': add it to fields, or remove this rate")
                     .build());
         }
+
+        @Test
+        void fixedRowLeftWithNeitherPriceNorRateIsRefused() {
+            var unpriced = ModelPriceDraft.builder()
+                    .price(CustomModelPrice.builder()
+                            .modelName("a")
+                            .provider("openai")
+                            .kind(CustomModelPrice.Kind.FIXED)
+                            .build())
+                    .build();
+            var rateOnly = draft("b", "audio_input_tokens");
+            rateOnly = rateOnly.toBuilder().price(rateOnly.price().toBuilder().inputPerMillion(null).build()).build();
+
+            var problems = CustomModelPriceValidator.checkSavedRows(List.of(unpriced, rateOnly), null, List.of());
+
+            assertThat(problems).containsExactly(Problem.builder()
+                    .row(0)
+                    .code(Code.NO_PRICE)
+                    .message("A fixed row needs at least one price or custom rate")
+                    .build());
+        }
+
     }
 }

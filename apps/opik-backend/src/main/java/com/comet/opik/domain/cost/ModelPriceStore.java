@@ -127,10 +127,7 @@ class ModelPriceStore {
         List<ModelPriceRow> storedRows = dao.findRows(organizationId);
         List<ModelPriceFieldRow> storedFields = dao.findFields(organizationId);
         List<ModelPriceDraft> complete = ModelPriceDiff.keepOmittedRates(storedRows, drafts);
-        List<ModelPriceField> remaining = fields == null
-                ? storedFields.stream().map(ModelPriceFieldRow::field).toList()
-                : fields;
-        var errors = CustomModelPriceValidator.checkRateFields(complete, remaining,
+        var errors = CustomModelPriceValidator.checkSavedRows(complete, fields,
                 storedFields.stream().map(ModelPriceFieldRow::field).toList());
         if (!errors.isEmpty()) {
             throw new ModelPriceValidationException(CustomModelPriceValidator.Result.builder()

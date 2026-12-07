@@ -312,7 +312,7 @@ class CustomModelPriceValidatorTest {
                         "kind", Code.UNKNOWN_KIND, "The kind is fixed or alias, got '%s'".formatted(echoedLongText)),
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "input_price", 1, longText, 1),
                         echoedLongText, Code.UNKNOWN_FIELD, "Unknown field '%s'".formatted(echoedLongText)),
-                Arguments.of(row("model", "gpt-5-mini", "kind", "fixed"),
+                Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "custom_rates", List.of()),
                         null, Code.NO_PRICE, "A fixed row needs at least one price or custom rate"),
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "input_price", 1,
                         "alias_of", target("gpt-4o", null)),

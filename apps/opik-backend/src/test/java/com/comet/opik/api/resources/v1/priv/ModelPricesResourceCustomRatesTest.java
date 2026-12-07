@@ -336,6 +336,48 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     @Test
+    void rateOnlyRowSentBackWhileCustomRatesAreOffKeepsItsRates() {
+        String model = randomModel();
+        replace(List.of(rateOnly(model, "openai", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+
+        withCustomRatesOff(() -> {
+            var listed = new ArrayList<JsonNode>(asSent(find().rows()));
+            assertThat(listed).singleElement().satisfies(row -> assertThat(row.has("custom_rates")).isFalse());
+            listed.add(fixedWithRate(randomModel(), "1", WEB_SEARCHES, "1").without("custom_rates"));
+
+            assertThat(replace(listed, null).saved()).isTrue();
+        });
+
+        assertThat(find().rows()).filteredOn(row -> row.model().equals(model)).singleElement()
+                .extracting(row -> row.customRates())
+                .isEqualTo(List.of(CustomModelPriceRate.builder().fieldKey(WEB_SEARCHES).rate("10").build()));
+    }
+
+    @Test
+    void rateOnlyRowSentWithoutCustomRatesKeepsThem() {
+        String model = randomModel();
+        replace(List.of(rateOnly(model, "openai", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var unaware = JsonUtils.createObjectNode().put("model", model).put("provider", "openai").put("kind", "fixed");
+
+        replace(List.of(unaware), null);
+
+        assertThat(find().rows()).singleElement().extracting(row -> row.customRates())
+                .isEqualTo(List.of(CustomModelPriceRate.builder().fieldKey(WEB_SEARCHES).rate("10").build()));
+    }
+
+    @Test
+    void newRowWithNeitherPriceNorRateIsRefused() {
+        var row = JsonUtils.createObjectNode().put("model", randomModel()).put("provider", "openai")
+                .put("kind", "fixed");
+
+        var problems = refused(List.of(row), null);
+
+        assertThat(problems.errors()).extracting(CustomModelPriceValidator.Problem::row,
+                CustomModelPriceValidator.Problem::code)
+                .containsExactly(tuple(0, CustomModelPriceValidator.Code.NO_PRICE));
+    }
+
+    @Test
     void audioInputRateIsExplainedAsATokenCarveOut() {
         String model = randomModel();
         replace(List.of(fixedWithRate(model, "1", BuiltInPricedField.AUDIO_INPUT_TOKENS, "40")), null);
