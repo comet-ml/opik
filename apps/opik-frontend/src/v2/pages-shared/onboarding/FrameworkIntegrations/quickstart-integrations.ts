@@ -30,6 +30,7 @@ import groqCode from "@/integrations/integration-scripts/Groq.py?raw";
 import dspyCode from "@/integrations/integration-scripts/DSPy.py?raw";
 
 import { integrationLogsMap } from "@/integrations/integration-logs";
+import { DemoTrace } from "@/integrations/demo-traces";
 
 export type FrameworkIntegration = {
   label: string;
@@ -38,7 +39,7 @@ export type FrameworkIntegration = {
   colab: string;
   documentation: string;
   code: string;
-  executionUrl?: string;
+  demoTrace?: DemoTrace;
   executionLogs: string[];
 };
 
@@ -63,7 +64,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/openai.ipynb",
     documentation: buildDocsUrl("/integrations/openai"),
     code: openAiCode,
-    // executionUrl: "openai/run_stream",
     executionLogs: integrationLogsMap.OpenAI,
   },
   {
@@ -73,7 +73,6 @@ export const QUICKSTART_INTEGRATIONS: FrameworkIntegration[] = [
       "https://colab.research.google.com/github/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/anthropic.ipynb",
     documentation: buildDocsUrl("/integrations/openai"),
     code: anthropicCode,
-    // executionUrl: "anthropic/run_stream",
     executionLogs: integrationLogsMap.Anthropic,
   },
   {

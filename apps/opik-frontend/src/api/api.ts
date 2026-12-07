@@ -37,8 +37,6 @@ axiosInstance.interceptors.request.use((config) => {
   return config;
 });
 
-export const CODE_EXECUTOR_SERVICE_URL = import.meta.env
-  .VITE_GET_STARTED_API_URL;
 export const FEATURE_TOGGLES_REST_ENDPOINT = "/v1/private/toggles/";
 export const WELCOME_WIZARD_REST_ENDPOINT = "/v1/private/welcome-wizard";
 export const PROJECTS_REST_ENDPOINT = "/v1/private/projects/";

@@ -126,7 +126,7 @@ const FrameworkIntegrations: React.FC<FrameworkIntegrationsProps> = ({
       <IntegrationTemplate
         code={integration.code}
         apiKey={apiKey}
-        executionUrl={integration.executionUrl}
+        demoTrace={integration.demoTrace}
         executionLogs={integration.executionLogs}
         withLineHighlights
         onRunCodeCallback={onRunCodeCallback}

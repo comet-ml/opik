@@ -14,6 +14,7 @@ import useRunCodeSnippet from "./useRunCodeSnippet";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { FINAL_LOG_TEMPLATE } from "@/integrations/integration-logs";
+import { DemoTrace } from "@/integrations/demo-traces";
 
 export enum SUPPORTED_LANGUAGE {
   json = "json",
@@ -31,9 +32,9 @@ type CodeExecutorProps = {
   data: string;
   copyData?: string;
   language?: SUPPORTED_LANGUAGE;
-  executionUrl: string;
-  apiKey: string;
+  demoTrace: DemoTrace;
   workspaceName: string;
+  projectName: string;
   executionLogs: string[];
   highlightedLines?: number[];
   onRunCodeCallback?: () => void;
@@ -43,9 +44,9 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
   data,
   copyData,
   language = SUPPORTED_LANGUAGE.python,
-  executionUrl,
-  apiKey,
+  demoTrace,
   workspaceName,
+  projectName,
   executionLogs,
   highlightedLines,
   onRunCodeCallback,
@@ -56,10 +57,9 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
   });
 
   const { consoleOutput, isRunning, executeCode } = useRunCodeSnippet({
-    executionUrl,
+    demoTrace,
     executionLogs,
-    apiKey,
-    workspaceName,
+    projectName,
   });
   const [consoleIsOpened, setConsoleIsOpened] = useState(false);
   const consoleRef = useRef<HTMLDivElement>(null);
@@ -150,7 +150,7 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
                         to="/$workspaceName/redirect/projects"
                         params={{ workspaceName }}
                         search={{
-                          name: "Default Project",
+                          name: projectName,
                         }}
                         onClick={onRunCodeCallback}
                       >

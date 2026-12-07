@@ -4,16 +4,19 @@ import CodeBlockWithHeader from "@/shared/CodeBlockWithHeader/CodeBlockWithHeade
 import CodeSectionTitle from "@/shared/CodeSectionTitle/CodeSectionTitle";
 import InstallOpikSection from "@/shared/InstallOpikSection/InstallOpikSection";
 import useAppStore from "@/store/AppStore";
-import { CODE_EXECUTOR_SERVICE_URL } from "@/api/api";
 import CodeExecutor from "../CodeExecutor/CodeExecutor";
 import { putConfigInCode } from "@/lib/formatCodeSnippets";
 import { useIsPhone } from "@/hooks/useIsPhone";
-import { INSTALL_OPIK_SECTION_TITLE } from "@/constants/shared";
+import {
+  INSTALL_OPIK_SECTION_TITLE,
+  SNIPPET_PROJECT_NAME,
+} from "@/constants/shared";
+import { DemoTrace } from "@/integrations/demo-traces";
 
 type IntegrationTemplateProps = {
   apiKey?: string;
   code: string;
-  executionUrl?: string;
+  demoTrace?: DemoTrace;
   executionLogs?: string[];
   withLineHighlights?: boolean;
   onRunCodeCallback?: () => void;
@@ -23,7 +26,7 @@ type IntegrationTemplateProps = {
 const IntegrationTemplate: React.FC<IntegrationTemplateProps> = ({
   apiKey,
   code,
-  executionUrl,
+  demoTrace,
   executionLogs = [],
   withLineHighlights,
   onRunCodeCallback,
@@ -48,22 +51,18 @@ const IntegrationTemplate: React.FC<IntegrationTemplateProps> = ({
     projectName,
   });
 
-  const canExecuteCode =
-    executionUrl &&
-    executionLogs.length &&
-    apiKey &&
-    Boolean(CODE_EXECUTOR_SERVICE_URL);
+  const canExecuteCode = demoTrace && executionLogs.length && apiKey;
 
   const renderCodeSection = () => {
     if (canExecuteCode) {
       return (
         <CodeExecutor
-          executionUrl={executionUrl}
+          demoTrace={demoTrace}
           executionLogs={executionLogs}
           data={codeWithConfig}
           copyData={codeWithConfigToCopy}
-          apiKey={apiKey}
           workspaceName={workspaceName}
+          projectName={projectName || SNIPPET_PROJECT_NAME}
           highlightedLines={lines}
           onRunCodeCallback={onRunCodeCallback}
         />

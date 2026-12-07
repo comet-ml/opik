@@ -12,6 +12,7 @@ import CodeHighlighter from "@/shared/CodeHighlighter/CodeHighlighter";
 import {
   INSTALL_OPIK_DEFAULT_DESCRIPTION,
   INSTALL_OPIK_DEFAULT_TITLE,
+  SNIPPET_PROJECT_NAME,
 } from "@/constants/shared";
 import useAppStore from "@/store/AppStore";
 import { useUserApiKey } from "@/store/AppStore";
@@ -23,7 +24,6 @@ import { ExternalLink } from "lucide-react";
 import { IntegrationStep } from "./IntegrationStep";
 import AdditionalIntegrationSteps from "@/shared/OnboardingIntegrationsPage/AdditionalIntegrationSteps";
 import { useFeatureFlagVariantKey } from "posthog-js/react";
-import { CODE_EXECUTOR_SERVICE_URL } from "@/api/api";
 import CodeExecutor from "@/v2/pages-shared/onboarding/CodeExecutor/CodeExecutor";
 import { useTheme } from "@/contexts/theme-provider";
 import { THEME_MODE } from "@/constants/theme";
@@ -85,10 +85,9 @@ const IntegrationDetailsDialog: React.FunctionComponent<
   });
 
   const canExecuteCode =
-    selectedIntegration.executionUrl &&
+    selectedIntegration.demoTrace &&
     selectedIntegration.executionLogs?.length &&
-    apiKey &&
-    Boolean(CODE_EXECUTOR_SERVICE_URL);
+    apiKey;
 
   const shouldShowCodeExecutor =
     Boolean(canExecuteCode) &&
@@ -162,12 +161,12 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             >
               {shouldShowCodeExecutor ? (
                 <CodeExecutor
-                  executionUrl={selectedIntegration.executionUrl!}
+                  demoTrace={selectedIntegration.demoTrace!}
                   executionLogs={selectedIntegration.executionLogs!}
                   data={codeWithConfig}
                   copyData={codeWithConfigToCopy}
-                  apiKey={apiKey}
                   workspaceName={workspaceName}
+                  projectName={projectName || SNIPPET_PROJECT_NAME}
                   highlightedLines={lines}
                 />
               ) : (

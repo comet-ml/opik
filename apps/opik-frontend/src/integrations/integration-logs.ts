@@ -29,7 +29,7 @@ export const integrationLogsMap: Record<string, string[]> = {
     "Here's a haiku about AI engineering:",
     "Code flows like rivers",
     "Neural nets learn and grow deep",
-    "Machines wake to thin",
+    "Machines wake to think",
     REAL_LOGS_PLACEHOLDER,
     FINAL_LOG_TEMPLATE,
     "%cmd% sh shutdown_console.sh",

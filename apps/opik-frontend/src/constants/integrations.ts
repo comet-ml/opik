@@ -49,6 +49,11 @@ import ragasCode from "@/integrations/integration-scripts/Ragas.py?raw";
 import dspyCode from "@/integrations/integration-scripts/DSPy.py?raw";
 
 import { integrationLogsMap } from "@/integrations/integration-logs";
+import {
+  ANTHROPIC_DEMO_TRACE,
+  DemoTrace,
+  OPENAI_DEMO_TRACE,
+} from "@/integrations/demo-traces";
 
 import ollamaCode from "@/integrations/integration-scripts/Ollama.py?raw";
 import crewaiCode from "@/integrations/integration-scripts/CrewAI.py?raw";
@@ -97,7 +102,7 @@ export type Integration = {
   // map cleanly to the underlying README structure.
   additionalSteps?: IntegrationStepConfig[];
   docsLink: string;
-  executionUrl?: string;
+  demoTrace?: DemoTrace;
   executionLogs?: string[];
 };
 
@@ -128,7 +133,7 @@ export const INTEGRATIONS: Integration[] = [
     code: openAiCode,
     installCommand: "pip install -U opik openai",
     docsLink: buildDocsUrl("/integrations/openai"),
-    executionUrl: "openai/run_stream",
+    demoTrace: OPENAI_DEMO_TRACE,
     executionLogs: integrationLogsMap.OpenAI,
   },
   // TODO: Code snippet required
@@ -151,7 +156,7 @@ export const INTEGRATIONS: Integration[] = [
     code: anthropicCode,
     installCommand: "pip install -U opik anthropic",
     docsLink: buildDocsUrl("/integrations/anthropic"),
-    executionUrl: "anthropic/run_stream",
+    demoTrace: ANTHROPIC_DEMO_TRACE,
     executionLogs: integrationLogsMap.Anthropic,
   },
 
@@ -210,7 +215,6 @@ export const INTEGRATIONS: Integration[] = [
     code: geminiCode,
     installCommand: "pip install -U opik google-genai",
     docsLink: buildDocsUrl("/integrations/gemini"),
-    // executionUrl: "gemini/run_stream",
     // executionLogs: integrationLogsMap.Gemini,
   },
   {

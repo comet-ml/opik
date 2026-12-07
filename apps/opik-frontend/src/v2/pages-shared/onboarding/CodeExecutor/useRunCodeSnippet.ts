@@ -1,34 +1,21 @@
-import { runOnboardingCodeRequest } from "@/api/onboarding/runOnboardingCode";
 import { useState } from "react";
+import { logDemoTrace } from "@/api/onboarding/logDemoTrace";
+import { DemoTrace } from "@/integrations/demo-traces";
 import { REAL_LOGS_PLACEHOLDER } from "@/integrations/integration-logs";
 
 type UseRunCodeSnippetArgs = {
-  executionUrl: string;
+  demoTrace: DemoTrace;
   executionLogs: string[];
-  workspaceName: string;
-  apiKey: string;
+  projectName: string;
 };
 
 const useRunCodeSnippet = ({
-  executionUrl,
+  demoTrace,
   executionLogs,
-  workspaceName,
-  apiKey,
+  projectName,
 }: UseRunCodeSnippetArgs) => {
   const [consoleOutput, setConsoleOutput] = useState<string[]>([]);
   const [isRunning, setIsRunning] = useState(false);
-
-  const readStream = async (reader: ReadableStreamDefaultReader) => {
-    async function read() {
-      const { done } = await reader.read();
-
-      if (done) {
-        return;
-      }
-      return read();
-    }
-    return read();
-  };
 
   const executeCode = async () => {
     setIsRunning(true);
@@ -37,14 +24,7 @@ const useRunCodeSnippet = ({
     for (const log of executionLogs) {
       if (log === REAL_LOGS_PLACEHOLDER) {
         try {
-          const logsStream = await runOnboardingCodeRequest({
-            executionUrl,
-            apiKey,
-            workspaceName,
-          });
-
-          await readStream(logsStream);
-
+          await logDemoTrace(demoTrace, projectName);
           continue;
         } catch (error) {
           const errorText =
