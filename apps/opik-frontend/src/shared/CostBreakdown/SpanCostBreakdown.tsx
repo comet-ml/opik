@@ -88,7 +88,7 @@ const SpanPrices: React.FC<SpanPricesProps> = ({
       )}
       {hasPrice && (resolution.lines.length > 0 || breakdown.units.length) ? (
         <CostLinesTable
-          lines={visibleLines(breakdown.lines)}
+          lines={visibleLines(breakdown.lines, breakdown.units)}
           units={breakdown.units}
         />
       ) : (

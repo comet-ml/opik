@@ -338,11 +338,17 @@ const readSpan = (span: CostedSpan) => {
   return { tokens, sources, hints: reading.hints };
 };
 
-export const visibleLines = (lines: CostLine[]) => {
+// With no tokens at all, input and output still show at 0 so a token model reads as unused, unless custom rates
+// carry the cost, as on a video model.
+export const visibleLines = (
+  lines: CostLine[],
+  units: readonly unknown[] = [],
+) => {
   const used = lines.filter((line) => line.tokens !== 0);
-  return used.length
-    ? used
-    : lines.filter((line) => line.name === "input" || line.name === "output");
+  if (used.length || units.length) return used;
+  return lines.filter(
+    (line) => line.name === "input" || line.name === "output",
+  );
 };
 
 const sumOf = (values: number[]) =>
