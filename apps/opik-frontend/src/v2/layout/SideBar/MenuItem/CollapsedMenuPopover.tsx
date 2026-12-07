@@ -24,6 +24,7 @@ const CollapsedMenuPopover: React.FC<CollapsedMenuPopoverProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const closeTimerRef = useRef<number | undefined>(undefined);
+  const anchorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => () => window.clearTimeout(closeTimerRef.current), []);
 
@@ -54,15 +55,20 @@ const CollapsedMenuPopover: React.FC<CollapsedMenuPopoverProps> = ({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverAnchor asChild {...hoverHandlers}>
+      <PopoverAnchor ref={anchorRef} asChild {...hoverHandlers}>
         {children}
       </PopoverAnchor>
       <PopoverContent
         side="right"
         align="start"
-        className="w-56 p-1"
+        className="max-h-[var(--radix-popover-content-available-height)] w-56 overflow-y-auto p-1"
         {...hoverHandlers}
         onOpenAutoFocus={(event) => event.preventDefault()}
+        onInteractOutside={(event) => {
+          if (anchorRef.current?.contains(event.target as Node)) {
+            event.preventDefault();
+          }
+        }}
       >
         <div className="flex items-center justify-between gap-2 px-1.5 py-1">
           <span className="comet-body-xs-accented truncate text-light-slate">

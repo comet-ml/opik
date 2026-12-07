@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useMatchRoute } from "@tanstack/react-router";
 import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -29,6 +29,7 @@ const SidebarMenuSubItems: React.FC<SidebarMenuSubItemsProps> = ({
 }) => {
   const [showAll, setShowAll] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
+  const matchRoute = useMatchRoute();
 
   useEffect(() => {
     if (!showAll) return;
@@ -44,7 +45,18 @@ const SidebarMenuSubItems: React.FC<SidebarMenuSubItemsProps> = ({
 
   const hasMore = limit && items.length > VISIBLE_COUNT;
   const visibleItems =
-    hasMore && !showAll ? items.slice(0, VISIBLE_COUNT) : items;
+    hasMore && !showAll
+      ? items.filter(
+          (item, index) =>
+            index < VISIBLE_COUNT ||
+            matchRoute({
+              to: item.path,
+              params: item.params,
+              search: item.search,
+              fuzzy: true,
+            }),
+        )
+      : items;
 
   const list = (
     <ul ref={listRef} className="flex min-w-0 flex-1 flex-col">

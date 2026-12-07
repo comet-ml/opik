@@ -7,6 +7,7 @@ import { RouteSidebarPinned } from "@/types/sidebar";
 import PinnedMenuSubItems from "./PinnedMenuSubItems";
 
 vi.mock("@tanstack/react-router", () => ({
+  useMatchRoute: () => () => false,
   Link: ({
     children,
     to,

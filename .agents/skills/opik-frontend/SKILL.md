@@ -96,10 +96,10 @@ For timer-driven text (typewriter/counter), also avoid per-tick `setState` — w
 ### Page-owned layout extras
 
 The layout (`v2/layout`) renders what a page declares; the page owns the content.
-Declare it on the page's route in `v2/router.tsx`, never by importing page code into the layout.
+Declare it on a route in `v2/router.tsx`, never by importing page code into the layout.
 
 - **Breadcrumbs**: `staticData.title` / `param`; a mounted page sets the dynamic name with `useBreadcrumbsStore`.
-- **Sidebar extras** (`staticData.sidebar`, type `RouteSidebar` in `types/sidebar.ts`) on the route a menu item links to:
+- **Sidebar extras** (`staticData.sidebar`, type `RouteSidebar` in `types/sidebar.ts`) on the route whose `fullPath` equals the menu item's `path` (the parent route, not its index child that renders the page):
   - `action`: `{ label, permission?, Dialog }`; the sidebar draws the "+" (on hover, and in the collapsed popover) and owns the dialog's open state. `Dialog` gets `projectId` on project routes.
   - `pinned`: `{ entityType, useItems, getLink }`; the sidebar lists the user's pins for that entity under the item. `useItems(ids)` loads `{ id, name }` for the pinned ids, so names stay current and deleted entities drop out.
 - **Pins**: `usePinnedEntities(entityType, projectId?)` (`hooks/`) stores only ids in localStorage, per workspace and project. Pages call `pin` / `unpin`; the sidebar only reads.
