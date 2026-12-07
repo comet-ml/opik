@@ -277,7 +277,7 @@ class ModelPricesResourceTest {
 
     @Test
     void rowsWithASlashInTheirNameCanBeSentBackUnchanged() {
-        String model = "custom-llm/local/" + randomModel();
+        String model = "custom-llm/local/%s".formatted(randomModel());
         replace(List.of(fixed(model, "ollama:local", "2.00", "8.00")));
         var list = find();
         assertThat(list).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
