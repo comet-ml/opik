@@ -9,8 +9,8 @@ INVALID_USAGE_WILL_NOT_BE_LOGGED = "Provided usage %s will not be logged because
 
 FLOAT_USAGE_VALUES_DROPPED = (
     "Usage values must be whole numbers, so these were not logged: %s. "
-    "Send fractional amounts in a smaller unit, for example 8400 milliseconds "
-    "instead of 8.4 seconds. Later dropped values are not reported."
+    "Round them, or log the amount in a smaller unit under a key of your own "
+    "and give that key its own rate. Later dropped values are not reported."
 )
 
 INVALID_FEEDBACK_SCORE_WILL_NOT_BE_LOGGED = "Provided feedback score %s will not be logged because it does not follow expected format.\nReason: %s"

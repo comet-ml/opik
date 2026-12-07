@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 from typing import Any, Optional, cast, Union, Dict, List
 
@@ -11,8 +12,20 @@ from opik.types import LLMProvider
 
 LOGGER = logging.getLogger(__name__)
 
+_ORIGINAL_USAGE_PREFIX = "original_usage."
+
 _dropped_float_usage_lock = threading.Lock()
 _dropped_float_usage_reported = False
+
+
+def _reset_dropped_float_usage_after_fork() -> None:
+    global _dropped_float_usage_lock, _dropped_float_usage_reported
+    _dropped_float_usage_lock = threading.Lock()
+    _dropped_float_usage_reported = False
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_dropped_float_usage_after_fork)
 
 
 def _is_already_backend_format(usage: Dict[str, Any]) -> bool:
@@ -22,7 +35,7 @@ def _is_already_backend_format(usage: Dict[str, Any]) -> bool:
     This is used to detect usage data from exports that should be passed through
     without reprocessing.
     """
-    return any(key.startswith("original_usage.") for key in usage.keys())
+    return any(key.startswith(_ORIGINAL_USAGE_PREFIX) for key in usage.keys())
 
 
 def validate_and_parse_usage(
@@ -155,7 +168,8 @@ def _float_kept(key: str, value: float, parsed: Dict[str, int]) -> bool:
     # Kept only if the parsed value is equal, so 12.0 -> 12 is fine but a 12.5
     # truncated to 12 still counts as dropped.
     return any(
-        parsed.get(parsed_key) == value for parsed_key in (key, f"original_usage.{key}")
+        parsed.get(parsed_key) == value
+        for parsed_key in (key, f"{_ORIGINAL_USAGE_PREFIX}{key}")
     )
 
 

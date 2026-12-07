@@ -47,6 +47,19 @@ def test_float_usage__warned_once_per_process(caplog):
     assert len(_warnings(caplog)) == 1
 
 
+def test_float_usage__after_fork__warned_again(caplog):
+    with caplog.at_level(logging.WARNING):
+        validation_helpers.validate_and_parse_usage(
+            usage={"audio_seconds": 12.5}, logger=LOGGER, provider=None
+        )
+        validation_helpers._reset_dropped_float_usage_after_fork()
+        validation_helpers.validate_and_parse_usage(
+            usage={"audio_seconds": 12.5}, logger=LOGGER, provider=None
+        )
+
+    assert len(_warnings(caplog)) == 2
+
+
 def test_float_usage__nested_value_of_known_provider__warned_by_flattened_key(caplog):
     with caplog.at_level(logging.WARNING):
         result = validation_helpers.validate_and_parse_usage(
