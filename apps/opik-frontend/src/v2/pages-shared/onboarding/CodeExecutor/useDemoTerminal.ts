@@ -41,13 +41,13 @@ const useDemoTerminal = ({
   const typeCommand = async (command: string) => {
     setIsTyping(true);
     append("command");
-    await sleep(450);
+    await sleep(250);
     for (let length = 1; length <= command.length; length++) {
       const text = command.slice(0, length);
       setLines((prev) => [...prev.slice(0, -1), { kind: "command", text }]);
-      await sleep(20 + Math.random() * 45);
+      await sleep(8 + Math.random() * 20);
     }
-    await sleep(300);
+    await sleep(150);
     setIsTyping(false);
   };
 
