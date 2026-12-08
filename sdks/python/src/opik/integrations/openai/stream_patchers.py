@@ -32,45 +32,40 @@ AggregatedResult = TypeVar("AggregatedResult")
 
 
 def _shared_iter(tracked_iter: Callable) -> Callable:
-    # One tracked generator per stream, so next() and a later for loop share it.
+    # Reuse the generator next() started. A plain for loop gets its own, so an
+    # early break still ends the span at once instead of waiting for the GC.
     def __iter__(self: openai.Stream) -> Iterator[Any]:
-        if not hasattr(self, "opik_tracked_instance"):
-            return tracked_iter(self)
-        if "opik_events" not in self.__dict__:
-            self.opik_events = tracked_iter(self)
-        return self.opik_events
+        if "opik_events" in self.__dict__:
+            return self.opik_events
+        return tracked_iter(self)
 
     return __iter__
 
 
 def _shared_aiter(tracked_aiter: Callable) -> Callable:
     def __aiter__(self: openai.AsyncStream) -> AsyncIterator[Any]:
-        if not hasattr(self, "opik_tracked_instance"):
-            return tracked_aiter(self)
-        if "opik_events" not in self.__dict__:
-            self.opik_events = tracked_aiter(self)
-        return self.opik_events
+        if "opik_events" in self.__dict__:
+            return self.opik_events
+        return tracked_aiter(self)
 
     return __aiter__
 
 
 def _Stream__next__(self: openai.Stream) -> Any:
-    # next() skips __iter__, so read from the tracked generator a for loop gets.
-    if (
-        not hasattr(self, "opik_tracked_instance")
-        and "opik_events" not in self.__dict__
-    ):
-        return original_stream_next_method(self)
-    return next(iter(self))
+    # next() skips __iter__, so keep one tracked generator on the stream for it.
+    if "opik_events" not in self.__dict__:
+        if not hasattr(self, "opik_tracked_instance"):
+            return original_stream_next_method(self)
+        self.opik_events = iter(self)
+    return next(self.opik_events)
 
 
 async def _AsyncStream__anext__(self: openai.AsyncStream) -> Any:
-    if (
-        not hasattr(self, "opik_tracked_instance")
-        and "opik_events" not in self.__dict__
-    ):
-        return await original_async_stream_anext_method(self)
-    return await self.__aiter__().__anext__()
+    if "opik_events" not in self.__dict__:
+        if not hasattr(self, "opik_tracked_instance"):
+            return await original_async_stream_anext_method(self)
+        self.opik_events = self.__aiter__()
+    return await self.opik_events.__anext__()
 
 
 def _Stream_close(self: openai.Stream) -> None:

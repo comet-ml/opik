@@ -1,3 +1,4 @@
+import gc
 import json
 
 import httpx
@@ -206,3 +207,15 @@ def test_untracked_openai_stream__read_with_next__still_works(fake_backend):
 
     assert next(stream).choices[0].delta.content == "one "
     assert [c.choices[0].delta.content for c in stream] == ["two ", "three"]
+
+
+def test_openai_stream__loop_broken_early__span_ended_without_gc(fake_backend):
+    # The span must end when the loop breaks, not when a GC pass finds a cycle.
+    gc.disable()
+    try:
+        stream = _sync_client().chat.completions.create(**_create_kwargs())
+        for chunk in stream:
+            break
+        _assert_span(fake_backend, "one ")
+    finally:
+        gc.enable()
