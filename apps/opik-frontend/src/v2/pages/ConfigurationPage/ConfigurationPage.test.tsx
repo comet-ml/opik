@@ -6,6 +6,7 @@ import ConfigurationPage from "./ConfigurationPage";
 const state = vi.hoisted(() => ({
   tab: "cost-center" as string | undefined,
   modelPricesEnabled: false,
+  insideComet: false,
   setTab: vi.fn(),
 }));
 
@@ -20,7 +21,14 @@ vi.mock("@/contexts/feature-toggles-provider", () => ({
 
 vi.mock("@/store/PluginsStore", () => ({
   default: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector({ CollaboratorsTabTrigger: null, CollaboratorsTab: null }),
+    selector(
+      state.insideComet
+        ? {
+            CollaboratorsTabTrigger: () => null,
+            CollaboratorsTab: () => <div>members content</div>,
+          }
+        : { CollaboratorsTabTrigger: null, CollaboratorsTab: null },
+    ),
 }));
 
 vi.mock(
@@ -44,6 +52,7 @@ describe("ConfigurationPage", () => {
   beforeEach(() => {
     state.tab = "cost-center";
     state.modelPricesEnabled = false;
+    state.insideComet = false;
     state.setTab.mockReset();
   });
 
@@ -56,7 +65,7 @@ describe("ConfigurationPage", () => {
     expect(state.setTab).not.toHaveBeenCalled();
   });
 
-  it("opens the Cost center tab from the link once model prices are on", () => {
+  it("opens the Cost center tab from the link once model prices are on in self-hosted Opik", () => {
     state.modelPricesEnabled = true;
 
     render(<ConfigurationPage />);
@@ -71,5 +80,27 @@ describe("ConfigurationPage", () => {
     render(<ConfigurationPage />);
 
     expect(screen.getByText("ai providers content")).toBeTruthy();
+  });
+
+  it("hides the Cost center tab inside Comet even with model prices on", () => {
+    state.tab = "ai-provider";
+    state.modelPricesEnabled = true;
+    state.insideComet = true;
+
+    render(<ConfigurationPage />);
+
+    expect(screen.getByText("ai providers content")).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: /Cost center/ })).toBeNull();
+  });
+
+  it("shows the default tab for a cost-center link inside Comet, without rewriting the link", () => {
+    state.modelPricesEnabled = true;
+    state.insideComet = true;
+
+    render(<ConfigurationPage />);
+
+    expect(screen.getByText("feedback definitions content")).toBeTruthy();
+    expect(screen.queryByText("cost center content")).toBeNull();
+    expect(state.setTab).not.toHaveBeenCalled();
   });
 });

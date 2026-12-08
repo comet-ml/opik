@@ -36,6 +36,7 @@ import {
   buildCatalog,
   filterCatalog,
   replaceOne,
+  errorsForRow,
   builtInLookup,
   groupLoadedHistory,
   providersOf,
@@ -45,7 +46,7 @@ import CostCenterHeader from "./CostCenterHeader";
 import useSaveModelPrices from "./useSaveModelPrices";
 import { useToast } from "@/ui/use-toast";
 import HistorySheet from "./HistorySheet";
-import { toExportRows } from "./exportPrices";
+import { toCsvExportRows, toExportRows } from "./exportPrices";
 import PricesTable, {
   DEFAULT_COLUMNS_ORDER,
   DEFAULT_SELECTED_COLUMNS,
@@ -56,7 +57,7 @@ import ModelPriceDrawer, {
   DrawerTarget,
 } from "./ModelPriceDrawer";
 import BatchUpdateDrawer from "./BatchUpdateDrawer";
-import useBuiltInPrices from "./useBuiltInPrices";
+import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
 
 const HISTORY_PAGE = { size: 1000 };
 const PAGE_SIZES = [25, 50, 100];
@@ -355,12 +356,14 @@ const CostCenterTab: React.FC = () => {
   const removeEntry = useCallback(
     async (entry: CatalogEntry) => {
       if (!list || !entry.row) return;
-      const { request } = replaceOne(list, entry.row, undefined);
+      const { request, index } = replaceOne(list, entry.row, undefined);
       const preview = await send(request, true);
       if (preview.kind === "invalid") {
         toast({
           title: "Prices not saved",
-          description: preview.errors.map((error) => error.message).join(" "),
+          description: errorsForRow(preview.errors, index, request.rows)
+            .map((error) => error.message)
+            .join(" "),
           variant: "destructive",
         });
         return;
@@ -464,6 +467,7 @@ const CostCenterTab: React.FC = () => {
             disabled={visible.length === 0}
             tooltipContent="Nothing to export"
             getData={() => toExportRows(sorted)}
+            getCsvData={() => toCsvExportRows(sorted)}
             generateFileName={(extension) => `model-prices.${extension}`}
           />
           <ColumnsButton

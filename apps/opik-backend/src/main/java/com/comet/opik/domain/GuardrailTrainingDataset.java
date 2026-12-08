@@ -16,6 +16,7 @@ import org.apache.commons.io.input.BoundedInputStream;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -57,13 +58,16 @@ public class GuardrailTrainingDataset {
     }
 
     /**
+     * Reads and checks the whole file, and returns it as it is stored for the trainer: the valid rows, one per line,
+     * without the byte-order mark and the blank lines.
+     *
      * @throws BadRequestException listing the file's problems: the file's own first, then the first
      *                             {@value MAX_PROBLEMS_LISTED} of its lines', each with its number
      */
-    public void validate(@NonNull InputStream file) {
+    public byte[] read(@NonNull InputStream file) {
         long maxBytes = config.getMaxFileSizeMb() * 1024L * 1024L;
-        // The longest line a valid row can take. A longer one is read past without being held, so a file that is one
-        // huge line costs this much memory, not its size.
+        // The longest line a valid row can take: a longer one is read past without being held, so one line costs at
+        // most this much memory. The valid rows are held once, as the UTF-8 stored, bounded by maxBytes.
         int maxLineLength = config.getMaxTextLength() * MAX_ESCAPED_CHARACTER_LENGTH + MAX_ROW_OVERHEAD;
         // Trailing tokens fail the row: without it, a line holding a row and then more text reads as just the row.
         var rowReader = JsonUtils.getMapper().readerFor(JsonNode.class)
@@ -73,6 +77,7 @@ public class GuardrailTrainingDataset {
         Map<String, Integer> rowsPerLabel = new TreeMap<>();
         LABELS.forEach(label -> rowsPerLabel.put(label, 0));
         int rows = 0;
+        var content = new ByteArrayOutputStream();
         boolean notUtf8 = false;
         boolean tooLarge;
 
@@ -89,10 +94,11 @@ public class GuardrailTrainingDataset {
                     lineNumber++;
                     String problem;
                     JsonNode row = null;
+                    String text = null;
                     if (line.text() == null) {
                         problem = "the line is longer than any valid row";
                     } else {
-                        var text = lineNumber == 1 && line.text().startsWith(BYTE_ORDER_MARK)
+                        text = lineNumber == 1 && line.text().startsWith(BYTE_ORDER_MARK)
                                 ? line.text().substring(BYTE_ORDER_MARK.length())
                                 : line.text();
                         if (text.isBlank()) {
@@ -104,6 +110,11 @@ public class GuardrailTrainingDataset {
                     if (problem == null) {
                         rows++;
                         rowsPerLabel.merge(row.get("label").asText(), 1, Integer::sum);
+                        if (lineProblems.isEmpty()) {
+                            // Kept only while the file may still be stored: a line's problem makes the request a 400.
+                            content.writeBytes(text.getBytes(StandardCharsets.UTF_8));
+                            content.write('\n');
+                        }
                     } else if (lineProblems.size() < MAX_PROBLEMS_LISTED) {
                         lineProblems.add("%s, line '%d'".formatted(problem, lineNumber));
                     } else {
@@ -144,7 +155,7 @@ public class GuardrailTrainingDataset {
             }
         }
         if (problems.isEmpty()) {
-            return;
+            return content.toByteArray();
         }
         throw new BadRequestException(Response.status(Response.Status.BAD_REQUEST)
                 .entity(new ErrorMessage(problems))

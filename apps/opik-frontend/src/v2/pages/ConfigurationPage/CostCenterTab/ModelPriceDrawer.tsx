@@ -48,6 +48,7 @@ import {
   describeRemoval,
   drawerValuesOf,
   emptyIfLabel,
+  errorsForRow,
   findBuiltIn,
   followInheritedCache,
   identityOf,
@@ -62,11 +63,13 @@ import {
   validateRow,
 } from "@/lib/model-prices";
 import {
-  DELETE_MODEL_LABEL,
   PRICE_UNIT_SUFFIX,
+  TYPE_TAG_VARIANT,
+} from "@/shared/CostBreakdown/format";
+import {
+  DELETE_MODEL_LABEL,
   RESTORE_DEFAULTS_LABEL,
   TYPE_DESCRIPTIONS,
-  TYPE_TAG_VARIANT,
   providerIconOf,
 } from "./format";
 import useSaveModelPrices, {
@@ -487,7 +490,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     if (!warnings.length) {
       const preview = await send(request, true);
       if (preview.kind === "invalid") {
-        setProblems(problemsForRow(preview.errors, index));
+        setProblems(errorsForRow(preview.errors, index, request.rows));
         return;
       }
       if (preview.kind !== "previewed") {
@@ -512,7 +515,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     if (outcome.kind === "saved") {
       setOpen(false);
     } else if (outcome.kind === "invalid") {
-      setProblems(problemsForRow(outcome.errors, index));
+      setProblems(errorsForRow(outcome.errors, index, request.rows));
     } else {
       setWarnings([]);
       setSaveFailure(failureMessageOf(outcome));

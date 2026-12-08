@@ -29,6 +29,7 @@ helm-docs	Regenerate Helm chart README
 actionlint	Lint GitHub Actions workflows
 zizmor	Security-scan GitHub Actions workflows
 report secret check tests	Self-test the CI report secret check
+superseded bot PR closer tests	Self-test the script that closes replaced daily bot PRs
 artifact secret scan tests	Self-test the workflow artifact secret-scan hook
 artifact secret scan	Require a secret scan before artifact uploads
 hadolint	Lint Dockerfiles

@@ -34,19 +34,19 @@ class FeatureFlagsTest {
     }
 
     @Test
-    void guardrailsTrainingOffIsForbiddenEvenWithValidationsOn() {
+    void guardrailsFineTuningOffIsForbiddenEvenWithValidationsOn() {
         var featureFlags = featureFlags(true);
 
-        assertThatThrownBy(featureFlags::checkGuardrailsTrainingEnabled)
+        assertThatThrownBy(featureFlags::checkGuardrailsFineTuningEnabled)
                 .isInstanceOf(ForbiddenException.class)
-                .hasMessage("Guardrail model training is not enabled");
+                .hasMessage("Guardrail fine-tuning is not enabled");
     }
 
     @Test
-    void guardrailsTrainingOnPasses() {
+    void guardrailsFineTuningOnPasses() {
         var configuration = new OpikConfiguration();
-        configuration.getServiceToggles().setGuardrailsTrainingEnabled(true);
+        configuration.getServiceToggles().setGuardrailsFineTuningEnabled(true);
 
-        assertThatCode(new FeatureFlags(configuration)::checkGuardrailsTrainingEnabled).doesNotThrowAnyException();
+        assertThatCode(new FeatureFlags(configuration)::checkGuardrailsFineTuningEnabled).doesNotThrowAnyException();
     }
 }

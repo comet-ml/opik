@@ -310,7 +310,7 @@ public class PromptResource {
         log.info("Creating prompt version commit '{}' on workspace_id '{}'", promptVersion.version().commit(),
                 workspaceId);
 
-        var createdVersion = promptService.createPromptVersion(promptVersion);
+        var createdVersion = promptService.createPromptVersion(promptVersion).block();
 
         log.info("Created prompt version commit '{}'  with id '{}' on workspace_id '{}'",
                 promptVersion.version().commit(), createdVersion.id(), workspaceId);
