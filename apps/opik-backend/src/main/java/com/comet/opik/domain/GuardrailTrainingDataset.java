@@ -57,6 +57,20 @@ public class GuardrailTrainingDataset {
     private record Line(String text) {
     }
 
+    /** The file as stored for the trainer, and what it holds: the valid rows per label. */
+    public record Content(byte[] bytes, int rowsYes, int rowsNo) {
+
+        /** The stats recorded on the run: the rows, in all and per label, and the bytes stored. */
+        public GuardrailTrainingRunMetadata.DatasetStats stats() {
+            return GuardrailTrainingRunMetadata.DatasetStats.builder()
+                    .rows(rowsYes + rowsNo)
+                    .rowsYes(rowsYes)
+                    .rowsNo(rowsNo)
+                    .bytes((long) bytes.length)
+                    .build();
+        }
+    }
+
     /**
      * Reads and checks the whole file, and returns it as it is stored for the trainer: the valid rows, one per line,
      * without the byte-order mark and the blank lines.
@@ -64,7 +78,7 @@ public class GuardrailTrainingDataset {
      * @throws BadRequestException listing the file's problems: the file's own first, then the first
      *                             {@value MAX_PROBLEMS_LISTED} of its lines', each with its number
      */
-    public byte[] read(@NonNull InputStream file) {
+    public Content read(@NonNull InputStream file) {
         long maxBytes = config.getMaxFileSizeMb() * 1024L * 1024L;
         // The longest line a valid row can take: a longer one is read past without being held, so one line costs at
         // most this much memory. The valid rows are held once, as the UTF-8 stored, bounded by maxBytes.
@@ -155,7 +169,7 @@ public class GuardrailTrainingDataset {
             }
         }
         if (problems.isEmpty()) {
-            return content.toByteArray();
+            return new Content(content.toByteArray(), rowsPerLabel.get("yes"), rowsPerLabel.get("no"));
         }
         throw new BadRequestException(Response.status(Response.Status.BAD_REQUEST)
                 .entity(new ErrorMessage(problems))

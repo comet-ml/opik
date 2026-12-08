@@ -216,10 +216,13 @@ class GuardrailTrainingDatasetTest {
     }
 
     @Test
-    void readReturnsTheValidRowsOnePerLineWithoutTheByteOrderMarkAndBlankLines() {
-        var stored = new String(DATASET.read(lines("\uFEFF" + rows(5, "yes"), "", rows(15, "no"), "")),
-                StandardCharsets.UTF_8);
+    void readReturnsTheValidRowsOnePerLineWithoutTheByteOrderMarkAndBlankLinesAndCountsThem() {
+        var content = DATASET.read(lines("\uFEFF" + rows(5, "yes"), "", rows(15, "no"), ""));
 
-        assertThat(stored).isEqualTo(rows(5, "yes") + "\n" + rows(15, "no") + "\n");
+        var expected = "%s\n%s\n".formatted(rows(5, "yes"), rows(15, "no")).getBytes(StandardCharsets.UTF_8);
+        assertThat(content).usingRecursiveComparison()
+                .isEqualTo(new GuardrailTrainingDataset.Content(expected, 5, 15));
+        assertThat(content.stats())
+                .isEqualTo(new GuardrailTrainingRunMetadata.DatasetStats(20, 5, 15, (long) expected.length));
     }
 }
