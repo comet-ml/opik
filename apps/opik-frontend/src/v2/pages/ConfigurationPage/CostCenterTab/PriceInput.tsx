@@ -19,6 +19,7 @@ type PriceInputProps = {
   placeholder: string;
   readOnly: boolean;
   hasError: boolean;
+  hasWarning?: boolean;
   className?: string;
   onValueChange: (value: string) => void;
 };
@@ -29,6 +30,7 @@ const PriceInput: React.FC<PriceInputProps> = ({
   placeholder,
   readOnly,
   hasError,
+  hasWarning = false,
   className,
   onValueChange,
 }) => {
@@ -69,7 +71,7 @@ const PriceInput: React.FC<PriceInputProps> = ({
             dimension="sm"
             className={cn(
               "pl-7 pr-16",
-              isSuspicious &&
+              (isSuspicious || hasWarning) &&
                 "border-warning-box-icon-bg focus-visible:border-warning-box-icon-bg",
               className,
             )}

@@ -524,14 +524,21 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
 
   const fieldProblems = (field: string) =>
     problems.filter((problem) => problem.field === field);
+  const fieldWarnings = (field: string) =>
+    warnings.filter((warning) => warning.field === field);
   const providerProblems = fieldProblems("provider");
+  const isPriceShownByItsField = (field?: string | null) =>
+    kind === "fixed" && usedFields.has(field as PriceField);
   const isShownByItsField = (field?: string | null) => {
     if (!field) return false;
     if (field === "note") return true;
     if (field === "model" || field === "provider") return isNew;
     if (field.startsWith("alias_of")) return kind === "alias";
-    return kind === "fixed" && usedFields.has(field as PriceField);
+    return isPriceShownByItsField(field);
   };
+  const listedWarnings = warnings.filter(
+    (warning) => !isPriceShownByItsField(warning.field),
+  );
   const priceProblems = problems.filter(
     (problem) => problem.code === "no_price",
   );
@@ -841,7 +848,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 builtInValue &&
                 canonicalPrice(line.value) !== builtInValue;
               return (
-                <div key={line.id} className="space-y-1">
+                <div
+                  key={line.id}
+                  className="space-y-1"
+                  data-testid="model-price-line"
+                >
                   <div className={cn(PRICE_ROW_GRID, "items-center")}>
                     {line.locked || readOnly ? (
                       <div className="comet-body-s flex h-8 items-center gap-2 rounded-md bg-muted px-3">
@@ -873,6 +884,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                       value={line.value}
                       readOnly={readOnly}
                       hasError={fieldProblems(line.field).length > 0}
+                      hasWarning={fieldWarnings(line.field).length > 0}
                       onValueChange={(value) => updateLine(line.id, { value })}
                     />
                     {canReset ? (
@@ -927,6 +939,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                   {fieldProblems(line.field).map((problem, i) => (
                     <p key={i} className="comet-body-xs text-destructive">
                       {problem.message}
+                    </p>
+                  ))}
+                  {fieldWarnings(line.field).map((warning, i) => (
+                    <p key={i} className="comet-body-xs text-warning-box-text">
+                      {warning.message}
                     </p>
                   ))}
                 </div>
@@ -1005,10 +1022,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           </Alert>
         )}
 
-        {warnings.length > 0 && (
+        {listedWarnings.length > 0 && (
           <SaveWarnings
             data-testid="model-price-warnings"
-            warnings={warnings.map((warning) => warning.message)}
+            warnings={listedWarnings.map((warning) => warning.message)}
           />
         )}
         {notes.length > 0 && (

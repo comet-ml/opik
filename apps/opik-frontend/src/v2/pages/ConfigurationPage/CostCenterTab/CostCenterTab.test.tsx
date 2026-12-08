@@ -220,6 +220,9 @@ const openRow = (model: string) => fireEvent.click(rowOf(model));
 const priceInput = (label: string) =>
   screen.getByRole("textbox", { name: `${label} price per 1M tokens` });
 
+const priceLine = (label: string) =>
+  priceInput(label).closest<HTMLElement>('[data-testid="model-price-line"]')!;
+
 const replaceResult = (dryRun: boolean, warnings: unknown[] = []) => ({
   version: dryRun ? 3 : 4,
   saved: !dryRun,
@@ -1956,9 +1959,12 @@ describe("CostCenterTab", () => {
         fireEvent.change(priceInput("Input"), { target: { value: "0.5" } });
         fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-        const warnings = await screen.findByTestId("model-price-warnings");
-        expect(warnings).toHaveTextContent("Input changes by more than 50%");
-        expect(warnings).not.toHaveTextContent("Matches spans");
+        expect(
+          await within(priceLine("Input")).findByText(
+            "Input changes by more than 50%",
+          ),
+        ).toBeVisible();
+        expect(priceLine("Input")).not.toHaveTextContent("Matches spans");
         expect(screen.getByTestId("model-price-notes")).toHaveTextContent(
           NAME_NOTES[1][1],
         );
@@ -1991,15 +1997,108 @@ describe("CostCenterTab", () => {
       fireEvent.change(priceInput("Input"), { target: { value: "0.5" } });
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-      const warnings = await screen.findByTestId("model-price-warnings");
-      expect(warnings).toHaveTextContent("Input changes by more than 50%");
-      expect(warnings).not.toHaveTextContent("gateway");
+      expect(
+        await screen.findByText("Input changes by more than 50%"),
+      ).toBeVisible();
+      expect(
+        screen.queryByText("No built-in price is filed under 'gateway'"),
+      ).toBeNull();
       expect(mutateAsync).toHaveBeenCalledTimes(1);
 
       fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
 
       await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
       expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
+    });
+
+    describe("a warning about one price", () => {
+      const outOfRange = (message: string) => ({
+        row: 0,
+        field: "input_price",
+        code: "price_out_of_range",
+        message,
+      });
+      const FAR_FROM_BUILT_IN =
+        "0.5 per 1M tokens is far from the built-in 2.5: prices are per 1M tokens, not per token";
+      const ANOTHER = "Input is lower than the cache read price";
+
+      const saveWithWarnings = async (warnings: object[]) => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun, warnings),
+        );
+        renderTab(ADMIN);
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "0.5" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+        await screen.findByRole("button", { name: "Save anyway" });
+      };
+
+      it("shows under its field, every one of them, and not in the list to check", async () => {
+        await saveWithWarnings([
+          outOfRange(FAR_FROM_BUILT_IN),
+          outOfRange(ANOTHER),
+        ]);
+
+        expect(
+          within(priceLine("Input")).getByText(FAR_FROM_BUILT_IN),
+        ).toBeVisible();
+        expect(within(priceLine("Input")).getByText(ANOTHER)).toBeVisible();
+        expect(screen.queryByTestId("model-price-warnings")).toBeNull();
+        expect(screen.queryByText("Check these before saving")).toBeNull();
+      });
+
+      it("still needs Save anyway before it saves", async () => {
+        await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
+
+        expect(mutateAsync).toHaveBeenCalledTimes(1);
+        expect(mutateAsync.mock.lastCall![0].dryRun).toBe(true);
+
+        fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
+      });
+
+      it("keeps a warning with no shown price field in the list to check", async () => {
+        await saveWithWarnings([
+          outOfRange(FAR_FROM_BUILT_IN),
+          {
+            row: 0,
+            field: null,
+            code: "big_change",
+            message: "Prices change by more than 50%",
+          },
+          {
+            row: 0,
+            field: "cache_write_price",
+            code: "price_out_of_range",
+            message: "Cache write is far from the built-in price",
+          },
+        ]);
+
+        const listed = screen.getByTestId("model-price-warnings");
+        expect(listed).toHaveTextContent("Check these before saving");
+        expect(within(listed).getAllByRole("listitem")).toHaveLength(2);
+        expect(listed).toHaveTextContent("Prices change by more than 50%");
+        expect(listed).toHaveTextContent(
+          "Cache write is far from the built-in price",
+        );
+        expect(listed).not.toHaveTextContent(FAR_FROM_BUILT_IN);
+        expect(
+          within(priceLine("Input")).getByText(FAR_FROM_BUILT_IN),
+        ).toBeVisible();
+      });
+
+      it("goes once its field is edited", async () => {
+        await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
+
+        fireEvent.change(priceInput("Input"), { target: { value: "2.4" } });
+
+        expect(screen.queryByText(FAR_FROM_BUILT_IN)).toBeNull();
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeVisible();
+      });
     });
 
     it("shows the backend's 422 problems for this model under its field", async () => {
