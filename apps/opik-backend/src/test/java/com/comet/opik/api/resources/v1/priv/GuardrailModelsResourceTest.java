@@ -68,6 +68,7 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.S3Object;
@@ -534,12 +535,15 @@ class GuardrailModelsResourceTest {
     }
 
     Stream<Call> reads() {
-        var id = "/" + randomUUID();
+        var id = "/%s".formatted(ID_GENERATOR.generateId());
+        var runId = ID_GENERATOR.generateId();
         return Stream.of(
                 new Call("list", "", false, Invocation.Builder::get),
                 new Call("get", id, false, Invocation.Builder::get),
-                new Call("list runs", id + "/runs", false, Invocation.Builder::get),
-                new Call("get run", id + "/runs/" + randomUUID(), false, Invocation.Builder::get));
+                new Call("list runs", "%s/runs".formatted(id), false, Invocation.Builder::get),
+                new Call("get run", "%s/runs/%s".formatted(id, runId), false, Invocation.Builder::get),
+                new Call("download dataset", "%s/runs/%s/dataset".formatted(id, runId), false,
+                        Invocation.Builder::get));
     }
 
     Stream<Call> writes() {
@@ -962,8 +966,8 @@ class GuardrailModelsResourceTest {
                 .isEqualTo("Refused by opik-inference: dataset_uri: outside the training prefixes");
         assertThat(run.metadata().path("retryable").asBoolean()).isFalse();
         assertThat(run.finishedAt()).isNotNull();
-        // Nothing will train on it.
-        assertThat(keys(datasetKey(workspace, run.id()))).isEmpty();
+        // Nothing will train on it; the file stays for people to download, until the model goes.
+        assertThat(keys(datasetKey(workspace, run.id()))).isNotEmpty();
 
         stubSubmit();
         wireMock.server().resetRequests();
@@ -1004,7 +1008,7 @@ class GuardrailModelsResourceTest {
         assertThat(failed.statusMessage()).isEqualTo("Not accepted by opik-inference within 3 days");
         assertThat(failed.metadata().path("retryable").asBoolean()).isFalse();
         assertThat(failed.finishedAt()).isNotNull();
-        assertThat(keys(datasetKey(workspace, run.id()))).isEmpty();
+        assertThat(keys(datasetKey(workspace, run.id()))).isNotEmpty();
         wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString()))));
 
@@ -1134,8 +1138,8 @@ class GuardrailModelsResourceTest {
         var model = get(workspace, id);
         assertThat(model.servingRun()).isEqualTo(completed);
         assertThat(model.latestRun()).isEqualTo(completed);
-        // Trained: the adapter is opik-inference's, and nothing reads the dataset any more.
-        assertThat(keys(datasetKey(workspace, run.id()))).isEmpty();
+        // Trained: the adapter is opik-inference's; the dataset stays for people to download, until the model goes.
+        assertThat(keys(datasetKey(workspace, run.id()))).isNotEmpty();
 
         // Ended, so the poll asks nothing more about it, whatever other tests' runs it still follows.
         wireMock.server().resetRequests();
@@ -1176,12 +1180,13 @@ class GuardrailModelsResourceTest {
                         equalTo("s3://" + BUCKET + "/" + datasetKey(workspace, first.id())))));
         assertThat(object(datasetKey(workspace, first.id()))).isEqualTo(VALID_DATASET + "\n");
 
-        // The second attempt is the last one: its failure is not trained again, and the dataset goes with it.
+        // The second attempt is the last one: its failure is not trained again. The dataset stays, for people to
+        // download, until the model goes.
         stubStatus(view(second.id(), "failed", "\"failure_reason\":\"fake-fail-transient\",\"retryable\":true"));
         trainingService.poll();
         assertThat(get(workspace, id).latestRun().status()).isEqualTo(FAILED);
         assertThat(getRuns(workspace, id, 1, 10).total()).isEqualTo(2);
-        assertThat(keys("guardrails/" + workspace.id() + "/")).isEmpty();
+        assertThat(keys("guardrails/%s/".formatted(workspace.id()))).containsExactly(datasetKey(workspace, first.id()));
     }
 
     @Test
@@ -1199,7 +1204,7 @@ class GuardrailModelsResourceTest {
         assertThat(failed.status()).isEqualTo(FAILED);
         assertThat(failed.statusMessage()).isEqualTo("fake-fail-data: bad rows");
         assertThat(getRuns(workspace, id, 1, 10).total()).isOne();
-        assertThat(keys(datasetKey(workspace, run.id()))).isEmpty();
+        assertThat(keys(datasetKey(workspace, run.id()))).isNotEmpty();
     }
 
     @Test
@@ -1322,7 +1327,7 @@ class GuardrailModelsResourceTest {
 
         assertThat(getRun(workspace, id, run.id()).status()).isEqualTo(CANCELLED);
         wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH + "/" + run.id() + "/cancel")));
-        assertThat(keys(datasetKey(workspace, run.id()))).isEmpty();
+        assertThat(keys(datasetKey(workspace, run.id()))).isNotEmpty();
 
         // opik-inference never had this one (the default stub's 404), which changes nothing here.
         var otherId = create(workspace, newName());
@@ -1339,14 +1344,14 @@ class GuardrailModelsResourceTest {
         // Ended by a plain write, so its dataset stays, as one a failed delete left behind would.
         move(workspace, getRun(workspace, id, first), COMPLETED);
         var second = retrain(workspace, id);
-        assertThat(keys("guardrails/" + workspace.id() + "/"))
+        assertThat(keys("guardrails/%s/".formatted(workspace.id())))
                 .containsExactlyInAnyOrder(datasetKey(workspace, first), datasetKey(workspace, second));
 
         try (var response = request(workspace, "/" + id).delete()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
         }
 
-        assertThat(keys("guardrails/" + workspace.id() + "/")).isEmpty();
+        assertThat(keys("guardrails/%s/".formatted(workspace.id()))).isEmpty();
     }
 
     @Test
@@ -1714,6 +1719,78 @@ class GuardrailModelsResourceTest {
                 .get()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
         }
+    }
+
+    @Test
+    @DisplayName("A run records what its dataset holds and serves the file for download")
+    void datasetIsRecordedAndDownloadable() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+
+        var dataset = run.metadata().path("dataset");
+        assertThat(dataset.path("rows").asInt()).isEqualTo(20);
+        assertThat(dataset.path("rows_yes").asInt()).isEqualTo(10);
+        assertThat(dataset.path("rows_no").asInt()).isEqualTo(10);
+        var stored = object(datasetKey(workspace, run.id()));
+        assertThat(stored).isEqualTo(VALID_DATASET + "\n");
+        assertThat(dataset.path("bytes").asLong()).isEqualTo(stored.getBytes(StandardCharsets.UTF_8).length);
+
+        try (var response = request(workspace, "/" + id + "/runs/" + run.id() + "/dataset").get()) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+            assertThat(response.getMediaType()).isEqualTo(MediaType.valueOf("application/x-ndjson"));
+            assertThat(response.getHeaderString(HttpHeaders.CONTENT_DISPOSITION))
+                    .isEqualTo("attachment; filename=\"train-" + run.id() + ".jsonl\"");
+            assertThat(response.readEntity(String.class)).isEqualTo(stored);
+        }
+    }
+
+    @Test
+    @DisplayName("An attempt after the first carries its dataset's stats and serves the file it trains on")
+    void aRetryCarriesTheDatasetAndServesTheSameFile() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var first = get(workspace, id).latestRun();
+
+        stubStatus(view(first.id(), "failed", "\"failure_reason\":\"fake-fail-transient\",\"retryable\":true"));
+        trainingService.poll();
+
+        var second = get(workspace, id).latestRun();
+        assertThat(second.attempt()).isEqualTo(2);
+        assertThat(second.metadata().path("dataset_run_id").asText()).isEqualTo(first.id().toString());
+        assertThat(second.metadata().path("dataset")).isEqualTo(first.metadata().path("dataset"));
+        // No file of its own: it trains on, and serves, the first attempt's.
+        assertThat(keys(datasetKey(workspace, second.id()))).isEmpty();
+        try (var response = request(workspace, "/" + id + "/runs/" + second.id() + "/dataset").get()) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+            assertThat(response.readEntity(String.class)).isEqualTo(object(datasetKey(workspace, first.id())));
+        }
+    }
+
+    @Test
+    @DisplayName("Downloading the dataset of a run that is not the model's, whose file is gone, or whose model is gone, is a 404")
+    void downloadWhenMissing() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var other = create(workspace, newName());
+        var run = get(workspace, id).latestRun();
+
+        assertThat(getStatus(workspace, "/" + other + "/runs/" + run.id() + "/dataset"))
+                .isEqualTo(HttpStatus.SC_NOT_FOUND);
+
+        s3.deleteObject(DeleteObjectRequest.builder().bucket(BUCKET).key(datasetKey(workspace, run.id())).build());
+        try (var response = request(workspace, "/" + id + "/runs/" + run.id() + "/dataset").get()) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+            assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
+                    .isEqualTo("Training run dataset not found");
+        }
+
+        cancelLatestRun(workspace, id);
+        try (var response = request(workspace, "/" + id).delete()) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+        }
+        assertThat(getStatus(workspace, "/" + id + "/runs/" + run.id() + "/dataset"))
+                .isEqualTo(HttpStatus.SC_NOT_FOUND);
     }
 
     @Test

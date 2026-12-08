@@ -14,6 +14,7 @@ import com.comet.opik.api.sorting.SortingFactoryGuardrailModels;
 import com.comet.opik.domain.GuardrailModelService;
 import com.comet.opik.domain.GuardrailTrainingDataset;
 import com.comet.opik.domain.GuardrailTrainingService;
+import com.comet.opik.domain.GuardrailTrainingStorage;
 import com.comet.opik.domain.GuardrailsAccess;
 import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -45,8 +46,10 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.StreamingOutput;
 import jakarta.ws.rs.core.UriInfo;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -77,6 +80,7 @@ public class GuardrailModelsResource {
     private static final String FORBIDDEN = "The caller lacks the workspace settings permission, or guardrail fine-tuning is not enabled for this deployment, or guardrails are not enabled for the workspace's organization";
     private static final String FORBIDDEN_READ = "Guardrail fine-tuning is not enabled for this deployment, or guardrails are not enabled for the workspace's organization";
     private static final String UNAVAILABLE = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later";
+    private static final String DATASET_UNAVAILABLE = "Could not verify with the platform that guardrails are enabled for the workspace's organization, or could not read the training data from storage; retry later";
     // An annotation needs a constant, so the description gives the defaults; guardrailsTrainingDataset in config.yml sets
     // the limits that apply.
     private static final String FILE_DESCRIPTION = "JSON Lines in UTF-8, one {\"text\": \"...\", \"label\": \"yes\" | \"no\"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB";
@@ -254,6 +258,29 @@ public class GuardrailModelsResource {
         checkAccess();
 
         return Response.ok(trainingService.get(id, runId)).build();
+    }
+
+    @GET
+    @Path("/{id}/runs/{runId}/dataset")
+    @Operation(operationId = "downloadGuardrailTrainingRunDataset", summary = "Download guardrail model training run dataset", description = "The labelled rows the run trained on, as stored for the trainer: JSON Lines in UTF-8, one {\"text\", \"label\"} object per line, sent as an attachment. An attempt after the first serves the file of the attempt it trains on. The file stays until the model is deleted", responses = {
+            @ApiResponse(responseCode = "200", description = "The dataset", content = @Content(mediaType = GuardrailTrainingStorage.DATASET_CONTENT_TYPE, schema = @Schema(type = "string", format = "binary"))),
+            @ApiResponse(responseCode = "403", description = FORBIDDEN_READ, content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "404", description = "Training run or its dataset not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
+            @ApiResponse(responseCode = "503", description = DATASET_UNAVAILABLE, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
+    public Response downloadGuardrailTrainingRunDataset(@PathParam("id") UUID id, @PathParam("runId") UUID runId) {
+        checkAccess();
+
+        var run = trainingService.get(id, runId);
+        var dataset = trainingService.dataset(run);
+        StreamingOutput body = output -> {
+            try (dataset) {
+                dataset.transferTo(output);
+            }
+        };
+        return Response.ok(body)
+                .type(GuardrailTrainingStorage.DATASET_CONTENT_TYPE)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"train-%s.jsonl\"".formatted(runId))
+                .build();
     }
 
     @POST
