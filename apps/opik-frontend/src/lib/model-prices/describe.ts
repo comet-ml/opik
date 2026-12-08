@@ -112,7 +112,9 @@ export const describeHistoryEntry = (
     return `added ${rowLabel(entry.after)}: ${describeRowPrice(entry.after)}`;
   }
   if (entry.action === "deleted" && entry.before) {
-    return `removed ${rowLabel(entry.before)}`;
+    return entry.before.kind !== "alias" && builtInOf(entry.before)
+      ? `restored the defaults of ${rowLabel(entry.before)}`
+      : `removed ${rowLabel(entry.before)}`;
   }
   if (entry.before && entry.after) {
     const changes = describeChanges(entry.before, entry.after, builtInOf);
