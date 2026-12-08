@@ -103,9 +103,15 @@ const QUIET_MS = 10_000;
  * Unlike `autoCreatedEnvironments`, the write here is not the thing being
  * measured — the *consequences* are, and all of them are readable after the
  * fact: what the caller's lists hold, what each observation held in memory, and
- * which files the backend stored against each entity. Driving it once in the
- * fixture lets both the API-level and the UI-level test assert over one seed
- * instead of logging the arrangement twice.
+ * which files the backend stored against each entity. So the arrangement lives
+ * here and in the bridge route, stated once, rather than being rebuilt in each
+ * test body where the two copies could drift — the order is load-bearing and a
+ * spec that got it wrong would still look as though it proved something.
+ *
+ * This is test-scoped, so the API test and the UI test each drive their own
+ * seed into their own project. That is deliberate: three observation writes and
+ * three small uploads is a cheap seed, and sharing one would couple the two
+ * tests' outcomes for no assertion either of them needs.
  *
  * ## What it deliberately does NOT assert
  *

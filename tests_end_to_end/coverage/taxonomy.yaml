@@ -1599,6 +1599,13 @@ areas:
     label: Configuration
     nav_group: Workspace
     routes: ["/$workspaceName/configuration"]
+    # Where a NEW Configuration spec goes. The AI Providers tab's five specs sit
+    # in ai-providers/ instead: that directory predates this area and is named
+    # after the tab it drives, which is the same shape as playground, whose
+    # prompt→playground journey specs live in prompts/. Declared because the
+    # area now spans two directories, and without it there is nothing for the
+    # next spec's placement to be resolved against.
+    spec_dir: configuration
     specs:
       - ai-providers/token-auth-dialog.spec.ts
       - ai-providers/token-auth-refetch.spec.ts

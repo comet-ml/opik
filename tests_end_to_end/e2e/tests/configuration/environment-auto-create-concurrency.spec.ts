@@ -71,6 +71,15 @@ const BATCH_ANSWER_CEILING_MS = 45_000;
 /** How many sequential rounds of resends the registry may take to converge. */
 const MAX_RESEND_ROUNDS = 4;
 
+/**
+ * How long the 32 seeded traces may take to become readable after the burst.
+ *
+ * The batch endpoint answers 204 on enqueue, so this is ingest latency and
+ * nothing to do with opik#10054's fix. Generous because the burst deliberately
+ * sends everything at once.
+ */
+const TRACES_READABLE_TIMEOUT_MS = 120_000;
+
 /** How long one name may take to appear in the registry after a resend. */
 const REGISTERED_TIMEOUT_MS = 60_000;
 
@@ -145,8 +154,38 @@ test.describe(
         await test.step('Every seeded trace is readable and carries its own environment', async () => {
           // Before the registry is examined at all: the data is the part a user
           // cannot afford to lose, and it is complete whether or not the name
-          // was registered. Each read is the WHOLE answer for that environment,
-          // so a filter that leaked another batch's rows fails here.
+          // was registered.
+          //
+          // Polled, not read once. `POST /v1/private/traces/batch` answers 204
+          // as soon as the write is enqueued — that is the whole reason the
+          // burst above can be timed — so the rows become readable a moment
+          // later, and `createTracesBatchRaw` deliberately does not wait for
+          // them the way the seed helper's callers do. Compared as the whole
+          // project read rather than a count, so a burst that landed only part
+          // of a batch times out here saying exactly which ids never arrived.
+          await expect
+            .poll(
+              async () =>
+                (
+                  await backendClient.listTraceIds({
+                    projectId: seed.projectId,
+                    size: seed.allTraceIds.length + 10,
+                  })
+                ).sort(),
+              {
+                message:
+                  'the project must hold exactly the seeded traces — auto-create is a listener ' +
+                  'beside the write, so the data is complete whatever the registry did with ' +
+                  'the names, and no batch may be half-written',
+                timeout: TRACES_READABLE_TIMEOUT_MS,
+                intervals: [2_000, 2_000, 5_000],
+              },
+            )
+            .toEqual(seed.allTraceIds);
+
+          // Every row is in by now, so each filtered read is the WHOLE answer
+          // for that environment and a filter that leaked another batch's rows
+          // fails here rather than merely looking short.
           for (const batch of seed.batches) {
             const matching = await backendClient.listTraceIds({
               projectId: seed.projectId,
@@ -159,15 +198,6 @@ test.describe(
               `exactly the ${TRACES_PER_BATCH} traces of batch '${batch.environment}' carry it`,
             ).toEqual(seed.traceIdsIn(batch.environment));
           }
-
-          const all = await backendClient.listTraceIds({
-            projectId: seed.projectId,
-            size: seed.allTraceIds.length + 10,
-          });
-          expect(
-            [...all].sort(),
-            'and the project holds exactly the seeded traces — no batch was half-written',
-          ).toEqual(seed.allTraceIds);
         });
 
         await test.step('Sequential resends complete the registry', async () => {
