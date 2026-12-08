@@ -10,6 +10,7 @@ import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.sorting.SortingFactoryGuardrailPolicies;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.sorting.SortingQueryBuilder;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -19,16 +20,19 @@ import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.NotFoundException;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -53,6 +57,9 @@ public interface GuardrailPolicyService {
     void update(UUID id, GuardrailPolicy policy);
 
     void delete(UUID id);
+
+    /** As {@link #delete(UUID)}, for several; ids the workspace does not have are skipped. */
+    void delete(Set<UUID> ids);
 }
 
 @Slf4j
@@ -61,7 +68,7 @@ public interface GuardrailPolicyService {
 class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
 
     private static final Set<GuardrailType> SUPPORTED_TYPES = EnumSet.of(GuardrailType.PII, GuardrailType.TOPIC,
-            GuardrailType.PROMPT_INJECTION);
+            GuardrailType.PROMPT_INJECTION, GuardrailType.CUSTOM_CLASSIFIER);
     private static final String POLICY_NOT_FOUND = "Guardrail policy not found";
     private static final String POLICY_ALREADY_EXISTS = "Guardrail policy already exists";
 
@@ -70,10 +77,13 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
     private final @NonNull IdGenerator idGenerator;
     private final @NonNull SortingFactoryGuardrailPolicies sortingFactory;
     private final @NonNull SortingQueryBuilder sortingQueryBuilder;
+    private final @NonNull FeatureFlags featureFlags;
 
     @Override
     public UUID create(@NonNull GuardrailPolicy policy) {
-        var newPolicy = withValidRules(policy).toBuilder()
+        var valid = withValidRules(policy);
+        requireFineTuning(valid);
+        var newPolicy = valid.policy().toBuilder()
                 .id(policy.id() == null ? idGenerator.generateId() : policy.id())
                 .build();
         IdGenerator.validateVersion(newPolicy.id(), "guardrail policy");
@@ -81,6 +91,7 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
         String userName = requestContext.get().getUserName();
 
         template.inTransaction(WRITE, handle -> {
+            requireUsableModels(handle, valid.modelIdsByRuleIndex(), workspaceId);
             var dao = handle.attach(GuardrailPolicyDAO.class);
             try {
                 dao.save(newPolicy, workspaceId, userName);
@@ -135,11 +146,14 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
 
     @Override
     public void update(@NonNull UUID id, @NonNull GuardrailPolicy policy) {
-        var updatedPolicy = withValidRules(policy).toBuilder().id(id).build();
+        var valid = withValidRules(policy);
+        requireFineTuning(valid);
+        var updatedPolicy = valid.policy().toBuilder().id(id).build();
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
         template.inTransaction(WRITE, handle -> {
+            requireUsableModels(handle, valid.modelIdsByRuleIndex(), workspaceId);
             var dao = handle.attach(GuardrailPolicyDAO.class);
             int updated;
             try {
@@ -159,17 +173,54 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
 
     @Override
     public void delete(@NonNull UUID id) {
+        delete(Set.of(id));
+    }
+
+    @Override
+    public void delete(@NonNull Set<UUID> ids) {
         String workspaceId = requestContext.get().getWorkspaceId();
 
-        template.inTransaction(WRITE, handle -> {
+        var deleted = template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(GuardrailPolicyDAO.class);
-            // Rules carry no workspace, so they go only once this workspace's policy is gone.
-            if (dao.delete(id, workspaceId) > 0) {
-                dao.deleteRules(List.of(id));
+            // Only this workspace's: rules carry no workspace, so another's policy keeps its rules. Locked, so the
+            // rows deleted are exactly these and their rules go with them: nothing can delete one, or recreate it
+            // under the same id, between the lock and the end of the transaction.
+            var found = dao.lockAll(ids, workspaceId);
+            if (!found.isEmpty()) {
+                dao.deleteAll(found, workspaceId);
+                dao.deleteRules(found);
             }
-            return null;
+            return found;
         });
-        log.info("Deleted guardrail policy with id '{}' in workspace '{}'", id, workspaceId);
+        log.info("Deleted guardrail policies, ids '{}', workspaceId '{}'", deleted, workspaceId);
+    }
+
+    /** A rule naming a model is fine-tuning, which the deployment has on or off, as for the models API. */
+    private void requireFineTuning(ValidPolicy valid) {
+        if (!valid.modelIdsByRuleIndex().isEmpty()) {
+            featureFlags.checkGuardrailsFineTuningEnabled();
+        }
+    }
+
+    /**
+     * A rule names a fine-tuned model only when the model is the workspace's and has a serving run, the rule of
+     * {@link GuardrailModelRules}. Checked under the model row's lock, which the model's delete takes too: a rule
+     * committed between the delete's own check and the model's delete would otherwise name a deleted model. Taken
+     * before the policy is written, so the lock order is always model, then policy.
+     *
+     * @param modelIdsByRuleIndex the model each custom classifier rule names, by the rule's index
+     */
+    private static void requireUsableModels(Handle handle, Map<Integer, UUID> modelIdsByRuleIndex,
+            String workspaceId) {
+        var models = handle.attach(GuardrailModelDAO.class);
+        modelIdsByRuleIndex.forEach((index, modelId) -> {
+            var path = "rules[%d].config.%s".formatted(index, GuardrailQuestions.MODEL_ID);
+            if (models.lock(modelId, workspaceId).isEmpty()) {
+                throw GuardrailModelRules.notFound(path);
+            }
+            var model = models.findById(modelId, workspaceId).orElseThrow();
+            GuardrailModelRules.requireServingRun(model.servingRunId(), path);
+        });
     }
 
     private void saveRules(GuardrailPolicyDAO dao, GuardrailPolicy policy, String userName) {
@@ -186,10 +237,16 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
         return exception;
     }
 
+    /** A policy with its rules checked and normalized, and the model each custom classifier rule names, by index. */
+    @Builder(toBuilder = true)
+    private record ValidPolicy(GuardrailPolicy policy, Map<Integer, UUID> modelIdsByRuleIndex) {
+    }
+
     /** Checks every rule and keeps only the settings its type uses, so stored configs hold nothing else. */
-    private static GuardrailPolicy withValidRules(GuardrailPolicy policy) {
+    private static ValidPolicy withValidRules(GuardrailPolicy policy) {
         var types = EnumSet.noneOf(GuardrailType.class);
         var rules = new ArrayList<GuardrailPolicyRule>(policy.rules().size());
+        var modelIdsByRuleIndex = new LinkedHashMap<Integer, UUID>();
         for (int index = 0; index < policy.rules().size(); index++) {
             var rule = policy.rules().get(index);
             if (!types.add(rule.type())) {
@@ -197,11 +254,19 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
                         "rules[%d].type '%s' is repeated: a policy holds at most one rule per type"
                                 .formatted(index, rule.type()));
             }
-            rules.add(rule.toBuilder().config(config(index, rule)).build());
+            var config = config(index, rule);
+            if (config.has(GuardrailQuestions.MODEL_ID)) {
+                modelIdsByRuleIndex.put(index, UUID.fromString(config.get(GuardrailQuestions.MODEL_ID).asText()));
+            }
+            rules.add(rule.toBuilder().config(config).build());
         }
-        return policy.toBuilder()
-                .executionScope(Optional.ofNullable(policy.executionScope()).orElse(GuardrailExecutionScope.ON_REQUEST))
-                .rules(rules)
+        return ValidPolicy.builder()
+                .policy(policy.toBuilder()
+                        .executionScope(
+                                Optional.ofNullable(policy.executionScope()).orElse(GuardrailExecutionScope.ON_REQUEST))
+                        .rules(rules)
+                        .build())
+                .modelIdsByRuleIndex(modelIdsByRuleIndex)
                 .build();
     }
 
@@ -229,6 +294,14 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
             }
             if (!topics.restricted().isEmpty()) {
                 topics.restricted().forEach(normalized.putArray(GuardrailQuestions.RESTRICTED_TOPICS)::add);
+            }
+        } else if (rule.type() == GuardrailType.CUSTOM_CLASSIFIER) {
+            // A prompt is the whole check; a model is checked against the workspace's models in the transaction.
+            var classifier = GuardrailQuestions.customClassifier(path, config);
+            if (classifier.isModel()) {
+                normalized.put(GuardrailQuestions.MODEL_ID, classifier.modelId().toString());
+            } else {
+                normalized.put(GuardrailQuestions.PROMPT, classifier.prompt());
             }
         }
         return normalized;

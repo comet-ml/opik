@@ -33,6 +33,7 @@ type TraceLogsSidebarButtonProps = {
   // mounted once for the page instead of once per row (which would race on the shared tls_* state).
   renderSidebar?: boolean;
   stopClickPropagation?: boolean;
+  onOpen?: () => void;
 };
 
 const TraceLogsSidebarButton: React.FunctionComponent<
@@ -50,6 +51,7 @@ const TraceLogsSidebarButton: React.FunctionComponent<
   viewConfig,
   renderSidebar = true,
   stopClickPropagation = false,
+  onOpen,
 }) => {
   const { open, openSidebar, closeSidebar } = useTraceLogsSidebarControls();
 
@@ -60,8 +62,16 @@ const TraceLogsSidebarButton: React.FunctionComponent<
         sourceFilters,
         lockScope ? { locked: true, label: scopeLabel } : undefined,
       );
+      onOpen?.();
     },
-    [openSidebar, sourceFilters, lockScope, scopeLabel, stopClickPropagation],
+    [
+      openSidebar,
+      sourceFilters,
+      lockScope,
+      scopeLabel,
+      stopClickPropagation,
+      onOpen,
+    ],
   );
 
   const labelClassName = cn(
@@ -72,7 +82,7 @@ const TraceLogsSidebarButton: React.FunctionComponent<
   const trigger =
     variant === "link" ? (
       <Button variant="tableLink" size="sm" onClick={handleOpen}>
-        {label}
+        <span>{label}</span>
         <ArrowUpRight className="ml-1 size-3.5 shrink-0" />
       </Button>
     ) : variant === "icon" ? (

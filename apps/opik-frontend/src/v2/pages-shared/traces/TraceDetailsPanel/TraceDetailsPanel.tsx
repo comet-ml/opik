@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
+import { AxiosError } from "axios";
 import { BooleanParam, JsonParam, useQueryParam } from "use-query-params";
 import find from "lodash/find";
 import isBoolean from "lodash/isBoolean";
@@ -174,7 +175,11 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
     permissions: { canAnnotateTraceSpanThread },
   } = usePermissions();
 
-  const { data: trace, isPending: isTracePending } = useTraceById(
+  const {
+    data: trace,
+    isPending: isTracePending,
+    error: traceError,
+  } = useTraceById(
     {
       traceId,
       stripAttachments: true,
@@ -185,6 +190,11 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
       refetchInterval,
     },
   );
+
+  // Spans can be ingested without their trace: the panel then shows the spans
+  // logged with this trace id, without any trace data.
+  const isTraceMissing =
+    traceError instanceof AxiosError && traceError.response?.status === 404;
 
   const projectId = externalProjectId || trace?.project_id || "";
 
@@ -232,6 +242,8 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
       : trace;
   }, [spanId, spansData?.content, trace]);
 
+  const selectedRowId = spanId || traceId;
+
   const treeData = useMemo(() => {
     return [...(trace ? [trace] : []), ...(spansData?.content || [])];
   }, [spansData?.content, trace]);
@@ -241,7 +253,8 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
   // Built from what is on screen, not from the id in the url: a span that is
   // not among the loaded ones leaves the viewer showing the trace, and the
   // prompt would otherwise name a span whose error nobody can see.
-  const shownSpanId = dataToView && dataToView.id !== traceId ? spanId : "";
+  const shownSpanId =
+    dataToView && dataToView.id !== traceId ? dataToView.id : "";
   const mcpHintTarget = useMemo<McpHintTarget>(
     () => ({
       traceId,
@@ -305,6 +318,11 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
     [spansData?.content],
   );
   const displayedSpans = useVisibleSpans(allSpans);
+  // Past the panel's span cap the list is partial, so the cost card loads the trace's costed spans itself.
+  const costSpans =
+    spansData && spansData.total <= spansData.content.length
+      ? allSpans
+      : undefined;
 
   const traceType: BASE_TRACE_DATA_TYPE | undefined = trace
     ? TRACE_TYPE_FOR_TREE
@@ -325,8 +343,7 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
   );
 
   const verticalNavigation = useMemo(() => {
-    const id = spanId || traceId;
-    const index = flattenedTree.findIndex((node) => node.id === id);
+    const index = flattenedTree.findIndex((node) => node.id === selectedRowId);
     const nextRowId = index !== -1 ? flattenedTree[index + 1]?.id : undefined;
     const previousRowId = index > 0 ? flattenedTree[index - 1]?.id : undefined;
 
@@ -340,7 +357,7 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
       nextTooltip: "Next span",
       previousTooltip: "Previous span",
     };
-  }, [spanId, traceId, handleRowSelect, flattenedTree]);
+  }, [selectedRowId, handleRowSelect, flattenedTree]);
 
   const handleTraceDelete = useCallback(() => {
     if (hasPreviousRow && onRowChange) {
@@ -353,20 +370,30 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
   }, [hasPreviousRow, hasNextRow, onRowChange, onClose]);
 
   const renderContent = () => {
-    const isLoading = isTracePending || isSpansPending;
+    // The spans query only runs once a project is known, which a missing trace
+    // cannot provide.
+    const isLoading = isTracePending || (Boolean(projectId) && isSpansPending);
 
-    if (!isLoading && (!dataToView || !trace)) {
+    const hasContent = isTraceMissing
+      ? Boolean(spansData?.content?.length)
+      : Boolean(dataToView && trace);
+
+    if (!isLoading && !hasContent) {
       return <NoData />;
     }
 
+    // The missing trace's root is selected: there is no data to show.
+    const isMissingTraceSelected = !isLoading && !dataToView && isTraceMissing;
+
     const treeViewer =
-      isLoading || !trace ? (
+      isLoading || (!trace && !isTraceMissing) ? (
         <TraceTreeSkeleton />
       ) : (
         <TraceTreeViewer
+          traceId={traceId}
           trace={trace}
           spans={displayedSpans}
-          rowId={spanId || traceId}
+          rowId={selectedRowId}
           onSelectRow={handleRowSelect}
           search={search}
           filters={filters}
@@ -378,6 +405,10 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
       activeSection === DetailsActionSection.Annotate ||
       activeSection === DetailsActionSection.Annotations ||
       activeSection === DetailsActionSection.Comments;
+
+    // The section is kept in the url, so it can carry over from another trace.
+    const isAssistantOnMissingTrace =
+      isTraceMissing && activeSection === DetailsActionSection.AIAssistants;
 
     const showAgentGraph = !isLoading && Boolean(agentGraphData);
 
@@ -456,14 +487,21 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
           <ResizableHandle />
           <ResizablePanel id="data-viewer" defaultSize={60} minSize={30}>
             <div className="flex size-full flex-col">
-              <TraceDataToolbar
-                dataToView={dataToView}
-                setActiveSection={setActiveSection}
-                isLoading={isLoading}
-                hideAnnotateActions={hideAnnotateActions}
-              />
+              {!isMissingTraceSelected && (
+                <TraceDataToolbar
+                  dataToView={dataToView}
+                  setActiveSection={setActiveSection}
+                  isLoading={isLoading}
+                  hideAnnotateActions={hideAnnotateActions}
+                />
+              )}
               <div className="relative flex-auto overflow-hidden">
-                {isLoading || !dataToView ? (
+                {isMissingTraceSelected ? (
+                  <NoData
+                    message="No trace was received for this trace ID. Select a span to see its details."
+                    icon={null}
+                  />
+                ) : isLoading || !dataToView ? (
                   <TraceDataSkeleton />
                 ) : (
                   <TraceDataViewer
@@ -474,6 +512,7 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
                     setActiveSection={setActiveSection}
                     isSpansLazyLoading={isSpansLazyLoading}
                     search={search}
+                    spans={costSpans}
                     isErrorExpanded={showMcpHint ? isErrorOpen : undefined}
                     onErrorExpandedChange={
                       showMcpHint ? handleErrorExpandedChange : undefined
@@ -493,7 +532,8 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
           </ResizablePanel>
           {!isLoading &&
             Boolean(activeSection) &&
-            (canAnnotateTraceSpanThread || !isAnnotating) && (
+            (canAnnotateTraceSpanThread || !isAnnotating) &&
+            !isAssistantOnMissingTrace && (
               <>
                 <ResizableHandle />
                 <ResizablePanel
@@ -557,6 +597,7 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
           traceId={traceId}
           spanId={spanId}
           traceName={trace?.name}
+          isTraceMissing={isTraceMissing}
           traceType={traceType}
           threadId={trace?.thread_id}
           setThreadId={setThreadId}

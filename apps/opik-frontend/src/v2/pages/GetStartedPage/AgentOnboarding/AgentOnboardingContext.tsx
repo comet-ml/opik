@@ -13,11 +13,6 @@ import { useActiveWorkspaceName } from "@/store/AppStore";
 export const AGENT_ONBOARDING_KEY = "agent-onboarding";
 export const MANUAL_ONBOARDING_KEY = "manual-onboarding";
 
-export const AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY =
-  "onboarding-integrations-3-options";
-
-export const DEFAULT_ONBOARDING_FLOW = "manual";
-
 // Guided mobile onboarding A/B test (OPIK-7476 / PostHog experiment 387337).
 // On phones, "test" (Group B) gets the guided MobileOnboarding flow that steers
 // users to activate on desktop (no Run button); "control" (Group A) keeps the
@@ -34,7 +29,6 @@ export const GUIDED_MOBILE_ONBOARDING_VARIANTS = {
 export const TRACES_OLDEST_FIRST_SORTING = [{ id: "id", desc: false }];
 
 export const AGENT_ONBOARDING_STEPS = {
-  SELECT_INTENT: "select-intent",
   AGENT_NAME: "agent-name",
   CONNECT_AGENT: "connect-agent",
   DEMO_LOADING: "demo-loading",
@@ -44,6 +38,10 @@ export const AGENT_ONBOARDING_STEPS = {
 export type AgentOnboardingStep =
   | null
   | (typeof AGENT_ONBOARDING_STEPS)[keyof typeof AGENT_ONBOARDING_STEPS];
+
+const KNOWN_STEPS: AgentOnboardingStep[] = Object.values(
+  AGENT_ONBOARDING_STEPS,
+);
 
 export interface AgentOnboardingState {
   step: AgentOnboardingStep;
@@ -74,7 +72,7 @@ export const useAgentOnboarding = () => {
 };
 
 const DEFAULT_STATE: AgentOnboardingState = {
-  step: AGENT_ONBOARDING_STEPS.SELECT_INTENT,
+  step: AGENT_ONBOARDING_STEPS.AGENT_NAME,
   agentName: "",
 };
 
@@ -94,13 +92,15 @@ const AgentOnboardingProvider: React.FC<AgentOnboardingProviderProps> = ({
   const [transientStep, setTransientStep] =
     useState<AgentOnboardingStep | null>(null);
 
-  const currentStep = transientStep ?? persistedState.step;
+  const persistedStep = KNOWN_STEPS.includes(persistedState.step)
+    ? persistedState.step
+    : AGENT_ONBOARDING_STEPS.AGENT_NAME;
+  const currentStep = transientStep ?? persistedStep;
 
   const submitAnswer = useSubmitOnboardingAnswerMutation();
 
   useEffect(() => {
     if (
-      !currentStep ||
       currentStep === AGENT_ONBOARDING_STEPS.DONE ||
       currentStep === AGENT_ONBOARDING_STEPS.DEMO_LOADING
     )
@@ -132,7 +132,9 @@ const AgentOnboardingProvider: React.FC<AgentOnboardingProviderProps> = ({
           ? currentStep
           : "unknown";
 
-      submitAnswer.mutate({ answer: data.agentName, step: stepKey });
+      if (nextStep !== AGENT_ONBOARDING_STEPS.AGENT_NAME) {
+        submitAnswer.mutate({ answer: data.agentName, step: stepKey });
+      }
 
       if (nextStep === AGENT_ONBOARDING_STEPS.DEMO_LOADING) {
         setTransientStep(nextStep);

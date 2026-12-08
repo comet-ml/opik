@@ -88,9 +88,17 @@ A maintainer can run the E2E suite against your branch before merging. The skip 
 
 Dockerfiles are linted with [hadolint](https://github.com/hadolint/hadolint), which runs as a hook in the unified `🐙 Code Quality` workflow (and locally via pre-commit) on changed Dockerfiles. It uses hadolint's default rule set; the handful of intentionally-suppressed rules are annotated inline in each Dockerfile with a `# hadolint ignore=` comment and a reason. The hook runs hadolint via its Docker image, so it needs only Docker — no manual install. To run it directly on a single file: `docker run --rm -i ghcr.io/hadolint/hadolint < path/to/Dockerfile`.
 
+## Shell scripts
+
+Standalone shell scripts (`*.sh`) are linted with [ShellCheck](https://github.com/koalaman/shellcheck), which runs as a hook in the unified `🐙 Code Quality` workflow (and locally via pre-commit) on changed scripts; inline `run:` shell in workflows is covered separately by actionlint. It runs at ShellCheck's default severity (every finding, down to style). No rules are disabled repo-wide; a deliberate exception is a `# shellcheck disable=SCxxxx` directive next to the code, with a reason. The hook runs ShellCheck via its Docker image, so it needs only Docker — no manual install. To run it on a single file: `pre-commit run shellcheck --files path/to/script.sh` (or `shellcheck -x -P SCRIPTDIR path/to/script.sh` with a local install).
+
 ## Secret scanning
 
 Every commit is scanned for hardcoded secrets (API keys, tokens, credentials, private keys) with [betterleaks](https://github.com/betterleaks/betterleaks), the successor to gitleaks from the same maintainers. It runs as a hook locally via pre-commit and in the unified `🐙 Code Quality` workflow on every changed file. The pre-commit framework builds the pinned version from source, so no manual install is needed. The scan is offline and prints findings redacted.
+
+E2E report folders are also checked for the job's secrets before they are uploaded as artifacts (`.github/scripts/check_reports_for_secrets.py`, which reads every `SCAN_SECRET_*` variable of the step). Its unit tests run as a pre-commit hook whenever the script changes.
+
+A job that uses secrets and uploads artifacts must run that check first. The `🔒 artifact secret scan` hook (`scripts/check_workflow_artifact_secrets.py`) enforces it on every workflow change: a step with `id: secret-scan` before the first upload, a `SCAN_SECRET_<NAME>` env entry for every secret the job references, every upload path passed to the check, an `if:` on the scan step such as `failure()`, and each upload's `if:` set to that condition `&& steps.secret-scan.outcome == 'success'` (more conditions can follow with `&&`). Such a job can't cache a path unless it is listed with a reason under `caches`, because the check can't gate a cache save and pull requests can restore caches saved on `main`. A job that should skip the check needs an entry with a reason in [`.github/artifact-secret-scan.yml`](.github/artifact-secret-scan.yml). The hook runs in the unified `🐙 Code Quality` workflow and locally via pre-commit (`make hooks` once per clone); pre-commit installs its `pyyaml` dependency itself.
 
 - **If it flags a real secret**, remove it, and rotate it if it was ever pushed anywhere. Don't allowlist it.
 - **To run it yourself**, use `pre-commit run betterleaks --files <paths>`, or `pre-commit run betterleaks --all-files` for the whole tree.
@@ -102,7 +110,7 @@ Every commit is scanned for hardcoded secrets (API keys, tokens, credentials, pr
 
 ## SQL query construction (Java backend)
 
-Production Java under `apps/opik-backend/src/main/java/` is scanned with [semgrep](https://semgrep.dev/) for SQL assembled by string formatting, as a hook in the unified `🐙 Code Quality` workflow (and locally via pre-commit). The rules live in [`.semgrep/`](.semgrep/), with the conventions they enforce documented in [`.agents/rules/security.mdc`](.agents/rules/security.mdc) and the backend skill.
+Production Java under `apps/opik-backend/src/main/java/` is scanned with [semgrep](https://semgrep.dev/) for SQL assembled by string formatting, as a hook in the unified `🐙 Code Quality` workflow (and locally via pre-commit). The rules live in [`.semgrep/`](.semgrep/), with the conventions they enforce documented in the root [`AGENTS.md`](AGENTS.md) (Security & Configuration) and the backend skill.
 
 ## OpenAPI spec resolution (Java backend)
 
@@ -166,7 +174,37 @@ from the single root `.pre-commit-config.yaml` (the source of truth for which ch
 
 ## Agent/editor setup
 
-- Cursor compatibility: `make cursor` (`.cursor -> .agents`)
-- Codex compatibility: `make codex` (`.codex -> .agents`, generates `AGENTS.override.md` from `.agents/rules/*.mdc`)
-- Claude sync: `make claude` (syncs `.agents` to `.claude`)
+Claude Code, Cursor, Codex and other coding agents read the committed files below directly. There is nothing to
+install, generate or sync, and it works the same in every clone and git worktree.
+
+| What | Where | Read by |
+|---|---|---|
+| Guidance | `AGENTS.md` at the root and in each module; `CLAUDE.md` beside each is a symlink to it | every agent (Claude Code through `CLAUDE.md`) |
+| Skills, including workflows run by name (`/create-pr`) | `.agents/skills/<name>/SKILL.md`; `.claude/skills` is a symlink to it | Codex, Cursor, Copilot and others natively, Claude Code through the link |
+| Subagents | `.claude/agents/` | Claude Code and Cursor |
+| MCP servers | `.mcp.json`; `.cursor/mcp.json` is a symlink to it | Claude Code and Cursor |
+
+- Adding a module guide: create `AGENTS.md`, then `ln -s AGENTS.md CLAUDE.md` beside it. The `claude-md-links`
+  pre-commit hook checks the pair. Symlinks need `git config core.symlinks true` (on Windows, Developer Mode too).
+- MCP servers (named `opik-*`, package versions pinned): Atlassian (Jira), Sentry and Notion are the vendors' remote servers with OAuth: sign in once with
+  `/mcp` in Claude Code (Cursor asks on first use). Slack's official server needs a registered Slack app, so it is
+  not in `.mcp.json`: connect it in your agent (Claude Code: the Slack plugin), see `.agents/docs/SLACK_MCP_SETUP.md`.
+  GitHub goes through the `gh` CLI. No MCP server needs a token; never write one into `.mcp.json`: it is committed.
+- Claude Code asks once per checkout before it starts the servers in `.mcp.json`, and a repo cannot approve its own
+  servers. To approve them once for every clone and worktree, add this to your own `~/.claude/settings.json`:
+  `"enabledMcpjsonServers": ["opik-atlassian", "opik-chrome-devtools", "opik-context7", "opik-notion", "opik-playwright", "opik-playwright-test", "opik-sentry"]`. The `opik-` prefix keeps this from approving another repo's servers. For a personal server or override, use
+  `claude mcp add --scope local` or your own `~/.cursor/mcp.json`.
+- Personal skills, agents and instructions do not go in the repo: use `~/.claude/` (or your tool's user folder)
+  and `CLAUDE.local.md`, which is git-ignored.
+- **Before you pull this change** (git treats these files as ignored, so it replaces them without a warning):
+  - a `CLAUDE.md` you wrote yourself: move it to `CLAUDE.local.md`; the pull replaces it with a symlink;
+  - personal MCP servers in `.mcp.json`: re-add them with `claude mcp add --scope local …`; the committed file replaces it;
+  - personal skills in `.claude/skills/`: move them to `~/.claude/skills/`; the folder becomes a symlink;
+  - personal agents in `.claude/agents/`: move them to `~/.claude/agents/`; they would show as untracked, and
+    `git add -A` would commit them.
+
+  After the pull, delete the leftovers that agents would still load:
+  `rm -rf .claude/rules .claude/commands .agents/generated AGENTS.override.md`.
+- Claude Code worktrees under `.claude/worktrees/` also load the main checkout's root guide, because Claude Code reads
+  `CLAUDE.md` from every parent folder. It is the same guide unless your branch changes it.
 - Git hooks: `make hooks` (installs the pre-commit framework hook; see Code quality above)

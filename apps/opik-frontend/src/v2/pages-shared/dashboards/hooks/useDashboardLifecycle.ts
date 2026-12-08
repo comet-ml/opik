@@ -10,6 +10,7 @@ import { widgetResolver } from "@/v2/pages-shared/dashboards/widgets/widgetRegis
 import {
   useDashboardPersistence,
   DashboardSaveStatus,
+  trackDashboardOpened,
 } from "./useDashboardPersistence";
 import {
   Dashboard,
@@ -19,12 +20,14 @@ import {
 } from "@/types/dashboard";
 import { isTemplateId } from "@/lib/dashboard/utils";
 import { TEMPLATE_LIST } from "@/lib/dashboard/templates";
+import useViewWidgetArtifact from "@/v2/pages-shared/dashboards/widgets/ViewWidget/useViewWidgetArtifact";
 
 interface UseDashboardLifecycleParams {
   dashboardId: string | null;
   enabled?: boolean;
   scope?: DASHBOARD_SCOPE;
   readOnly?: boolean;
+  projectId?: string;
 }
 
 interface UseDashboardLifecycleReturn {
@@ -38,6 +41,7 @@ export const useDashboardLifecycle = ({
   enabled = true,
   scope,
   readOnly = false,
+  projectId,
 }: UseDashboardLifecycleParams): UseDashboardLifecycleReturn => {
   const isTemplate = isTemplateId(dashboardId);
 
@@ -107,9 +111,19 @@ export const useDashboardLifecycle = ({
   ]);
 
   useEffect(() => {
+    if (!enabled || !templateDashboard) return;
+    trackDashboardOpened(
+      { ...templateDashboard, project_id: projectId },
+      templateDashboard.config,
+    );
+  }, [enabled, templateDashboard, projectId]);
+
+  useEffect(() => {
     setWidgetResolver(widgetResolver);
     return () => setWidgetResolver(null);
   }, [setWidgetResolver]);
+
+  useViewWidgetArtifact(enabled && !readOnly && !isTemplate);
 
   if (isTemplate) {
     return {

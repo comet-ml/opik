@@ -21,6 +21,11 @@ public enum GuardrailTrainingRunStatus {
     @JsonValue
     private final String value;
 
+    /** Whether the run ended: a final row is never written again. */
+    public boolean isFinal() {
+        return this == COMPLETED || this == FAILED || this == CANCELLED;
+    }
+
     @JsonCreator
     public static GuardrailTrainingRunStatus fromString(String value) {
         return Arrays.stream(values())

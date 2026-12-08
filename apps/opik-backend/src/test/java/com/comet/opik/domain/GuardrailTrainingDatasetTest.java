@@ -49,16 +49,16 @@ class GuardrailTrainingDatasetTest {
     @Test
     @DisplayName("Rows within the limits, blank lines skipped, are valid")
     void validateWhenValidPasses() {
-        assertThatCode(() -> DATASET.validate(lines(rows(5, "yes"), "", rows(15, "no"), "")))
+        assertThatCode(() -> DATASET.read(lines(rows(5, "yes"), "", rows(15, "no"), "")))
                 .doesNotThrowAnyException();
     }
 
     @Test
     @DisplayName("A byte-order mark at the start is not part of the first row; anywhere else it is")
     void validateWhenByteOrderMarkFirstSkipsIt() {
-        assertThatCode(() -> DATASET.validate(lines("\uFEFF" + rows(5, "yes"), rows(15, "no"))))
+        assertThatCode(() -> DATASET.read(lines("\uFEFF" + rows(5, "yes"), rows(15, "no"))))
                 .doesNotThrowAnyException();
-        assertThatThrownBy(() -> DATASET.validate(lines(rows(5, "yes"), rows(15, "no"),
+        assertThatThrownBy(() -> DATASET.read(lines(rows(5, "yes"), rows(15, "no"),
                 "\uFEFF{\"text\": \"t\", \"label\": \"no\"}")))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
@@ -70,7 +70,7 @@ class GuardrailTrainingDatasetTest {
     void validateWhenWindowsLineEndsPasses() {
         var file = String.join("\r\n", rows(5, "yes"), rows(15, "no")).replace("\n", "\r\n");
 
-        assertThatCode(() -> DATASET.validate(new ByteArrayInputStream(file.getBytes(StandardCharsets.UTF_8))))
+        assertThatCode(() -> DATASET.read(new ByteArrayInputStream(file.getBytes(StandardCharsets.UTF_8))))
                 .doesNotThrowAnyException();
     }
 
@@ -80,7 +80,7 @@ class GuardrailTrainingDatasetTest {
         // Twelve characters per escaped character of the longest text, and more: no row could be this long.
         var hugeLine = "x".repeat(12_000 * 12 + 2_000);
 
-        assertThatThrownBy(() -> DATASET.validate(lines(rows(5, "yes"), rows(15, "no"), hugeLine)))
+        assertThatThrownBy(() -> DATASET.read(lines(rows(5, "yes"), rows(15, "no"), hugeLine)))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
                                 .containsExactly("the line is longer than any valid row, line '21'"));
@@ -91,7 +91,7 @@ class GuardrailTrainingDatasetTest {
     void validateUsesTheConfiguredLimits() {
         var dataset = new GuardrailTrainingDataset(config(1, 2, 3, 2, 4));
 
-        assertThatThrownBy(() -> dataset.validate(lines(
+        assertThatThrownBy(() -> dataset.read(lines(
                 "{\"text\": \"abc\", \"label\": \"yes\"}",
                 "{\"text\": \"abcd\", \"label\": \"yes\"}",
                 "{\"text\": \"abcd\", \"label\": \"yes\"}",
@@ -119,7 +119,7 @@ class GuardrailTrainingDatasetTest {
             }
         };
 
-        assertThatThrownBy(() -> DATASET.validate(endless))
+        assertThatThrownBy(() -> DATASET.read(endless))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
                                 .containsExactly("the file is larger than 50 MB"));
@@ -140,7 +140,7 @@ class GuardrailTrainingDatasetTest {
             }
         };
 
-        assertThatThrownBy(() -> DATASET.validate(endless))
+        assertThatThrownBy(() -> DATASET.read(endless))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
                                 .containsExactly("the file is larger than 50 MB"));
@@ -155,7 +155,7 @@ class GuardrailTrainingDatasetTest {
         System.arraycopy(rows, 0, file, 0, rows.length);
         System.arraycopy(latin1, 0, file, rows.length, latin1.length);
 
-        assertThatThrownBy(() -> DATASET.validate(new ByteArrayInputStream(file)))
+        assertThatThrownBy(() -> DATASET.read(new ByteArrayInputStream(file)))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
                                 .containsExactly("the file is not valid UTF-8"));
@@ -166,10 +166,10 @@ class GuardrailTrainingDatasetTest {
     void validateCountsTextLengthInCharacters() {
         var emoji = "\uD83D\uDE00";
 
-        assertThatCode(() -> DATASET.validate(lines(rows(5, "yes"), rows(15, "no"),
+        assertThatCode(() -> DATASET.read(lines(rows(5, "yes"), rows(15, "no"),
                 "{\"text\": \"%s\", \"label\": \"no\"}".formatted(emoji.repeat(12_000)))))
                 .doesNotThrowAnyException();
-        assertThatThrownBy(() -> DATASET.validate(lines(rows(5, "yes"), rows(15, "no"),
+        assertThatThrownBy(() -> DATASET.read(lines(rows(5, "yes"), rows(15, "no"),
                 "{\"text\": \"%s\", \"label\": \"no\"}".formatted(emoji.repeat(12_001)))))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
@@ -181,7 +181,7 @@ class GuardrailTrainingDatasetTest {
     void validateWhenManyProblemsListsTheFirstTwenty() {
         var badRows = IntStream.range(0, 25).mapToObj(index -> "not json").toArray(String[]::new);
 
-        assertThatThrownBy(() -> DATASET.validate(lines(rows(5, "yes"), rows(15, "no"),
+        assertThatThrownBy(() -> DATASET.read(lines(rows(5, "yes"), rows(15, "no"),
                 String.join("\n", badRows))))
                 .isInstanceOfSatisfying(BadRequestException.class, exception -> {
                     var errors = ((ErrorMessage) exception.getResponse().getEntity()).errors();
@@ -194,7 +194,7 @@ class GuardrailTrainingDatasetTest {
     @Test
     @DisplayName("The file's own problems come before its lines'")
     void validateWhenFileAndLineProblemsListsTheFileFirst() {
-        assertThatThrownBy(() -> DATASET.validate(lines(rows(5, "yes"), "not json")))
+        assertThatThrownBy(() -> DATASET.read(lines(rows(5, "yes"), "not json")))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
                                 .containsExactly(
@@ -209,9 +209,20 @@ class GuardrailTrainingDatasetTest {
             "{\"text\": \"a\", \"label\": \"yes\"} and more"})
     @DisplayName("A line with anything after its row is not a row")
     void validateWhenTrailingContentReportsTheLine(String line) {
-        assertThatThrownBy(() -> DATASET.validate(lines(rows(5, "yes"), rows(15, "no"), line)))
+        assertThatThrownBy(() -> DATASET.read(lines(rows(5, "yes"), rows(15, "no"), line)))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
                                 .containsExactly("not a JSON object, line '21'"));
+    }
+
+    @Test
+    void readReturnsTheValidRowsOnePerLineWithoutTheByteOrderMarkAndBlankLinesAndCountsThem() {
+        var content = DATASET.read(lines("\uFEFF" + rows(5, "yes"), "", rows(15, "no"), ""));
+
+        var expected = "%s\n%s\n".formatted(rows(5, "yes"), rows(15, "no")).getBytes(StandardCharsets.UTF_8);
+        assertThat(content).usingRecursiveComparison()
+                .isEqualTo(new GuardrailTrainingDataset.Content(expected, 5, 15));
+        assertThat(content.stats())
+                .isEqualTo(new GuardrailTrainingRunMetadata.DatasetStats(20, 5, 15, (long) expected.length));
     }
 }

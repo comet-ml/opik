@@ -77,7 +77,6 @@ jobs:
       - name: Notify Release-n-Deploy-Agent
         if: ${{ inputs.resumeUrl != '' }}
         env:
-          INPUTS_JSON: ${{ toJSON(inputs) }}
           RESUME_URL: ${{ inputs.resumeUrl }}
           RELEASE_VERSION: ${{ needs.trigger-release.outputs.version }}
           RELEASE_STATUS: ${{ steps.status.outputs.status }}
@@ -92,9 +91,6 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           ACTOR: ${{ github.actor }}
         run: |
-          echo "All inputs: ${INPUTS_JSON}"
-          echo "resumeUrl input: '${RESUME_URL}'"
-
           echo "📦 Release completed with version: ${RELEASE_VERSION}"
           echo "Status: ${RELEASE_STATUS}, Conclusion: ${RELEASE_CONCLUSION}"
 

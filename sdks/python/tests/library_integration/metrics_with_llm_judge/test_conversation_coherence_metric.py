@@ -25,11 +25,6 @@ def real_model_conversation():
             "role": "assistant",
             "content": "Great! I recommend checking airlines like Delta, United, or JetBlue for flights to New York next weekend. For hotels, what's your budget range and preferred location in New York?",
         },
-        {"role": "user", "content": "Around $200 per night, preferably in Manhattan."},
-        {
-            "role": "assistant",
-            "content": "For Manhattan hotels around $200/night, you might want to look at options like Hotel Beacon, Pod 51, or CitizenM Times Square. These are well-rated options in that price range. Would you like more specific recommendations for any of these?",
-        },
     ]
 
 
@@ -39,7 +34,7 @@ async def test_conversation_coherence_metric_async(real_model_conversation):
     os.environ["SSL_CERT_FILE"] = certifi.where()
 
     metric = conversational_coherence.ConversationalCoherenceMetric(
-        track=False, window_size=5, reasoning_effort="minimal"
+        track=False, window_size=5, reasoning_effort="none"
     )  # Uses default model
     result = await metric.ascore(real_model_conversation)
 

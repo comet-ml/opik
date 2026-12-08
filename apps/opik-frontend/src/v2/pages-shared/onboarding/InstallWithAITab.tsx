@@ -3,70 +3,113 @@ import { useUserApiKey, useActiveWorkspaceName } from "@/store/AppStore";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import TimelineStep from "@/shared/TimelineStep/TimelineStep";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
-import claudeCodeLogo from "/images/integrations/claude_code.svg";
-import codexLogo from "/images/integrations/codex.svg";
-import cursorLogo from "/images/integrations/cursor.svg";
-import { INSTALL_OPIK_SKILLS_COMMAND } from "@/constants/shared";
-import AgentCopyButtons from "@/v2/pages-shared/onboarding/AgentCopyButtons";
+import { BASE_API_URL } from "@/api/api";
+import { maskAPIKey } from "@/lib/utils";
+import { OpikEvent } from "@/lib/analytics/tracking";
+import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
+import SetupProgressSteps, {
+  SetupProgress,
+  isSetupStarted,
+} from "@/v2/pages-shared/onboarding/SetupProgressSteps";
+import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
+
+const OPIK_CLOUD_API_URL = "https://www.comet.com/opik/api";
+const OPIK_INSTRUMENT_SKILL_URL =
+  "https://raw.githubusercontent.com/comet-ml/opik-skills/main/skills/opik-instrument/SKILL.md";
+
+type InstrumentPromptSettings = {
+  workspaceName: string;
+  projectName: string;
+  apiKey?: string;
+};
+
+const buildInstrumentPrompt = ({
+  workspaceName,
+  projectName,
+  apiKey,
+}: InstrumentPromptSettings) => {
+  const apiUrl = new URL(BASE_API_URL, window.location.origin).toString();
+
+  return [
+    "Add Opik tracing to my agent and confirm that a trace reaches Opik.",
+    "",
+    "1. If this folder is not my agent's project, ask me for the project folder before you change anything.",
+    `2. Use your opik-instrument skill if you have it. If not, read it at ${OPIK_INSTRUMENT_SKILL_URL}. Follow it with these Opik settings:`,
+    ...(apiKey ? [`OPIK_API_KEY=${apiKey}`] : []),
+    `OPIK_WORKSPACE=${workspaceName}`,
+    ...(projectName ? [`OPIK_PROJECT_NAME=${projectName}`] : []),
+    ...(apiUrl !== OPIK_CLOUD_API_URL ? [`OPIK_URL_OVERRIDE=${apiUrl}`] : []),
+  ].join("\n");
+};
 
 interface InstallWithAITabProps {
   traceReceived: boolean;
   agentName?: string;
   showTraceStep?: boolean;
+  progress?: SetupProgress;
+  onPromptAction?: () => void;
 }
 
 const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
   traceReceived,
   agentName = "",
   showTraceStep = true,
+  progress,
+  onPromptAction,
 }) => {
   const apiKey = useUserApiKey();
   const workspaceName = useActiveWorkspaceName();
+  const trackOnboardingEvent = useTrackOnboardingEvent();
 
-  const projectPart = agentName ? `, project name "${agentName}"` : "";
-  const prompt = `Instrument my agent with Opik using the /opik-instrument command. Make sure you use workspace "${workspaceName}"${projectPart} and API key "${
-    apiKey ?? "<YOUR_API_KEY>"
-  }".`;
+  const prompt = buildInstrumentPrompt({
+    workspaceName,
+    projectName: agentName,
+    apiKey,
+  });
+  const handleSnippetCopy = () => {
+    trackOnboardingEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, {
+      action: "copy_snippet",
+    });
+    onPromptAction?.();
+  };
+
+  const displayedPrompt = buildInstrumentPrompt({
+    workspaceName,
+    projectName: agentName,
+    apiKey: apiKey && maskAPIKey(apiKey),
+  });
 
   return (
     <div className="flex flex-col gap-4 px-1">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="comet-body-s-accented">Works with</span>
-        <div className="flex items-center gap-1.5 rounded border px-2 py-1">
-          <img src={claudeCodeLogo} alt="Claude Code" className="size-4" />
-          <span className="comet-body-xs-accented">Claude Code</span>
-        </div>
-        <div className="flex items-center gap-1.5 rounded border px-2 py-1">
-          <img src={codexLogo} alt="Codex" className="size-4" />
-          <span className="comet-body-xs-accented">Codex</span>
-        </div>
-        <div className="flex items-center gap-1.5 rounded border px-2 py-1">
-          <img src={cursorLogo} alt="Cursor" className="size-4" />
-          <span className="comet-body-xs-accented">Cursor</span>
-        </div>
-        <span className="comet-body-xs text-muted-slate">+34 more</span>
-      </div>
-
-      <AgentCopyButtons agentName={agentName} />
-
       <div className="flex flex-col">
-        <TimelineStep number={1}>
+        <TimelineStep
+          number={1}
+          isLast={!showTraceStep}
+          completed={progress && isSetupStarted(progress)}
+        >
           <div className="flex flex-col gap-2.5">
-            <h4 className="comet-body-s-accented">Add the Opik skill</h4>
-            <CodeSnippet title="Terminal" code={INSTALL_OPIK_SKILLS_COMMAND} />
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="comet-body-s-accented">
+                Give this prompt to your coding agent
+              </h4>
+              <div className="-my-1">
+                <OpenPromptButton prompt={prompt} onAction={onPromptAction} />
+              </div>
+            </div>
+            <CodeSnippet
+              title="Prompt"
+              code={displayedPrompt}
+              copyText={prompt}
+              onCopy={handleSnippetCopy}
+            />
           </div>
         </TimelineStep>
 
-        <TimelineStep number={2} isLast={!showTraceStep}>
-          <div className="flex flex-col gap-2.5">
-            <h4 className="comet-body-s-accented">
-              Open your coding agent and paste this prompt
-            </h4>
-            <CodeSnippet title="Prompt" code={prompt} />
-          </div>
-        </TimelineStep>
+        {showTraceStep && progress && (
+          <SetupProgressSteps progress={progress} />
+        )}
 
-        {showTraceStep && (
+        {showTraceStep && !progress && (
           <TimelineStep isLast completed={traceReceived}>
             <div className="flex flex-col gap-1">
               <h4 className="comet-body-s-accented text-primary">

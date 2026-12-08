@@ -44,7 +44,7 @@ jobs:
           python-version: '3.11'
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Install Opik Optimizer SDK (for Fern docs)
         run: |
@@ -92,11 +92,24 @@ jobs:
           git add apps/opik-documentation/documentation/fern/docs-v2/development/optimization-runs/advanced/api_reference.mdx
           git commit -m "[NA] [SDK] [DOCS] Update automatically OpenAPI spec and Fern code"
 
+      # comet-ci App token: checks don't run on a PR that GITHUB_TOKEN opens.
+      - name: Mint comet-ci App token
+        id: app-token
+        if: steps.check_changes.outputs.has_changes == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          owner: comet-ml
+          repositories: opik
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Create Pull Request
         if: steps.check_changes.outputs.has_changes == 'true'
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
         with:
-          token: ${{ secrets.COMET_ACTION_CREATE_PR }}
+          token: ${{ steps.app-token.outputs.token }}
           branch: ${{ env.BRANCH_NAME }}
           title: "[NA] [SDK] [DOCS] Update automatically OpenAPI spec and Fern code"
           body: |

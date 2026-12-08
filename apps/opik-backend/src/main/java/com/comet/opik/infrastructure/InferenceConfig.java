@@ -119,6 +119,10 @@ public class InferenceConfig {
         /** Job ids in one status call. */
         @JsonProperty
         @Min(1) private int maxStatusJobIds;
+
+        /** Run ids in one training runs status call; the contract takes at most 1,000. */
+        @JsonProperty
+        @Min(1) @Max(1_000) private int maxStatusRunIds;
     }
 
     @Data

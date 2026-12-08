@@ -25,7 +25,7 @@ const handleError = (
   rootTracer.span({
     ...observationData,
     endTime: new Date(),
-    type: OpikSpanType.General,
+    type: OpikSpanType.Llm,
     errorInfo: {
       message: error.message,
       exceptionType: error.name,
@@ -100,11 +100,14 @@ const wrapMethod = <T extends GenericMethod>(
       const wrappedPromise = res
         .then((result) => {
           if (isAsyncIterable(result)) {
-            return wrapAsyncIterable(
+            return keepStream(
               result,
-              rootTracer,
-              hasUserProvidedParent,
-              observationData
+              wrapAsyncIterable(
+                result,
+                rootTracer,
+                hasUserProvidedParent,
+                observationData
+              )
             );
           }
 
@@ -126,7 +129,7 @@ const wrapMethod = <T extends GenericMethod>(
             endTime: new Date(),
             usage,
             model: modelFromResponse || observationData.model,
-            type: OpikSpanType.General,
+            type: OpikSpanType.Llm,
             metadata: latestMetadata,
           });
 
@@ -141,7 +144,7 @@ const wrapMethod = <T extends GenericMethod>(
           throw err;
         });
 
-      return wrappedPromise;
+      return keepWithResponse(res, wrappedPromise);
     }
 
     return res as ReturnType<T>;
@@ -149,6 +152,58 @@ const wrapMethod = <T extends GenericMethod>(
     handleError(error as Error, rootTracer, observationData);
     throw error;
   }
+};
+
+type WithResponse = () => Promise<{
+  response: Response;
+  request_id?: string | null;
+}>;
+
+// OpenAI methods return an APIPromise, whose `withResponse()` gives the raw
+// HTTP response next to the data. `.then()` returns a plain Promise without
+// it, so add it back on the traced promise.
+const keepWithResponse = <P extends Promise<unknown>>(
+  original: Promise<unknown> & { withResponse?: WithResponse },
+  traced: P
+): P => {
+  const withResponse = original.withResponse?.bind(original);
+  if (!withResponse) {
+    return traced;
+  }
+
+  return Object.assign(traced, {
+    withResponse: async () => {
+      const [data, { response, request_id }] = await Promise.all([
+        traced,
+        withResponse(),
+      ]);
+      return { data, response, request_id };
+    },
+  });
+};
+
+type StreamClass = new (
+  iterator: () => AsyncIterator<unknown>,
+  controller: AbortController
+) => AsyncIterable<unknown>;
+
+// `create({ stream: true })` resolves to an OpenAI `Stream`, which also has
+// `controller`, `tee()` and `toReadableStream()`. Return a stream of the same
+// class that reads the traced chunks, so those keep working and stay traced.
+const keepStream = (
+  original: AsyncIterable<unknown>,
+  traced: AsyncIterable<unknown>
+): AsyncIterable<unknown> => {
+  const { controller, tee } = original as {
+    controller?: unknown;
+    tee?: unknown;
+  };
+  if (!(controller instanceof AbortController) || typeof tee !== "function") {
+    return traced;
+  }
+
+  const OpenAIStream = original.constructor as StreamClass;
+  return new OpenAIStream(() => traced[Symbol.asyncIterator](), controller);
 };
 
 type ChunkUsage =
@@ -224,46 +279,57 @@ function wrapAsyncIterable<T>(
     let usage: ChunkUsage = undefined;
     let outputFromChunks = null;
     let observationData = { ...initialObservationData };
+    let failed = false;
 
-    for await (const rawChunk of iterable) {
-      completionStartTime = completionStartTime ?? new Date();
+    try {
+      for await (const rawChunk of iterable) {
+        completionStartTime = completionStartTime ?? new Date();
 
-      const {
-        output,
-        usage: chunkUsage,
-        chunkData,
-        updatedObservationData,
-      } = processResponseChunk(rawChunk, observationData);
+        const {
+          output,
+          usage: chunkUsage,
+          chunkData,
+          updatedObservationData,
+        } = processResponseChunk(rawChunk, observationData);
 
-      if (output) outputFromChunks = output;
-      if (chunkUsage) usage = chunkUsage;
-      observationData = updatedObservationData;
+        if (output) outputFromChunks = output;
+        if (chunkUsage) usage = chunkUsage;
+        observationData = updatedObservationData;
 
-      if (chunkData.isToolCall) {
-        toolCallChunks = [...toolCallChunks, ...chunkData.data];
-        if (chunkData.text) textChunks = [...textChunks, chunkData.text];
-      } else {
-        textChunks = [...textChunks, chunkData.data as string];
+        if (chunkData.isToolCall) {
+          toolCallChunks = [...toolCallChunks, ...chunkData.data];
+          if (chunkData.text) textChunks = [...textChunks, chunkData.text];
+        } else {
+          textChunks = [...textChunks, chunkData.data as string];
+        }
+
+        yield rawChunk;
       }
+    } catch (error) {
+      failed = true;
+      handleError(error as Error, rootTracer, observationData);
+      throw error;
+    } finally {
+      // Also runs when the caller stops reading early (`break`), so the span
+      // keeps what was streamed up to that point.
+      if (!failed) {
+        const finalOutput =
+          outputFromChunks ?? buildStreamOutput(textChunks, toolCallChunks);
 
-      yield rawChunk;
-    }
+        const usageData = parseUsage({ usage });
 
-    const finalOutput =
-      outputFromChunks ?? buildStreamOutput(textChunks, toolCallChunks);
+        rootTracer.span({
+          ...observationData,
+          output: finalOutput,
+          endTime: new Date(),
+          type: OpikSpanType.Llm,
+          usage: usageData,
+        });
 
-    const usageData = parseUsage({ usage });
-
-    rootTracer.span({
-      ...observationData,
-      output: finalOutput,
-      endTime: new Date(),
-      type: OpikSpanType.General,
-      usage: usageData,
-    });
-
-    if (!hasUserProvidedParent) {
-      rootTracer.update({ output: finalOutput, endTime: new Date() });
+        if (!hasUserProvidedParent) {
+          rootTracer.update({ output: finalOutput, endTime: new Date() });
+        }
+      }
     }
   }
 

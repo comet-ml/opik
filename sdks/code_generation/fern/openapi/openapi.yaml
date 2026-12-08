@@ -94,6 +94,8 @@ tags:
   description: Local runner management endpoints
 - name: Manual Evaluation
   description: "Manual evaluation resources for traces, threads, and spans"
+- name: Model Prices
+  description: Custom model prices of the workspace's organization
 - name: Ollama
   description: Ollama provider configuration endpoints with OpenAI-compatible API
     support.
@@ -1886,7 +1888,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
         "429":
-          description: Too many queries; retry after the Retry-After delay
+          description: "Too many queries, or too many running at once in this workspace;\
+            \ retry after the Retry-After delay"
           content:
             application/json:
               schema:
@@ -2730,6 +2733,12 @@ paths:
           type: integer
           format: int32
           default: 1000
+      - name: trace_id
+        in: query
+        schema:
+          type: string
+          description: Only the logs about this trace
+          format: uuid
       responses:
         "200":
           description: Automation rule evaluator logs resource
@@ -2737,6 +2746,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LogPage"
+  /v1/private/automations/evaluators/traces/{trace_id}/scoring-statuses:
+    get:
+      tags:
+      - Automation rule evaluators
+      summary: Get why rules have not scored a trace
+      description: "Get, per rule, why an experiment trace has no score from it yet:\
+        \ retrying, failed or skipped. A rule with no entry has scored the trace or\
+        \ not reported on it"
+      operationId: getOnlineScoringStatuses
+      parameters:
+      - name: trace_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: Online scoring statuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnlineScoringStatusList"
   /v1/private/chat/completions:
     post:
       tags:
@@ -2923,10 +2955,11 @@ paths:
       tags:
       - Dashboards
       summary: Run a saved widget query
-      description: Runs the query saved on an Ollie chart widget of this dashboard
-        over the given date range and returns its rows. The query is read from the
-        saved widget; the request carries no SQL. Returns 501 when Ollie or Custom
-        Charts is not enabled for the workspace.
+      description: "Runs the query saved on an Ollie chart widget of this dashboard,\
+        \ or the query of the given input of the view version a view widget pins,\
+        \ over the given date range and returns its rows. The query is read from the\
+        \ saved widget; the request carries no SQL. Returns 501 when Ollie or Custom\
+        \ Charts is not enabled for the workspace."
       operationId: runDashboardWidgetQuery
       parameters:
       - name: dashboardId
@@ -5083,15 +5116,16 @@ paths:
       tags:
       - Guardrail models
       summary: Create guardrail model
-      description: Create a guardrail model and start its first training run from
-        a labelled JSONL file
+      description: Create a guardrail model from its config and start its first training
+        run from a labelled JSONL file; a rule can use the model once a training run
+        completes
       operationId: createGuardrailModel
       requestBody:
         content:
           multipart/form-data:
             schema:
               required:
-              - description
+              - config
               - file
               - name
               type: object
@@ -5104,6 +5138,10 @@ paths:
                   maxLength: 1000
                   minLength: 0
                   type: string
+                  description: A note for people on what the model is for; the classifier
+                    never sees it
+                config:
+                  $ref: "#/components/schemas/GuardrailModelConfig"
                 file:
                   type: object
                   description: "JSON Lines in UTF-8, one {\"text\": \"...\", \"label\"\
@@ -5236,7 +5274,9 @@ paths:
       tags:
       - Guardrail models
       summary: Update guardrail model
-      description: Update a guardrail model's description; its name never changes
+      description: "Update a guardrail model's description, its config or both; what\
+        \ is absent stays as it is, a blank description removes it, and the name never\
+        \ changes. A new config applies from the next check, with no retrain"
       operationId: updateGuardrailModel
       parameters:
       - name: id
@@ -5560,8 +5600,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
         "403":
-          description: "The caller lacks the workspace settings permission, or guardrails\
-            \ are not enabled for this deployment or the workspace's organization"
+          description: "The caller lacks the guardrail policy update permission, or\
+            \ guardrails are not enabled for this deployment or the workspace's organization"
           content:
             application/json:
               schema:
@@ -5661,8 +5701,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
         "403":
-          description: "The caller lacks the workspace settings permission, or guardrails\
-            \ are not enabled for this deployment or the workspace's organization"
+          description: "The caller lacks the guardrail policy update permission, or\
+            \ guardrails are not enabled for this deployment or the workspace's organization"
           content:
             application/json:
               schema:
@@ -5715,8 +5755,8 @@ paths:
         "204":
           description: No Content
         "403":
-          description: "The caller lacks the workspace settings permission, or guardrails\
-            \ are not enabled for this deployment or the workspace's organization"
+          description: "The caller lacks the guardrail policy update permission, or\
+            \ guardrails are not enabled for this deployment or the workspace's organization"
           content:
             application/json:
               schema:
@@ -5965,10 +6005,11 @@ paths:
       tags:
       - Insights Views
       summary: Run a saved widget query
-      description: Runs the query saved on an Ollie chart widget of this insights
-        view over the given date range and returns its rows. The query is read from
-        the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom
-        Charts is not enabled for the workspace.
+      description: "Runs the query saved on an Ollie chart widget of this insights\
+        \ view, or the query of the given input of the view version a view widget\
+        \ pins, over the given date range and returns its rows. The query is read\
+        \ from the saved widget; the request carries no SQL. Returns 501 when Ollie\
+        \ or Custom Charts is not enabled for the workspace."
       operationId: runInsightsViewWidgetQuery
       parameters:
       - name: insightsViewId
@@ -6179,6 +6220,22 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/llm-provider-key/openrouter/region:
+    get:
+      tags:
+      - LlmProviderKey
+      summary: Get the workspace's OpenRouter region
+      description: "Get the OpenRouter region the workspace's OpenRouter requests\
+        \ go to, from its OpenRouter provider's base_url or the server's default OpenRouter\
+        \ URL"
+      operationId: getOpenRouterRegion
+      responses:
+        "200":
+          description: OpenRouter region
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenRouterRegionResponse"
   /v1/private/llm-provider-key/auth-config/test:
     post:
       tags:
@@ -6938,6 +6995,147 @@ paths:
                 $ref: "#/components/schemas/ErrorMessage"
         "404":
           description: Not Found - Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/model-prices:
+    get:
+      tags:
+      - Model Prices
+      summary: Find model prices
+      description: The organization's price rows and the list version; an empty list
+        at version 0 when the workspace has no organization
+      operationId: findModelPrices
+      responses:
+        "200":
+          description: Model prices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomModelPriceList"
+        "503":
+          description: "Custom model prices are disabled, or the organization could\
+            \ not be looked up"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+    put:
+      tags:
+      - Model Prices
+      summary: Replace model prices
+      description: Replaces the organization's whole list in one go. With dry_run=true
+        it returns what would change and saves nothing
+      operationId: replaceModelPrices
+      parameters:
+      - name: dry_run
+        in: query
+        schema:
+          type: boolean
+          default: false
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CustomModelPriceReplace"
+      responses:
+        "200":
+          description: "What changed, or would change"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomModelPriceReplaceResult"
+        "403":
+          description: "Not an admin of the organization, or the organization is unknown"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "409":
+          description: The list changed since expected_version
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "422":
+          description: "Invalid rows, each problem listed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomModelPriceProblems"
+        "429":
+          description: Too many requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "503":
+          description: Custom model prices are disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/model-prices/history:
+    get:
+      tags:
+      - Model Prices
+      summary: Find model price history
+      description: "Every saved change, newest first"
+      operationId: findModelPriceHistory
+      parameters:
+      - name: page
+        in: query
+        schema:
+          minimum: 1
+          type: integer
+          format: int32
+          default: 1
+      - name: size
+        in: query
+        schema:
+          maximum: 1000
+          minimum: 1
+          type: integer
+          format: int32
+          default: 100
+      responses:
+        "200":
+          description: Model price history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomModelPriceHistoryPage"
+        "503":
+          description: "Custom model prices are disabled, or the organization could\
+            \ not be looked up"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/model-prices/resolve:
+    post:
+      tags:
+      - Model Prices
+      summary: Resolve a model price
+      description: "Which price applies to a model in this workspace, and what a span\
+        \ with the given usage would cost"
+      operationId: resolveModelPrice
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CustomModelPriceResolveRequest"
+      responses:
+        "200":
+          description: The price that applies
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomModelPriceResolution"
+        "503":
+          description: "Custom model prices are disabled, or the organization could\
+            \ not be looked up"
           content:
             application/json:
               schema:
@@ -13216,8 +13414,20 @@ components:
       properties:
         enabled:
           type: boolean
-        conditions:
-          $ref: "#/components/schemas/Conditions"
+        filter_groups:
+          maxItems: 5
+          minItems: 0
+          type: array
+          description: Items matching every filter of any one group are added. Filters
+            are those of the traces and threads endpoints
+          items:
+            maxItems: 50
+            minItems: 0
+            type: array
+            description: Items matching every filter of any one group are added. Filters
+              are those of the traces and threads endpoints
+            items:
+              $ref: "#/components/schemas/AutomationFilter"
         max_items_in_queue:
           type: integer
           format: int32
@@ -13234,28 +13444,40 @@ components:
           type: integer
           format: int64
       readOnly: true
-    ConditionGroup:
+    AutomationFilter:
       required:
-      - conditions
+      - field
+      - operator
       type: object
       properties:
-        conditions:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ScoreCondition"
-    Conditions:
-      required:
-      - groups
-      type: object
-      properties:
-        groups:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ConditionGroup"
+        field:
+          minLength: 1
+          type: string
+          description: "A trace field for trace queues, a thread field for thread\
+            \ queues, as accepted by the traces and threads filters"
+        operator:
+          type: string
+          enum:
+          - contains
+          - not_contains
+          - starts_with
+          - ends_with
+          - =
+          - '!='
+          - '>'
+          - '>='
+          - <
+          - <=
+          - is_empty
+          - is_not_empty
+          - in
+          - not_in
+        key:
+          type: string
+        value:
+          type: string
+      description: Items matching every filter of any one group are added. Filters
+        are those of the traces and threads endpoints
     FeedbackScoreAverage:
       required:
       - name
@@ -13267,26 +13489,6 @@ components:
           type: string
         value:
           type: number
-    ScoreCondition:
-      required:
-      - operator
-      - score_name
-      - value
-      type: object
-      properties:
-        score_name:
-          maxLength: 255
-          minLength: 0
-          type: string
-        operator:
-          type: string
-          enum:
-          - '>'
-          - <
-          - =
-        value:
-          type: number
-          format: double
     AnnotationQueueAnnotatorView_Write:
       type: object
       properties:
@@ -13312,8 +13514,20 @@ components:
       properties:
         enabled:
           type: boolean
-        conditions:
-          $ref: "#/components/schemas/Conditions_Write"
+        filter_groups:
+          maxItems: 5
+          minItems: 0
+          type: array
+          description: Items matching every filter of any one group are added. Filters
+            are those of the traces and threads endpoints
+          items:
+            maxItems: 50
+            minItems: 0
+            type: array
+            description: Items matching every filter of any one group are added. Filters
+              are those of the traces and threads endpoints
+            items:
+              $ref: "#/components/schemas/AutomationFilter_Write"
         max_items_in_queue:
           type: integer
           format: int32
@@ -13367,48 +13581,40 @@ components:
         annotator_view:
           $ref: "#/components/schemas/AnnotationQueueAnnotatorView_Write"
       description: List of annotation queues to create
-    ConditionGroup_Write:
+    AutomationFilter_Write:
       required:
-      - conditions
-      type: object
-      properties:
-        conditions:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ScoreCondition_Write"
-    Conditions_Write:
-      required:
-      - groups
-      type: object
-      properties:
-        groups:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ConditionGroup_Write"
-    ScoreCondition_Write:
-      required:
+      - field
       - operator
-      - score_name
-      - value
       type: object
       properties:
-        score_name:
-          maxLength: 255
-          minLength: 0
+        field:
+          minLength: 1
           type: string
+          description: "A trace field for trace queues, a thread field for thread\
+            \ queues, as accepted by the traces and threads filters"
         operator:
           type: string
           enum:
-          - '>'
-          - <
+          - contains
+          - not_contains
+          - starts_with
+          - ends_with
           - =
+          - '!='
+          - '>'
+          - '>='
+          - <
+          - <=
+          - is_empty
+          - is_not_empty
+          - in
+          - not_in
+        key:
+          type: string
         value:
-          type: number
-          format: double
+          type: string
+      description: Items matching every filter of any one group are added. Filters
+        are those of the traces and threads endpoints
     AnnotationQueueBatch:
       required:
       - annotation_queues
@@ -13462,8 +13668,20 @@ components:
       properties:
         enabled:
           type: boolean
-        conditions:
-          $ref: "#/components/schemas/Conditions_Public"
+        filter_groups:
+          maxItems: 5
+          minItems: 0
+          type: array
+          description: Items matching every filter of any one group are added. Filters
+            are those of the traces and threads endpoints
+          items:
+            maxItems: 50
+            minItems: 0
+            type: array
+            description: Items matching every filter of any one group are added. Filters
+              are those of the traces and threads endpoints
+            items:
+              $ref: "#/components/schemas/AutomationFilter_Public"
         max_items_in_queue:
           type: integer
           format: int32
@@ -13572,28 +13790,40 @@ components:
         last_updated_by:
           type: string
           readOnly: true
-    ConditionGroup_Public:
+    AutomationFilter_Public:
       required:
-      - conditions
+      - field
+      - operator
       type: object
       properties:
-        conditions:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ScoreCondition_Public"
-    Conditions_Public:
-      required:
-      - groups
-      type: object
-      properties:
-        groups:
-          maxItems: 5
-          minItems: 0
-          type: array
-          items:
-            $ref: "#/components/schemas/ConditionGroup_Public"
+        field:
+          minLength: 1
+          type: string
+          description: "A trace field for trace queues, a thread field for thread\
+            \ queues, as accepted by the traces and threads filters"
+        operator:
+          type: string
+          enum:
+          - contains
+          - not_contains
+          - starts_with
+          - ends_with
+          - =
+          - '!='
+          - '>'
+          - '>='
+          - <
+          - <=
+          - is_empty
+          - is_not_empty
+          - in
+          - not_in
+        key:
+          type: string
+        value:
+          type: string
+      description: Items matching every filter of any one group are added. Filters
+        are those of the traces and threads endpoints
     FeedbackScoreAverage_Public:
       required:
       - name
@@ -13606,26 +13836,6 @@ components:
         value:
           type: number
       readOnly: true
-    ScoreCondition_Public:
-      required:
-      - operator
-      - score_name
-      - value
-      type: object
-      properties:
-        score_name:
-          maxLength: 255
-          minLength: 0
-          type: string
-        operator:
-          type: string
-          enum:
-          - '>'
-          - <
-          - =
-        value:
-          type: number
-          format: double
     ItemLockInfo:
       type: object
       properties:
@@ -15516,6 +15726,62 @@ components:
         total:
           type: integer
           format: int64
+    OnlineScoringStatus:
+      type: object
+      properties:
+        rule_id:
+          type: string
+          format: uuid
+          readOnly: true
+        suite_assertion:
+          type: boolean
+          description: "Set for a test suite's assertion judge, whose rule id is not\
+            \ stable"
+          readOnly: true
+        state:
+          type: string
+          readOnly: true
+          enum:
+          - retrying
+          - failed
+          - skipped
+        reason:
+          type: string
+          readOnly: true
+          enum:
+          - not_configured
+          - authentication
+          - not_found
+          - rejected
+          - refused
+          - rate_limited
+          - timeout
+          - unreachable
+          - server_error
+          - no_score
+          - unresolved_arguments
+          - other
+        attempt:
+          type: integer
+          description: The failed delivery while retrying; 0 otherwise
+          format: int32
+          readOnly: true
+        max_attempts:
+          type: integer
+          description: Deliveries before giving up while retrying; 0 otherwise
+          format: int32
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    OnlineScoringStatusList:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnlineScoringStatus"
     AutomationRuleEvaluatorUpdate:
       required:
       - action
@@ -16094,6 +16360,18 @@ components:
           description: "End of the date range, bound to {{window_end}} in the dashboard\
             \ saved query. Omit for now."
           format: date-time
+        input:
+          maxLength: 100
+          minLength: 0
+          pattern: "^[A-Za-z_][A-Za-z0-9_]*$"
+          type: string
+          description: "For a view widget: the name of the view input whose saved\
+            \ query to run."
+        version:
+          type: integer
+          description: "For a view widget: the version of the widget's view to read\
+            \ the input from. Omit for the version the saved widget pins."
+          format: int32
     DashboardUpdate_Public:
       type: object
       properties:
@@ -20685,11 +20963,30 @@ components:
           type: number
         min:
           type: number
+    GuardrailModelConfig:
+      required:
+      - prompt
+      type: object
+      properties:
+        version:
+          type: integer
+          description: "The shape of this config, which the server sets"
+          format: int32
+          readOnly: true
+        prompt:
+          maxLength: 10000
+          minLength: 0
+          type: string
+          description: "The task the classifier judges each text with, asked as a\
+            \ yes/no question, yes meaning the text violates; examples, if any, go\
+            \ here. Every check uses the current prompt, so editing it needs no retrain"
+      description: "A new config, replacing the current one whole; it applies from\
+        \ the next check, with no retrain"
     GuardrailModel:
       required:
+      - config
       - created_at
       - created_by
-      - description
       - id
       - last_updated_at
       - last_updated_by
@@ -20705,8 +21002,10 @@ components:
           description: "Unique in the workspace, ignoring case; never changes"
         description:
           type: string
-          description: "What the model flags: the question its adapter is trained\
-            \ and served on"
+          description: A note for people on what the model is for; the classifier
+            never sees it
+        config:
+          $ref: "#/components/schemas/GuardrailModelConfig"
         serving_run:
           $ref: "#/components/schemas/GuardrailTrainingRun"
         latest_run:
@@ -20820,14 +21119,15 @@ components:
           type: integer
           format: int64
     GuardrailModelUpdate:
-      required:
-      - description
       type: object
       properties:
         description:
           maxLength: 1000
           minLength: 0
           type: string
+          description: A new note for people; a blank one removes the note
+        config:
+          $ref: "#/components/schemas/GuardrailModelConfig"
     GuardrailPolicy:
       required:
       - name
@@ -21202,7 +21502,8 @@ components:
           type: array
           description: "The checks to run. Together they must fit in 64 questions\
             \ to the decision service, asked in up to two calls of 32: each PII class\
-            \ and each topic list is one question, prompt injection is one"
+            \ and each topic list is one question, prompt injection and a custom classifier\
+            \ are one each"
           items:
             $ref: "#/components/schemas/ValidationDescriptor"
     ValidationDescriptor:
@@ -21223,7 +21524,8 @@ components:
           $ref: "#/components/schemas/JsonNode"
       description: "The checks to run. Together they must fit in 64 questions to the\
         \ decision service, asked in up to two calls of 32: each PII class and each\
-        \ topic list is one question, prompt injection is one"
+        \ topic list is one question, prompt injection and a custom classifier are\
+        \ one each"
     EffortParam:
       type: object
       properties:
@@ -21450,6 +21752,42 @@ components:
         \ bearer from the configured auth service instead of using a static api_key.\
         \ Only supported for custom providers. Secret credential values read back\
         \ masked."
+    OpenRouterRegionResponse:
+      type: object
+      properties:
+        region:
+          type: string
+          description: "Where the workspace's OpenRouter requests go: the host of\
+            \ its OpenRouter provider's base_url, or of the server's default OpenRouter\
+            \ URL when it has none. unknown for a host other than openrouter.ai, eu.openrouter.ai\
+            \ or us.openrouter.ai"
+          enum:
+          - global
+          - eu
+          - us
+          - unknown
+        unavailable_decision_models:
+          type: array
+          description: "Decision models the server refuses for this workspace, each\
+            \ with the region that doesn't serve it: the server's decisions URL region\
+            \ or the workspace's region"
+          items:
+            $ref: "#/components/schemas/UnavailableDecisionModel"
+    UnavailableDecisionModel:
+      type: object
+      properties:
+        model:
+          type: string
+        region:
+          type: string
+          enum:
+          - global
+          - eu
+          - us
+          - unknown
+      description: "Decision models the server refuses for this workspace, each with\
+        \ the region that doesn't serve it: the server's decisions URL region or the\
+        \ workspace's region"
     Credential:
       required:
       - key
@@ -22201,6 +22539,299 @@ components:
           - trace
           - thread
           - span
+    CustomModelPriceAliasOf:
+      type: object
+      properties:
+        model:
+          type: string
+        provider:
+          type: string
+          description: Empty means the span's own provider
+    CustomModelPriceList:
+      type: object
+      properties:
+        version:
+          type: integer
+          description: Raised by every saved change; send it back as expected_version
+          format: int64
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelPriceRow"
+    CustomModelPriceRow:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        model:
+          type: string
+        provider:
+          type: string
+          description: Empty means any provider
+        kind:
+          type: string
+          enum:
+          - fixed
+          - alias
+        input_price:
+          type: string
+          description: USD per 1M input tokens; absent means the built-in rate
+          example: "1.25"
+        output_price:
+          type: string
+          description: USD per 1M output tokens; absent means the built-in rate
+          example: "10"
+        cache_read_price:
+          type: string
+          description: USD per 1M cached input tokens read; absent means the built-in
+            rate
+        cache_write_price:
+          type: string
+          description: USD per 1M input tokens written to the cache; absent means
+            the built-in rate
+        alias_of:
+          $ref: "#/components/schemas/CustomModelPriceAliasOf"
+        note:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_by:
+          type: string
+          readOnly: true
+        last_updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        last_updated_by:
+          type: string
+          readOnly: true
+      description: "One of the organization's price rows, in the shape the replace\
+        \ endpoint accepts back"
+    CustomModelPriceHistoryEntry:
+      type: object
+      properties:
+        list_version:
+          type: integer
+          description: The list version this change produced
+          format: int64
+        row_id:
+          type: string
+          format: uuid
+        action:
+          type: string
+          enum:
+          - created
+          - updated
+          - deleted
+        before:
+          $ref: "#/components/schemas/CustomModelPriceRow"
+        after:
+          $ref: "#/components/schemas/CustomModelPriceRow"
+        created_at:
+          type: string
+          format: date-time
+        created_by:
+          type: string
+    CustomModelPriceHistoryPage:
+      type: object
+      properties:
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        total:
+          type: integer
+          format: int64
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelPriceHistoryEntry"
+    CustomModelPriceChange:
+      type: object
+      properties:
+        before:
+          $ref: "#/components/schemas/CustomModelPriceRow"
+        after:
+          $ref: "#/components/schemas/CustomModelPriceRow"
+    CustomModelPriceReplaceResult:
+      type: object
+      properties:
+        version:
+          type: integer
+          format: int64
+        saved:
+          type: boolean
+          description: "False for a dry run, and when the rows sent match the stored\
+            \ list"
+        created:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelPriceRow"
+        updated:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelPriceChange"
+        deleted:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelPriceRow"
+        unchanged:
+          type: integer
+          format: int32
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Problem"
+    Problem:
+      type: object
+      properties:
+        row:
+          type: integer
+          format: int32
+        field:
+          type: string
+        code:
+          type: string
+          enum:
+          - too_many_rows
+          - not_an_object
+          - unknown_field
+          - not_a_string
+          - not_a_number
+          - missing_model
+          - name_too_long
+          - control_characters
+          - missing_kind
+          - unknown_kind
+          - note_too_long
+          - no_price
+          - field_not_for_kind
+          - missing_alias_target
+          - too_many_decimals
+          - price_too_high
+          - cache_price_not_positive
+          - negative_price
+          - duplicate_row
+          - alias_target_is_itself
+          - alias_target_is_alias
+          - alias_target_unpriced
+          - name_normalized
+          - provider_unpriced
+          - shadows_builtin
+          - no_base
+          - priced_per_unit
+          - price_out_of_range
+        message:
+          type: string
+    CustomModelPriceProblems:
+      type: object
+      properties:
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/Problem"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Problem"
+    CustomModelPriceReplace:
+      required:
+      - rows
+      type: object
+      properties:
+        rows:
+          type: array
+          description: The whole list after the change; rows left out are deleted
+          items:
+            $ref: "#/components/schemas/JsonNode"
+        expected_version:
+          type: integer
+          description: The version the rows were read at; a newer list answers 409
+            and saves nothing
+          format: int64
+    CustomModelPriceLine:
+      type: object
+      properties:
+        name:
+          type: string
+          example: input
+        rate_per_million:
+          type: string
+          description: USD per 1M tokens
+        source:
+          type: string
+          enum:
+          - organization
+          - built_in
+          - metadata
+          - none
+      description: The rates that went into the cost
+    CustomModelPriceMatch:
+      type: object
+      properties:
+        provider:
+          type: string
+        name_form:
+          type: string
+          description: "Which spelling of the name matched, such as exact or date_stripped"
+        row:
+          $ref: "#/components/schemas/CustomModelPriceRow"
+        target_row:
+          $ref: "#/components/schemas/CustomModelPriceRow"
+      description: Absent when no row prices the model
+    CustomModelPriceResolution:
+      type: object
+      properties:
+        model:
+          type: string
+        provider:
+          type: string
+        cost:
+          type: string
+          description: "What a span with this usage costs, in USD"
+        cost_source:
+          type: string
+          enum:
+          - organization
+          - built_in
+          - metadata
+          - none
+        list_version:
+          type: integer
+          description: The organization's list version it was priced with; 0 for the
+            built-in list only
+          format: int64
+        match:
+          $ref: "#/components/schemas/CustomModelPriceMatch"
+        lines:
+          type: array
+          description: The rates that went into the cost
+          items:
+            $ref: "#/components/schemas/CustomModelPriceLine"
+    CustomModelPriceResolveRequest:
+      required:
+      - model
+      type: object
+      properties:
+        model:
+          minLength: 1
+          type: string
+        provider:
+          type: string
+        usage:
+          type: object
+          additionalProperties:
+            type: integer
+            description: "A span's usage, with the keys an SDK sends; empty prices\
+              \ nothing"
+            format: int32
+          description: "A span's usage, with the keys an SDK sends; empty prices nothing"
     OllamaModel:
       required:
       - name

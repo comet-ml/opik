@@ -1,0 +1,6 @@
+interface:
+  display_name: "build-opik-integration"
+  short_description: "Build an Opik SDK integration in this repo"
+  default_prompt: "Use $build-opik-integration for <framework or provider>."
+policy:
+  allow_implicit_invocation: false

@@ -18,6 +18,7 @@ import reactor.core.Disposables;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 
@@ -51,6 +52,7 @@ public class TopicsDiscoveryJob extends Job implements InterruptableJob {
     private final @NonNull @Config("topics") TopicsConfig config;
     private final @NonNull TopicsRunPlanner planner;
     private final @NonNull LockService lockService;
+    private final @NonNull Clock clock;
     // Every plan in flight, not only the last one: an interrupt must cancel the one the next fire did not start.
     private final Disposable.Composite inFlight = Disposables.composite();
 
@@ -65,7 +67,7 @@ public class TopicsDiscoveryJob extends Job implements InterruptableJob {
         if (!inFlight.add(plan)) {
             return;
         }
-        var start = Instant.now();
+        var start = clock.instant();
         plan.update(lockService.bestEffortLock(
                 LEADER_LOCK,
                 planIfDue(start),

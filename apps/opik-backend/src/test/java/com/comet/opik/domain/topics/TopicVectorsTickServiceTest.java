@@ -1,6 +1,7 @@
 package com.comet.opik.domain.topics;
 
 import com.comet.opik.domain.topics.TopicVectorsDAO.Candidate;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -12,10 +13,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
+import static com.comet.opik.domain.topics.TopicsTestData.newId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -23,6 +24,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 class TopicVectorsTickServiceTest {
 
     private static final Instant NOW = TopicsTestClock.randomInstant();
+    private static final String WORKSPACE_ID = RandomStringUtils.secure().nextAlphanumeric(10);
     // Inside the 30-day window and before the 24-hour one.
     private static final Instant APPLIES_FROM = NOW.minus(Duration.ofHours(RandomUtils.secure().randomLong(25, 720)));
 
@@ -68,7 +70,7 @@ class TopicVectorsTickServiceTest {
         assertThat(TopicVectorsTickService.watermark(found, withoutSecond, 10, NOW))
                 .isEqualTo(found.get(1).statusUpdatedAt());
         // The same trace in another project or version is another row.
-        var sameTraceElsewhere = new Candidate(found.get(1).workspaceId(), UUID.randomUUID(), found.get(1).traceId(),
+        var sameTraceElsewhere = new Candidate(found.get(1).workspaceId(), newId(), found.get(1).traceId(),
                 found.get(1).traceCreatedAt(), 1, found.get(1).statusUpdatedAt(), "summary");
         assertThat(TopicVectorsTickService.watermark(List.of(sameTraceElsewhere), all, 10, NOW))
                 .isEqualTo(sameTraceElsewhere.statusUpdatedAt());
@@ -78,7 +80,7 @@ class TopicVectorsTickServiceTest {
     }
 
     private static Candidate candidate(Instant statusUpdatedAt) {
-        return new Candidate("workspace", UUID.randomUUID(), UUID.randomUUID(), NOW.minus(Duration.ofHours(1)), 1,
+        return new Candidate(WORKSPACE_ID, newId(), newId(), NOW.minus(Duration.ofHours(1)), 1,
                 statusUpdatedAt, "summary");
     }
 }
