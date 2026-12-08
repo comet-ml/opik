@@ -4,6 +4,7 @@ import {
   extraFields,
   filterCatalog,
   findBuiltIn,
+  matchingNames,
   providersOf,
   sortCatalog,
 } from "./catalog";
@@ -890,5 +891,42 @@ describe("builtInLookup", () => {
       }),
     ).toBe(azure);
     expect(findBuiltIn([azure], "gpt-4o", "azure")).toBe(azure);
+  });
+});
+
+describe("matchingNames", () => {
+  it("lists the exact name, then names that start with it shortest first, then the rest", () => {
+    expect(
+      matchingNames(
+        [
+          "gpt-4o-transcribe-diarize",
+          "azure/gpt-4",
+          "gpt-4o-mini",
+          "gpt-3.5-turbo",
+          "gpt-4.5",
+          "gpt-4o",
+          "gpt-4.1",
+          "GPT-4",
+          "openai/gpt-4o",
+        ],
+        " Gpt-4 ",
+      ),
+    ).toEqual([
+      "GPT-4",
+      "gpt-4o",
+      "gpt-4.1",
+      "gpt-4.5",
+      "gpt-4o-mini",
+      "gpt-4o-transcribe-diarize",
+      "azure/gpt-4",
+      "openai/gpt-4o",
+    ]);
+  });
+
+  it("keeps the list as it is while nothing is typed", () => {
+    expect(matchingNames(["openai", "anthropic"], " ")).toEqual([
+      "openai",
+      "anthropic",
+    ]);
   });
 });

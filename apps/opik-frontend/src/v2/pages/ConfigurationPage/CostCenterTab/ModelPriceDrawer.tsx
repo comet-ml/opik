@@ -55,6 +55,7 @@ import {
   inheritedPrice,
   isInformational,
   isSameSavedRow,
+  matchingNames,
   overrideFields,
   priceKeyOf,
   problemsForRow,
@@ -134,21 +135,12 @@ const CACHE_HINTS: Record<string, string> = {
     "Cache writes are billed at the input price unless you add a cache write price.",
 };
 
-const matching = (names: string[], typed: string) => {
-  const query = typed.trim().toLowerCase();
-  const matches = names.filter((name) => name.toLowerCase().includes(query));
-  return [
-    ...matches.filter((name) => name.toLowerCase().startsWith(query)),
-    ...matches.filter((name) => !name.toLowerCase().startsWith(query)),
-  ];
-};
-
 const modelsMatching = (
   pricedModels: PricedModel[],
   typed: string,
   onProvider: string,
 ) =>
-  matching(
+  matchingNames(
     Array.from(
       new Set(
         pricedModels
@@ -674,7 +666,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 dimension="sm"
                 placeholder={ANY_PROVIDER_LABEL}
                 value={provider}
-                items={matching(providers, provider)}
+                items={matchingNames(providers, provider)}
                 emptyMessage={PROVIDER_EMPTY_MESSAGE}
                 hasError={providerProblems.length > 0}
                 onValueChange={(value) => {
@@ -777,7 +769,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                   dimension="sm"
                   placeholder={SPANS_OWN_PROVIDER_LABEL}
                   value={aliasProvider}
-                  items={matching(providers, aliasProvider)}
+                  items={matchingNames(providers, aliasProvider)}
                   emptyMessage={PROVIDER_EMPTY_MESSAGE}
                   onValueChange={(value) => {
                     resetFeedback();

@@ -365,3 +365,22 @@ export const providersOf = (entries: CatalogEntry[]): string[] => {
     .sort((left, right) => left.localeCompare(right));
   return providers.includes("") ? [ANY_PROVIDER_LABEL, ...named] : named;
 };
+
+const matchRank = (name: string, query: string) => {
+  const lower = name.toLowerCase();
+  if (lower === query) return 0;
+  return lower.startsWith(query) ? 1 : 2;
+};
+
+export const matchingNames = (names: string[], typed: string): string[] => {
+  const query = typed.trim().toLowerCase();
+  if (!query) return names;
+  return names
+    .filter((name) => name.toLowerCase().includes(query))
+    .sort(
+      (left, right) =>
+        matchRank(left, query) - matchRank(right, query) ||
+        left.length - right.length ||
+        left.localeCompare(right),
+    );
+};
