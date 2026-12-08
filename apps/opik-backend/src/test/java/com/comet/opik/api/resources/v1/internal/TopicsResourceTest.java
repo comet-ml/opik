@@ -281,15 +281,17 @@ class TopicsResourceTest {
         awaitCallOut();
         // The endpoint refuses a discovery run on a project with a list: here the list comes after the claim,
         // written as another run's save would write it.
+        var listRunId = TopicsTestData.newId();
         template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).saveList(workspaceId,
-                projectId, null, TopicsTestData.newId(), Instant.now(), tomorrowStart(),
+                projectId, null, listRunId, Instant.now(), tomorrowStart(),
                 new PrototypeVectors(List.of(TopicsTestData.unit(1)))));
         var before = data.topics(projectId);
-        var listed = data.topicProject(projectId);
 
         support.awaitFailed(projectId);
-        support.assertProject(projectId, listed.toBuilder().runId(runId).runStatus(TopicProject.RunStatus.FAILED)
-                .runErrorCode(TopicProject.RunError.SAVE).failedRuns(1).build());
+        support.assertProject(projectId, TopicProject.builder().workspaceId(workspaceId).projectId(projectId)
+                .savedRuns(1).listRunId(listRunId).runId(runId).runMode(TopicProject.RunMode.DISCOVERY)
+                .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.SAVE).failedRuns(1)
+                .build());
         TopicsTestData.assertRecursively(data.topics(projectId), before);
         assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "save", "workspace_id",
                 workspaceId)).isEqualTo(1);
