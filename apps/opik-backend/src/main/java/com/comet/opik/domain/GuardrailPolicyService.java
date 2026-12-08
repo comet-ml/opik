@@ -173,35 +173,24 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
 
     @Override
     public void delete(@NonNull UUID id) {
-        String workspaceId = requestContext.get().getWorkspaceId();
-
-        template.inTransaction(WRITE, handle -> {
-            var dao = handle.attach(GuardrailPolicyDAO.class);
-            // Rules carry no workspace, so they go only once this workspace's policy is gone.
-            if (dao.delete(id, workspaceId) > 0) {
-                dao.deleteRules(List.of(id));
-            }
-            return null;
-        });
-        log.info("Deleted guardrail policy with id '{}' in workspace '{}'", id, workspaceId);
+        delete(Set.of(id));
     }
 
     @Override
     public void delete(@NonNull Set<UUID> ids) {
         String workspaceId = requestContext.get().getWorkspaceId();
 
-        int deleted = template.inTransaction(WRITE, handle -> {
+        var deleted = template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(GuardrailPolicyDAO.class);
             // Only this workspace's: rules carry no workspace, so another's policy keeps its rules.
             var found = dao.findIds(ids, workspaceId);
-            if (found.isEmpty()) {
-                return 0;
+            if (!found.isEmpty()) {
+                dao.deleteAll(found, workspaceId);
+                dao.deleteRules(found);
             }
-            int count = dao.deleteAll(found, workspaceId);
-            dao.deleteRules(found);
-            return count;
+            return found;
         });
-        log.info("Deleted guardrail policies in workspace '{}', count '{}'", workspaceId, deleted);
+        log.info("Deleted guardrail policies, ids '{}', workspaceId '{}'", deleted, workspaceId);
     }
 
     /** A rule naming a model is fine-tuning, which the deployment has on or off, as for the models API. */

@@ -1376,7 +1376,8 @@ class GuardrailModelsResourceTest {
         var model = get(workspace, id);
 
         try (var response = request(workspace, "/" + id).delete()) {
-            assertErrors(response, HttpStatus.SC_CONFLICT, "Guardrail model is used by a policy rule");
+            assertErrors(response, HttpStatus.SC_CONFLICT,
+                    "Guardrail model is used by a policy rule, id '%s'".formatted(id));
         }
 
         assertThat(get(workspace, id)).isEqualTo(model);
@@ -1731,7 +1732,7 @@ class GuardrailModelsResourceTest {
 
         try (var response = request(workspace, "/delete").post(Entity.json(new BatchDelete(Set.of(first, used))))) {
             assertErrors(response, HttpStatus.SC_CONFLICT,
-                    "Guardrail model is used by a policy rule, id '" + used + "'");
+                    "Guardrail model is used by a policy rule, id '%s'".formatted(used));
         }
         assertThat(getStatus(workspace, "/" + first)).isEqualTo(HttpStatus.SC_OK);
 

@@ -249,36 +249,17 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
 
     @Override
     public void delete(@NonNull UUID id) {
-        String workspaceId = requestContext.get().getWorkspaceId();
-
-        // Under the model row's lock, so no retrain starts a run between the runs' delete and the model's, and no
-        // policy rule that names the model is committed between the check below and the delete: the policies
-        // service takes the same lock before it writes such a rule.
-        var runs = template.inTransaction(WRITE, handle -> {
-            var dao = handle.attach(GuardrailModelDAO.class);
-            if (dao.lock(id, workspaceId).isEmpty()) {
-                return List.<GuardrailTrainingRun>of();
-            }
-            if (dao.isUsedByCustomClassifierRule(id, workspaceId)) {
-                throw new ClientErrorException(Response.status(Response.Status.CONFLICT)
-                        .entity(new ErrorMessage(List.of("Guardrail model is used by a policy rule")))
-                        .build());
-            }
-            var deleted = trainingService.deleteByModel(id);
-            dao.delete(id, workspaceId);
-            return deleted;
-        });
-        evictCheck(workspaceId, id);
-        // After the rows, best effort: a file left behind is storage to clean, not state.
-        trainingService.deleteFiles(runs);
-        log.info("Deleted guardrail model, id '{}', workspaceId '{}'", id, workspaceId);
+        delete(Set.of(id));
     }
 
     @Override
     public void delete(@NonNull Set<UUID> ids) {
         String workspaceId = requestContext.get().getWorkspaceId();
 
-        // The locks and the guard as for one model, over all of them at once, so no used model is passed over.
+        // Under the model rows' locks, so no retrain starts a run between the runs' delete and the model's, and no
+        // policy rule that names a model is committed between the guard below and the delete: the policies service
+        // takes the same lock before it writes such a rule. The guard runs over all of them at once, so no used model
+        // is passed over.
         var deleted = template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(GuardrailModelDAO.class);
             var found = dao.lockAll(ids, workspaceId);
@@ -299,8 +280,9 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
             return new Deleted(found, runs);
         });
         deleted.ids().forEach(id -> evictCheck(workspaceId, id));
+        // After the rows, best effort: a file left behind is storage to clean, not state.
         trainingService.deleteFiles(deleted.runs());
-        log.info("Deleted guardrail models, workspaceId '{}', count '{}'", workspaceId, deleted.ids().size());
+        log.info("Deleted guardrail models, ids '{}', workspaceId '{}'", deleted.ids(), workspaceId);
     }
 
     private record Deleted(List<UUID> ids, List<GuardrailTrainingRun> runs) {
