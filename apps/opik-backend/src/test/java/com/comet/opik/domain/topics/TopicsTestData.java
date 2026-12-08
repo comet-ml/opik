@@ -177,7 +177,7 @@ public final class TopicsTestData {
             startRun(projectDAO, workspaceId, projectId, runId, TopicProject.RunMode.DISCOVERY,
                     savedAt.minus(Duration.ofMinutes(1)));
             projectDAO.saveList(workspaceId, projectId, null, runId, savedAt, night,
-                    new PrototypeVectors(List.of(unit(1))), TopicEmbedding.MODEL);
+                    new PrototypeVectors(List.of(unit(1))));
             topicDAO.insertTopics(List.of(Topic.builder()
                     .id(newId())
                     .workspaceId(workspaceId)

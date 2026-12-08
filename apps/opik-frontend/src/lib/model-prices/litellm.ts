@@ -1,6 +1,7 @@
 import type { BuiltInPrice, ModelPriceRow, PriceField } from "./types";
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 import { canonicalPrice, isDecimal } from "./rows";
+import { MAX_DECIMALS } from "./validation";
 
 export const LITELLM_KEYS: Record<PriceField, string> = {
   input_price: "input_cost_per_token",
@@ -9,14 +10,9 @@ export const LITELLM_KEYS: Record<PriceField, string> = {
   cache_write_price: "cache_creation_input_token_cost",
 };
 
-const plain = (value: number): string => {
-  const fixed = value.toFixed(12);
-  return canonicalPrice(fixed);
-};
-
 // Float math turns 3e-6 * 1e6 into 2.9999999999999996, so round to 12 significant digits first.
-export const perTokenToPerMillion = (perToken: number): string =>
-  plain(Number((perToken * 1e6).toPrecision(12)));
+export const perTokenToPerMillion = (perToken: number, decimals = 12): string =>
+  canonicalPrice(Number((perToken * 1e6).toPrecision(12)).toFixed(decimals));
 
 const shiftLeft = (digits: string, places: number) => {
   const [integer, fraction = ""] = digits.split(".");
@@ -136,6 +132,11 @@ export interface LiteLlmUpload {
   notes?: string[];
 }
 
+const describeZeroCachePrices = (count: number) =>
+  `Left out ${count} cache ${
+    count === 1 ? "price" : "prices"
+  } of 0. Opik reads a cache price of 0 as no cache price, so those cached tokens use the built-in cache price, or the input price when there is none.`;
+
 // JSON.parse keeps only the last of two models with the same name, so the
 // entries are read from the text: a model listed twice is then refused like a
 // repeated CSV row instead of silently losing its first price.
@@ -194,6 +195,7 @@ export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
   }
   const rows: ModelPriceRow[] = [];
   const errors: string[] = [];
+  let zeroCachePrices = 0;
   entriesOf(text).forEach(([model, entry]) => {
     if (!isObject(entry)) {
       errors.push(`${model}: expected an object of prices.`);
@@ -219,7 +221,16 @@ export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
         );
         return;
       }
-      row[field] = perTokenToPerMillion(value);
+      // A price is saved with at most 10 decimals per 1M tokens, so a longer conversion is rounded to fit.
+      const price = perTokenToPerMillion(value, MAX_DECIMALS);
+      // The backend refuses a cache price of 0 and reads a built-in one as no cache price, as toBuiltInPrice does.
+      // null, not left out, so the upload also clears a cache price the saved row has.
+      if (CACHE_FIELDS.includes(field) && price === "0") {
+        row[field] = null;
+        zeroCachePrices += 1;
+        return;
+      }
+      row[field] = price;
       priced = true;
     });
     if (typeof entry.note === "string" && entry.note.trim()) {
@@ -231,5 +242,9 @@ export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
       errors.push(`${model}: no price fields found.`);
     }
   });
-  return { rows, errors };
+  return {
+    rows,
+    errors,
+    notes: zeroCachePrices ? [describeZeroCachePrices(zeroCachePrices)] : [],
+  };
 };

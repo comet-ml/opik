@@ -629,16 +629,14 @@ class TopicsDaoStorageTest {
         var other = new PrototypeVectors(List.of(TopicsTestData.unit(2)));
 
         int secondDiscovery = template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
-                .saveList(workspaceId, projectId, null, newId(), savedAt, savedAt, other,
-                        TopicEmbedding.MODEL));
+                .saveList(workspaceId, projectId, null, newId(), savedAt, savedAt, other));
 
         assertThat(secondDiscovery).isZero();
         assertThat(data.topicProject(projectId)).isEqualTo(first);
 
         var nextRunId = newId();
         int next = template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
-                .saveList(workspaceId, projectId, first.listRunId(), nextRunId, savedAt, savedAt, other,
-                        TopicEmbedding.MODEL));
+                .saveList(workspaceId, projectId, first.listRunId(), nextRunId, savedAt, savedAt, other));
 
         assertThat(next).isEqualTo(1);
         assertThat(data.topicProject(projectId))
@@ -647,8 +645,8 @@ class TopicsDaoStorageTest {
     }
 
     @Test
-    @DisplayName("failed discovery runs count from the first one's start until a save; a run whose heartbeat went stale "
-            + "is recorded abandoned and counts, only once its heartbeat is older than the cutoff")
+    @DisplayName("failed discovery runs count until a save, which clears when the last one failed; a run whose heartbeat "
+            + "went stale is recorded abandoned and counts, only once its heartbeat is older than the cutoff")
     void failedAttemptsCountUntilASave() {
         var workspaceId = newId().toString();
         var projectId = newId();
@@ -674,8 +672,8 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
-                TopicProject::failedRuns, TopicProject::firstFailedAt)
-                .containsExactly(leftRun, TopicProject.RunStatus.RUNNING, 1, firstStart);
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
+                .containsExactly(leftRun, TopicProject.RunStatus.RUNNING, 1, firstStart.plusSeconds(60));
 
         template.inTransaction(WRITE, handle -> {
             var projectDAO = handle.attach(TopicProjectDAO.class);
@@ -685,9 +683,9 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runStatus, TopicProject::runErrorCode,
-                TopicProject::runFinishedAt, TopicProject::failedRuns, TopicProject::firstFailedAt)
+                TopicProject::runFinishedAt, TopicProject::failedRuns, TopicProject::lastFailedAt)
                 .containsExactly(TopicProject.RunStatus.FAILED, TopicProject.RunError.ABANDONED, abandonedAt, 2,
-                        firstStart);
+                        abandonedAt);
 
         template.inTransaction(WRITE, handle -> {
             var projectDAO = handle.attach(TopicProjectDAO.class);
@@ -699,7 +697,7 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runStatus, TopicProject::runErrorCode,
-                TopicProject::failedRuns, TopicProject::firstFailedAt)
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
                 .containsExactly(TopicProject.RunStatus.SAVED, null, 0, null);
     }
 
@@ -743,10 +741,10 @@ class TopicsDaoStorageTest {
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
                 TopicProject::runErrorCode, TopicProject::cancelReason, TopicProject::runStartedAt,
                 TopicProject::deadlineAt, TopicProject::runFinishedAt, TopicProject::failedRuns,
-                TopicProject::firstFailedAt)
+                TopicProject::lastFailedAt)
                 .containsExactly(runId, TopicProject.RunStatus.FAILED, TopicProject.RunError.TIMEOUT,
                         TopicProject.CancelReason.DEADLINE, claimedAt.plusSeconds(50), deadline,
-                        claimedAt.plusSeconds(80), 1, claimedAt.plusSeconds(50));
+                        claimedAt.plusSeconds(80), 1, claimedAt.plusSeconds(80));
         Optional<TopicProject.RunError> runError = template.inTransaction(READ_ONLY,
                 handle -> handle.attach(TopicProjectDAO.class).findRunError(workspaceId, projectId, runId));
         assertThat(runError).contains(TopicProject.RunError.TIMEOUT);
@@ -854,8 +852,8 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
-                TopicProject::failedRuns, TopicProject::firstFailedAt)
-                .containsExactly(savedPass, TopicProject.RunStatus.SAVED, 1, NIGHT);
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
+                .containsExactly(savedPass, TopicProject.RunStatus.SAVED, 1, NIGHT.plusSeconds(1));
     }
 
     @Test
@@ -882,7 +880,7 @@ class TopicsDaoStorageTest {
     private static void saveDiscovery(TopicProjectDAO dao, String workspaceId, UUID projectId, UUID runId, Instant at) {
         TopicsTestData.startRun(dao, workspaceId, projectId, runId, TopicProject.RunMode.DISCOVERY, at);
         dao.saveList(workspaceId, projectId, null, runId, at.plusSeconds(1), NIGHT,
-                new PrototypeVectors(List.of(TopicsTestData.unit(1))), TopicEmbedding.MODEL);
+                new PrototypeVectors(List.of(TopicsTestData.unit(1))));
         dao.markSaved(workspaceId, projectId, runId, at.plusSeconds(1));
     }
 
@@ -1012,7 +1010,7 @@ class TopicsDaoStorageTest {
             return null;
         });
         assertThat(data.topicProject(projectId)).isEqualTo(listed.toBuilder().listRunId(null).windowUntil(null)
-                .otherVectors(null).embedModel(null).savedRuns(2).lastSuccessAt(savedAt).build());
+                .otherVectors(null).savedRuns(2).lastSuccessAt(savedAt).build());
         assertThat(data.topics(projectId)).isEmpty();
         assertThat(data.topicProject(other).listRunId()).isNotNull();
     }
