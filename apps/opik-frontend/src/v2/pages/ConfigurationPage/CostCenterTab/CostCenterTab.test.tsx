@@ -688,6 +688,125 @@ describe("CostCenterTab", () => {
     });
   });
 
+  describe("note column", () => {
+    const LONG_NOTE =
+      "Negotiated with the vendor in Q3. Renews every January, so check the invoice before then.";
+
+    const openColumnsMenu = () =>
+      fireEvent.pointerDown(
+        screen.getByTestId("columns-button"),
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+
+    const noteMenuItem = () => screen.findByRole("button", { name: /^Note/ });
+
+    const columnNames = () =>
+      screen
+        .getAllByRole("columnheader")
+        .map((header) => header.textContent)
+        .filter(Boolean);
+
+    const noteCellOf = (model: string) => {
+      const index = screen
+        .getAllByRole("columnheader")
+        .findIndex((header) => header.textContent === "Note");
+      return rowOf(model).querySelectorAll("td")[index];
+    };
+
+    const showNoteColumn = () =>
+      window.localStorage.setItem(
+        "cost-center:selected-columns",
+        JSON.stringify(["provider", "note"]),
+      );
+
+    it("is hidden by default but listed in the Columns menu", async () => {
+      renderTab(ADMIN);
+
+      expect(screen.queryByRole("columnheader", { name: /Note/ })).toBeNull();
+
+      openColumnsMenu();
+
+      expect(
+        within(await noteMenuItem()).getByRole("checkbox"),
+      ).not.toBeChecked();
+    });
+
+    it("can be switched on from the Columns menu and sits after Last updated", async () => {
+      renderTab(ADMIN);
+
+      openColumnsMenu();
+      fireEvent.click(await noteMenuItem());
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+      expect(
+        await screen.findByRole("columnheader", { name: /Note/ }),
+      ).toBeVisible();
+      expect(columnNames().slice(-2)).toEqual(["Last updated", "Note"]);
+      expect(noteCellOf("gpt-4o")).toHaveTextContent("Contract rate");
+    });
+
+    it("shows the note on one line with the full text in a tooltip", async () => {
+      listState.current = {
+        ...LIST,
+        rows: [{ ...LIST.rows[0], note: LONG_NOTE }, ...LIST.rows.slice(1)],
+      };
+      showNoteColumn();
+      renderTab(ADMIN);
+
+      const note = within(noteCellOf("gpt-4o")).getByText(LONG_NOTE);
+      expect(note).toHaveClass("truncate");
+
+      fireEvent.pointerMove(note, { pointerType: "mouse" });
+
+      expect(
+        await screen.findByRole("tooltip", {}, { timeout: 2000 }),
+      ).toHaveTextContent(LONG_NOTE);
+    });
+
+    it("shows a dash for a row without a note", () => {
+      showNoteColumn();
+      renderTab(ADMIN);
+
+      expect(noteCellOf("acme-llama-70b")).toHaveTextContent(/^-$/);
+      expect(noteCellOf("gpt-4o-mini")).toHaveTextContent(/^-$/);
+      expect(noteCellOf("team-model")).toHaveTextContent(/^-$/);
+    });
+
+    it("can be switched on when the column order saved in this browser predates it", async () => {
+      window.localStorage.setItem(
+        "cost-center:columns-order",
+        JSON.stringify([
+          "last_updated_at",
+          "provider",
+          "type",
+          "input_price",
+          "output_price",
+          "cache_read_price",
+          "cache_write_price",
+        ]),
+      );
+      renderTab(ADMIN);
+
+      openColumnsMenu();
+      fireEvent.click(await noteMenuItem());
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+      expect(
+        await screen.findByRole("columnheader", { name: /Note/ }),
+      ).toBeVisible();
+      expect(columnNames()).toEqual([
+        "Model",
+        "Last updated",
+        "Provider",
+        "Type",
+        "Input /1M tok",
+        "Output /1M tok",
+        "Note",
+      ]);
+      expect(noteCellOf("gpt-4o")).toHaveTextContent("Contract rate");
+    });
+  });
+
   describe("pinning", () => {
     it("shows pinned rows first and remembers them", () => {
       const { unmount } = renderTab(ADMIN);

@@ -99,6 +99,20 @@ const PriceCell = (context: CellContext<CatalogEntry, unknown>) => {
   );
 };
 
+const NoteCell = (context: CellContext<CatalogEntry, unknown>) => {
+  const note = context.getValue<string | undefined>();
+  return (
+    <CellWrapper
+      metadata={context.column.columnDef.meta}
+      tableMetadata={context.table.options.meta}
+    >
+      <TooltipWrapper content={note}>
+        <span className="truncate">{note || NO_VALUE}</span>
+      </TooltipWrapper>
+    </CellWrapper>
+  );
+};
+
 const MODEL_COLUMN: ColumnData<CatalogEntry> = {
   id: "model",
   label: "Model",
@@ -138,6 +152,14 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
     accessorFn: (entry) => entry.lastUpdatedAt,
     cell: TimeCell as never,
     size: 130,
+  },
+  {
+    id: "note",
+    label: "Note",
+    type: COLUMN_TYPE.string,
+    accessorFn: (entry) => entry.row?.note ?? undefined,
+    cell: NoteCell as never,
+    size: 200,
   },
 ];
 
