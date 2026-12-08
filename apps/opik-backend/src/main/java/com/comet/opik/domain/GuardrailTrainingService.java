@@ -62,7 +62,7 @@ public interface GuardrailTrainingService {
      * The first attempt of a new training, QUEUED, in the caller's transaction. The run id is the caller's: its
      * dataset is stored under it before the row exists.
      */
-    GuardrailTrainingRun create(UUID modelId, UUID runId, GuardrailTrainingRunMetadata.Dataset dataset);
+    GuardrailTrainingRun create(UUID modelId, UUID runId, GuardrailTrainingRunMetadata.DatasetStats dataset);
 
     GuardrailTrainingRun get(UUID modelId, UUID runId);
 
@@ -84,7 +84,7 @@ public interface GuardrailTrainingService {
 
     /**
      * The run's dataset as stored for the trainer, to be closed by the caller: an attempt after the first reads the
-     * file of the attempt it trains on. 404 when the file is gone.
+     * file of the attempt it trains on. 404 when the file is gone, 503 when storage could not be read.
      */
     InputStream dataset(GuardrailTrainingRun run);
 
@@ -131,6 +131,7 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     private static final String RUN_NOT_FOUND = "Guardrail training run not found";
     static final String DATASET_NOT_FOUND = "Training run dataset not found";
     static final String STORAGE_UNAVAILABLE_MESSAGE = "Could not store the training data; retry later";
+    static final String STORAGE_READ_UNAVAILABLE_MESSAGE = "Could not read the training data; retry later";
     static final String LOST_MESSAGE = "Lost by opik-inference: it stopped reporting the run";
     static final String FAILED_MESSAGE = "Failed on opik-inference";
     static final String REFUSED_MESSAGE = "Refused by opik-inference";
@@ -167,7 +168,7 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
 
     @Override
     public GuardrailTrainingRun create(@NonNull UUID modelId, @NonNull UUID runId,
-            @NonNull GuardrailTrainingRunMetadata.Dataset dataset) {
+            @NonNull GuardrailTrainingRunMetadata.DatasetStats dataset) {
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
@@ -246,6 +247,10 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
         } catch (NotFoundException exception) {
             // Not the storage's message: the key is this side's business.
             throw new NotFoundException(DATASET_NOT_FOUND, exception);
+        } catch (RuntimeException exception) {
+            log.error("Reading the training dataset failed, runId '{}', workspaceId '{}'", run.id(),
+                    run.workspaceId(), exception);
+            throw new ServiceUnavailableException(STORAGE_READ_UNAVAILABLE_MESSAGE, (Long) null, exception);
         }
     }
 

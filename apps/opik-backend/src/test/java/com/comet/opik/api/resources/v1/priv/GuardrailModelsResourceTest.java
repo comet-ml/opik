@@ -533,13 +533,14 @@ class GuardrailModelsResourceTest {
     }
 
     Stream<Call> reads() {
-        var id = "/" + randomUUID();
+        var id = "/%s".formatted(ID_GENERATOR.generateId());
+        var runId = ID_GENERATOR.generateId();
         return Stream.of(
                 new Call("list", "", false, Invocation.Builder::get),
                 new Call("get", id, false, Invocation.Builder::get),
-                new Call("list runs", id + "/runs", false, Invocation.Builder::get),
-                new Call("get run", id + "/runs/" + randomUUID(), false, Invocation.Builder::get),
-                new Call("download dataset", id + "/runs/" + randomUUID() + "/dataset", false,
+                new Call("list runs", "%s/runs".formatted(id), false, Invocation.Builder::get),
+                new Call("get run", "%s/runs/%s".formatted(id, runId), false, Invocation.Builder::get),
+                new Call("download dataset", "%s/runs/%s/dataset".formatted(id, runId), false,
                         Invocation.Builder::get));
     }
 
@@ -1181,7 +1182,7 @@ class GuardrailModelsResourceTest {
         trainingService.poll();
         assertThat(get(workspace, id).latestRun().status()).isEqualTo(FAILED);
         assertThat(getRuns(workspace, id, 1, 10).total()).isEqualTo(2);
-        assertThat(keys("guardrails/" + workspace.id() + "/")).containsExactly(datasetKey(workspace, first.id()));
+        assertThat(keys("guardrails/%s/".formatted(workspace.id()))).containsExactly(datasetKey(workspace, first.id()));
     }
 
     @Test
@@ -1339,14 +1340,14 @@ class GuardrailModelsResourceTest {
         // Ended by a plain write, so its dataset stays, as one a failed delete left behind would.
         move(workspace, getRun(workspace, id, first), COMPLETED);
         var second = retrain(workspace, id);
-        assertThat(keys("guardrails/" + workspace.id() + "/"))
+        assertThat(keys("guardrails/%s/".formatted(workspace.id())))
                 .containsExactlyInAnyOrder(datasetKey(workspace, first), datasetKey(workspace, second));
 
         try (var response = request(workspace, "/" + id).delete()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
         }
 
-        assertThat(keys("guardrails/" + workspace.id() + "/")).isEmpty();
+        assertThat(keys("guardrails/%s/".formatted(workspace.id()))).isEmpty();
     }
 
     @Test

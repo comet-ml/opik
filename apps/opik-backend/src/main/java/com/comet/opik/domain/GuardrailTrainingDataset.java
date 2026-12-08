@@ -61,8 +61,8 @@ public class GuardrailTrainingDataset {
     public record Content(byte[] bytes, int rowsYes, int rowsNo) {
 
         /** The stats recorded on the run: the rows, in all and per label, and the bytes stored. */
-        public GuardrailTrainingRunMetadata.Dataset stats() {
-            return GuardrailTrainingRunMetadata.Dataset.builder()
+        public GuardrailTrainingRunMetadata.DatasetStats stats() {
+            return GuardrailTrainingRunMetadata.DatasetStats.builder()
                     .rows(rowsYes + rowsNo)
                     .rowsYes(rowsYes)
                     .rowsNo(rowsNo)

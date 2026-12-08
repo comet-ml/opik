@@ -24,7 +24,7 @@ import java.util.UUID;
 public class GuardrailTrainingStorage {
 
     static final String DATASET_FILE = "train.jsonl";
-    static final String DATASET_CONTENT_TYPE = "application/x-ndjson";
+    public static final String DATASET_CONTENT_TYPE = "application/x-ndjson";
 
     private final @NonNull FileService fileService;
     private final @NonNull @Config("s3Config") S3Config s3Config;
