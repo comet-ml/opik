@@ -835,6 +835,70 @@ describe("CostCenterTab", () => {
     });
   });
 
+  describe("hidden price columns", () => {
+    const openColumnsMenu = () =>
+      fireEvent.pointerDown(
+        screen.getByTestId("columns-button"),
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+
+    const hiddenCount = () => screen.queryByTestId("hidden-price-columns");
+
+    const columnsTooltip = () => {
+      fireEvent.pointerMove(screen.getByTestId("columns-button"), {
+        pointerType: "mouse",
+      });
+      return screen.findByRole("tooltip", {}, { timeout: 2000 });
+    };
+
+    it("shows no count when every price column is shown", async () => {
+      window.localStorage.setItem(
+        "cost-center:selected-columns",
+        JSON.stringify([
+          "provider",
+          "input_price",
+          "output_price",
+          "cache_read_price",
+          "cache_write_price",
+        ]),
+      );
+      renderTab(ADMIN);
+
+      expect(hiddenCount()).toBeNull();
+      expect(await columnsTooltip()).toHaveTextContent(/^Columns$/);
+    });
+
+    it("counts the hidden price columns and names them in the tooltip", async () => {
+      renderTab(ADMIN);
+
+      expect(hiddenCount()).toHaveTextContent(/^\+2$/);
+      expect(await columnsTooltip()).toHaveTextContent(
+        /^Columns · 2 price fields hidden: Cache read, Cache write$/,
+      );
+    });
+
+    it("updates as price columns are switched on and off", async () => {
+      renderTab(ADMIN);
+
+      openColumnsMenu();
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^Cache read/ }),
+      );
+      expect(hiddenCount()).toHaveTextContent(/^\+1$/);
+
+      fireEvent.click(screen.getByRole("button", { name: /^Cache write/ }));
+      expect(hiddenCount()).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: /^Input/ }));
+      expect(hiddenCount()).toHaveTextContent(/^\+1$/);
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+      expect(await columnsTooltip()).toHaveTextContent(
+        /^Columns · 1 price field hidden: Input$/,
+      );
+    });
+  });
+
   describe("pinning", () => {
     it("shows pinned rows first and remembers them", () => {
       const { unmount } = renderTab(ADMIN);

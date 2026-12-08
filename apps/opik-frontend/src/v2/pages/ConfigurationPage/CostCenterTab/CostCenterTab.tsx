@@ -20,7 +20,6 @@ import useFilterChips from "@/shared/filter-chips/hooks/useFilterChips";
 import { ChipDefinition, chipOptionsValue } from "@/shared/filter-chips/types";
 import { COLUMN_TYPE } from "@/types/shared";
 import DataTablePagination from "@/shared/DataTablePagination/DataTablePagination";
-import ColumnsButton from "@/shared/ColumnsButton/ColumnsButton";
 import ExportToButton from "@/shared/ExportToButton/ExportToButton";
 import ExplainerCallout from "@/shared/ExplainerCallout/ExplainerCallout";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
@@ -57,6 +56,7 @@ import ModelPriceDrawer, {
   DrawerTarget,
 } from "./ModelPriceDrawer";
 import BatchUpdateDrawer from "./BatchUpdateDrawer";
+import PriceColumnsButton from "./PriceColumnsButton";
 import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
 
 const HISTORY_PAGE = { size: 1000 };
@@ -470,7 +470,7 @@ const CostCenterTab: React.FC = () => {
             getCsvData={() => toCsvExportRows(sorted)}
             generateFileName={(extension) => `model-prices.${extension}`}
           />
-          <ColumnsButton
+          <PriceColumnsButton
             columns={PRICE_COLUMNS}
             selectedColumns={selectedColumns}
             onSelectionChange={setSelectedColumns}
