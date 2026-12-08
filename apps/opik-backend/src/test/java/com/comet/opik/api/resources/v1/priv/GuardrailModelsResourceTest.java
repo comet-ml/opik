@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.BatchDelete;
 import com.comet.opik.api.GuardrailExecutionScope;
 import com.comet.opik.api.GuardrailModel;
 import com.comet.opik.api.GuardrailModel.GuardrailModelPage;
@@ -79,6 +80,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
@@ -548,6 +550,8 @@ class GuardrailModelsResourceTest {
                 new Call("update", id, false, builder -> builder.method("PATCH",
                         Entity.json(GuardrailModelUpdate.builder().description(randomUUID().toString()).build()))),
                 new Call("delete", id, false, Invocation.Builder::delete),
+                new Call("delete batch", "/delete", false,
+                        builder -> builder.post(Entity.json(new BatchDelete(Set.of(randomUUID()))))),
                 new Call("retrain", id + "/runs", true,
                         builder -> builder.post(multipart(null, null, null, VALID_DATASET))),
                 new Call("cancel run", id + "/runs/" + randomUUID() + "/cancel", false,
@@ -1372,7 +1376,8 @@ class GuardrailModelsResourceTest {
         var model = get(workspace, id);
 
         try (var response = request(workspace, "/" + id).delete()) {
-            assertErrors(response, HttpStatus.SC_CONFLICT, "Guardrail model is used by a policy rule");
+            assertErrors(response, HttpStatus.SC_CONFLICT,
+                    "Guardrail model is used by a policy rule, id '%s'".formatted(id));
         }
 
         assertThat(get(workspace, id)).isEqualTo(model);
@@ -1709,5 +1714,42 @@ class GuardrailModelsResourceTest {
                 .get()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
         }
+    }
+
+    @Test
+    @DisplayName("Deleting models by id removes the workspace's, with their runs and files, all or none: a model a policy rule uses stops the whole call")
+    void deleteBatch() {
+        var workspace = newWorkspace();
+        var otherWorkspace = newWorkspace();
+        var first = create(workspace, newName());
+        var second = create(workspace, newName());
+        var kept = create(workspace, newName());
+        var used = create(workspace, newName());
+        useInPolicy(workspace, used);
+        var elsewhere = create(otherWorkspace, newName());
+        var firstRun = get(workspace, first).latestRun().id();
+        var keptRun = get(workspace, kept).latestRun().id();
+
+        try (var response = request(workspace, "/delete").post(Entity.json(new BatchDelete(Set.of(first, used))))) {
+            assertErrors(response, HttpStatus.SC_CONFLICT,
+                    "Guardrail model is used by a policy rule, id '%s'".formatted(used));
+        }
+        assertThat(getStatus(workspace, "/" + first)).isEqualTo(HttpStatus.SC_OK);
+
+        wireMock.server().resetRequests();
+        try (var response = request(workspace, "/delete")
+                .post(Entity.json(new BatchDelete(Set.of(first, second, elsewhere, randomUUID()))))) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+        }
+
+        assertThat(getStatus(workspace, "/" + first)).isEqualTo(HttpStatus.SC_NOT_FOUND);
+        assertThat(getStatus(workspace, "/" + second)).isEqualTo(HttpStatus.SC_NOT_FOUND);
+        assertThat(getStatus(workspace, "/" + kept)).isEqualTo(HttpStatus.SC_OK);
+        assertThat(getStatus(workspace, "/" + used)).isEqualTo(HttpStatus.SC_OK);
+        assertThat(get(otherWorkspace, elsewhere).id()).isEqualTo(elsewhere);
+        assertThat(keys(datasetKey(workspace, firstRun))).isEmpty();
+        assertThat(keys(datasetKey(workspace, keptRun))).isNotEmpty();
+        // The deleted models' runs in flight were cancelled on opik-inference, the others left alone.
+        wireMock.server().verify(2, postRequestedFor(urlPathMatching(TRAINING_RUNS_PATH + "/[^/]+/cancel")));
     }
 }

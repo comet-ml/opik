@@ -29,10 +29,12 @@ import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.sql.SQLIntegrityConstraintViolationException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -71,6 +73,12 @@ public interface GuardrailModelService {
 
     /** 409 while a policy rule references the model. Deletes its runs with it. */
     void delete(UUID id);
+
+    /**
+     * As {@link #delete(UUID)}, for several: all of them or none, with a 409 naming each model a policy rule
+     * references. Ids the workspace does not have are skipped.
+     */
+    void delete(Set<UUID> ids);
 
     /**
      * What a check with the model reads: its current prompt and its serving run, cached under
@@ -241,29 +249,44 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
 
     @Override
     public void delete(@NonNull UUID id) {
+        delete(Set.of(id));
+    }
+
+    @Override
+    public void delete(@NonNull Set<UUID> ids) {
         String workspaceId = requestContext.get().getWorkspaceId();
 
-        // Under the model row's lock, so no retrain starts a run between the runs' delete and the model's, and no
-        // policy rule that names the model is committed between the check below and the delete: the policies
-        // service takes the same lock before it writes such a rule.
-        var runs = template.inTransaction(WRITE, handle -> {
+        // Under the model rows' locks, so no retrain starts a run between the runs' delete and the model's, and no
+        // policy rule that names a model is committed between the guard below and the delete: the policies service
+        // takes the same lock before it writes such a rule. The guard runs over all of them at once, so no used model
+        // is passed over.
+        var deleted = template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(GuardrailModelDAO.class);
-            if (dao.lock(id, workspaceId).isEmpty()) {
-                return List.<GuardrailTrainingRun>of();
+            var found = dao.lockAll(ids, workspaceId);
+            if (found.isEmpty()) {
+                return new Deleted(List.of(), List.of());
             }
-            if (dao.isUsedByCustomClassifierRule(id, workspaceId)) {
+            var used = dao.usedByCustomClassifierRule(found, workspaceId);
+            if (!used.isEmpty()) {
                 throw new ClientErrorException(Response.status(Response.Status.CONFLICT)
-                        .entity(new ErrorMessage(List.of("Guardrail model is used by a policy rule")))
+                        .entity(new ErrorMessage(used.stream().sorted()
+                                .map("Guardrail model is used by a policy rule, id '%s'"::formatted)
+                                .toList()))
                         .build());
             }
-            var deleted = trainingService.deleteByModel(id);
-            dao.delete(id, workspaceId);
-            return deleted;
+            var runs = new ArrayList<GuardrailTrainingRun>();
+            found.forEach(id -> runs.addAll(trainingService.deleteByModel(id)));
+            dao.deleteAll(found, workspaceId);
+            return new Deleted(found, runs);
         });
-        evictCheck(workspaceId, id);
+        // Every id asked for, found or not: a delete retried after one whose eviction failed must still evict.
+        ids.forEach(id -> evictCheck(workspaceId, id));
         // After the rows, best effort: a file left behind is storage to clean, not state.
-        trainingService.deleteFiles(runs);
-        log.info("Deleted guardrail model, id '{}', workspaceId '{}'", id, workspaceId);
+        trainingService.deleteFiles(deleted.runs());
+        log.info("Deleted guardrail models, ids '{}', workspaceId '{}'", deleted.ids(), workspaceId);
+    }
+
+    private record Deleted(List<UUID> ids, List<GuardrailTrainingRun> runs) {
     }
 
     @Override
