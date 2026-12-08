@@ -66,7 +66,7 @@ const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
             topic_id: topic.id,
           })
         }
-        className="ml-px mt-1 self-start"
+        className="mt-1 self-start"
       >
         {topic.count === 1
           ? "View 1 log"

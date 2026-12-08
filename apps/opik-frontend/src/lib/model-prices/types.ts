@@ -108,11 +108,11 @@ export interface ModelPriceHistoryPage {
   content: ModelPriceHistoryEntry[];
 }
 
-export interface ModelPriceResolveRequest {
+export type ModelPriceResolveRequest = {
   model: string;
   provider?: string | null;
   usage?: Record<string, number>;
-}
+};
 
 export interface ModelPriceResolutionLine {
   name: string;

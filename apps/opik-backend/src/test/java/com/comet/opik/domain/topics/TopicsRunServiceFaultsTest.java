@@ -111,7 +111,7 @@ class TopicsRunServiceFaultsTest {
         windowDAO = mock(TopicWindowDAO.class);
         when(windowDAO.readWindow(eq(projectId), any(), any(), anyInt(), anyLong()))
                 .thenReturn(Flux.fromIterable(window()));
-        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
         when(projectDAO.markSaved(any(), any(), any(), any())).thenReturn(1);
         when(traceTopicsDAO.insert(any())).thenReturn(Mono.just((long) TRACES));
         when(traceTopicsDAO.deleteRowsOfDeletedTraces(any())).thenReturn(Mono.just(0));
@@ -200,7 +200,7 @@ class TopicsRunServiceFaultsTest {
     @DisplayName("a MySQL save that fails writes no trace_topics row and counts the run failed once")
     void failedSaveWritesNoLabels() {
         when(projectDAO.markFailed(eq(workspaceId), eq(projectId), eq(runId), any(), any())).thenReturn(1);
-        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any(), any()))
+        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("MySQL down"));
         answer(FIXTURE.answer);
 
@@ -353,7 +353,7 @@ class TopicsRunServiceFaultsTest {
             + "writes no trace_topics row: the traces keep last night's")
     void failedUpdateSaveWritesNoLabels(String failure) {
         discoveryThenEmptyNaming();
-        var save = when(projectDAO.saveList(any(), any(), eq(runId), any(), any(), any(), any(), any()));
+        var save = when(projectDAO.saveList(any(), any(), eq(runId), any(), any(), any(), any()));
         if (failure.equals("MySQL is down")) {
             save.thenThrow(new IllegalStateException("MySQL down"));
         } else {
@@ -413,7 +413,7 @@ class TopicsRunServiceFaultsTest {
         var otherVectors = ArgumentCaptor.forClass(PrototypeVectors.class);
         var windowUntil = ArgumentCaptor.forClass(Instant.class);
         verify(projectDAO).saveList(eq(workspaceId), eq(projectId), isNull(), eq(runId), any(),
-                windowUntil.capture(), otherVectors.capture(), eq(TopicEmbedding.MODEL));
+                windowUntil.capture(), otherVectors.capture());
         verify(traceTopicsDAO).insert(any());
         var project = TopicProject.builder()
                 .workspaceId(workspaceId)
@@ -422,7 +422,6 @@ class TopicsRunServiceFaultsTest {
                 .listRunId(runId)
                 .windowUntil(windowUntil.getValue())
                 .otherVectors(otherVectors.getValue())
-                .embedModel(TopicEmbedding.MODEL)
                 .build();
         when(projectDAO.findProjects(eq(workspaceId), any())).thenReturn(List.of(project));
         when(topicDAO.findByProject(workspaceId, projectId)).thenReturn(topics.getValue());
