@@ -1,6 +1,6 @@
 import type { ModelPriceProblem, ModelPriceRow, PriceField } from "./types";
 import { PRICE_FIELDS } from "./types";
-import { canonicalPrice, isDecimal } from "./rows";
+import { canonicalPrice, isDecimal, isFreeInput } from "./rows";
 
 export const MAX_NAME_LENGTH = 255;
 export const MAX_NOTE_LENGTH = 500;
@@ -67,8 +67,7 @@ export const validatePrice = (
     field === "cache_read_price" || field === "cache_write_price";
   // The backend bills cached tokens at the input price when the cache price
   // isn't above 0, so 0 is the same as leaving it empty only on a free input.
-  const isFreeInput = canonicalPrice(inputPrice) === "0";
-  if (isCachePrice && canonical === "0" && !isFreeInput) {
+  if (isCachePrice && canonical === "0" && !isFreeInput(inputPrice)) {
     return problem(
       field,
       "cache_price_not_positive",
