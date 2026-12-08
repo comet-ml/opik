@@ -443,7 +443,7 @@ class GuardrailPoliciesResourceTest {
                 Arguments.of(List.of(rule(GuardrailType.PROMPT_INJECTION, "{\"threshold\":0.5}")),
                         "rules[0].config.threshold is not accepted: thresholds are set by the server"),
                 Arguments.of(List.of(rule(GuardrailType.PII, "{\"entities\":[]}")),
-                        "rules[0].config.entities must be a list of 1 to 11 strings"),
+                        "rules[0].config.entities must be a list of 1 to 13 strings"),
                 Arguments.of(List.of(rule(GuardrailType.PII, "{\"entities\":[\"PERSON\",\" \"]}")),
                         "rules[0].config.entities must contain only non-blank strings"),
                 Arguments.of(List.of(rule(GuardrailType.PII, "{\"entities\":[\"PERSON\",\"PERSON \"]}")),
