@@ -694,6 +694,13 @@ def write_file(rel_path: Path, content: str) -> None:
     (REPO_ROOT / rel_path).write_text(content, encoding="utf-8")
 
 
+def write_github_output(name: str, value: str) -> None:
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if output_path:
+        with open(output_path, "a", encoding="utf-8") as output:
+            output.write(f"{name}={value}\n")
+
+
 def parse_java_enum_2arg(content: str) -> dict[str, tuple[str, bool]]:
     """Parse enums like ENUM_NAME("value", true/false)."""
     pattern = re.compile(r"^\s+(\w+)\(\s*\"([^\"]+)\"\s*,\s*(true|false)\s*\)", re.MULTILINE)
@@ -2073,6 +2080,10 @@ def main():
 
     # A failed provider keeps its current entries in every file; Vertex AI goes with Gemini, whose labels it would otherwise lose.
     kept_providers = failed_providers | ({"vertexai"} if "gemini" in failed_providers else set())
+    # The workflow writes this list into the PR description and closes an older partial PR only when its list is the
+    # same: if another provider failed there, that PR may have newer models for a provider this run kept.
+    failed_calls = failed_providers | ({"openrouter regions"} if regions_failed else set())
+    write_github_output("failed_api_calls", ", ".join(sorted(failed_calls)))
 
     # 2. Read current files
     or_java = read_file(OPENROUTER_JAVA)

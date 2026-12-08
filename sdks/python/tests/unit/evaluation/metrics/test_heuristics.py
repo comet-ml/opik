@@ -676,6 +676,40 @@ def test_kl_divergence__zero_smoothing_and_shared_support__computes_exact_value(
     assert result.value == pytest.approx(expected)
 
 
+@pytest.mark.parametrize(
+    "output,reference",
+    [
+        ("cat dog cat dog", "cat dog"),
+        ("cat dog", "cat dog cat dog"),
+    ],
+)
+def test_kl_divergence__normalize_false_same_distribution__returns_zero(
+    output, reference
+):
+    metric = KLDivergence(normalize=False, smoothing=0.0, track=False)
+
+    result = metric.score(output=output, reference=reference)
+
+    assert result.value == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("direction", ["pq", "qp", "avg"])
+@pytest.mark.parametrize("smoothing", [0.0, 1e-12])
+def test_kl_divergence__normalize_false__matches_normalized_counts(
+    direction, smoothing
+):
+    normalized = KLDivergence(direction=direction, smoothing=smoothing, track=False)
+    raw_counts = KLDivergence(
+        direction=direction, normalize=False, smoothing=smoothing, track=False
+    )
+
+    expected = normalized.score(output="cat cat dog", reference="cat dog dog")
+    result = raw_counts.score(output="cat cat dog", reference="cat dog dog")
+
+    assert expected.value == pytest.approx((1 / 3) * math.log(2))
+    assert result.value == pytest.approx(expected.value)
+
+
 def test_meteor_metric_with_custom_fn():
     captured = []
 

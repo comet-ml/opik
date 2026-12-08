@@ -442,6 +442,7 @@ class AiLabelRendererTest {
                     + AiLabelRenderer.canonicalJson(rendered.state()) + "\n"
                     + (rendered.history() == null ? "" : AiLabelRenderer.canonicalJson(rendered.history()) + "\n");
             case RenderOutcome.OverBudget overBudget -> "over_budget\n" + overBudget.bytes() + "\n";
+            case RenderOutcome.Skipped skipped -> "skipped\n" + skipped.reason().getValue() + "\n";
         };
     }
 
@@ -451,5 +452,23 @@ class AiLabelRendererTest {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void hasContent(String state, boolean expected) {
+        assertThat(AiLabelRenderer.hasContent(JsonUtils.getJsonNodeFromString(state))).isEqualTo(expected);
+    }
+
+    static Stream<Arguments> hasContent() {
+        return Stream.of(
+                Arguments.of("{\"name\":\"workspace.exec\"}", false),
+                Arguments.of("{\"name\":\"t\",\"input\":{},\"output\":[]}", false),
+                Arguments.of("{\"input\":{\"a\":null,\"b\":\" \",\"c\":[{}]},\"output\":\"\"}", false),
+                Arguments.of("{\"input\":{},\"spans\":[{\"name\":\"s\",\"output\":{\"x\":null}}]}", false),
+                Arguments.of("{\"input\":{\"q\":\"hi\"}}", true),
+                Arguments.of("{\"output\":{\"n\":0}}", true),
+                Arguments.of("{\"output\":{\"ok\":false}}", true),
+                Arguments.of("{\"input\":{},\"spans\":[{\"spans\":[{\"input\":\"deep\"}]}]}", true));
     }
 }

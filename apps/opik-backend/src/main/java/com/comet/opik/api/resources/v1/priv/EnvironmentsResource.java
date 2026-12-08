@@ -93,7 +93,7 @@ public class EnvironmentsResource {
 
         String workspaceId = requestContext.get().getWorkspaceId();
         log.info("Creating environment with name '{}' on workspaceId '{}'", environment.name(), workspaceId);
-        Environment created = service.create(environment);
+        Environment created = service.create(environment).block();
         log.info("Created environment with id '{}', name '{}' on workspaceId '{}'", created.id(), created.name(),
                 workspaceId);
 

@@ -613,3 +613,50 @@ def test_aggregate__metadata_split_across_chunks__first_non_empty_kept() -> None
     assert dumped["id"] == CHUNK_ID
     assert dumped["created"] == CREATED
     assert dumped["system_fingerprint"] == "fp_first"
+
+
+def _compatible_chunk(
+    delta: Dict[str, Any], finish_reason: Optional[str] = None
+) -> ChatCompletionChunk:
+    """Parse a chunk the way the SDK does, keeping fields it does not declare."""
+    return ChatCompletionChunk.model_validate(
+        {
+            "id": CHUNK_ID,
+            "object": "chat.completion.chunk",
+            "created": CREATED,
+            "model": MODEL,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+        }
+    )
+
+
+def test_aggregate__compatible_stream_with_reasoning_content__keeps_the_reasoning() -> (
+    None
+):
+    chunks = [
+        _compatible_chunk({"role": "assistant", "reasoning_content": "2 + 2"}),
+        _compatible_chunk({"reasoning_content": " is 4."}),
+        _compatible_chunk({"content": "4"}),
+        _compatible_chunk({}, finish_reason="stop"),
+    ]
+
+    message = _message(chat_completion_chunks_aggregator.aggregate(chunks))
+
+    non_streamed_message = ChatCompletionMessage.model_validate(
+        {"role": "assistant", "content": "4", "reasoning_content": "2 + 2 is 4."}
+    ).model_dump(exclude_none=True)
+    assert message == non_streamed_message
+
+
+def test_aggregate__compatible_stream_with_reasoning__keeps_the_reasoning() -> None:
+    chunks = [
+        _compatible_chunk({"role": "assistant", "reasoning": "Think"}),
+        _compatible_chunk({"reasoning": "ing."}),
+        _compatible_chunk({"content": "Done"}),
+        _compatible_chunk({}, finish_reason="stop"),
+    ]
+
+    message = _message(chat_completion_chunks_aggregator.aggregate(chunks))
+
+    assert message["reasoning"] == "Thinking."
+    assert message["content"] == "Done"

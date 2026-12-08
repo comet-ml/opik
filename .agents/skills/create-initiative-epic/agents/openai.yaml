@@ -1,0 +1,6 @@
+interface:
+  display_name: "create-initiative-epic"
+  short_description: "Create a quarterly initiative Epic in Jira"
+  default_prompt: "Use $create-initiative-epic for <initiative> from <Notion and Figma links>."
+policy:
+  allow_implicit_invocation: false

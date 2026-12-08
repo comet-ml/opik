@@ -49,7 +49,7 @@ Normalize whatever the dev pointed at into one **ScopeSpec** before authoring an
 | Mode | Trigger | Resolve |
 |---|---|---|
 | Local diff | no arg / dirty tree / "my branch" / "my changes" | see **Local-diff mode** below — this is the default when no PR is named, incl. "I haven't opened a PR yet" |
-| A PR | `#<n>` or a PR URL | PR diff + linked ticket via `gh pr view <n> --json …` (or the GitHub MCP) |
+| A PR | `#<n>` or a PR URL | PR diff + linked ticket via `gh pr view <n> --json …` |
 | Multi-PR / multi-ticket | a list | union of the diffs |
 
 **Local-diff mode** — a dev running this on their branch before (or without) a PR. Capture the
@@ -215,5 +215,4 @@ SDK-only seeding, fixture-owned teardown, and the taxonomy update. Don't restate
 ## Ownership
 
 QA owns this skill. When a generated test misses something, the fix lands in this skill's files —
-this is the feedback loop. Edit in `.agents/skills/explore-feature/`, then `make claude` to mirror
-for local testing.
+this is the feedback loop. Edit in `.agents/skills/explore-feature/`; every tool reads it from there, so there is nothing to sync.

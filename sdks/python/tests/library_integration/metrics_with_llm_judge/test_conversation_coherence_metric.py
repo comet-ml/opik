@@ -34,7 +34,7 @@ async def test_conversation_coherence_metric_async(real_model_conversation):
     os.environ["SSL_CERT_FILE"] = certifi.where()
 
     metric = conversational_coherence.ConversationalCoherenceMetric(
-        track=False, window_size=5, reasoning_effort="minimal"
+        track=False, window_size=5, reasoning_effort="none"
     )  # Uses default model
     result = await metric.ascore(real_model_conversation)
 
