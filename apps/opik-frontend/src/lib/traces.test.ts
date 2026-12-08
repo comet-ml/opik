@@ -303,6 +303,22 @@ describe("prettifyMessage", () => {
     });
   });
 
+  it("doesn't preview a cut blob whose content comes before its type and modality as text", () => {
+    const wav = `UklGRmQfAABXQVZF${"A".repeat(200)}`;
+    const audioOnly = `{"messages":[{"role":"system","parts":[{"type":"text","content":"Be brief"}]},{"role":"user","parts":[{"content":"${wav}`;
+    const imageThenAudio = `{"messages":[{"role":"user","parts":[{"content":"AAAA","modality":"image","type":"blob"},{"content":"${wav}`;
+
+    // the generic scan, as for any truncated payload with nothing typed to preview
+    expect(prettifyMessage(audioOnly, { type: "input" })).toEqual({
+      message: "Be brief",
+      prettified: true,
+    });
+    expect(prettifyMessage(imageThenAudio, { type: "input" })).toEqual({
+      message: "[image]",
+      prettified: true,
+    });
+  });
+
   it("keeps the generic text scan for a truncated Gemini-style message whose parts carry no type", () => {
     const input = `{"contents":[{"role":"user","parts":[{"text":"Summarise this"},{"inline_data":{"mime_type":"image/png","data":"${"A".repeat(200)}`;
 

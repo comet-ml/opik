@@ -14,6 +14,7 @@ import { ExperimentItem } from "@/types/datasets";
 import { Thread, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
+import { detectBase64MimeType } from "@/lib/images";
 import {
   GenAIPart,
   getGenAILabelPreview,
@@ -682,7 +683,8 @@ const parsePartialGenAIPart = (partString: string): GenAIPart => {
  * The visible start of a text or reasoning part whose `content` string truncation cut off, followed
  * by an ellipsis, or the whole content when the cut came after its closing quote. An escape sequence
  * cut at the end is dropped so the rest still unescapes. With `assumeText`, a part whose `type` was
- * cut off (it comes after `content`) counts as text unless it carries a media modality.
+ * cut off (it comes after `content`) counts as text unless it carries a media modality or its content
+ * is recognised base64 media.
  */
 const getCutTextPartPreview = (
   partString: string,
@@ -718,6 +720,8 @@ const getCutTextPartPreview = (
       "",
     );
     if (isEmpty(visible)) return undefined;
+    // a cut-off blob whose type and modality came after its content
+    if (!isGenAIPart(part) && detectBase64MimeType(visible)) return undefined;
     return complete ? visible : `${visible}…`;
   } catch {
     return undefined;
