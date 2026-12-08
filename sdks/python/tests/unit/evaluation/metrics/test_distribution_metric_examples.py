@@ -1,14 +1,15 @@
-"""Run the worked examples in the distribution metric docstrings.
+"""Run the worked examples in metric docstrings.
 
-#8383: three of these examples printed numbers the metrics never return, and
-they could not fail -- the statement that prints the number carries
-``# doctest: +SKIP``, and pytest is not configured with ``--doctest-modules``.
+The examples cannot fail on their own: the statement that prints the number
+carries ``# doctest: +SKIP``, and pytest is not configured with
+``--doctest-modules``.
 
-Two tests, because the number can be wrong in two directions.  The first
-executes the example exactly as written, so the inputs, the constructor options
-and the printed value all have to agree with each other.  The second recomputes
-the same three calls from the definition, so a change that moves the
-implementation and the docstring together still fails.
+The first test executes each example exactly as written, so the inputs, the
+constructor options and the printed value all have to agree with each other.
+For the distribution metrics a second test recomputes the same calls from the
+definition, so a change that moves the implementation and the docstring
+together still fails.  The last test checks that every ``rouge_type`` the
+ROUGE docstring lists is accepted.
 """
 
 import doctest
@@ -63,9 +64,6 @@ def _example_block(metric_class: Type[object]) -> str:
         JSDivergence,
         JSDistance,
         KLDivergence,
-        # Same drift outside distribution_metrics.py: GLEU, ChrF and
-        # ConversationDegenerationMetric printed values they never return, and
-        # the AggregatedMetric example raised TypeError on its first statement.
         GLEU,
         ChrF,
         ConversationDegenerationMetric,
