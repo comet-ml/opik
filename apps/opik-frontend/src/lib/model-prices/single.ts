@@ -254,6 +254,16 @@ export const problemsForRow = (
 ): ModelPriceProblem[] =>
   problems.filter((problem) => isForRow(problem, index));
 
+const describeOtherRowError = (
+  error: ModelPriceProblem,
+  row: ModelPriceRow,
+): string => {
+  const target = row.alias_of?.model?.trim();
+  return error.code === "alias_target_unpriced" && target
+    ? `${rowLabel(row)} is priced like ${target}. Delete or change that alias first.`
+    : `${rowLabel(row)}: ${error.message}`;
+};
+
 // Changing one row can break another, like deleting the model an alias prices like, and the backend reports
 // that on the other row. Such an error still blocks the save, so it is kept, named after its row.
 export const errorsForRow = (
@@ -268,7 +278,7 @@ export const errorsForRow = (
       ...error,
       row: null,
       field: null,
-      message: row ? `${rowLabel(row)}: ${error.message}` : error.message,
+      message: row ? describeOtherRowError(error, row) : error.message,
     };
   });
 

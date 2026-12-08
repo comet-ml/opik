@@ -235,6 +235,15 @@ const replaceResult = (dryRun: boolean, warnings: unknown[] = []) => ({
 
 const sentRows = () => mutateAsync.mock.lastCall![0].request.rows;
 
+const LIST_WITH_ALIAS_OF_ACME = {
+  ...LIST,
+  rows: LIST.rows.map((row) =>
+    row.kind === "alias"
+      ? { ...row, alias_of: { model: "acme-llama-70b", provider: "" } }
+      : row,
+  ),
+};
+
 // The picker hands typed text on after a short pause, or at once when the
 // field loses focus, as it does when someone clicks Save.
 const typeModelName = (value: string) => {
@@ -1009,6 +1018,7 @@ describe("CostCenterTab", () => {
           },
         },
       });
+      listState.current = LIST_WITH_ALIAS_OF_ACME;
       renderTab(ADMIN);
 
       fireEvent.click(rowAction("acme-llama-70b", /^Delete/)!);
@@ -1021,7 +1031,7 @@ describe("CostCenterTab", () => {
           expect.objectContaining({
             title: "Prices not saved",
             description:
-              "team-model on gateway: Neither the built-in prices nor these rows price 'acme-llama-70b' on any provider",
+              "team-model on gateway is priced like acme-llama-70b. Delete or change that alias first.",
           }),
         ),
       );
@@ -2289,6 +2299,7 @@ describe("CostCenterTab", () => {
           },
         },
       });
+      listState.current = LIST_WITH_ALIAS_OF_ACME;
       renderTab(ADMIN);
 
       openRow("acme-llama-70b");
@@ -2301,7 +2312,7 @@ describe("CostCenterTab", () => {
 
       expect(
         await screen.findByText(
-          "team-model on gateway: Neither the built-in prices nor these rows price 'acme-llama-70b' on any provider",
+          "team-model on gateway is priced like acme-llama-70b. Delete or change that alias first.",
         ),
       ).toBeVisible();
       expect(mutateAsync).toHaveBeenCalledTimes(1);

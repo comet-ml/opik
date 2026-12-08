@@ -847,7 +847,7 @@ describe("saving one model", () => {
         field: null,
         code: "alias_target_unpriced",
         message:
-          "team-model on gateway: Neither the built-in prices nor these rows price 'acme'",
+          "team-model on gateway is priced like acme. Delete or change that alias first.",
       },
       errors[1],
       { row: null, field: null, code: "b", message: "no such row" },
@@ -855,7 +855,7 @@ describe("saving one model", () => {
     expect(
       errorsForRow(errors, -1, rows).map((error) => error.message),
     ).toEqual([
-      "team-model on gateway: Neither the built-in prices nor these rows price 'acme'",
+      "team-model on gateway is priced like acme. Delete or change that alias first.",
       "gpt-5 on openai: mine",
       "no such row",
     ]);
