@@ -637,6 +637,32 @@ areas:
       diagnostics-list:   { covered: false, state: default }
       diagnostics-empty:  { covered: false, state: empty }
 
+  # New area (2026-12-08 discovery sweep): the project-scoped Topics page, nav
+  # label "Topics" in Observability (getMenuItems.ts, projectPath("/topics")).
+  # NOT cloud_only: gated by the TOPICS_ENABLED feature toggle alone, with no
+  # plugin component in the path, so a self-hosted deployment can turn it on.
+  # The page is a state machine (helpers/pageState.ts) over one read, so its
+  # lifecycle states are capabilities rather than one "topics-page" key.
+  topics:
+    label: Topics
+    nav_group: Observability
+    routes: ["/projects/$projectId/topics"]
+    specs: []
+    capabilities:
+      topics-map:          { covered: false, note: "TopicsMap/TopicsMap.tsx treemap — the `ready` state. TopicsGrid is a layout wrapper around it, not a second view, so it gets no key of its own; likewise the wide/drawer split of the panel" }
+      sort-topics:         { covered: false, note: "TopicsSortMenu + helpers/sortTopics.ts, persisted in the `sort` query param" }
+      topic-panel:         { covered: false, note: "TopicPanel — stats cards, TopicOccurrence chart and TopicChanges for the topic in the `topic` query param; TopicPanelSheet is the same panel in a drawer on a narrow layout" }
+      topic-sample-traces: { covered: false, note: "TopicSampleTraces — the panel's exemplar traces for a topic" }
+      topic-trend:         { covered: false, note: "helpers/trend.ts surfaced as TopicSparkline/TopicMetric, plus Topic/NewTag and Topic/RankBadge" }
+      topics-logs-link:    { covered: false, note: "TopicsLogsLink/TopicsLogsSidebar — crosses into Logs with the topic filter and TOPICS_LOGS_DATE_RANGE applied" }
+      first-run-build:     { covered: false, note: "TopicsFirstRun over helpers/firstBuild.ts + buildSteps.ts — the building / failed / no-topics screens of a project's first build" }
+      collecting-progress: { covered: false, note: "TopicsEmptyState + TracesProgress — vectors_in_window against min_vectors before the first build can run" }
+      topics-nav-badge:    { covered: false, note: "TopicsNavBadge — the sidebar Ready tag and seen mark, which follow hasTopicsMap so they never point at an empty state" }
+
+    visual:
+      topics-ready:     { covered: false, state: default }
+      topics-first-run: { covered: false, state: empty }
+
   dashboards:
     label: Dashboards
     nav_group: Observability
@@ -1595,6 +1621,45 @@ areas:
       projects-page: { covered: true,  state: default, spec: "visual-comparison.spec.ts 01" }
       project-home:  { covered: false, state: default }
 
+  # New area (2026-12-08 discovery sweep): the workspace-level Guardrails
+  # policies page, nav label "Guardrails" in the workspace sidebar
+  # (getMenuItems.ts id "guardrails"). Distinct from traces.set-guardrail and
+  # traces.guardrail-results, which are the TRACE side of the feature — reading
+  # a result on a logged trace, not authoring the policy that produced it, and
+  # behind a different toggle (GUARDRAILS_ENABLED, not
+  # GUARDRAILS_VALIDATIONS_ENABLED).
+  #
+  # NOT cloud_only. useGuardrailsEnabled consults PluginsStore, but only to let
+  # a platform plugin narrow an already-on toggle to one organization; its own
+  # comment records that "without the plugin (OSS) the toggle alone decides",
+  # and apps/opik-guardrails-backend/ ships in this repo. So the surface exists
+  # self-hosted and belongs in that denominator.
+  #
+  # The GuardrailsPageGuard "not enabled" / "no permission" screens get no key,
+  # following empty-source-run-guard's precedent: counting a guard that refuses
+  # to run would read as coverage of the path nobody tested.
+  guardrails:
+    label: Guardrails
+    nav_group: Workspace
+    routes: ["/$workspaceName/guardrails"]
+    specs: []
+    capabilities:
+      list-policies:         { covered: false, note: "GuardrailsPage table over useGuardrailPoliciesList — Name/ID/Description/Rules/Execution scope/Created/Created by/Last updated, with sort and pagination" }
+      create-policy:         { covered: false, note: "GuardrailPolicyPanel in `create` mode (useGuardrailPolicyCreateMutation)" }
+      edit-policy:           { covered: false, note: "GuardrailPolicyPanel in `edit` mode (useGuardrailPolicyUpdateMutation); also the deep link, since the open policy lives in the `openedPolicyId` query param and is fetched by id when it is not on the current page" }
+      duplicate-policy:      { covered: false, note: "GuardrailPolicyPanel in `duplicate` mode — a third mode, not a second entry point to create: it seeds the form from an existing policy" }
+      delete-policy:         { covered: false, note: "both paths onto useGuardrailPolicyBatchDeleteMutation — the row menu's single delete and GuardrailPoliciesActionsPanel's selection delete, each behind its own confirm dialog" }
+      search-policies:       { covered: false, note: "SearchInput over the `search` query param" }
+      configure-columns:     { covered: false, note: "ColumnsButton — selection, order and width, persisted per workspace in localStorage" }
+      execution-scope:       { covered: false, note: "the executionScope field and its GuardrailExecutionScopeLabelMap rendering in the table" }
+      pii-rule:              { covered: false, note: "the PII check and its entities list. Its own key because each rule type carries different config and a policy holds at most one rule of each type" }
+      topic-rule:            { covered: false, note: "the TOPIC check and its restricted/allowed topic lists. Unrelated to the `topics` area — this is a guardrail check, not the Topics page" }
+      prompt-injection-rule: { covered: false, note: "the PROMPT_INJECTION check, which carries no config of its own beyond being switched on" }
+
+    visual:
+      guardrails-list:  { covered: false, state: default }
+      guardrails-empty: { covered: false, state: empty }
+
   configuration:
     label: Configuration
     nav_group: Workspace
@@ -1602,7 +1667,7 @@ areas:
     specs:
       - ai-providers/token-auth-dialog.spec.ts
       - ai-providers/token-auth-refetch.spec.ts
-    # Split per-tab: the page has 5 distinct tabs (CONFIGURATION_TABS), each with
+    # Split per-tab: the page has 6 distinct tabs (CONFIGURATION_TABS), each with
     # its own CRUD surface, so one capability per tab was too coarse. Capabilities
     # below are read off the tab components on origin/main.
     capabilities:
@@ -1623,6 +1688,19 @@ areas:
       ai-provider-edit:         { covered: true,  tier: t1-smoke }
       ai-provider-delete:       { covered: false, note: "exercised as spec teardown (token-auth-dialog.spec.ts), never asserted" }
       ai-provider-token-refetch: { covered: true,  tier: t1-smoke, note: "OAuth2 token auth (OPIK-7940): gateway-revoked bearer is refetched and the request retried transparently" }
+      # -- Cost center tab --
+      # Added by the 2026-12-08 discovery sweep: this tab was the one
+      # CONFIGURATION_TABS entry with no key here, which is why the comment
+      # above counted five tabs. It is where a workspace AUTHORS model prices —
+      # NOT the server-side price RESOLUTION the traces area already covers
+      # (span-model-cost-tokens and the notes around it), so these are new keys
+      # rather than duplicates of those. MODEL_PRICES_ENABLED flag, and
+      # org-scoped, which is what the tab's own "Organization" tag means.
+      model-price-list:         { covered: false, note: "PricesTable + CostCenterHeader" }
+      model-price-edit:         { covered: false, note: "ModelPriceDrawer over useSaveModelPrices, incl. the PriceFormula input and the SaveWarnings/WarningCallout confirmations raised before a write" }
+      model-price-batch-update: { covered: false, note: "BatchUpdateDrawer. Its `skill`/`upload` tabs are two ways to supply the same batch, so one capability with a switch rather than two keys" }
+      model-price-history:      { covered: false, note: "HistorySheet — the previous revisions of a price" }
+      model-price-export:       { covered: false, note: "exportPrices.ts, pinned by its own unit test but not driven from the UI anywhere" }
       # -- Workspace preferences tab --
       pref-thread-timeout:      { covered: false, note: "EditThreadTimeoutDialog" }
       pref-truncation-toggle:   { covered: false, note: "EditTruncationToggleDialog" }
