@@ -31,10 +31,12 @@ class ModelPriceResolverTest {
     @MethodSource("matchedNames")
     void resolveReportsMatchedRowProviderAndNameForm(String modelName, String provider, String rowName,
             String rowProvider, NameForm nameForm) {
+        var builtIn = ModelPriceTable.get(rowName, rowProvider);
         var expected = ModelPriceResolver.PriceMatch.builder()
-                .price(ModelPriceTable.get(rowName, rowProvider))
+                .price(builtIn.price())
                 .provider(rowProvider)
                 .nameForm(nameForm)
+                .builtIn(builtIn)
                 .build();
 
         assertThat(ModelPriceResolver.resolve(modelName, provider)).contains(expected);
@@ -164,7 +166,7 @@ class ModelPriceResolverTest {
         var match = ModelPriceResolver.resolve("gpt-5-mini", "openai", layers(row)).orElseThrow();
 
         assertThat(match.customRow()).isNull();
-        assertThat(match.price()).isSameAs(ModelPriceTable.get("gpt-5-mini", "openai"));
+        assertThat(match.price()).isSameAs(ModelPriceTable.get("gpt-5-mini", "openai").price());
     }
 
     @Test
@@ -179,6 +181,6 @@ class ModelPriceResolverTest {
         var match = ModelPriceResolver.resolve("gpt-5-mini", "openai", layers(aliasRow, targetRow)).orElseThrow();
 
         assertThat(match.customRow()).isNull();
-        assertThat(match.price()).isSameAs(ModelPriceTable.get("gpt-5-mini", "openai"));
+        assertThat(match.price()).isSameAs(ModelPriceTable.get("gpt-5-mini", "openai").price());
     }
 }

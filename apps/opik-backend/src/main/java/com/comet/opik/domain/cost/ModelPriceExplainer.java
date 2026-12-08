@@ -45,7 +45,7 @@ class ModelPriceExplainer {
     }
 
     private List<CustomModelPriceLine> linesOf(ModelPriceResolver.PriceMatch match) {
-        CustomModelPrice decidingRow = fixedRowOf(match);
+        CustomModelPrice decidingRow = match.fixedRow();
         ModelPrice price = match.price();
         return List.of(
                 line("input", price.inputPrice(), decidingRow, CustomModelPrice::inputPerMillion),
@@ -54,11 +54,6 @@ class ModelPriceExplainer {
                         CustomModelPrice::cacheReadPerMillion),
                 line("cache_write", price.cacheCreationInputTokenPrice(), decidingRow,
                         CustomModelPrice::cacheWritePerMillion));
-    }
-
-    private @Nullable CustomModelPrice fixedRowOf(ModelPriceResolver.PriceMatch match) {
-        CustomModelPrice row = match.customRow();
-        return row != null && row.kind() == CustomModelPrice.Kind.FIXED ? row : match.targetRow();
     }
 
     private CustomModelPriceLine line(String name, BigDecimal perToken, @Nullable CustomModelPrice row,
