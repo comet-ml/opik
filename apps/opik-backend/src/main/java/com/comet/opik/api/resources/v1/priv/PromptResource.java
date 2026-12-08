@@ -67,6 +67,8 @@ import lombok.extern.slf4j.Slf4j;
 import java.util.List;
 import java.util.UUID;
 
+import static com.comet.opik.utils.AsyncUtils.setRequestContext;
+
 @Path("/v1/private/prompts")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
@@ -313,7 +315,7 @@ public class PromptResource {
 
         var createdVersion = promptService.createPromptVersion(promptVersion)
                 .transform(Offload::subscribeOnOriginal)
-                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
         log.info("Created prompt version commit '{}'  with id '{}' on workspace_id '{}'",

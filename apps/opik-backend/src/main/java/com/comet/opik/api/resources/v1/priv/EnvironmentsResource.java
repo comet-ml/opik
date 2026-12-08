@@ -38,6 +38,8 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.UUID;
 
+import static com.comet.opik.utils.AsyncUtils.setRequestContext;
+
 @Path("/v1/private/environments")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
@@ -96,7 +98,7 @@ public class EnvironmentsResource {
         log.info("Creating environment with name '{}' on workspaceId '{}'", environment.name(), workspaceId);
         Environment created = service.create(environment)
                 .transform(Offload::subscribeOnOriginal)
-                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Created environment with id '{}', name '{}' on workspaceId '{}'", created.id(), created.name(),
                 workspaceId);
