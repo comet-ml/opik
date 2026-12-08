@@ -77,7 +77,10 @@ def run_multi_turn_tests(
         report_output_path: Optional file path for the report.
         blueprint_id: Optional blueprint to associate with the experiment.
         scoring_tool_strategy: Optional override applied to every LLMJudge
-            evaluator in the suite: ``"auto"``, ``"always"`` or ``"never"``.
+            evaluator, suite-level and item-level. ``"auto"`` (and its alias
+            ``"always"``) reads the trace with the agentic tool loop, for
+            every model with tool calling; ``"never"`` forces one-shot, for
+            models without tool calling. When ``None``, judges use ``"auto"``.
 
     Returns:
         TestSuiteResult with pass/fail status based on execution policy.
