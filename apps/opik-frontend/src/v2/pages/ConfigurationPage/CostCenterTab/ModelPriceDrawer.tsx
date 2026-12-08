@@ -560,8 +560,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const providerLabel = provider.trim() || ANY_PROVIDER_LABEL;
   const ProviderIcon = providerIconOf(provider.trim());
   const modelSuggestions = useMemo(
-    () => (isNew ? modelsMatching(pricedModels, model, provider) : []),
-    [isNew, pricedModels, model, provider],
+    () =>
+      isNew && kind === "fixed"
+        ? modelsMatching(pricedModels, model, provider)
+        : [],
+    [isNew, kind, pricedModels, model, provider],
   );
   const aliasModelSuggestions = useMemo(
     () =>
@@ -682,19 +685,35 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             </div>
             <div className="space-y-1.5">
               <Label id={MODEL_LABEL_ID}>Model name</Label>
-              <Autocomplete
-                aria-labelledby={MODEL_LABEL_ID}
-                dimension="sm"
-                placeholder="e.g. acme-finetune-v3"
-                value={model}
-                items={modelSuggestions}
-                emptyMessage={MODEL_EMPTY_MESSAGE}
-                hasError={fieldProblems("model").length > 0}
-                onValueChange={(value) => {
-                  resetFeedback();
-                  setModel(value);
-                }}
-              />
+              {kind === "alias" ? (
+                <Input
+                  aria-labelledby={MODEL_LABEL_ID}
+                  dimension="sm"
+                  className={cn(
+                    fieldProblems("model").length > 0 && "border-destructive",
+                  )}
+                  placeholder="e.g. acme-finetune-v3"
+                  value={model}
+                  onChange={(event) => {
+                    resetFeedback();
+                    setModel(event.target.value);
+                  }}
+                />
+              ) : (
+                <Autocomplete
+                  aria-labelledby={MODEL_LABEL_ID}
+                  dimension="sm"
+                  placeholder="e.g. acme-finetune-v3"
+                  value={model}
+                  items={modelSuggestions}
+                  emptyMessage={MODEL_EMPTY_MESSAGE}
+                  hasError={fieldProblems("model").length > 0}
+                  onValueChange={(value) => {
+                    resetFeedback();
+                    setModel(value);
+                  }}
+                />
+              )}
               {fieldProblems("model").map((problem, i) => (
                 <p key={i} className="comet-body-xs text-destructive">
                   {problem.message}

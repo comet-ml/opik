@@ -1478,6 +1478,72 @@ describe("CostCenterTab", () => {
       ).toBeInTheDocument();
     });
 
+    it("suggests no names for a new alias's own name, only for the model it is priced like", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      const modelName = screen.getByLabelText("Model name");
+      fireEvent.focus(modelName);
+      fireEvent.change(modelName, { target: { value: "gpt" } });
+
+      expect(modelName).toHaveValue("gpt");
+      expect(screen.queryAllByRole("option")).toHaveLength(0);
+      expect(
+        screen.queryByText("Not in the list. Will be saved as a custom model."),
+      ).toBeNull();
+
+      const pricedLike = screen.getByLabelText("Priced like");
+      fireEvent.focus(pricedLike);
+      expect(
+        await screen.findByRole("option", { name: "gpt-4o" }),
+      ).toBeInTheDocument();
+    });
+
+    it("suggests names again after switching back to Own price", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.change(screen.getByLabelText("Model name"), {
+        target: { value: "gpt-4o" },
+      });
+      fireEvent.click(screen.getByRole("radio", { name: "Own price" }));
+
+      const modelName = screen.getByLabelText("Model name");
+      expect(modelName).toHaveValue("gpt-4o");
+      fireEvent.focus(modelName);
+      expect(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      ).toBeInTheDocument();
+    });
+
+    it("saves a new alias under the name typed for it", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.change(screen.getByLabelText("Model name"), {
+        target: { value: "team-gpt" },
+      });
+      const pricedLike = screen.getByLabelText("Priced like");
+      fireEvent.focus(pricedLike);
+      fireEvent.click(await screen.findByRole("option", { name: "gpt-4o" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(sentRows()).toContainEqual(
+        expect.objectContaining({
+          model: "team-gpt",
+          kind: "alias",
+          alias_of: { model: "gpt-4o", provider: "" },
+        }),
+      );
+    });
+
     it("suggests known providers and keeps a typed custom one", async () => {
       renderTab(ADMIN);
 
