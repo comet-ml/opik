@@ -33,14 +33,15 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class CustomModelPriceValidatorTest {
 
-    private static final String NO_BASE_MESSAGE = "No built-in price for '%s' on %s: rates left unset bill nothing, and"
-            + " cached tokens bill at the input price";
-    private static final String OUT_OF_RANGE_MESSAGE = "%s per 1M tokens is far from the built-in %s: prices are per"
-            + " 1M tokens, not per token";
-    private static final String STRIPPED_ENDS_MESSAGE = "Saved as '%s', without the spaces or invisible characters at"
-            + " its ends";
-    private static final String PROVIDER_UNPRICED_MESSAGE = "No built-in price is filed under '%s', so only these rows"
-            + " price its spans";
+    private static final String NO_BASE_MESSAGE = """
+            No built-in price for '%s' on %s: rates left unset bill nothing, and cached tokens bill at the input \
+            price""";
+    private static final String OUT_OF_RANGE_MESSAGE = """
+            %s per 1M tokens is far from the built-in %s: prices are per 1M tokens, not per token""";
+    private static final String STRIPPED_ENDS_MESSAGE = """
+            Saved as '%s', without the spaces or invisible characters at its ends""";
+    private static final String PROVIDER_UNPRICED_MESSAGE = """
+            No built-in price is filed under '%s', so only these rows price its spans""";
 
     private static String customName() {
         return "team-" + RandomStringUtils.secure().nextAlphanumeric(32).toLowerCase(Locale.ROOT);
@@ -209,15 +210,16 @@ class CustomModelPriceValidatorTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("prefixedNameSpellings")
     void validateReportsAPrefixedNameAsNormalizedOnlyWhenItIsNotSavedAsSent(String description, String suffix) {
-        String model = "custom-llm/local/" + customName();
+        String model = "custom-llm/local/%s".formatted(customName());
         BigDecimal input = randomPrice();
         Problem providerUnpriced = problem(0, "provider", Code.PROVIDER_UNPRICED,
                 PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local"));
         Problem noBase = problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(model, "'ollama:local'"));
         List<ModelPriceDraft> saved = List.of(valid(fixed(model, "ollama:local", input, null)));
 
-        var firstSave = validate(row("model", model + suffix, "provider", "ollama:local", "kind", "fixed",
-                "input_price", input));
+        var firstSave = validate(
+                row("model", "%s%s".formatted(model, suffix), "provider", "ollama:local", "kind", "fixed",
+                        "input_price", input));
         var secondSave = validate(sentBack(firstSave));
 
         assertResult(firstSave, suffix.isEmpty()
@@ -542,8 +544,9 @@ class CustomModelPriceValidatorTest {
     }
 
     private static Stream<Arguments> rowsThatAreTheSameOnceNormalized() {
-        String sameSpans = "Row 1 already prices 'gpt-5-mini' on 'openai'; both match spans whose model, without the"
-                + " part before its first '/', is 'gpt-5-mini'";
+        String sameSpans = """
+                Row 1 already prices 'gpt-5-mini' on 'openai'; both match spans whose model, without the part \
+                before its first '/', is 'gpt-5-mini'""";
         return Stream.of(
                 Arguments.of(row("model", "gpt-5-mini", "provider", "openai", "kind", "fixed", "input_price", 2),
                         "Row 1 already prices 'gpt-5-mini' on 'openai'"),
@@ -571,8 +574,9 @@ class CustomModelPriceValidatorTest {
                 row("model", "other/LOCAL/" + model, "provider", "ollama:local", "kind", "fixed", "input_price", 2));
 
         assertResult(result, rejected(List.of(problem(1, "model", Code.DUPLICATE_ROW,
-                ("Row 1 already prices 'custom-llm/local/%s' on 'ollama:local'; both match spans whose model, without"
-                        + " the part before its first '/', is 'local/%s'").formatted(model, model))),
+                """
+                        Row 1 already prices 'custom-llm/local/%s' on 'ollama:local'; both match spans whose model, \
+                        without the part before its first '/', is 'local/%s'""".formatted(model, model))),
                 problem(0, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
                 problem(0, "model", Code.NO_BASE,
                         NO_BASE_MESSAGE.formatted("custom-llm/local/" + model, "'ollama:local'"))));

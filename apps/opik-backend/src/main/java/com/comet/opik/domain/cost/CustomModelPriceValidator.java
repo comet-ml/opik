@@ -161,13 +161,12 @@ public class CustomModelPriceValidator {
     }
 
     private Problem duplicateRow(int index, ParsedRow first, String modelName, RowKey key) {
-        String message = "Row %d already prices '%s' on %s".formatted(first.index() + 1, first.price().modelName(),
-                describeProvider(key.provider()));
-        if (!first.price().modelName().equals(modelName)) {
-            message += "; both match spans whose model, without the part before its first '/', is '%s'"
-                    .formatted(key.modelName());
-        }
-        return problem(index, MODEL, Code.DUPLICATE_ROW, message);
+        String clashReason = first.price().modelName().equals(modelName)
+                ? ""
+                : "; both match spans whose model, without the part before its first '/', is '%s'"
+                        .formatted(key.modelName());
+        return problem(index, MODEL, Code.DUPLICATE_ROW, "Row %d already prices '%s' on %s%s".formatted(
+                first.index() + 1, first.price().modelName(), describeProvider(key.provider()), clashReason));
     }
 
     private Optional<ParsedRow> parse(int index, JsonNode node, Set<String> invalidRowNames, List<Problem> errors) {

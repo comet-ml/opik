@@ -297,8 +297,9 @@ class ModelPricesResourceTest {
                         .row(0)
                         .field("model")
                         .code(CustomModelPriceValidator.Code.NO_BASE)
-                        .message(("No built-in price for '%s' on 'ollama:local': rates left unset bill nothing, and"
-                                + " cached tokens bill at the input price").formatted(model))
+                        .message("""
+                                No built-in price for '%s' on 'ollama:local': rates left unset bill nothing, and \
+                                cached tokens bill at the input price""".formatted(model))
                         .build());
         List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
         for (boolean dryRun : List.of(true, false)) {
