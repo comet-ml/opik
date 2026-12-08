@@ -8,17 +8,12 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.util.Arrays;
 
-/**
- * Which object storage API endpoint the backend talks to.
- */
 @Getter
 @RequiredArgsConstructor
 public enum ObjectStorageProvider {
 
-    /** AWS S3. The SDK resolves the endpoint from the region; {@code s3Url} is ignored. */
     AWS("aws"),
 
-    /** Any other S3 API (MinIO, Ceph, GCS interoperability, ...), reached at {@code s3Url} with path-style addressing. */
     S3_COMPATIBLE("s3-compatible");
 
     @JsonValue

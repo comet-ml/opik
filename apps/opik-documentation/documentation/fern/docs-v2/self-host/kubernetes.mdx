@@ -302,7 +302,7 @@ component:
 `OBJECT_STORAGE_PROVIDER: aws` uses the endpoint the AWS SDK resolves for `S3_REGION` and ignores `S3_URL`.
 
 <Note>
-  `IS_MINIO` is deprecated. It is only read when `OBJECT_STORAGE_PROVIDER` or `OBJECT_STORAGE_TRANSFER_MODE` is unset: `true` means `s3-compatible` + `proxy`, `false` means `aws` + `direct`.
+  `IS_MINIO` is deprecated. It is only read when `OBJECT_STORAGE_PROVIDER` and `OBJECT_STORAGE_TRANSFER_MODE` are both unset: `true` means `s3-compatible` + `proxy`, `false` means `aws` + `direct`. The two new settings must be set together.
 </Note>
 
 ## Configure ClickHouse force-merge (LWD reclaim)

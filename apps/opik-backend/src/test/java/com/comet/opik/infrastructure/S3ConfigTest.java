@@ -38,11 +38,6 @@ class S3ConfigTest {
                 // Unset settings fall back to the deprecated flag
                 arguments(true, null, null, ObjectStorageProvider.S3_COMPATIBLE, ObjectStorageTransferMode.PROXY, true),
                 arguments(false, null, null, ObjectStorageProvider.AWS, ObjectStorageTransferMode.DIRECT, true),
-                // Each setting falls back on its own
-                arguments(true, ObjectStorageProvider.AWS, null, ObjectStorageProvider.AWS,
-                        ObjectStorageTransferMode.PROXY, true),
-                arguments(false, null, ObjectStorageTransferMode.PROXY, ObjectStorageProvider.AWS,
-                        ObjectStorageTransferMode.PROXY, true),
                 // Explicit settings win over the flag
                 arguments(false, ObjectStorageProvider.S3_COMPATIBLE, ObjectStorageTransferMode.DIRECT,
                         ObjectStorageProvider.S3_COMPATIBLE, ObjectStorageTransferMode.DIRECT, false),
@@ -64,7 +59,8 @@ class S3ConfigTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"http://minio:9000", "https://storage.googleapis.com", "HTTPS://storage.example.com:9000/"})
+    @ValueSource(strings = {"http://minio:9000", "https://storage.googleapis.com", "HTTPS://storage.example.com:9000/",
+            "http://opik_minio:9000"})
     @DisplayName("s3-compatible accepts an absolute http or https URL")
     void s3CompatibleAcceptsAbsoluteUrl(String s3Url) {
         var config = config(false, ObjectStorageProvider.S3_COMPATIBLE, ObjectStorageTransferMode.DIRECT, s3Url);
@@ -75,7 +71,7 @@ class S3ConfigTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {" ", "storage.googleapis.com", "minio:9000", "ftp://minio:9000", "http://",
-            "http://bad host"})
+            "http://bad host", "https://storage.example.com ", " http://minio:9000"})
     @DisplayName("s3-compatible rejects a missing URL or one without an http(s) scheme")
     void s3CompatibleRejectsInvalidUrl(String s3Url) {
         var config = config(false, ObjectStorageProvider.S3_COMPATIBLE, ObjectStorageTransferMode.DIRECT, s3Url);
@@ -91,6 +87,23 @@ class S3ConfigTest {
         var config = config(true, null, null, "storage.googleapis.com");
 
         assertThat(VALIDATOR.validate(config)).hasSize(1);
+    }
+
+    static Stream<Arguments> incompleteSettings() {
+        return Stream.of(
+                arguments(ObjectStorageProvider.AWS, null),
+                arguments(null, ObjectStorageTransferMode.DIRECT));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    @DisplayName("Provider and transfer mode must be set together")
+    void incompleteSettings(ObjectStorageProvider provider, ObjectStorageTransferMode mode) {
+        var config = config(false, provider, mode, "http://localhost:9001");
+
+        assertThat(VALIDATOR.validate(config))
+                .singleElement()
+                .satisfies(violation -> assertThat(violation.getMessage()).contains("must be set together"));
     }
 
     @ParameterizedTest

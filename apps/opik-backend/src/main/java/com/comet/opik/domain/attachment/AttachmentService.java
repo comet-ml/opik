@@ -178,9 +178,9 @@ class AttachmentServiceImpl implements AttachmentService {
     public void uploadAttachment(@NonNull AttachmentInfo attachmentInfo, byte[] data, @NonNull String workspaceId,
             @NonNull String userName) {
         if (!config.getS3Config().isProxyTransfer()) {
-            log.warn("uploadAttachment is forbidden for S3");
+            log.warn("uploadAttachment is not available in direct transfer mode");
             throw new ClientErrorException(
-                    "Direct attachment upload is forbidden for S3, please use multi-part upload with presigned urls",
+                    "Attachment upload through the backend is not available in direct transfer mode, please use multi-part upload with presigned urls",
                     Response.Status.FORBIDDEN);
         }
 
@@ -212,9 +212,9 @@ class AttachmentServiceImpl implements AttachmentService {
     @Override
     public InputStream downloadAttachment(@NonNull AttachmentInfo attachmentInfo, @NonNull String workspaceId) {
         if (!config.getS3Config().isProxyTransfer()) {
-            log.warn("downloadAttachment is forbidden for S3");
+            log.warn("downloadAttachment is not available in direct transfer mode");
             throw new ClientErrorException(
-                    "Direct attachment download is forbidden for S3, please use presigned url",
+                    "Attachment download through the backend is not available in direct transfer mode, please use presigned url",
                     Response.Status.FORBIDDEN);
         }
         String key = prepareKey(attachmentInfo, workspaceId);

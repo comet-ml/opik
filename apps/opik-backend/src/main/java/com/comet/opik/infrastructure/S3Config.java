@@ -25,10 +25,7 @@ public class S3Config {
     @Valid @JsonProperty
     private String s3Url;
 
-    /**
-     * Deprecated: only read when {@link #objectStorageProvider} or {@link #objectStorageTransferMode} is unset.
-     * {@code true} means s3-compatible + proxy, {@code false} means aws + direct.
-     */
+    // Deprecated: only read when objectStorageProvider and objectStorageTransferMode are unset
     @Valid @JsonProperty
     private boolean isMinIO;
 
@@ -38,7 +35,6 @@ public class S3Config {
     @Valid @JsonProperty
     private ObjectStorageTransferMode objectStorageTransferMode;
 
-    /** The configured provider, or the one {@code isMinIO} implies when it is unset. */
     public ObjectStorageProvider provider() {
         if (objectStorageProvider != null) {
             return objectStorageProvider;
@@ -46,7 +42,6 @@ public class S3Config {
         return isMinIO ? ObjectStorageProvider.S3_COMPATIBLE : ObjectStorageProvider.AWS;
     }
 
-    /** The configured transfer mode, or the one {@code isMinIO} implies when it is unset. */
     public ObjectStorageTransferMode transferMode() {
         if (objectStorageTransferMode != null) {
             return objectStorageTransferMode;
@@ -59,10 +54,15 @@ public class S3Config {
         return transferMode() == ObjectStorageTransferMode.PROXY;
     }
 
-    /** True when either setting still falls back to the deprecated {@code isMinIO}. */
     @JsonIgnore
     public boolean isDerivedFromMinIOFlag() {
-        return objectStorageProvider == null || objectStorageTransferMode == null;
+        return objectStorageProvider == null && objectStorageTransferMode == null;
+    }
+
+    @JsonIgnore
+    @AssertTrue(message = "objectStorageProvider (OBJECT_STORAGE_PROVIDER) and objectStorageTransferMode (OBJECT_STORAGE_TRANSFER_MODE) must be set together")
+    public boolean isObjectStorageSettingsComplete() {
+        return (objectStorageProvider == null) == (objectStorageTransferMode == null);
     }
 
     @JsonIgnore
@@ -75,9 +75,10 @@ public class S3Config {
             return false;
         }
         try {
-            URI uri = URI.create(s3Url.trim());
+            // The raw value is what the S3 client gets, so it is not trimmed here
+            URI uri = URI.create(s3Url);
             return StringUtils.equalsAnyIgnoreCase(uri.getScheme(), "http", "https")
-                    && StringUtils.isNotBlank(uri.getHost());
+                    && StringUtils.isNotBlank(uri.getAuthority());
         } catch (IllegalArgumentException exception) {
             return false;
         }

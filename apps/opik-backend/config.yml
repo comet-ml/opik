@@ -2008,14 +2008,14 @@ s3Config:
   preSignUrlTimeoutSec: ${S3_PRESIGN_URL_TIMEOUT:-3600}
   # Description: Endpoint of the object storage. Only used when the provider is s3-compatible; must include http:// or https://
   s3Url: ${S3_URL:-http://localhost:9001}
-  # Description: Deprecated, use OBJECT_STORAGE_PROVIDER and OBJECT_STORAGE_TRANSFER_MODE. Only read when one of them is unset:
+  # Description: Deprecated, use OBJECT_STORAGE_PROVIDER and OBJECT_STORAGE_TRANSFER_MODE. Only read when both are unset:
   #  true means s3-compatible + proxy, false means aws + direct
   isMinIO: ${IS_MINIO:-true}
-  # Default: derived from IS_MINIO
+  # Default: derived from IS_MINIO. Set together with OBJECT_STORAGE_TRANSFER_MODE
   # Description: Object storage API to talk to. Options: aws (endpoint resolved by the SDK, S3_URL ignored),
   #  s3-compatible (MinIO, Ceph, GCS interoperability, ... reached at S3_URL with path-style addressing)
   objectStorageProvider: ${OBJECT_STORAGE_PROVIDER:-}
-  # Default: derived from IS_MINIO
+  # Default: derived from IS_MINIO. Set together with OBJECT_STORAGE_PROVIDER
   # Description: How file bytes reach clients. Options: direct (clients use presigned URLs and talk to the object storage,
   #  which must be reachable from them), proxy (the backend carries the bytes)
   objectStorageTransferMode: ${OBJECT_STORAGE_TRANSFER_MODE:-}

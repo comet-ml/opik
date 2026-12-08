@@ -1071,8 +1071,11 @@ s3Config:
   preSignUrlTimeoutSec: 60
   # Description: Url for local MinIO or Aws
   s3Url: http://localhost:9000
-  # Description: Whether installation uses MinIO or AWS S3
+  # Description: Deprecated, only read when objectStorageProvider and objectStorageTransferMode are unset
   isMinIO: true
+  # Unset, so the tests that only set isMinIO cover the fallback
+  objectStorageProvider:
+  objectStorageTransferMode:
 
 # Attachments configuration
 attachmentsConfig:
