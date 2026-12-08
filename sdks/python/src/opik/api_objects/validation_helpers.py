@@ -93,9 +93,9 @@ def _parse_usage_of_unknown_provider(
 
 
 def warn_once_if_float_usage_dropped(
-    usage: Any, provider: Optional[Union[LLMProvider, str]]
+    usage: Any, parsed_usage: Optional[Dict[str, int]]
 ) -> None:
-    # Called only where a user hands usage to the SDK, not from
+    # Called only for usage a user hands to the SDK, not from
     # validate_and_parse_usage: integrations parse provider fields too (OpenRouter's
     # cost, Groq's timings), and a warning about those is one the user can't act
     # on. Only keys are logged: usage is arbitrary caller data.
@@ -112,11 +112,10 @@ def warn_once_if_float_usage_dropped(
     if not float_values:
         return
 
-    parsed = validate_and_parse_usage(usage=usage, logger=LOGGER, provider=provider)
     dropped = sorted(
         key
         for key, value in float_values.items()
-        if not _float_kept(key, value, parsed or {})
+        if not _float_kept(key, value, parsed_usage or {})
     )
     if not dropped:
         return

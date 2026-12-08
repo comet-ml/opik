@@ -108,7 +108,10 @@ def start_as_current_span(
         span_creation_result.span_data.init_end_time().update(
             **end_arguments.to_kwargs(ignore_keys=["attachments"]),
         )
-        client.__internal_api__span__(**span_creation_result.span_data.as_parameters)
+        client.__internal_api__span__(
+            **span_creation_result.span_data.as_parameters,
+            warn_on_dropped_float_usage=True,
+        )
 
         if span_creation_result.trace_data is not None:
             span_creation_result.trace_data.init_end_time().update(

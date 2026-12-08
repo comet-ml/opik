@@ -8,7 +8,7 @@ import opik.api_objects.attachment as attachment
 from opik.message_processing import messages, streamer
 from opik import config as opik_config
 from opik.types import ErrorInfoDict, SpanType, LLMProvider, TraceSource
-from .. import constants, helpers, span, validation_helpers
+from .. import constants, helpers, span
 
 LOGGER = logging.getLogger(__name__)
 
@@ -209,9 +209,6 @@ class Trace:
         Returns:
             span.Span: The created span object.
         """
-        validation_helpers.warn_once_if_float_usage_dropped(
-            usage=usage, provider=provider
-        )
         return span.span_client.create_span(
             trace_id=self.id,
             project_name=self._project_name,
@@ -236,6 +233,7 @@ class Trace:
             source=self.source,
             config=self._config,
             environment=self._environment,
+            warn_on_dropped_float_usage=True,
         )
 
     def log_feedback_score(

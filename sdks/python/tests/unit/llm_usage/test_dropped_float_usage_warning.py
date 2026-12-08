@@ -258,6 +258,11 @@ def _usage_via_update_current_span(client, usage):
     llm_call()
 
 
+def _usage_via_start_as_current_span(client, usage):
+    with opik.start_as_current_span(name="llm-call", type="llm") as span_data:
+        span_data.update(usage=usage)
+
+
 @pytest.mark.parametrize(
     "log_usage",
     [
@@ -267,6 +272,7 @@ def _usage_via_update_current_span(client, usage):
         _usage_via_span_end,
         _usage_via_client_update_span,
         _usage_via_update_current_span,
+        _usage_via_start_as_current_span,
     ],
 )
 def test_user_passed_usage__float_value__warned(fake_backend, capture_log, log_usage):
@@ -299,6 +305,51 @@ def test_update_current_span__float_kept_by_provider_set_earlier__not_warned(
     opik.flush_tracker()
 
     assert _float_usage_warnings(capture_log) == []
+
+
+# Parsed as OpenAI Responses usage, cache_read_input_tokens is an untyped extra and
+# the float is dropped; Anthropic's usage model reads it as an int and keeps it.
+USAGE_KEPT_ONLY_BY_ANTHROPIC = {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "total_tokens": 15,
+    "cache_read_input_tokens": 2.0,
+}
+
+
+def test_update_current_span__provider_set_after_usage_keeps_float__not_warned(
+    fake_backend, capture_log
+):
+    @opik.track(type="llm")
+    def llm_call():
+        opik_context.update_current_span(usage=USAGE_KEPT_ONLY_BY_ANTHROPIC)
+        opik_context.update_current_span(provider="anthropic")
+
+    llm_call()
+    opik.flush_tracker()
+
+    logged_usage = fake_backend.trace_trees[0].spans[0].usage
+    assert logged_usage["original_usage.cache_read_input_tokens"] == 2
+    assert _float_usage_warnings(capture_log) == []
+
+
+def test_update_current_span__provider_changed_after_usage_drops_float__warned(
+    fake_backend, capture_log
+):
+    @opik.track(type="llm")
+    def llm_call():
+        opik_context.update_current_span(
+            usage=USAGE_KEPT_ONLY_BY_ANTHROPIC, provider="anthropic"
+        )
+        opik_context.update_current_span(provider="openai")
+
+    llm_call()
+    opik.flush_tracker()
+
+    logged_usage = fake_backend.trace_trees[0].spans[0].usage
+    assert "original_usage.cache_read_input_tokens" not in logged_usage
+    [record] = _float_usage_warnings(capture_log)
+    assert "cache_read_input_tokens" in record.getMessage()
 
 
 FORK_SCRIPT = textwrap.dedent(

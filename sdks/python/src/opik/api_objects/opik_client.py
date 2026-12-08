@@ -33,7 +33,6 @@ from . import (
     search_helpers,
     span as span_module,
     trace as trace_module,
-    validation_helpers,
 )
 from .dashboard import rest_operations as dashboard_rest_operations
 from .dashboard import types as dashboard_types
@@ -538,9 +537,6 @@ class Opik:
         Returns:
             span.Span: The created span object.
         """
-        validation_helpers.warn_once_if_float_usage_dropped(
-            usage=usage, provider=provider
-        )
         return self.__internal_api__span__(
             trace_id=trace_id,
             id=id,
@@ -562,6 +558,7 @@ class Opik:
             total_cost=total_cost,
             attachments=attachments,
             source="sdk",
+            warn_on_dropped_float_usage=True,
         )
 
     @analytics.internal
@@ -588,6 +585,7 @@ class Opik:
         attachments: Optional[List[Attachment]] = None,
         source: TraceSource = "sdk",
         environment: Optional[str] = None,
+        warn_on_dropped_float_usage: bool = False,
     ) -> span_module.Span:
         id = id if id is not None else id_helpers.generate_id()
         start_time = (
@@ -652,6 +650,7 @@ class Opik:
             source=source,
             config=self._config,
             environment=environment,
+            warn_on_dropped_float_usage=warn_on_dropped_float_usage,
         )
 
     def update_span(

@@ -2,7 +2,7 @@ import contextlib
 from typing import Any, Dict, List, Optional, Iterator, Union
 
 from opik import llm_usage
-from opik.api_objects import span, trace, opik_client, prompt, validation_helpers
+from opik.api_objects import span, trace, opik_client, prompt
 from opik.api_objects.observation_data import ObservationData
 from opik.api_objects.attachment import Attachment
 from opik.types import (
@@ -121,9 +121,6 @@ def update_current_span(
         raise exceptions.OpikException("There is no span in the context.")
 
     current_span_data.update(**new_params)
-    validation_helpers.warn_once_if_float_usage_dropped(
-        usage=usage, provider=current_span_data.provider
-    )
 
 
 def update_current_trace(
