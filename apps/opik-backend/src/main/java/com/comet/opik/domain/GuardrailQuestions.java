@@ -97,6 +97,15 @@ public final class GuardrailQuestions {
      * political group; the policy UI reuses the key for vehicle registration plates, and the question wording is what
      * the model reads.
      * <p>
+     * Evaluated with the default decision model on public English data: {@code ai4privacy/pii-masking-200k} and
+     * {@code -400k}, {@code gretelai/gretel-pii-masking-en-v1}, the English rows of
+     * {@code gretelai/synthetic_pii_finance_multilingual} and synthetic medical-license texts, split into dev and test
+     * sets of about 600 texts each, plus hand-written suites of tricky formats and look-alikes (spaced, dotted,
+     * slashed, defanged and spelled-out values). Wordings and thresholds were picked on dev and the suites only. An
+     * offered class's threshold is the highest that keeps dev recall at 0.97 or above (0.96 for cards) without missing
+     * a value in the suites; email, IP, URL and IBAN were set to 0.8 by hand. Test results:
+     * https://github.com/comet-ml/opik/pull/10168.
+     * <p>
      * Three of these classes are accepted but not offered: {@code BANK_ACCOUNT} and {@code GOVERNMENT_ID} (precision
      * too low at the recall we target), and {@code NRP} (evaluated on UK plates only). The policy form and the docs
      * leave them out, but the policies and validations APIs take them, so a caller or an existing policy that names

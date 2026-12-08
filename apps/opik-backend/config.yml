@@ -3377,7 +3377,8 @@ guardrails:
   # Description: The threshold of a PII class missing from piiClassThresholds
   piiThreshold: ${GUARDRAILS_PII_THRESHOLD:-0.5}
   # Description: Each PII class's threshold, evaluated with its question. A PII check fails when a selected class
-  # scores at or above its own, or when a pattern finds its value without asking
+  # scores at or above its own, or when a pattern finds its value without asking. Tuned with the questions and
+  # patterns on public datasets: see GuardrailQuestions.PII_QUESTIONS
   piiClassThresholds:
     # Default: 0.65
     PERSON: ${GUARDRAILS_PII_THRESHOLD_PERSON:-0.65}

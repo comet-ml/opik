@@ -61,7 +61,7 @@ Detects sensitive personal information such as names, addresses, email addresses
 
 - **Personal data to block** — which categories to look for: person names, email addresses, phone numbers, postal addresses, credit and debit card numbers, IBANs, IP addresses, URLs, cryptocurrency wallet addresses, and US medical license numbers (such as DEA numbers). Values are detected in any format, such as digits separated by spaces or dots, or spelled out in words.
 
-_Values whose format can be confirmed exactly, such as an email address, a web link, an IP address, a card number or an IBAN with valid check digits, or a wallet address with a valid checksum, fail the check at once. Otherwise each category is one yes-or-no question to a small language model._
+_Values whose format can be confirmed exactly, such as an email address, a web link, an IP address, a card number or an IBAN with valid check digits, a Bitcoin or Litecoin address with a valid checksum, or an Ethereum address, fail the check at once. Otherwise each category is one yes-or-no question to a small language model._
 
 ### Topic
 
