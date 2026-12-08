@@ -315,7 +315,7 @@ export const hasAudioExtension = (url: string): boolean => {
   return (AUDIO_URL_EXTENSIONS as readonly string[]).includes(ext);
 };
 
-const IMAGE_CHARS_REGEX = "[A-Za-z0-9+/]+={0,2}";
+export const IMAGE_CHARS_REGEX = "[A-Za-z0-9+/]+={0,2}";
 export const DATA_IMAGE_REGEX = new RegExp(
   `data:image/[^;]+;base64,${IMAGE_CHARS_REGEX}`,
   "g",

@@ -14,7 +14,7 @@ import { ExperimentItem } from "@/types/datasets";
 import { Thread, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
-import { detectBase64MimeType } from "@/lib/images";
+import { detectBase64MimeType, IMAGE_CHARS_REGEX } from "@/lib/images";
 import {
   GenAIPart,
   getGenAILabelPreview,
@@ -657,7 +657,7 @@ const extractTextFieldFromTruncatedJson = (
 };
 
 const JSON_STRING_VALUE = String.raw`"((?:[^"\\]|\\.)*)"`;
-const BASE64_CHARS_REGEX = /^[A-Za-z0-9+/]+=*$/;
+const BASE64_CHARS_REGEX = new RegExp(`^${IMAGE_CHARS_REGEX}$`);
 
 const PARTIAL_PART_FIELDS = ["type", "content", "name", "modality"] as const;
 
