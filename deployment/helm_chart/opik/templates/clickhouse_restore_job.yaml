@@ -102,7 +102,10 @@ spec:
 
             echo ""
             echo "=== Starting ${RESTORE_COMMAND} of backup ${BACKUP_NAME} at $(date) ==="
-            RESTORE_RESPONSE=$(curl --silent --fail -X POST "http://${RESTORE_SERVICE}/backup/${RESTORE_COMMAND}/${BACKUP_NAME}")
+            RESTORE_RESPONSE=$(curl --silent --show-error --fail -X POST "http://${RESTORE_SERVICE}/backup/${RESTORE_COMMAND}/${BACKUP_NAME}") || {
+              echo "ERROR: the backup server did not start the restore (busy with another operation, or unreachable)"
+              exit 1
+            }
             printf '%s\n' "$RESTORE_RESPONSE"
 
             case "$RESTORE_RESPONSE" in
@@ -119,13 +122,13 @@ spec:
 
           # A dedicated backup user gets its restore grants by a config reload that can trail
           # this job, so a restore refused for privileges (code 497) is started again.
-          ACCESS_RETRIES=20
+          ACCESS_RETRIES={{ if include "opik.clickhouse.backupUser.enabled" . }}20{{ else }}0{{ end }}
           EARLY_CHECKS=20
           EARLY_INTERVAL=30
 
           # Poll for restore completion
           echo ""
-          echo "=== Waiting for restore to complete (every ${EARLY_INTERVAL}s for 10 minutes, then every 15 minutes) ==="
+          echo "=== Waiting for restore to complete (every ${EARLY_INTERVAL}s for $((EARLY_CHECKS * EARLY_INTERVAL / 60)) minutes, then every $((CHECK_INTERVAL / 60)) minutes) ==="
           while true; do
             echo "$(date): Checking restore status for backup ${BACKUP_NAME}..."
 

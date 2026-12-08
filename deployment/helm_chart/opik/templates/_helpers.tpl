@@ -351,6 +351,9 @@ the pod. REGION is left out when empty so the backend resolves it from the ARN o
 {{- if and (not .Values.clickhouse.adminUser.useSecret.enabled) (not $bu.password) -}}
 {{- fail "clickhouse.backupServer.clickhouseUser.password is required unless clickhouse.adminUser.useSecret.enabled" -}}
 {{- end -}}
+{{- if and .Values.clickhouse.adminUser.useSecret.enabled $bu.password -}}
+{{- fail "clickhouse.backupServer.clickhouseUser.password is unused while clickhouse.adminUser.useSecret.enabled; the password comes from the Secret" -}}
+{{- end -}}
 true
 {{- end -}}
 {{- end -}}
@@ -371,11 +374,25 @@ and the restore grants while a restore job exists.
 {{- define "opik.clickhouse.backupUser.grants" -}}
 {{- $bu := .Values.clickhouse.backupServer.clickhouseUser -}}
 {{- $grants := concat ($bu.grants | default list) ($bu.additionalGrants | default list) -}}
-{{- if eq (toString (index (.Values.clickhouse.backupServer.env | default dict) "API_CREATE_INTEGRATION_TABLES")) "true" -}}
+{{- /* The values clickhouse-backup's env parsing reads as true. */ -}}
+{{- if has (toString (index (.Values.clickhouse.backupServer.env | default dict) "API_CREATE_INTEGRATION_TABLES")) (list "1" "t" "T" "true" "TRUE" "True") -}}
 {{- $grants = concat $grants ($bu.integrationTablesGrants | default list) -}}
 {{- end -}}
 {{- if .Values.clickhouse.backup.restore.createJob -}}
 {{- $grants = concat $grants ($bu.restoreGrants | default list) -}}
 {{- end -}}
-{{- include "common.tplvalues.render" (dict "value" $grants "context" $) -}}
+{{- include "opik.clickhouse.renderGrants" (dict "grants" $grants "what" "clickhouse.backupServer.clickhouseUser" "context" $) -}}
+{{- end -}}
+
+{{/*
+A grant list rendered with tpl. A grant whose templated database name rendered empty is refused here.
+*/}}
+{{- define "opik.clickhouse.renderGrants" -}}
+{{- $out := include "common.tplvalues.render" (dict "value" .grants "context" .context) -}}
+{{- range fromYamlArray $out -}}
+{{- if regexMatch "(?i)\\sON\\s+\\." (toString .) -}}
+{{- fail (printf "%s: %q names no database; check what its template renders" $.what .) -}}
+{{- end -}}
+{{- end -}}
+{{- $out -}}
 {{- end -}}

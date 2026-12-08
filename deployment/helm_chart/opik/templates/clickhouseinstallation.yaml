@@ -42,7 +42,7 @@ spec:
       {{- fail "clickhouse.monitoring.grants and additionalGrants are both empty; a users.xml user without grants holds every privilege" }}
       {{- end }}
       {{ $mon.username }}/grants/query:
-        {{- include "common.tplvalues.render" (dict "value" $grants "context" $) | nindent 8 }}
+        {{- include "opik.clickhouse.renderGrants" (dict "grants" $grants "what" "clickhouse.monitoring" "context" $) | nindent 8 }}
       {{- end }}
       {{- if include "opik.clickhouse.backupUser.enabled" . }}
       {{- $bu := .Values.clickhouse.backupServer.clickhouseUser }}
@@ -250,8 +250,6 @@ spec:
                 secretKeyRef:
                   name: {{ include "opik.clickhouse.backupUser.secretName" . }}
                   key: {{ include "opik.clickhouse.backupUser.secretKey" . }}
-                  # A missing key fails backups instead of keeping ClickHouse from starting.
-                  optional: true
             {{-     else }}
               value: {{ $bu.password | quote }}
             {{-     end }}

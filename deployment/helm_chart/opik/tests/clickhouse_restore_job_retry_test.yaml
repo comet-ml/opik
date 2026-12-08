@@ -1,0 +1,32 @@
+suite: clickhouse restore job retries a privilege refusal only with the backup user
+
+templates:
+  - templates/clickhouse_restore_job.yaml
+
+set:
+  clickhouse:
+    adminUser:
+      useSecret:
+        enabled: true
+      secretname: clickhouse-admin-pass
+    backupServer:
+      enabled: true
+    backup:
+      restore:
+        createJob: true
+        backupName: backup-1
+
+tests:
+  - it: retries while the backup user's restore grants load
+    set:
+      clickhouse.backupServer.clickhouseUser.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: "ACCESS_RETRIES=20\n"
+
+  - it: does not retry without the backup user
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: "ACCESS_RETRIES=0\n"

@@ -100,3 +100,12 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "max_execution_time is set in both settings and limits"
+
+  - it: refuses a grant whose templated database rendered empty
+    set:
+      clickhouse.monitoring.enabled: true
+      clickhouse.monitoring.additionalGrants:
+        - GRANT SELECT(workspace_id) ON {{ .Values.noSuchKey }}.traces
+    asserts:
+      - failedTemplate:
+          errorPattern: "names no database"

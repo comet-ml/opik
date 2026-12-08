@@ -1330,14 +1330,15 @@ clickhouse:
     # CLICKHOUSE_USERNAME/PASSWORD. Disabled, the sidecar logs in as its `env` says.
     # The password is `password`, or with `clickhouse.adminUser.useSecret.enabled` the key `password_key`
     # (default `<username>_pass`) of Secret `secretname` (default `clickhouse.adminUser.secretname`).
-    # The key must exist before this is enabled: a missing one is not reported.
+    # Create the key before enabling: the sidecar does not start without it.
     clickhouseUser:
       enabled: false
       username: opikbackup
       password: ""
       secretname: ""
       password_key: ""
-      # -- (list) Networks the user may log in from; the sidecar shares the pod's loopback
+      # -- (list) IPs the user may log in from; the sidecar uses the pod's loopback. The operator also adds
+      # its `host_regexp`, which admits this installation's ClickHouse pods.
       networks:
         - '127.0.0.1'
         - '::1'
@@ -1350,12 +1351,18 @@ clickhouse:
       additionalGrants: []
       # -- (list) Added while `env.API_CREATE_INTEGRATION_TABLES` is true, for the sidecar's `system.backup_*` tables
       integrationTablesGrants:
-        - GRANT CREATE TABLE, DROP TABLE ON system.*
+        - GRANT CREATE TABLE, DROP TABLE ON system.backup_actions
+        - GRANT CREATE TABLE, DROP TABLE ON system.backup_list
+        - GRANT CREATE TABLE, DROP TABLE ON system.backup_version
         - GRANT URL ON *.*
       # -- (list) Added while `clickhouse.backup.restore.createJob` is true: the restore job drives this sidecar,
-      # and a restore creates and fills every table. They load without a restart.
+      # and a restore creates and fills every table. They load without a restart; set `createJob` back to false
+      # after the restore. The REVOKEs leave out what a users.xml user without `grants` doesn't get either.
       restoreGrants:
         - GRANT ALL ON *.*
+        - REVOKE ACCESS MANAGEMENT ON *.*
+        - REVOKE NAMED COLLECTION ADMIN ON *.*
+        - REVOKE SHOW NAMED COLLECTIONS SECRETS ON *.*
   monitoring:
     enabled: false
     username: opikmon # readonly user

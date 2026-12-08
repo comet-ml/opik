@@ -62,21 +62,20 @@ tests:
               secretKeyRef:
                 name: opik-clickhouse-admin-pass
                 key: opikbackup_pass
-                optional: true
 
   - it: uses the plain password when the admin user does
     set:
       clickhouse.adminUser.useSecret.enabled: false
-      clickhouse.backupServer.clickhouseUser.password: backup-pw
+      clickhouse.backupServer.clickhouseUser.password: changeit
     asserts:
       - equal:
           path: spec.configuration.users["opikbackup/password"]
-          value: backup-pw
+          value: changeit
       - contains:
           path: spec.templates.podTemplates[0].spec.containers[1].env
           content:
             name: CLICKHOUSE_PASSWORD
-            value: backup-pw
+            value: changeit
 
   - it: adds the integration tables' grants only while the sidecar creates them
     set:
@@ -88,8 +87,18 @@ tests:
             - GRANT SELECT ON system.*
             - GRANT SHOW ON *.*
             - GRANT ALTER FREEZE PARTITION ON *.*
-            - GRANT CREATE TABLE, DROP TABLE ON system.*
+            - GRANT CREATE TABLE, DROP TABLE ON system.backup_actions
+            - GRANT CREATE TABLE, DROP TABLE ON system.backup_list
+            - GRANT CREATE TABLE, DROP TABLE ON system.backup_version
             - GRANT URL ON *.*
+
+  - it: reads the integration tables flag the way the sidecar does
+    set:
+      clickhouse.backupServer.env.API_CREATE_INTEGRATION_TABLES: "1"
+    asserts:
+      - contains:
+          path: spec.configuration.users["opikbackup/grants/query"]
+          content: GRANT URL ON *.*
 
   - it: adds the restore grants only while a restore job exists
     set:
@@ -99,6 +108,9 @@ tests:
       - contains:
           path: spec.configuration.users["opikbackup/grants/query"]
           content: GRANT ALL ON *.*
+      - contains:
+          path: spec.configuration.users["opikbackup/grants/query"]
+          content: REVOKE ACCESS MANAGEMENT ON *.*
 
   # A users.xml user without grants holds every privilege, and the string "false" is truthy.
   - it: refuses empty grants
@@ -136,3 +148,39 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "is another user's name"
+
+  - it: refuses a username that is not a plain identifier
+    set:
+      clickhouse.backupServer.clickhouseUser.username: "backup-user"
+    asserts:
+      - failedTemplate:
+          errorPattern: "username must be a plain identifier"
+
+  - it: refuses empty networks
+    set:
+      clickhouse.backupServer.clickhouseUser.networks: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "clickhouseUser.networks is empty"
+
+  - it: requires a password without the admin Secret
+    set:
+      clickhouse.adminUser.useSecret.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "password is required unless"
+
+  - it: refuses a password that the admin Secret would override
+    set:
+      clickhouse.backupServer.clickhouseUser.password: changeit
+    asserts:
+      - failedTemplate:
+          errorPattern: "password is unused while"
+
+  - it: refuses a grant whose templated database rendered empty
+    set:
+      clickhouse.backupServer.clickhouseUser.additionalGrants:
+        - GRANT SELECT ON {{ .Values.noSuchKey }}.traces
+    asserts:
+      - failedTemplate:
+          errorPattern: "names no database"
