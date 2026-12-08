@@ -1404,6 +1404,26 @@ describe("CostCenterTab", () => {
       ).toBeVisible();
     });
 
+    it("turns down a cache price of 0, saying what an empty one means", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(priceInput("Cache read"), { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      expect(priceLine("Cache read")).toHaveTextContent(
+        "Must be above 0. Leave it empty to use the built-in cache price",
+      );
+
+      openRow("acme-llama-70b");
+      fireEvent.click(screen.getByRole("button", { name: /Add price/ }));
+      fireEvent.change(priceInput("Cache read"), { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      expect(priceLine("Cache read")).toHaveTextContent(
+        "Must be above 0. Leave it empty for no cache price",
+      );
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
     it("explains an empty provider instead of listing it", async () => {
       renderTab(ADMIN);
 

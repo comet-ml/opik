@@ -47,6 +47,25 @@ describe("validatePrice", () => {
     );
     expect(validatePrice("input_price", "0")).toBeUndefined();
   });
+
+  it("says an empty cache price falls back to the built-in one only when there is one", () => {
+    const builtIn = {
+      model: "gpt-4o",
+      provider: "openai",
+      input_price: "2.5",
+      cache_read_price: "1.25",
+    };
+
+    expect(validatePrice("cache_read_price", "0", builtIn)?.message).toBe(
+      "Must be above 0. Leave it empty to use the built-in cache price",
+    );
+    expect(validatePrice("cache_write_price", "0", builtIn)?.message).toBe(
+      "Must be above 0. Leave it empty for no cache price",
+    );
+    expect(validatePrice("cache_read_price", "0")?.message).toBe(
+      "Must be above 0. Leave it empty for no cache price",
+    );
+  });
 });
 
 describe("validateRow", () => {

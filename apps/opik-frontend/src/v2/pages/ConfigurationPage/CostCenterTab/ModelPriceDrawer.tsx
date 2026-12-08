@@ -454,7 +454,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     setSaveFailure(undefined);
     const rowToSave = rowToSaveOf(remove);
     if (rowToSave) {
-      const found = validateRow(rowToSave);
+      const found = validateRow(rowToSave, builtIn);
       if (duplicate) {
         found.push({
           row: null,
