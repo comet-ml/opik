@@ -281,19 +281,7 @@ def _emit_telemetry(
     *,
     overview_truncated: bool,
 ) -> None:
-    """Surface per-run counters and the "low engagement" warning.
-
-    Two log levels:
-    - INFO: rounds + tool-call breakdown. Cheap to enable, lets an
-      operator see what each judge invocation cost.
-    - WARNING: the inline overview was truncated (at least one field
-      tripped the sizer's chosen per-field limit) AND the judge never
-      called `read` to recover the hidden content. Signals the
-      configured model isn't engaging with the tools — the
-      `gpt-5-nano`-class failure mode the design doc §9 calls out.
-      Suppressed when the overview is rendered at the no-truncation
-      tier, where no-`read` is the correct outcome.
-    """
+    """Log the per-run counters and attach them to the judge span."""
     tool_breakdown = ", ".join(
         f"{name}={count}"
         for name, count in sorted(telemetry.tool_calls_by_name.items())
@@ -305,23 +293,12 @@ def _emit_telemetry(
         telemetry.duplicate_calls,
     )
 
-    read_engaged = True
-    if overview_truncated and telemetry.tool_calls_by_name.get("read", 0) == 0:
-        read_engaged = False
-        LOGGER.warning(
-            "Agentic judge produced a verdict on a truncated overview "
-            "without ever calling `read`. The configured judge model may "
-            "not be engaging the tools — consider switching models or "
-            "checking provider tool-call support."
-        )
-
     opik.opik_context.update_current_span(
         metadata={
             "_agentic_loop_rounds": telemetry.rounds,
             "_agentic_loop_tool_calls": telemetry.tool_calls_by_name,
             "_agentic_loop_duplicate_calls": telemetry.duplicate_calls,
             "_agentic_loop_overview_truncated": overview_truncated,
-            "_agentic_loop_read_engaged": read_engaged,
         }
     )
 
