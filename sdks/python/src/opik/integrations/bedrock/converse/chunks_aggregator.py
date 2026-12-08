@@ -103,9 +103,12 @@ def _merge_reasoning_delta(
             reasoning_text["signature"] = reasoning_delta["signature"]
 
     if "redactedContent" in reasoning_delta:
+        # boto3 delivers bytes; invoke_model streams (e.g. Nova) are JSON, so the chunks are base64 strings.
+        # Concatenate in the form the chunks arrive in.
+        chunk = reasoning_delta["redactedContent"]
+        previous = reasoning_content.get("redactedContent")
         reasoning_content["redactedContent"] = (
-            reasoning_content.get("redactedContent", b"")
-            + reasoning_delta["redactedContent"]
+            chunk if previous is None else previous + chunk
         )
 
 

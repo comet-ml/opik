@@ -90,14 +90,28 @@ TOKYO_CALL = _tool_use("call_2", {"city": "Tokyo"})
         (
             _block(
                 [
-                    {"reasoningContent": {"redactedContent": b""}},
-                    {"reasoningContent": {"redactedContent": b""}},
+                    {"reasoningContent": {"redactedContent": b"\x01\x02"}},
+                    {"reasoningContent": {"redactedContent": b"\x03"}},
                 ],
                 0,
             )
             + _block([{"text": "4"}], 1),
             [
-                {"reasoningContent": {"redactedContent": b""}},
+                {"reasoningContent": {"redactedContent": b"\x01\x02\x03"}},
+                {"text": "4"},
+            ],
+        ),
+        (
+            _block(
+                [
+                    {"reasoningContent": {"redactedContent": "AQI="}},
+                    {"reasoningContent": {"redactedContent": "Aw=="}},
+                ],
+                0,
+            )
+            + _block([{"text": "4"}], 1),
+            [
+                {"reasoningContent": {"redactedContent": "AQI=Aw=="}},
                 {"text": "4"},
             ],
         ),
@@ -113,6 +127,7 @@ TOKYO_CALL = _tool_use("call_2", {"city": "Tokyo"})
         "text-only",
         "reasoning-then-text",
         "redacted-reasoning-then-text",
+        "redacted-reasoning-base64-string-then-text",
     ],
 )
 def test_aggregate_converse_stream_chunks__content_blocks__converse_layout(
