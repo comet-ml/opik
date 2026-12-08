@@ -319,6 +319,15 @@ describe("prettifyMessage", () => {
     });
   });
 
+  it("previews a cut untyped text part that starts like an MPEG audio signature", () => {
+    const input = `{"messages":[{"role":"user","parts":[{"type":"tool_call","name":"run"},{"content":"//usr/bin/env python3 and more`;
+
+    expect(prettifyMessage(input, { type: "input" })).toEqual({
+      message: "//usr/bin/env python3 and more…",
+      prettified: true,
+    });
+  });
+
   it("keeps the generic text scan for a truncated Gemini-style message whose parts carry no type", () => {
     const input = `{"contents":[{"role":"user","parts":[{"text":"Summarise this"},{"inline_data":{"mime_type":"image/png","data":"${"A".repeat(200)}`;
 

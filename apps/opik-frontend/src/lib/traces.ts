@@ -657,6 +657,8 @@ const extractTextFieldFromTruncatedJson = (
 };
 
 const JSON_STRING_VALUE = String.raw`"((?:[^"\\]|\\.)*)"`;
+const BASE64_CHARS_REGEX = /^[A-Za-z0-9+/]+=*$/;
+
 const PARTIAL_PART_FIELDS = ["type", "content", "name", "modality"] as const;
 
 /**
@@ -720,8 +722,14 @@ const getCutTextPartPreview = (
       "",
     );
     if (isEmpty(visible)) return undefined;
-    // a cut-off blob whose type and modality came after its content
-    if (!isGenAIPart(part) && detectBase64MimeType(visible)) return undefined;
+    // a cut-off blob whose type and modality came after its content: base64 only, with a media signature
+    if (
+      !isGenAIPart(part) &&
+      BASE64_CHARS_REGEX.test(visible) &&
+      detectBase64MimeType(visible)
+    ) {
+      return undefined;
+    }
     return complete ? visible : `${visible}…`;
   } catch {
     return undefined;
