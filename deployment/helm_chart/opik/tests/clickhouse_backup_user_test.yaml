@@ -1,0 +1,138 @@
+suite: clickhouse-backup sidecar logs in as a user of its own
+
+templates:
+  - templates/clickhouseinstallation.yaml
+
+set:
+  clickhouse:
+    adminUser:
+      useSecret:
+        enabled: true
+      secretname: clickhouse-admin-pass
+      password_key: admin_pass
+    backupServer:
+      enabled: true
+      env:
+        API_CREATE_INTEGRATION_TABLES: false
+      clickhouseUser:
+        enabled: true
+
+tests:
+  - it: renders no user and keeps the sidecar's login when disabled
+    set:
+      clickhouse.backupServer.clickhouseUser.enabled: false
+    asserts:
+      - notExists:
+          path: spec.configuration.users["opikbackup/grants/query"]
+      - notContains:
+          path: spec.templates.podTemplates[0].spec.containers[1].env
+          content:
+            name: CLICKHOUSE_USERNAME
+            value: opikbackup
+
+  - it: renders the user with backup grants, loopback networks and its key in the admin Secret
+    asserts:
+      - equal:
+          path: spec.configuration.users["opikbackup/k8s_secret_password"]
+          value: opik-clickhouse-admin-pass/opikbackup_pass
+      - equal:
+          path: spec.configuration.users["opikbackup/networks/ip"]
+          value:
+            - 127.0.0.1
+            - ::1
+      - equal:
+          path: spec.configuration.users["opikbackup/grants/query"]
+          value:
+            - GRANT SELECT ON system.*
+            - GRANT SHOW ON *.*
+            - GRANT ALTER FREEZE PARTITION ON *.*
+
+  - it: passes the same Secret key to the sidecar
+    asserts:
+      - contains:
+          path: spec.templates.podTemplates[0].spec.containers[1].env
+          content:
+            name: CLICKHOUSE_USERNAME
+            value: opikbackup
+      - contains:
+          path: spec.templates.podTemplates[0].spec.containers[1].env
+          content:
+            name: CLICKHOUSE_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: opik-clickhouse-admin-pass
+                key: opikbackup_pass
+                optional: true
+
+  - it: uses the plain password when the admin user does
+    set:
+      clickhouse.adminUser.useSecret.enabled: false
+      clickhouse.backupServer.clickhouseUser.password: backup-pw
+    asserts:
+      - equal:
+          path: spec.configuration.users["opikbackup/password"]
+          value: backup-pw
+      - contains:
+          path: spec.templates.podTemplates[0].spec.containers[1].env
+          content:
+            name: CLICKHOUSE_PASSWORD
+            value: backup-pw
+
+  - it: adds the integration tables' grants only while the sidecar creates them
+    set:
+      clickhouse.backupServer.env.API_CREATE_INTEGRATION_TABLES: true
+    asserts:
+      - equal:
+          path: spec.configuration.users["opikbackup/grants/query"]
+          value:
+            - GRANT SELECT ON system.*
+            - GRANT SHOW ON *.*
+            - GRANT ALTER FREEZE PARTITION ON *.*
+            - GRANT CREATE TABLE, DROP TABLE ON system.*
+            - GRANT URL ON *.*
+
+  - it: adds the restore grants only while a restore job exists
+    set:
+      clickhouse.backup.restore.createJob: true
+      clickhouse.backup.restore.backupName: backup-1
+    asserts:
+      - contains:
+          path: spec.configuration.users["opikbackup/grants/query"]
+          content: GRANT ALL ON *.*
+
+  # A users.xml user without grants holds every privilege, and the string "false" is truthy.
+  - it: refuses empty grants
+    set:
+      clickhouse.backupServer.clickhouseUser.grants: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "grants and additionalGrants are both empty"
+
+  - it: refuses a non-boolean enabled
+    set:
+      clickhouse.backupServer.clickhouseUser.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: "enabled must be true or false"
+
+  - it: refuses the same user in additionalUsers
+    set:
+      clickhouse.additionalUsers:
+        - username: opikbackup
+    asserts:
+      - failedTemplate:
+          errorPattern: "clickhouse.additionalUsers also defines"
+
+  - it: refuses a login set by hand in the sidecar env
+    set:
+      clickhouse.backupServer.env.CLICKHOUSE_USERNAME: someone
+    asserts:
+      - failedTemplate:
+          errorPattern: "env.CLICKHOUSE_USERNAME is set by clickhouse.backupServer.clickhouseUser"
+
+  - it: refuses another user's name
+    set:
+      clickhouse.backupServer.clickhouseUser.username: opik
+    asserts:
+      - failedTemplate:
+          errorPattern: "is another user's name"

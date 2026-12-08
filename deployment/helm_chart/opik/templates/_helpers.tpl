@@ -315,3 +315,67 @@ the pod. REGION is left out when empty so the backend resolves it from the ARN o
 {{- end -}}
 {{- toYaml $env -}}
 {{- end }}
+
+{{/*
+"true" when the clickhouse-backup sidecar gets its own ClickHouse user; fails on values that would clash with it.
+*/}}
+{{- define "opik.clickhouse.backupUser.enabled" -}}
+{{- $bs := .Values.clickhouse.backupServer -}}
+{{- $bu := $bs.clickhouseUser | default dict -}}
+{{- if not (kindIs "bool" (default false $bu.enabled)) -}}
+{{- fail "clickhouse.backupServer.clickhouseUser.enabled must be true or false" -}}
+{{- end -}}
+{{- if and $bs.enabled $bu.enabled -}}
+{{- if not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" (toString $bu.username)) -}}
+{{- fail "clickhouse.backupServer.clickhouseUser.username must be a plain identifier" -}}
+{{- end -}}
+{{- if has $bu.username (list "default" .Values.clickhouse.adminUser.username .Values.clickhouse.monitoring.username) -}}
+{{- fail (printf "clickhouse.backupServer.clickhouseUser.username %q is another user's name" $bu.username) -}}
+{{- end -}}
+{{- range .Values.clickhouse.additionalUsers -}}
+{{- if eq .username $bu.username -}}
+{{- fail (printf "clickhouse.additionalUsers also defines %q; remove it, clickhouse.backupServer.clickhouseUser renders that user" $bu.username) -}}
+{{- end -}}
+{{- end -}}
+{{- range $name := list "CLICKHOUSE_USERNAME" "CLICKHOUSE_PASSWORD" -}}
+{{- if hasKey ($bs.env | default dict) $name -}}
+{{- fail (printf "clickhouse.backupServer.env.%s is set by clickhouse.backupServer.clickhouseUser; remove it" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- if not $bu.networks -}}
+{{- fail "clickhouse.backupServer.clickhouseUser.networks is empty; list the networks the backup user may log in from" -}}
+{{- end -}}
+{{- if not (concat ($bu.grants | default list) ($bu.additionalGrants | default list)) -}}
+{{- fail "clickhouse.backupServer.clickhouseUser.grants and additionalGrants are both empty; a users.xml user without grants holds every privilege" -}}
+{{- end -}}
+{{- if and (not .Values.clickhouse.adminUser.useSecret.enabled) (not $bu.password) -}}
+{{- fail "clickhouse.backupServer.clickhouseUser.password is required unless clickhouse.adminUser.useSecret.enabled" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{- define "opik.clickhouse.backupUser.secretName" -}}
+{{ include "opik.name" . }}-{{ .Values.clickhouse.backupServer.clickhouseUser.secretname | default .Values.clickhouse.adminUser.secretname }}
+{{- end -}}
+
+{{- define "opik.clickhouse.backupUser.secretKey" -}}
+{{- $bu := .Values.clickhouse.backupServer.clickhouseUser -}}
+{{ $bu.password_key | default (printf "%s_pass" $bu.username) }}
+{{- end -}}
+
+{{/*
+The backup user's grants: base and additional, plus the integration tables' while the sidecar creates them
+and the restore grants while a restore job exists.
+*/}}
+{{- define "opik.clickhouse.backupUser.grants" -}}
+{{- $bu := .Values.clickhouse.backupServer.clickhouseUser -}}
+{{- $grants := concat ($bu.grants | default list) ($bu.additionalGrants | default list) -}}
+{{- if eq (toString (index (.Values.clickhouse.backupServer.env | default dict) "API_CREATE_INTEGRATION_TABLES")) "true" -}}
+{{- $grants = concat $grants ($bu.integrationTablesGrants | default list) -}}
+{{- end -}}
+{{- if .Values.clickhouse.backup.restore.createJob -}}
+{{- $grants = concat $grants ($bu.restoreGrants | default list) -}}
+{{- end -}}
+{{- include "common.tplvalues.render" (dict "value" $grants "context" $) -}}
+{{- end -}}

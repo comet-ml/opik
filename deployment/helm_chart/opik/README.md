@@ -138,6 +138,12 @@ Call opik api on http://localhost:5173/api
 | clickhouse.backup.serviceAccount.create | bool | `false` |  |
 | clickhouse.backup.serviceAccount.name | string | `""` |  |
 | clickhouse.backup.successfulJobsHistoryLimit | int | `1` |  |
+| clickhouse.backupServer.clickhouseUser | object | `{"additionalGrants":[],"enabled":false,"grants":["GRANT SELECT ON system.*","GRANT SHOW ON *.*","GRANT ALTER FREEZE PARTITION ON *.*"],"integrationTablesGrants":["GRANT CREATE TABLE, DROP TABLE ON system.*","GRANT URL ON *.*"],"networks":["127.0.0.1","::1"],"password":"","password_key":"","restoreGrants":["GRANT ALL ON *.*"],"secretname":"","username":"opikbackup"}` | A ClickHouse user of its own for the clickhouse-backup sidecar, passed to it as CLICKHOUSE_USERNAME/PASSWORD. Disabled, the sidecar logs in as its `env` says. The password is `password`, or with `clickhouse.adminUser.useSecret.enabled` the key `password_key` (default `<username>_pass`) of Secret `secretname` (default `clickhouse.adminUser.secretname`). The key must exist before this is enabled: a missing one is not reported. |
+| clickhouse.backupServer.clickhouseUser.additionalGrants | list | `[]` | Extra GRANT statements, e.g. `GRANT SYSTEM SYNC REPLICA ON *.*` with `CLICKHOUSE_SYNC_REPLICATED_TABLES` |
+| clickhouse.backupServer.clickhouseUser.grants | list | `["GRANT SELECT ON system.*","GRANT SHOW ON *.*","GRANT ALTER FREEZE PARTITION ON *.*"]` | GRANT statements a backup needs; rendered with `tpl`, like `additionalGrants` |
+| clickhouse.backupServer.clickhouseUser.integrationTablesGrants | list | `["GRANT CREATE TABLE, DROP TABLE ON system.*","GRANT URL ON *.*"]` | Added while `env.API_CREATE_INTEGRATION_TABLES` is true, for the sidecar's `system.backup_*` tables |
+| clickhouse.backupServer.clickhouseUser.networks | list | `["127.0.0.1","::1"]` | Networks the user may log in from; the sidecar shares the pod's loopback |
+| clickhouse.backupServer.clickhouseUser.restoreGrants | list | `["GRANT ALL ON *.*"]` | Added while `clickhouse.backup.restore.createJob` is true: the restore job drives this sidecar, and a restore creates and fills every table. They load without a restart. |
 | clickhouse.backupServer.enabled | bool | `false` |  |
 | clickhouse.backupServer.env.ALLOW_EMPTY_BACKUPS | bool | `true` |  |
 | clickhouse.backupServer.env.API_CREATE_INTEGRATION_TABLES | bool | `true` |  |
@@ -195,7 +201,7 @@ Call opik api on http://localhost:5173/api
 | clickhouse.logsLevel | string | `"information"` |  |
 | clickhouse.logsMaxCount | int | `3` | Rotated file logs kept (applies to both the server and error log) |
 | clickhouse.logsMaxSize | string | `"100M"` | Rotation cap for the ClickHouse file logs. No volume is mounted for them, so they land on the node's root disk |
-| clickhouse.monitoring.additionalGrants | list | `[]` | Extra GRANT statements, e.g. column-level SELECT on tables a dashboard reads |
+| clickhouse.monitoring.additionalGrants | list | `[]` | Extra GRANT statements, e.g. column-level SELECT on tables a dashboard reads. Both lists are rendered with `tpl`, so one list can name each install's database: `ON {{ .Values.component.backend.env.ANALYTICS_DB_DATABASE_NAME }}.traces` |
 | clickhouse.monitoring.additionalLabels | object | `{}` |  |
 | clickhouse.monitoring.annotations | object | `{}` |  |
 | clickhouse.monitoring.enabled | bool | `false` |  |

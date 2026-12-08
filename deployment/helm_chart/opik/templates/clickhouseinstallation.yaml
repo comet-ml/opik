@@ -42,7 +42,19 @@ spec:
       {{- fail "clickhouse.monitoring.grants and additionalGrants are both empty; a users.xml user without grants holds every privilege" }}
       {{- end }}
       {{ $mon.username }}/grants/query:
-        {{- toYaml $grants | nindent 8 }}
+        {{- include "common.tplvalues.render" (dict "value" $grants "context" $) | nindent 8 }}
+      {{- end }}
+      {{- if include "opik.clickhouse.backupUser.enabled" . }}
+      {{- $bu := .Values.clickhouse.backupServer.clickhouseUser }}
+      {{- if .Values.clickhouse.adminUser.useSecret.enabled }}
+      {{ $bu.username }}/k8s_secret_password: {{ include "opik.clickhouse.backupUser.secretName" . }}/{{ include "opik.clickhouse.backupUser.secretKey" . }}
+      {{- else }}
+      {{ $bu.username }}/password: {{ $bu.password | quote }}
+      {{- end }}
+      {{ $bu.username }}/networks/ip:
+        {{- toYaml $bu.networks | nindent 8 }}
+      {{ $bu.username }}/grants/query:
+        {{- include "opik.clickhouse.backupUser.grants" . | nindent 8 }}
       {{- end }}
       {{- range .Values.clickhouse.additionalUsers }}
       {{- if $.Values.clickhouse.adminUser.useSecret.enabled }}
@@ -221,11 +233,28 @@ spec:
             securityContext:
               {{- toYaml . | nindent 14 }}
             {{- end }}
-            {{- with .Values.clickhouse.backupServer.env }}
+            {{- $backupUser := include "opik.clickhouse.backupUser.enabled" . }}
+            {{- if or .Values.clickhouse.backupServer.env $backupUser }}
             env:
-            {{-   range $name, $value := . }}
+            {{-   range $name, $value := .Values.clickhouse.backupServer.env }}
             - name: {{ $name }}
               value: {{ $value | quote }}
+            {{-   end }}
+            {{-   if $backupUser }}
+            {{-     $bu := .Values.clickhouse.backupServer.clickhouseUser }}
+            - name: CLICKHOUSE_USERNAME
+              value: {{ $bu.username | quote }}
+            - name: CLICKHOUSE_PASSWORD
+            {{-     if .Values.clickhouse.adminUser.useSecret.enabled }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "opik.clickhouse.backupUser.secretName" . }}
+                  key: {{ include "opik.clickhouse.backupUser.secretKey" . }}
+                  # A missing key fails backups instead of keeping ClickHouse from starting.
+                  optional: true
+            {{-     else }}
+              value: {{ $bu.password | quote }}
+            {{-     end }}
             {{-   end }}
             {{- end }}
             {{- with .Values.clickhouse.backupServer.envFrom }}
