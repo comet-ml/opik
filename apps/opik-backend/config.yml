@@ -3438,10 +3438,10 @@ guardrailsTrainingDataset:
 # How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsFineTuningEnabled
 guardrailsTraining:
   # Default: s3Config's bucket
-  # Description: The bucket a training run's files live in, when it is not s3Config's: the one this deployment's
+  # Description: The bucket a training run's dataset lives in, when it is not s3Config's: the one this deployment's
   #   opik-inference admits through its training_s3_prefixes. Same region and credentials as s3Config. Fixed for the
-  #   deployment's lifetime, with storagePrefix: a run's files are read at the keys the settings derive, so changing
-  #   either leaves the files of existing runs behind
+  #   deployment's lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing
+  #   either leaves the datasets of existing runs behind
   bucket: ${GUARDRAILS_TRAINING_BUCKET:-}
   # Default: guardrails/
   # Description: The key prefix, in that bucket, of a training run's dataset, which this side writes at
