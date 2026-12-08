@@ -37,8 +37,8 @@ class CustomModelPriceValidatorTest {
             + " cached tokens bill at the input price";
     private static final String OUT_OF_RANGE_MESSAGE = "%s per 1M tokens is far from the built-in %s: prices are per"
             + " 1M tokens, not per token";
-    private static final String MATCHES_AFTER_PREFIX_MESSAGE = "Matches spans whose model, without the part before its"
-            + " first '/', is '%s'";
+    private static final String STRIPPED_ENDS_MESSAGE = "Saved as '%s', without the spaces or invisible characters at"
+            + " its ends";
     private static final String PROVIDER_UNPRICED_MESSAGE = "No built-in price is filed under '%s', so only these rows"
             + " price its spans";
 
@@ -154,7 +154,7 @@ class CustomModelPriceValidatorTest {
     }
 
     @Test
-    void validateKeepsTheModelAsTypedAndSaysWhichSpansItMatches() {
+    void validateKeepsTheModelAsTypedApartFromTheSpacesAtItsEnds() {
         ModelPrice builtIn = builtIn("gpt-5-mini", "openai");
         BigDecimal input = builtIn.inputPrice().movePointRight(6).multiply(BigDecimal.TWO);
         BigDecimal output = builtIn.outputPrice().movePointRight(6).multiply(BigDecimal.TWO);
@@ -163,7 +163,7 @@ class CustomModelPriceValidatorTest {
                 input.toPlainString(), "output_price", output));
 
         assertResult(result, accepted(List.of(valid(fixed("OpenAI/GPT-5-Mini", "openai", input, output))),
-                problem(0, "model", Code.NAME_NORMALIZED, MATCHES_AFTER_PREFIX_MESSAGE.formatted("GPT-5-Mini")),
+                problem(0, "model", Code.NAME_NORMALIZED, STRIPPED_ENDS_MESSAGE.formatted("OpenAI/GPT-5-Mini")),
                 problem(0, "provider", Code.NAME_NORMALIZED, "Saved as 'openai', the form spans are looked up in")));
     }
 
@@ -197,7 +197,34 @@ class CustomModelPriceValidatorTest {
         var result = validate(row("model", sentModel, "provider", "openai", "kind", "fixed", "input_price", input));
 
         assertResult(result, accepted(List.of(valid(fixed("gpt-5-mini", "openai", input, null))),
-                problem(0, "model", Code.NAME_NORMALIZED, "Matches spans whose model is 'gpt-5-mini'")));
+                problem(0, "model", Code.NAME_NORMALIZED, STRIPPED_ENDS_MESSAGE.formatted("gpt-5-mini"))));
+    }
+
+    private static Stream<Arguments> prefixedNameSpellings() {
+        return Stream.of(
+                Arguments.of("as typed", ""),
+                Arguments.of("trailing spaces", "  "));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("prefixedNameSpellings")
+    void validateReportsAPrefixedNameAsNormalizedOnlyWhenItIsNotSavedAsSent(String description, String suffix) {
+        String model = "custom-llm/local/" + customName();
+        BigDecimal input = randomPrice();
+        Problem providerUnpriced = problem(0, "provider", Code.PROVIDER_UNPRICED,
+                PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local"));
+        Problem noBase = problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(model, "'ollama:local'"));
+        List<ModelPriceDraft> saved = List.of(valid(fixed(model, "ollama:local", input, null)));
+
+        var firstSave = validate(row("model", model + suffix, "provider", "ollama:local", "kind", "fixed",
+                "input_price", input));
+        var secondSave = validate(sentBack(firstSave));
+
+        assertResult(firstSave, suffix.isEmpty()
+                ? accepted(saved, providerUnpriced, noBase)
+                : accepted(saved, problem(0, "model", Code.NAME_NORMALIZED, STRIPPED_ENDS_MESSAGE.formatted(model)),
+                        providerUnpriced, noBase));
+        assertResult(secondSave, accepted(saved, providerUnpriced, noBase));
     }
 
     @Test
@@ -208,7 +235,6 @@ class CustomModelPriceValidatorTest {
         var result = validate(row("model", "meta-llama/" + model, "kind", "fixed", "input_price", input));
 
         assertResult(result, accepted(List.of(valid(fixed("meta-llama/" + model, "meta-llama", input, null))),
-                problem(0, "model", Code.NAME_NORMALIZED, MATCHES_AFTER_PREFIX_MESSAGE.formatted(model)),
                 problem(0, "provider", Code.NAME_NORMALIZED, "Saved as 'meta-llama', the form spans are looked up in"),
                 problem(0, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("meta-llama")),
                 problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted("meta-llama/" + model, "'meta-llama'"))));
@@ -226,7 +252,7 @@ class CustomModelPriceValidatorTest {
         var result = validate(row("model", model, "kind", "alias", "alias_of", target(" GPT-5-Mini ", "OpenAI")));
 
         assertResult(result, accepted(List.of(valid(alias(model, ANY_PROVIDER, "GPT-5-Mini", "openai"))),
-                problem(0, "alias_of.model", Code.NAME_NORMALIZED, "Prices like spans whose model is 'GPT-5-Mini'"),
+                problem(0, "alias_of.model", Code.NAME_NORMALIZED, STRIPPED_ENDS_MESSAGE.formatted("GPT-5-Mini")),
                 problem(0, "alias_of.provider", Code.NAME_NORMALIZED,
                         "Saved as 'openai', the form spans are looked up in")));
     }
@@ -247,12 +273,8 @@ class CustomModelPriceValidatorTest {
 
         var expected = accepted(List.of(valid(fixed(local, "ollama:local", localInput, null)),
                 valid(fixed(fineTune, "vllm", fineTuneInput, fineTuneOutput))),
-                problem(0, "model", Code.NAME_NORMALIZED,
-                        MATCHES_AFTER_PREFIX_MESSAGE.formatted(StringUtils.substringAfter(local, "/"))),
                 problem(0, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
                 problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(local, "'ollama:local'")),
-                problem(1, "model", Code.NAME_NORMALIZED,
-                        MATCHES_AFTER_PREFIX_MESSAGE.formatted(StringUtils.substringAfter(fineTune, "/"))),
                 problem(1, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("vllm")),
                 problem(1, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(fineTune, "'vllm'")));
         assertResult(firstSave, expected);
@@ -273,12 +295,8 @@ class CustomModelPriceValidatorTest {
 
         var expected = accepted(List.of(valid(fixed(target, "ollama:local", input, null)),
                 valid(alias(aliasName, "ollama:local", target, "ollama:local"))),
-                problem(0, "model", Code.NAME_NORMALIZED,
-                        MATCHES_AFTER_PREFIX_MESSAGE.formatted(StringUtils.substringAfter(target, "/"))),
                 problem(0, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
                 problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(target, "'ollama:local'")),
-                problem(1, "model", Code.NAME_NORMALIZED,
-                        MATCHES_AFTER_PREFIX_MESSAGE.formatted(StringUtils.substringAfter(aliasName, "/"))),
                 problem(1, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")));
         assertResult(firstSave, expected);
         assertResult(secondSave, expected);
@@ -325,8 +343,7 @@ class CustomModelPriceValidatorTest {
                 "input_price", tenTimesTheEuropeInput));
         var secondSave = validate(sentBack(firstSave));
 
-        var expected = accepted(List.of(valid(fixed("azure/eu/gpt-4o", "azure", tenTimesTheEuropeInput, null))),
-                problem(0, "model", Code.NAME_NORMALIZED, MATCHES_AFTER_PREFIX_MESSAGE.formatted("eu/gpt-4o")));
+        var expected = accepted(List.of(valid(fixed("azure/eu/gpt-4o", "azure", tenTimesTheEuropeInput, null))));
         assertResult(firstSave, expected);
         assertResult(secondSave, expected);
         assertPriced(CostService.price("azure/eu/gpt-4o", "azure", usage, null, layersOf(secondSave)),
@@ -551,7 +568,6 @@ class CustomModelPriceValidatorTest {
 
         assertResult(result, rejected(List.of(problem(1, "model", Code.DUPLICATE_ROW,
                 "Row 1 already prices 'custom-llm/local/%s' on 'ollama:local'".formatted(model))),
-                problem(0, "model", Code.NAME_NORMALIZED, MATCHES_AFTER_PREFIX_MESSAGE.formatted("local/" + model)),
                 problem(0, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
                 problem(0, "model", Code.NO_BASE,
                         NO_BASE_MESSAGE.formatted("custom-llm/local/" + model, "'ollama:local'"))));
@@ -569,10 +585,8 @@ class CustomModelPriceValidatorTest {
 
         assertResult(result, accepted(List.of(valid(fixed("local/" + model, "ollama:local", input, null)),
                 valid(fixed("custom-llm/local/" + model, "ollama:local", input, null))),
-                problem(0, "model", Code.NAME_NORMALIZED, MATCHES_AFTER_PREFIX_MESSAGE.formatted(model)),
                 problem(0, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
                 problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted("local/" + model, "'ollama:local'")),
-                problem(1, "model", Code.NAME_NORMALIZED, MATCHES_AFTER_PREFIX_MESSAGE.formatted("local/" + model)),
                 problem(1, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
                 problem(1, "model", Code.NO_BASE,
                         NO_BASE_MESSAGE.formatted("custom-llm/local/" + model, "'ollama:local'"))));
@@ -837,16 +851,9 @@ class CustomModelPriceValidatorTest {
                         perMillion(builtIn.cacheCreationInputTokenPrice())))));
     }
 
-    private static Stream<Arguments> gatewayModelSpellings() {
-        return Stream.of(
-                Arguments.of("gpt-4o-mini", List.of()),
-                Arguments.of("openai/gpt-4o-mini", List.of(problem(0, "model", Code.NAME_NORMALIZED,
-                        MATCHES_AFTER_PREFIX_MESSAGE.formatted("gpt-4o-mini")))));
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("gatewayModelSpellings")
-    void validateFindsAGatewayModelsBuiltInPriceAsSpansDo(String sentModel, List<Problem> warnings) {
+    @ParameterizedTest
+    @ValueSource(strings = {"gpt-4o-mini", "openai/gpt-4o-mini"})
+    void validateFindsAGatewayModelsBuiltInPriceAsSpansDo(String sentModel) {
         ModelPrice builtIn = ModelPriceResolver.resolve("openai/gpt-4o-mini", "openrouter").orElseThrow().price();
         BigDecimal input = builtIn.inputPrice().movePointRight(6);
         BigDecimal output = builtIn.outputPrice().movePointRight(6);
@@ -854,8 +861,7 @@ class CustomModelPriceValidatorTest {
         var result = validate(row("model", sentModel, "provider", "openrouter", "kind", "fixed",
                 "input_price", input, "output_price", output));
 
-        assertResult(result, accepted(List.of(valid(fixed(sentModel, "openrouter", input, output))),
-                warnings.toArray(Problem[]::new)));
+        assertResult(result, accepted(List.of(valid(fixed(sentModel, "openrouter", input, output)))));
     }
 
     @Test

@@ -286,6 +286,20 @@ class ModelPricesResourceTest {
                         .rows(List.of(listedFixed(model, "ollama:local", "2", "8")))
                         .build());
 
+        var warnings = List.of(
+                CustomModelPriceValidator.Problem.builder()
+                        .row(0)
+                        .field("provider")
+                        .code(CustomModelPriceValidator.Code.PROVIDER_UNPRICED)
+                        .message("No built-in price is filed under 'ollama:local', so only these rows price its spans")
+                        .build(),
+                CustomModelPriceValidator.Problem.builder()
+                        .row(0)
+                        .field("model")
+                        .code(CustomModelPriceValidator.Code.NO_BASE)
+                        .message(("No built-in price for '%s' on 'ollama:local': rates left unset bill nothing, and"
+                                + " cached tokens bill at the input price").formatted(model))
+                        .build());
         List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
         for (boolean dryRun : List.of(true, false)) {
             try (var response = put(body(readBack, list.version()), dryRun)) {
@@ -298,7 +312,7 @@ class ModelPricesResourceTest {
                                 .updated(List.of())
                                 .deleted(List.of())
                                 .unchanged(1)
-                                .warnings(warningsOf(readBack))
+                                .warnings(warnings)
                                 .build());
             }
         }

@@ -203,7 +203,7 @@ public class CustomModelPriceValidator {
                 .cacheReadPerMillion(prices.get(CACHE_READ_PRICE))
                 .cacheWritePerMillion(prices.get(CACHE_WRITE_PRICE));
         var normalized = new ArrayList<Problem>();
-        model.flatMap(saved -> modelNotice(index, sentModel, saved)).ifPresent(normalized::add);
+        model.flatMap(saved -> nameNotice(index, MODEL, sentModel, saved)).ifPresent(normalized::add);
         providerNotice(index, PROVIDER, sentProvider, rowProvider).ifPresent(normalized::add);
         kind.ifPresent(rowKind -> {
             if (rowKind == CustomModelPrice.Kind.FIXED) {
@@ -276,24 +276,18 @@ public class CustomModelPriceValidator {
         String aliasProvider = ProviderRegistry.resolve(targetProvider.orElse(null), target.get())
                 .orElse(CustomModelPrice.SPAN_PROVIDER);
         priceBuilder.aliasModelName(target.get()).aliasProvider(aliasProvider);
-        if (!sentTarget.orElse("").equals(target.get())) {
-            normalized.add(problem(index, ALIAS_OF_MODEL, Code.NAME_NORMALIZED,
-                    "Prices like spans whose model is '%s'".formatted(target.get())));
-        }
+        nameNotice(index, ALIAS_OF_MODEL, sentTarget, target.get()).ifPresent(normalized::add);
         providerNotice(index, ALIAS_OF_PROVIDER, sentTargetProvider, aliasProvider).ifPresent(normalized::add);
     }
 
-    // Shown whenever the name has a prefix, not only when the name changed: the row then matches spans by the name
-    // after the first '/' alone, whatever comes before it.
-    private Optional<Problem> modelNotice(int index, Optional<String> sent, String saved) {
-        String matched = ModelPriceTable.parseModelName(saved).trim();
-        if (sent.orElse("").equals(matched)) {
+    // Only when the saved name differs from the sent one: clients read name_normalized as "use the saved form
+    // instead", so a note on a name kept as typed would have them retype it.
+    private Optional<Problem> nameNotice(int index, String field, Optional<String> sent, String saved) {
+        if (sent.orElse("").equals(saved)) {
             return Optional.empty();
         }
-        String message = matched.equals(saved)
-                ? "Matches spans whose model is '%s'".formatted(saved)
-                : "Matches spans whose model, without the part before its first '/', is '%s'".formatted(matched);
-        return Optional.of(problem(index, MODEL, Code.NAME_NORMALIZED, message));
+        return Optional.of(problem(index, field, Code.NAME_NORMALIZED,
+                "Saved as '%s', without the spaces or invisible characters at its ends".formatted(saved)));
     }
 
     private Optional<Problem> providerNotice(int index, String field, Optional<String> sent, String saved) {
