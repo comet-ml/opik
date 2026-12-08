@@ -514,14 +514,14 @@ sends:
 - The same environment details and **workspace name** as [usage analytics](#usage-analytics),
   plus the process ID and a random ID for the run.
 
-**Never sent:** the values of local variables, lines of source code, or your machine's
-hostname. At most 30 errors and 10 warnings are reported per process. Reports go to Comet's
+**Never sent:** the values of local variables, lines of source code, HTTP response headers,
+or your machine's hostname. At most 30 errors and 10 warnings are reported per process. Reports go to Comet's
 project on [Sentry](https://sentry.io), hosted in the US.
 
-If your application uses Sentry itself, the SDK leaves your Sentry setup alone. When your
-application sets up its Sentry client before importing `opik`, the SDK doesn't set up error
-reporting at all. When it sets up its client afterwards, the SDK stops reporting at that
-point, and nothing it logs after that reaches your Sentry project.
+If your application uses Sentry itself, the SDK reports nothing, whether your application
+sets up its Sentry client before or after importing `opik`. The SDK's own Sentry client is
+never your process's Sentry client, so your Sentry setup and your Sentry project are not
+affected.
 
 To turn it off, set this before importing `opik`, or add `sentry_enable = false` to the
 `[opik]` section of your configuration file:

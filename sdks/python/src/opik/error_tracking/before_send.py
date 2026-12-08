@@ -1,7 +1,14 @@
-from typing import Optional
+import re
+from typing import Any, Optional
 from .error_filtering import sentry_filter_chain
 from .types import Event, Hint
 from .. import environment, environment_details
+
+# ApiError's text starts with every response header, cookies included. A text cut
+# short before "status_code" loses everything after "headers: {".
+_API_ERROR_HEADERS = re.compile(
+    r"headers: \{.*?(?:\}, (?=status_code: )|\Z)", re.DOTALL
+)
 
 
 def callback(event: Event, hint: Hint) -> Optional[Event]:
@@ -19,10 +26,22 @@ def callback(event: Event, hint: Hint) -> Optional[Event]:
 
     try:
         _add_extra_details(event)
+        # Exception texts, log messages and breadcrumbs can all carry an ApiError.
+        event = _remove_api_error_headers(event)
     except Exception:
         return None
 
     return event
+
+
+def _remove_api_error_headers(value: Any) -> Any:
+    if isinstance(value, str):
+        return _API_ERROR_HEADERS.sub("", value)
+    if isinstance(value, dict):
+        return {key: _remove_api_error_headers(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_remove_api_error_headers(item) for item in value]
+    return value
 
 
 def _add_extra_details(event: Event) -> None:
@@ -34,8 +53,7 @@ def _add_extra_details(event: Event) -> None:
     opik_sdk_context = environment_details.collect_context_once()
     tags = environment_details.collect_tags_once()
 
-    # Written to the event only: the scope is shared with the host application and
-    # would carry these into its events once it initializes its own Sentry client.
+    # Written to the event: the scope has already been applied to it by this point.
     event["contexts"]["opik-sdk-context"] = opik_sdk_context
     event["tags"] = {**event.get("tags", {}), **tags}
 

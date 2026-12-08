@@ -9,7 +9,7 @@ import opik
 import opik.config
 import opik._logging as _logging
 
-from . import before_send, logger_setup, shutdown_hooks
+from . import before_send, logger_setup, sentry_scope, shutdown_hooks
 
 LOGGER = logging.getLogger(__name__)
 
@@ -28,8 +28,7 @@ def randomized_should_enable_reporting() -> bool:
     exc_info=True,
 )
 def setup_sentry_error_tracker() -> None:
-    # sentry_sdk.init() replaces the global client, so initializing next to the host
-    # application's own client would route the application's errors to Opik's project.
+    # Opik reports nothing when the host application uses Sentry itself.
     if sentry_sdk.get_client().is_active():
         LOGGER.debug("Sentry client already set up, skipping Opik error tracking")
         return
@@ -54,22 +53,29 @@ def setup_sentry_error_tracker() -> None:
             }
         }
 
-    sentry_sdk.init(
+    # Not sentry_sdk.init(): that installs the client process-wide, where the host
+    # application's own Sentry calls would reach it and its own init would replace it.
+    opik_sentry_client = sentry_scope.set_up(
         dsn=sentry_dsn,
         integrations=[],
         default_integrations=False,
         before_send=before_send.callback,
         release=opik.__version__,
         server_name="",
+        # Set explicitly, as unset ones are read from the host application's SENTRY_*
+        # environment variables: Spotlight would get a copy of Opik's events, and debug
+        # mode would print them in the application's output.
+        environment="production",
+        debug=False,
+        spotlight=False,
         **frame_data_options,
     )
-    opik_sentry_client = sentry_sdk.get_client()
 
     root_logger = logging.getLogger("opik")
-    logger_setup.setup_sentry_error_handlers(root_logger, opik_sentry_client)
+    logger_setup.setup_sentry_error_handlers(root_logger)
 
     shutdown_hooks.register_flush_hook(opik_sentry_client)
-    shutdown_hooks.register_exception_hook(opik_sentry_client)
+    shutdown_hooks.register_exception_hook()
 
 
 @_logging.convert_exception_to_log_message(

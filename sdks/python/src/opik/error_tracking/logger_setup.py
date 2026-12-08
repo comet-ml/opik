@@ -1,30 +1,41 @@
 import logging
 
-import sentry_sdk
 import sentry_sdk.integrations.logging
+
+from . import sentry_scope
 
 LOGGER = logging.getLogger(__name__)
 
 
-def setup_sentry_error_handlers(
-    logger: logging.Logger, opik_sentry_client: sentry_sdk.client.BaseClient
-) -> None:
+class _OpikScopeHandlerMixin(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        with sentry_scope.reporting_scope() as can_report:
+            if can_report:
+                super().emit(record)
+
+
+class _EventHandler(
+    _OpikScopeHandlerMixin, sentry_sdk.integrations.logging.EventHandler
+):
+    pass
+
+
+class _BreadcrumbHandler(
+    _OpikScopeHandlerMixin, sentry_sdk.integrations.logging.BreadcrumbHandler
+):
+    pass
+
+
+def setup_sentry_error_handlers(logger: logging.Logger) -> None:
     """
     Add the two Sentry logging handlers to send error messages with their traceback to Sentry
     for error tracking. This is safe to call even if Sentry is not setup.
     """
     # This handler sends log messages as errors to Sentry
-    error_handler = sentry_sdk.integrations.logging.EventHandler(logging.WARNING)
+    error_handler = _EventHandler(logging.WARNING)
 
     # This handler track info log message which are sent as breadcrumbs when an error happens
-    breadcrumbs_handler = sentry_sdk.integrations.logging.BreadcrumbHandler(
-        logging.INFO
-    )
-
-    # The handlers send to whichever client is active, so once the host application
-    # initializes its own Sentry client they must stay silent.
-    for handler in (error_handler, breadcrumbs_handler):
-        handler.addFilter(lambda _: sentry_sdk.get_client() is opik_sentry_client)
+    breadcrumbs_handler = _BreadcrumbHandler(logging.INFO)
 
     _add_singleton_logging_handler(logger, error_handler)
     _add_singleton_logging_handler(logger, breadcrumbs_handler)

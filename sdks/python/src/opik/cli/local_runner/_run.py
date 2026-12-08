@@ -8,6 +8,7 @@ import httpx
 import sentry_sdk
 
 from opik import Opik
+from opik.error_tracking import sentry_scope
 from opik.rest_api.core.api_error import ApiError
 from opik.runner.tui import RunnerTUI
 
@@ -34,15 +35,18 @@ def _raise_runtime_error(header: str, reason: str, client: Opik) -> None:
 def _capture_cli_error(
     exception: Exception, error_type: str, **details: object
 ) -> None:
-    sentry_sdk.set_tag("error_type", error_type)
-    context = {k: v for k, v in details.items() if v is not None}
-    cause = exception.__cause__ or exception.__context__
-    if cause is not None:
-        context["caused_by"] = type(cause).__name__
-        if hasattr(cause, "status_code"):
-            context["caused_by_status_code"] = cause.status_code
-    sentry_sdk.set_context("cli_error", context)
-    sentry_sdk.capture_exception(exception)
+    with sentry_scope.reporting_scope() as can_report:
+        if not can_report:
+            return
+        sentry_sdk.set_tag("error_type", error_type)
+        context = {k: v for k, v in details.items() if v is not None}
+        cause = exception.__cause__ or exception.__context__
+        if cause is not None:
+            context["caused_by"] = type(cause).__name__
+            if hasattr(cause, "status_code"):
+                context["caused_by_status_code"] = cause.status_code
+        sentry_sdk.set_context("cli_error", context)
+        sentry_sdk.capture_exception(exception)
 
 
 def run_cli_session(
@@ -70,9 +74,12 @@ def run_cli_session(
     )
     api = client.rest_client
 
-    # Sentry tag is set globally so background threads (heartbeat, bridge-poll)
-    # inherit it. Safe because the CLI process runs one command and exits.
-    sentry_sdk.set_tag("cli_command", f"opik-{runner_type.value}")
+    # Set on Opik's isolation scope, which every Opik report enters, so reports from
+    # background threads (heartbeat, bridge-poll) carry it too. Safe because the CLI
+    # process runs one command and exits.
+    with sentry_scope.reporting_scope() as can_report:
+        if can_report:
+            sentry_sdk.set_tag("cli_command", f"opik-{runner_type.value}")
 
     # Prompt before the Live TUI takes over the terminal — click.confirm and
     # Rich Live can't safely share stdout.
