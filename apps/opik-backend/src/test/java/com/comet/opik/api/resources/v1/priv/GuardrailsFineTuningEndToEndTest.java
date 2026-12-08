@@ -75,6 +75,7 @@ import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABA
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.notMatching;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -486,7 +487,9 @@ class GuardrailsFineTuningEndToEndTest {
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].instructions", equalTo(prompt)))
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].fine_tuned_model.run_id",
                         equalTo(runId.toString())))
-                .withRequestBody(notMatching(".*output_uri.*")));
+                // The folder that run wrote the adapter to, so the cell finds it without a record of the run.
+                .withRequestBody(matchingJsonPath("$.questions['0.custom'].fine_tuned_model.output_uri",
+                        matching(".*/adapters/%s/".formatted(runId)))));
         wireMock.server().resetRequests();
     }
 

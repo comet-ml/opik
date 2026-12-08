@@ -206,7 +206,10 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
         // A model rule is fine-tuning, which the deployment has on or off, as for the models API.
         featureFlags.checkGuardrailsFineTuningEnabled();
         var model = requireUsableModel(workspaceId, index, classifier.modelId());
-        var servingModel = Question.FineTunedModel.builder().runId(model.servingRunId()).build();
+        var servingModel = Question.FineTunedModel.builder()
+                .runId(model.servingRunId())
+                .outputUri(model.servingAdapterUri())
+                .build();
         return new ModelRule(index, descriptor, model.prompt(), servingModel);
     }
 

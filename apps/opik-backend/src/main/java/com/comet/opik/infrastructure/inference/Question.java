@@ -54,11 +54,13 @@ public sealed interface Question {
     }
 
     /**
-     * A model the caller fine-tuned through the training runs API, named by the run that trained it: each run is its
-     * own model, and where its files are is opik-inference's own, never named by the caller.
+     * A model the caller fine-tuned through the training runs API, named by the caller's own facts about it: the run
+     * that trained it, each run being its own model, and the folder that run wrote it to, the run's {@code output_uri}
+     * under one of the deployment's training prefixes. Not in the deployed contract yet: the cell refuses it until it
+     * serves fine-tuned models.
      */
     @Builder(toBuilder = true)
-    record FineTunedModel(@NonNull UUID runId) {
+    record FineTunedModel(@NonNull UUID runId, @NonNull String outputUri) {
     }
 
     /** Optional descriptions of what a yes (near 1) and a no (near 0) mean. */

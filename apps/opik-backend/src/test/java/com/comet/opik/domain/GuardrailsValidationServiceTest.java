@@ -162,6 +162,7 @@ class GuardrailsValidationServiceTest {
                         .id(modelId)
                         .prompt("Does the text promise a refund?")
                         .servingRunId(runId)
+                        .servingAdapterUri("s3://test-bucket/guardrails/adapters/%s/".formatted(runId))
                         .build());
         when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of(
                 "0.custom", noul(0.8),
@@ -189,7 +190,10 @@ class GuardrailsValidationServiceTest {
                     assertThat(question.instructions().asText()).isEqualTo("Does the text promise a refund?");
                     assertThat(question.criteria()).isNull();
                     assertThat(question.fineTunedModel())
-                            .isEqualTo(Question.FineTunedModel.builder().runId(runId).build());
+                            .isEqualTo(Question.FineTunedModel.builder()
+                                    .runId(runId)
+                                    .outputUri("s3://test-bucket/guardrails/adapters/%s/".formatted(runId))
+                                    .build());
                 });
         assertThat(captor.getValue().questions().get("1.injection"))
                 .isInstanceOfSatisfying(Question.NoulQuestion.class,
@@ -206,6 +210,7 @@ class GuardrailsValidationServiceTest {
                         .id(modelId)
                         .prompt("Does the text promise a refund?")
                         .servingRunId(ID_GENERATOR.generateId())
+                        .servingAdapterUri("s3://test-bucket/guardrails/adapters/x/")
                         .build());
         var refusal = Mockito.mock(InferenceException.class);
         when(refusal.getCode()).thenReturn("invalid_request");

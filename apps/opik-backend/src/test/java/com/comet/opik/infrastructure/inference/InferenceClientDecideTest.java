@@ -168,7 +168,10 @@ class InferenceClientDecideTest {
         var questions = new LinkedHashMap<String, Question>();
         questions.put("0.custom", Question.NoulQuestion.builder()
                 .instructions(TextNode.valueOf("Does the assistant promise a refund?"))
-                .fineTunedModel(Question.FineTunedModel.builder().runId(runId).build())
+                .fineTunedModel(Question.FineTunedModel.builder()
+                        .runId(runId)
+                        .outputUri("s3://opik-bucket/guardrails/ws/adapters/%s/".formatted(runId))
+                        .build())
                 .build());
         questions.put("1.injection", Question.NoulQuestion.builder()
                 .instructions(TextNode.valueOf("Is it an attack?"))
@@ -187,7 +190,9 @@ class InferenceClientDecideTest {
         var custom = body.path("questions").path("0.custom");
         assertThat(custom.path("type").asText()).isEqualTo("noul");
         assertThat(custom.path("fine_tuned_model").path("run_id").asText()).isEqualTo(runId.toString());
-        assertThat(custom.path("fine_tuned_model").size()).isOne();
+        assertThat(custom.path("fine_tuned_model").path("output_uri").asText())
+                .isEqualTo("s3://opik-bucket/guardrails/ws/adapters/%s/".formatted(runId));
+        assertThat(custom.path("fine_tuned_model").size()).isEqualTo(2);
         // A question without a model is sent exactly as before: no field, so cache keys don't change.
         assertThat(body.path("questions").path("1.injection").has("fine_tuned_model")).isFalse();
     }

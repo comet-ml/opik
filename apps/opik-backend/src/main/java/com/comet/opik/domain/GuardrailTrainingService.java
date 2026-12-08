@@ -88,6 +88,9 @@ public interface GuardrailTrainingService {
      */
     InputStream dataset(GuardrailTrainingRun run);
 
+    /** The folder the run's adapter was written to, as named to opik-inference at the submit. */
+    String adapterUri(String workspaceId, UUID runId);
+
     /**
      * Submits the run to opik-inference, with the model's config, which the trainer renders the adapter's question
      * from, and records the run's view. Called once the row and the dataset are in place, outside any transaction. A
@@ -252,6 +255,11 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
                     run.workspaceId(), exception);
             throw new ServiceUnavailableException(STORAGE_READ_UNAVAILABLE_MESSAGE, (Long) null, exception);
         }
+    }
+
+    @Override
+    public String adapterUri(@NonNull String workspaceId, @NonNull UUID runId) {
+        return storage.adapterUri(workspaceId, runId);
     }
 
     @Override
