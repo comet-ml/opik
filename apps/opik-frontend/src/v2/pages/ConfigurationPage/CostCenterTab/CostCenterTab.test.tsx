@@ -2011,6 +2011,104 @@ describe("CostCenterTab", () => {
       expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
     });
 
+    describe("the per-token line under each price", () => {
+      it("marks a price that comes from the built-in one", () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o-mini");
+
+        expect(priceLine("Input")).toHaveTextContent(
+          "= 0.00000015 / tok (built-in)",
+        );
+      });
+
+      it("marks the built-in price of an override's emptied field", () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Output"), { target: { value: "" } });
+
+        expect(priceLine("Output")).toHaveTextContent(
+          "= 0.00001 / tok (built-in)",
+        );
+      });
+
+      it("shows a typed price per token with no label", () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+
+        expect(priceLine("Input")).toHaveTextContent("= 0.0000019 / tok");
+        expect(priceLine("Input")).not.toHaveTextContent("(built-in)");
+      });
+
+      it("says when a field of a custom model has no price", () => {
+        renderTab(ADMIN);
+
+        fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+
+        expect(priceLine("Input")).toHaveTextContent("= no price");
+      });
+
+      it("gives its place to the field's error", async () => {
+        mutateAsync.mockRejectedValue({
+          response: {
+            status: 422,
+            data: {
+              errors: [
+                {
+                  row: 0,
+                  field: "input_price",
+                  code: "price_too_high",
+                  message: "input_price is over 100000 per 1M tokens",
+                },
+              ],
+              warnings: [],
+            },
+          },
+        });
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        expect(
+          await within(priceLine("Input")).findByText(
+            "input_price is over 100000 per 1M tokens",
+          ),
+        ).toBeVisible();
+        expect(priceLine("Input")).not.toHaveTextContent("/ tok");
+        expect(priceLine("Output")).toHaveTextContent("/ tok");
+      });
+
+      it("gives its place to the field's warning", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun, [
+            {
+              row: 0,
+              field: "input_price",
+              code: "price_out_of_range",
+              message: "Input is far from the built-in price",
+            },
+          ]),
+        );
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "0.5" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        expect(
+          await within(priceLine("Input")).findByText(
+            "Input is far from the built-in price",
+          ),
+        ).toBeVisible();
+        expect(priceLine("Input")).not.toHaveTextContent("/ tok");
+      });
+    });
+
     describe("a warning about one price", () => {
       const outOfRange = (message: string) => ({
         row: 0,

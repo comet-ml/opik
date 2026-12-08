@@ -847,6 +847,16 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 canEdit &&
                 builtInValue &&
                 canonicalPrice(line.value) !== builtInValue;
+              const lineProblems = fieldProblems(line.field);
+              const lineWarnings = fieldWarnings(line.field);
+              // What the save keeps, not what the box shows: the box opens
+              // filled with the built-in price, which the save leaves out, so
+              // that price reads as built-in until it is changed.
+              const perToken = describePerToken(
+                savedPrices[line.field],
+                keepsBuiltIn ? inherited : undefined,
+                inherited === builtInValue ? undefined : "input is free",
+              );
               return (
                 <div
                   key={line.id}
@@ -883,8 +893,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                       placeholder={inherited ?? "No price"}
                       value={line.value}
                       readOnly={readOnly}
-                      hasError={fieldProblems(line.field).length > 0}
-                      hasWarning={fieldWarnings(line.field).length > 0}
+                      hasError={lineProblems.length > 0}
+                      hasWarning={lineWarnings.length > 0}
                       onValueChange={(value) => updateLine(line.id, { value })}
                     />
                     {canReset ? (
@@ -926,26 +936,25 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     <span className="break-words">
                       <KeyName name={LITELLM_KEYS[line.field]} />
                     </span>
-                    <span className="truncate">
-                      {describePerToken(
-                        line.value,
-                        keepsBuiltIn ? inherited : undefined,
-                        inherited === builtInValue
-                          ? undefined
-                          : "input is free",
-                      )}
-                    </span>
+                    {lineProblems.length > 0 || lineWarnings.length > 0 ? (
+                      <div className="col-span-2 space-y-1 break-words">
+                        {lineProblems.map((problem, i) => (
+                          <p key={i} className="text-destructive">
+                            {problem.message}
+                          </p>
+                        ))}
+                        {lineWarnings.map((warning, i) => (
+                          <p key={i} className="text-warning-box-text">
+                            {warning.message}
+                          </p>
+                        ))}
+                      </div>
+                    ) : (
+                      <TooltipWrapper content={perToken}>
+                        <span className="truncate">{perToken}</span>
+                      </TooltipWrapper>
+                    )}
                   </div>
-                  {fieldProblems(line.field).map((problem, i) => (
-                    <p key={i} className="comet-body-xs text-destructive">
-                      {problem.message}
-                    </p>
-                  ))}
-                  {fieldWarnings(line.field).map((warning, i) => (
-                    <p key={i} className="comet-body-xs text-warning-box-text">
-                      {warning.message}
-                    </p>
-                  ))}
                 </div>
               );
             })}
