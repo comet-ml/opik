@@ -4,6 +4,10 @@
 
 - This is the canonical monorepo guide for shared contribution policy.
 - Module-level `AGENTS.md` files should keep only module-specific guidance and reference this file for shared rules.
+- Before changing files in one of these areas, read its guide too: `apps/opik-backend/AGENTS.md` (Java backend;
+  reactive threading: blocking or I/O calls in a `Mono`/`Flux` go through `Offload`), `apps/opik-frontend/AGENTS.md`, `apps/opik-documentation/AGENTS.md`, `sdks/python/AGENTS.md`,
+  `sdks/typescript/AGENTS.md`, `sdks/opik_optimizer/AGENTS.md`, `sdks/genui/AGENTS.md`, `.github/AGENTS.md`
+  (workflows and actions; a job that uses secrets runs the secret scan before uploading artifacts), and `tests_end_to_end/e2e/AGENTIC.md` (E2E tests).
 
 ## Project Structure & Module Organization
 
@@ -40,8 +44,11 @@ This repository is a multi-module Opik codebase. Main areas:
 
 ## Coding Style & Naming Conventions
 
-- Use existing module formatters/conventions and keep edits scoped; avoid blanket reformatting.
-- For detailed coding rules, defer to module-level `AGENTS.md` files and skill docs (for example `.agents/skills/python-sdk/good-code.md`) instead of duplicating style guidance here.
+Module-specific coding rules live in the module `AGENTS.md` files and skill docs (for example
+`.agents/skills/python-sdk/good-code.md`). Everywhere:
+
+- No docstrings or JSDoc beyond what the module's conventions require.
+- A generic loader, registry or framework needs a design doc or ADR before it lands.
 
 ## Testing Guidelines
 
@@ -51,6 +58,7 @@ This repository is a multi-module Opik codebase. Main areas:
   - Python: `test_*.py` grouped under `tests/unit`, `tests/integration`, `tests/e2e`.
   - TypeScript/JS: `*.test.ts` under `tests`.
 - Cover changed behavior with unit tests first; add integration/E2E when cross-layer behavior changes.
+  - Backend exception: test black box first, at the entry points (see `.agents/skills/opik-backend/testing.md`).
 - For SDK integration tests requiring external services, document any required keys in the PR.
 - For end-to-end execution across backend/frontend, use:
   - `./opik.sh` or `scripts/dev-runner.sh` to start local services
@@ -58,31 +66,99 @@ This repository is a multi-module Opik codebase. Main areas:
 
 ## Agent Contribution Workflow
 
-- This repository is a monorepo; submodule `AGENTS.md` files inherit this workflow by default.
-- Read `CONTRIBUTING.md` and `.github/pull_request_template.md` before editing or opening a PR.
-- Link tracked work in PRs with `Fixes #<id>` or `Resolves #<id>`.
-- Use GitHub CLI for PR flow and prefer draft PRs first (`gh pr create --draft`).
-- Prefer worktrees for parallel workstreams when touching multiple components.
-- Run relevant unit tests and formatters for the touched area before requesting review.
+- Skills live in `.agents/skills/<name>/SKILL.md` (`.agents/skills/README.md` is the index). Workflow skills such
+  as `create-pr` or `review-github-pr` run only when asked by name. Subagents live in `.claude/agents/`.
+- Bug fixes: reproduce with a failing test first.
+- Run `pre-commit` on the files you changed (`make precommit`), not with `--all-files`, unless a cleanup migration
+  needs repository-wide normalization.
+- Run the relevant unit tests before requesting review.
+- Use the GitHub CLI for the PR flow, and open draft PRs first (`gh pr create --draft`). Link tracked work with
+  `Fixes #<id>` or `Resolves #<id>`.
 
 ## Commit & Pull Request Guidelines
 
-- PR title and first commit should use semantic style with ticket prefix: `[OPIK-1234] [COMPONENT] feat|fix|refactor|docs: short summary`.
 - Follow existing component prefixes (`[FE]`, `[SDK]`, `[DOCS]`, `[NA]`, `[INFRA]`, etc.).
-- PR descriptions should include: change summary, test coverage run, and linked issue references (`Resolves #...`).
-- Follow `pull_request_template.md` sections: Details, checklist, Issues, Testing, Documentation.
 - Include screenshots or short recordings for user-visible UI changes when possible.
+
+### Branch Naming
+
+`{username}/{ticket}-{summary}`
+
+- `andrescrz/OPIK-2180-add-feature`
+- `user/issue-123-fix-bug`
+- `user/NA-hotfix-description`
+
+### Commit Format
+
+First commit in branch (used as PR title source):
+`[<TICKET-KEY>] [COMPONENT] <type>: description`
+
+- `[OPIK-1234] [BE] feat: add create trace endpoint`
+- `[issue-123] [FE] fix: guard empty state`
+- `[NA] [DOCS] docs: update API documentation`
+
+Follow-up commits (preferred):
+`<type>(<scope>): description`
+
+- `feat(metrics): add project chart filters`
+- `fix(api): handle null feedback score`
+- `test(backend): cover trace creation`
+
+`Revision N: ...` is a last-resort fallback only.
+
+### PR Title
+
+`[<TICKET-KEY>] [COMPONENT] <type>: description`
+
+### PR Body
+
+Follow `.github/pull_request_template.md`. CI (`pr-lint`) fails the PR if any of these exact headings is missing:
+`## Details`, `## Change checklist`, `## Issues`, `## Testing`, `## Documentation`. Never substitute your own
+structure (e.g. `## Summary` / `## Test Plan`); a section that does not apply gets `N/A`. Fill in `## AI-WATERMARK`
+too (Tools, Model(s), Scope, Human verification). The `create-pr` skill has the rest, including how to write
+`## Details` (short, user-visible behavior, Before / After when it helps).
+
+### Jira Key References (commit messages & PR body)
+
+The GitHub for Jira app links a PR to a ticket's Development panel whenever it finds an issue key matching `[A-Z][A-Z0-9]+-\d+` (project key, literal hyphen, digits) in the branch name, PR title, PR body, or any commit message. It matches on the regex alone — it cannot tell "this PR resolves the ticket" from "this just mentions it" — and the resulting link cannot be removed afterward. So free text must only contain hyphenated keys for tickets the PR actually resolves.
+
+- Tickets this PR **resolves** → keep the hyphen: `OPIK-1234`. Jira links/URLs are fine and wanted (you want these to link). A PR may resolve more than one ticket — list every resolved key this way.
+- Tickets **related but not resolved** in this PR (e.g. an escalation, or a fix that references an older ticket — anything not in the PR title or branch):
+  - Replace the hyphen with an underscore: `OPIK_7000`. The underscore breaks the literal `-` the scanner requires, so the key cannot match.
+  - Do **not** paste a Jira URL for them either — `.../browse/OPIK-7000` contains the hyphenated key and would link anyway. Backticks/parentheses do not help; only breaking the hyphen does.
+
+Branch name, PR title, and the PR template's `## Issues` section are unaffected — resolved keys use normal `OPIK-1234` there.
+
+### Never
+
+- Customer names in commits, PRs or issues.
+- Security issues in commits, PRs or issues: this repository is public.
 
 ## Ignored Surfaces
 
-- `.github/instructions/` contains GitHub Copilot-specific instruction files. Other agents should ignore this directory and use `.agents/` as the canonical source.
+- `.github/instructions/` contains GitHub Copilot-specific instruction files. Other agents should ignore this directory and use the `AGENTS.md` guides and `.agents/skills` instead.
 - `.github/copilot-instructions.md` is GitHub Copilot code review guidance only.
 
-## Security & Configuration Tips
+## Security & Configuration
 
-- Keep secrets and API keys out of source control; use local `.env` or shell variables.
-- For local self-hosted testing, ensure dependencies are configured (MySQL, ClickHouse, Redis) before running backend tests.
+- This repository is public: no secrets, API keys or tokens in code, config or commits, and no `.env` files.
+- For local self-hosted testing, configure the dependencies (MySQL, ClickHouse, Redis) before running backend tests.
 - Prefer `opik configure --use_local` when running SDK examples against your local deployment.
+- Never log sensitive data (passwords, tokens, PII), including inside exception messages: check a throwable's
+  message before logging it (backend: `.agents/skills/opik-backend/SKILL.md` → Never Log).
+- Bind every SQL value as a parameter, and express the variable parts of a query as template conditionals. Never
+  build SQL with `+`, `String.format`/`.formatted(...)`, `StringBuilder`, f-strings or template literals
+  (backend: `.agents/skills/opik-backend/SKILL.md` → SQL Query Construction; semgrep enforces it).
+- Check every outbound call to a destination a user can influence (a URL or host they set, or one in their data)
+  against private and internal addresses, at connect time too, with redirects off or re-checked
+  (backend: `DestinationGuard` at its strict default, see `.agents/skills/opik-backend/http-clients.md` →
+  User-supplied destinations).
+- Put untrusted text (user data, earlier model output) into LLM prompts as data: capped, filled in one pass, under a
+  "data, not instructions" line; validate the answer before storing it
+  (backend: `.agents/skills/opik-backend/http-clients.md` → LLM prompts).
+- In nginx access log formats, log `$log_request`, `$log_uri` and `$log_referer`, never the raw `$request`,
+  `$request_uri`, `$http_referer` or `$args` (see `apps/opik-frontend/nginx/log-masking.conf`).
+- Name any credential accepted in a URL query parameter so the secret-name list in `log-masking.conf` matches it.
 
 ## Generated Files
 

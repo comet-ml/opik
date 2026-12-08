@@ -2,6 +2,7 @@ package com.comet.opik.domain;
 
 import com.comet.opik.api.GuardrailModel;
 import com.comet.opik.api.GuardrailModel.GuardrailModelPage;
+import com.comet.opik.api.GuardrailModelConfig;
 import com.comet.opik.api.GuardrailTrainingRun;
 import com.comet.opik.api.GuardrailTrainingRun.GuardrailTrainingRunPage;
 import com.comet.opik.api.GuardrailTrainingRunStatus;
@@ -11,6 +12,8 @@ import com.comet.opik.api.sorting.SortingFactoryGuardrailModels;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.sorting.SortingQueryBuilder;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.cache.CacheEvict;
+import com.comet.opik.infrastructure.cache.Cacheable;
 import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -39,30 +42,46 @@ import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONL
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 
 /**
- * The guardrail models a workspace trains, in the request's workspace. Their runs are the
- * {@link GuardrailTrainingService}'s, which every write here calls inside its own transaction.
+ * The guardrail models a workspace trains, in the request's workspace: each asked with the prompt in its config. Their
+ * runs are the {@link GuardrailTrainingService}'s, which every write here calls inside its own transaction.
  */
 @ImplementedBy(GuardrailModelServiceImpl.class)
 public interface GuardrailModelService {
 
-    /** A model and its first training run, in one transaction. 409 for a name the workspace has, ignoring case. */
-    UUID create(String name, String description);
+    /**
+     * A model and its first training run, in one transaction, trained on the dataset: stored first, then the rows, then
+     * the run submitted to opik-inference. 409 for a name the workspace has, ignoring case; 503, with nothing created,
+     * when the dataset could not be stored.
+     */
+    UUID create(String name, String description, GuardrailModelConfig config, byte[] dataset);
 
     GuardrailModel get(UUID id);
 
     GuardrailModelPage find(int page, int size, String name, boolean usableOnly,
             GuardrailTrainingRunStatus latestRunStatus, List<SortingField> sortingFields);
 
-    void updateDescription(UUID id, String description);
+    /** Sets what is given; a null description or config is left as it is, and a blank description is removed. */
+    void update(UUID id, String description, GuardrailModelConfig config);
 
     /** The model's runs, newest first. 404 for a model the workspace does not have, rather than an empty page. */
     GuardrailTrainingRunPage findRuns(UUID id, int page, int size);
 
-    /** A new training of the model, its run's id. 409 while a run of the model is in flight. */
-    UUID retrain(UUID id);
+    /** A new training of the model on the dataset, its run's id. 409 while a run of the model is in flight. */
+    UUID retrain(UUID id, byte[] dataset);
 
     /** 409 while a policy rule references the model. Deletes its runs with it. */
     void delete(UUID id);
+
+    /**
+     * What a check with the model reads: its current prompt and its serving run, cached under
+     * {@link GuardrailModelCheck#CACHE} so no check reads MySQL. Null for a model the workspace does not have, which
+     * is never cached. The writes that change the prompt or the serving run call {@link #evictCheck}; the cache's TTL
+     * is the safety net for one they miss.
+     */
+    GuardrailModelCheck findForCheck(String workspaceId, UUID id);
+
+    /** Drops the model's cached {@link #findForCheck} entry, after a write that changes its prompt or serving run. */
+    void evictCheck(String workspaceId, UUID id);
 }
 
 @Slf4j
@@ -81,24 +100,35 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
     private final @NonNull SortingQueryBuilder sortingQueryBuilder;
 
     @Override
-    public UUID create(@NonNull String name, @NonNull String description) {
+    public UUID create(@NonNull String name, String description, @NonNull GuardrailModelConfig config,
+            byte @NonNull [] dataset) {
         var id = idGenerator.generateId();
+        var runId = idGenerator.generateId();
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
-        template.inTransaction(WRITE, handle -> {
-            try {
-                handle.attach(GuardrailModelDAO.class).save(id, workspaceId, name, description, userName);
-            } catch (UnableToExecuteStatementException exception) {
-                if (exception.getCause() instanceof SQLIntegrityConstraintViolationException) {
-                    throw new EntityAlreadyExistsException(new ErrorMessage(List.of(MODEL_ALREADY_EXISTS)));
+        // The dataset first, under the run's key: the submit names it, and a row is never left without its file.
+        trainingService.storeDataset(runId, dataset);
+        try {
+            template.inTransaction(WRITE, handle -> {
+                try {
+                    handle.attach(GuardrailModelDAO.class).save(id, workspaceId, name, description, versioned(config),
+                            userName);
+                } catch (UnableToExecuteStatementException exception) {
+                    if (exception.getCause() instanceof SQLIntegrityConstraintViolationException) {
+                        throw new EntityAlreadyExistsException(new ErrorMessage(List.of(MODEL_ALREADY_EXISTS)));
+                    }
+                    throw exception;
                 }
-                throw exception;
-            }
-            trainingService.create(id);
-            return null;
-        });
+                trainingService.create(id, runId);
+                return null;
+            });
+        } catch (RuntimeException exception) {
+            trainingService.discardDataset(runId);
+            throw exception;
+        }
         log.info("Created guardrail model, id '{}', name '{}', workspaceId '{}'", id, name, workspaceId);
+        trainingService.submit(runId, versioned(config));
         return id;
     }
 
@@ -142,16 +172,23 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
     }
 
     @Override
-    public void updateDescription(@NonNull UUID id, @NonNull String description) {
+    public void update(@NonNull UUID id, String description, GuardrailModelConfig config) {
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
+        // Blank removes the description, as on create; the DAO stores an empty one as none.
+        String newDescription = description != null && description.isBlank() ? "" : description;
+
+        var newConfig = config == null ? null : versioned(config);
 
         int updated = template.inTransaction(WRITE, handle -> handle.attach(GuardrailModelDAO.class)
-                .updateDescription(id, workspaceId, description, userName));
+                .update(id, workspaceId, newDescription, newConfig, userName));
         if (updated == 0) {
             throw new NotFoundException(MODEL_NOT_FOUND);
         }
-        log.info("Updated guardrail model description, id '{}', workspaceId '{}'", id, workspaceId);
+        if (newConfig != null) {
+            evictCheck(workspaceId, id);
+        }
+        log.info("Updated guardrail model, id '{}', workspaceId '{}'", id, workspaceId);
     }
 
     @Override
@@ -168,24 +205,37 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
     }
 
     @Override
-    public UUID retrain(@NonNull UUID id) {
+    public UUID retrain(@NonNull UUID id, byte @NonNull [] dataset) {
+        var runId = idGenerator.generateId();
         String workspaceId = requestContext.get().getWorkspaceId();
 
-        // One run in flight per model is the in-flight check below. The model row's lock only keeps two retrains from
-        // racing past that check together: taken first, before any read, it makes a second retrain wait until the
-        // first commits, so the second one's check sees the first one's run. Its absence is also the 404.
-        var runId = template.inTransaction(WRITE, handle -> {
-            if (handle.attach(GuardrailModelDAO.class).lock(id, workspaceId).isEmpty()) {
-                throw new NotFoundException(MODEL_NOT_FOUND);
-            }
-            if (trainingService.findInFlight(id).isPresent()) {
-                throw new ClientErrorException(Response.status(Response.Status.CONFLICT)
-                        .entity(new ErrorMessage(List.of("Guardrail model has a training run in flight")))
-                        .build());
-            }
-            return trainingService.create(id).id();
-        });
+        // The dataset first, under the run's key, as on create.
+        trainingService.storeDataset(runId, dataset);
+        GuardrailModelConfig config;
+        try {
+            // One run in flight per model is the in-flight check below. The model row's lock only keeps two retrains
+            // from racing past that check together: taken first, before any read, it makes a second retrain wait
+            // until the first commits, so the second one's check sees the first one's run. Its absence is also the
+            // 404.
+            config = template.inTransaction(WRITE, handle -> {
+                var dao = handle.attach(GuardrailModelDAO.class);
+                if (dao.lock(id, workspaceId).isEmpty()) {
+                    throw new NotFoundException(MODEL_NOT_FOUND);
+                }
+                if (trainingService.findInFlight(id).isPresent()) {
+                    throw new ClientErrorException(Response.status(Response.Status.CONFLICT)
+                            .entity(new ErrorMessage(List.of("Guardrail model has a training run in flight")))
+                            .build());
+                }
+                trainingService.create(id, runId);
+                return dao.findById(id, workspaceId).orElseThrow().config();
+            });
+        } catch (RuntimeException exception) {
+            trainingService.discardDataset(runId);
+            throw exception;
+        }
         log.info("Retraining guardrail model, id '{}', workspaceId '{}', runId '{}'", id, workspaceId, runId);
+        trainingService.submit(runId, config);
         return runId;
     }
 
@@ -193,24 +243,46 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
     public void delete(@NonNull UUID id) {
         String workspaceId = requestContext.get().getWorkspaceId();
 
-        // Under the model row's lock, so no retrain starts a run between the runs' delete and the model's. Writing a
-        // policy rule that names a model, which policies do not accept yet, has to take it too: otherwise a rule
-        // committed between the check below and the model's delete names a deleted model.
-        template.inTransaction(WRITE, handle -> {
+        // Under the model row's lock, so no retrain starts a run between the runs' delete and the model's, and no
+        // policy rule that names the model is committed between the check below and the delete: the policies
+        // service takes the same lock before it writes such a rule.
+        var runs = template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(GuardrailModelDAO.class);
             if (dao.lock(id, workspaceId).isEmpty()) {
-                return null;
+                return List.<GuardrailTrainingRun>of();
             }
             if (dao.isUsedByCustomClassifierRule(id, workspaceId)) {
                 throw new ClientErrorException(Response.status(Response.Status.CONFLICT)
                         .entity(new ErrorMessage(List.of("Guardrail model is used by a policy rule")))
                         .build());
             }
-            trainingService.deleteByModel(id);
+            var deleted = trainingService.deleteByModel(id);
             dao.delete(id, workspaceId);
-            return null;
+            return deleted;
         });
+        evictCheck(workspaceId, id);
+        // After the rows, best effort: a file left behind is storage to clean, not state.
+        trainingService.deleteFiles(runs);
         log.info("Deleted guardrail model, id '{}', workspaceId '{}'", id, workspaceId);
+    }
+
+    @Override
+    @Cacheable(name = GuardrailModelCheck.CACHE, key = "$workspaceId + '-' + $id", returnType = GuardrailModelCheck.class)
+    public GuardrailModelCheck findForCheck(@NonNull String workspaceId, @NonNull UUID id) {
+        return template.inTransaction(READ_ONLY, handle -> handle.attach(GuardrailModelDAO.class)
+                .findById(id, workspaceId))
+                .map(model -> GuardrailModelCheck.builder()
+                        .id(model.id())
+                        .prompt(model.config().prompt())
+                        .servingRunId(model.servingRunId())
+                        .build())
+                .orElse(null);
+    }
+
+    @Override
+    @CacheEvict(name = GuardrailModelCheck.CACHE, key = "$workspaceId + '-' + $id")
+    public void evictCheck(@NonNull String workspaceId, @NonNull UUID id) {
+        // The interceptor evicts the entry; there is nothing else to do.
     }
 
     /** The models with their serving and latest runs, read in one query. */
@@ -228,5 +300,10 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
                         .latestRun(runsById.get(model.latestRunId()))
                         .build())
                 .toList();
+    }
+
+    /** The config as stored: the server sets its version, whatever a request says. */
+    private static GuardrailModelConfig versioned(GuardrailModelConfig config) {
+        return config.toBuilder().version(GuardrailModelConfig.VERSION).build();
     }
 }

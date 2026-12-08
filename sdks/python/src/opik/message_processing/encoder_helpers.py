@@ -70,10 +70,12 @@ def anonymize_encoded_obj(
         for field_name in fields_to_anonymize:
             if field_name in obj:
                 for anonymizer_instance in anonymizers:
+                    anonymize_kwargs: Dict[str, Any] = {
+                        "field_name": field_name,
+                        "object_type": object_type,
+                    }
                     obj[field_name] = anonymizer_instance.anonymize(
-                        obj[field_name],
-                        field_name=field_name,
-                        object_type=object_type,
+                        obj[field_name], **anonymize_kwargs
                     )
 
     return obj

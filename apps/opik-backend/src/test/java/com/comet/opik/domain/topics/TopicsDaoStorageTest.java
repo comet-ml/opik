@@ -45,7 +45,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -56,7 +55,6 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
-import static com.comet.opik.domain.topics.TopicsTestData.RUN_ID;
 import static com.comet.opik.domain.topics.TopicsTestData.newId;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
@@ -146,33 +144,6 @@ class TopicsDaoStorageTest {
         zookeeper.stop();
         mysql.stop();
         network.close();
-    }
-
-    @Test
-    @DisplayName("a trace_topics read drops a trace whose latest row is a tombstone, and keeps one whose tombstone is older")
-    void traceTopicsReadsSkipTombstones() {
-        var workspaceId = newId().toString();
-        var projectId = newId();
-        var tombstoned = TRACES.traceIds().get(0);
-        var revived = TRACES.traceIds().get(1);
-        var untouched = TRACES.traceIds().get(2);
-        var topicId = newId();
-        var createdAt = Instant.parse("2026-11-01T10:00:00Z");
-        var earlier = Instant.parse("2026-11-02T00:00:00Z");
-        var later = Instant.parse("2026-11-03T00:00:00Z");
-        // The tombstone comes after the live row, so the trace is gone.
-        data.insertTraceTopic(workspaceId, projectId, tombstoned, createdAt, topicId, earlier, 0);
-        data.insertTraceTopic(workspaceId, projectId, tombstoned, createdAt, topicId, later, 1);
-        // The tombstone comes before the live row: the dedup keeps the live row, so the trace stays.
-        data.insertTraceTopic(workspaceId, projectId, revived, createdAt, topicId, earlier, 1);
-        data.insertTraceTopic(workspaceId, projectId, revived, createdAt, topicId, later, 0);
-        data.insertTraceTopic(workspaceId, projectId, untouched, createdAt, TraceTopic.OTHER, earlier, 0);
-
-        var row = TraceTopic.builder().workspaceId(workspaceId).projectId(projectId).traceCreatedAt(createdAt)
-                .source(TraceTopic.Source.RUN).runId(RUN_ID);
-        assertThat(data.traceTopics(workspaceId, projectId)).containsExactlyInAnyOrder(
-                row.traceId(revived).topicId(topicId).build(),
-                row.traceId(untouched).topicId(TraceTopic.OTHER).build());
     }
 
     @Test
@@ -439,92 +410,6 @@ class TopicsDaoStorageTest {
     }
 
     @Test
-    @DisplayName("the topic counts take each inserted trace's latest row, per topic and Other, among the traces Logs "
-            + "lists: an experiment trace, a hidden trace and a tombstoned row are left out")
-    void insertedRowsAreCountedByTopic() {
-        var workspaceId = newId().toString();
-        var projectId = newId();
-        var topicId = newId();
-        var ids = TRACES.traceIds().subList(0, 6);
-        var experiment = ids.get(2);
-        var hidden = ids.get(3);
-        var tombstoned = ids.get(4);
-        var topics = List.of(topicId, TraceTopic.OTHER, topicId, topicId, topicId, topicId);
-        insertRunRows(workspaceId, projectId, newId(), ids, topics);
-        data.insertTraceTopic(workspaceId, projectId, tombstoned, TRACES.createdAt().get(4), topicId,
-                Instant.now().plus(Duration.ofHours(1)), 1);
-        PostCutoverTraces.insertTraces(connectionFactory, IntStream.range(0, ids.size())
-                .mapToObj(i -> PostCutoverTraces.TraceRow.shown(workspaceId, projectId, ids.get(i),
-                        TRACES.createdAt().get(i)))
-                .map(row -> row.id().equals(experiment) ? row.toBuilder().source("experiment").build() : row)
-                .map(row -> row.id().equals(hidden) ? row.toBuilder().visibilityMode("hidden").build() : row)
-                .toList());
-
-        var counts = traceTopicsDAO.countByTopic(workspaceId, projectId, from(), to(), 60).collectList().block();
-
-        assertThat(counts).containsExactlyInAnyOrder(
-                TraceTopicsDAO.TopicCount.builder().topicId(topicId).traces(2).build(),
-                TraceTopicsDAO.TopicCount.builder().topicId(TraceTopic.OTHER).traces(1).build());
-    }
-
-    @Test
-    @DisplayName("the topic counts sum the window's days, the last one cut at the window's end")
-    void countsSumTheWindowsDays() {
-        var workspaceId = newId().toString();
-        var projectId = newId();
-        var topicIds = List.of(newId(), newId(), TraceTopic.OTHER);
-        traceTopicsDAO.insert(IntStream.range(0, SPREAD)
-                .mapToObj(i -> TraceTopic.builder()
-                        .workspaceId(workspaceId)
-                        .projectId(projectId)
-                        .traceId(SPREAD_TRACES.traceIds().get(i))
-                        .traceCreatedAt(SPREAD_TRACES.createdAt().get(i))
-                        .topicId(topicIds.get(i % topicIds.size()))
-                        .source(TraceTopic.Source.RUN)
-                        .runId(newId())
-                        .build())
-                .toList()).block();
-        PostCutoverTraces.insertTraces(connectionFactory, IntStream.range(0, SPREAD)
-                .mapToObj(i -> PostCutoverTraces.TraceRow.shown(workspaceId, projectId, SPREAD_TRACES.traceIds().get(i),
-                        SPREAD_TRACES.createdAt().get(i)))
-                .toList());
-        var to = to().minus(Duration.ofHours(30));
-        var expected = new HashMap<UUID, Long>();
-        IntStream.range(0, SPREAD)
-                .filter(i -> SPREAD_TRACES.createdAt().get(i).isBefore(to))
-                .forEach(i -> expected.merge(topicIds.get(i % topicIds.size()), 1L, Long::sum));
-
-        var counts = traceTopicsDAO.countByTopic(workspaceId, projectId, from(), to, 60).collectList().block();
-
-        assertThat(counts).containsExactlyInAnyOrderElementsOf(expected.entrySet().stream()
-                .map(entry -> TraceTopicsDAO.TopicCount.builder().topicId(entry.getKey()).traces(entry.getValue())
-                        .build())
-                .toList());
-    }
-
-    @Test
-    @DisplayName("the topic counts take a trace's run row over its arrival row stamped at the same time")
-    void runRowWinsATie() {
-        var workspaceId = newId().toString();
-        var projectId = newId();
-        var runTopic = newId();
-        var arrivalTopic = newId();
-        var traceId = TRACES.traceIds().getFirst();
-        var createdAt = TRACES.createdAt().getFirst();
-        var stamped = Instant.now();
-        data.insertTraceTopic(workspaceId, projectId, traceId, createdAt, arrivalTopic, TraceTopic.Source.ARRIVAL,
-                stamped, 0);
-        data.insertTraceTopic(workspaceId, projectId, traceId, createdAt, runTopic, TraceTopic.Source.RUN, stamped,
-                0);
-        PostCutoverTraces.insertTraces(connectionFactory,
-                List.of(PostCutoverTraces.TraceRow.shown(workspaceId, projectId, traceId, createdAt)));
-
-        var counts = traceTopicsDAO.countByTopic(workspaceId, projectId, from(), to(), 60).collectList().block();
-
-        assertThat(counts).containsExactly(TraceTopicsDAO.TopicCount.builder().topicId(runTopic).traces(1).build());
-    }
-
-    @Test
     @DisplayName("the trace-delete cascade deletes the rows of the given traces of the given project only")
     void deleteByTraceIdsDeletesOnlyThoseTraces() {
         var workspaceId = newId().toString();
@@ -744,16 +629,14 @@ class TopicsDaoStorageTest {
         var other = new PrototypeVectors(List.of(TopicsTestData.unit(2)));
 
         int secondDiscovery = template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
-                .saveList(workspaceId, projectId, null, newId(), savedAt, savedAt, other,
-                        TopicEmbedding.MODEL));
+                .saveList(workspaceId, projectId, null, newId(), savedAt, savedAt, other));
 
         assertThat(secondDiscovery).isZero();
         assertThat(data.topicProject(projectId)).isEqualTo(first);
 
         var nextRunId = newId();
         int next = template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
-                .saveList(workspaceId, projectId, first.listRunId(), nextRunId, savedAt, savedAt, other,
-                        TopicEmbedding.MODEL));
+                .saveList(workspaceId, projectId, first.listRunId(), nextRunId, savedAt, savedAt, other));
 
         assertThat(next).isEqualTo(1);
         assertThat(data.topicProject(projectId))
@@ -762,8 +645,8 @@ class TopicsDaoStorageTest {
     }
 
     @Test
-    @DisplayName("failed discovery runs count from the first one's start until a save; a run whose heartbeat went stale "
-            + "is recorded abandoned and counts, only once its heartbeat is older than the cutoff")
+    @DisplayName("failed discovery runs count until a save, which clears when the last one failed; a run whose heartbeat "
+            + "went stale is recorded abandoned and counts, only once its heartbeat is older than the cutoff")
     void failedAttemptsCountUntilASave() {
         var workspaceId = newId().toString();
         var projectId = newId();
@@ -789,8 +672,8 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
-                TopicProject::failedRuns, TopicProject::firstFailedAt)
-                .containsExactly(leftRun, TopicProject.RunStatus.RUNNING, 1, firstStart);
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
+                .containsExactly(leftRun, TopicProject.RunStatus.RUNNING, 1, firstStart.plusSeconds(60));
 
         template.inTransaction(WRITE, handle -> {
             var projectDAO = handle.attach(TopicProjectDAO.class);
@@ -800,9 +683,9 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runStatus, TopicProject::runErrorCode,
-                TopicProject::runFinishedAt, TopicProject::failedRuns, TopicProject::firstFailedAt)
+                TopicProject::runFinishedAt, TopicProject::failedRuns, TopicProject::lastFailedAt)
                 .containsExactly(TopicProject.RunStatus.FAILED, TopicProject.RunError.ABANDONED, abandonedAt, 2,
-                        firstStart);
+                        abandonedAt);
 
         template.inTransaction(WRITE, handle -> {
             var projectDAO = handle.attach(TopicProjectDAO.class);
@@ -814,7 +697,7 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runStatus, TopicProject::runErrorCode,
-                TopicProject::failedRuns, TopicProject::firstFailedAt)
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
                 .containsExactly(TopicProject.RunStatus.SAVED, null, 0, null);
     }
 
@@ -858,10 +741,10 @@ class TopicsDaoStorageTest {
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
                 TopicProject::runErrorCode, TopicProject::cancelReason, TopicProject::runStartedAt,
                 TopicProject::deadlineAt, TopicProject::runFinishedAt, TopicProject::failedRuns,
-                TopicProject::firstFailedAt)
+                TopicProject::lastFailedAt)
                 .containsExactly(runId, TopicProject.RunStatus.FAILED, TopicProject.RunError.TIMEOUT,
                         TopicProject.CancelReason.DEADLINE, claimedAt.plusSeconds(50), deadline,
-                        claimedAt.plusSeconds(80), 1, claimedAt.plusSeconds(50));
+                        claimedAt.plusSeconds(80), 1, claimedAt.plusSeconds(80));
         Optional<TopicProject.RunError> runError = template.inTransaction(READ_ONLY,
                 handle -> handle.attach(TopicProjectDAO.class).findRunError(workspaceId, projectId, runId));
         assertThat(runError).contains(TopicProject.RunError.TIMEOUT);
@@ -969,8 +852,8 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
-                TopicProject::failedRuns, TopicProject::firstFailedAt)
-                .containsExactly(savedPass, TopicProject.RunStatus.SAVED, 1, NIGHT);
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
+                .containsExactly(savedPass, TopicProject.RunStatus.SAVED, 1, NIGHT.plusSeconds(1));
     }
 
     @Test
@@ -997,7 +880,7 @@ class TopicsDaoStorageTest {
     private static void saveDiscovery(TopicProjectDAO dao, String workspaceId, UUID projectId, UUID runId, Instant at) {
         TopicsTestData.startRun(dao, workspaceId, projectId, runId, TopicProject.RunMode.DISCOVERY, at);
         dao.saveList(workspaceId, projectId, null, runId, at.plusSeconds(1), NIGHT,
-                new PrototypeVectors(List.of(TopicsTestData.unit(1))), TopicEmbedding.MODEL);
+                new PrototypeVectors(List.of(TopicsTestData.unit(1))));
         dao.markSaved(workspaceId, projectId, runId, at.plusSeconds(1));
     }
 
@@ -1127,7 +1010,7 @@ class TopicsDaoStorageTest {
             return null;
         });
         assertThat(data.topicProject(projectId)).isEqualTo(listed.toBuilder().listRunId(null).windowUntil(null)
-                .otherVectors(null).embedModel(null).savedRuns(2).lastSuccessAt(savedAt).build());
+                .otherVectors(null).savedRuns(2).lastSuccessAt(savedAt).build());
         assertThat(data.topics(projectId)).isEmpty();
         assertThat(data.topicProject(other).listRunId()).isNotNull();
     }

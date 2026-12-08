@@ -42,6 +42,11 @@ def shutdown_cached_client_after_test():
     connection_resources.MANAGER.close_all(flush=False)
 
 
+# Child processes the tests start don't load pytest, so `import opik` there would set
+# up error reporting to Opik's Sentry project.
+os.environ["OPIK_SENTRY_ENABLE"] = "false"
+
+
 @pytest.fixture(autouse=True)
 def skip_local_configuration_file(tmp_path):
     # Point config path to a non-existent file so the global config is never read
@@ -343,15 +348,10 @@ def ensure_google_api_configured():
 def ensure_aws_bedrock_configured():
     import boto3
 
-    session = boto3.Session()
-
-    bedrock_client = session.client(service_name="bedrock")
     try:
-        available_models = bedrock_client.list_foundation_models()["modelSummaries"]
-        if not available_models:
-            raise Exception("AWS Bedrock not configured! No models available")
+        boto3.client("sts").get_caller_identity()
     except Exception as e:
-        raise Exception(f"AWS Bedrock not configured! {e}")
+        raise Exception(f"AWS credentials not configured! {e}")
 
 
 @pytest.fixture(scope="session")

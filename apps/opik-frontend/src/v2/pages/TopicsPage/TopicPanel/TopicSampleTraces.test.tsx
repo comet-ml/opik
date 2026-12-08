@@ -1,0 +1,94 @@
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryParamProvider } from "use-query-params";
+import { WindowHistoryAdapter } from "use-query-params/adapters/window";
+import { Filter } from "@/types/filters";
+import { makeTopic } from "@/v2/pages/TopicsPage/__fixtures__/topics";
+
+type TracesQuery = {
+  data?: { content: unknown[] };
+  isPending: boolean;
+  isError: boolean;
+};
+
+const traces = vi.hoisted(() => ({
+  current: {} as TracesQuery,
+  params: undefined as { filters: Filter[]; fromTime?: string } | undefined,
+}));
+
+vi.mock("@/api/traces/useTracesList", () => ({
+  default: (params: { filters: Filter[]; fromTime?: string }) => {
+    traces.params = params;
+    return traces.current;
+  },
+}));
+
+vi.mock("@/store/AppStore", () => ({
+  useActiveProjectId: () => "p1",
+}));
+
+vi.mock("@/lib/analytics/tracking", () => ({
+  OpikEvent: {},
+  trackEvent: vi.fn(),
+}));
+
+vi.mock("@/v2/pages-shared/traces/TraceSampleRows/TraceSampleRows", () => ({
+  default: () => <div data-testid="rows" />,
+}));
+
+import TopicSampleTraces from "./TopicSampleTraces";
+
+const renderSample = (count = 1200) =>
+  render(
+    <QueryParamProvider adapter={WindowHistoryAdapter}>
+      <TopicSampleTraces
+        topic={makeTopic({ id: "t1", name: "Plan a garden layout", count })}
+        projectId="p1"
+        windowFrom="2026-10-06"
+      />
+    </QueryParamProvider>,
+  );
+
+const readParams = () => new URLSearchParams(window.location.search);
+
+const summary = (filters: Filter[]) =>
+  filters.map(({ field, operator, value }) => [field, operator, value]);
+
+describe("TopicSampleTraces", () => {
+  beforeEach(() => {
+    traces.current = {
+      data: { content: [] },
+      isPending: false,
+      isError: false,
+    };
+    traces.params = undefined;
+    window.history.replaceState({}, "", "/topics");
+  });
+
+  it("opens the logs panel locked to the topic, with the sample's filter and the past 30 days", () => {
+    // Left over from the last open, including a range picked in the panel.
+    window.history.replaceState(
+      {},
+      "",
+      "/topics?tls_search=key&tls_page=3&tls_time_range=past7days",
+    );
+    renderSample();
+    fireEvent.click(
+      screen.getByRole("button", { name: "View all 1,200 logs" }),
+    );
+
+    const params = readParams();
+    expect(params.get("tls_open")).toBe("1");
+    expect(params.get("tls_scopeLabel")).toBe("Plan a garden layout");
+    expect(params.get("tls_time_range")).toBe("past30days");
+    // Locked, so nothing lands in the editable filters.
+    expect(params.get("tls_filters")).toBeNull();
+    expect(params.get("tls_search")).toBeNull();
+    expect(params.get("tls_page")).toBeNull();
+    const scope = JSON.parse(params.get("tls_scope")!);
+    expect(summary(scope)).toEqual([["topic_id", "=", "t1"]]);
+    expect(summary(traces.params!.filters)).toEqual(summary(scope));
+    expect(traces.params!.fromTime).toBe("2026-10-06T00:00:00Z");
+  });
+});

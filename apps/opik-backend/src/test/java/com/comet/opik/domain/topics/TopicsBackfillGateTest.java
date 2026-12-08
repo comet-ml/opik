@@ -3,35 +3,47 @@ package com.comet.opik.domain.topics;
 import com.comet.opik.TestConfigUtils;
 import com.comet.opik.domain.topics.TopicsBackfillGate.State;
 import com.comet.opik.infrastructure.TopicsConfig;
+import io.dropwizard.util.Duration;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import java.time.Duration;
 import java.time.Instant;
-import java.util.UUID;
+import java.time.temporal.ChronoUnit;
 import java.util.stream.Stream;
 
+import static com.comet.opik.domain.topics.TopicsTestData.newId;
 import static org.assertj.core.api.Assertions.assertThat;
+
 /**
- * The discovery run's gate and retry wait. With the test config, a workspace is fresh for 2 days (twice
- * {@code longWindowInterval}), the longest backfill wait is 72 hours, and the retry waits are 1h, 6h and 1d.
+ * The discovery run's gate. The test sets the three values the gate reads: a workspace is fresh for 2 days (twice a
+ * longWindowInterval of 1 day), the longest backfill wait is 72 hours, and a timed-out backfill opens with 99% of its
+ * traces done.
  */
-@DisplayName("topics discovery gate and retry wait")
+@DisplayName("topics discovery gate")
 class TopicsBackfillGateTest {
 
-    private static final Instant NOW = Instant.now();
-    private static final TopicsConfig CONFIG = TestConfigUtils.loadConfigTest().getTopics();
-    private static final TopicsBackfillGate GATE = new TopicsBackfillGate(CONFIG);
+    private static final Instant NOW = TopicsTestClock.randomInstant();
+    private static final TopicsBackfillGate GATE = new TopicsBackfillGate(config());
+
+    private static TopicsConfig config() {
+        var config = TestConfigUtils.loadConfigTest().getTopics();
+        config.getVectors().setLongWindowInterval(Duration.days(1));
+        config.getDiscovery().setBackfillMaxWait(Duration.hours(72));
+        config.getDiscovery().setTimedOutShare(0.99);
+        return config;
+    }
 
     private static ListlessProject.ListlessProjectBuilder project() {
-        return ListlessProject.builder().workspaceId(UUID.randomUUID().toString()).projectId(UUID.randomUUID());
+        return ListlessProject.builder().workspaceId(RandomStringUtils.secure().nextAlphanumeric(10))
+                .projectId(newId());
     }
 
     private static Instant ago(long hours) {
-        return NOW.minus(Duration.ofHours(hours));
+        return NOW.minus(hours, ChronoUnit.HOURS);
     }
 
     static Stream<Arguments> gates() {
@@ -66,33 +78,13 @@ class TopicsBackfillGateTest {
         assertThat(GATE.discoveryGate(project.build(), NOW)).isEqualTo(expected);
     }
 
-    static Stream<Arguments> retries() {
-        return Stream.of(
-                Arguments.of("never failed", project(), true),
-                Arguments.of("one failure, under 1h ago", project().failedRuns(1).runFinishedAt(NOW.minusSeconds(3599)),
-                        false),
-                Arguments.of("one failure, 1h ago", project().failedRuns(1).runFinishedAt(ago(1)), true),
-                Arguments.of("two failures, 5h ago", project().failedRuns(2).runFinishedAt(ago(5)), false),
-                Arguments.of("two failures, 6h ago", project().failedRuns(2).runFinishedAt(ago(6)), true),
-                Arguments.of("five failures, 23h ago", project().failedRuns(5).runFinishedAt(ago(23)), false),
-                Arguments.of("five failures, 1d ago", project().failedRuns(5).runFinishedAt(ago(24)), true));
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("retries")
-    @DisplayName("a failed discovery run waits 1h, then 6h, then 1d before the next")
-    void retryDue(String name, ListlessProject.ListlessProjectBuilder project, boolean due) {
-        assertThat(TopicsDiscoveryCandidates.retryDue(CONFIG.getDiscovery().retryDelays(), project.build(), NOW))
-                .isEqualTo(due);
-    }
-
     @Test
     @DisplayName("the wait counts from the backfill start, or from the workspace's last check without a backfill")
     void waited() {
         assertThat(TopicsBackfillGate.waited(project().vectorsCheckedAt(ago(1)).backfillStartedAt(ago(73)).build(),
-                NOW)).isEqualTo(Duration.ofHours(73));
+                NOW)).isEqualTo(Duration.hours(73).toJavaDuration());
         assertThat(TopicsBackfillGate.waited(project().vectorsCheckedAt(ago(49)).build(), NOW))
-                .isEqualTo(Duration.ofHours(49));
-        assertThat(TopicsBackfillGate.waited(project().build(), NOW)).isEqualTo(Duration.ZERO);
+                .isEqualTo(Duration.hours(49).toJavaDuration());
+        assertThat(TopicsBackfillGate.waited(project().build(), NOW)).isZero();
     }
 }

@@ -1,15 +1,16 @@
 package com.comet.opik.api.resources.v1.jobs;
 
 import com.comet.opik.domain.topics.TopicVectorsTickService;
+import com.comet.opik.domain.topics.TopicsMetrics;
 import com.comet.opik.infrastructure.TopicsConfig;
 import com.comet.opik.infrastructure.lock.LockService;
 import io.dropwizard.jobs.Job;
-import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.Meter;
 import jakarta.inject.Inject;
+import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
@@ -71,12 +72,8 @@ public class TopicVectorsJob extends Job implements InterruptableJob {
 
     @Inject
     public TopicVectorsJob(@NonNull @Config("topics") TopicsConfig config,
-            @NonNull TopicVectorsTickService tickService, @NonNull LockService lockService) {
-        this(config, tickService, lockService, GlobalOpenTelemetry.get().getMeter("opik.topics"));
-    }
-
-    TopicVectorsJob(@NonNull TopicsConfig config, @NonNull TopicVectorsTickService tickService,
-            @NonNull LockService lockService, @NonNull Meter meter) {
+            @NonNull TopicVectorsTickService tickService, @NonNull LockService lockService,
+            @NonNull @Named(TopicsMetrics.METER) Meter meter) {
         this.config = config;
         this.tickService = tickService;
         this.lockService = lockService;
