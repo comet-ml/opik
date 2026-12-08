@@ -75,8 +75,9 @@ import static com.comet.opik.api.GuardrailTrainingRunStatus.RUNNING;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.delete;
+import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
-import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.notMatching;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -213,15 +214,20 @@ class GuardrailsFineTuningEndToEndTest {
                 .willReturn(aResponse().withStatus(404)
                         .withHeader("Content-Type", "application/json")
                         .withBody(NOT_FOUND_BODY)));
+        wireMock.server().stubFor(delete(urlPathMatching(TRAINING_RUNS_PATH + "/[^/]+/adapter"))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"run_id\":\"{{request.pathSegments.[3]}}\",\"files\":3}")
+                        .withTransformers("response-template")));
     }
 
     @Test
-    @DisplayName("a model is trained, serves the checks that name it, follows its prompt edit and retrain, and goes with its datasets")
+    @DisplayName("a model is trained, serves the checks that name it, follows its prompt edit and retrain, and goes with its datasets and adapters")
     void fineTunedModelFromTrainingToDeletion() {
         var workspace = newWorkspace();
 
-        // The dataset is in the bucket before opik-inference is told about it, named with the adapter's folder beside
-        // it and the prompt as the question.
+        // The dataset is in the bucket before opik-inference is told about it, named with the prompt as the question;
+        // where the adapter goes is opik-inference's own.
         var modelId = create(workspace, PROMPT, DATASET);
         var model = get(workspace, modelId);
         var firstRun = model.latestRun();
@@ -236,7 +242,7 @@ class GuardrailsFineTuningEndToEndTest {
                 .withRequestBody(matchingJsonPath("$.org_id", equalTo(workspace.id())))
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(firstRun.id().toString())))
                 .withRequestBody(matchingJsonPath("$.dataset_uri", equalTo(datasetUri(workspace, firstRun.id()))))
-                .withRequestBody(matchingJsonPath("$.output_uri", equalTo(adapterUri(workspace, firstRun.id()))))
+                .withRequestBody(notMatching(".*output_uri.*"))
                 .withRequestBody(matchingJsonPath("$.question.type", equalTo("noul")))
                 .withRequestBody(matchingJsonPath("$.question.instructions", equalTo(PROMPT)))
                 .withRequestBody(notMatching(".*\"config\".*")));
@@ -284,8 +290,6 @@ class GuardrailsFineTuningEndToEndTest {
         wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(secondRunId.toString())))
                 .withRequestBody(matchingJsonPath("$.dataset_uri", equalTo(datasetUri(workspace, secondRunId))))
-                // Its own adapter folder: a run trains its own adapter, whatever dataset it reads.
-                .withRequestBody(matchingJsonPath("$.output_uri", equalTo(adapterUri(workspace, secondRunId))))
                 .withRequestBody(matchingJsonPath("$.question.instructions", equalTo(EDITED_PROMPT))));
         assertThat(get(workspace, modelId).servingRun().id()).isEqualTo(firstRun.id());
         validate(workspace, modelId);
@@ -312,6 +316,11 @@ class GuardrailsFineTuningEndToEndTest {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
         }
         assertThat(keys(TRAINING_BUCKET, "guardrails/%s/".formatted(workspace.id()))).isEmpty();
+        // The adapters are opik-inference's: each run's is deleted there, by the run id alone.
+        for (var runId : List.of(firstRun.id(), secondRunId)) {
+            wireMock.server().verify(1,
+                    deleteRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH + "/" + runId + "/adapter")));
+        }
         assertNotUsable(workspace, modelId, "Guardrail model not found in the workspace");
         wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(DECIDE_PATH)));
     }
@@ -495,9 +504,7 @@ class GuardrailsFineTuningEndToEndTest {
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].instructions", equalTo(prompt)))
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].fine_tuned_model.run_id",
                         equalTo(runId.toString())))
-                // The folder that run wrote the adapter to, so the cell finds it without a record of the run.
-                .withRequestBody(matchingJsonPath("$.questions['0.custom'].fine_tuned_model.output_uri",
-                        matching(".*/adapters/%s/".formatted(runId)))));
+                .withRequestBody(notMatching(".*output_uri.*")));
         wireMock.server().resetRequests();
     }
 
@@ -507,10 +514,6 @@ class GuardrailsFineTuningEndToEndTest {
 
     private static String datasetUri(Workspace workspace, UUID runId) {
         return "s3://%s/%s".formatted(TRAINING_BUCKET, datasetKey(workspace, runId));
-    }
-
-    private static String adapterUri(Workspace workspace, UUID runId) {
-        return "s3://%s/guardrails/%s/adapters/%s/".formatted(TRAINING_BUCKET, workspace.id(), runId);
     }
 
     private String object(String key) {

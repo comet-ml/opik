@@ -41,7 +41,6 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -152,29 +151,6 @@ class GuardrailsValidationServiceTest {
         verifyNoInteractions(inference);
     }
 
-    // A models cache entry from before the adapter's folder was part of it names a serving run and no folder: it is
-    // read again, once, rather than answered with a half-named model.
-    @Test
-    void modelRuleRereadsACachedEntryWithoutTheAdapterFolder() {
-        var modelId = ID_GENERATOR.generateId();
-        var runId = ID_GENERATOR.generateId();
-        var adapterUri = "s3://test-bucket/guardrails/adapters/%s/".formatted(runId);
-        var stale = GuardrailModelCheck.builder().id(modelId).prompt("Does the text promise a refund?")
-                .servingRunId(runId).build();
-        when(models.findForCheck(WORKSPACE_ID, modelId))
-                .thenReturn(stale, stale.toBuilder().servingAdapterUri(adapterUri).build());
-        when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of("0.custom", noul(0.2)))));
-
-        validate(request(descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId))));
-
-        verify(models).evictCheck(WORKSPACE_ID, modelId);
-        verify(models, times(2)).findForCheck(WORKSPACE_ID, modelId);
-        var captor = ArgumentCaptor.forClass(DecideRequest.class);
-        verify(inference).decide(captor.capture(), any());
-        assertThat(((Question.NoulQuestion) captor.getValue().questions().get("0.custom")).fineTunedModel())
-                .isEqualTo(Question.FineTunedModel.builder().runId(runId).outputUri(adapterUri).build());
-    }
-
     // The model rule is the model's prompt as a noul question, answered by its serving run, in the same call as the
     // other checks, and judged like the prompt rule.
     @Test
@@ -186,7 +162,6 @@ class GuardrailsValidationServiceTest {
                         .id(modelId)
                         .prompt("Does the text promise a refund?")
                         .servingRunId(runId)
-                        .servingAdapterUri("s3://test-bucket/guardrails/adapters/%s/".formatted(runId))
                         .build());
         when(inference.decide(any(), any())).thenReturn(Mono.just(answers(Map.of(
                 "0.custom", noul(0.8),
@@ -214,10 +189,7 @@ class GuardrailsValidationServiceTest {
                     assertThat(question.instructions().asText()).isEqualTo("Does the text promise a refund?");
                     assertThat(question.criteria()).isNull();
                     assertThat(question.fineTunedModel())
-                            .isEqualTo(Question.FineTunedModel.builder()
-                                    .runId(runId)
-                                    .outputUri("s3://test-bucket/guardrails/adapters/%s/".formatted(runId))
-                                    .build());
+                            .isEqualTo(Question.FineTunedModel.builder().runId(runId).build());
                 });
         assertThat(captor.getValue().questions().get("1.injection"))
                 .isInstanceOfSatisfying(Question.NoulQuestion.class,
@@ -234,7 +206,6 @@ class GuardrailsValidationServiceTest {
                         .id(modelId)
                         .prompt("Does the text promise a refund?")
                         .servingRunId(ID_GENERATOR.generateId())
-                        .servingAdapterUri("s3://test-bucket/guardrails/adapters/x/")
                         .build());
         var refusal = Mockito.mock(InferenceException.class);
         when(refusal.getCode()).thenReturn("invalid_request");

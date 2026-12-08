@@ -3445,9 +3445,8 @@ guardrailsTraining:
   bucket: ${GUARDRAILS_TRAINING_BUCKET:-}
   # Default: guardrails/
   # Description: The key prefix, in that bucket, of a training run's dataset, which this side writes at
-  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit, and of the adapter the run trains, which
-  #   opik-inference writes at <prefix><workspace_id>/adapters/<run_id>/. opik-inference admits both through this
-  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>
+  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit; opik-inference reads it through this
+  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>. The adapter a run trains is opik-inference's own
   storagePrefix: ${GUARDRAILS_TRAINING_STORAGE_PREFIX:-guardrails/}
   # Default: 30s
   # Description: How often the runs in flight are polled on opik-inference, one replica at a time

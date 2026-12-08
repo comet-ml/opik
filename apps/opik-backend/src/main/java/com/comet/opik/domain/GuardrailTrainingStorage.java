@@ -18,8 +18,8 @@ import java.util.UUID;
  * The dataset of a guardrail training run in this deployment's storage, at a key derived from the run's workspace and
  * id under {@code guardrailsTraining.storagePrefix}, written before the submit and named to opik-inference as an
  * {@code s3://} URI in {@code guardrailsTraining.bucket}: the bucket opik-inference admits for this deployment, or
- * {@code s3Config}'s when none is set. The adapter a run trains goes to a folder of this side's beside it,
- * named to opik-inference the same way; which files the trainer writes there is its own, this side never reads them.
+ * {@code s3Config}'s when none is set. The adapter a run trains is opik-inference's, in its own storage: nothing of
+ * it is here.
  */
 @Singleton
 @RequiredArgsConstructor(onConstructor_ = @Inject)
@@ -45,15 +45,6 @@ public class GuardrailTrainingStorage {
         return "s3://%s/%s".formatted(bucket(), datasetKey(workspaceId, runId));
     }
 
-    /** The folder the run's adapter is written to, as a key prefix ending in {@code /}. */
-    public String adapterPrefix(@NonNull String workspaceId, @NonNull UUID runId) {
-        return "%s%s/adapters/%s/".formatted(config.storagePrefix(), workspaceId, runId);
-    }
-
-    public String adapterUri(@NonNull String workspaceId, @NonNull UUID runId) {
-        return "s3://%s/%s".formatted(bucket(), adapterPrefix(workspaceId, runId));
-    }
-
     public void storeDataset(@NonNull String workspaceId, @NonNull UUID runId, byte @NonNull [] dataset) {
         fileService.upload(bucket(), datasetKey(workspaceId, runId), dataset, DATASET_CONTENT_TYPE);
     }
@@ -65,13 +56,5 @@ public class GuardrailTrainingStorage {
 
     public void deleteDataset(@NonNull String workspaceId, @NonNull UUID runId) {
         fileService.deleteObjects(bucket(), Set.of(datasetKey(workspaceId, runId)));
-    }
-
-    /** Whatever the trainer wrote for the run; nothing to do when it wrote nothing. */
-    public void deleteAdapter(@NonNull String workspaceId, @NonNull UUID runId) {
-        var keys = fileService.listKeys(bucket(), adapterPrefix(workspaceId, runId));
-        if (!keys.isEmpty()) {
-            fileService.deleteObjects(bucket(), Set.copyOf(keys));
-        }
     }
 }

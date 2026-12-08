@@ -20,10 +20,10 @@ import java.util.concurrent.TimeUnit;
  * @param bucket the bucket of a training run's files, when it is not {@code s3Config}'s: the one this deployment's
  *               opik-inference admits through its {@code training_s3_prefixes}
  * @param storagePrefix the key prefix, in that bucket, of a training run's dataset,
- *                      {@code <prefix><workspace_id>/datasets/<run_id>/train.jsonl}, and of the adapter it trains,
- *                      {@code <prefix><workspace_id>/adapters/<run_id>/}; opik-inference admits both as
- *                      {@code s3://<bucket>/<prefix>}. Both are fixed for the deployment's lifetime: a run's files are
- *                      read at the keys they derive, so changing either leaves the files of existing runs behind
+ *                      {@code <prefix><workspace_id>/datasets/<run_id>/train.jsonl}, which opik-inference reads as
+ *                      {@code s3://<bucket>/<prefix>...}; the adapter it trains is opik-inference's own. Both settings
+ *                      are fixed for the deployment's lifetime: a run's dataset is read at the key they derive, so
+ *                      changing either leaves the datasets of existing runs behind
  * @param pollInterval how often the runs in flight are polled, by one replica at a time
  * @param startupDelay how long after startup the first poll runs
  * @param lockDuration how long the poll holds its lock, below the interval so the next poll is never skipped

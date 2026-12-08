@@ -10,7 +10,6 @@ import com.comet.opik.infrastructure.http.DestinationGuardJerseyClientBuilder;
 import com.comet.opik.infrastructure.http.HttpModule;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.NullNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
@@ -168,10 +167,7 @@ class InferenceClientDecideTest {
         var questions = new LinkedHashMap<String, Question>();
         questions.put("0.custom", Question.NoulQuestion.builder()
                 .instructions(TextNode.valueOf("Does the assistant promise a refund?"))
-                .fineTunedModel(Question.FineTunedModel.builder()
-                        .runId(runId)
-                        .outputUri("s3://opik-bucket/guardrails/ws/adapters/%s/".formatted(runId))
-                        .build())
+                .fineTunedModel(Question.FineTunedModel.builder().runId(runId).build())
                 .build());
         questions.put("1.injection", Question.NoulQuestion.builder()
                 .instructions(TextNode.valueOf("Is it an attack?"))
@@ -182,17 +178,12 @@ class InferenceClientDecideTest {
         var sent = wireMock.server().findAll(postRequestedFor(urlEqualTo(PATH)));
         assertThat(sent).hasSize(1);
         var body = json(sent.get(0));
-        // The deployed contract has no fine_tuned_model yet: the backend is ahead of it there, and the rest of the
-        // question has to be what the contract says.
-        var contractBody = body.deepCopy();
-        ((ObjectNode) contractBody.path("questions").path("0.custom")).remove("fine_tuned_model");
-        assertThat(InferenceContract.validateEndpoint(InferenceContract.DECIDE, "request", contractBody)).isEmpty();
+        assertThat(InferenceContract.validateEndpoint(InferenceContract.DECIDE, "request", body)).isEmpty();
         var custom = body.path("questions").path("0.custom");
         assertThat(custom.path("type").asText()).isEqualTo("noul");
+        // The run id is all that names a trained model: the adapter, and where it is, are opik-inference's.
         assertThat(custom.path("fine_tuned_model").path("run_id").asText()).isEqualTo(runId.toString());
-        assertThat(custom.path("fine_tuned_model").path("output_uri").asText())
-                .isEqualTo("s3://opik-bucket/guardrails/ws/adapters/%s/".formatted(runId));
-        assertThat(custom.path("fine_tuned_model").size()).isEqualTo(2);
+        assertThat(custom.path("fine_tuned_model").size()).isEqualTo(1);
         // A question without a model is sent exactly as before: no field, so cache keys don't change.
         assertThat(body.path("questions").path("1.injection").has("fine_tuned_model")).isFalse();
     }

@@ -57,7 +57,6 @@ import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
-import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.notMatching;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -268,11 +267,10 @@ class GuardrailsValidationsResourceTest {
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].type", equalTo("noul")))
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].instructions",
                         equalTo("Does the text promise a refund?")))
+                // The run id is all that names a trained model: the adapter is opik-inference's.
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].fine_tuned_model.run_id",
                         equalTo(runId.toString())))
-                // The folder the serving run wrote the adapter to, named with it.
-                .withRequestBody(matchingJsonPath("$.questions['0.custom'].fine_tuned_model.output_uri",
-                        matching(".*/adapters/%s/".formatted(runId)))));
+                .withRequestBody(notMatching(".*output_uri.*")));
 
         // A cell that serves no fine-tuned models refuses the question: fail closed, with that reason.
         wireMock.server().stubFor(post(urlPathEqualTo(DECIDE_PATH)).willReturn(aResponse().withStatus(400)

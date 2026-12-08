@@ -298,9 +298,6 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
                         .id(model.id())
                         .prompt(model.config().prompt())
                         .servingRunId(model.servingRunId())
-                        .servingAdapterUri(model.servingRunId() == null
-                                ? null
-                                : trainingService.adapterUri(workspaceId, model.servingRunId()))
                         .build())
                 .orElse(null);
     }

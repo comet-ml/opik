@@ -54,13 +54,12 @@ public sealed interface Question {
     }
 
     /**
-     * A model the caller fine-tuned through the training runs API, named by the caller's own facts about it: the run
-     * that trained it, each run being its own model, and the folder that run wrote it to, the run's {@code output_uri}
-     * under one of the deployment's training prefixes. Not in the deployed contract yet: the cell refuses it until it
-     * serves fine-tuned models.
+     * A model the caller trained through the training runs API, named by the run that trained it, each run being its
+     * own model. The adapter is opik-inference's, in the cell's own storage under this deployment and the run id; a
+     * cell that serves no fine-tuned models yet refuses the question as an {@code invalid_request} naming the field.
      */
     @Builder(toBuilder = true)
-    record FineTunedModel(@NonNull UUID runId, @NonNull String outputUri) {
+    record FineTunedModel(@NonNull UUID runId) {
     }
 
     /** Optional descriptions of what a yes (near 1) and a no (near 0) mean. */

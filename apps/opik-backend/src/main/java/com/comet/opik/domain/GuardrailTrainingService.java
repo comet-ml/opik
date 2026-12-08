@@ -88,9 +88,6 @@ public interface GuardrailTrainingService {
      */
     InputStream dataset(GuardrailTrainingRun run);
 
-    /** The folder the run's adapter was written to, as named to opik-inference at the submit. */
-    String adapterUri(String workspaceId, UUID runId);
-
     /**
      * Submits the run to opik-inference, with the model's config, which the trainer renders the adapter's question
      * from, and records the run's view. Called once the row and the dataset are in place, outside any transaction. A
@@ -258,11 +255,6 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     }
 
     @Override
-    public String adapterUri(@NonNull String workspaceId, @NonNull UUID runId) {
-        return storage.adapterUri(workspaceId, runId);
-    }
-
-    @Override
     public void discardDataset(@NonNull UUID runId) {
         String workspaceId = requestContext.get().getWorkspaceId();
         try {
@@ -327,20 +319,13 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     @Override
     public void deleteFiles(@NonNull Collection<GuardrailTrainingRun> runs) {
         for (var run : runs) {
-            if (!run.status().isFinal()) {
-                cancelOnInference(run.id(), run.workspaceId());
-            }
+            // The adapter is opik-inference's: one call removes it, and cancels the run first if it still trains.
+            deleteAdapterOnInference(run.id(), run.workspaceId());
+            // Whatever became of the adapter: the dataset is this side's own file.
             try {
                 storage.deleteDataset(run.workspaceId(), run.id());
             } catch (RuntimeException exception) {
                 log.warn("Could not delete the dataset of guardrail training run, runId '{}', workspaceId '{}'",
-                        run.id(), run.workspaceId(), exception);
-            }
-            // Whatever became of the dataset: the two are independent files.
-            try {
-                storage.deleteAdapter(run.workspaceId(), run.id());
-            } catch (RuntimeException exception) {
-                log.warn("Could not delete the adapter of guardrail training run, runId '{}', workspaceId '{}'",
                         run.id(), run.workspaceId(), exception);
             }
         }
@@ -425,7 +410,6 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
                 .orgId(run.workspaceId())
                 .runId(run.id())
                 .datasetUri(storage.datasetUri(run.workspaceId(), datasetRunId(run, metadata)))
-                .outputUri(storage.adapterUri(run.workspaceId(), run.id()))
                 // The prompt as the checks ask it, so the adapter learns the question it will be asked.
                 .question(GuardrailQuestions.custom(config.prompt()))
                 .build();
@@ -637,6 +621,20 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
             // The row is cancelled and stays so whatever the view says later; opik-inference trains on for nothing.
             log.warn("Cancelling guardrail training run on opik-inference failed, runId '{}', workspaceId '{}', "
                     + "code '{}'", runId, workspaceId, exception.getCode(), exception);
+        }
+    }
+
+    /** Tells opik-inference to remove the run's adapter, best effort: a folder left behind is storage, not state. */
+    private void deleteAdapterOnInference(UUID runId, String workspaceId) {
+        try {
+            var deleted = inferenceClient.deleteTrainingRunAdapter(runId, deadline()).block();
+            if (deleted != null && deleted.files() > 0) {
+                log.info("Deleted the adapter of guardrail training run on opik-inference, runId '{}', "
+                        + "workspaceId '{}', files '{}'", runId, workspaceId, deleted.files());
+            }
+        } catch (InferenceException exception) {
+            log.warn("Deleting the adapter of guardrail training run on opik-inference failed, runId '{}', "
+                    + "workspaceId '{}', code '{}'", runId, workspaceId, exception.getCode(), exception);
         }
     }
 

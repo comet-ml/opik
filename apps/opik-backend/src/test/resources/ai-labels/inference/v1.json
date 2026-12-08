@@ -470,6 +470,30 @@
       },
       "status": 200
     },
+    "DELETE /v1/training/runs/{run_id}/adapter": {
+      "request": null,
+      "response": {
+        "description": "The adapter of the run is gone, whether or not there was one: files is how many objects were removed.\nA run still training is cancelled first.",
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "files"
+        ],
+        "title": "TrainingAdapterDeleteResponse",
+        "type": "object"
+      },
+      "status": 200
+    },
     "GET /v1/batch/jobs/{job_id}": {
       "query": {
         "properties": {
@@ -970,6 +994,22 @@
             "title": "ChoiceQuestion",
             "type": "object"
           },
+          "FineTunedModel": {
+            "additionalProperties": false,
+            "description": "A model the caller trained through POST /v1/training/runs, named by the run that trained it. The\nadapter is opik-inference's: written by the run, in the cell's own storage, under the calling deployment\nand the run id, and kept there until DELETE /v1/training/runs/{run_id}/adapter, however long ago the run\nitself expired.",
+            "properties": {
+              "run_id": {
+                "format": "uuid",
+                "title": "Run Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id"
+            ],
+            "title": "FineTunedModel",
+            "type": "object"
+          },
           "JsonValue": {},
           "NoulCriteria": {
             "additionalProperties": false,
@@ -994,6 +1034,17 @@
                 "anyOf": [
                   {
                     "$ref": "#/$defs/NoulCriteria"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "fine_tuned_model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FineTunedModel"
                   },
                   {
                     "type": "null"
@@ -1772,6 +1823,22 @@
             "title": "ChoiceQuestion",
             "type": "object"
           },
+          "FineTunedModel": {
+            "additionalProperties": false,
+            "description": "A model the caller trained through POST /v1/training/runs, named by the run that trained it. The\nadapter is opik-inference's: written by the run, in the cell's own storage, under the calling deployment\nand the run id, and kept there until DELETE /v1/training/runs/{run_id}/adapter, however long ago the run\nitself expired.",
+            "properties": {
+              "run_id": {
+                "format": "uuid",
+                "title": "Run Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id"
+            ],
+            "title": "FineTunedModel",
+            "type": "object"
+          },
           "JsonValue": {},
           "Lane": {
             "enum": [
@@ -1804,6 +1871,17 @@
                 "anyOf": [
                   {
                     "$ref": "#/$defs/NoulCriteria"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "fine_tuned_model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FineTunedModel"
                   },
                   {
                     "type": "null"
@@ -2483,6 +2561,22 @@
     "POST /v1/training/runs": {
       "request": {
         "$defs": {
+          "FineTunedModel": {
+            "additionalProperties": false,
+            "description": "A model the caller trained through POST /v1/training/runs, named by the run that trained it. The\nadapter is opik-inference's: written by the run, in the cell's own storage, under the calling deployment\nand the run id, and kept there until DELETE /v1/training/runs/{run_id}/adapter, however long ago the run\nitself expired.",
+            "properties": {
+              "run_id": {
+                "format": "uuid",
+                "title": "Run Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id"
+            ],
+            "title": "FineTunedModel",
+            "type": "object"
+          },
           "JsonValue": {},
           "NoulCriteria": {
             "additionalProperties": false,
@@ -2514,6 +2608,17 @@
                 ],
                 "default": null
               },
+              "fine_tuned_model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FineTunedModel"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
               "instructions": {
                 "$ref": "#/$defs/JsonValue"
               },
@@ -2532,7 +2637,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Train one adapter on a labelled dataset. Idempotent by run_id: a repeat returns the same run, whatever\nits body. One run is one training: after a failure, training again is a new run with a new run_id.",
+        "description": "Train one adapter on a labelled dataset. Idempotent by run_id: a repeat returns the same run, whatever\nits body. One run is one training: after a failure, training again is a new run with a new run_id. The\nadapter the run trains is opik-inference's, kept in the cell's own storage under the deployment and the\nrun id: a decide names it by run_id (NoulQuestion.fine_tuned_model), and DELETE\n/v1/training/runs/{run_id}/adapter removes it.",
         "properties": {
           "dataset_uri": {
             "maxLength": 1024,
@@ -2546,10 +2651,17 @@
             "type": "string"
           },
           "output_uri": {
-            "maxLength": 1024,
-            "minLength": 1,
-            "title": "Output Uri",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Output Uri"
           },
           "question": {
             "$ref": "#/$defs/NoulQuestion"
@@ -2564,7 +2676,6 @@
           "org_id",
           "run_id",
           "dataset_uri",
-          "output_uri",
           "question"
         ],
         "title": "TrainingRunRequest",
@@ -2716,7 +2827,7 @@
             "type": "string"
           }
         },
-        "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter's files are under output_uri.",
+        "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter is opik-inference's, named by the run id.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -3000,7 +3111,7 @@
             "type": "string"
           },
           "TrainingRunView": {
-            "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter's files are under output_uri.",
+            "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter is opik-inference's, named by the run id.",
             "properties": {
               "created_at": {
                 "format": "date-time",
@@ -3281,7 +3392,7 @@
             "type": "string"
           }
         },
-        "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter's files are under output_uri.",
+        "description": "Everything a caller learns about a run: where it stands and, once completed, what the training\nmeasured. The adapter is opik-inference's, named by the run id.",
         "properties": {
           "created_at": {
             "format": "date-time",

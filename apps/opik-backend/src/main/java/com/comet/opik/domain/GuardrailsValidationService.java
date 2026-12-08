@@ -197,7 +197,7 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
     /**
      * A prompt rule needs nothing beyond its prompt. A model rule is asked with the model's current prompt and answered
      * by its serving run, named to opik-inference as the question's fine-tuned model by the run id this side submitted
-     * it under; where the adapter's files are is opik-inference's own.
+     * it under: the adapter, and where it is, are opik-inference's own.
      */
     private Rule customRule(String workspaceId, int index, ValidationDescriptor descriptor) {
         var classifier = GuardrailQuestions.customClassifier(path(index), descriptor.config());
@@ -207,10 +207,7 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
         // A model rule is fine-tuning, which the deployment has on or off, as for the models API.
         featureFlags.checkGuardrailsFineTuningEnabled();
         var model = requireUsableModel(workspaceId, index, classifier.modelId());
-        var servingModel = Question.FineTunedModel.builder()
-                .runId(model.servingRunId())
-                .outputUri(model.servingAdapterUri())
-                .build();
+        var servingModel = Question.FineTunedModel.builder().runId(model.servingRunId()).build();
         return new ModelRule(index, descriptor, model.prompt(), servingModel);
     }
 
@@ -221,11 +218,6 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
     private GuardrailModelCheck requireUsableModel(String workspaceId, int index, UUID modelId) {
         var path = "%s.%s".formatted(path(index), GuardrailQuestions.MODEL_ID);
         var model = modelService.findForCheck(workspaceId, modelId);
-        if (model != null && model.servingRunId() != null && model.servingAdapterUri() == null) {
-            // Cached before the adapter's folder was part of the entry: read it again, once.
-            modelService.evictCheck(workspaceId, modelId);
-            model = modelService.findForCheck(workspaceId, modelId);
-        }
         if (model == null) {
             throw GuardrailModelRules.notFound(path);
         }

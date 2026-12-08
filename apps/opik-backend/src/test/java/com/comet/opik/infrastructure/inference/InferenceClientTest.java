@@ -43,6 +43,8 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.delete;
+import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -69,9 +71,9 @@ class InferenceClientTest {
     private static final String TRAINING_RUNS_STATUS_PATH = "/v1/training/runs/status";
     private static final UUID RUN_ID = UUID.fromString("019ad4f0-3c11-7e52-8a3f-6b2d9c1e4a01");
     private static final String TRAINING_RUN_CANCEL_PATH = TRAINING_RUNS_PATH + "/" + RUN_ID + "/cancel";
+    private static final String TRAINING_RUN_ADAPTER_PATH = TRAINING_RUNS_PATH + "/" + RUN_ID + "/adapter";
     private static final String DATASET_URI = "s3://opik-bucket/guardrails/workspace-1/datasets/%s/train.jsonl"
             .formatted(RUN_ID);
-    private static final String OUTPUT_URI = "s3://opik-bucket/guardrails/workspace-1/adapters/%s/".formatted(RUN_ID);
     /** config-test.yml's inference.retry.maxRetries (2), plus the first attempt. */
     private static final int ATTEMPTS = 3;
     /** config-test.yml's inference.limits.maxStatusJobIds. */
@@ -188,13 +190,12 @@ class InferenceClientTest {
         assertThat(sent.getHeader("Authorization")).isEqualTo("Bearer " + CREDENTIAL);
         var body = json(sent);
         assertThat(InferenceContract.validateEndpoint(InferenceContract.TRAINING_RUNS, "request", body)).isEmpty();
-        // No request_id: the run id names the call. The dataset and the adapter's folder are both the backend's own,
-        // and the question is the model's prompt as a check asks it.
+        // No request_id: the run id names the call. The dataset is the backend's own; where the adapter goes is
+        // opik-inference's, so nothing names it; the question is the model's prompt as a check asks it.
         var expected = NODES.objectNode()
                 .put("org_id", "workspace-1")
                 .put("run_id", RUN_ID.toString())
-                .put("dataset_uri", DATASET_URI)
-                .put("output_uri", OUTPUT_URI);
+                .put("dataset_uri", DATASET_URI);
         expected.putObject("question").put("type", "noul").put("instructions", "Does the text promise a refund?");
         assertThat(body).isEqualTo(expected);
     }
@@ -217,16 +218,6 @@ class InferenceClientTest {
                 .isInstanceOfSatisfying(InferenceException.class,
                         exception -> assertThat(exception.isQuotaExceeded()).isTrue());
         assertThat(server.findAll(postRequestedFor(urlEqualTo(TRAINING_RUNS_PATH)))).hasSize(1);
-    }
-
-    @Test
-    void submitTrainingRunRejectsAnOutputUriThatIsNotAPrefix() {
-        var request = trainingRunRequest().toBuilder().outputUri("s3://opik-bucket/guardrails/adapter").build();
-
-        assertThatThrownBy(() -> client.submitTrainingRun(request, later()))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("output URI");
-        assertThat(server.getAllServeEvents()).isEmpty();
     }
 
     @Test
@@ -299,6 +290,31 @@ class InferenceClientTest {
         var sent = single(postRequestedFor(urlEqualTo(TRAINING_RUN_CANCEL_PATH)));
         assertThat(sent.getHeader("Authorization")).isEqualTo("Bearer " + CREDENTIAL);
         assertThat(sent.getBodyAsString()).isEmpty();
+    }
+
+    @Test
+    void deleteTrainingRunAdapterSendsADeleteAndReadsWhatWent() {
+        var gone = NODES.objectNode().put("run_id", RUN_ID.toString()).put("files", 3);
+        assertThat(InferenceContract.validateEndpoint(InferenceContract.TRAINING_RUN_ADAPTER_DELETE, "response", gone))
+                .isEmpty();
+        server.stubFor(delete(urlEqualTo(TRAINING_RUN_ADAPTER_PATH)).willReturn(okJson(gone)));
+
+        var deleted = client.deleteTrainingRunAdapter(RUN_ID, later()).block();
+
+        assertThat(deleted.runId()).isEqualTo(RUN_ID);
+        assertThat(deleted.files()).isEqualTo(3);
+        var sent = single(deleteRequestedFor(urlEqualTo(TRAINING_RUN_ADAPTER_PATH)));
+        assertThat(sent.getHeader("Authorization")).isEqualTo("Bearer " + CREDENTIAL);
+        assertThat(sent.getBodyAsString()).isEmpty();
+    }
+
+    @Test
+    void deleteTrainingRunAdapterIsRetriedWhenTheServiceIsOverloaded() {
+        var gone = NODES.objectNode().put("run_id", RUN_ID.toString()).put("files", 0);
+        stubSequence(() -> delete(urlEqualTo(TRAINING_RUN_ADAPTER_PATH)), error("overloaded", 503), okJson(gone));
+
+        assertThat(client.deleteTrainingRunAdapter(RUN_ID, later()).block().files()).isZero();
+        assertThat(server.findAll(deleteRequestedFor(urlEqualTo(TRAINING_RUN_ADAPTER_PATH)))).hasSize(2);
     }
 
     @Test
@@ -1064,7 +1080,6 @@ class InferenceClientTest {
                 .orgId("workspace-1")
                 .runId(RUN_ID)
                 .datasetUri(DATASET_URI)
-                .outputUri(OUTPUT_URI)
                 .question(Question.NoulQuestion.builder()
                         .instructions(TextNode.valueOf("Does the text promise a refund?"))
                         .build())

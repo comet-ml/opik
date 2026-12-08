@@ -92,6 +92,7 @@ public class InferenceClient {
     private static final String TRAINING_RUNS_PATH = "v1/training/runs";
     private static final String TRAINING_RUNS_STATUS_PATH = "v1/training/runs/status";
     private static final String TRAINING_RUN_CANCEL_PATH_TEMPLATE = "v1/training/runs/{run_id}/cancel";
+    private static final String TRAINING_RUN_ADAPTER_PATH_TEMPLATE = "v1/training/runs/{run_id}/adapter";
 
     /**
      * A relaxed guard checks no address or scheme: opik-inference is an internal service. It is set on every request
@@ -288,8 +289,6 @@ public class InferenceClient {
      * {@code quota_exceeded} answer fails at once. No {@code request_id}: the run id names the call.
      */
     public Mono<TrainingRunView> submitTrainingRun(@NonNull TrainingRunRequest request, @NonNull Instant deadline) {
-        Preconditions.checkArgument(request.outputUri().endsWith("/"),
-                "a training run's output URI is a prefix, ending in /");
         var body = InferenceJson.writeBytes(request);
         return execute(Call.<TrainingRunView>builder()
                 .method(HttpMethod.POST)
@@ -338,6 +337,22 @@ public class InferenceClient {
                 .readTimeout(config.getReadTimeout().toJavaDuration())
                 .deadline(deadline)
                 .type(TrainingRunView.class)
+                .build());
+    }
+
+    /**
+     * Removes the adapter a training run trained, from opik-inference's own storage: a run still training is cancelled
+     * first, and nothing to remove answers the same with {@code files} 0. Idempotent, so it is retried like a GET.
+     */
+    public Mono<TrainingAdapterDeleteResponse> deleteTrainingRunAdapter(@NonNull UUID runId,
+            @NonNull Instant deadline) {
+        return execute(Call.<TrainingAdapterDeleteResponse>builder()
+                .method(HttpMethod.DELETE)
+                .path(TRAINING_RUN_ADAPTER_PATH_TEMPLATE)
+                .target(base -> base.path(TRAINING_RUN_ADAPTER_PATH_TEMPLATE).resolveTemplate("run_id", runId))
+                .readTimeout(config.getReadTimeout().toJavaDuration())
+                .deadline(deadline)
+                .type(TrainingAdapterDeleteResponse.class)
                 .build());
     }
 

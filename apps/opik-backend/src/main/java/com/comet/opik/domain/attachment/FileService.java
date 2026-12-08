@@ -25,12 +25,10 @@ import software.amazon.awssdk.services.s3.model.Delete;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
-import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectResponse;
-import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.s3.model.UploadPartRequest;
 import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 
@@ -59,9 +57,6 @@ public interface FileService {
 
     void deleteObjects(Set<String> keys);
 
-    /** The keys under a prefix, every page of them; empty when there are none. */
-    List<String> listKeys(String prefix);
-
     // The same, in a bucket of the caller's naming rather than s3Config's: the same region and credentials.
 
     PutObjectResponse upload(String bucket, String key, byte[] data, String contentType);
@@ -69,8 +64,6 @@ public interface FileService {
     InputStream download(String bucket, String key);
 
     void deleteObjects(String bucket, Set<String> keys);
-
-    List<String> listKeys(String bucket, String prefix);
 }
 
 @Slf4j
@@ -253,16 +246,5 @@ class FileServiceImpl implements FileService {
             response.errors()
                     .forEach(error -> log.error("Failed to delete: {}, error: {}", error.key(), error.message()));
         }
-    }
-
-    @Override
-    public List<String> listKeys(@NonNull String prefix) {
-        return listKeys(s3Config.getS3BucketName(), prefix);
-    }
-
-    @Override
-    public List<String> listKeys(@NonNull String bucket, @NonNull String prefix) {
-        var request = ListObjectsV2Request.builder().bucket(bucket).prefix(prefix).build();
-        return s3Client.listObjectsV2Paginator(request).contents().stream().map(S3Object::key).toList();
     }
 }
