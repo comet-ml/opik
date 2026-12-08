@@ -48,6 +48,7 @@ def _handle_content_block_delta(
     Handles multiple delta types:
     - delta.text: Regular text streaming
     - delta.toolUse: Structured output / tool calls (Issue #3829)
+    - delta.reasoningContent: Reasoning text, its signature, or redacted reasoning
     """
     content_block_delta = event.get("contentBlockDelta")
     if not isinstance(content_block_delta, dict):
@@ -75,8 +76,37 @@ def _handle_content_block_delta(
         tool_use["input"] = tool_use.get("input", "") + fragment
         return
 
+    # Reasoning (Claude extended thinking, DeepSeek R1, Nova) streams as text
+    # fragments and a closing signature, or as redacted bytes. They are merged into
+    # the layout of the non-streaming Converse response's reasoningContent block.
+    if "reasoningContent" in delta:
+        _merge_reasoning_delta(
+            delta["reasoningContent"],
+            blocks.setdefault(index, {}).setdefault("reasoningContent", {}),
+        )
+        return
+
     # Log other delta types for future compatibility
     LOGGER.debug("Unknown delta type in contentBlockDelta: %s", list(delta.keys()))
+
+
+def _merge_reasoning_delta(
+    reasoning_delta: Dict[str, Any], reasoning_content: Dict[str, Any]
+) -> None:
+    if "text" in reasoning_delta or "signature" in reasoning_delta:
+        reasoning_text = reasoning_content.setdefault("reasoningText", {})
+        if "text" in reasoning_delta:
+            reasoning_text["text"] = (
+                reasoning_text.get("text", "") + reasoning_delta["text"]
+            )
+        if "signature" in reasoning_delta:
+            reasoning_text["signature"] = reasoning_delta["signature"]
+
+    if "redactedContent" in reasoning_delta:
+        reasoning_content["redactedContent"] = (
+            reasoning_content.get("redactedContent", b"")
+            + reasoning_delta["redactedContent"]
+        )
 
 
 def _handle_message_stop(event: Dict[str, Any], result: Dict[str, Any]) -> None:
