@@ -353,6 +353,15 @@ true
 {{- end -}}
 
 {{/*
+The Secret reference of a user that follows clickhouse.adminUser.useSecret: its own secretname and password_key,
+defaulting to the admin Secret and <username>_pass. YAML, for fromYaml.
+*/}}
+{{- define "opik.clickhouse.adminSecretRef" -}}
+secretname: {{ .user.secretname | default .context.Values.clickhouse.adminUser.secretname | quote }}
+password_key: {{ .user.password_key | default (printf "%s_pass" .user.username) | quote }}
+{{- end -}}
+
+{{/*
 One ClickHouse user's <user>/<setting> entries. Keys: context, name, networks; secret {secretname, password_key},
 or password when the key is present (nil renders null); optional profile, settings, grants. extraGrants join the
 grants after their empty check, so conditional lists can't satisfy it. what and role name the user in errors.

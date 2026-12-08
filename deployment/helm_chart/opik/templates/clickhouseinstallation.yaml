@@ -48,14 +48,14 @@ spec:
       {{- $_ := set $backupUser "grants" (concat ($bu.grants | default list) ($bu.additionalGrants | default list)) }}
       {{- $_ := set $backupUser "extraGrants" $extraGrants }}
       {{- if $admin.useSecret.enabled }}
-      {{- $_ := set $backupUser "secret" (dict "secretname" ($bu.secretname | default $admin.secretname) "password_key" ($bu.password_key | default (printf "%s_pass" $bu.username))) }}
+      {{- $_ := set $backupUser "secret" (include "opik.clickhouse.adminSecretRef" (dict "user" $bu "context" $) | fromYaml) }}
       {{- end }}
       {{- include "opik.clickhouse.user" $backupUser | trim | nindent 6 }}
       {{- end }}
       {{- range .Values.clickhouse.additionalUsers }}
       {{- $user := dict "context" $ "name" .username "password" (.password | default nil) "profile" .profile "networks" (.networks | default (list "0.0.0.0/0")) }}
       {{- if $admin.useSecret.enabled }}
-      {{- $_ := set $user "secret" (dict "secretname" (.secretname | default $admin.secretname) "password_key" (.password_key | default (printf "%s_pass" .username))) }}
+      {{- $_ := set $user "secret" (include "opik.clickhouse.adminSecretRef" (dict "user" . "context" $) | fromYaml) }}
       {{- end }}
       {{- include "opik.clickhouse.user" $user | trim | nindent 6 }}
       {{- end }}
