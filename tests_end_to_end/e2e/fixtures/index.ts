@@ -1,4 +1,4 @@
-export { test, expect } from './auto-created-environments.fixture';
+export { test, expect } from './reused-attachment-list.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -649,3 +649,11 @@ export {
   CONCURRENT_BATCHES,
   TRACES_PER_BATCH,
 } from './auto-created-environments.fixture';
+export type {
+  ReusedAttachmentFile,
+  ObservationMemoryState,
+  ReusedAttachmentObservation,
+  ReusedAttachmentListRef,
+  ReusedAttachmentListFixtures,
+} from './reused-attachment-list.fixture';
+export { SHARED_FILES, SPAN_A_ONLY_FILE } from './reused-attachment-list.fixture';

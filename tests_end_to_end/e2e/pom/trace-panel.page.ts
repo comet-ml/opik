@@ -415,7 +415,39 @@ export class TracePanelPage {
     });
   }
 
-  // --- Attachments ---
+  // --- Attachments (on the Details tab) ---
+
+  /** The Details tab trigger. */
+  get detailsTab(): Locator {
+    return this.root.getByRole('tab', { name: 'Details' });
+  }
+
+  /** The Details tab's panel — where `AttachmentsList` renders. */
+  get detailsTabPanel(): Locator {
+    return this.root.getByRole('tabpanel', { name: 'Details' });
+  }
+
+  /**
+   * Switches to the Details tab. Idempotent if already selected.
+   *
+   * Needed before anything on the Details tab is addressed, because Details is
+   * NOT always the tab the viewer opens on: `TraceDataViewer` defaults to
+   * Messages whenever `detectLLMMessages` claims the selected observation's
+   * input or output, and Radix mounts only the selected tab's content. So an
+   * observation whose payload happens to look like a conversation renders no
+   * Attachments section at all until this is called — which reads as "the
+   * attachments are missing" rather than "they are one tab over".
+   */
+  async openDetailsTab(): Promise<void> {
+    return test.step('Open the Details tab', async () => {
+      const trigger = this.detailsTab;
+      await trigger.waitFor({ state: 'visible', timeout: 30_000 });
+      if ((await trigger.getAttribute('aria-selected')) !== 'true') {
+        await trigger.click();
+      }
+      await this.detailsTabPanel.waitFor({ state: 'visible' });
+    });
+  }
 
   /**
    * The "Attachments" collapsible section header.
@@ -469,6 +501,22 @@ export class TracePanelPage {
     return this.root
       .locator('div.group')
       .filter({ has: this.page.locator(`a[download="${fileName}"]`) });
+  }
+
+  /**
+   * Every attachment tile the panel rendered, whatever media type each was
+   * classified as.
+   *
+   * The same `div.group` scope `attachmentTile` uses, narrowed by having a
+   * download link at all rather than one naming a particular file — so this is
+   * the whole block and not a sum of the tiles a caller thought to ask for.
+   * That distinction is the point: a caller checking only its own file names
+   * would pass over a panel that also rendered somebody else's attachment, and
+   * an attachment appearing on an observation it was never attached to is
+   * precisely the failure shape of a shared-list bug.
+   */
+  get attachmentTiles(): Locator {
+    return this.root.locator('div.group').filter({ has: this.page.locator('a[download]') });
   }
 
   /**
