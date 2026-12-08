@@ -12,10 +12,7 @@ from opik.evaluation.suite_evaluators.agentic.compression import (
     span_tree_serializer,
     tokens,
 )
-from opik.evaluation.suite_evaluators.llm_judge import (
-    model_capabilities,
-    strategy_selector,
-)
+from opik.evaluation.suite_evaluators.llm_judge import strategy_selector
 from opik.message_processing.emulation import models
 
 
@@ -295,48 +292,26 @@ class TestSerializeOverviewIoLimitParam:
 
 
 class TestComputeBudgetTokens:
-    def test_known_model__formula(self):
-        # gpt-5 has context_window=400_000 in the default table.
+    def test_model_in_litellm_map__uses_its_context_window(self):
+        import litellm
+
+        model = "claude-opus-5-5"
+        context_window = litellm.get_model_info(model)["max_input_tokens"]
         budget = strategy_selector.compute_budget_tokens(
-            "gpt-5", safety_factor=0.5, prompt_overhead_tokens=1_500
+            model, safety_factor=0.5, prompt_overhead_tokens=1_500
         )
-        assert budget == 400_000 // 2 - 1_500
+        assert budget == context_window // 2 - 1_500
 
-    def test_versioned_id__longest_prefix_wins(self):
-        # "gpt-5-nano-2025-08-07" should resolve to the gpt-5-nano entry,
-        # not gpt-5. The two share the same context_window, but the
-        # function under test is about prefix selection.
-        from_versioned = strategy_selector.compute_budget_tokens(
-            "gpt-5-nano-2025-08-07"
-        )
-        from_canonical = strategy_selector.compute_budget_tokens("gpt-5-nano")
-        assert from_versioned == from_canonical
-
-    def test_unknown_model__uses_default_capability(self):
-        expected = int(model_capabilities.DEFAULT_CAPABILITY.context_window * 0.5)
+    def test_unknown_model__uses_fallback_context_window(self):
         budget = strategy_selector.compute_budget_tokens(
             "totally-unknown-model",
             safety_factor=0.5,
             prompt_overhead_tokens=0,
         )
-        assert budget == expected
+        assert budget == strategy_selector._FALLBACK_CONTEXT_WINDOW // 2
 
     def test_invalid_safety_factor__raises(self):
         with pytest.raises(ValueError):
             strategy_selector.compute_budget_tokens("gpt-5", safety_factor=0)
         with pytest.raises(ValueError):
             strategy_selector.compute_budget_tokens("gpt-5", safety_factor=1.1)
-
-    def test_custom_capabilities_table__used(self):
-        custom = [
-            model_capabilities.ModelCapability(
-                "tinybot", context_window=2_000, agentic_in_auto=True
-            )
-        ]
-        budget = strategy_selector.compute_budget_tokens(
-            "tinybot",
-            safety_factor=0.5,
-            prompt_overhead_tokens=0,
-            capabilities=custom,
-        )
-        assert budget == 1_000

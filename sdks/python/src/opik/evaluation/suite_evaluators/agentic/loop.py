@@ -3,10 +3,12 @@
 The opening user message carries a pre-rendered flat trace overview, so
 the judge can decide on the first turn whether any drill-in tool
 (`read` / `scan` / `search`) is needed. The verdict is a tool too
-(`submit_verdict`, whose input schema is the verdict schema), and
-`tool_choice` is `"required"`, so every turn is either a drill-in or the
-verdict. A dedicated wrap-up turn only runs as a force-finalize when the
-loop exits via `max_rounds` without a verdict.
+(`submit_verdict`, whose input schema is the verdict schema). The loop
+sends `tool_choice="auto"`, the one setting every provider accepts with
+reasoning on (Claude 5.x refuses a forced tool choice), so a turn can end
+in text: a valid verdict written as text is accepted, any other text gets
+a reminder to call a tool. A dedicated wrap-up turn only runs as a
+force-finalize when the loop exits via `max_rounds` without a verdict.
 
 Telemetry is emitted via `LOGGER` at the end of each loop run so an
 operator running `evaluate()` over a dataset can spot misconfigured
@@ -53,6 +55,12 @@ _DEDUP_HINT_TEMPLATE = (
     "cannot produce new information."
 )
 
+_NO_TOOL_CALL_HINT = (
+    "Your last turn had no tool call, so the evaluation is still open. Call "
+    "`read`, `scan` or `search` to inspect the trace, or call `submit_verdict` "
+    "with your verdict for every assertion."
+)
+
 _VERDICT_SET_ASIDE_HINT = (
     "Verdict not accepted: it was sent in the same turn as lookup tools whose "
     "results you had not seen yet. Review their results, then call "
@@ -94,10 +102,11 @@ def run_agentic_judge(
 ) -> str:
     """Drive the tool-call loop and return the raw verdict JSON.
 
-    Normally this is the raw arguments of the `submit_verdict` call. If the
-    model ends without calling it, or `max_rounds` drill-in rounds run out,
-    it is the content of a tools-free wrap-up request (empty string when
-    absent). Caller parses it via the same path the one-shot LLMJudge uses.
+    Normally this is the raw arguments of the `submit_verdict` call, or a
+    turn's text when that text is a valid verdict. If `max_rounds` rounds
+    run out first, it is the content of a wrap-up request that forbids tool
+    calls (empty string when absent). Caller parses it via the same path the
+    one-shot LLMJudge uses.
 
     Raises whatever the underlying model raises on hard failures — the same
     contract as `LLMJudge._generate_and_parse`.
@@ -118,23 +127,24 @@ def run_agentic_judge(
         {"role": "user", "content": user_prompt},
     ]
 
-    # `required` makes every turn either a drill-in or the verdict, so text
-    # the model writes alongside a tool call can't end the loop early.
-    response = model.generate_chat_completion(
-        messages=messages,
-        tools=tool_specs,
-        tool_choice="required",
-        temperature=0,
-    )
-    messages.append(_assistant_message_from_response(response))
+    def next_turn() -> base_model.ConversationDict:
+        response = model.generate_chat_completion(
+            messages=messages, tools=tool_specs, tool_choice="auto"
+        )
+        messages.append(_assistant_message_from_response(response))
+        return response
 
-    verdict = _verdict_arguments(response)
+    response = next_turn()
+    verdict = _verdict(response, response_format)
     for round_index in range(max_rounds):
-        tool_calls = response.get("tool_calls") or []
-        if verdict is not None or not tool_calls:
+        if verdict is not None:
             break
-        telemetry.rounds += 1
 
+        tool_calls = response.get("tool_calls") or []
+        if tool_calls:
+            telemetry.rounds += 1
+        else:
+            messages.append({"role": "user", "content": _NO_TOOL_CALL_HINT})
         for call in tool_calls:
             tool_name = call["function"]["name"]
             arguments = call["function"].get("arguments", "{}")
@@ -187,14 +197,8 @@ def run_agentic_judge(
                 )
                 span.output = {"output": result}
 
-        response = model.generate_chat_completion(
-            messages=messages,
-            tools=tool_specs,
-            tool_choice="required",
-            temperature=0,
-        )
-        messages.append(_assistant_message_from_response(response))
-        verdict = _verdict_arguments(response)
+        response = next_turn()
+        verdict = _verdict(response, response_format)
 
     _emit_telemetry(telemetry, overview_truncated=overview_truncated)
 
@@ -224,10 +228,15 @@ def run_agentic_judge(
         )
 
     messages.append({"role": "user", "content": wrapup_instruction})
+    # Anthropic refuses a history with tool calls unless the request
+    # defines the tools; "none" keeps the model from calling them.
+    tools_kwargs: Dict[str, Any] = (
+        {"tools": tool_specs, "tool_choice": "none"}
+        if model.supported_features.response_format_with_tools
+        else {}
+    )
     final = model.generate_chat_completion(
-        messages=messages,
-        response_format=response_format,
-        temperature=0,
+        messages=messages, response_format=response_format, **tools_kwargs
     )
     return final.get("content") or ""
 
@@ -246,14 +255,25 @@ def _verdict_tool_spec(response_format: Type[pydantic.BaseModel]) -> Dict[str, A
     }
 
 
-def _verdict_arguments(response: base_model.ConversationDict) -> Optional[str]:
-    """Return the verdict arguments only when it is the turn's sole tool use."""
+def _verdict(
+    response: base_model.ConversationDict,
+    response_format: Type[pydantic.BaseModel],
+) -> Optional[str]:
+    """The verdict JSON when the turn is a `submit_verdict` call with no other
+    tool use, or text that is a valid verdict."""
     tool_calls = response.get("tool_calls") or []
-    if tool_calls and all(
-        c["function"]["name"] == VERDICT_TOOL_NAME for c in tool_calls
-    ):
-        return tool_calls[0]["function"].get("arguments") or "{}"
-    return None
+    if tool_calls:
+        if all(c["function"]["name"] == VERDICT_TOOL_NAME for c in tool_calls):
+            return tool_calls[0]["function"].get("arguments") or "{}"
+        return None
+    content = response.get("content")
+    if not content:
+        return None
+    try:
+        response_format.model_validate_json(content)
+    except pydantic.ValidationError:
+        return None
+    return content
 
 
 def _emit_telemetry(
@@ -311,9 +331,13 @@ def _assistant_message_from_response(
 ) -> base_model.ConversationDict:
     """Build the assistant message to re-feed into the next turn.
 
-    Strip provider-specific extras; keep role/content/tool_calls only.
+    Keep role/content/tool_calls and the provider's thinking blocks, which
+    Anthropic requires back unchanged on the next turn of a tool loop.
     """
     assistant: base_model.ConversationDict = {"role": "assistant"}
+    thinking_blocks = response.get("thinking_blocks")
+    if thinking_blocks:
+        assistant["thinking_blocks"] = thinking_blocks
     content = response.get("content")
     if content is not None:
         assistant["content"] = content

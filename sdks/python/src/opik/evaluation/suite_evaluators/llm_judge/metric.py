@@ -148,16 +148,15 @@ class LLMJudge(base.BaseSuiteEvaluator):
             or the agentic tool-call loop when a ``trace_tool_context`` is
             available. One of:
 
-            - ``"auto"``: use the agentic loop when a trace context is
-              supplied and the model is flagged ``agentic_in_auto`` in
-              ``model_capabilities.py``, otherwise one-shot. The agentic
+            - ``"auto"``: use the agentic loop whenever a trace context is
+              supplied, for every model, otherwise one-shot. The agentic
               overview already subsumes the one-shot input/output, and
               the model can answer from it without invoking any tools
               when the trace is trivial. This is the mode judges built
               by ``from_config`` (and so by ``run_tests``) use unless
               overridden.
-            - ``"always"``: always run the agentic loop (when a context
-              is available; otherwise falls back to one-shot).
+            - ``"always"``: the same as ``"auto"``; kept so existing
+              callers keep working.
             - ``"never"`` (default when constructing ``LLMJudge``
               directly): always use the one-shot prompt, even if a
               context is available. Useful to avoid the tool-schema
@@ -242,8 +241,8 @@ class LLMJudge(base.BaseSuiteEvaluator):
             _strategy_selector.ScoringToolStrategySelector,
         ],
     ) -> None:
-        """Replace the strategy selector. Used by `run_tests` to apply a
-        suite-wide override after the judge has been constructed."""
+        """Replace the strategy selector. Used by `run_tests` to apply its
+        strategy to the judges of each item once they are merged."""
         self._scoring_tool_strategy_input = scoring_tool_strategy
         self._strategy_selector_instance = _strategy_selector.make_selector(
             scoring_tool_strategy
@@ -255,7 +254,7 @@ class LLMJudge(base.BaseSuiteEvaluator):
         """Return the resolved strategy selector currently in effect.
 
         The result is the same object the judge consults in `score()` —
-        a `HeuristicSelector`, `AlwaysAgentic`, `NeverAgentic`, or a
+        an `AlwaysAgentic`, a `NeverAgentic`, or a
         custom subclass the caller injected. Use `isinstance` to
         recognize the mode without reaching into the private state.
         """
@@ -268,7 +267,6 @@ class LLMJudge(base.BaseSuiteEvaluator):
             and self._seed == other._seed
             and self._effective_reasoning_effort == other._effective_reasoning_effort
             and self.track == other.track
-            and self._scoring_tool_strategy_input == other._scoring_tool_strategy_input
         )
 
     @classmethod
@@ -276,6 +274,8 @@ class LLMJudge(base.BaseSuiteEvaluator):
         """Create a single LLMJudge by merging assertions from multiple judges.
 
         Uses settings (model, temperature, seed, track) from the first judge.
+        The scoring strategy is not compared: it is a setting of the run, and
+        `run_tests` applies it to the merged judge.
         Duplicate assertions are removed while preserving order.
 
         Returns None if fewer than 2 judges are provided or if their settings

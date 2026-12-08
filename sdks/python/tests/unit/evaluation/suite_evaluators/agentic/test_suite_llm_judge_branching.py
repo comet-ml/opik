@@ -53,13 +53,15 @@ def test_score__without_context__uses_one_shot_path():
         assert results[0].name == "x"
 
 
-@pytest.mark.skip("skipped until we have default scoring_tool_strategy='auto'")
-def test_score__with_context__routes_to_agentic_path():
-    # gpt-5 is flagged `agentic_in_auto=True` in `model_capabilities.py`,
-    # so the default `auto` strategy routes context-bearing calls to
-    # agentic. No explicit `scoring_tool_strategy=` — exercising the
-    # heuristic is the point of this test.
-    judge = llm_judge.LLMJudge(assertions=["x"], track=False, model="gpt-5")
+def test_score__auto_strategy_with_context__routes_to_agentic_path():
+    # The default judge model ran one-shot under `auto` when a per-model
+    # table decided; `auto` now reads the trace for every model.
+    judge = llm_judge.LLMJudge(
+        assertions=["x"],
+        track=False,
+        model=llm_judge.DEFAULT_MODEL_NAME,
+        scoring_tool_strategy="auto",
+    )
     ctx = _ctx()
     expected = [score_result.ScoreResult(name="x", value=False, reason="r")]
     with (

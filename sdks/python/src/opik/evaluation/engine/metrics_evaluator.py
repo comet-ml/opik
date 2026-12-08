@@ -21,6 +21,9 @@ from opik.evaluation.scorers import scorer_wrapper_metric
 from opik.evaluation.suite_evaluators import llm_judge
 from opik.evaluation.suite_evaluators.agentic.context import INTERNAL_SPAN_TAG
 from opik.evaluation.suite_evaluators.llm_judge import config as llm_judge_config
+from opik.evaluation.suite_evaluators.llm_judge import (
+    strategy_selector as llm_judge_strategy,
+)
 from opik.evaluation.types import ErrorTolerance, ScoringKeyMappingType
 from opik.message_processing.emulation import models
 
@@ -184,8 +187,13 @@ def build_metrics_evaluator(
     scoring_key_mapping: ScoringKeyMappingType,
     evaluator_model: Optional[str],
     error_tolerance: ErrorTolerance,
+    scoring_tool_strategy: Optional[llm_judge_strategy.ScoringToolStrategyMode] = None,
 ) -> "MetricsEvaluator":
-    """Build a MetricsEvaluator with suite-level + item-level metrics."""
+    """Build a MetricsEvaluator with suite-level + item-level metrics.
+
+    Suite-level and item-level judges merge into one judge call first, then
+    `scoring_tool_strategy` (when set) applies to every judge left.
+    """
     all_metrics: List[base_metric.BaseMetric] = list(regular_metrics)
     skipped_evaluator_scores: List[score_result.ScoreResult] = []
     if item is not None:
@@ -199,6 +207,11 @@ def build_metrics_evaluator(
     merged = llm_judge.LLMJudge.merged(judges)
     if merged is not None:
         all_metrics = [merged] + non_judges
+
+    if scoring_tool_strategy is not None:
+        for metric in all_metrics:
+            if isinstance(metric, llm_judge.LLMJudge):
+                metric.set_scoring_tool_strategy(scoring_tool_strategy)
 
     return MetricsEvaluator(
         scoring_metrics=all_metrics,

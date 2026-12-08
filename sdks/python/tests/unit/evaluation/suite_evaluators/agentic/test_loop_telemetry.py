@@ -186,9 +186,9 @@ class TestTelemetryLogging:
         self, loop_log_records
     ):
         # Sequence:
-        #  1) first turn (auto) → calls scan once
-        #  2) auto turn → no tool calls (loop ends)
-        #  3) wrap-up → JSON verdict
+        #  1) first turn → calls scan once
+        #  2) no tool calls → reminder, not counted as a round
+        #  3) text that is a valid verdict → accepted
         responses = [
             {"tool_calls": [_tool_call("c1", "scan")]},
             {"content": "", "tool_calls": []},
@@ -452,33 +452,67 @@ class TestVerdictTool:
         content, model, _ = _run_with_responses(responses, tools, _ctx(_trace()))
 
         assert [call["response_format"] for call in model.calls] == [None, None]
-        assert [call["tool_choice"] for call in model.calls] == [
-            "required",
-            "required",
-        ]
+        assert [call["tool_choice"] for call in model.calls] == ["auto", "auto"]
         assert content == '{"verdict": "pass"}'
 
-    def test_run_agentic_judge__reply_without_verdict_tool__wrapup_structures(
+    def test_run_agentic_judge__text_without_tool_call__reminded_then_text_verdict_accepted(
         self,
     ):
         tools = [_StubTool("read")]
         responses = [
-            {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [_tool_call("c1", "read")],
-            },
-            {"role": "assistant", "content": "The answer looks right."},
+            {"role": "assistant", "content": "I'll read the span."},
             {"role": "assistant", "content": '{"verdict": "pass"}'},
         ]
 
         content, model, _ = _run_with_responses(responses, tools, _ctx(_trace()))
 
-        assert [call["response_format"] for call in model.calls] == [
-            None,
-            None,
-            _WrapupSchema,
+        assert [call["response_format"] for call in model.calls] == [None, None]
+        assert model.calls[1]["messages"][-1] == {
+            "role": "user",
+            "content": loop._NO_TOOL_CALL_HINT,
+        }
+        assert content == '{"verdict": "pass"}'
+
+    def test_run_agentic_judge__thinking_blocks__sent_back_with_the_tool_call(
+        self,
+    ):
+        thinking = [{"type": "thinking", "thinking": "", "signature": "sig"}]
+        responses = [
+            {
+                "role": "assistant",
+                "thinking_blocks": thinking,
+                "tool_calls": [_tool_call("c1", "read")],
+            },
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    _tool_call("c2", "submit_verdict", '{"verdict": "pass"}')
+                ],
+            },
         ]
+
+        _, model, _ = _run_with_responses(
+            responses, [_StubTool("read")], _ctx(_trace())
+        )
+
+        assistant_turn = model.calls[1]["messages"][2]
+        assert assistant_turn["thinking_blocks"] == thinking
+
+    def test_run_agentic_judge__max_rounds_reached__wrapup_keeps_tools_but_forbids_them(
+        self,
+    ):
+        responses = [
+            {"role": "assistant", "tool_calls": [_tool_call(f"c{i}", "read", str(i))]}
+            for i in range(loop.MAX_TOOL_CALL_ROUNDS + 1)
+        ] + [{"role": "assistant", "content": '{"verdict": "pass"}'}]
+
+        content, model, _ = _run_with_responses(
+            responses, [_StubTool("read")], _ctx(_trace())
+        )
+
+        wrapup = model.calls[-1]
+        assert wrapup["response_format"] is _WrapupSchema
+        assert wrapup["tool_choice"] == "none"
         assert content == '{"verdict": "pass"}'
 
     def test_run_agentic_judge__verdict_mixed_with_lookup__sets_verdict_aside_and_runs_lookup(
