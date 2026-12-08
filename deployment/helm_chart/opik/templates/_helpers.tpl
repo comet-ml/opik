@@ -321,32 +321,32 @@ the pod. REGION is left out when empty so the backend resolves it from the ARN o
 */}}
 {{- define "opik.clickhouse.backupUser.enabled" -}}
 {{- $bs := .Values.clickhouse.backupServer -}}
-{{- $bu := $bs.clickhouseUser | default dict -}}
+{{- $bu := $bs.dedicatedUser | default dict -}}
 {{- if not (kindIs "bool" (default false $bu.enabled)) -}}
-{{- fail "clickhouse.backupServer.clickhouseUser.enabled must be true or false" -}}
+{{- fail "clickhouse.backupServer.dedicatedUser.enabled must be true or false" -}}
 {{- end -}}
 {{- if and $bs.enabled $bu.enabled -}}
 {{- if not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" (toString $bu.username)) -}}
-{{- fail "clickhouse.backupServer.clickhouseUser.username must be a plain identifier" -}}
+{{- fail "clickhouse.backupServer.dedicatedUser.username must be a plain identifier" -}}
 {{- end -}}
 {{- if has $bu.username (list "default" .Values.clickhouse.adminUser.username .Values.clickhouse.monitoring.username) -}}
-{{- fail (printf "clickhouse.backupServer.clickhouseUser.username %q is another user's name" $bu.username) -}}
+{{- fail (printf "clickhouse.backupServer.dedicatedUser.username %q is another user's name" $bu.username) -}}
 {{- end -}}
 {{- range .Values.clickhouse.additionalUsers -}}
 {{- if eq .username $bu.username -}}
-{{- fail (printf "clickhouse.additionalUsers also defines %q; remove it, clickhouse.backupServer.clickhouseUser renders that user" $bu.username) -}}
+{{- fail (printf "clickhouse.additionalUsers also defines %q; remove it, clickhouse.backupServer.dedicatedUser renders that user" $bu.username) -}}
 {{- end -}}
 {{- end -}}
 {{- range $name := list "CLICKHOUSE_USERNAME" "CLICKHOUSE_PASSWORD" -}}
 {{- if hasKey ($bs.env | default dict) $name -}}
-{{- fail (printf "clickhouse.backupServer.env.%s is set by clickhouse.backupServer.clickhouseUser; remove it" $name) -}}
+{{- fail (printf "clickhouse.backupServer.env.%s is set by clickhouse.backupServer.dedicatedUser; remove it" $name) -}}
 {{- end -}}
 {{- end -}}
 {{- if and (not .Values.clickhouse.adminUser.useSecret.enabled) (not $bu.password) -}}
-{{- fail "clickhouse.backupServer.clickhouseUser.password is required unless clickhouse.adminUser.useSecret.enabled" -}}
+{{- fail "clickhouse.backupServer.dedicatedUser.password is required unless clickhouse.adminUser.useSecret.enabled" -}}
 {{- end -}}
 {{- if and .Values.clickhouse.adminUser.useSecret.enabled $bu.password -}}
-{{- fail "clickhouse.backupServer.clickhouseUser.password is unused while clickhouse.adminUser.useSecret.enabled; the password comes from the Secret" -}}
+{{- fail "clickhouse.backupServer.dedicatedUser.password is unused while clickhouse.adminUser.useSecret.enabled; the password comes from the Secret" -}}
 {{- end -}}
 true
 {{- end -}}

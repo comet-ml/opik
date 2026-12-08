@@ -1331,7 +1331,7 @@ clickhouse:
     # The password is `password`, or with `clickhouse.adminUser.useSecret.enabled` the key `password_key`
     # (default `<username>_pass`) of Secret `secretname` (default `clickhouse.adminUser.secretname`).
     # Create the key before enabling: the sidecar does not start without it.
-    clickhouseUser:
+    dedicatedUser:
       enabled: false
       username: opikbackup
       password: ""

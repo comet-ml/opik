@@ -19,7 +19,7 @@ set:
 tests:
   - it: retries while the backup user's restore grants load
     set:
-      clickhouse.backupServer.clickhouseUser.enabled: true
+      clickhouse.backupServer.dedicatedUser.enabled: true
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]

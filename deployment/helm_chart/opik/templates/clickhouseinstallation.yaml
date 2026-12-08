@@ -35,7 +35,7 @@ spec:
       {{- /* Also read by the clickhouse-backup sidecar's env below. */}}
       {{- $backupUser := dict }}
       {{- if include "opik.clickhouse.backupUser.enabled" . }}
-      {{- $bu := .Values.clickhouse.backupServer.clickhouseUser }}
+      {{- $bu := .Values.clickhouse.backupServer.dedicatedUser }}
       {{- $extraGrants := list }}
       {{- /* The values clickhouse-backup's env parsing reads as true. */}}
       {{- if has (toString (index (.Values.clickhouse.backupServer.env | default dict) "API_CREATE_INTEGRATION_TABLES")) (list "1" "t" "T" "true" "TRUE" "True") }}
@@ -44,7 +44,7 @@ spec:
       {{- if .Values.clickhouse.backup.restore.createJob }}
       {{- $extraGrants = concat $extraGrants ($bu.restoreGrants | default list) }}
       {{- end }}
-      {{- $backupUser = dict "context" $ "what" "clickhouse.backupServer.clickhouseUser" "role" "backup" "name" $bu.username "password" $bu.password "networks" $bu.networks }}
+      {{- $backupUser = dict "context" $ "what" "clickhouse.backupServer.dedicatedUser" "role" "backup" "name" $bu.username "password" $bu.password "networks" $bu.networks }}
       {{- $_ := set $backupUser "grants" (concat ($bu.grants | default list) ($bu.additionalGrants | default list)) }}
       {{- $_ := set $backupUser "extraGrants" $extraGrants }}
       {{- if $admin.useSecret.enabled }}

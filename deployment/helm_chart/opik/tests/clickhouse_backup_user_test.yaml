@@ -14,13 +14,13 @@ set:
       enabled: true
       env:
         API_CREATE_INTEGRATION_TABLES: false
-      clickhouseUser:
+      dedicatedUser:
         enabled: true
 
 tests:
   - it: renders no user and keeps the sidecar's login when disabled
     set:
-      clickhouse.backupServer.clickhouseUser.enabled: false
+      clickhouse.backupServer.dedicatedUser.enabled: false
     asserts:
       - notExists:
           path: spec.configuration.users["opikbackup/grants/query"]
@@ -66,7 +66,7 @@ tests:
   - it: uses the plain password when the admin user does
     set:
       clickhouse.adminUser.useSecret.enabled: false
-      clickhouse.backupServer.clickhouseUser.password: changeit
+      clickhouse.backupServer.dedicatedUser.password: changeit
     asserts:
       - equal:
           path: spec.configuration.users["opikbackup/password"]
@@ -115,14 +115,14 @@ tests:
   # A users.xml user without grants holds every privilege, and the string "false" is truthy.
   - it: refuses empty grants
     set:
-      clickhouse.backupServer.clickhouseUser.grants: []
+      clickhouse.backupServer.dedicatedUser.grants: []
     asserts:
       - failedTemplate:
           errorPattern: "grants and additionalGrants are both empty"
 
   - it: refuses empty grants while the restore grants are added
     set:
-      clickhouse.backupServer.clickhouseUser.grants: []
+      clickhouse.backupServer.dedicatedUser.grants: []
       clickhouse.backup.restore.createJob: true
       clickhouse.backup.restore.backupName: backup-1
     asserts:
@@ -131,7 +131,7 @@ tests:
 
   - it: refuses a non-boolean enabled
     set:
-      clickhouse.backupServer.clickhouseUser.enabled: "false"
+      clickhouse.backupServer.dedicatedUser.enabled: "false"
     asserts:
       - failedTemplate:
           errorPattern: "enabled must be true or false"
@@ -149,28 +149,28 @@ tests:
       clickhouse.backupServer.env.CLICKHOUSE_USERNAME: someone
     asserts:
       - failedTemplate:
-          errorPattern: "env.CLICKHOUSE_USERNAME is set by clickhouse.backupServer.clickhouseUser"
+          errorPattern: "env.CLICKHOUSE_USERNAME is set by clickhouse.backupServer.dedicatedUser"
 
   - it: refuses another user's name
     set:
-      clickhouse.backupServer.clickhouseUser.username: opik
+      clickhouse.backupServer.dedicatedUser.username: opik
     asserts:
       - failedTemplate:
           errorPattern: "is another user's name"
 
   - it: refuses a username that is not a plain identifier
     set:
-      clickhouse.backupServer.clickhouseUser.username: "backup-user"
+      clickhouse.backupServer.dedicatedUser.username: "backup-user"
     asserts:
       - failedTemplate:
           errorPattern: "username must be a plain identifier"
 
   - it: refuses empty networks
     set:
-      clickhouse.backupServer.clickhouseUser.networks: []
+      clickhouse.backupServer.dedicatedUser.networks: []
     asserts:
       - failedTemplate:
-          errorPattern: "clickhouseUser.networks is empty"
+          errorPattern: "dedicatedUser.networks is empty"
 
   - it: requires a password without the admin Secret
     set:
@@ -181,14 +181,14 @@ tests:
 
   - it: refuses a password that the admin Secret would override
     set:
-      clickhouse.backupServer.clickhouseUser.password: changeit
+      clickhouse.backupServer.dedicatedUser.password: changeit
     asserts:
       - failedTemplate:
           errorPattern: "password is unused while"
 
   - it: refuses a grant whose templated database rendered empty
     set:
-      clickhouse.backupServer.clickhouseUser.additionalGrants:
+      clickhouse.backupServer.dedicatedUser.additionalGrants:
         - GRANT SELECT ON {{ .Values.noSuchKey }}.traces
     asserts:
       - failedTemplate:
