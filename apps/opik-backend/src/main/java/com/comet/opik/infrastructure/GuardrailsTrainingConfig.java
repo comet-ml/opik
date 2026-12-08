@@ -17,10 +17,13 @@ import java.util.concurrent.TimeUnit;
  * How guardrail models are trained on opik-inference: where their datasets and adapters live, how the runs in flight
  * are followed, and how many attempts one training gets. Behind {@code serviceToggles.guardrailsFineTuningEnabled}.
  *
- * @param storagePrefix the key prefix, in {@code s3Config}'s bucket, of a training run's dataset:
- *                      {@code <prefix><workspace_id>/datasets/<run_id>/train.jsonl}. opik-inference admits it through
- *                      this deployment's {@code training_s3_prefixes}, as {@code s3://<bucket>/<prefix>}; the adapter
- *                      it trains is written where opik-inference chooses
+ * @param bucket the bucket of a training run's files, when it is not {@code s3Config}'s: the one this deployment's
+ *               opik-inference admits through its {@code training_s3_prefixes}
+ * @param storagePrefix the key prefix, in that bucket, of a training run's dataset,
+ *                      {@code <prefix><workspace_id>/datasets/<run_id>/train.jsonl}, and of the adapter it trains,
+ *                      {@code <prefix><workspace_id>/adapters/<run_id>/}; opik-inference admits both as
+ *                      {@code s3://<bucket>/<prefix>}. Both are fixed for the deployment's lifetime: a run's files are
+ *                      read at the keys they derive, so changing either leaves the files of existing runs behind
  * @param pollInterval how often the runs in flight are polled, by one replica at a time
  * @param startupDelay how long after startup the first poll runs
  * @param lockDuration how long the poll holds its lock, below the interval so the next poll is never skipped

@@ -86,7 +86,8 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
     public Mono<GuardrailsValidationResponse> validate(@NonNull GuardrailsValidationRequest request) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
-            // Parsed here, where the workspace is known: a model rule reads the workspace's models. A problem with
+            // Parsed here, where the workspace is known: a model rule reads the workspace's models, on the subscribing
+            // thread, the resource's, which blocks for the answer, so that read holds up no event loop. A problem with
             // the checks is the caller's error, thrown before anything is sent, outside the fail-closed mapping below.
             var rules = parseRules(workspaceId, request.text(), request.validations());
             // The limit counts every question, asked or not, so whether a request is accepted doesn't depend on its
