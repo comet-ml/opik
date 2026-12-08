@@ -6,6 +6,7 @@ from unittest import mock
 import pytest
 
 from opik.evaluation.metrics import score_result
+from opik.evaluation.models import base_model
 from opik.evaluation.suite_evaluators import llm_judge
 from opik.message_processing.emulation import (
     local_emulator_message_processor,
@@ -72,6 +73,19 @@ def test_score__auto_strategy_with_context__routes_to_agentic_path():
         assert agentic.called
         assert not one_shot.called
         assert results == expected
+
+
+def test_score__auto_strategy_model_without_tools__raises_a_clear_error():
+    judge = llm_judge.LLMJudge(
+        assertions=["x"], track=False, scoring_tool_strategy="auto"
+    )
+    judge._model = mock.Mock(supported_features=base_model.ModelFeatures(tools=False))
+    with (
+        mock.patch.object(judge, "_score_agentic") as agentic,
+        pytest.raises(ValueError, match="has no tool calling"),
+    ):
+        judge.score(input="i", output="o", trace_tool_context=_ctx())
+    assert not agentic.called
 
 
 def test_agentic_retry_policy__empty_llm_response__retries_then_propagates():

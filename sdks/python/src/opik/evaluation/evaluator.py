@@ -569,8 +569,8 @@ def run_tests(
         scoring_tool_strategy: Optional override applied to every LLMJudge
             evaluator, suite-level and item-level. ``"auto"`` (and its alias
             ``"always"``) reads the trace with the agentic tool loop, for
-            every model; ``"never"`` forces one-shot. When ``None``, judges
-            use ``"auto"``.
+            every model with tool calling; ``"never"`` forces one-shot, for
+            models without tool calling. When ``None``, judges use ``"auto"``.
 
     Returns:
         TestSuiteResult with pass/fail status based on execution policy.

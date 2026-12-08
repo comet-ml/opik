@@ -63,6 +63,7 @@ class ConversationDict(TypedDict, total=False):
 @dataclasses.dataclass(frozen=True)
 class ModelFeatures:
     reasoning_effort: bool = True
+    tools: bool = True
     response_format_with_tools: bool = True
     logprobs: bool = False
 

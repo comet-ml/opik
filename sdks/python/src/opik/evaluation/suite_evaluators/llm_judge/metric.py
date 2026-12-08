@@ -154,7 +154,8 @@ class LLMJudge(base.BaseSuiteEvaluator):
               the model can answer from it without invoking any tools
               when the trace is trivial. This is the mode judges built
               by ``from_config`` (and so by ``run_tests``) use unless
-              overridden.
+              overridden. The model must support tool calling; a model
+              without it fails the score with a clear error.
             - ``"always"``: the same as ``"auto"``; kept so existing
               callers keep working.
             - ``"never"`` (default when constructing ``LLMJudge``
@@ -383,6 +384,7 @@ class LLMJudge(base.BaseSuiteEvaluator):
                     "was provided; falling back to one-shot."
                 )
             else:
+                self._ensure_model_takes_tools()
                 results = self._score_agentic(trace_tool_context, assertions)
                 return self._merge_config_schema_results(results)
 
@@ -396,6 +398,15 @@ class LLMJudge(base.BaseSuiteEvaluator):
                 "LLMJudge scoring failed after retries: %s", e, exc_info=True
             )
             return self._merge_config_schema_results(e.results)
+
+    def _ensure_model_takes_tools(self) -> None:
+        if not self._model.supported_features.tools:
+            raise ValueError(
+                f"The judge model '{self._model_name}' has no tool calling, and "
+                "the judge needs tools to read the trace. Use a model with tool "
+                "calling, or set scoring_tool_strategy='never' to score from the "
+                "input and output only."
+            )
 
     def _score_agentic(
         self, ctx: Any, assertions: List[str]

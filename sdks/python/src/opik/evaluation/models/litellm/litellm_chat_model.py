@@ -141,6 +141,7 @@ class LiteLLMChatModel(base_model.OpikBaseModel):
     def supported_features(self) -> base_model.ModelFeatures:
         return base_model.ModelFeatures(
             reasoning_effort=util.takes_reasoning_effort(self.model_name),
+            tools="tools" in self.supported_params,
             response_format_with_tools=util.takes_response_format_with_tools(
                 self.model_name
             ),
