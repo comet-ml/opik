@@ -276,6 +276,51 @@ class ModelPricesResourceTest {
     }
 
     @Test
+    void rowsWithASlashInTheirNameCanBeSentBackUnchanged() {
+        String model = "custom-llm/local/%s".formatted(randomModel());
+        replace(List.of(fixed(model, "ollama:local", "2.00", "8.00")));
+        var list = find();
+        assertThat(list).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                .isEqualTo(CustomModelPriceList.builder()
+                        .version(list.version())
+                        .rows(List.of(listedFixed(model, "ollama:local", "2", "8")))
+                        .build());
+
+        var warnings = List.of(
+                CustomModelPriceValidator.Problem.builder()
+                        .row(0)
+                        .field("provider")
+                        .code(CustomModelPriceValidator.Code.PROVIDER_UNPRICED)
+                        .message("No built-in price is filed under 'ollama:local', so only these rows price its spans")
+                        .build(),
+                CustomModelPriceValidator.Problem.builder()
+                        .row(0)
+                        .field("model")
+                        .code(CustomModelPriceValidator.Code.NO_BASE)
+                        .message("""
+                                No built-in price for '%s' on 'ollama:local': rates left unset bill nothing, and \
+                                cached tokens bill at the input price""".formatted(model))
+                        .build());
+        List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
+        for (boolean dryRun : List.of(true, false)) {
+            try (var response = put(body(readBack, list.version()), dryRun)) {
+                assertThat(response.getStatus()).isEqualTo(200);
+                assertThat(response.readEntity(CustomModelPriceReplaceResult.class))
+                        .isEqualTo(CustomModelPriceReplaceResult.builder()
+                                .version(list.version())
+                                .saved(false)
+                                .created(List.of())
+                                .updated(List.of())
+                                .deleted(List.of())
+                                .unchanged(1)
+                                .warnings(warnings)
+                                .build());
+            }
+        }
+        assertThat(find()).isEqualTo(list);
+    }
+
+    @Test
     void dryRunReturnsTheDiffAndSavesNothing() {
         String model = randomModel();
         String added = randomModel();
@@ -301,6 +346,32 @@ class ModelPricesResourceTest {
                             .build());
         }
         assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
+    void replaceWithARowRetypedWithItsProviderPrefixUpdatesTheRowInPlace() {
+        String model = randomModel();
+        replace(List.of(fixed(model, "openai", "2.00", "8.00")));
+        var before = find();
+        var stored = before.rows().getFirst();
+        var rows = List.of(fixed("openai/" + model, "openai", "2.00", "8.00"));
+
+        var result = replace(rows);
+
+        var retyped = stored.toBuilder().model("openai/" + model).build();
+        assertThat(result).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                .isEqualTo(CustomModelPriceReplaceResult.builder()
+                        .version(before.version() + 1)
+                        .saved(true)
+                        .created(List.of())
+                        .updated(List.of(CustomModelPriceChange.builder().before(stored).after(retyped).build()))
+                        .deleted(List.of())
+                        .unchanged(0)
+                        .warnings(warningsOf(rows))
+                        .build());
+        assertThat(find().rows())
+                .usingRecursiveFieldByFieldElementComparatorIgnoringFields("lastUpdatedAt", "lastUpdatedBy")
+                .containsExactly(retyped);
     }
 
     @Test
@@ -443,14 +514,14 @@ class ModelPricesResourceTest {
                 expected.remove(List.of("id", "created_at", "created_by", "last_updated_at", "last_updated_by"));
                 assertThat(afterByRowId.get(row.id().toString())).isEqualTo(expected);
             });
-            // The alias was sent with a bifrost/ prefix under no provider and is saved the way a span with that name
-            // looks it up: the prefix becomes the provider.
+            // The alias was sent with a bifrost/ prefix under no provider: the name is kept as typed, and its prefix
+            // becomes the provider, the way a span with that name is looked up.
             assertThat(afterByRowId.values()).containsExactlyInAnyOrder(
                     JsonUtils.getJsonNodeFromString("""
                             {"model": "%s", "provider": "openai", "kind": "fixed",
                              "input_price": "0.0000000001", "output_price": "8"}""".formatted(model)),
                     JsonUtils.getJsonNodeFromString("""
-                            {"model": "%s", "provider": "bifrost", "kind": "alias",
+                            {"model": "bifrost/%s", "provider": "bifrost", "kind": "alias",
                              "alias_of": {"model": "%s", "provider": "openai"}}""".formatted(model, model)));
         }
     }
