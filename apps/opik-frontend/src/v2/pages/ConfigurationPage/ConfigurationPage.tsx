@@ -21,9 +21,13 @@ const ConfigurationPage = () => {
     (state) => state.CollaboratorsTabTrigger,
   );
   const CollaboratorsTab = usePluginsStore((state) => state.CollaboratorsTab);
+  // Only the Comet plugin installs the Members tab. Inside Comet, prices are set on EM's admin page, so this tab is
+  // for self-hosted Opik only.
+  const isInsideComet = Boolean(CollaboratorsTab);
   const isModelPricesEnabled = useIsFeatureEnabled(
     FeatureToggleKeys.MODEL_PRICES_ENABLED,
   );
+  const isCostCenterShown = isModelPricesEnabled && !isInsideComet;
 
   useEffect(() => {
     if (!tab) {
@@ -34,7 +38,7 @@ const ConfigurationPage = () => {
   // Fall back at render time instead of rewriting the URL: toggles read false until they load, so a redirect would
   // drop a valid ?tab=cost-center link on every page load.
   const visibleTab =
-    tab === CONFIGURATION_TABS.COST_CENTER && !isModelPricesEnabled
+    tab === CONFIGURATION_TABS.COST_CENTER && !isCostCenterShown
       ? DEFAULT_TAB
       : tab;
 
@@ -63,7 +67,7 @@ const ConfigurationPage = () => {
             >
               AI Providers
             </TabsTrigger>
-            {isModelPricesEnabled && (
+            {isCostCenterShown && (
               <TabsTrigger
                 variant="underline"
                 value={CONFIGURATION_TABS.COST_CENTER}
@@ -98,7 +102,7 @@ const ConfigurationPage = () => {
             <AIProvidersTab />
           </TabsContent>
 
-          {isModelPricesEnabled && (
+          {isCostCenterShown && (
             <TabsContent value={CONFIGURATION_TABS.COST_CENTER}>
               <CostCenterTab />
             </TabsContent>
