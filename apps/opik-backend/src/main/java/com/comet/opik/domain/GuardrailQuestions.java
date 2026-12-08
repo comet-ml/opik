@@ -96,6 +96,11 @@ public final class GuardrailQuestions {
      * evaluated together: change one, re-evaluate them all. In Presidio {@code NRP} means nationality, religious or
      * political group; the policy UI reuses the key for vehicle registration plates, and the question wording is what
      * the model reads.
+     * <p>
+     * Three of these classes are accepted but not offered: {@code BANK_ACCOUNT} and {@code GOVERNMENT_ID} (precision
+     * too low at the recall we target), and {@code NRP} (evaluated on UK plates only). The policy form and the docs
+     * leave them out, but the policies and validations APIs take them, so a caller or an existing policy that names
+     * one is still checked. Offering one again is a change on the frontend, the docs and the SDK docstring only.
      */
     static final Map<String, PiiQuestion> PII_QUESTIONS = Map.ofEntries(
             Map.entry("PERSON", new PiiQuestion(
