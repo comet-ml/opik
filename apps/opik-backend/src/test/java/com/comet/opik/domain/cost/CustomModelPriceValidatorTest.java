@@ -542,19 +542,23 @@ class CustomModelPriceValidatorTest {
     }
 
     private static Stream<Arguments> rowsThatAreTheSameOnceNormalized() {
+        String sameSpans = "Row 1 already prices 'gpt-5-mini' on 'openai'; both match spans whose model, without the"
+                + " part before its first '/', is 'gpt-5-mini'";
         return Stream.of(
-                Arguments.of(row("model", "GPT-5-MINI", "provider", "OpenAI", "kind", "fixed", "input_price", 1)),
-                Arguments.of(row("model", "openai/gpt-5-mini", "kind", "fixed", "input_price", 1)));
+                Arguments.of(row("model", "gpt-5-mini", "provider", "openai", "kind", "fixed", "input_price", 2),
+                        "Row 1 already prices 'gpt-5-mini' on 'openai'"),
+                Arguments.of(row("model", "GPT-5-MINI", "provider", "OpenAI", "kind", "fixed", "input_price", 1),
+                        sameSpans),
+                Arguments.of(row("model", "openai/gpt-5-mini", "kind", "fixed", "input_price", 1), sameSpans));
     }
 
     @ParameterizedTest
     @MethodSource("rowsThatAreTheSameOnceNormalized")
-    void validateRejectsRowsThatAreTheSameOnceNormalized(Map<String, Object> second) {
+    void validateRejectsRowsThatAreTheSameOnceNormalized(Map<String, Object> second, String message) {
         var result = validate(row("model", "gpt-5-mini", "provider", "openai", "kind", "fixed", "input_price", 1),
                 second);
 
-        assertResult(result, rejected(List.of(problem(1, "model", Code.DUPLICATE_ROW,
-                "Row 1 already prices 'gpt-5-mini' on 'openai'"))));
+        assertResult(result, rejected(List.of(problem(1, "model", Code.DUPLICATE_ROW, message))));
     }
 
     @Test
@@ -567,7 +571,8 @@ class CustomModelPriceValidatorTest {
                 row("model", "other/LOCAL/" + model, "provider", "ollama:local", "kind", "fixed", "input_price", 2));
 
         assertResult(result, rejected(List.of(problem(1, "model", Code.DUPLICATE_ROW,
-                "Row 1 already prices 'custom-llm/local/%s' on 'ollama:local'".formatted(model))),
+                ("Row 1 already prices 'custom-llm/local/%s' on 'ollama:local'; both match spans whose model, without"
+                        + " the part before its first '/', is 'local/%s'").formatted(model, model))),
                 problem(0, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
                 problem(0, "model", Code.NO_BASE,
                         NO_BASE_MESSAGE.formatted("custom-llm/local/" + model, "'ollama:local'"))));

@@ -138,11 +138,10 @@ public class CustomModelPriceValidator {
             if (parsed.isEmpty()) {
                 continue;
             }
-            ParsedRow first = firstRowByKey.putIfAbsent(keyOf(parsed.get().price()), parsed.get());
+            RowKey key = keyOf(parsed.get().price());
+            ParsedRow first = firstRowByKey.putIfAbsent(key, parsed.get());
             if (first != null) {
-                errors.add(problem(index, MODEL, Code.DUPLICATE_ROW, "Row %d already prices '%s' on %s"
-                        .formatted(first.index() + 1, first.price().modelName(),
-                                describeProvider(first.price().provider()))));
+                errors.add(duplicateRow(index, first, parsed.get().price().modelName(), key));
                 continue;
             }
             parsedRows.add(parsed.get());
@@ -159,6 +158,16 @@ public class CustomModelPriceValidator {
                 .errors(List.copyOf(errors))
                 .warnings(warnings)
                 .build();
+    }
+
+    private Problem duplicateRow(int index, ParsedRow first, String modelName, RowKey key) {
+        String message = "Row %d already prices '%s' on %s".formatted(first.index() + 1, first.price().modelName(),
+                describeProvider(key.provider()));
+        if (!first.price().modelName().equals(modelName)) {
+            message += "; both match spans whose model, without the part before its first '/', is '%s'"
+                    .formatted(key.modelName());
+        }
+        return problem(index, MODEL, Code.DUPLICATE_ROW, message);
     }
 
     private Optional<ParsedRow> parse(int index, JsonNode node, Set<String> invalidRowNames, List<Problem> errors) {
