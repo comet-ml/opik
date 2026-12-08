@@ -18,12 +18,18 @@ const AttachmentThumbnail: React.FC<AttachmentThumbnailProps> = ({
   previewData,
   onExpand,
 }) => {
-  const { type, name, url } = previewData;
+  const { type, name, url, source } = previewData;
   const Icon = ATTACHMENT_ICON_MAP[type];
 
+  // Links from the attachments API are trusted on any storage host (S3, GCS, MinIO, ...).
+  // URLs found in user data are only trusted on this domain or on an Opik S3 attachment path.
   const allowedDomain = useMemo(() => {
-    return isSameDomainUrl(url) || isOpikS3AttachmentUrl(url);
-  }, [url]);
+    return (
+      source === "attachment" ||
+      isSameDomainUrl(url) ||
+      isOpikS3AttachmentUrl(url)
+    );
+  }, [url, source]);
   const showDownload = url.startsWith("data:") || allowedDomain;
 
   const isExpandable =
