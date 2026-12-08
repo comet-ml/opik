@@ -279,7 +279,8 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
             dao.deleteAll(found, workspaceId);
             return new Deleted(found, runs);
         });
-        deleted.ids().forEach(id -> evictCheck(workspaceId, id));
+        // Every id asked for, found or not: a delete retried after one whose eviction failed must still evict.
+        ids.forEach(id -> evictCheck(workspaceId, id));
         // After the rows, best effort: a file left behind is storage to clean, not state.
         trainingService.deleteFiles(deleted.runs());
         log.info("Deleted guardrail models, ids '{}', workspaceId '{}'", deleted.ids(), workspaceId);

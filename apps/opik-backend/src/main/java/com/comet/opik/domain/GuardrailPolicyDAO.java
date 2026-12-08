@@ -116,9 +116,10 @@ public interface GuardrailPolicyDAO {
     @UseStringTemplateEngine
     void deleteRules(@BindList("policyIds") Collection<UUID> policyIds);
 
-    @SqlQuery("SELECT id FROM guardrail_policies WHERE workspace_id = :workspaceId AND id IN (<ids>)")
+    /** The workspace's policies among the ids, their rows held until the transaction ends. */
+    @SqlQuery("SELECT id FROM guardrail_policies WHERE workspace_id = :workspaceId AND id IN (<ids>) FOR UPDATE")
     @UseStringTemplateEngine
-    List<UUID> findIds(@BindList("ids") Collection<UUID> ids, @Bind("workspaceId") String workspaceId);
+    List<UUID> lockAll(@BindList("ids") Collection<UUID> ids, @Bind("workspaceId") String workspaceId);
 
     @SqlUpdate("DELETE FROM guardrail_policies WHERE workspace_id = :workspaceId AND id IN (<ids>)")
     @UseStringTemplateEngine

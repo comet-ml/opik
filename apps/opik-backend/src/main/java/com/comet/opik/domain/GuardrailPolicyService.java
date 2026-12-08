@@ -182,8 +182,10 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
 
         var deleted = template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(GuardrailPolicyDAO.class);
-            // Only this workspace's: rules carry no workspace, so another's policy keeps its rules.
-            var found = dao.findIds(ids, workspaceId);
+            // Only this workspace's: rules carry no workspace, so another's policy keeps its rules. Locked, so the
+            // rows deleted are exactly these and their rules go with them: nothing can delete one, or recreate it
+            // under the same id, between the lock and the end of the transaction.
+            var found = dao.lockAll(ids, workspaceId);
             if (!found.isEmpty()) {
                 dao.deleteAll(found, workspaceId);
                 dao.deleteRules(found);
