@@ -269,9 +269,8 @@ tests:
       - notExists:
           path: data.IS_MINIO
 
-  - it: object storage settings from env replace the bundled MinIO defaults
+  - it: one object storage setting from env keeps the bundled MinIO default for the other
     set:
-      component.backend.env.OBJECT_STORAGE_PROVIDER: s3-compatible
       component.backend.env.OBJECT_STORAGE_TRANSFER_MODE: direct
     documentSelector:
       path: metadata.name

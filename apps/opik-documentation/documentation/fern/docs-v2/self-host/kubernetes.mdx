@@ -297,7 +297,7 @@ component:
 | Value | Behavior | Requirements |
 | --- | --- | --- |
 | `proxy` | The backend uploads and downloads on behalf of clients. | None. |
-| `direct` | SDKs and browsers use presigned URLs and talk to the store themselves. | The store must be reachable from clients, and the bucket needs a CORS configuration that allows the Opik UI origin. |
+| `direct` | SDKs and browsers use presigned URLs and talk to the store themselves. | The store must be reachable from clients, and the bucket needs a CORS configuration that allows the Opik UI origin. Use an `https://` endpoint: a presigned URL grants access to whoever sees it. |
 
 `OBJECT_STORAGE_PROVIDER: aws` uses the endpoint the AWS SDK resolves for `S3_REGION` and ignores `S3_URL`.
 
