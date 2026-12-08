@@ -14,9 +14,19 @@ data:
   AWS_ACCESS_KEY_ID: {{ $.Values.minio.auth.rootUser | quote }}
   AWS_SECRET_ACCESS_KEY: {{ $.Values.minio.auth.rootPassword | quote }}
   S3_URL: "http://opik-minio:9000"
+  {{- /* The bundled MinIO is only reachable inside the cluster, so the backend carries the bytes. */}}
+  {{- if not (hasKey $value.env "OBJECT_STORAGE_PROVIDER") }}
+  OBJECT_STORAGE_PROVIDER: "s3-compatible"
+  {{- end }}
+  {{- if not (hasKey $value.env "OBJECT_STORAGE_TRANSFER_MODE") }}
+  OBJECT_STORAGE_TRANSFER_MODE: "proxy"
+  {{- end }}
   {{- else }}
   AWS_ACCESS_KEY_ID: ""
   AWS_SECRET_ACCESS_KEY: ""
+  {{- /* Deprecated: the backend reads it as aws + direct unless OBJECT_STORAGE_PROVIDER and
+         OBJECT_STORAGE_TRANSFER_MODE are set in env. Kept, and not replaced by the explicit settings,
+         so a parent chart that overrides IS_MINIO keeps working. */}}
   IS_MINIO: "false"
   {{- end }}
   {{- end }}

@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure.aws;
 
 import com.comet.opik.infrastructure.AlertsEventBridgeConfig;
+import com.comet.opik.infrastructure.ObjectStorageProvider;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.S3Config;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
@@ -8,6 +9,7 @@ import com.google.inject.Provides;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.client.Client;
 import lombok.NonNull;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import ru.vyarus.dropwizard.guice.module.support.DropwizardAwareModule;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
@@ -27,6 +29,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Optional;
 
+@Slf4j
 public class AwsModule extends DropwizardAwareModule<OpikConfiguration> {
 
     static final Duration EVENT_BRIDGE_CALL_ATTEMPT_TIMEOUT = Duration.ofSeconds(2);
@@ -45,11 +48,20 @@ public class AwsModule extends DropwizardAwareModule<OpikConfiguration> {
     public S3Client s3Client(@Config("s3Config") S3Config config, @NonNull AwsCredentialsProvider credentialsProvider) {
         Region region = Region.of(config.getS3Region());
 
+        if (config.isDerivedFromMinIOFlag()) {
+            log.warn(
+                    "Object storage settings derived from the deprecated IS_MINIO: provider '{}', transfer mode '{}'. Set OBJECT_STORAGE_PROVIDER and OBJECT_STORAGE_TRANSFER_MODE instead",
+                    config.provider().getValue(), config.transferMode().getValue());
+        } else {
+            log.info("Object storage provider '{}', transfer mode '{}'", config.provider().getValue(),
+                    config.transferMode().getValue());
+        }
+
         var builder = S3Client.builder()
                 .region(region)
                 .credentialsProvider(credentialsProvider);
 
-        if (config.isMinIO()) {
+        if (config.provider() == ObjectStorageProvider.S3_COMPATIBLE) {
             S3Configuration s3Config = S3Configuration.builder()
                     .checksumValidationEnabled(false)
                     .build();
@@ -76,7 +88,7 @@ public class AwsModule extends DropwizardAwareModule<OpikConfiguration> {
                 .region(region)
                 .serviceConfiguration(s3Configuration);
 
-        if (config.isMinIO()) {
+        if (config.provider() == ObjectStorageProvider.S3_COMPATIBLE) {
             builder.endpointOverride(URI.create(config.getS3Url()));
         }
 

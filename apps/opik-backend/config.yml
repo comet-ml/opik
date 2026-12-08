@@ -2006,10 +2006,19 @@ s3Config:
   s3BucketName: ${S3_BUCKET:-'public'}
   # Description: AWS S3 presign url timeout
   preSignUrlTimeoutSec: ${S3_PRESIGN_URL_TIMEOUT:-3600}
-  # Description: Url for local MinIO or Aws
+  # Description: Endpoint of the object storage. Only used when the provider is s3-compatible; must include http:// or https://
   s3Url: ${S3_URL:-http://localhost:9001}
-  # Description: Whether installation uses MinIO or AWS S3
+  # Description: Deprecated, use OBJECT_STORAGE_PROVIDER and OBJECT_STORAGE_TRANSFER_MODE. Only read when one of them is unset:
+  #  true means s3-compatible + proxy, false means aws + direct
   isMinIO: ${IS_MINIO:-true}
+  # Default: derived from IS_MINIO
+  # Description: Object storage API to talk to. Options: aws (endpoint resolved by the SDK, S3_URL ignored),
+  #  s3-compatible (MinIO, Ceph, GCS interoperability, ... reached at S3_URL with path-style addressing)
+  objectStorageProvider: ${OBJECT_STORAGE_PROVIDER:-}
+  # Default: derived from IS_MINIO
+  # Description: How file bytes reach clients. Options: direct (clients use presigned URLs and talk to the object storage,
+  #  which must be reachable from them), proxy (the backend carries the bytes)
+  objectStorageTransferMode: ${OBJECT_STORAGE_TRANSFER_MODE:-}
 
 # Ollie state persistence configuration
 ollieStateConfig:

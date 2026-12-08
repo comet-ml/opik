@@ -77,7 +77,7 @@ class GetAttachmentToolTest {
 
     @Test
     void fetchImageFromMinIOStagesBase64AndConfirms() {
-        when(s3Config.isMinIO()).thenReturn(true);
+        when(s3Config.isProxyTransfer()).thenReturn(true);
         when(attachmentService.getAttachmentInfoByEntity(any(), any(), any()))
                 .thenReturn(Mono.just(List.of(attachment(IMAGE_FILE_NAME, "image/png"))));
         byte[] bytes = {1, 2, 3, 4};
@@ -106,7 +106,7 @@ class GetAttachmentToolTest {
 
         String presignedUrl = "https://s3.example/" + RandomStringUtils.secure().nextAlphanumeric(12) + "?sig="
                 + RandomStringUtils.secure().nextAlphanumeric(16);
-        when(s3Config.isMinIO()).thenReturn(false);
+        when(s3Config.isProxyTransfer()).thenReturn(false);
         when(attachmentService.getAttachmentInfoByEntity(any(), any(), any()))
                 .thenReturn(Mono.just(List.of(attachment(IMAGE_FILE_NAME, "image/png"))));
         when(attachmentService.presignDownloadUrl(any(), eq(WORKSPACE_ID), eq(Duration.ofSeconds(customTtlSeconds))))
@@ -179,7 +179,7 @@ class GetAttachmentToolTest {
 
     @Test
     void fetchFromMinIORejectWhenSizeCapExceeded() {
-        when(s3Config.isMinIO()).thenReturn(true);
+        when(s3Config.isProxyTransfer()).thenReturn(true);
         long overLimit = TraceToolContext.DEFAULT_MAX_INJECTED_BYTES + 1;
         AttachmentInfo bigAttachment = AttachmentInfo.builder()
                 .fileName(IMAGE_FILE_NAME)
@@ -201,7 +201,7 @@ class GetAttachmentToolTest {
 
     @Test
     void fetchFromS3RejectWhenSizeCapExceeded() {
-        when(s3Config.isMinIO()).thenReturn(false);
+        when(s3Config.isProxyTransfer()).thenReturn(false);
         long overLimit = TraceToolContext.DEFAULT_MAX_INJECTED_BYTES + 1;
         AttachmentInfo bigAttachment = AttachmentInfo.builder()
                 .fileName(IMAGE_FILE_NAME)
@@ -230,7 +230,7 @@ class GetAttachmentToolTest {
         long capBytes = 100;
         ctx = TraceToolContext.forThread(WORKSPACE_ID, USER, projectId, capBytes);
 
-        when(s3Config.isMinIO()).thenReturn(true);
+        when(s3Config.isProxyTransfer()).thenReturn(true);
 
         byte[] firstRawBytes = new byte[4]; // 4 bytes → base64 is 8 chars
         AttachmentInfo firstInfo = AttachmentInfo.builder()

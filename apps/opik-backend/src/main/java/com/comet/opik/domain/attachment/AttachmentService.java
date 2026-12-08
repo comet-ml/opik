@@ -55,7 +55,7 @@ public interface AttachmentService {
     void uploadAttachment(AttachmentInfo attachmentInfo, byte[] data, String workspaceId, String userName);
 
     /**
-     * Internal method for backend async uploads - works for both MinIO and S3.
+     * Internal method for backend async uploads - works in both transfer modes.
      * Bypasses the frontend restriction that requires presigned URLs for S3.
      */
     void uploadAttachmentInternal(AttachmentInfo attachmentInfo, byte[] data, String workspaceId, String userName);
@@ -128,8 +128,8 @@ class AttachmentServiceImpl implements AttachmentService {
     public StartMultipartUploadResponse startMultiPartUpload(@NonNull StartMultipartUploadRequest startUploadRequest,
             @NonNull String workspaceId, @NonNull String userName) {
         idGenerator.validateIdNotInFuture(startUploadRequest.entityId(), startUploadRequest.entityType().getValue());
-        if (config.getS3Config().isMinIO()) {
-            return prepareMinIOUploadResponse(startUploadRequest);
+        if (config.getS3Config().isProxyTransfer()) {
+            return prepareProxyUploadResponse(startUploadRequest);
         }
 
         startUploadRequest = startUploadRequest.toBuilder()
@@ -154,9 +154,9 @@ class AttachmentServiceImpl implements AttachmentService {
             @NonNull String userName) {
         idGenerator.validateIdNotInFuture(completeUploadRequest.entityId(),
                 completeUploadRequest.entityType().getValue());
-        // In case of MinIO complete is not needed, file is uploaded directly via BE
-        if (config.getS3Config().isMinIO()) {
-            log.info("Skipping completeMultiPartUpload for MinIO");
+        // In proxy transfer mode complete is not needed, the file is uploaded through the BE
+        if (config.getS3Config().isProxyTransfer()) {
+            log.info("Skipping completeMultiPartUpload for proxy transfer mode");
             return;
         }
 
@@ -177,7 +177,7 @@ class AttachmentServiceImpl implements AttachmentService {
     @Override
     public void uploadAttachment(@NonNull AttachmentInfo attachmentInfo, byte[] data, @NonNull String workspaceId,
             @NonNull String userName) {
-        if (!config.getS3Config().isMinIO()) {
+        if (!config.getS3Config().isProxyTransfer()) {
             log.warn("uploadAttachment is forbidden for S3");
             throw new ClientErrorException(
                     "Direct attachment upload is forbidden for S3, please use multi-part upload with presigned urls",
@@ -189,7 +189,7 @@ class AttachmentServiceImpl implements AttachmentService {
     }
 
     /**
-     * Internal method for backend async uploads - works for both MinIO and S3
+     * Internal method for backend async uploads - works in both transfer modes
      * Does not enforce the presigned URL restriction that applies to frontend uploads
      */
     @Override
@@ -211,7 +211,7 @@ class AttachmentServiceImpl implements AttachmentService {
 
     @Override
     public InputStream downloadAttachment(@NonNull AttachmentInfo attachmentInfo, @NonNull String workspaceId) {
-        if (!config.getS3Config().isMinIO()) {
+        if (!config.getS3Config().isProxyTransfer()) {
             log.warn("downloadAttachment is forbidden for S3");
             throw new ClientErrorException(
                     "Direct attachment download is forbidden for S3, please use presigned url",
@@ -286,8 +286,8 @@ class AttachmentServiceImpl implements AttachmentService {
                             .mimeType(attachment.mimeType())
                             .build();
 
-                    String downloadUrl = config.getS3Config().isMinIO()
-                            ? prepareMinIODownloadUrl(attachmentInfo, baseUrl, workspaceName)
+                    String downloadUrl = config.getS3Config().isProxyTransfer()
+                            ? prepareProxyDownloadUrl(attachmentInfo, baseUrl, workspaceName)
                             : prepareDownloadPresignUrl(attachmentInfo, workspaceId);
 
                     return attachment.toBuilder()
@@ -321,7 +321,7 @@ class AttachmentServiceImpl implements AttachmentService {
                 .orElseGet(() -> tika.detect(infoHolder.fileName()));
     }
 
-    private StartMultipartUploadResponse prepareMinIOUploadResponse(StartMultipartUploadRequest uploadRequest) {
+    private StartMultipartUploadResponse prepareProxyUploadResponse(StartMultipartUploadRequest uploadRequest) {
 
         String baseUrl = decodeBaseUrl(uploadRequest.path());
 
@@ -359,7 +359,7 @@ class AttachmentServiceImpl implements AttachmentService {
         return preSignerService.presignDownloadUrl(key, expiresIn);
     }
 
-    private String prepareMinIODownloadUrl(AttachmentInfo attachmentInfo, String baseUrl, String workspaceName) {
+    private String prepareProxyDownloadUrl(AttachmentInfo attachmentInfo, String baseUrl, String workspaceName) {
         var uri = UriBuilder.fromUri(baseUrl)
                 .path("v1/private/attachment/download")
                 .queryParam("workspace_name", workspaceName)
