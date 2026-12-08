@@ -25,10 +25,12 @@ import software.amazon.awssdk.services.s3.model.Delete;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectResponse;
+import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.s3.model.UploadPartRequest;
 import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 
@@ -56,6 +58,9 @@ public interface FileService {
     InputStream download(String key);
 
     void deleteObjects(Set<String> keys);
+
+    /** The keys under a prefix, every page of them; empty when there are none. */
+    List<String> listKeys(String prefix);
 }
 
 @Slf4j
@@ -221,5 +226,11 @@ class FileServiceImpl implements FileService {
             response.errors()
                     .forEach(error -> log.error("Failed to delete: {}, error: {}", error.key(), error.message()));
         }
+    }
+
+    @Override
+    public List<String> listKeys(@NonNull String prefix) {
+        var request = ListObjectsV2Request.builder().bucket(s3Config.getS3BucketName()).prefix(prefix).build();
+        return s3Client.listObjectsV2Paginator(request).contents().stream().map(S3Object::key).toList();
     }
 }

@@ -213,8 +213,8 @@ class GuardrailsFineTuningEndToEndTest {
     void fineTunedModelFromTrainingToDeletion() {
         var workspace = newWorkspace();
 
-        // The dataset is in the bucket before opik-inference is told about it, with the config and nothing about where
-        // the adapter goes.
+        // The dataset is in the bucket before opik-inference is told about it, named with the adapter's folder beside
+        // it and the prompt as the question.
         var modelId = create(workspace, PROMPT, DATASET);
         var model = get(workspace, modelId);
         var firstRun = model.latestRun();
@@ -227,9 +227,10 @@ class GuardrailsFineTuningEndToEndTest {
                 .withRequestBody(matchingJsonPath("$.org_id", equalTo(workspace.id())))
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(firstRun.id().toString())))
                 .withRequestBody(matchingJsonPath("$.dataset_uri", equalTo(datasetUri(workspace, firstRun.id()))))
-                .withRequestBody(matchingJsonPath("$.config.version", equalTo("1")))
-                .withRequestBody(matchingJsonPath("$.config.prompt", equalTo(PROMPT)))
-                .withRequestBody(notMatching(".*output_uri.*")));
+                .withRequestBody(matchingJsonPath("$.output_uri", equalTo(adapterUri(workspace, firstRun.id()))))
+                .withRequestBody(matchingJsonPath("$.question.type", equalTo("noul")))
+                .withRequestBody(matchingJsonPath("$.question.instructions", equalTo(PROMPT)))
+                .withRequestBody(notMatching(".*\"config\".*")));
 
         // Until a run completes the model serves nothing: neither a policy rule nor a check takes it.
         assertNotUsable(workspace, modelId, NOT_USABLE);
@@ -274,7 +275,9 @@ class GuardrailsFineTuningEndToEndTest {
         wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(secondRunId.toString())))
                 .withRequestBody(matchingJsonPath("$.dataset_uri", equalTo(datasetUri(workspace, secondRunId))))
-                .withRequestBody(matchingJsonPath("$.config.prompt", equalTo(EDITED_PROMPT))));
+                // Its own adapter folder: a run trains its own adapter, whatever dataset it reads.
+                .withRequestBody(matchingJsonPath("$.output_uri", equalTo(adapterUri(workspace, secondRunId))))
+                .withRequestBody(matchingJsonPath("$.question.instructions", equalTo(EDITED_PROMPT))));
         assertThat(get(workspace, modelId).servingRun().id()).isEqualTo(firstRun.id());
         validate(workspace, modelId);
         verifyDecide(EDITED_PROMPT, firstRun.id());
@@ -492,7 +495,11 @@ class GuardrailsFineTuningEndToEndTest {
     }
 
     private static String datasetUri(Workspace workspace, UUID runId) {
-        return "s3://" + BUCKET + "/" + datasetKey(workspace, runId);
+        return "s3://%s/%s".formatted(BUCKET, datasetKey(workspace, runId));
+    }
+
+    private static String adapterUri(Workspace workspace, UUID runId) {
+        return "s3://%s/guardrails/%s/adapters/%s/".formatted(BUCKET, workspace.id(), runId);
     }
 
     private String object(String key) {

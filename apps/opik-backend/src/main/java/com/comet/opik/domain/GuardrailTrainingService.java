@@ -324,8 +324,9 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
             }
             try {
                 storage.deleteDataset(run.workspaceId(), run.id());
+                storage.deleteAdapter(run.workspaceId(), run.id());
             } catch (RuntimeException exception) {
-                log.warn("Could not delete the dataset of guardrail training run, runId '{}', workspaceId '{}'",
+                log.warn("Could not delete the files of guardrail training run, runId '{}', workspaceId '{}'",
                         run.id(), run.workspaceId(), exception);
             }
         }
@@ -410,7 +411,9 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
                 .orgId(run.workspaceId())
                 .runId(run.id())
                 .datasetUri(storage.datasetUri(run.workspaceId(), datasetRunId(run, metadata)))
-                .config(JsonUtils.valueToTree(config))
+                .outputUri(storage.adapterUri(run.workspaceId(), run.id()))
+                // The prompt as the checks ask it, so the adapter learns the question it will be asked.
+                .question(GuardrailQuestions.custom(config.prompt()))
                 .build();
         TrainingRunView view;
         try {

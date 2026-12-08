@@ -66,11 +66,13 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.io.ByteArrayInputStream;
@@ -242,6 +244,10 @@ class GuardrailModelsResourceTest {
 
     private static String datasetKey(Workspace workspace, UUID runId) {
         return "guardrails/%s/datasets/%s/train.jsonl".formatted(workspace.id(), runId);
+    }
+
+    private static String adapterPrefix(Workspace workspace, UUID runId) {
+        return "guardrails/%s/adapters/%s/".formatted(workspace.id(), runId);
     }
 
     private String object(String key) {
@@ -921,10 +927,12 @@ class GuardrailModelsResourceTest {
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString())))
                 .withRequestBody(matchingJsonPath("$.dataset_uri",
                         equalTo("s3://" + BUCKET + "/" + datasetKey(workspace, run.id()))))
-                .withRequestBody(matchingJsonPath("$.config.version", equalTo("1")))
-                .withRequestBody(matchingJsonPath("$.config.prompt", equalTo(configFor(name).prompt())))
-                // Where the model is kept is opik-inference's: nothing about it is sent.
-                .withRequestBody(notMatching(".*output_uri.*")));
+                // The adapter's folder is this side's too; the question is the prompt as a check asks it.
+                .withRequestBody(matchingJsonPath("$.output_uri",
+                        equalTo("s3://%s/%s".formatted(BUCKET, adapterPrefix(workspace, run.id())))))
+                .withRequestBody(matchingJsonPath("$.question.type", equalTo("noul")))
+                .withRequestBody(matchingJsonPath("$.question.instructions", equalTo(configFor(name).prompt())))
+                .withRequestBody(notMatching(".*\"config\".*")));
     }
 
     @Test
@@ -1336,16 +1344,19 @@ class GuardrailModelsResourceTest {
     }
 
     @Test
-    @DisplayName("Deleting a model removes its runs' datasets")
+    @DisplayName("Deleting a model removes its runs' datasets and adapters")
     void deleteRemovesTheFiles() {
         var workspace = newWorkspace();
         var id = create(workspace, newName());
         var first = get(workspace, id).latestRun().id();
         // Ended by a plain write, so its dataset stays, as one a failed delete left behind would.
         move(workspace, getRun(workspace, id, first), COMPLETED);
+        // What the trainer leaves in the adapter's folder; the files are its own.
+        var adapterFile = "%sadapter_model.safetensors".formatted(adapterPrefix(workspace, first));
+        s3.putObject(PutObjectRequest.builder().bucket(BUCKET).key(adapterFile).build(), RequestBody.fromString("x"));
         var second = retrain(workspace, id);
         assertThat(keys("guardrails/%s/".formatted(workspace.id())))
-                .containsExactlyInAnyOrder(datasetKey(workspace, first), datasetKey(workspace, second));
+                .containsExactlyInAnyOrder(datasetKey(workspace, first), adapterFile, datasetKey(workspace, second));
 
         try (var response = request(workspace, "/" + id).delete()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);

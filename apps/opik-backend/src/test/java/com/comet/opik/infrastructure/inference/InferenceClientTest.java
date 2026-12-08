@@ -7,6 +7,7 @@ import com.comet.opik.infrastructure.OpikConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.MappingBuilder;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
@@ -68,8 +69,9 @@ class InferenceClientTest {
     private static final String TRAINING_RUNS_STATUS_PATH = "/v1/training/runs/status";
     private static final UUID RUN_ID = UUID.fromString("019ad4f0-3c11-7e52-8a3f-6b2d9c1e4a01");
     private static final String TRAINING_RUN_CANCEL_PATH = TRAINING_RUNS_PATH + "/" + RUN_ID + "/cancel";
-    private static final String DATASET_URI = "s3://opik-bucket/guardrails/workspace-1/datasets/" + RUN_ID
-            + "/train.jsonl";
+    private static final String DATASET_URI = "s3://opik-bucket/guardrails/workspace-1/datasets/%s/train.jsonl"
+            .formatted(RUN_ID);
+    private static final String OUTPUT_URI = "s3://opik-bucket/guardrails/workspace-1/adapters/%s/".formatted(RUN_ID);
     /** config-test.yml's inference.retry.maxRetries (2), plus the first attempt. */
     private static final int ATTEMPTS = 3;
     /** config-test.yml's inference.limits.maxStatusJobIds. */
@@ -186,13 +188,14 @@ class InferenceClientTest {
         assertThat(sent.getHeader("Authorization")).isEqualTo("Bearer " + CREDENTIAL);
         var body = json(sent);
         assertThat(InferenceContract.validateEndpoint(InferenceContract.TRAINING_RUNS, "request", body)).isEmpty();
-        // Only what the backend holds, no request_id (the run id names the call) and nothing about where the adapter
-        // goes, which is opik-inference's.
+        // No request_id: the run id names the call. The dataset and the adapter's folder are both the backend's own,
+        // and the question is the model's prompt as a check asks it.
         var expected = NODES.objectNode()
                 .put("org_id", "workspace-1")
                 .put("run_id", RUN_ID.toString())
-                .put("dataset_uri", DATASET_URI);
-        expected.putObject("config").put("version", 1).put("prompt", "Does the text promise a refund?");
+                .put("dataset_uri", DATASET_URI)
+                .put("output_uri", OUTPUT_URI);
+        expected.putObject("question").put("type", "noul").put("instructions", "Does the text promise a refund?");
         assertThat(body).isEqualTo(expected);
     }
 
@@ -217,12 +220,12 @@ class InferenceClientTest {
     }
 
     @Test
-    void submitTrainingRunRejectsAnEmptyConfig() {
-        var request = trainingRunRequest().toBuilder().config(NODES.objectNode()).build();
+    void submitTrainingRunRejectsAnOutputUriThatIsNotAPrefix() {
+        var request = trainingRunRequest().toBuilder().outputUri("s3://opik-bucket/guardrails/adapter").build();
 
         assertThatThrownBy(() -> client.submitTrainingRun(request, later()))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("config");
+                .hasMessageContaining("output URI");
         assertThat(server.getAllServeEvents()).isEmpty();
     }
 
@@ -1061,7 +1064,10 @@ class InferenceClientTest {
                 .orgId("workspace-1")
                 .runId(RUN_ID)
                 .datasetUri(DATASET_URI)
-                .config(NODES.objectNode().put("version", 1).put("prompt", "Does the text promise a refund?"))
+                .outputUri(OUTPUT_URI)
+                .question(Question.NoulQuestion.builder()
+                        .instructions(TextNode.valueOf("Does the text promise a refund?"))
+                        .build())
                 .build();
     }
 
