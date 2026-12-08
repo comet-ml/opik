@@ -290,7 +290,8 @@ class GuardrailsFineTuningEndToEndTest {
         try (var response = request(workspace, MODELS_PATH + "/" + modelId).delete()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_CONFLICT);
             assertThat(response.readEntity(ErrorMessage.class))
-                    .isEqualTo(new ErrorMessage(List.of("Guardrail model is used by a policy rule")));
+                    .isEqualTo(new ErrorMessage(
+                            List.of("Guardrail model is used by a policy rule, id '%s'".formatted(modelId))));
         }
         try (var response = request(workspace, POLICIES_PATH + "/" + policyId).delete()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);

@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
+import com.comet.opik.api.BatchDelete;
 import com.comet.opik.api.GuardrailModel;
 import com.comet.opik.api.GuardrailModel.GuardrailModelPage;
 import com.comet.opik.api.GuardrailModelConfig;
@@ -184,6 +185,24 @@ public class GuardrailModelsResource {
 
         log.info("Deleting guardrail model, id '{}', workspaceId '{}'", id, requestContext.get().getWorkspaceId());
         modelService.delete(id);
+        return Response.noContent().build();
+    }
+
+    @POST
+    @Path("/delete")
+    @Operation(operationId = "deleteGuardrailModels", summary = "Delete guardrail models", description = "Delete guardrail models by id, with their runs: all of them or none. Ids the workspace does not have are skipped", responses = {
+            @ApiResponse(responseCode = "204", description = "No Content"),
+            @ApiResponse(responseCode = "403", description = FORBIDDEN, content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "409", description = "A policy rule uses one of the models, named in the errors; none is deleted", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "503", description = UNAVAILABLE, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE)
+    public Response deleteGuardrailModels(
+            @RequestBody(content = @Content(schema = @Schema(implementation = BatchDelete.class))) @NotNull @Valid BatchDelete batch) {
+        checkAccess();
+
+        log.info("Deleting guardrail models, count '{}', workspaceId '{}'", batch.ids().size(),
+                requestContext.get().getWorkspaceId());
+        modelService.delete(batch.ids());
         return Response.noContent().build();
     }
 
