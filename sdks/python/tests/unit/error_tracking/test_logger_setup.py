@@ -1,5 +1,7 @@
 import logging
 
+import sentry_sdk
+
 from opik.error_tracking import logger_setup
 
 
@@ -15,14 +17,14 @@ def test_singleton_sentry_handlers():
     assert len(test_logger.handlers) == 1
 
     # Add sentry handlers, there are two of them
-    logger_setup.setup_sentry_error_handlers(test_logger)
+    logger_setup.setup_sentry_error_handlers(test_logger, sentry_sdk.get_client())
 
     assert len(test_logger.handlers) == 3
     # Make sure the existing handler wasn't removed
     assert base_handler in test_logger.handlers
 
     # Sentry handlers are already present
-    logger_setup.setup_sentry_error_handlers(test_logger)
+    logger_setup.setup_sentry_error_handlers(test_logger, sentry_sdk.get_client())
 
     assert len(test_logger.handlers) == 3
     # Make sure the existing handler wasn't removed

@@ -1,5 +1,4 @@
 from typing import Optional
-import sentry_sdk
 from .error_filtering import sentry_filter_chain
 from .types import Event, Hint
 from .. import environment, environment_details
@@ -35,11 +34,8 @@ def _add_extra_details(event: Event) -> None:
     opik_sdk_context = environment_details.collect_context_once()
     tags = environment_details.collect_tags_once()
 
-    scope = sentry_sdk.get_current_scope()
-    scope.set_context("opik-sdk-context", opik_sdk_context)
-    scope.set_tags(tags)
-
-    # Also write to event because sometimes sentry ignores the scope (TODO: understand why)
+    # Written to the event only: the scope is shared with the host application and
+    # would carry these into its events once it initializes its own Sentry client.
     event["contexts"]["opik-sdk-context"] = opik_sdk_context
     event["tags"] = {**event.get("tags", {}), **tags}
 

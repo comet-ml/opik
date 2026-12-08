@@ -8,13 +8,11 @@ import opik.exceptions
 from opik.rest_api.core import api_error
 
 
-def register_flush_hook() -> None:
-    client = sentry_sdk.Hub.current.client
-    if client is not None:
-        atexit.register(client.flush, timeout=2.0)
+def register_flush_hook(opik_sentry_client: sentry_sdk.client.BaseClient) -> None:
+    atexit.register(opik_sentry_client.flush, timeout=2.0)
 
 
-def register_exception_hook() -> None:
+def register_exception_hook(opik_sentry_client: sentry_sdk.client.BaseClient) -> None:
     original_exception_hook = sys.excepthook
 
     def exception_hook(
@@ -22,18 +20,10 @@ def register_exception_hook() -> None:
         exception_value: BaseException,
         traceback: Optional[TracebackType],
     ) -> Any:
-        client = sentry_sdk.Hub.current.client
-        if client is None:
-            return original_exception_hook(exception_type, exception_value, traceback)
-
-        is_opik_related = False
-
-        if isinstance(
+        # The host application may have initialized its own Sentry client since.
+        if sentry_sdk.get_client() is opik_sentry_client and isinstance(
             exception_value, (opik.exceptions.OpikException, api_error.ApiError)
         ):
-            is_opik_related = True
-
-        if is_opik_related:
             sentry_sdk.capture_exception(error=exception_value)
 
         return original_exception_hook(exception_type, exception_value, traceback)
