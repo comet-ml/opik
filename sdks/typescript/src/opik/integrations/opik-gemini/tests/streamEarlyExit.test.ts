@@ -15,7 +15,10 @@ const chunks = [
   },
 ];
 
-const setup = (failAfter?: number) => {
+const setup = ({
+  failAfter,
+  failFirstSpan = false,
+}: { failAfter?: number; failFirstSpan?: boolean } = {}) => {
   const spans: Array<Record<string, any>> = [];
   const traceUpdates: Array<Record<string, any>> = [];
   const source = { closed: false };
@@ -42,6 +45,10 @@ const setup = (failAfter?: number) => {
     trace() {
       return {
         span(data: Record<string, any>) {
+          if (failFirstSpan && spans.length === 0) {
+            spans.push({ failed: true });
+            throw new Error("span failed");
+          }
           spans.push(data);
           return { span() {} };
         },
@@ -105,7 +112,7 @@ describe("trackGemini stream read only in part", () => {
   });
 
   it("logs only the error span when the stream itself fails", async () => {
-    const { spans, traceUpdates, stream } = setup(1);
+    const { spans, traceUpdates, stream } = setup({ failAfter: 1 });
     const received: unknown[] = [];
 
     await expect(async () => {
@@ -118,5 +125,34 @@ describe("trackGemini stream read only in part", () => {
     expect(spans).toHaveLength(1);
     expect(spans[0].errorInfo.message).toBe("stream failed");
     expect(traceUpdates).toHaveLength(0);
+  });
+
+  it("records a span failure on early exit without replacing the break", async () => {
+    const { spans, traceUpdates, source, stream } = setup({
+      failFirstSpan: true,
+    });
+
+    for await (const chunk of await stream()) {
+      expect(chunk).toBe(chunks[0]);
+      break;
+    }
+
+    expect(source.closed).toBe(true);
+    expect(spans).toHaveLength(2);
+    expect(spans[1].errorInfo.message).toBe("span failed");
+    expect(traceUpdates).toHaveLength(0);
+  });
+
+  it("still throws a span failure after a full read", async () => {
+    const { spans, stream } = setup({ failFirstSpan: true });
+
+    await expect(async () => {
+      for await (const chunk of await stream()) {
+        expect(chunk).toBeDefined();
+      }
+    }).rejects.toThrow("span failed");
+
+    expect(spans).toHaveLength(2);
+    expect(spans[1].errorInfo.message).toBe("span failed");
   });
 });

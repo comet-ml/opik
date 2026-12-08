@@ -212,7 +212,7 @@ function wrapAsyncIterable<T>(
     unknown
   > {
     const chunks: unknown[] = [];
-    let failed = false;
+    let finished = false;
 
     try {
       // Iterate through stream
@@ -222,20 +222,34 @@ function wrapAsyncIterable<T>(
         // Yield chunk to caller (pass-through)
         yield rawChunk;
       }
+
+      finished = true;
+      logStreamedSpan(
+        chunks,
+        rootTracer,
+        hasUserProvidedParent,
+        initialObservationData
+      );
     } catch (error) {
-      failed = true;
+      finished = true;
       handleError(error as Error, rootTracer, initialObservationData);
       throw error;
     } finally {
-      // Also runs when the caller stops reading early (`break`, or an error
-      // thrown in its loop body), so the span keeps what was streamed so far.
-      if (!failed) {
-        logStreamedSpan(
-          chunks,
-          rootTracer,
-          hasUserProvidedParent,
-          initialObservationData
-        );
+      // The caller stopped reading early (`break`, or an error thrown in its
+      // loop body): log the span with what was streamed so far. A failure here
+      // is recorded but not thrown, so it does not replace the caller's own
+      // `break` or error.
+      if (!finished) {
+        try {
+          logStreamedSpan(
+            chunks,
+            rootTracer,
+            hasUserProvidedParent,
+            initialObservationData
+          );
+        } catch (error) {
+          handleError(error as Error, rootTracer, initialObservationData);
+        }
       }
     }
   }
