@@ -120,7 +120,8 @@ class PiiPatternsTest {
                 "www.".repeat(size / 4), "bc1" + "q".repeat(size), "0x" + "a".repeat(size),
                 "a@" + "a.".repeat(size / 2),
                 "passport" + " 1".repeat(size / 2), "DEA" + " 1".repeat(size / 2), "call" + " 1".repeat(size / 2),
-                "card " + "4".repeat(size), "account " + "1-".repeat(size / 2));
+                "card " + "4".repeat(size), "account " + "1-".repeat(size / 2), "dea-".repeat(size / 4),
+                "ssn-".repeat(size / 4));
 
         assertTimeoutPreemptively(Duration.ofSeconds(5),
                 () -> texts.forEach(text -> assertThat(PiiPatterns.find(text, ALL)).isNotNull()));

@@ -28,6 +28,16 @@ final class PiiPatterns {
     /** What may sit between a label and its value: "no.", "number" or "#", then a colon, a dash, brackets, "**". */
     private static final String LABEL_SUFFIX = "(?:[\\s*]*+(?:no\\.?|number|num|#))?[\\s:#*().\\-–]*+";
 
+    /**
+     * A labelled value: its first word, then up to six words that start with a digit. Each word is at most 24
+     * characters, so a label whose value fails its check costs a bounded scan: unbounded, "dea-dea-dea-…" rescans the
+     * rest of the text from every label and goes quadratic.
+     */
+    private static String labelledValue(String wordCharacters) {
+        var rest = "[%1$s]{0,23}+(?![%1$s])".formatted(wordCharacters);
+        return "([a-z0-9]" + rest + "(?: [0-9]" + rest + "){0,6}+)";
+    }
+
     // Domains are matched as one flat run and split in code: Java's regex engine recurses once per repetition of a
     // group, so a repeated "(\.label)" overflows the stack on a long dotted run.
     private static final Pattern EMAIL = Pattern.compile("(?<![\\w.%+-])[\\w.%+-]++@([A-Za-z0-9.-]++)");
@@ -59,6 +69,10 @@ final class PiiPatterns {
             .collect(Collectors.toUnmodifiableMap(entry -> entry.substring(0, 2),
                     entry -> Integer.parseInt(entry.substring(2))));
 
+    /**
+     * By shape alone, without the EIP-55 mixed-case checksum: "0x" and exactly 40 hex digits is specific enough, and a
+     * mistyped address is still a wallet address. Single-case addresses, the common form, carry no checksum anyway.
+     */
     private static final Pattern ETHEREUM = Pattern.compile("(?<!\\w)0x[0-9a-fA-F]{40}(?!\\w)");
     private static final Pattern BECH32 = Pattern.compile("(?i)(?<!\\w)(?:bc|ltc|tb)1[02-9ac-hj-np-z]{11,71}(?!\\w)");
     private static final String BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -110,8 +124,7 @@ final class PiiPatterns {
             + "|ni number|nino|ssn|social security (?:number|no\\.?)|my social(?: security)?|social insurance number"
             + "|taxpayer identification|tax id(?:entification)?|itin|tax file number|tfn|aadhaar|uidai"
             + "|permanent account number|pan (?:card|number|no\\.?)|nric|dni|nie|nif|codice fiscale|pesel"
-            + "|documento nacional de identidad)\\b" + LABEL_SUFFIX
-            + "([a-z0-9][a-z0-9.-]*+(?: [0-9][a-z0-9.-]*+){0,6}+)");
+            + "|documento nacional de identidad)\\b" + LABEL_SUFFIX + labelledValue("a-z0-9.-"));
 
     /** Not after a "+": "+655 115.344-5404" is an international phone number. */
     private static final Pattern CARD = Pattern.compile("(?<![\\w+-])[2-6](?:[ .-]?\\d){12,18}(?![\\w-])");
@@ -129,7 +142,7 @@ final class PiiPatterns {
                     + "|(?i:[abcdefghjklmprstux][a-z9]\\d{7}))(?![\\w-])");
     private static final Pattern LABELLED_MEDICAL_LICENSE = Pattern.compile("(?i)\\b(?:dea(?: registration)?"
             + "|medical licen[cs]e|nursing licen[cs]e|rn licen[cs]e|pharmacist licen[cs]e|pharmacy licen[cs]e)\\b"
-            + LABEL_SUFFIX + "([a-z0-9][a-z0-9-]*+(?: [0-9][a-z0-9-]*+){0,6}+)");
+            + LABEL_SUFFIX + labelledValue("a-z0-9-"));
 
     private static final Pattern UK_PLATE = Pattern.compile("\\b[A-Z]{2}\\d{2} ?[A-Z]{3}\\b");
     private static final Pattern LABELLED_PLATE = Pattern.compile("(?i)\\b(?:licen[cs]e plate(?: number| no\\.?)?"
