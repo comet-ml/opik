@@ -1171,6 +1171,21 @@ describe("CostCenterTab", () => {
       expect(screen.getByRole("radio", { name: "Alias" })).toBeInTheDocument();
     });
 
+    it("titles a new model by what is being added", () => {
+      renderTab(ADMIN);
+      const title = () =>
+        screen.getByRole("dialog").querySelector("h2")?.textContent;
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      expect(title()).toBe("New custom model");
+
+      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      expect(title()).toBe("New alias");
+
+      fireEvent.click(screen.getByRole("radio", { name: "Own price" }));
+      expect(title()).toBe("New custom model");
+    });
+
     it("names the provider, with its logo when the app has one", () => {
       renderTab(ADMIN);
 

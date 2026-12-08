@@ -554,7 +554,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   );
   const cacheHint = CACHE_HINTS[unpricedCache.join(",")];
 
-  const title = entry ? entry.model : "New custom model";
+  const title = entry
+    ? entry.model
+    : kind === "alias"
+      ? "New alias"
+      : "New custom model";
   const pinLabel = isPinned ? "Unpin" : "Pin to the top";
   const lastUpdated =
     loaded.row?.last_updated_at ??
