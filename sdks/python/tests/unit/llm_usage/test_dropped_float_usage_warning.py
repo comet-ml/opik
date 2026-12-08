@@ -187,15 +187,19 @@ def test_span__no_float_usage__not_warned(fake_backend, capture_log, usage):
     assert _float_usage_warnings(capture_log) == []
 
 
+@pytest.mark.parametrize(
+    "dump_error",
+    [pydantic_core.PydanticSerializationError("cycle"), RuntimeError("bug")],
+)
 def test_span__provider_usage_cannot_be_dumped__span_logged_without_warning(
-    fake_backend, capture_log, monkeypatch
+    fake_backend, capture_log, monkeypatch, dump_error
 ):
     usage = llm_usage.build_opik_usage_from_unknown_provider(
         {"prompt_tokens": 3, "completion_tokens": 2, "audio_seconds": 1.5}
     )
 
     def fail_dump(*args, **kwargs):
-        raise pydantic_core.PydanticSerializationError("cycle")
+        raise dump_error
 
     monkeypatch.setattr(type(usage.provider_usage), "model_dump", fail_dump)
 
@@ -205,22 +209,47 @@ def test_span__provider_usage_cannot_be_dumped__span_logged_without_warning(
     assert _float_usage_warnings(capture_log) == []
 
 
-def test_span__provider_usage_fails_unexpectedly__error_raised(
-    fake_backend, monkeypatch
+MIXED_KEY_USAGE = {"audio_seconds": 12.5, 3: 4, 7: 1.5}
+
+
+def _unknown_usage_parse_errors(capture_log):
+    return [
+        record
+        for record in capture_log.records
+        if record.getMessage().startswith(
+            "Failed to parse token usage of an unknown provider"
+        )
+    ]
+
+
+def test_span__usage_with_non_string_keys__span_logged_and_float_keys_warned(
+    fake_backend, capture_log
 ):
-    usage = llm_usage.build_opik_usage_from_unknown_provider(
-        {"prompt_tokens": 3, "completion_tokens": 2}
-    )
+    logged_usage = _log_span_and_get_usage(fake_backend, usage=MIXED_KEY_USAGE)
 
-    def fail_dump(*args, **kwargs):
-        raise RuntimeError("bug")
+    assert logged_usage is None
+    assert len(_unknown_usage_parse_errors(capture_log)) == 1
+    [record] = _float_usage_warnings(capture_log)
+    assert "7, audio_seconds" in record.getMessage()
 
-    monkeypatch.setattr(type(usage.provider_usage), "model_dump", fail_dump)
 
-    client = opik.Opik()
-    with pytest.raises(RuntimeError):
-        client.span(name="llm-call", usage=usage)
-    client.end()
+def test_update_current_span__usage_with_non_string_keys__function_and_span_unaffected(
+    fake_backend, capture_log
+):
+    @opik.track(type="llm")
+    def llm_call():
+        opik_context.update_current_span(usage=MIXED_KEY_USAGE)
+        return "done"
+
+    assert llm_call() == "done"
+    opik.flush_tracker()
+
+    [llm_span] = fake_backend.trace_trees[0].spans
+    assert llm_span.name == "llm_call"
+    assert llm_span.usage is None
+    assert len(_unknown_usage_parse_errors(capture_log)) == 1
+    [record] = _float_usage_warnings(capture_log)
+    assert "7, audio_seconds" in record.getMessage()
 
 
 def _usage_via_trace_span(client, usage):

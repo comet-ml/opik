@@ -1,9 +1,7 @@
 import logging
 import os
 import threading
-from typing import Any, Optional, cast, Union, Dict
-
-import pydantic_core
+from typing import Any, Optional, cast, Union, Dict, List
 
 from ..types import BatchFeedbackScoreDict
 from ..validation import feedback_score as feedback_score_validator
@@ -35,7 +33,10 @@ def _is_already_backend_format(usage: Dict[str, Any]) -> bool:
     This is used to detect usage data from exports that should be passed through
     without reprocessing.
     """
-    return any(key.startswith(_ORIGINAL_USAGE_PREFIX) for key in usage.keys())
+    return any(
+        isinstance(key, str) and key.startswith(_ORIGINAL_USAGE_PREFIX)
+        for key in usage.keys()
+    )
 
 
 def validate_and_parse_usage(
@@ -104,19 +105,14 @@ def warn_once_if_float_usage_dropped(
     if _dropped_float_usage_reported:
         return
 
-    source = _usage_as_dict(usage)
-    if source is None:
+    try:
+        dropped = _dropped_float_keys(usage, parsed_usage or {})
+    except Exception:
+        # A diagnostic must never fail the span or the user's code, whatever the
+        # usage holds (cycles, unreadable extras).
+        LOGGER.debug("Dropped float usage check failed", exc_info=True)
         return
 
-    float_values = _float_values(source)
-    if not float_values:
-        return
-
-    dropped = sorted(
-        key
-        for key, value in float_values.items()
-        if not _float_kept(key, value, parsed_usage or {})
-    )
     if not dropped:
         return
 
@@ -128,6 +124,24 @@ def warn_once_if_float_usage_dropped(
     LOGGER.warning(logging_messages.FLOAT_USAGE_VALUES_DROPPED, ", ".join(dropped))
 
 
+def _dropped_float_keys(usage: Any, parsed_usage: Dict[str, int]) -> List[str]:
+    source = _usage_as_dict(usage)
+    if source is None:
+        return []
+
+    flat = dict_utils.flatten_dict(d=source, parent_key="", delim=".")
+    # Top-level keys are whatever the caller used, so an int key must not break
+    # the sort or the message.
+    float_values = {
+        str(key): value for key, value in flat.items() if isinstance(value, float)
+    }
+    return sorted(
+        key
+        for key, value in float_values.items()
+        if not _float_kept(key, value, parsed_usage)
+    )
+
+
 def _usage_as_dict(usage: Any) -> Optional[Dict[str, Any]]:
     if isinstance(usage, dict):
         return usage
@@ -135,28 +149,9 @@ def _usage_as_dict(usage: Any) -> Optional[Dict[str, Any]]:
     if isinstance(usage, llm_usage.OpikUsage):
         # The typed token fields are ints already; floats can only ride on the
         # provider usage (as extras), which flattens under ``original_usage.``.
-        try:
-            return usage.provider_usage.model_dump()
-        except pydantic_core.PydanticSerializationError:
-            # An extra that can't be dumped, such as a cycle: the warning is
-            # skipped rather than failing the span over a log line.
-            LOGGER.debug(
-                "Unreadable provider usage, float check skipped", exc_info=True
-            )
-            return None
+        return usage.provider_usage.model_dump()
 
     return None
-
-
-def _float_values(usage: Dict[str, Any]) -> Dict[str, float]:
-    try:
-        flat = dict_utils.flatten_dict(d=usage, parent_key="", delim=".")
-    except RecursionError:
-        # Cyclic or very deep input: parsing already reports it, and a warning is
-        # not worth a second traceback.
-        return {}
-
-    return {key: value for key, value in flat.items() if isinstance(value, float)}
 
 
 def _float_kept(key: str, value: float, parsed: Dict[str, int]) -> bool:
