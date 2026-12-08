@@ -342,12 +342,6 @@ the pod. REGION is left out when empty so the backend resolves it from the ARN o
 {{- fail (printf "clickhouse.backupServer.env.%s is set by clickhouse.backupServer.clickhouseUser; remove it" $name) -}}
 {{- end -}}
 {{- end -}}
-{{- if not $bu.networks -}}
-{{- fail "clickhouse.backupServer.clickhouseUser.networks is empty; list the networks the backup user may log in from" -}}
-{{- end -}}
-{{- if not (concat ($bu.grants | default list) ($bu.additionalGrants | default list)) -}}
-{{- fail "clickhouse.backupServer.clickhouseUser.grants and additionalGrants are both empty; a users.xml user without grants holds every privilege" -}}
-{{- end -}}
 {{- if and (not .Values.clickhouse.adminUser.useSecret.enabled) (not $bu.password) -}}
 {{- fail "clickhouse.backupServer.clickhouseUser.password is required unless clickhouse.adminUser.useSecret.enabled" -}}
 {{- end -}}
@@ -358,30 +352,36 @@ true
 {{- end -}}
 {{- end -}}
 
-{{- define "opik.clickhouse.backupUser.secretName" -}}
-{{ include "opik.name" . }}-{{ .Values.clickhouse.backupServer.clickhouseUser.secretname | default .Values.clickhouse.adminUser.secretname }}
-{{- end -}}
-
-{{- define "opik.clickhouse.backupUser.secretKey" -}}
-{{- $bu := .Values.clickhouse.backupServer.clickhouseUser -}}
-{{ $bu.password_key | default (printf "%s_pass" $bu.username) }}
-{{- end -}}
-
 {{/*
-The backup user's grants: base and additional, plus the integration tables' while the sidecar creates them
-and the restore grants while a restore job exists.
+One ClickHouse user's <user>/<setting> entries. Keys: context, name, networks; secret {secretname, password_key},
+or password when the key is present (nil renders null); optional profile, settings, grants. extraGrants join the
+grants after their empty check, so conditional lists can't satisfy it. what and role name the user in errors.
 */}}
-{{- define "opik.clickhouse.backupUser.grants" -}}
-{{- $bu := .Values.clickhouse.backupServer.clickhouseUser -}}
-{{- $grants := concat ($bu.grants | default list) ($bu.additionalGrants | default list) -}}
-{{- /* The values clickhouse-backup's env parsing reads as true. */ -}}
-{{- if has (toString (index (.Values.clickhouse.backupServer.env | default dict) "API_CREATE_INTEGRATION_TABLES")) (list "1" "t" "T" "true" "TRUE" "True") -}}
-{{- $grants = concat $grants ($bu.integrationTablesGrants | default list) -}}
-{{- end -}}
-{{- if .Values.clickhouse.backup.restore.createJob -}}
-{{- $grants = concat $grants ($bu.restoreGrants | default list) -}}
-{{- end -}}
-{{- include "opik.clickhouse.renderGrants" (dict "grants" $grants "what" "clickhouse.backupServer.clickhouseUser" "context" $) -}}
+{{- define "opik.clickhouse.user" -}}
+{{- $name := .name -}}
+{{- if .secret }}
+{{ $name }}/k8s_secret_password: {{ include "opik.name" .context }}-{{ .secret.secretname }}/{{ .secret.password_key }}
+{{- else if hasKey . "password" }}
+{{ $name }}/password: {{ .password | quote }}
+{{- end }}
+{{- with .profile }}
+{{ $name }}/profile: {{ . }}
+{{- end }}
+{{- range $key, $value := .settings }}
+{{ $name }}/{{ $key }}: {{ $value }}
+{{- end }}
+{{- if not .networks }}
+{{- fail (printf "%s.networks is empty; list the networks the %s user may log in from" .what .role) }}
+{{- end }}
+{{ $name }}/networks/ip:
+{{- toYaml .networks | nindent 2 }}
+{{- if hasKey . "grants" }}
+{{- if not .grants }}
+{{- fail (printf "%s.grants and additionalGrants are both empty; a users.xml user without grants holds every privilege" .what) }}
+{{- end }}
+{{ $name }}/grants/query:
+{{- include "opik.clickhouse.renderGrants" (dict "grants" (concat .grants (.extraGrants | default list)) "what" .what "context" .context) | nindent 2 }}
+{{- end }}
 {{- end -}}
 
 {{/*

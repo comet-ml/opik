@@ -120,6 +120,15 @@ tests:
       - failedTemplate:
           errorPattern: "grants and additionalGrants are both empty"
 
+  - it: refuses empty grants while the restore grants are added
+    set:
+      clickhouse.backupServer.clickhouseUser.grants: []
+      clickhouse.backup.restore.createJob: true
+      clickhouse.backup.restore.backupName: backup-1
+    asserts:
+      - failedTemplate:
+          errorPattern: "grants and additionalGrants are both empty"
+
   - it: refuses a non-boolean enabled
     set:
       clickhouse.backupServer.clickhouseUser.enabled: "false"
