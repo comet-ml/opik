@@ -59,7 +59,7 @@ Detects sensitive personal information such as names, addresses, email addresses
 
 **What you configure**
 
-- **Personal data to block** — which categories to look for: person names, email addresses, phone numbers, postal addresses, credit and debit card numbers, IBANs, IP addresses, URLs, cryptocurrency wallet addresses, vehicle registration plates, and medical license numbers. Values are detected in any format, such as digits separated by spaces or dots, or spelled out in words.
+- **Personal data to block** — which categories to look for: person names, email addresses, phone numbers, postal addresses, credit and debit card numbers, IBANs, IP addresses, URLs, cryptocurrency wallet addresses, and US medical license numbers (such as DEA numbers). Values are detected in any format, such as digits separated by spaces or dots, or spelled out in words.
 
 _Values whose format can be confirmed exactly, such as an email address, a web link, an IP address, a card number or an IBAN with valid check digits, or a wallet address with a valid checksum, fail the check at once. Otherwise each category is one yes-or-no question to a small language model._
 
@@ -175,7 +175,7 @@ Each rule type has a matching class, taking the same settings the UI exposes:
 
 | Rule | Class | Arguments |
 | --- | --- | --- |
-| PII | `PII` | `entities` (any of `PERSON`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `LOCATION`, `CREDIT_CARD`, `IBAN_CODE`, `IP_ADDRESS`, `URL`, `CRYPTO`, `NRP`, `MEDICAL_LICENSE`) |
+| PII | `PII` | `entities` (any of `PERSON`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `LOCATION`, `CREDIT_CARD`, `IBAN_CODE`, `IP_ADDRESS`, `URL`, `CRYPTO`, `MEDICAL_LICENSE` (US)) |
 | Topic | `Topic` | `restricted_topics`, `allowed_topics` |
 | Prompt injection | `PromptInjection` | none |
 | LLM judge | `LLMJudge` | `name`, `instructions`, `model` |

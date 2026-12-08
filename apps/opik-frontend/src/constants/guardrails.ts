@@ -144,8 +144,9 @@ export const GuardrailExecutionScopeTagVariantMap: Record<
 };
 
 /**
- * The PII classes offered for a policy, in the order the form lists them. The backend also accepts BANK_ACCOUNT and
- * GOVERNMENT_ID, which are not offered yet; a policy that holds one keeps it (the form lists it with the others).
+ * The PII classes offered for a policy, in the order the form lists them. The backend also accepts BANK_ACCOUNT,
+ * GOVERNMENT_ID and NRP, which are not offered yet; a policy that holds one keeps it (the form lists it with the
+ * others).
  */
 export const POLICY_PII_ENTITIES: PiiSupportedEntities[] = [
   PiiSupportedEntities.PERSON,
@@ -157,7 +158,6 @@ export const POLICY_PII_ENTITIES: PiiSupportedEntities[] = [
   PiiSupportedEntities.IP_ADDRESS,
   PiiSupportedEntities.URL,
   PiiSupportedEntities.CRYPTO,
-  PiiSupportedEntities.NRP,
   PiiSupportedEntities.MEDICAL_LICENSE,
 ];
 
@@ -175,6 +175,6 @@ export const PIIEntitiesLabelMap: Partial<
   [PiiSupportedEntities.PERSON]: "Name",
   [PiiSupportedEntities.GOVERNMENT_ID]: "Government ID",
   [PiiSupportedEntities.CRYPTO]: "Cryptocurrency",
-  [PiiSupportedEntities.MEDICAL_LICENSE]: "Medical license",
+  [PiiSupportedEntities.MEDICAL_LICENSE]: "Medical license (US)",
   [PiiSupportedEntities.URL]: "URL",
 };

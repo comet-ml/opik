@@ -18,8 +18,8 @@ class PII(rule.Rule):
         Args:
             entities: Classes of personal data to detect, any of "PERSON", "EMAIL_ADDRESS",
                 "PHONE_NUMBER", "LOCATION" (postal address), "CREDIT_CARD", "IBAN_CODE",
-                "IP_ADDRESS", "URL", "CRYPTO" (wallet address), "NRP" (vehicle registration plate)
-                and "MEDICAL_LICENSE".
+                "IP_ADDRESS", "URL", "CRYPTO" (wallet address) and "MEDICAL_LICENSE" (US medical
+                license, such as a DEA number).
         """
         self._entities = entities
 
