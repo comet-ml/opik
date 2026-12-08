@@ -686,6 +686,34 @@ describe("CostCenterTab", () => {
         expect(shownModels()).toEqual(["gpt-4o", "gpt-4o-mini"]),
       );
     });
+
+    it.each([
+      ["model", "acme-finetune-llama-3-70b-instruct-v3"],
+      ["provider", "acme-internal-gateway-eu-west"],
+    ])("shows a long %s name in full in a tooltip", async (_, name) => {
+      listState.current = {
+        ...LIST,
+        rows: [
+          ...LIST.rows,
+          {
+            model: "acme-finetune-llama-3-70b-instruct-v3",
+            provider: "acme-internal-gateway-eu-west",
+            kind: "fixed",
+            input_price: "1",
+          },
+        ],
+      };
+      renderTab(ADMIN);
+
+      const cell = within(
+        rowOf("acme-finetune-llama-3-70b-instruct-v3"),
+      ).getByText(name);
+      expect(cell).toHaveClass("truncate");
+
+      fireEvent.mouseEnter(cell);
+
+      await waitFor(() => expect(screen.getAllByText(name)).toHaveLength(2));
+    });
   });
 
   describe("note column", () => {
@@ -1605,6 +1633,143 @@ describe("CostCenterTab", () => {
       expect(saveButton).toBeEnabled();
     });
 
+    it("removes an override, note and all, once every price is back on the built-in one", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Reset Input to the built-in price",
+        }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
+      expect(sentRows().map((row: { model: string }) => row.model)).toEqual([
+        "acme-llama-70b",
+        "team-model",
+      ]);
+    });
+
+    it("can't save only a note on a built-in model", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o-mini");
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Checked with the vendor" },
+      });
+
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+    });
+
+    it("asks for a price when a new model of a built-in price has only a note", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const provider = screen.getByLabelText("Provider");
+      fireEvent.focus(provider);
+      fireEvent.change(provider, { target: { value: "openai" } });
+      fireEvent.blur(provider);
+      typeModelName("gpt-4o-mini");
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Checked with the vendor" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+      expect(screen.getByText("Set at least one price")).toBeVisible();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
+    describe("a price that looks per token", () => {
+      const PER_TOKEN = "0.0000025";
+      const popup = () =>
+        screen.queryByRole("dialog", { name: "Possibly per token?" });
+
+      it("is flagged once the field loses focus and converts to per 1M on request", async () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o-mini");
+        fireEvent.change(priceInput("Input"), { target: { value: PER_TOKEN } });
+        expect(
+          screen.getByRole("button", { name: "Input: possibly per token" }),
+        ).toBeVisible();
+        expect(popup()).toBeNull();
+
+        fireEvent.blur(priceInput("Input"));
+
+        expect(await screen.findByText("$2.50 / 1M tok")).toBeVisible();
+        fireEvent.click(
+          within(popup()!).getByRole("button", { name: "Convert" }),
+        );
+
+        expect(priceInput("Input")).toHaveValue("2.5");
+        expect(popup()).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: "Input: possibly per token" }),
+        ).toBeNull();
+      });
+
+      it("can be kept as typed, and the flag stays off for that value", async () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o-mini");
+        fireEvent.change(priceInput("Input"), { target: { value: PER_TOKEN } });
+        fireEvent.click(
+          screen.getByRole("button", { name: "Input: possibly per token" }),
+        );
+        fireEvent.click(
+          within(
+            await screen.findByRole("dialog", { name: "Possibly per token?" }),
+          ).getByRole("button", { name: "Keep as is" }),
+        );
+
+        expect(priceInput("Input")).toHaveValue(PER_TOKEN);
+        expect(popup()).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: "Input: possibly per token" }),
+        ).toBeNull();
+        fireEvent.blur(priceInput("Input"));
+        expect(popup()).toBeNull();
+      });
+
+      it("doesn't hold up the save", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun),
+        );
+        renderTab(ADMIN);
+
+        openRow("gpt-4o-mini");
+        fireEvent.change(priceInput("Input"), { target: { value: PER_TOKEN } });
+        fireEvent.blur(priceInput("Input"));
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(sentRows().at(-1)).toMatchObject({
+          model: "gpt-4o-mini",
+          input_price: PER_TOKEN,
+        });
+      });
+
+      it("isn't flagged at $0", () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o-mini");
+        fireEvent.change(priceInput("Input"), { target: { value: "0" } });
+        fireEvent.blur(priceInput("Input"));
+
+        expect(
+          screen.queryByRole("button", { name: "Input: possibly per token" }),
+        ).toBeNull();
+        expect(popup()).toBeNull();
+      });
+    });
+
     describe("a name_normalized warning", () => {
       const NAME_NOTES = [
         [
@@ -2086,6 +2251,56 @@ describe("CostCenterTab", () => {
       await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
       expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
       expect(screen.queryByTestId("model-price-warnings")).toBeNull();
+    });
+
+    it("saves an alias on a custom provider without asking about it", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun, [
+          {
+            row: 2,
+            field: "provider",
+            code: "provider_unpriced",
+            message: "No built-in price is filed under 'gateway'",
+          },
+          {
+            row: 2,
+            field: "model",
+            code: "no_base",
+            message: "No built-in price for 'team-model' on gateway",
+          },
+        ]),
+      );
+      renderTab(ADMIN);
+
+      openRow("team-model");
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Our gateway's name for Sonnet" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
+      expect(screen.queryByRole("button", { name: "Save anyway" })).toBeNull();
+    });
+
+    it("shows a provider problem under the Provider field, not in a banner", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      typeModelName("acme-finetune-v3");
+      const provider = screen.getByLabelText("Provider");
+      fireEvent.focus(provider);
+      fireEvent.change(provider, { target: { value: "p".repeat(256) } });
+      fireEvent.blur(provider);
+      fireEvent.change(priceInput("Input"), { target: { value: "2" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+      const problem = screen.getByText("At most 255 characters");
+      expect(problem.parentElement).toContainElement(provider);
+      expect(problem.closest("[role=alert]")).toBeNull();
+      expect(provider).toHaveClass("border-destructive");
+      expect(screen.queryByText("Empty = any provider")).toBeNull();
+      expect(mutateAsync).not.toHaveBeenCalled();
     });
 
     it("treats a typed Any provider as the empty provider", async () => {

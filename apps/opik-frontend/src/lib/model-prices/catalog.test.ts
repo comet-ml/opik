@@ -733,10 +733,10 @@ describe("saving one model", () => {
     expect(describePerToken("abc", undefined)).toBe("");
   });
 
-  it("lets a custom price save without asking about unpriced providers", () => {
+  it("never asks to confirm an unpriced provider or a missing built-in price", () => {
     const warnings = [
       { row: 0, field: "provider", code: "provider_unpriced", message: "a" },
-      { row: 0, field: null, code: "no_base", message: "b" },
+      { row: 0, field: "model", code: "no_base", message: "b" },
       {
         row: 0,
         field: "input_price",
@@ -745,11 +745,10 @@ describe("saving one model", () => {
       },
       { row: 0, field: "model", code: "shadows_builtin", message: "d" },
     ];
-    expect(blockingWarnings(warnings, true).map((w) => w.code)).toEqual([
+    expect(blockingWarnings(warnings).map((w) => w.code)).toEqual([
       "price_out_of_range",
       "shadows_builtin",
     ]);
-    expect(blockingWarnings(warnings, false)).toHaveLength(4);
   });
 
   it("never asks to confirm a name_normalized note", () => {
@@ -757,10 +756,7 @@ describe("saving one model", () => {
       { row: 0, field: "model", code: "name_normalized", message: "a" },
       { row: 0, field: "model", code: "shadows_builtin", message: "b" },
     ];
-    expect(blockingWarnings(warnings, false).map((w) => w.code)).toEqual([
-      "shadows_builtin",
-    ]);
-    expect(blockingWarnings(warnings, true).map((w) => w.code)).toEqual([
+    expect(blockingWarnings(warnings).map((w) => w.code)).toEqual([
       "shadows_builtin",
     ]);
   });

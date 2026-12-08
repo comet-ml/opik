@@ -1,4 +1,5 @@
 import {
+  looksPerToken,
   parseBuiltInPrices,
   parseLiteLlmUpload,
   perMillionToPerToken,
@@ -25,6 +26,20 @@ describe("price units", () => {
     expect(perMillionToPerToken("1.2.3")).toBe("");
     expect(perMillionToPerToken("abc")).toBe("");
     expect(perMillionToPerToken("-5")).toBe("");
+  });
+
+  it.each([
+    ["0.0000025", true],
+    [" 0.000999 ", true],
+    ["0.001", false],
+    ["2.5", false],
+    ["0", false],
+    ["0.000", false],
+    ["-0.0000025", false],
+    ["", false],
+    ["abc", false],
+  ])("says whether %j looks like a per-token price", (value, expected) => {
+    expect(looksPerToken(value)).toBe(expected);
   });
 });
 

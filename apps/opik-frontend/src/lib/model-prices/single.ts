@@ -272,10 +272,10 @@ export const errorsForRow = (
     };
   });
 
-const NOT_BLOCKING_FOR_CUSTOM_PRICES = new Set([
-  "provider_unpriced",
-  "no_base",
-]);
+// A model or provider with no built-in price is what a custom model or a
+// custom provider is, so asking to confirm it would come on every save of one,
+// own price or alias alike.
+const NOT_BLOCKING = new Set(["provider_unpriced", "no_base"]);
 
 // Says which spans a row prices ("saved as X" on older backends). It comes on
 // every save of a name with a "/", so asking to confirm it would never stop.
@@ -286,12 +286,9 @@ export const isInformational = (warning: ModelPriceProblem) =>
 
 export const blockingWarnings = (
   warnings: ModelPriceProblem[],
-  isCustomPrice: boolean,
 ): ModelPriceProblem[] =>
   warnings.filter(
-    (warning) =>
-      !isInformational(warning) &&
-      !(isCustomPrice && NOT_BLOCKING_FOR_CUSTOM_PRICES.has(warning.code)),
+    (warning) => !isInformational(warning) && !NOT_BLOCKING.has(warning.code),
   );
 
 const OUT_OF_RANGE = /^(\S+) per 1M tokens is far from the built-in ([^:\s]+)/;

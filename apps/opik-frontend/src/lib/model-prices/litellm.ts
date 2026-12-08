@@ -30,6 +30,20 @@ export const perMillionToPerToken = (perMillion?: string | null): string => {
   return shiftLeft(canonical, 6);
 };
 
+// No model bills less than a tenth of a cent per 1M tokens, while a per-token
+// price ($0.000002) always falls below it, so such a value was almost surely
+// typed in the wrong unit. Zero stays a valid free price.
+const LOWEST_PER_MILLION_PRICE = 0.001;
+
+export const looksPerToken = (value?: string | null): boolean => {
+  const canonical = canonicalPrice(value);
+  if (!canonical || !isDecimal(canonical)) {
+    return false;
+  }
+  const price = Number(canonical);
+  return price > 0 && price < LOWEST_PER_MILLION_PRICE;
+};
+
 type JsonObject = Record<string, unknown>;
 
 const isObject = (value: unknown): value is JsonObject =>
