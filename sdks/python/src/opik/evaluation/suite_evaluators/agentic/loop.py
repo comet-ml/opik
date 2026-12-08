@@ -286,7 +286,7 @@ def _emit_telemetry(
         f"{name}={count}"
         for name, count in sorted(telemetry.tool_calls_by_name.items())
     )
-    LOGGER.info(
+    LOGGER.debug(
         "Agentic loop finished: rounds=%d, tool_calls=[%s], duplicates=%d",
         telemetry.rounds,
         tool_breakdown,
