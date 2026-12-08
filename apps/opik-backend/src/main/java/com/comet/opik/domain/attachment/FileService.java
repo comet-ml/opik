@@ -61,6 +61,16 @@ public interface FileService {
 
     /** The keys under a prefix, every page of them; empty when there are none. */
     List<String> listKeys(String prefix);
+
+    // The same, in a bucket of the caller's naming rather than s3Config's: the same region and credentials.
+
+    PutObjectResponse upload(String bucket, String key, byte[] data, String contentType);
+
+    InputStream download(String bucket, String key);
+
+    void deleteObjects(String bucket, Set<String> keys);
+
+    List<String> listKeys(String bucket, String prefix);
 }
 
 @Slf4j
@@ -160,8 +170,15 @@ class FileServiceImpl implements FileService {
     @Override
     @WithSpan
     public PutObjectResponse upload(@NonNull String key, @NonNull byte[] data, @NonNull String contentType) {
+        return upload(s3Config.getS3BucketName(), key, data, contentType);
+    }
+
+    @Override
+    @WithSpan
+    public PutObjectResponse upload(@NonNull String bucket, @NonNull String key, @NonNull byte[] data,
+            @NonNull String contentType) {
         PutObjectRequest putRequest = PutObjectRequest.builder()
-                .bucket(s3Config.getS3BucketName())
+                .bucket(bucket)
                 .key(key)
                 .contentType(contentType)
                 .build();
@@ -195,8 +212,13 @@ class FileServiceImpl implements FileService {
 
     @Override
     public InputStream download(@NonNull String key) {
+        return download(s3Config.getS3BucketName(), key);
+    }
+
+    @Override
+    public InputStream download(@NonNull String bucket, @NonNull String key) {
         GetObjectRequest getObjectRequest = GetObjectRequest.builder()
-                .bucket(s3Config.getS3BucketName())
+                .bucket(bucket)
                 .key(key)
                 .build();
 
@@ -211,13 +233,18 @@ class FileServiceImpl implements FileService {
     @Override
     @WithSpan
     public void deleteObjects(@NonNull Set<String> keys) {
+        deleteObjects(s3Config.getS3BucketName(), keys);
+    }
+
+    @Override
+    public void deleteObjects(@NonNull String bucket, @NonNull Set<String> keys) {
         List<ObjectIdentifier> objectsToDelete = keys.stream()
                 .map(key -> ObjectIdentifier.builder().key(key).build())
                 .toList();
 
         for (List<ObjectIdentifier> partition : ListUtils.partition(objectsToDelete, DELETE_BATCH_SIZE)) {
             DeleteObjectsRequest deleteRequest = DeleteObjectsRequest.builder()
-                    .bucket(s3Config.getS3BucketName())
+                    .bucket(bucket)
                     .delete(Delete.builder().objects(partition).build())
                     .build();
 
@@ -230,7 +257,12 @@ class FileServiceImpl implements FileService {
 
     @Override
     public List<String> listKeys(@NonNull String prefix) {
-        var request = ListObjectsV2Request.builder().bucket(s3Config.getS3BucketName()).prefix(prefix).build();
+        return listKeys(s3Config.getS3BucketName(), prefix);
+    }
+
+    @Override
+    public List<String> listKeys(@NonNull String bucket, @NonNull String prefix) {
+        var request = ListObjectsV2Request.builder().bucket(bucket).prefix(prefix).build();
         return s3Client.listObjectsV2Paginator(request).contents().stream().map(S3Object::key).toList();
     }
 }

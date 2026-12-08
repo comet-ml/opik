@@ -220,6 +220,11 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
     private GuardrailModelCheck requireUsableModel(String workspaceId, int index, UUID modelId) {
         var path = "%s.%s".formatted(path(index), GuardrailQuestions.MODEL_ID);
         var model = modelService.findForCheck(workspaceId, modelId);
+        if (model != null && model.servingRunId() != null && model.servingAdapterUri() == null) {
+            // Cached before the adapter's folder was part of the entry: read it again, once.
+            modelService.evictCheck(workspaceId, modelId);
+            model = modelService.findForCheck(workspaceId, modelId);
+        }
         if (model == null) {
             throw GuardrailModelRules.notFound(path);
         }

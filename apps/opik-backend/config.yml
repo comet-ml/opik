@@ -3437,11 +3437,15 @@ guardrailsTrainingDataset:
 
 # How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsFineTuningEnabled
 guardrailsTraining:
+  # Default: s3Config's bucket
+  # Description: The bucket a training run's files live in, when it is not s3Config's: the one this deployment's
+  #   opik-inference admits through its training_s3_prefixes. Same region and credentials as s3Config
+  bucket: ${GUARDRAILS_TRAINING_BUCKET:-}
   # Default: guardrails/
-  # Description: The key prefix, in s3Config's bucket, of a training run's dataset, which this side writes at
-  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit. opik-inference admits it through this
-  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>; the adapter it trains is written where
-  #   opik-inference chooses
+  # Description: The key prefix, in that bucket, of a training run's dataset, which this side writes at
+  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit, and of the adapter the run trains, which
+  #   opik-inference writes at <prefix><workspace_id>/adapters/<run_id>/. opik-inference admits both through this
+  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>
   storagePrefix: ${GUARDRAILS_TRAINING_STORAGE_PREFIX:-guardrails/}
   # Default: 30s
   # Description: How often the runs in flight are polled on opik-inference, one replica at a time

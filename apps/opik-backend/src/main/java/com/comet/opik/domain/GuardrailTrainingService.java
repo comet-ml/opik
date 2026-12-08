@@ -332,9 +332,15 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
             }
             try {
                 storage.deleteDataset(run.workspaceId(), run.id());
+            } catch (RuntimeException exception) {
+                log.warn("Could not delete the dataset of guardrail training run, runId '{}', workspaceId '{}'",
+                        run.id(), run.workspaceId(), exception);
+            }
+            // Whatever became of the dataset: the two are independent files.
+            try {
                 storage.deleteAdapter(run.workspaceId(), run.id());
             } catch (RuntimeException exception) {
-                log.warn("Could not delete the files of guardrail training run, runId '{}', workspaceId '{}'",
+                log.warn("Could not delete the adapter of guardrail training run, runId '{}', workspaceId '{}'",
                         run.id(), run.workspaceId(), exception);
             }
         }

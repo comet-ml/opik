@@ -46,7 +46,8 @@ public record GuardrailsTrainingConfig(
         @NotNull @MinDuration(value = 1, unit = TimeUnit.MINUTES) @MaxDuration(value = 30, unit = TimeUnit.DAYS) Duration acceptDeadline,
         @NotNull @MinDuration(value = 1, unit = TimeUnit.SECONDS) @MaxDuration(value = 5, unit = TimeUnit.MINUTES) Duration callDeadline,
         @Min(1) @Max(10) int maxAttempts,
-        boolean pollEnabled) {
+        boolean pollEnabled,
+        String bucket) {
 
     @JsonIgnore
     @AssertTrue(message = "guardrailsTraining.storagePrefix must be a folder: ending in '/', not starting with one") public boolean isStoragePrefixAFolder() {
