@@ -213,6 +213,41 @@ class TestEvaluatorValidation:
         assert result is not None
         assert result == []
 
+    @pytest.mark.parametrize(
+        "assertions",
+        ["Response is polite", ["Response is polite", 1]],
+        ids=["string", "non_string_item"],
+    )
+    def test_resolve_evaluators__assertions_not_list_of_strings__raises_type_error(
+        self, assertions
+    ):
+        with pytest.raises(
+            TypeError, match="suite-level assertions must be a list of strings"
+        ):
+            validators.resolve_evaluators(
+                assertions=assertions,
+                evaluators=None,
+                context="suite-level assertions",
+            )
+
+    def test_sync__file_with_string_global_assertions__raises_type_error(
+        self, tmp_path
+    ):
+        sync_file = tmp_path / "suite.json"
+        sync_file.write_text(
+            json.dumps({"global_assertions": "The agent is polite.", "items": []})
+        )
+        mock_dataset = _create_mock_dataset()
+        suite = test_suite.TestSuite(
+            name="test_suite",
+            dataset_=mock_dataset,
+        )
+
+        with pytest.raises(TypeError, match="must be a list of strings"):
+            suite.sync(sync_file)
+
+        assert mock_dataset.mock_calls == []
+
 
 class TestValidateSuiteItems:
     def test_valid_items__passes(self):

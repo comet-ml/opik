@@ -48,7 +48,8 @@ def resolve_evaluators(
 
     Raises:
         ValueError: If both assertions and evaluators are provided.
-        TypeError: If any evaluator is not an LLMJudge instance.
+        TypeError: If assertions is not a list of strings, or if any evaluator
+            is not an LLMJudge instance.
     """
     if assertions is not None and evaluators is not None:
         raise ValueError(
@@ -58,6 +59,12 @@ def resolve_evaluators(
         )
 
     if assertions is not None:
+        # LLMJudge does list(assertions), which would turn a single string into
+        # one assertion per character.
+        if not isinstance(assertions, list) or not all(
+            isinstance(a, str) for a in assertions
+        ):
+            raise TypeError(f"{context} must be a list of strings")
         if not assertions:
             return []
         from opik.evaluation.suite_evaluators import llm_judge
