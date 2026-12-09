@@ -35,6 +35,7 @@ import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.TopicsStage;
+import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.comet.opik.infrastructure.lock.LockService;
@@ -681,33 +682,43 @@ class TopicsDiscoveryJobTest {
             + "verify and second naming calls in turn, each tagged and with its deadline, births the planted theme, "
             + "retires a topic that holds no trace and saves; its labelling pass labels the window and a trace "
             + "vectored after it, as topic on arrival does, and leaves the rows of traces before the window; no line "
-            + "logs trace text or a topic name at DEBUG; a second fire of the night queues nothing")
+            + "logs trace text or a topic name at DEBUG; traces deleted while the update names keep no trace_topics "
+            + "row; a workspace at a stage before nightly gets no update and is refused one by hand; a second fire of "
+            + "the night queues nothing")
     void nightlyUpdate() {
         var today = LocalDate.now(ZoneOffset.UTC);
         var todayStart = today.atStartOfDay(ZoneOffset.UTC).toInstant();
+        var run = opikConfig.getTopics().getRun();
+        var windowFrom = today.minusDays(run.getWindowDays()).atStartOfDay(ZoneOffset.UTC).toInstant();
         var workspaceId = support.enabledWorkspace();
+        var beforeNightly = support.aiLabelsOnlyWorkspace();
+        support.optIn(beforeNightly, TopicsStage.ARRIVAL);
         var projectId = TopicsTestData.newId();
         var small = TopicsTestData.newId();
         var lookedAt = TopicsTestData.newId();
         var running = TopicsTestData.newId();
         var runningRun = TopicsTestData.newId();
-        Flux.just(projectId, small, lookedAt, running)
+        var notNightly = TopicsTestData.newId();
+        Flux.just(projectId, small, lookedAt, running, notNightly)
                 .flatMap(id -> Mono.fromRunnable(() -> {
                     if (id.equals(projectId)) {
                         data.seed(workspaceId, id, 0, FIXTURE.size(), todayStart.minus(Duration.ofDays(1)));
                         return;
                     }
-                    data.seed(workspaceId, id, 0, id.equals(small) ? SMALL : FIXTURE.size(), todayStart);
-                    data.savedList(workspaceId, id, todayStart.minus(Duration.ofDays(1)), FIXTURE.size());
-                    support.markLabelsComplete(workspaceId, id);
-                }).subscribeOn(Schedulers.boundedElastic()), 4)
+                    var workspace = id.equals(notNightly) ? beforeNightly : workspaceId;
+                    data.seed(workspace, id, 0, id.equals(small) ? SMALL : FIXTURE.size(), todayStart);
+                    data.savedList(workspace, id, todayStart.minus(Duration.ofDays(1)), FIXTURE.size());
+                    support.markLabelsComplete(workspace, id);
+                }).subscribeOn(Schedulers.boundedElastic()), 5)
                 .blockLast();
-        // As an earlier plan of tonight and a pod leave them: no entry point holds these states on cue.
+        // As an earlier plan of tonight and a pod leave them: no entry point holds these states on cue. The run starts
+        // in tonight's first minutes, so its heartbeat is fresh and its deadline ahead at both plans below, whatever
+        // the wall clock.
         template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(TopicProjectDAO.class);
             dao.markLooked(workspaceId, List.of(lookedAt), today);
             TopicsTestData.startRun(dao, workspaceId, running, runningRun, TopicProject.RunMode.UPDATE,
-                    Instant.now());
+                    todayStart.plus(Duration.ofMinutes(5)));
             return null;
         });
         // No pod runs the hand-started run: end it, as the reconciler would once it is silent.
@@ -724,6 +735,9 @@ class TopicsDiscoveryJobTest {
         var before = data.topics(projectId);
         var retiring = before.getFirst();
         var buildLabels = data.traceTopics(workspaceId, projectId);
+        var deleted = buildLabels.stream().filter(label -> !label.traceCreatedAt().isBefore(windowFrom))
+                .map(TraceTopic::traceId).limit(5).collect(Collectors.toUnmodifiableSet());
+        assertThat(deleted).hasSize(5);
         // Its prototype points along an axis no trace is near, so it holds no trace tonight: no API moves one.
         template.inTransaction(WRITE, handle -> handle.attach(TopicDAO.class).updateTopics(List.of(retiring
                 .toBuilder()
@@ -738,15 +752,31 @@ class TopicsDiscoveryJobTest {
                 .traceId(late.traceId()).traceCreatedAt(late.traceCreatedAt()).topicId(retiring.id())
                 .source(TraceTopic.Source.ARRIVAL).runId(row.listRunId()).build())).block();
         wireMock.resetAll();
-        stubCall("naming", assignAll());
-        stubCall("verify_naming", verifyAnswer());
-        stubCall("naming_new", named());
+        // The naming answer waits while the test deletes traces the update read: as long as that delete takes.
+        stubCall("naming", assignAll(), 1_000);
+        stubCall("verify_naming", verifyAnswer(), 0);
+        stubCall("naming_new", named(), 0);
         var untouched = Map.of(lookedAt, data.topicProject(lookedAt), running, data.topicProject(running),
-                small, data.topicProject(small).toBuilder().lastNight(today).build());
+                small, data.topicProject(small).toBuilder().lastNight(today).build(),
+                notNightly, data.topicProject(notNightly));
         long started = System.nanoTime();
 
         var logs = LogCaptureUtils.logEventsOf(() -> {
             planAt(todayStart.plusSeconds(60));
+            // The update has read its window; while it names the groups, the delete cascade runs for some of them.
+            Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100)).until(() -> !wireMock.findAll(
+                    postRequestedFor(urlEqualTo(GENERATE_PATH))
+                            .withRequestBody(matchingJsonPath("$.request_id", matching(".*:naming"))))
+                    .isEmpty());
+            vectorsDAO.deleteByTraceIds(deleted, projectId)
+                    .then(traceTopicsDAO.deleteByTraceIds(deleted, projectId))
+                    .contextWrite(context -> context.put(RequestContext.WORKSPACE_ID, workspaceId)
+                            .put(RequestContext.USER_NAME, RequestContext.SYSTEM_USER))
+                    .block();
+            assertThat(data.topicProject(projectId)).satisfies(project -> {
+                assertThat(project.runMode()).isEqualTo(TopicProject.RunMode.UPDATE);
+                assertThat(project.runStatus()).isEqualTo(TopicProject.RunStatus.RUNNING);
+            });
             Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId))
                     .satisfies(project -> {
                         assertThat(project.listRunId()).isNotEqualTo(listRun);
@@ -766,7 +796,6 @@ class TopicsDiscoveryJobTest {
                 .map(request -> JsonUtils.getJsonNodeFromString(request.getBodyAsString())).toList();
         assertThat(requests).extracting(request -> request.path("request_id").asText())
                 .containsExactly(update + ":naming", update + ":verify_naming", update + ":naming_new");
-        var run = opikConfig.getTopics().getRun();
         for (var request : requests) {
             var deadline = request.path("request_id").asText().endsWith(":verify_naming")
                     ? run.getVerifyDeadline()
@@ -798,10 +827,9 @@ class TopicsDiscoveryJobTest {
                     assertThat(label.source()).isEqualTo(TraceTopic.Source.RUN);
                     assertThat(label.topicId()).isNotEqualTo(retiring.id());
                 });
+        assertThat(labels).noneMatch(label -> deleted.contains(label.traceId()));
         // The update labels its own window, the windowDays before tonight: the traces of the build's first day are
         // before it and keep the build's rows, whatever topic those name.
-        var windowFrom = today.minusDays(opikConfig.getTopics().getRun().getWindowDays())
-                .atStartOfDay(ZoneOffset.UTC).toInstant();
         assertThat(labels).filteredOn(label -> label.traceCreatedAt().isBefore(windowFrom)).isNotEmpty()
                 .containsExactlyInAnyOrderElementsOf(buildLabels.stream()
                         .filter(label -> label.traceCreatedAt().isBefore(windowFrom)).toList());
@@ -814,6 +842,7 @@ class TopicsDiscoveryJobTest {
         assertThat(logs).noneMatch(line -> line.contains(NEW_THEME))
                 .noneMatch(line -> NIGHTLY.intents().stream().anyMatch(line::contains));
         untouched.forEach((id, expectedRow) -> assertThat(data.topicProject(id)).isEqualTo(expectedRow));
+        assertConflict(support.night(beforeNightly, notNightly, today.toString()), "stage 'nightly'");
         var labelsRun = data.topicProject(projectId).runId();
 
         planAt(todayStart.plusSeconds(120));
@@ -822,11 +851,14 @@ class TopicsDiscoveryJobTest {
         assertThat(sum(metricReader, "topics.nightly.decisions", "workspace_id", workspaceId)).isEqualTo(2);
     }
 
-    /** Answers {@code output} to the call whose request id ends with {@code :tag}, whatever its run. */
-    private void stubCall(String tag, JsonNode output) {
+    /**
+     * Answers {@code output} after {@code delayMillis} to the call whose request id ends with {@code :tag}, whatever
+     * its run.
+     */
+    private void stubCall(String tag, JsonNode output, int delayMillis) {
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH))
                 .withRequestBody(matchingJsonPath("$.request_id", matching(".*:" + tag)))
-                .willReturn(TopicsTestData.answer(output, 0)));
+                .willReturn(TopicsTestData.answer(output, delayMillis)));
     }
 
     /** A naming answer that assigns every group the night can have to the prompt's first live topic. */

@@ -62,6 +62,8 @@ import static org.mockito.Mockito.when;
 class TopicsNightPassTest {
 
     private static final Duration PLAN_BUDGET = Duration.ofMinutes(2);
+    /** Read only: no test changes it, so one load serves every test. */
+    private static final TopicsConfig CONFIG = TestConfigUtils.loadConfigTest().getTopics();
 
     /** A random day; the test config's schedule fires at 02:00 UTC. */
     private final LocalDate night = LocalDate.now(ZoneOffset.UTC).minusDays(RandomUtils.secure().randomInt(1, 3_650));
@@ -82,7 +84,6 @@ class TopicsNightPassTest {
     };
 
     private InMemoryMetricReader reader;
-    private TopicsConfig config;
     private TopicProjectDAO projectDAO;
     private TopicWorkspaceService workspaceService;
     private TopicsDiscoveryCandidates candidates;
@@ -92,7 +93,6 @@ class TopicsNightPassTest {
     @BeforeEach
     void setUp() {
         reader = InMemoryMetricReader.create();
-        config = TestConfigUtils.loadConfigTest().getTopics();
         projectDAO = mock(TopicProjectDAO.class);
         var handle = mock(Handle.class);
         when(handle.attach(TopicProjectDAO.class)).thenReturn(projectDAO);
@@ -130,7 +130,7 @@ class TopicsNightPassTest {
         var workspaceNames = mock(WorkspaceNameService.class);
         when(workspaceNames.nameOrId(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
         lockService = mock(LockService.class);
-        pass = new TopicsNightPass(config, template, workspaceService, candidates,
+        pass = new TopicsNightPass(CONFIG, template, workspaceService, candidates,
                 TopicsMetricsReader.metrics(reader), workspaceNames, projectService, lockService);
     }
 
@@ -154,11 +154,11 @@ class TopicsNightPassTest {
     }
 
     private long big() {
-        return RandomUtils.secure().randomLong(config.getRun().getMinVectors(), 10L * config.getRun().getMinVectors());
+        return RandomUtils.secure().randomLong(CONFIG.getRun().getMinVectors(), 10L * CONFIG.getRun().getMinVectors());
     }
 
     private long small() {
-        return RandomUtils.secure().randomLong(0, config.getRun().getMinVectors());
+        return RandomUtils.secure().randomLong(0, CONFIG.getRun().getMinVectors());
     }
 
     private int plan(Instant now, int free) {
@@ -190,7 +190,7 @@ class TopicsNightPassTest {
         var saved = listed(big());
         rows.put(saved, rows.get(saved).toBuilder().windowUntil(nightStart).build());
         var paused = listed(big());
-        rows.put(paused, rows.get(paused).toBuilder().failedRuns(config.getNightly().getPauseFailures())
+        rows.put(paused, rows.get(paused).toBuilder().failedRuns(CONFIG.getNightly().getPauseFailures())
                 .lastFailedAt(nightStart.minusSeconds(60)).runStatus(TopicProject.RunStatus.FAILED).build());
         var small = listed(small());
         var built = listed(big());
@@ -333,7 +333,7 @@ class TopicsNightPassTest {
         doAnswer(invocation -> Mono.delay(Duration.ofMillis(300)).map(__ -> invocation
                 .<Collection<UUID>>getArgument(1).stream().collect(Collectors.toMap(id -> id, vectors::get))))
                 .when(candidates).windowVectors(eq(workspaceId), anyCollection(), eq(night));
-        var budgetEnd = start.plus(config.getNightly().getBudget().toJavaDuration());
+        var budgetEnd = start.plus(CONFIG.getNightly().getBudget().toJavaDuration());
 
         assertThat(plan(budgetEnd.minusMillis(100), 2)).isZero();
 
@@ -363,7 +363,7 @@ class TopicsNightPassTest {
             + "and the plan that takes the night's end key counts the night finished, once")
     void planAfterTheBudgetEndsTheNightOnce() {
         var notReached = listed(big());
-        var afterBudget = start.plus(config.getNightly().getBudget().toJavaDuration()).plusSeconds(60);
+        var afterBudget = start.plus(CONFIG.getNightly().getBudget().toJavaDuration()).plusSeconds(60);
         var key = new TopicProjectKey(workspaceId, notReached);
         when(projectDAO.findNotReached(List.of(workspaceId), night, start)).thenReturn(List.of(key))
                 .thenReturn(List.of());
@@ -385,7 +385,7 @@ class TopicsNightPassTest {
     @DisplayName("after the budget, a failed count of the night leaves its end key for the next plan, which ends the "
             + "night once")
     void planWhenTheNightCountFailsKeepsTheEndKey() {
-        var afterBudget = start.plus(config.getNightly().getBudget().toJavaDuration()).plusSeconds(60);
+        var afterBudget = start.plus(CONFIG.getNightly().getBudget().toJavaDuration()).plusSeconds(60);
         when(projectDAO.findNotReached(List.of(workspaceId), night, start)).thenReturn(List.of());
         when(projectDAO.countNight(List.of(workspaceId), night, start))
                 .thenThrow(new IllegalStateException(RandomStringUtils.secure().nextAlphanumeric(20)))
@@ -405,7 +405,7 @@ class TopicsNightPassTest {
             + "list that covers the night and a small window, and while a run is in flight")
     void byHand() {
         var paused = listed(big());
-        rows.put(paused, rows.get(paused).toBuilder().failedRuns(config.getNightly().getPauseFailures())
+        rows.put(paused, rows.get(paused).toBuilder().failedRuns(CONFIG.getNightly().getPauseFailures())
                 .lastFailedAt(nightStart.minusSeconds(60)).runStatus(TopicProject.RunStatus.FAILED).build());
         var listless = TopicsTestData.newId();
         rows.put(listless, row(workspaceId, listless).listRunId(null).build());
@@ -423,7 +423,7 @@ class TopicsNightPassTest {
         assertRefused(gone, skipped(gone, "deleted"));
         assertRefused(saved, skipped(saved, "already_saved"));
         assertRefused(small, skipped(small, "small") + ", vectors '%d', minimum '%d'".formatted(vectors.get(small),
-                config.getRun().getMinVectors()));
+                CONFIG.getRun().getMinVectors()));
         assertThatThrownBy(() -> pass.byHand(workspaceId, paused, night, planned -> Mono.empty()).block())
                 .isInstanceOfSatisfying(ConflictException.class, error -> assertThat(message(error))
                         .isEqualTo("Project has a topics run in flight, project '%s'".formatted(paused)));
