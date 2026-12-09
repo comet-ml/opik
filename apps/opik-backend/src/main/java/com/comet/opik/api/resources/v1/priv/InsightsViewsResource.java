@@ -118,7 +118,8 @@ public class InsightsViewsResource {
 
     @GET
     @Operation(operationId = "findInsightsViews", summary = "Find insights views", description = "Find insights views in a workspace", responses = {
-            @ApiResponse(responseCode = "200", description = "Insights view page", content = @Content(schema = @Schema(implementation = DashboardPage.class)))
+            @ApiResponse(responseCode = "200", description = "Insights view page", content = @Content(schema = @Schema(implementation = DashboardPage.class))),
+            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions(WorkspaceUserPermission.DASHBOARD_VIEW)
     @JsonView(Dashboard.View.Public.class)
@@ -138,7 +139,7 @@ public class InsightsViewsResource {
         var dashboardFilters = filtersFactory.newFilters(filters, DashboardFilter.LIST_TYPE_REFERENCE);
         var ids = Optional.ofNullable(idsQueryParam)
                 .filter(param -> !param.isBlank())
-                .map(ParamsValidator::getIds)
+                .map(param -> ParamsValidator.getIds(param, DashboardService.FIND_IDS_MAX_SIZE))
                 .orElse(null);
 
         log.info(
