@@ -129,9 +129,8 @@ public class DashboardResourceClient {
             target = target.queryParam("project_id", projectId);
         }
 
-        if (CollectionUtils.isNotEmpty(ids)) {
-            target = target.queryParam("dashboard_ids",
-                    JsonUtils.writeValueAsString(ids));
+        if (ids != null) {
+            target = target.queryParam("dashboard_ids", JsonUtils.writeValueAsString(ids));
         }
 
         if (CollectionUtils.isNotEmpty(sorting)) {
@@ -151,6 +150,17 @@ public class DashboardResourceClient {
                 return response.readEntity(DashboardPage.class);
             }
             return null;
+        }
+    }
+
+    public int callFindWithIds(String apiKey, String workspaceName, String idsQueryParam) {
+        try (var response = client.target(RESOURCE_PATH.formatted(baseURI))
+                .queryParam("dashboard_ids", idsQueryParam)
+                .request()
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(WORKSPACE_HEADER, workspaceName)
+                .get()) {
+            return response.getStatus();
         }
     }
 

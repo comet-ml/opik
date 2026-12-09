@@ -41,6 +41,7 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
@@ -218,11 +219,42 @@ class InsightsViewsResourceTest {
             insightsViewClient.create(apiKey, workspaceName);
             var dashboardId = dashboardResourceClient.create(apiKey, workspaceName);
 
+            var expected = insightsViewClient.get(viewId, apiKey, workspaceName, HttpStatus.SC_OK);
+
             var page = insightsViewClient.find(apiKey, workspaceName, 1, 10, null, null,
                     Set.of(viewId, dashboardId), null, null, HttpStatus.SC_OK);
 
             assertThat(page.total()).isEqualTo(1);
-            assertThat(page.content()).extracting(Dashboard::id).containsExactly(viewId);
+            assertThat(page.content()).usingRecursiveComparison().isEqualTo(List.of(expected));
+        }
+
+        @Test
+        @DisplayName("Find insights views by an empty ids list returns no views")
+        void findInsightsViewsByEmptyIds() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+            String workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            insightsViewClient.create(apiKey, workspaceName);
+
+            var page = insightsViewClient.find(apiKey, workspaceName, 1, 10, null, null, Set.of(), null, null,
+                    HttpStatus.SC_OK);
+
+            assertThat(page.total()).isZero();
+            assertThat(page.content()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("Find insights views rejects a malformed ids list")
+        void findInsightsViewsByMalformedIds() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+            String workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            assertThat(insightsViewClient.callFindWithIds(apiKey, workspaceName, "[\"not-a-uuid\"]"))
+                    .isEqualTo(HttpStatus.SC_BAD_REQUEST);
         }
 
         @Test

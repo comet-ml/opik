@@ -158,7 +158,7 @@ public interface DashboardDAO {
      * Loads the full row bodies for a page of ids, without an {@code ORDER BY}.
      * <p>
      * The caller re-orders the result by the id list from
-     * {@link #findPageIdsSorted(String, String, UUID, String, String, Map, String, int, int)}, so the
+     * {@link #findPageIdsSorted}, so the
      * JSON {@code config} column never passes through a sort. Callers must skip this call when
      * {@code ids} is empty, as {@code IN ()} is invalid SQL.
      */

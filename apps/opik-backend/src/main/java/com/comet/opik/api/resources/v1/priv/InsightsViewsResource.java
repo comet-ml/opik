@@ -127,7 +127,9 @@ public class InsightsViewsResource {
             @QueryParam("size") @Min(1) @DefaultValue("10") int size,
             @QueryParam("name") @Schema(description = "Filter insights views by name (partial match, case insensitive)") String name,
             @QueryParam("project_id") UUID projectId,
-            @QueryParam("insights_view_ids") @Schema(description = "Filter insights views by a list of ids") String idsQueryParam,
+            @QueryParam("insights_view_ids") @Schema(description = "Filter insights views by a JSON array of ids, at most "
+                    + DashboardService.FIND_IDS_MAX_SIZE
+                    + ". An empty array returns no insights views; omit it to skip the filter") String idsQueryParam,
             @QueryParam("sorting") String sorting,
             @QueryParam("filters") String filters) {
 
@@ -139,8 +141,9 @@ public class InsightsViewsResource {
                 .map(ParamsValidator::getIds)
                 .orElse(null);
 
-        log.info("Finding insights views in workspace '{}', page '{}', size '{}', name '{}', sorting '{}'",
-                workspaceId, page, size, name, sorting);
+        log.info(
+                "Finding insights views in workspace '{}', page '{}', size '{}', name '{}', project_id '{}', ids '{}', sorting '{}'",
+                workspaceId, page, size, name, projectId, ids, sorting);
 
         DashboardPage dashboardPage = service.find(page, size, name, projectId, ids, sortingFields,
                 dashboardFilters, DashboardScope.INSIGHTS);

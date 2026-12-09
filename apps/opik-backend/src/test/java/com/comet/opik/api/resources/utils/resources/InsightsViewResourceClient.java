@@ -32,6 +32,17 @@ public class InsightsViewResourceClient {
     private final ClientSupport client;
     private final String baseURI;
 
+    public int callFindWithIds(String apiKey, String workspaceName, String idsQueryParam) {
+        try (var response = client.target(RESOURCE_PATH.formatted(baseURI))
+                .queryParam("insights_view_ids", idsQueryParam)
+                .request()
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(WORKSPACE_HEADER, workspaceName)
+                .get()) {
+            return response.getStatus();
+        }
+    }
+
     public UUID create(String apiKey, String workspaceName) {
         var dashboard = createPartialInsightsView().build();
         return create(dashboard, apiKey, workspaceName);
@@ -129,9 +140,8 @@ public class InsightsViewResourceClient {
             target = target.queryParam("project_id", projectId);
         }
 
-        if (CollectionUtils.isNotEmpty(ids)) {
-            target = target.queryParam("insights_view_ids",
-                    JsonUtils.writeValueAsString(ids));
+        if (ids != null) {
+            target = target.queryParam("insights_view_ids", JsonUtils.writeValueAsString(ids));
         }
 
         if (CollectionUtils.isNotEmpty(sorting)) {
