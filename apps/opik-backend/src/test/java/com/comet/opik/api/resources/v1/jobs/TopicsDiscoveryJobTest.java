@@ -45,7 +45,11 @@ import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
+import com.github.tomakehurst.wiremock.extension.ResponseTransformerV2;
+import com.github.tomakehurst.wiremock.http.Response;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
+import com.github.tomakehurst.wiremock.stubbing.ServeEvent;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jobs.GuiceJobManager;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
@@ -85,6 +89,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -146,13 +152,14 @@ class TopicsDiscoveryJobTest {
     private final GenericContainer<?> zookeeper = ClickHouseContainerUtils.newZookeeperContainer(false, network);
     private final ClickHouseContainer clickHouse = ClickHouseContainerUtils.newClickHouseContainer(false, network,
             zookeeper);
+    private final HeldAnswer heldAnswer = new HeldAnswer();
     private final WireMockServer wireMock;
 
     @RegisterApp
     private final TestDropwizardAppExtension app;
 
     {
-        wireMock = new WireMockServer(wireMockConfig().dynamicPort());
+        wireMock = new WireMockServer(wireMockConfig().dynamicPort().extensions(heldAnswer));
         wireMock.start();
         TopicsTestContainers.startAndMigrate(redis, mysql, clickHouse, PostCutoverTraces::migrate);
 
@@ -758,10 +765,12 @@ class TopicsDiscoveryJobTest {
                 .traceId(late.traceId()).traceCreatedAt(late.traceCreatedAt()).topicId(retiring.id())
                 .source(TraceTopic.Source.ARRIVAL).runId(row.listRunId()).build())).block();
         wireMock.resetAll();
-        // The naming answer waits while the test deletes traces the update read: as long as that delete takes.
-        stubCall("naming", assignAll(), 1_000);
-        stubCall("verify_naming", verifyAnswer(), 0);
-        stubCall("naming_new", named(), 0);
+        // The naming answer is held while the test deletes traces the update read, until that delete is done.
+        heldAnswer.hold();
+        overrides.onRestore(heldAnswer::release);
+        stubCall("naming", TopicsTestData.answer(assignAll(), 0).withTransformers(HeldAnswer.NAME));
+        stubCall("verify_naming", TopicsTestData.answer(verifyAnswer(), 0));
+        stubCall("naming_new", TopicsTestData.answer(named(), 0));
         var untouched = Map.of(lookedAt, data.topicProject(lookedAt), running, data.topicProject(running),
                 small, data.topicProject(small).toBuilder().lastNight(today).build(),
                 notNightly, data.topicProject(notNightly));
@@ -770,10 +779,7 @@ class TopicsDiscoveryJobTest {
         var logs = LogCaptureUtils.logEventsOf(() -> {
             planAt(todayStart.plusSeconds(60));
             // The update has read its window; while it names the groups, the delete cascade runs for some of them.
-            Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100)).until(() -> !wireMock.findAll(
-                    postRequestedFor(urlEqualTo(GENERATE_PATH))
-                            .withRequestBody(matchingJsonPath("$.request_id", matching(".*:naming"))))
-                    .isEmpty());
+            Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100)).until(heldAnswer::arrived);
             vectorsDAO.deleteByTraceIds(deleted, projectId)
                     .then(traceTopicsDAO.deleteByTraceIds(deleted, projectId))
                     .contextWrite(context -> context.put(RequestContext.WORKSPACE_ID, workspaceId)
@@ -783,6 +789,7 @@ class TopicsDiscoveryJobTest {
                 assertThat(project.runMode()).isEqualTo(TopicProject.RunMode.UPDATE);
                 assertThat(project.runStatus()).isEqualTo(TopicProject.RunStatus.RUNNING);
             });
+            heldAnswer.release();
             Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId))
                     .satisfies(project -> {
                         assertThat(project.listRunId()).isNotEqualTo(listRun);
@@ -854,14 +861,11 @@ class TopicsDiscoveryJobTest {
                 "cache", true, "lane", "batch", "temperature", 0.0);
     }
 
-    /**
-     * Answers {@code output} after {@code delayMillis} to the call whose request id ends with {@code :tag}, whatever
-     * its run.
-     */
-    private void stubCall(String tag, JsonNode output, int delayMillis) {
+    /** Answers {@code answer} to the call whose request id ends with {@code :tag}, whatever its run. */
+    private void stubCall(String tag, ResponseDefinitionBuilder answer) {
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH))
                 .withRequestBody(matchingJsonPath("$.request_id", matching(".*:" + tag)))
-                .willReturn(TopicsTestData.answer(output, delayMillis)));
+                .willReturn(answer));
     }
 
     /** A naming answer that assigns every group the night can have to the prompt's first live topic. */
@@ -981,6 +985,54 @@ class TopicsDiscoveryJobTest {
             return jobManager.getScheduler().getTriggersOfJob(key);
         } catch (SchedulerException exception) {
             throw new IllegalStateException(exception);
+        }
+    }
+
+    /**
+     * Holds the answers of the stubs that name it until the test releases them. WireMock builds an answer on its own
+     * thread before it journals the call, so {@link #arrived()}, not the journal, tells that the call came.
+     */
+    static final class HeldAnswer implements ResponseTransformerV2 {
+
+        static final String NAME = "held-answer";
+
+        private volatile CountDownLatch arrived = new CountDownLatch(0);
+        private volatile CountDownLatch released = new CountDownLatch(0);
+
+        /** Holds the next answer until {@link #release()}. */
+        void hold() {
+            arrived = new CountDownLatch(1);
+            released = new CountDownLatch(1);
+        }
+
+        boolean arrived() {
+            return arrived.getCount() == 0;
+        }
+
+        void release() {
+            released.countDown();
+        }
+
+        @Override
+        public Response transform(Response response, ServeEvent serveEvent) {
+            arrived.countDown();
+            try {
+                // A cap only: the test releases the answer once its race is done, or when it ends.
+                released.await(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+            return response;
+        }
+
+        @Override
+        public String getName() {
+            return NAME;
+        }
+
+        @Override
+        public boolean applyGlobally() {
+            return false;
         }
     }
 }
