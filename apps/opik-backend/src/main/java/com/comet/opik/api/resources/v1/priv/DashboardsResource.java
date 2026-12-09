@@ -129,7 +129,7 @@ public class DashboardsResource {
             @QueryParam("project_id") UUID projectId,
             @QueryParam("dashboard_ids") @Schema(description = "Filter dashboards by a JSON array of ids, at most "
                     + DashboardService.FIND_IDS_MAX_SIZE
-                    + ". An empty array returns no dashboards; omit it to skip the filter") String idsQueryParam,
+                    + ". Set size to at least the number of ids to get them all in one page. An empty array returns no dashboards; omit it to skip the filter") String idsQueryParam,
             @QueryParam("sorting") String sorting,
             @QueryParam("filters") String filters) {
 
@@ -138,7 +138,7 @@ public class DashboardsResource {
         var dashboardFilters = filtersFactory.newFilters(filters, DashboardFilter.LIST_TYPE_REFERENCE);
         var ids = Optional.ofNullable(idsQueryParam)
                 .filter(param -> !param.isBlank())
-                .map(ParamsValidator::getIds)
+                .map(param -> ParamsValidator.getIds(param, DashboardService.FIND_IDS_MAX_SIZE))
                 .orElse(null);
 
         log.info(

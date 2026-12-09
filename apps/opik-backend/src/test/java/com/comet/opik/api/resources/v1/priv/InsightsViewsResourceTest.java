@@ -16,10 +16,12 @@ import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.DashboardResourceClient;
 import com.comet.opik.api.resources.utils.resources.InsightsViewResourceClient;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
+import com.comet.opik.domain.DashboardService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.comet.opik.utils.JsonUtils;
 import com.redis.testcontainers.RedisContainer;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.http.HttpStatus;
@@ -45,6 +47,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
@@ -245,16 +248,26 @@ class InsightsViewsResourceTest {
             assertThat(page.content()).isEmpty();
         }
 
-        @Test
-        @DisplayName("Find insights views rejects a malformed ids list")
-        void findInsightsViewsByMalformedIds() {
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("Find insights views rejects a malformed or too long ids list")
+        void findInsightsViewsByInvalidIds(String idsQueryParam) {
             String apiKey = UUID.randomUUID().toString();
             String workspaceName = "test-workspace-" + UUID.randomUUID();
             String workspaceId = UUID.randomUUID().toString();
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
 
-            assertThat(insightsViewClient.callFindWithIds(apiKey, workspaceName, "[\"not-a-uuid\"]"))
+            assertThat(insightsViewClient.callFindWithIds(apiKey, workspaceName, idsQueryParam))
                     .isEqualTo(HttpStatus.SC_BAD_REQUEST);
+        }
+
+        static Stream<String> findInsightsViewsByInvalidIds() {
+            return Stream.of(
+                    "not-json",
+                    "[\"not-a-uuid\"]",
+                    JsonUtils.writeValueAsString(IntStream.rangeClosed(0, DashboardService.FIND_IDS_MAX_SIZE)
+                            .mapToObj(i -> UUID.randomUUID())
+                            .toList()));
         }
 
         @Test

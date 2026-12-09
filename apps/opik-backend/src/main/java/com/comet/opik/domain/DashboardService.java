@@ -20,7 +20,6 @@ import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
-import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.Response;
@@ -174,10 +173,6 @@ class DashboardServiceImpl implements DashboardService {
     @Override
     public DashboardPage find(int page, int size, String name, UUID projectId, Set<UUID> ids,
             List<SortingField> sortingFields, List<? extends Filter> filters, @NonNull DashboardScope scope) {
-        if (ids != null && ids.size() > FIND_IDS_MAX_SIZE) {
-            throw new BadRequestException(
-                    "The ids filter accepts at most '%d' ids, got '%d'".formatted(FIND_IDS_MAX_SIZE, ids.size()));
-        }
         if (ids != null && ids.isEmpty()) {
             return DashboardPage.empty(page, sortingFactory.getSortableFields());
         }
