@@ -832,7 +832,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 line.field,
               );
               const canReset =
-                type === "override" &&
+                !isOrganizationOnly &&
                 canEdit &&
                 builtInValue &&
                 canonicalPrice(line.value) !== builtInValue;

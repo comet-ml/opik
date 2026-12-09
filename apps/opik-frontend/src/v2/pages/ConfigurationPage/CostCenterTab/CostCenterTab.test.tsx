@@ -2481,6 +2481,25 @@ describe("CostCenterTab", () => {
         ).toBeVisible();
       });
 
+      it("offers Use built-in on a default being priced for the first time too", async () => {
+        const afterTheSavedRows = { ...outOfRange(FAR_FROM_BUILT_IN), row: 3 };
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun, [afterTheSavedRows]),
+        );
+        renderTab(ADMIN);
+        openRow("claude-sonnet-4-5");
+        fireEvent.change(priceInput("Input"), { target: { value: "30" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        fireEvent.click(
+          within(await warningPopup()).getByRole("button", {
+            name: "Use built-in",
+          }),
+        );
+
+        expect(priceInput("Input")).toHaveValue("3");
+      });
+
       it("offers Convert, not Use built-in, for the built-in price typed per token", async () => {
         mutateAsync.mockImplementation(async ({ dryRun }) =>
           replaceResult(dryRun, [
