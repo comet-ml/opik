@@ -7,9 +7,12 @@ import dev.langchain4j.model.googleai.GoogleAiGeminiStreamingChatModel;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import lombok.NonNull;
 import org.mapstruct.AfterMapping;
+import org.mapstruct.BeanMapping;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
+import org.mapstruct.NullValuePropertyMappingStrategy;
+import org.mapstruct.ReportingPolicy;
 import org.mapstruct.factory.Mappers;
 
 import java.time.Duration;
@@ -50,12 +53,22 @@ interface GeminiChatModelMapper {
     @AfterMapping
     default void applyCustomParameters(ChatCompletionRequest request,
             @MappingTarget GoogleAiGeminiChatModel.GoogleAiGeminiChatModelBuilder builder) {
-        AiStudioCustomParameters.from(request.customParameters()).applyTo(builder);
+        applyCustomParameters(AiStudioCustomParameters.from(request.customParameters()), builder);
     }
 
     @AfterMapping
     default void applyCustomParameters(ChatCompletionRequest request,
             @MappingTarget GoogleAiGeminiStreamingChatModel.GoogleAiGeminiStreamingChatModelBuilder builder) {
-        AiStudioCustomParameters.from(request.customParameters()).applyTo(builder);
+        applyCustomParameters(AiStudioCustomParameters.from(request.customParameters()), builder);
     }
+
+    // Generated rather than written out twice: the two builders share their setters through a parent langchain4j
+    // keeps package-private, so no hand-written method can take both. A setting without a setter fails the build.
+    @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, unmappedTargetPolicy = ReportingPolicy.IGNORE, unmappedSourcePolicy = ReportingPolicy.ERROR)
+    void applyCustomParameters(AiStudioCustomParameters customParameters,
+            @MappingTarget GoogleAiGeminiChatModel.GoogleAiGeminiChatModelBuilder builder);
+
+    @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, unmappedTargetPolicy = ReportingPolicy.IGNORE, unmappedSourcePolicy = ReportingPolicy.ERROR)
+    void applyCustomParameters(AiStudioCustomParameters customParameters,
+            @MappingTarget GoogleAiGeminiStreamingChatModel.GoogleAiGeminiStreamingChatModelBuilder builder);
 }

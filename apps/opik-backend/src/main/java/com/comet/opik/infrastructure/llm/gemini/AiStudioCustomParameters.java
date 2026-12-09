@@ -6,15 +6,12 @@ import dev.langchain4j.model.googleai.GeminiHarmBlockThreshold;
 import dev.langchain4j.model.googleai.GeminiHarmCategory;
 import dev.langchain4j.model.googleai.GeminiMediaResolutionLevel;
 import dev.langchain4j.model.googleai.GeminiSafetySetting;
-import dev.langchain4j.model.googleai.GoogleAiGeminiChatModel.GoogleAiGeminiChatModelBuilder;
-import dev.langchain4j.model.googleai.GoogleAiGeminiStreamingChatModel.GoogleAiGeminiStreamingChatModelBuilder;
 import jakarta.annotation.Nullable;
 import jakarta.ws.rs.BadRequestException;
 
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.stream.IntStream;
 
 /**
@@ -73,36 +70,6 @@ record AiStudioCustomParameters(
                         .map(level -> enumValue(GeminiMediaResolutionLevel.class, "mediaResolution", level.toString()))
                         .orElse(null),
                 config.safetySettings().map(AiStudioCustomParameters::toSafetySettings).orElse(null));
-    }
-
-    void applyTo(GoogleAiGeminiChatModelBuilder builder) {
-        Optional.ofNullable(temperature).ifPresent(builder::temperature);
-        Optional.ofNullable(topP).ifPresent(builder::topP);
-        Optional.ofNullable(topK).ifPresent(builder::topK);
-        Optional.ofNullable(seed).ifPresent(builder::seed);
-        Optional.ofNullable(frequencyPenalty).ifPresent(builder::frequencyPenalty);
-        Optional.ofNullable(presencePenalty).ifPresent(builder::presencePenalty);
-        Optional.ofNullable(maxOutputTokens).ifPresent(builder::maxOutputTokens);
-        Optional.ofNullable(stopSequences).ifPresent(builder::stopSequences);
-        Optional.ofNullable(responseLogprobs).ifPresent(builder::responseLogprobs);
-        Optional.ofNullable(logprobs).ifPresent(builder::logprobs);
-        Optional.ofNullable(mediaResolution).ifPresent(builder::mediaResolution);
-        Optional.ofNullable(safetySettings).ifPresent(builder::safetySettings);
-    }
-
-    void applyTo(GoogleAiGeminiStreamingChatModelBuilder builder) {
-        Optional.ofNullable(temperature).ifPresent(builder::temperature);
-        Optional.ofNullable(topP).ifPresent(builder::topP);
-        Optional.ofNullable(topK).ifPresent(builder::topK);
-        Optional.ofNullable(seed).ifPresent(builder::seed);
-        Optional.ofNullable(frequencyPenalty).ifPresent(builder::frequencyPenalty);
-        Optional.ofNullable(presencePenalty).ifPresent(builder::presencePenalty);
-        Optional.ofNullable(maxOutputTokens).ifPresent(builder::maxOutputTokens);
-        Optional.ofNullable(stopSequences).ifPresent(builder::stopSequences);
-        Optional.ofNullable(responseLogprobs).ifPresent(builder::responseLogprobs);
-        Optional.ofNullable(logprobs).ifPresent(builder::logprobs);
-        Optional.ofNullable(mediaResolution).ifPresent(builder::mediaResolution);
-        Optional.ofNullable(safetySettings).ifPresent(builder::safetySettings);
     }
 
     // Google's config holds these as floats, so 0.7 comes back as 0.699999988079071 unless it goes through its text.

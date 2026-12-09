@@ -8,6 +8,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -29,6 +30,15 @@ class GeminiCustomParametersTest {
                 .isEqualTo(Map.of("thinking", Map.of("level", "high")));
         assertThat(GeminiCustomParameters.parse(Map.of("thinking", Map.of("level", "high"))).toJson())
                 .isEqualTo("{}");
+    }
+
+    @Test
+    @DisplayName("a null thinking level is no thinking level")
+    void nullThinkingLevel() {
+        var customParameters = new HashMap<String, Object>();
+        customParameters.put("thinking", null);
+
+        assertThat(GeminiCustomParameters.thinkingOnly(customParameters)).isNull();
     }
 
     static Stream<Arguments> wrongKeys() {

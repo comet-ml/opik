@@ -48,7 +48,7 @@ public class GeminiCustomParameters {
     }
 
     public @Nullable Map<String, Object> thinkingOnly(@Nullable Map<String, Object> customParameters) {
-        if (customParameters == null || !customParameters.containsKey(THINKING)) {
+        if (customParameters == null || customParameters.get(THINKING) == null) {
             return null;
         }
         return Map.of(THINKING, customParameters.get(THINKING));

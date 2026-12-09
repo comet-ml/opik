@@ -1,9 +1,9 @@
 import React from "react";
-import CodeMirror from "@/shared/CodeMirrorEditor/CodeMirrorEditor";
 import { EditorView } from "@codemirror/view";
 import { jsonLanguage } from "@codemirror/lang-json";
 import { Info } from "lucide-react";
 
+import CodeMirror from "@/shared/CodeMirrorEditor/CodeMirrorEditor";
 import PromptModelSettingsTooltipContent from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/PromptModelConfigsTooltipContent";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { useCodemirrorTheme } from "@/hooks/useCodemirrorTheme";
