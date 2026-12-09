@@ -69,6 +69,8 @@ class AiLabelSweepDAO {
 
     // The latest version of each trace in the horizon; created_at is the only time filter and its minmax index does the
     // narrowing. Open traces carry the epoch end_time, not NULL.
+    // Only traces a user logged are eligible (sdk, or unknown from before sources), as Logs and Topics count them. The
+    // rest are the app's own calls, such as online evaluation judges, and their summaries restate our prompts.
     private static final String CANDIDATE_CTES = """
             WITH latest_traces AS (
                 SELECT workspace_id, project_id, id, created_at, end_time, last_updated_at, is_deleted, source
@@ -78,8 +80,6 @@ class AiLabelSweepDAO {
                 ORDER BY workspace_id, project_id, id, last_updated_at DESC
                 LIMIT 1 BY workspace_id, project_id, id
             ),
-            -- Only traces a user logged (sdk, or unknown from before sources), as Logs and Topics count them. The rest
-            -- are the app's own calls, such as online evaluation judges, and their summaries restate our prompts.
             eligible AS (
                 SELECT workspace_id, project_id, id, created_at
                 FROM latest_traces

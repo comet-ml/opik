@@ -117,8 +117,9 @@ class AiLabelSweepDAOTest {
                     .collect(Collectors.toMap(source -> source,
                             source -> trace(workspaceId).source(source.getValue()).build().insert()));
 
-            assertThat(sweep(workspaceId)).extracting(Candidate::traceId)
-                    .containsExactlyInAnyOrder(bySource.get(Source.SDK).id(), legacy.id());
+            assertThat(sweep(workspaceId))
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields("createdAt")
+                    .containsExactlyInAnyOrder(candidate(bySource.get(Source.SDK)), candidate(legacy));
         }
     }
 
@@ -376,6 +377,16 @@ class AiLabelSweepDAOTest {
 
     private List<Candidate> sweep(String workspaceId, List<SweepTask> tasks) {
         return dao().sweep(List.of(workspaceId), tasks, 0, List.of()).collectList().block();
+    }
+
+    private static Candidate candidate(TraceFixture trace) {
+        return Candidate.builder()
+                .workspaceId(trace.workspaceId())
+                .projectId(trace.projectId())
+                .traceId(trace.id())
+                .createdAt(Instant.EPOCH)
+                .missing(Map.of(SUMMARY.name(), 0))
+                .build();
     }
 
     private static String workspace() {
