@@ -22,6 +22,7 @@ public class ClientSupportUtils {
         configCore(client);
         client.getClient().getConfiguration().connectorProvider(new GrizzlyConnectorProvider()); // Required for PATCH:
         // https://github.com/dropwizard/dropwizard/discussions/6431/ Required for PATCH:
+        client.getClient().register(new CloseConnectionAfterBodyFilter());
     }
 
     private void configCore(ClientSupport client) {
