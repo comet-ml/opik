@@ -2603,11 +2603,26 @@ class SpansResourceTest {
             spanResourceClient.batchCreateSpans(List.of(batchSpan), API_KEY, TEST_WORKSPACE);
             spanResourceClient.createSpan(singleSpan, API_KEY, TEST_WORKSPACE);
 
-            var actual = Stream.of(batchSpan, singleSpan)
+            var expectedSpans = List.of(batchSpan, singleSpan);
+            var actualSpans = expectedSpans.stream()
                     .map(span -> spanResourceClient.getById(span.id(), TEST_WORKSPACE, API_KEY))
+                    .toList();
+            var actualPayloads = actualSpans.stream()
                     .map(span -> List.of(span.input().toString(), span.output().toString()))
                     .toList();
-            assertThat(actual).isEqualTo(PayloadCases.storedAsText(payload, 2));
+            assertThat(actualPayloads).isEqualTo(PayloadCases.storedAsText(payload, 2));
+            SpanAssertions.assertSpan(withoutPayload(actualSpans), withoutPayload(expectedSpans), USER);
+        }
+
+        /**
+         * Drops {@code input} and {@code output}, which the test compares as text: the recursive comparison in
+         * {@link SpanAssertions} overflows the stack at the deepest payload's depth.
+         */
+        private List<Span> withoutPayload(List<Span> spans) {
+            return spans.stream()
+                    .map(SpanAssertions.EXCLUDE_FUNCTIONS.get(Span.SpanField.INPUT))
+                    .map(SpanAssertions.EXCLUDE_FUNCTIONS.get(Span.SpanField.OUTPUT))
+                    .toList();
         }
     }
 

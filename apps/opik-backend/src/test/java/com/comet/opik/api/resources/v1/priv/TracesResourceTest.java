@@ -2788,11 +2788,26 @@ class TracesResourceTest {
             traceResourceClient.batchCreateTraces(List.of(batchTrace), API_KEY, TEST_WORKSPACE);
             traceResourceClient.createTrace(singleTrace, API_KEY, TEST_WORKSPACE);
 
-            var actual = Stream.of(batchTrace, singleTrace)
+            var expectedTraces = List.of(batchTrace, singleTrace);
+            var actualTraces = expectedTraces.stream()
                     .map(trace -> traceResourceClient.getById(trace.id(), TEST_WORKSPACE, API_KEY))
+                    .toList();
+            var actualPayloads = actualTraces.stream()
                     .map(trace -> List.of(trace.input().toString(), trace.output().toString()))
                     .toList();
-            assertThat(actual).isEqualTo(PayloadCases.storedAsText(payload, 2));
+            assertThat(actualPayloads).isEqualTo(PayloadCases.storedAsText(payload, 2));
+            TraceAssertions.assertTraces(withoutPayload(actualTraces), withoutPayload(expectedTraces), USER);
+        }
+
+        /**
+         * Drops {@code input} and {@code output}, which the test compares as text: the recursive comparison in
+         * {@link TraceAssertions} overflows the stack at the deepest payload's depth.
+         */
+        private List<Trace> withoutPayload(List<Trace> traces) {
+            return traces.stream()
+                    .map(TraceAssertions.EXCLUDE_FUNCTIONS.get(Trace.TraceField.INPUT))
+                    .map(TraceAssertions.EXCLUDE_FUNCTIONS.get(Trace.TraceField.OUTPUT))
+                    .toList();
         }
     }
 
