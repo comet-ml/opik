@@ -8,7 +8,7 @@ inputs:
     required: false
     default: 'v1.14.2'
   render:
-    description: 'If false, only install helm-docs and put it on PATH'
+    description: 'If false, only install helm-docs (its path is the helm-docs-path output)'
     required: false
     default: 'true'
   chart-search-root:
@@ -91,7 +91,6 @@ runs:
         echo "${sha256}  ${tarball}" | sha256sum -c -
         tar -xzf "${tarball}" -C "${dir}" helm-docs
         "${dir}/helm-docs" --version
-        echo "${dir}" >> "${GITHUB_PATH}"
         echo "helm-docs-path=${dir}/helm-docs" >> "${GITHUB_OUTPUT}"
 
     - name: Render docs
