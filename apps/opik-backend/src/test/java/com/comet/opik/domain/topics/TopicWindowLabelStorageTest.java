@@ -96,6 +96,8 @@ class TopicWindowLabelStorageTest {
     private static final TopicsTestData.Traces TRACES = TopicsTestData.Traces.synthetic(BUILT, NIGHT, 7);
     /** One trace every 72 minutes over the window. */
     private static final int SPREAD = 600;
+    /** A cut pass's deadline: past its first page's insert, which takes well under a second, then the stalled one. */
+    private static final Duration CUT_AFTER = Duration.ofMillis(1500);
     private static final TopicsTestData.Traces SPREAD_TRACES = TopicsTestData.Traces.spread(SPREAD, NIGHT,
             WINDOW_DAYS, 3);
     // The app needs Redis to start; no test here uses it.
@@ -195,7 +197,7 @@ class TopicWindowLabelStorageTest {
         doAnswer(invocation -> calls.incrementAndGet() > 1
                 ? Mono.delay(Duration.ofSeconds(30)).then(Mono.<Long>empty())
                 : invocation.callRealMethod()).when(slow).insert(any());
-        assertThat(label(service(pageOf(1), windowDAO, slow), workspaceId, projectId, Instant.now().plusSeconds(3)))
+        assertThat(label(service(pageOf(1), windowDAO, slow), workspaceId, projectId, Instant.now().plus(CUT_AFTER)))
                 .isEqualTo(LabelPassOutcome.CUT);
         assertThat(calls).hasValueGreaterThan(1);
         var back = id();
@@ -396,14 +398,14 @@ class TopicWindowLabelStorageTest {
                 : invocation.callRealMethod()).when(slow).insert(any());
         var service = service(windowDAO, slow);
 
-        assertThat(label(service, workspaceId, projectId, Instant.now().plusSeconds(3)))
+        assertThat(label(service, workspaceId, projectId, Instant.now().plus(CUT_AFTER)))
                 .isEqualTo(LabelPassOutcome.CUT);
         assertThat(data.rowsOfRun(workspaceId, projectId, runId)).hasSize(PAGE);
 
         var cancelled = service.labelWindow(projectId,
                 Instant.now().plus(Duration.ofMinutes(5)), LabelTrigger.RESUME)
                 .contextWrite(TopicsTestData.context(workspace(workspaceId)))
-                .timeout(Duration.ofSeconds(3)).onErrorResume(
+                .timeout(CUT_AFTER).onErrorResume(
                         error -> Mono.empty())
                 .block();
         assertThat(cancelled).isNull();
@@ -707,7 +709,7 @@ class TopicWindowLabelStorageTest {
                                 : Mono.error(new IllegalStateException("insert failed")))
                         .when(broken).insert(any());
                 outcome = label(service(config, windowDAO, broken), workspaceId, projectId,
-                        Instant.now().plusSeconds(cut ? 2 : 60));
+                        Instant.now().plusSeconds(cut ? 1 : 60));
                 assertThat(outcome).as("night %d", night).isIn(LabelPassOutcome.COMPLETE,
                         cut ? LabelPassOutcome.CUT : LabelPassOutcome.FAILED);
                 if (outcome != LabelPassOutcome.COMPLETE) {

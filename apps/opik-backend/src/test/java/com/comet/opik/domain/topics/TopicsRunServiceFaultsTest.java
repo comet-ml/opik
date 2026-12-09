@@ -126,6 +126,8 @@ class TopicsRunServiceFaultsTest {
         when(idGenerator.generateId()).thenAnswer(invocation -> IDS.generate());
         var metrics = TopicsMetricsReader.metrics(metricReader);
         var config = TestConfigUtils.loadConfigTest().getTopics();
+        // The retry tests count attempts, not their spacing: backoffs from 1 ms, the config's floor.
+        config.getRun().setInsertBackoff(Duration.milliseconds(1));
         store = new TopicRunStore(config, template, traceTopicsDAO, projectService, idGenerator, metrics,
                 mock(WorkspaceNameService.class));
         var reader = new TopicWindowReader(config, windowDAO);
