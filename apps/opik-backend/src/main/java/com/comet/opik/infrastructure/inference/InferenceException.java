@@ -59,6 +59,19 @@ public class InferenceException extends RuntimeException {
     }
 
     /**
+     * Whether the service refused this request for good: a code it marks not retryable, about the request rather than
+     * about this deployment. A 401 is this deployment's credential, and a verdict this client reached on its own (out
+     * of time, a redirect, a body over the cap) is no answer at all, so neither is a refusal: the same request may
+     * well be taken once the deployment is fixed.
+     */
+    public boolean isRefusal() {
+        return !retryable
+                && !isOutOfTime()
+                && !InferenceErrorCode.UNAUTHORIZED.getValue().equals(code)
+                && !InferenceErrorCode.UPSTREAM_ERROR.getValue().equals(code);
+    }
+
+    /**
      * A known code's retryability comes from the code, as in the Python client; a code this client doesn't know yet
      * falls back to the envelope's own flag.
      */

@@ -1,6 +1,7 @@
 package com.comet.opik.domain.topics;
 
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
@@ -27,6 +28,7 @@ import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -124,6 +126,7 @@ class TopicsRunServiceTest {
     private IdGenerator idGenerator;
     private TopicsTestData data;
     private TopicsConfig config;
+    private final ConfigOverrides overrides = new ConfigOverrides();
     private TraceTopicsDAO traceTopicsDAO;
     private ProjectService projectService;
     private TopicWindowDAO windowDAO;
@@ -178,6 +181,11 @@ class TopicsRunServiceTest {
         data.seed(workspaceId, projectId, 0, FIXTURE.size());
     }
 
+    @AfterEach
+    void tearDown() {
+        overrides.restoreAll();
+    }
+
     @Test
     @DisplayName("a saved run writes the named topics, the project's saved row and one trace_topics row per trace, "
             + "and counts the run, its rows and its Other share")
@@ -219,22 +227,17 @@ class TopicsRunServiceTest {
             + "call and the save")
     void windowReadGuardHit() {
         var read = config.getRun().getRead();
-        long maxRows = read.getMaxRowsToRead();
-        read.setMaxRowsToRead(1);
-        try {
-            var runId = start();
+        overrides.set(read::getMaxRowsToRead, read::setMaxRowsToRead, 1L);
+        var runId = start();
 
-            var outcome = service.discover(runId, projectId, NIGHT, FIXTURE.size())
-                    .contextWrite(TopicsTestData.context(workspace())).block();
+        var outcome = service.discover(runId, projectId, NIGHT, FIXTURE.size())
+                .contextWrite(TopicsTestData.context(workspace())).block();
 
-            assertThat(outcome.errorCode()).isEqualTo("window_read");
-            assertFailedWithNothingSaved(runId, TopicProject.RunError.WINDOW_READ);
-            wireMock.server().verify(0, postRequestedFor(urlEqualTo(GENERATE_PATH)));
-            assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "window_read"))
-                    .isEqualTo(1);
-        } finally {
-            read.setMaxRowsToRead(maxRows);
-        }
+        assertThat(outcome.errorCode()).isEqualTo("window_read");
+        assertFailedWithNothingSaved(runId, TopicProject.RunError.WINDOW_READ);
+        wireMock.server().verify(0, postRequestedFor(urlEqualTo(GENERATE_PATH)));
+        assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "window_read"))
+                .isEqualTo(1);
     }
 
     @Test

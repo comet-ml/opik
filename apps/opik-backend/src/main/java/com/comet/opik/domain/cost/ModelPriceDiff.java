@@ -13,7 +13,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
-/** What replacing an organization's stored rows with a requested list changes, matched by model and provider. */
+/**
+ * What replacing an organization's stored rows with a requested list changes. Rows are matched by the key spans look
+ * them up by ({@link ModelPriceTable#rowModelName}) and the provider, so retyping a name updates its row.
+ */
 @Builder(toBuilder = true)
 public record ModelPriceDiff(
         @NonNull List<ModelPriceDraft> created,
@@ -23,18 +26,19 @@ public record ModelPriceDiff(
 
     private record Key(String modelName, String provider) {
         static Key of(CustomModelPrice price) {
-            return new Key(price.modelName().toLowerCase(Locale.ROOT), price.provider().toLowerCase(Locale.ROOT));
+            return new Key(ModelPriceTable.rowModelName(price.modelName()), price.provider().toLowerCase(Locale.ROOT));
         }
     }
 
     static ModelPriceDiff of(@NonNull List<ModelPriceRow> stored, @NonNull List<ModelPriceDraft> requested) {
-        Map<Key, ModelPriceRow> storedByKey = new LinkedHashMap<>();
-        stored.forEach(row -> storedByKey.put(Key.of(row.price()), row));
+        // Rows saved before names were kept as typed hold a name already cut once, so two stored rows can share a key.
+        Map<Key, List<ModelPriceRow>> storedByKey = new LinkedHashMap<>();
+        stored.forEach(row -> storedByKey.computeIfAbsent(Key.of(row.price()), unused -> new ArrayList<>()).add(row));
         var created = new ArrayList<ModelPriceDraft>();
         var updated = new ArrayList<ModelPriceChange>();
         var unchanged = new ArrayList<ModelPriceRow>();
         for (ModelPriceDraft draft : requested) {
-            ModelPriceRow existing = storedByKey.remove(Key.of(draft.price()));
+            ModelPriceRow existing = takeMatch(storedByKey, draft.price());
             if (existing == null) {
                 created.add(draft);
             } else if (sameContent(existing, draft)) {
@@ -46,9 +50,24 @@ public record ModelPriceDiff(
         return ModelPriceDiff.builder()
                 .created(List.copyOf(created))
                 .updated(List.copyOf(updated))
-                .deleted(List.copyOf(storedByKey.values()))
+                .deleted(storedByKey.values().stream().flatMap(List::stream).toList())
                 .unchanged(List.copyOf(unchanged))
                 .build();
+    }
+
+    // The row spelled exactly as requested wins: renaming another row to that spelling would break the unique key.
+    private static @Nullable ModelPriceRow takeMatch(Map<Key, List<ModelPriceRow>> storedByKey,
+            CustomModelPrice price) {
+        List<ModelPriceRow> candidates = storedByKey.get(Key.of(price));
+        if (candidates == null || candidates.isEmpty()) {
+            return null;
+        }
+        ModelPriceRow match = candidates.stream()
+                .filter(candidate -> candidate.price().modelName().equals(price.modelName()))
+                .findFirst()
+                .orElse(candidates.getFirst());
+        candidates.remove(match);
+        return match;
     }
 
     public boolean isEmpty() {
@@ -59,7 +78,8 @@ public record ModelPriceDiff(
     private static boolean sameContent(ModelPriceRow stored, ModelPriceDraft requested) {
         CustomModelPrice before = stored.price();
         CustomModelPrice after = requested.price();
-        return before.kind() == after.kind()
+        return before.modelName().equals(after.modelName())
+                && before.kind() == after.kind()
                 && samePrice(before.inputPerMillion(), after.inputPerMillion())
                 && samePrice(before.outputPerMillion(), after.outputPerMillion())
                 && samePrice(before.cacheReadPerMillion(), after.cacheReadPerMillion())

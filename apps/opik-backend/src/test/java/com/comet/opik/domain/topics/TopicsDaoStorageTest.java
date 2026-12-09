@@ -629,16 +629,14 @@ class TopicsDaoStorageTest {
         var other = new PrototypeVectors(List.of(TopicsTestData.unit(2)));
 
         int secondDiscovery = template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
-                .saveList(workspaceId, projectId, null, newId(), savedAt, savedAt, other,
-                        TopicEmbedding.MODEL));
+                .saveList(workspaceId, projectId, null, newId(), savedAt, savedAt, other));
 
         assertThat(secondDiscovery).isZero();
         assertThat(data.topicProject(projectId)).isEqualTo(first);
 
         var nextRunId = newId();
         int next = template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
-                .saveList(workspaceId, projectId, first.listRunId(), nextRunId, savedAt, savedAt, other,
-                        TopicEmbedding.MODEL));
+                .saveList(workspaceId, projectId, first.listRunId(), nextRunId, savedAt, savedAt, other));
 
         assertThat(next).isEqualTo(1);
         assertThat(data.topicProject(projectId))
@@ -647,8 +645,8 @@ class TopicsDaoStorageTest {
     }
 
     @Test
-    @DisplayName("failed discovery runs count from the first one's start until a save; a run whose heartbeat went stale "
-            + "is recorded abandoned and counts, only once its heartbeat is older than the cutoff")
+    @DisplayName("failed discovery runs count until a save, which clears when the last one failed; a run whose heartbeat "
+            + "went stale is recorded abandoned and counts, only once its heartbeat is older than the cutoff")
     void failedAttemptsCountUntilASave() {
         var workspaceId = newId().toString();
         var projectId = newId();
@@ -674,8 +672,8 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
-                TopicProject::failedRuns, TopicProject::firstFailedAt)
-                .containsExactly(leftRun, TopicProject.RunStatus.RUNNING, 1, firstStart);
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
+                .containsExactly(leftRun, TopicProject.RunStatus.RUNNING, 1, firstStart.plusSeconds(60));
 
         template.inTransaction(WRITE, handle -> {
             var projectDAO = handle.attach(TopicProjectDAO.class);
@@ -685,9 +683,9 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runStatus, TopicProject::runErrorCode,
-                TopicProject::runFinishedAt, TopicProject::failedRuns, TopicProject::firstFailedAt)
+                TopicProject::runFinishedAt, TopicProject::failedRuns, TopicProject::lastFailedAt)
                 .containsExactly(TopicProject.RunStatus.FAILED, TopicProject.RunError.ABANDONED, abandonedAt, 2,
-                        firstStart);
+                        abandonedAt);
 
         template.inTransaction(WRITE, handle -> {
             var projectDAO = handle.attach(TopicProjectDAO.class);
@@ -699,7 +697,7 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runStatus, TopicProject::runErrorCode,
-                TopicProject::failedRuns, TopicProject::firstFailedAt)
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
                 .containsExactly(TopicProject.RunStatus.SAVED, null, 0, null);
     }
 
@@ -743,13 +741,84 @@ class TopicsDaoStorageTest {
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
                 TopicProject::runErrorCode, TopicProject::cancelReason, TopicProject::runStartedAt,
                 TopicProject::deadlineAt, TopicProject::runFinishedAt, TopicProject::failedRuns,
-                TopicProject::firstFailedAt)
+                TopicProject::lastFailedAt)
                 .containsExactly(runId, TopicProject.RunStatus.FAILED, TopicProject.RunError.TIMEOUT,
                         TopicProject.CancelReason.DEADLINE, claimedAt.plusSeconds(50), deadline,
-                        claimedAt.plusSeconds(80), 1, claimedAt.plusSeconds(50));
+                        claimedAt.plusSeconds(80), 1, claimedAt.plusSeconds(80));
         Optional<TopicProject.RunError> runError = template.inTransaction(READ_ONLY,
                 handle -> handle.attach(TopicProjectDAO.class).findRunError(workspaceId, projectId, runId));
         assertThat(runError).contains(TopicProject.RunError.TIMEOUT);
+    }
+
+    @Test
+    @DisplayName("a run by hand whose publish failed is dropped only while no pod ever claimed it: a claim, kept "
+            + "through a requeue, keeps the run and reads as claimed; a run cancelled while queued is neither dropped "
+            + "nor claimed")
+    void publishFailureMovesAreCompareAndSet() {
+        var workspaceId = newId().toString();
+        var unclaimed = newId();
+        var requeued = newId();
+        var cancelled = newId();
+        var unclaimedRun = newId();
+        var requeuedRun = newId();
+        var cancelledRun = newId();
+        var claimedAt = NIGHT.plusSeconds(10);
+        var droppedAt = NIGHT.plusSeconds(60);
+
+        var moves = template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            for (var project : Map.of(unclaimed, unclaimedRun, requeued, requeuedRun, cancelled, cancelledRun)
+                    .entrySet()) {
+                dao.ensureRow(workspaceId, project.getKey());
+                dao.queue(workspaceId, project.getKey(), project.getValue(), TopicProject.RunMode.DISCOVERY, NIGHT);
+            }
+            dao.claim(workspaceId, requeued, requeuedRun, claimedAt, claimedAt.plus(Duration.ofMinutes(30)));
+            dao.requeue(workspaceId, requeued, requeuedRun, claimedAt.plusSeconds(10));
+            dao.dropQueued(workspaceId, cancelled, cancelledRun, TopicProject.CancelReason.PROJECT_DELETED,
+                    claimedAt);
+            return List.of(
+                    dao.dropUnclaimed(workspaceId, unclaimed, unclaimedRun, droppedAt),
+                    dao.dropUnclaimed(workspaceId, requeued, requeuedRun, droppedAt),
+                    dao.dropUnclaimed(workspaceId, cancelled, cancelledRun, droppedAt),
+                    dao.isClaimed(workspaceId, requeued, requeuedRun) ? 1 : 0,
+                    dao.isClaimed(workspaceId, cancelled, cancelledRun) ? 1 : 0);
+        });
+
+        assertThat(moves).containsExactly(1, 0, 0, 1, 0);
+        // A requeue keeps run_started_at, which is what tells a claimed run; it moves run_queued_at, not compared.
+        assertThat(List.of(unclaimed, requeued, cancelled)).map(data::topicProject)
+                .usingRecursiveFieldByFieldElementComparatorIgnoringFields("runQueuedAt")
+                .containsExactly(
+                        queuedRun(workspaceId, unclaimed, unclaimedRun).runStatus(TopicProject.RunStatus.FAILED)
+                                .runErrorCode(TopicProject.RunError.CANCELLED).runFinishedAt(droppedAt).build(),
+                        queuedRun(workspaceId, requeued, requeuedRun).runStatus(TopicProject.RunStatus.QUEUED)
+                                .runStartedAt(claimedAt).build(),
+                        queuedRun(workspaceId, cancelled, cancelledRun).runStatus(TopicProject.RunStatus.FAILED)
+                                .runErrorCode(TopicProject.RunError.CANCELLED).runFinishedAt(claimedAt)
+                                .cancelReason(TopicProject.CancelReason.PROJECT_DELETED).build());
+    }
+
+    @Test
+    @DisplayName("a heartbeat keeps a run going after the run saved its row, so the trace_topics insert and the "
+            + "labels run after the save are not cut off; a cancelled run's heartbeat, or another run's, stops it")
+    void heartbeatAfterTheSave(@Jit TopicRunStore store) {
+        var workspaceId = newId().toString();
+        var saved = newId();
+        var cancelled = newId();
+        var savedRun = newId();
+        var cancelledRun = newId();
+        var now = Instant.now();
+        template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            TopicsTestData.startRun(dao, workspaceId, saved, savedRun, TopicProject.RunMode.DISCOVERY, now);
+            TopicsTestData.startRun(dao, workspaceId, cancelled, cancelledRun, TopicProject.RunMode.DISCOVERY, now);
+            dao.cancel(workspaceId, cancelled, cancelledRun, TopicProject.CancelReason.PROJECT_DELETED);
+            return dao.markSaved(workspaceId, saved, savedRun, now);
+        });
+
+        assertThat(Stream.of(runMessage(workspaceId, saved, savedRun), runMessage(workspaceId, cancelled, cancelledRun),
+                runMessage(workspaceId, saved, newId())).map(message -> store.heartbeat(message).block()).toList())
+                .containsExactly(true, false, false);
     }
 
     @Test
@@ -854,8 +923,8 @@ class TopicsDaoStorageTest {
         });
 
         assertThat(data.topicProject(projectId)).extracting(TopicProject::runId, TopicProject::runStatus,
-                TopicProject::failedRuns, TopicProject::firstFailedAt)
-                .containsExactly(savedPass, TopicProject.RunStatus.SAVED, 1, NIGHT);
+                TopicProject::failedRuns, TopicProject::lastFailedAt)
+                .containsExactly(savedPass, TopicProject.RunStatus.SAVED, 1, NIGHT.plusSeconds(1));
     }
 
     @Test
@@ -879,10 +948,20 @@ class TopicsDaoStorageTest {
     }
 
     /** A discovery run of the project started at {@code at} and saved its list a second later. */
+    private static TopicProject.TopicProjectBuilder queuedRun(String workspaceId, UUID projectId, UUID runId) {
+        return TopicProject.builder().workspaceId(workspaceId).projectId(projectId).runId(runId)
+                .runMode(TopicProject.RunMode.DISCOVERY);
+    }
+
+    private static TopicsRunMessage runMessage(String workspaceId, UUID projectId, UUID runId) {
+        return TopicsRunMessage.builder().runId(runId).workspaceId(workspaceId).projectId(projectId)
+                .mode(TopicProject.RunMode.DISCOVERY).build();
+    }
+
     private static void saveDiscovery(TopicProjectDAO dao, String workspaceId, UUID projectId, UUID runId, Instant at) {
         TopicsTestData.startRun(dao, workspaceId, projectId, runId, TopicProject.RunMode.DISCOVERY, at);
         dao.saveList(workspaceId, projectId, null, runId, at.plusSeconds(1), NIGHT,
-                new PrototypeVectors(List.of(TopicsTestData.unit(1))), TopicEmbedding.MODEL);
+                new PrototypeVectors(List.of(TopicsTestData.unit(1))));
         dao.markSaved(workspaceId, projectId, runId, at.plusSeconds(1));
     }
 
@@ -1012,7 +1091,7 @@ class TopicsDaoStorageTest {
             return null;
         });
         assertThat(data.topicProject(projectId)).isEqualTo(listed.toBuilder().listRunId(null).windowUntil(null)
-                .otherVectors(null).embedModel(null).savedRuns(2).lastSuccessAt(savedAt).build());
+                .otherVectors(null).savedRuns(2).lastSuccessAt(savedAt).build());
         assertThat(data.topics(projectId)).isEmpty();
         assertThat(data.topicProject(other).listRunId()).isNotNull();
     }

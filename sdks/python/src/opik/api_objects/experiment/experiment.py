@@ -1,6 +1,7 @@
 import collections.abc
 import functools
 import logging
+import sys
 import threading
 from concurrent import futures
 from typing import (
@@ -693,7 +694,8 @@ class Experiment:
         Retrieves and returns a list of experiment items for this experiment.
 
         Args:
-            max_results: Maximum number of experiment items to retrieve. Defaults to 10000 if not specified.
+            max_results: Maximum number of experiment items to retrieve.
+                Defaults to 10000. Pass ``None`` to retrieve all of them.
             truncate: Whether to truncate the items returned by the backend. Defaults to False.
             page_size: Number of dataset items requested per page. Must be a
                 positive integer not exceeding
@@ -731,7 +733,8 @@ class Experiment:
         )
 
         if max_results is None:
-            max_results = 10000  # TODO: remove this once we have a proper way to get all experiment items
+            # The read ends at the last page the backend reports, so it needs no cap.
+            max_results = sys.maxsize
 
         return self._experiments_client.find_experiment_items_for_dataset(
             dataset_name=self.dataset_name,

@@ -57,8 +57,25 @@ Non-negotiables (each blocks a review):
 - **MySQL query plans**: every new or changed query has an index serving it, with `EXPLAIN` evidence in the PR
   (`mysql.md`).
 - **Secure defaults**: security-relevant settings ship strict; relaxing one is an operator opt-in (`config.md`).
+- **SSRF guard**: every outbound call to a destination a user can influence goes through `DestinationGuard` on every
+  call, follows no unchecked redirect and has its own guard setting, `strict` by default (`http-clients.md` →
+  User-supplied destinations).
 - **Public repository**: no customer names, workspace ids or production figures in code, comments, docs, PRs,
   commits or issues.
+
+## Reactive Threading
+
+When writing or reviewing a `Mono` or `Flux` chain, load the `reactive-threading` skill. Before opening the PR, run
+its "Validate" steps.
+
+- A blocking or I/O call that returns a plain value (S3 and other AWS SDK calls, JDBI, sync Redisson, `@Cacheable`
+  getters, sync HTTP, file I/O) runs in its own `Offload.blocking(...)`.
+- CPU that grows with the input runs in `Offload.cpu(...)`, never on `boundedElastic` or a client thread.
+- Per-item blocking on a `Flux` (chunk writes, per-item S3 or lookups): one `Offload.blockingEach(...)` right before it.
+- Never block on `ClickHouseWorker`, `chc-operation`, `redisson-netty` or `parallel`; `block()` only at the edge.
+- An entry point (resource, job, subscriber, listener) runs its chain on its own scheduler and records it with
+  `Offload.originalOn`.
+- Light work gets no hop.
 
 ## Build, Test, and Development Commands
 

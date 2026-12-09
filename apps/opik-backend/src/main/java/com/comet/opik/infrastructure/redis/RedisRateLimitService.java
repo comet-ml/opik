@@ -112,8 +112,8 @@ class RedisRateLimitService implements RateLimitService {
     }
 
     // Never log the original throwable or its message: Redisson's exception messages list the command's keys,
-    // and the general and custom bucket names embed the caller's API key. Only the root cause's type and its
-    // stack frames (class, method, line; no data) are logged.
+    // and bucket names embed caller identifiers (a credential digest, a workspace id, a client IP). Only the
+    // root cause's type and its stack frames (class, method, line; no data) are logged.
     private static String errorType(Throwable error) {
         return Throwables.getRootCause(error).getClass().getSimpleName();
     }

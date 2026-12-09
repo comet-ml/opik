@@ -16,6 +16,7 @@ import com.comet.opik.api.metrics.KpiCardResponse;
 import com.comet.opik.api.metrics.MetricType;
 import com.comet.opik.api.metrics.ProjectMetricRequest;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
@@ -164,6 +165,7 @@ class TracesFilterByTopicResourceTest {
     private TransactionTemplate template;
     private TraceTopicsDAO traceTopicsDAO;
     private OpikConfiguration opikConfig;
+    private final ConfigOverrides overrides = new ConfigOverrides();
     private ConnectionFactory connectionFactory;
     private TopicsReadTestUtils topics;
 
@@ -192,6 +194,7 @@ class TracesFilterByTopicResourceTest {
 
     @AfterEach
     void tearDown() {
+        overrides.restoreAll();
         opikConfig.getTopics().setEnabled(true);
     }
 
@@ -399,21 +402,18 @@ class TracesFilterByTopicResourceTest {
         var seed = seed();
         var topicFilter = List.of(filter(TraceField.TOPIC_ID, Operator.EQUAL, seed.labelled().id().toString()));
         var guards = opikConfig.getTopics().getFilter();
-        var maxMemoryUsage = guards.getMaxMemoryUsage();
-        guards.setMaxMemoryUsage(1);
-        try {
-            try (var response = call.apply(seed, topicFilter)) {
-                assertThat(response.getStatus()).isEqualTo(503);
-                assertThat(response.getHeaderString(HttpHeaders.RETRY_AFTER)).isEqualTo("5");
-                assertThat(response.readEntity(ErrorMessage.class).errors())
-                        .containsExactly("Topics are busy; retry shortly");
-            }
-            try (var response = call.apply(seed, List.of())) {
-                assertThat(response.getStatus()).isEqualTo(200);
-            }
-        } finally {
-            guards.setMaxMemoryUsage(maxMemoryUsage);
+        overrides.set(guards::getMaxMemoryUsage, guards::setMaxMemoryUsage, 1L);
+        try (var response = call.apply(seed, topicFilter)) {
+            assertThat(response.getStatus()).isEqualTo(503);
+            assertThat(response.getHeaderString(HttpHeaders.RETRY_AFTER)).isEqualTo("5");
+            assertThat(response.readEntity(ErrorMessage.class).errors())
+                    .containsExactly("Topics are busy; retry shortly");
         }
+        try (var response = call.apply(seed, List.of())) {
+            assertThat(response.getStatus()).isEqualTo(200);
+        }
+        // The guard back: the same filtered query passes.
+        overrides.restoreAll();
         try (var response = call.apply(seed, topicFilter)) {
             assertThat(response.getStatus()).isEqualTo(200);
         }
@@ -426,17 +426,12 @@ class TracesFilterByTopicResourceTest {
         var seed = seed();
         var topicFilter = List.of(filter(TraceField.TOPIC_ID, Operator.EQUAL, seed.labelled().id().toString()));
         var guards = opikConfig.getTopics().getFilter();
-        var maxExecutionTime = guards.getMaxExecutionTime();
         long seconds = RandomUtils.secure().randomLong(20, 120);
-        guards.setMaxExecutionTime(Duration.seconds(seconds));
-        try {
-            for (var filters : List.of(topicFilter, List.<TraceFilter>of())) {
-                try (var response = traces(seed, "", filters)) {
-                    assertThat(response.getStatus()).isEqualTo(200);
-                }
+        overrides.set(guards::getMaxExecutionTime, guards::setMaxExecutionTime, Duration.seconds(seconds));
+        for (var filters : List.of(topicFilter, List.<TraceFilter>of())) {
+            try (var response = traces(seed, "", filters)) {
+                assertThat(response.getStatus()).isEqualTo(200);
             }
-        } finally {
-            guards.setMaxExecutionTime(maxExecutionTime);
         }
 
         // The query log can lag behind a flush while other queries are written: read it until both queries are in.
@@ -565,39 +560,34 @@ class TracesFilterByTopicResourceTest {
         }
         cases.add(Map.entry(List.of(firstTopic), fromTime));
         cases.add(Map.entry(List.of(firstTopic, sdk), Map.of()));
-        var spans = opikConfig.getTopics().getFilter().getFirstPageWindow();
-        int maxSpans = opikConfig.getTopics().getFilter().getMaxSpans();
+        var filter = opikConfig.getTopics().getFilter();
+        var spans = filter.getFirstPageWindow();
         // Every span the setting allows: pages that only a later span fills are compared too.
-        opikConfig.getTopics().getFilter().setMaxSpans(4);
-        try {
-            for (var listCase : cases) {
-                for (int size : List.of(1, 6)) {
-                    // Size 1 up to page 5 only: the first span holds them; size 6 crosses every span and the tail.
-                    for (int page = 1; page <= (size == 1 ? 5 : 120 / size + 1); page++) {
-                        var params = new HashMap<>(listCase.getValue());
-                        params.put("page", String.valueOf(page));
-                        var inSpans = traceClient.getTraces(null, projectId, caller.apiKey(), caller.workspaceName(),
-                                listCase.getKey(), List.of(), size, params);
-                        opikConfig.getTopics().getFilter().setFirstPageWindow(Duration.seconds(0));
-                        try {
-                            var whole = traceClient.getTraces(null, projectId, caller.apiKey(), caller.workspaceName(),
-                                    listCase.getKey(), List.of(), size, params);
-                            assertThat(inSpans).as("%s, size %d, page %d", listCase, size, page).isEqualTo(whole);
-                            if (whole.content().isEmpty()) {
-                                break;
-                            }
-                        } finally {
-                            opikConfig.getTopics().getFilter().setFirstPageWindow(spans);
-                        }
+        overrides.set(filter::getMaxSpans, filter::setMaxSpans, 4);
+        // Each page is read twice, the second time with no first-page window: put the window back if a read fails.
+        overrides.onRestore(() -> filter.setFirstPageWindow(spans));
+        for (var listCase : cases) {
+            for (int size : List.of(1, 6)) {
+                // Size 1 up to page 5 only: the first span holds them; size 6 crosses every span and the tail.
+                for (int page = 1; page <= (size == 1 ? 5 : 120 / size + 1); page++) {
+                    var params = new HashMap<>(listCase.getValue());
+                    params.put("page", String.valueOf(page));
+                    var inSpans = traceClient.getTraces(null, projectId, caller.apiKey(), caller.workspaceName(),
+                            listCase.getKey(), List.of(), size, params);
+                    filter.setFirstPageWindow(Duration.seconds(0));
+                    var whole = traceClient.getTraces(null, projectId, caller.apiKey(), caller.workspaceName(),
+                            listCase.getKey(), List.of(), size, params);
+                    filter.setFirstPageWindow(spans);
+                    assertThat(inSpans).as("%s, size %d, page %d", listCase, size, page).isEqualTo(whole);
+                    if (whole.content().isEmpty()) {
+                        break;
                     }
                 }
-                if (listCase == cases.getFirst()) {
-                    // The spans were read: with no from_time, only a span read has a lower bound in its log comment.
-                    assertThat(spanReads(projectId)).isPositive();
-                }
             }
-        } finally {
-            opikConfig.getTopics().getFilter().setMaxSpans(maxSpans);
+            if (listCase == cases.getFirst()) {
+                // The spans were read: with no from_time, only a span read has a lower bound in its log comment.
+                assertThat(spanReads(projectId)).isPositive();
+            }
         }
     }
 

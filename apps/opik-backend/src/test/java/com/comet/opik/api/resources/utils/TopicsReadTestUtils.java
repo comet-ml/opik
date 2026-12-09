@@ -154,7 +154,7 @@ public class TopicsReadTestUtils {
         var runDAO = handle.attach(TopicProjectDAO.class);
         startRun(handle, workspaceId, projectId, runId, savedAt.minus(Duration.ofMinutes(5)));
         runDAO.saveList(workspaceId, projectId, null, runId, savedAt,
-                LocalDate.now(ZoneOffset.UTC).atStartOfDay().toInstant(ZoneOffset.UTC), null, TopicEmbedding.MODEL);
+                LocalDate.now(ZoneOffset.UTC).atStartOfDay().toInstant(ZoneOffset.UTC), null);
         runDAO.markSaved(workspaceId, projectId, runId, savedAt);
     }
 

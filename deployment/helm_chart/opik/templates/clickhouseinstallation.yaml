@@ -118,6 +118,10 @@ spec:
     {{- end }}
     clusters:
       - name: cluster
+        {{- with .Values.clickhouse.clusterSecret }}
+        secret:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         layout:
           shardsCount: {{ .Values.clickhouse.shardsCount }}
           replicasCount: {{ .Values.clickhouse.replicasCount }}

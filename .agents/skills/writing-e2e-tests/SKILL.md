@@ -23,7 +23,7 @@ Specs and POMs import through path aliases: `import { test, expect } from '@e2e/
 
 ## Tooling — already set up
 
-- The **`Playwright` MCP** (live-UI exploration) and the **`playwright-test` MCP** (`browser_generate_locator`) are already configured in the repo's `.mcp.json`. No setup step.
+- The **`opik-playwright` MCP** (live-UI exploration) and the **`opik-playwright-test` MCP** (`browser_generate_locator`) are already configured in the repo's `.mcp.json`. No setup step.
 - Tests run via the plain Playwright CLI from `tests_end_to_end/e2e/`. The `webServer` directive spawns the bridge automatically.
 
 ## Conventions

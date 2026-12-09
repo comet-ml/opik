@@ -15,7 +15,10 @@ hashing them locally). Within one process a single encoder answers every call, s
 digest is always compared against digests made the same way.
 """
 
+import datetime
+import enum
 import json
+import uuid
 from typing import Any, Callable, List, Optional
 
 try:
@@ -47,6 +50,15 @@ except ImportError:  # pragma: no cover - the path taken where no orjson wheel e
 
 #: Whether the fast encoder is in use. For diagnostics; behaviour does not depend on it.
 ACCELERATED: bool = _orjson is not None
+
+
+def supports_mapping_key(key: Any) -> bool:
+    """Whether the active encoder accepts this kind of mapping key."""
+    if key is None or isinstance(key, (str, int, float)):
+        return True
+    return _orjson is not None and isinstance(
+        key, (enum.Enum, datetime.date, datetime.time, uuid.UUID)
+    )
 
 
 def dumps(

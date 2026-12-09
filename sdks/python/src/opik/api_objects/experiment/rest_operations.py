@@ -94,7 +94,7 @@ def find_experiment_items_for_dataset(
     # The first page is read on its own because its `total` is what bounds every
     # wave after it.
     first_page = fetch_page(1)
-    _collect_page(first_page, collected_items, max_results)
+    truncated = _collect_page(first_page, collected_items, max_results)
 
     if not first_page.get("content"):
         return collected_items
@@ -141,8 +141,18 @@ def find_experiment_items_for_dataset(
             # where a sequential walk would have stopped.
             if not page.get("content"):
                 return collected_items
-            _collect_page(page, collected_items, max_results)
+            truncated = _collect_page(page, collected_items, max_results) or truncated
 
+    # The loop also ends once `max_results` items are in, with pages left unread.
+    if last_page is None or next_page <= last_page:
+        truncated = True
+
+    if truncated:
+        LOGGER.warning(
+            "Stopped reading experiment items at max_results=%d and the experiment "
+            "has more; raise max_results to read all of them.",
+            max_results,
+        )
     return collected_items
 
 
@@ -353,12 +363,17 @@ def _collect_page(
     page: Dict[str, Any],
     collected_items: List[experiment_item.ExperimentItemContent],
     max_results: int,
-) -> None:
-    """Append one page's experiment items, stopping at ``max_results``."""
+) -> bool:
+    """Append one page's experiment items, stopping at ``max_results``.
+
+    Returns True if the page held items that did not fit under ``max_results``.
+    """
     headroom = max_results - len(collected_items)
     content = experiment_item.optional_json_list(page.get("content"), "`content`")
-    if headroom <= 0 or not content:
-        return
+    if not content:
+        return False
+    if headroom <= 0:
+        return True
 
     page_items = []
     for dataset_item in content:
@@ -378,3 +393,4 @@ def _collect_page(
             )
 
     collected_items.extend(page_items[:headroom])
+    return len(page_items) > headroom

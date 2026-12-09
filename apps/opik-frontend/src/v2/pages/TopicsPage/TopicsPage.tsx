@@ -5,6 +5,7 @@ import { useActiveWorkspaceName } from "@/store/AppStore";
 import PageBodyScrollContainer from "@/v2/layout/PageBodyScrollContainer/PageBodyScrollContainer";
 import TopicsFirstRun from "@/v2/pages/TopicsPage/FirstRun/TopicsFirstRun";
 import TopicsPageSkeleton from "@/v2/pages/TopicsPage/TopicsPageSkeleton";
+import { TopicsLogsSidebar } from "@/v2/pages/TopicsPage/TopicsLogsLink";
 import TopicsReady from "@/v2/pages/TopicsPage/TopicsReady";
 import TopicsEmptyState from "@/v2/pages/TopicsPage/states/TopicsEmptyState";
 import TopicsEmptyWindow from "@/v2/pages/TopicsPage/states/TopicsEmptyWindow";
@@ -109,6 +110,7 @@ const TopicsPage: React.FC = () => {
       <div ref={contentRef} className="flex min-h-0 flex-1 flex-col">
         {renderBody()}
       </div>
+      <TopicsLogsSidebar projectId={projectId} />
     </PageBodyScrollContainer>
   );
 };

@@ -24,10 +24,10 @@ const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
   projectId,
   windowFrom,
 }) => {
-  // The same filter as the Logs link, so the sample is a slice of what the link opens.
+  // The same filter as the logs link, so the sample is a slice of what the link opens.
   const filters = useMemo(() => buildTopicFilters(topic.id), [topic.id]);
 
-  // The window start bounds the trace id time, as the Logs range does.
+  // The window start bounds the trace id time, as the logs panel's range does.
   const { data, isPending, isError } = useTracesList(
     {
       projectId,
@@ -59,13 +59,14 @@ const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
       )}
       <TopicsLogsLink
         filters={filters}
+        scopeLabel={topic.name}
         onClick={() =>
           trackEvent(OpikEvent.TOPICS_VIEW_ALL_LOGS_CLICKED, {
             project_id: projectId,
             topic_id: topic.id,
           })
         }
-        className="ml-px mt-1 self-start"
+        className="mt-1 self-start"
       >
         {topic.count === 1
           ? "View 1 log"

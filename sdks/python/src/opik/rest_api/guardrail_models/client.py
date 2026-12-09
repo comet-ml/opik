@@ -245,6 +245,61 @@ class GuardrailModelsClient:
         )
         return _response.data
 
+    def delete_guardrail_models(
+        self, *, ids: typing.Sequence[str], request_options: typing.Optional[RequestOptions] = None
+    ) -> None:
+        """
+        Delete guardrail models by id, with their runs: all of them or none. Ids the workspace does not have are skipped
+
+        Parameters
+        ----------
+        ids : typing.Sequence[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.guardrail_models.delete_guardrail_models(ids=['ids'], )
+        """
+        _response = self._raw_client.delete_guardrail_models(ids=ids, request_options=request_options)
+        return _response.data
+
+    def download_guardrail_training_run_dataset(
+        self, id: str, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> typing.Iterator[bytes]:
+        """
+        The labelled rows the run trained on, as stored for the trainer: JSON Lines in UTF-8, one {"text", "label"} object per line, sent as an attachment. An attempt after the first serves the file of the attempt it trains on. The file stays until the model is deleted
+
+        Parameters
+        ----------
+        id : str
+
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.Iterator[bytes]
+            The dataset
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.guardrail_models.download_guardrail_training_run_dataset(id='id', run_id='runId', )
+        """
+        with self._raw_client.download_guardrail_training_run_dataset(id, run_id, request_options=request_options) as r:
+            yield from r.data
+
     def find_guardrail_training_runs(
         self,
         id: str,
@@ -593,6 +648,70 @@ class AsyncGuardrailModelsClient:
             id, description=description, config=config, request_options=request_options
         )
         return _response.data
+
+    async def delete_guardrail_models(
+        self, *, ids: typing.Sequence[str], request_options: typing.Optional[RequestOptions] = None
+    ) -> None:
+        """
+        Delete guardrail models by id, with their runs: all of them or none. Ids the workspace does not have are skipped
+
+        Parameters
+        ----------
+        ids : typing.Sequence[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.guardrail_models.delete_guardrail_models(ids=['ids'], )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.delete_guardrail_models(ids=ids, request_options=request_options)
+        return _response.data
+
+    async def download_guardrail_training_run_dataset(
+        self, id: str, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> typing.AsyncIterator[bytes]:
+        """
+        The labelled rows the run trained on, as stored for the trainer: JSON Lines in UTF-8, one {"text", "label"} object per line, sent as an attachment. An attempt after the first serves the file of the attempt it trains on. The file stays until the model is deleted
+
+        Parameters
+        ----------
+        id : str
+
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.AsyncIterator[bytes]
+            The dataset
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.guardrail_models.download_guardrail_training_run_dataset(id='id', run_id='runId', )
+        asyncio.run(main())
+        """
+        async with self._raw_client.download_guardrail_training_run_dataset(
+            id, run_id, request_options=request_options
+        ) as r:
+            async for data in r.data:
+                yield data
 
     async def find_guardrail_training_runs(
         self,

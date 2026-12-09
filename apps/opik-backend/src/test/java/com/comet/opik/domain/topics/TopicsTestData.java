@@ -1,5 +1,7 @@
 package com.comet.opik.domain.topics;
 
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.infrastructure.inference.InferenceJson;
@@ -49,6 +51,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 public final class TopicsTestData {
 
     public static final String GENERATE_PATH = "/v1/generate";
+
+    /** Declared first: {@link #RUN_ID} and other static ids draw from it during class initialisation. */
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
     private final @NonNull TransactionTemplate template;
     private final @NonNull TransactionTemplateAsync clickHouseTemplate;
@@ -177,7 +182,7 @@ public final class TopicsTestData {
             startRun(projectDAO, workspaceId, projectId, runId, TopicProject.RunMode.DISCOVERY,
                     savedAt.minus(Duration.ofMinutes(1)));
             projectDAO.saveList(workspaceId, projectId, null, runId, savedAt, night,
-                    new PrototypeVectors(List.of(unit(1))), TopicEmbedding.MODEL);
+                    new PrototypeVectors(List.of(unit(1))));
             topicDAO.insertTopics(List.of(Topic.builder()
                     .id(newId())
                     .workspaceId(workspaceId)
@@ -225,7 +230,7 @@ public final class TopicsTestData {
     }
 
     public static UUID newId() {
-        return Generators.timeBasedEpochGenerator().generate();
+        return ID_GENERATOR.generateId();
     }
 
     /** The run id of the run rows {@link #insertTraceTopic} writes, so a test can build the rows it expects. */

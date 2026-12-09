@@ -98,6 +98,7 @@ import CodeCell from "@/shared/DataTableCells/CodeCell";
 import AutodetectCell from "@/shared/DataTableCells/AutodetectCell";
 import ListCell from "@/shared/DataTableCells/ListCell";
 import CostCell from "@/shared/DataTableCells/CostCell";
+import { traceCostTarget } from "@/shared/CostBreakdown/types";
 import ErrorCell from "@/shared/DataTableCells/ErrorCell";
 import DurationCell from "@/shared/DataTableCells/DurationCell";
 import FeedbackScoreCell from "@/shared/DataTableCells/FeedbackScoreCell";
@@ -226,6 +227,7 @@ const SHARED_COLUMNS: ColumnData<BaseTraceData>[] = [
     label: "Estimated cost",
     type: COLUMN_TYPE.cost,
     cell: CostCell as never,
+    customMeta: { costBreakdownTarget: traceCostTarget },
     explainer: EXPLAINERS_MAP[EXPLAINER_ID.hows_the_cost_estimated],
     size: 160,
     statisticDataFormater: formatCost,

@@ -134,6 +134,9 @@ public class OpikConfiguration extends JobConfiguration {
     private GuardrailsTrainingDatasetConfig guardrailsTrainingDataset = new GuardrailsTrainingDatasetConfig();
 
     @Valid @NotNull @JsonProperty
+    private GuardrailsTrainingConfig guardrailsTraining = GuardrailsTrainingConfig.builder().build();
+
+    @Valid @NotNull @JsonProperty
     private PythonEvaluatorConfig pythonEvaluator = new PythonEvaluatorConfig();
 
     @Valid @NotNull @JsonProperty
@@ -222,7 +225,7 @@ public class OpikConfiguration extends JobConfiguration {
     private AgentConfigConfiguration agentConfig = new AgentConfigConfiguration();
 
     @Valid @NotNull @JsonProperty
-    private EnvironmentConfig environment = new EnvironmentConfig();
+    private EnvironmentConfig environment = EnvironmentConfig.builder().build();
 
     @Valid @NotNull @JsonProperty
     private ReportGenerationConfig reportGeneration = new ReportGenerationConfig();
@@ -248,12 +251,12 @@ public class OpikConfiguration extends JobConfiguration {
         return !serviceToggles.isGuardrailsValidationsEnabled() || inference.isConfigured();
     }
 
-    // Every guardrail models endpoint passes the guardrails gate, which needs the validations toggle: training alone
+    // Every guardrail models endpoint passes the guardrails gate, which needs the validations toggle: fine-tuning alone
     // would only make each of them a 403.
     @JsonIgnore
-    @AssertTrue(message = "serviceToggles.guardrailsTrainingEnabled (TOGGLE_GUARDRAILS_TRAINING_ENABLED) requires serviceToggles.guardrailsValidationsEnabled (TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED): guardrail models are used by guardrail checks")
-    public boolean isGuardrailsValidationsEnabledForTraining() {
-        return !serviceToggles.isGuardrailsTrainingEnabled() || serviceToggles.isGuardrailsValidationsEnabled();
+    @AssertTrue(message = "serviceToggles.guardrailsFineTuningEnabled (TOGGLE_GUARDRAILS_FINE_TUNING_ENABLED) requires serviceToggles.guardrailsValidationsEnabled (TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED): guardrail models are used by guardrail checks")
+    public boolean isGuardrailsValidationsEnabledForFineTuning() {
+        return !serviceToggles.isGuardrailsFineTuningEnabled() || serviceToggles.isGuardrailsValidationsEnabled();
     }
 
     @JsonIgnore

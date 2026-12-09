@@ -796,8 +796,8 @@ class TopicsLabellingPassTest {
                 TopicsTestData.startRun(projectDAO, workspaceId, projectId, runId, listRunId == null
                         ? TopicProject.RunMode.DISCOVERY
                         : TopicProject.RunMode.UPDATE, at.minus(Duration.ofMinutes(1)));
-                assertThat(projectDAO.saveList(workspaceId, projectId, listRunId, runId, at, windowUntil, other,
-                        TopicEmbedding.MODEL)).isEqualTo(1);
+                assertThat(projectDAO.saveList(workspaceId, projectId, listRunId, runId, at, windowUntil, other))
+                        .isEqualTo(1);
                 topicDAO.deleteTopicsByProjects(workspaceId, List.of(projectId));
                 topicDAO.insertTopics(List.copyOf(topics));
                 projectDAO.markSaved(workspaceId, projectId, runId, at);
@@ -961,7 +961,7 @@ class TopicsLabellingPassTest {
             TopicsTestData.startRun(projectDAO, workspaceId, projectId, runId, TopicProject.RunMode.DISCOVERY,
                     savedAt.minus(Duration.ofMinutes(1)));
             projectDAO.saveList(workspaceId, projectId, null, runId, savedAt, NIGHT,
-                    new PrototypeVectors(List.of(vectors.get(1))), TopicEmbedding.MODEL);
+                    new PrototypeVectors(List.of(vectors.get(1))));
             topicDAO.insertTopics(List.of(Topic.builder()
                     .id(topicId)
                     .workspaceId(workspaceId)
@@ -1006,7 +1006,7 @@ class TopicsLabellingPassTest {
             TopicsTestData.startRun(projectDAO, workspaceId, projectId, runId, TopicProject.RunMode.UPDATE,
                     savedAt.minus(Duration.ofMinutes(1)));
             assertThat(projectDAO.saveList(workspaceId, projectId, listRunId, runId, savedAt, NIGHT,
-                    topic(id(), other).vectors(), TopicEmbedding.MODEL)).isEqualTo(1);
+                    topic(id(), other).vectors())).isEqualTo(1);
             topicDAO.deleteTopicsByProjects(workspaceId, List.of(projectId));
             topicDAO.insertTopics(topics.stream()
                     .map(topic -> topic.toBuilder().workspaceId(workspaceId).projectId(projectId).build())

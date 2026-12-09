@@ -44,4 +44,17 @@ describe("TopicCell", () => {
     fireEvent.click(button);
     expect(onSelect).toHaveBeenCalledWith("t1");
   });
+
+  it.each([
+    [139, 120, "line-clamp-3"],
+    [140, 120, "line-clamp-2"],
+    [139, 78, "line-clamp-2"],
+  ])("clamps the name of a %ix%i cell with %s", (width, height, clamp) => {
+    renderCell({ rect: { x: 0, y: 0, width, height } });
+    const name = screen.getByText("Plan a garden layout");
+    expect(name).toHaveClass(clamp);
+    expect(name).not.toHaveClass(
+      clamp === "line-clamp-3" ? "line-clamp-2" : "line-clamp-3",
+    );
+  });
 });

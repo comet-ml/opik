@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
+import com.comet.opik.api.BatchDelete;
 import com.comet.opik.api.GuardrailExecutionScope;
 import com.comet.opik.api.GuardrailPolicy;
 import com.comet.opik.api.GuardrailPolicy.GuardrailPolicyPage;
@@ -153,6 +154,23 @@ public class GuardrailPoliciesResource {
 
         log.info("Deleting guardrail policy with id '{}' in workspace '{}'", id, requestContext.get().getWorkspaceId());
         service.delete(id);
+        return Response.noContent().build();
+    }
+
+    @POST
+    @Path("/delete")
+    @Operation(operationId = "deleteGuardrailPolicies", summary = "Delete guardrail policies", description = "Delete guardrail policies by id, with their rules. Ids the workspace does not have are skipped", responses = {
+            @ApiResponse(responseCode = "204", description = "No Content"),
+            @ApiResponse(responseCode = "403", description = "The caller lacks the guardrail policy update permission, or guardrails are not enabled for this deployment or the workspace's organization", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "503", description = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.GUARDRAIL_POLICY_UPDATE)
+    public Response deleteGuardrailPolicies(
+            @RequestBody(content = @Content(schema = @Schema(implementation = BatchDelete.class))) @NotNull @Valid BatchDelete batch) {
+        guardrailsAccess.check();
+
+        log.info("Deleting guardrail policies, count '{}', workspace '{}'", batch.ids().size(),
+                requestContext.get().getWorkspaceId());
+        service.delete(batch.ids());
         return Response.noContent().build();
     }
 }

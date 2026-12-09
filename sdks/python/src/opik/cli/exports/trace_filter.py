@@ -24,6 +24,21 @@ def _compare_values(a: Any, operator: str, b: Any) -> bool:
     return False
 
 
+def _find_feedback_score_value(scores: Any, name: str) -> Any:
+    # A fetched trace holds its feedback scores as a list of score objects.
+    if isinstance(scores, dict):
+        return scores.get(name)
+    if isinstance(scores, list):
+        for score in scores:
+            # The backend compares score names ignoring case.
+            if (
+                isinstance(score, dict)
+                and str(score.get("name", "")).lower() == name.lower()
+            ):
+                return score.get("value")
+    return None
+
+
 def matches_trace_filter(trace_dict: dict, filter_string: str) -> bool:
     """Evaluate an OQL filter string against a trace dict client-side.
 
@@ -63,7 +78,9 @@ def matches_trace_filter(trace_dict: dict, filter_string: str) -> bool:
 
         # Resolve field value: dict-key access (e.g. metadata.foo), dotted
         # composite fields (e.g. usage.total_tokens), or plain fields.
-        if key:
+        if key and field_type == "feedback_scores_number":
+            field_value = _find_feedback_score_value(trace_dict.get(field), key)
+        elif key:
             parent = trace_dict.get(field)
             field_value = parent.get(key) if isinstance(parent, dict) else None
         elif "." in field:
@@ -98,7 +115,7 @@ def matches_trace_filter(trace_dict: dict, filter_string: str) -> bool:
                 result = _compare_values(fv, operator, fv_cmp)
             except Exception:
                 result = False
-        elif field_type == "number":
+        elif field_type in ("number", "feedback_scores_number"):
             try:
                 result = _compare_values(
                     float(str(field_value)), operator, float(value)

@@ -113,12 +113,6 @@ Screenshots must be placed in the correct directory structure:
 
 ## 📖 Complete Guidelines
 
-For detailed guidelines on integration documentation, see:
-**`.agents/rules/integration-documentation.mdc`**
-
-This includes:
-
-- Quality checklist
-- Integration-specific guidance
-- Publication process
-- Maintenance guidelines
+For detailed guidelines on integration documentation, see the `write-docs` skill
+(`.agents/skills/write-docs/SKILL.md`) for Fern authoring and routing, and the documentation phase of the
+`opik-integrations` skill (`.agents/skills/opik-integrations/`) for what an integration page must cover.

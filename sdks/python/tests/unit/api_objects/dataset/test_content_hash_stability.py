@@ -17,6 +17,7 @@ standard-library path explicitly rather than taking whatever the test machine in
 import dataclasses
 import datetime
 import decimal
+import enum
 import hashlib
 import json
 from unittest.mock import Mock
@@ -313,3 +314,98 @@ def test_sync_hashes__recomputes_locally_rather_than_trusting_the_backend():
     assert [item["data"]["input"] for item in capture.items] == [{"key": "other"}], (
         "The item the backend already holds must be recognised from its content alone"
     )
+
+
+def test_insert__tuple_mapping_key__hashed_and_uploaded_by_default():
+    """Deduplication is on by default, so hashing must not reject what the writer accepts."""
+    capture = UploadCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+
+    item = {"input": {("doc", 1): "v"}}
+    dataset.insert([item, dict(item)])
+
+    assert len(capture.items) == 1
+    assert capture.items[0]["data"]["input"] == {"('doc', 1)": "v"}
+
+
+class _InputKey(enum.Enum):
+    LABEL = "label"
+
+
+@pytest.mark.skipif(
+    orjson is None, reason="requires orjson support for non-string keys"
+)
+@pytest.mark.parametrize(
+    "key",
+    [_InputKey.LABEL, datetime.datetime(2024, 1, 2, tzinfo=datetime.timezone.utc)],
+)
+def test_content_hash__preserves_flexible_digest_with_supported_mapping_key(
+    key, monkeypatch
+):
+    monkeypatch.setattr(json_helpers, "_orjson", orjson)
+    item = dataset_item.DatasetItem(
+        input={key: "value"}, date=datetime.date(2024, 1, 3)
+    )
+    previous_encoding = json_helpers.dumps(
+        item.get_content(), default=streaming_upload.encode_flexible, sort_keys=True
+    )
+
+    assert item.content_hash() == hashlib.sha256(previous_encoding).hexdigest()
+
+
+@pytest.mark.skipif(
+    orjson is None, reason="requires orjson support for non-string keys"
+)
+def test_insert__enum_key_with_datetime_value__deduplicates_after_hash_sync(
+    monkeypatch,
+):
+    monkeypatch.setattr(json_helpers, "_orjson", orjson)
+    value = datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
+    item = {"input": {_InputKey.LABEL: value}}
+    capture = UploadCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+    dataset.insert([item])
+
+    assert len(capture.items) == 1
+    uploaded = capture.items[0]
+    assert uploaded["data"]["input"] == {"label": "2024-01-02T03:04:05Z"}
+
+    # Simulate a new client reading the JSON row stored by the backend.
+    dataset = make_dataset(Dataset, Mock(), capture)
+    backend_item = dataset_item.DatasetItem(id=uploaded["id"], **uploaded["data"])
+    dataset.__internal_api__stream_items_as_dataclasses__ = lambda *_, **__: iter(
+        [backend_item]
+    )
+    dataset.__internal_api__hashes_synced__ = False
+    dataset.insert([item])
+
+    assert len(capture.items) == 1
+
+
+def test_insert__mixed_mapping_keys_without_orjson__deduplicates_after_hash_sync(
+    monkeypatch,
+):
+    monkeypatch.setattr(json_helpers, "_orjson", None)
+    item = {"input": {("doc", 1): "tuple", 2: "int", None: "null", True: "bool"}}
+    capture = UploadCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+    dataset.insert([item])
+
+    assert len(capture.items) == 1
+    uploaded = capture.items[0]
+    assert uploaded["data"]["input"] == {
+        "('doc', 1)": "tuple",
+        "2": "int",
+        "null": "null",
+        "true": "bool",
+    }
+
+    dataset = make_dataset(Dataset, Mock(), capture)
+    backend_item = dataset_item.DatasetItem(id=uploaded["id"], **uploaded["data"])
+    dataset.__internal_api__stream_items_as_dataclasses__ = lambda *_, **__: iter(
+        [backend_item]
+    )
+    dataset.__internal_api__hashes_synced__ = False
+    dataset.insert([item])
+
+    assert len(capture.items) == 1

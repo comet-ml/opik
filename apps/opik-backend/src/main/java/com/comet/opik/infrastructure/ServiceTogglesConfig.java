@@ -33,7 +33,7 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean guardrailsValidationsEnabled;
     @JsonProperty
-    @NotNull boolean guardrailsTrainingEnabled;
+    @NotNull boolean guardrailsFineTuningEnabled;
     @JsonProperty
     @NotNull boolean opikAIEnabled;
     @JsonProperty

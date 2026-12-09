@@ -83,7 +83,8 @@ interface ModelPriceDAO {
 
     @SqlBatch("""
             UPDATE model_prices
-            SET kind = :draft.price.kind, input_price = :draft.price.inputPerMillion,
+            SET model_name = :draft.price.modelName, kind = :draft.price.kind,
+                input_price = :draft.price.inputPerMillion,
                 output_price = :draft.price.outputPerMillion, cache_read_price = :draft.price.cacheReadPerMillion,
                 cache_write_price = :draft.price.cacheWritePerMillion, alias_model_name = :draft.price.aliasModelName,
                 alias_provider = :draft.price.aliasProvider, note = :draft.note, last_updated_by = :userName

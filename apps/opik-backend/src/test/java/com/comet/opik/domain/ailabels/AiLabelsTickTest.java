@@ -30,6 +30,12 @@ import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.stubbing.StubMapping;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jobs.GuiceJobManager;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -94,6 +100,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
@@ -657,6 +664,89 @@ class AiLabelsTickTest {
         tick(service);
 
         assertThat(sweptBuckets).containsExactly(0, 1, 1, 0);
+    }
+
+    @Test
+    @DisplayName("a trace with no input or output in it or its spans is skipped, never submitted, and not swept again")
+    void emptyTraceIsSkipped() {
+        var workspaceId = enabledWorkspace();
+        var projectId = ID_GENERATOR.generateId();
+        var empty = trace(workspaceId, projectId, "", "{}", "{\"answer\":\"\"}", "{\"prompt\":null}", "");
+        var threadId = RandomStringUtils.secure().nextAlphanumeric(32);
+        var emptyInThread = trace(workspaceId, projectId, threadId, "", "[]");
+        var spanContent = trace(workspaceId, projectId, "", "{}", "{}", "", "{\"text\":\"done\"}");
+
+        tick();
+        tick();
+
+        assertThat(statuses(workspaceId, List.of(empty, emptyInThread)))
+                .extracting(AiLabelStatus::traceId, AiLabelStatus::task, AiLabelStatus::status,
+                        AiLabelStatus::retryable, AiLabelStatus::attempt, AiLabelStatus::errorCode)
+                .containsExactlyInAnyOrder(
+                        tuple(empty, DECIDE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                "empty"),
+                        tuple(empty, GENERATE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                "empty"),
+                        tuple(emptyInThread, DECIDE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                "empty"),
+                        tuple(emptyInThread, GENERATE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                "empty"));
+        assertThat(labels(workspaceId, List.of(empty, emptyInThread))).isEmpty();
+        assertThat(inFlight(workspaceId)).extracting(AiLabelJobItem::traceId).containsOnly(spanContent);
+        assertThat(submits(DECIDE_PATH, workspaceId)).singleElement()
+                .satisfies(body -> assertThat(items(body)).hasSize(1));
+        assertThat(submits(GENERATE_PATH, workspaceId)).singleElement()
+                .satisfies(body -> assertThat(items(body)).hasSize(1));
+    }
+
+    @Test
+    @DisplayName("an empty trace after a turn with content is skipped: its thread's history is not its content")
+    void emptyTraceWithHistoryIsSkipped() {
+        var workspaceId = enabledWorkspace();
+        var projectId = ID_GENERATOR.generateId();
+        var threadId = RandomStringUtils.secure().nextAlphanumeric(32);
+        var earlier = trace(workspaceId, projectId, 0, threadId);
+        var empty = trace(workspaceId, projectId, threadId, "", "{}");
+
+        tick();
+
+        assertThat(statuses(workspaceId, List.of(empty)))
+                .extracting(AiLabelStatus::task, AiLabelStatus::status, AiLabelStatus::errorCode)
+                .containsExactlyInAnyOrder(
+                        tuple(DECIDE_TASK, AiLabelStatus.Status.SKIPPED, "empty"),
+                        tuple(GENERATE_TASK, AiLabelStatus.Status.SKIPPED, "empty"));
+        assertThat(inFlight(workspaceId)).extracting(AiLabelJobItem::traceId).containsOnly(earlier);
+    }
+
+    @Test
+    @DisplayName("skipped pairs are counted per workspace and reason")
+    void skippedPairsAreCounted() {
+        var reader = InMemoryMetricReader.create();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build()).build());
+        try {
+            var workspaceId = enabledWorkspace();
+            var projectId = ID_GENERATOR.generateId();
+            trace(workspaceId, projectId, "", "{}", "{}");
+            var service = tickService(template, statusDAO);
+
+            tick(service);
+
+            assertThat(reader.collectAllMetrics())
+                    .filteredOn(metric -> metric.getName().equals("ai_labels.items.skipped"))
+                    .singleElement()
+                    .satisfies(metric -> assertThat(metric.getLongSumData().getPoints())
+                            .singleElement()
+                            .satisfies(point -> {
+                                assertThat(point.getValue()).isEqualTo(2);
+                                assertThat(point.getAttributes().asMap()).containsOnly(
+                                        entry(AttributeKey.stringKey("workspace_id"), workspaceId),
+                                        entry(AttributeKey.stringKey("reason"), "empty"));
+                            }));
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
     }
 
     @Nested
@@ -1410,6 +1500,34 @@ class AiLabelsTickTest {
             handle.attach(AiLabelWorkspaceDAO.class).upsert(workspaceId, true, "test");
             return null;
         });
+    }
+
+    /**
+     * An ended trace, created a minute ago, with the given input and output and one span per pair of
+     * {@code spanInputsAndOutputs}. Inserted into the shard to read back at once: the API can't backdate a trace into
+     * the window the sweep reads.
+     */
+    private UUID trace(String workspaceId, UUID projectId, String threadId, String input, String output,
+            String... spanInputsAndOutputs) {
+        var traceId = ID_GENERATOR.generateId();
+        execute("""
+                INSERT INTO %s.%s (workspace_id, project_id, id, name, start_time, end_time, input, output, metadata,
+                    thread_id, created_at, last_updated_at, is_deleted)
+                VALUES ('%s', '%s', '%s', 'workspace.exec', now64(6) - toIntervalSecond(60),
+                    now64(6) - toIntervalSecond(2), '%s', '%s', '{}', '%s', now64(6) - toIntervalSecond(60),
+                    now64(6) - toIntervalSecond(1), 0)
+                """.formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, projectId, traceId, input, output,
+                threadId));
+        for (int i = 0; i < spanInputsAndOutputs.length; i += 2) {
+            execute("""
+                    INSERT INTO %s.spans (id, workspace_id, project_id, trace_id, name, type, start_time, end_time,
+                        input, output)
+                    VALUES ('%s', '%s', '%s', '%s', 'step %d', 'general', now64(9) - toIntervalSecond(50),
+                        now64(9) - toIntervalSecond(40), '%s', '%s')
+                    """.formatted(DATABASE_NAME, ID_GENERATOR.generateId(), workspaceId, projectId, traceId, i,
+                    spanInputsAndOutputs[i], spanInputsAndOutputs[i + 1]));
+        }
+        return traceId;
     }
 
     /** An ended trace, created a minute ago, with {@code spans} spans. Inserted into the shard to read back at once. */

@@ -8,6 +8,8 @@ import opik.logging_messages as logging_messages
 
 LOGGER = logging.getLogger(__name__)
 
+_REASONING_FIELDS = ("reasoning_content", "reasoning")
+
 
 class ChatCompletionChunksAggregated(pydantic.BaseModel):
     choices: List[Dict[str, Any]]
@@ -61,6 +63,7 @@ def aggregate(
         }
 
         text_chunks: List[str] = []
+        reasoning_chunks: Dict[str, List[str]] = {}
         tool_calls_by_index: Dict[int, Dict[str, Any]] = {}
 
         for chunk in items:
@@ -85,6 +88,15 @@ def aggregate(
                 if delta.content:
                     text_chunks.append(delta.content)
 
+                # OpenAI-compatible servers (DeepSeek, vLLM, Ollama, OpenRouter...)
+                # stream reasoning in a field the OpenAI SDK does not declare,
+                # `reasoning_content` or `reasoning`. Keep the key the server
+                # used, as a non-streamed response message carries it.
+                for key in _REASONING_FIELDS:
+                    reasoning = getattr(delta, key, None)
+                    if isinstance(reasoning, str) and reasoning:
+                        reasoning_chunks.setdefault(key, []).append(reasoning)
+
                 if delta.tool_calls:
                     for tool_call in delta.tool_calls:
                         tool_call_payload = tool_call.model_dump(exclude_none=True)
@@ -107,6 +119,8 @@ def aggregate(
                 aggregated_response["usage"] = chunk.usage.model_dump()
 
         aggregated_response["choices"][0]["message"]["content"] = "".join(text_chunks)
+        for key, chunks in reasoning_chunks.items():
+            aggregated_response["choices"][0]["message"][key] = "".join(chunks)
         if tool_calls_by_index:
             aggregated_response["choices"][0]["message"]["tool_calls"] = [
                 tool_calls_by_index[index] for index in sorted(tool_calls_by_index)

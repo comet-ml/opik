@@ -4,6 +4,8 @@ from opik.anonymizer import anonymizer, recursive_anonymizer
 
 from opik.message_processing import encoder_helpers
 
+EMAIL_REGEX = r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+
 
 class MockAnonymizer(anonymizer.Anonymizer):
     """Mock anonymizer for testing purposes."""
@@ -171,6 +173,86 @@ class TestEncodeAndAnonymize:
             },
         }
         assert result == expected
+
+    def test_anonymize_encoded_obj__respects_configured_max_depth(self):
+        """The encoder path uses the user's configured max_depth, including
+        values above the default."""
+        from opik.anonymizer import create_anonymizer
+
+        anonymizer = create_anonymizer(
+            [{"regex": EMAIL_REGEX, "replace": "[EMAIL]"}],
+            max_depth=200,
+        )
+
+        value = "jane.doe@example.com"
+        for index in range(150):
+            value = {f"level{index}": value}
+
+        result = encoder_helpers.anonymize_encoded_obj(
+            obj={"input": value},
+            anonymizers=[anonymizer],
+            fields_to_anonymize={"input"},
+            object_type="span",
+        )
+
+        leaf = result["input"]
+        while isinstance(leaf, dict):
+            leaf = next(iter(leaf.values()))
+        assert leaf == "[EMAIL]"
+
+    def test_anonymize_encoded_obj__replaces_data_beyond_max_depth(self):
+        """Data past the configured max_depth is replaced, never sent raw."""
+        from opik.anonymizer import create_anonymizer
+
+        anonymizer = create_anonymizer(
+            [{"regex": EMAIL_REGEX, "replace": "[EMAIL]"}]
+        )  # default max_depth=10
+
+        value = "jane.doe@example.com"
+        for index in range(12):
+            value = {f"level{index}": value}
+
+        result = encoder_helpers.anonymize_encoded_obj(
+            obj={"input": value},
+            anonymizers=[anonymizer],
+            fields_to_anonymize={"input"},
+            object_type="span",
+        )
+
+        leaf = result["input"]
+        while isinstance(leaf, dict):
+            leaf = next(iter(leaf.values()))
+        assert leaf == "[max depth reached]"
+        assert "jane.doe@example.com" not in str(result)
+
+    def test_anonymize_encoded_obj__honors_anonymize_override(self):
+        """The encoder path calls the public anonymize(), so subclass
+        overrides are honored."""
+        from opik.anonymizer import recursive_anonymizer
+
+        class OverridingAnonymizer(recursive_anonymizer.RecursiveAnonymizer):
+            def __init__(self):
+                super().__init__(max_depth=20)
+                self.calls = 0
+
+            def anonymize(self, data, **kwargs):
+                self.calls += 1
+                return super().anonymize(data, **kwargs)
+
+            def anonymize_text(self, data: str, **kwargs) -> str:
+                return "[TEXT]"
+
+        override = OverridingAnonymizer()
+
+        result = encoder_helpers.anonymize_encoded_obj(
+            obj={"input": {"nested": "value"}},
+            anonymizers=[override],
+            fields_to_anonymize={"input"},
+            object_type="span",
+        )
+
+        assert override.calls == 1
+        assert result["input"] == {"nested": "[TEXT]"}
 
     def test_anonymize_encoded_obj__nested_dict_in_encoded_result(self):
         """Test that only top-level fields are anonymized in nested structures."""

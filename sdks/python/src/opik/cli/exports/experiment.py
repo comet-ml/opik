@@ -394,6 +394,25 @@ def export_traces_by_ids(
     return exported_count, skipped_count, failed_count
 
 
+def close_experiment_manifest(manifest: Optional[ExportManifest]) -> None:
+    """Close an experiment manifest, logging a failure instead of raising it.
+
+    An unclosed manifest keeps manifest_<id>.db open after the export, which on
+    Windows also locks the export directory. A failed close is only logged so
+    the caller's own result or exception is kept.
+    """
+    if manifest is None:
+        return
+    try:
+        manifest.close()
+    except Exception:
+        LOGGER.warning(
+            "Failed to close the export manifest %s",
+            manifest.manifest_file,
+            exc_info=True,
+        )
+
+
 def export_experiment_by_id(
     client: opik.Opik,
     output_dir: Path,
@@ -416,8 +435,10 @@ def export_experiment_by_id(
         Tuple of (stats dictionary, file_written flag, manifest) where:
         - stats: Dictionary with keys "datasets", "prompts", "traces" and their counts
         - file_written: 1 if experiment file was written, 0 if skipped or error
-        - manifest: ExportManifest for this experiment (pass to export_traces_by_ids)
+        - manifest: ExportManifest for this experiment (pass to export_traces_by_ids);
+          the caller closes it with close_experiment_manifest
     """
+    manifest: Optional[ExportManifest] = None
     try:
         # ------------------------------------------------------------------
         # Per-experiment manifest (Phase 2: skip get_items() on re-run)
@@ -521,6 +542,7 @@ def export_experiment_by_id(
             experiment = client.get_experiment_by_id(experiment_id)
             if not experiment:
                 console.print(f"[red]Experiment '{experiment_id}' not found[/red]")
+                close_experiment_manifest(manifest)
                 return ({"datasets": 0, "prompts": 0, "traces": 0}, 0, None)
 
         debug_print(f"Found experiment: {experiment.name}", debug)
@@ -594,6 +616,12 @@ def export_experiment_by_id(
 
     except Exception as e:
         console.print(f"[red]Error exporting experiment {experiment_id}: {e}[/red]")
+        close_experiment_manifest(manifest)
+        raise
+    except BaseException:
+        # Ctrl+C (KeyboardInterrupt): a notebook keeps running after it, so the
+        # manifest has to be closed here too.
+        close_experiment_manifest(manifest)
         raise
 
 
@@ -611,6 +639,11 @@ def export_experiment_by_name(
     filter_string: Optional[str] = None,
 ) -> None:
     """Export an experiment by exact name from the given project."""
+    # Track manifests per experiment so we can pass the right one to
+    # export_collected_trace_ids() (optimisation applies cleanly to
+    # single-experiment exports). The dict sits above the try so the finally can
+    # close every manifest.
+    experiment_manifests: Dict[str, Optional[ExportManifest]] = {}
     try:
         if debug:
             debug_print(f"Exporting experiment: {name}", debug)
@@ -743,10 +776,6 @@ def export_experiment_by_name(
             "prompts_skipped": 0,
         }
 
-        # Track manifests per experiment so we can pass the right one to
-        # export_traces_by_ids() (optimisation applies cleanly to single-experiment exports).
-        experiment_manifests: Dict[str, Optional[ExportManifest]] = {}
-
         for experiment in experiments:
             if debug:
                 debug_print(
@@ -843,6 +872,9 @@ def export_experiment_by_name(
     except Exception as e:
         console.print(f"[red]Error exporting experiment: {e}[/red]")
         sys.exit(1)
+    finally:
+        for manifest in experiment_manifests.values():
+            close_experiment_manifest(manifest)
 
 
 def export_experiment_by_name_or_id(
@@ -882,6 +914,7 @@ def export_experiment_by_name_or_id(
         datasets_dir.mkdir(parents=True, exist_ok=True)
 
         # Try to get experiment by ID first
+        exp_manifest: Optional[ExportManifest] = None
         try:
             if debug:
                 debug_print(f"Trying to get experiment by ID: {name_or_id}", debug)
@@ -1001,6 +1034,8 @@ def export_experiment_by_name_or_id(
                 )
             # Fall through to name-based export
             pass
+        finally:
+            close_experiment_manifest(exp_manifest)
 
         # Try by name (either because ID lookup failed or we're explicitly trying name)
         export_experiment_by_name(

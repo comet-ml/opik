@@ -23,6 +23,7 @@ from opik import exceptions as opik_exceptions
 from opik.api_objects.prompt import Prompt, ChatPrompt
 from .dataset import export_single_dataset
 from .experiment import (
+    close_experiment_manifest,
     export_experiment_by_id,
     export_collected_trace_ids,
 )
@@ -317,6 +318,39 @@ def _export_project_traces(
     )
 
 
+def _export_experiment_and_get_trace_ids(
+    client: opik.Opik,
+    experiments_dir: Path,
+    project_name: str,
+    experiment_id: str,
+    max_results: Optional[int],
+    force: bool,
+    debug: bool,
+    format: str,
+) -> tuple[int, Optional[list[str]]]:
+    """Export one experiment; return (file_written, its trace IDs).
+
+    Runs in a worker thread and closes the manifest before returning, so a
+    manifest is open only while its export runs.
+    """
+    _stats, file_written, manifest = export_experiment_by_id(
+        client,
+        experiments_dir,
+        project_name,
+        experiment_id,
+        max_results,
+        force,
+        debug,
+        format,
+        None,  # Don't pass shared set; the main thread merges the returned IDs
+    )
+    try:
+        trace_ids = manifest.get_all_trace_ids() if manifest is not None else None
+    finally:
+        close_experiment_manifest(manifest)
+    return file_written, trace_ids
+
+
 def _export_all_experiments(
     client: opik.Opik,
     project_dir: Path,
@@ -368,7 +402,7 @@ def _export_all_experiments(
             for exp in all_experiments:
                 semaphore.acquire()
                 future = executor.submit(
-                    export_experiment_by_id,
+                    _export_experiment_and_get_trace_ids,
                     client,
                     experiments_dir,
                     project_name,
@@ -377,7 +411,6 @@ def _export_all_experiments(
                     force,
                     debug,
                     format,
-                    None,  # Don't pass shared set; collect from manifest in main thread
                 )
                 # Release the semaphore slot as soon as the future completes so
                 # the submission loop can proceed even before as_completed drains
@@ -390,17 +423,14 @@ def _export_all_experiments(
             for future in as_completed(future_to_exp):
                 exp = future_to_exp[future]
                 try:
-                    exp_stats, file_written, exp_manifest = future.result()
+                    file_written, stored_ids = future.result()
                     if file_written:
                         exported += 1
                     else:
                         skipped += 1
-                    # Collect trace IDs from the manifest in the main thread
-                    # (safe: worker is done, no concurrent access)
-                    if exp_manifest is not None:
-                        stored_ids = exp_manifest.get_all_trace_ids()
-                        if stored_ids:
-                            all_trace_ids.update(stored_ids)
+                    # Only the main thread adds to the shared set
+                    if stored_ids:
+                        all_trace_ids.update(stored_ids)
                 except Exception as e:
                     console.print(
                         f"[red]Error exporting experiment '{exp.name}': {e}[/red]"

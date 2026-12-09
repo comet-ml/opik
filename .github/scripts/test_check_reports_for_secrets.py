@@ -84,6 +84,33 @@ class CheckReportsTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("not checked", out)
 
+    def test_checks_single_files_and_glob_patterns(self) -> None:
+        (self.dir / "logs").mkdir()
+        (self.dir / "logs" / "backend.log").write_bytes(f"key={WATCHED}".encode())
+        env = {"SCAN_SECRET_E2E_KEY": WATCHED}
+        for target in (self.dir / "logs" / "backend.log", self.dir / "**" / "*.log"):
+            with self.subTest(target=target.name):
+                out = io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, env, clear=True),
+                    contextlib.redirect_stdout(out),
+                ):
+                    self.assertEqual(checker.main([str(target)]), 1)
+                self.assertIn("backend.log", out.getvalue())
+
+    def test_passes_when_an_upload_path_matches_nothing(self) -> None:
+        out = io.StringIO()
+        env = {"SCAN_SECRET_E2E_KEY": WATCHED}
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            contextlib.redirect_stdout(out),
+        ):
+            code = checker.main(
+                [str(self.dir / "missing.log"), str(self.dir / "*.nothing")]
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("Checked 0 files", out.getvalue())
+
     def test_passes_clean_reports(self) -> None:
         self.write("result.json", b'{"title": "Fill \\"opik-e2e-placeholder\\""}')
         code, out = self.run_check({"SCAN_SECRET_E2E_KEY": WATCHED})

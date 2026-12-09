@@ -107,6 +107,7 @@ import AutodetectCell from "@/shared/DataTableCells/AutodetectCell";
 import ListCell from "@/shared/DataTableCells/ListCell";
 import EnvironmentCell from "@/shared/DataTableCells/EnvironmentCell";
 import CostCell from "@/shared/DataTableCells/CostCell";
+import { spanCostTarget, traceCostTarget } from "@/shared/CostBreakdown/types";
 import ErrorCell from "@/shared/DataTableCells/ErrorCell";
 import DurationCell from "@/shared/DataTableCells/DurationCell";
 import { withExplain } from "@/v2/pages/LogsPage/explain/withExplain";
@@ -1238,6 +1239,19 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
               ...col.customMeta,
               onItemClick: addTagFilter,
               getItemTooltip: (tag: string) => `Filter by tag: "${tag}"`,
+            },
+          };
+        }
+        if (col.id === "total_estimated_cost") {
+          return {
+            ...col,
+            cell: explainCells.total_estimated_cost as never,
+            customMeta: {
+              ...col.customMeta,
+              costBreakdownTarget:
+                type === TRACE_DATA_TYPE.spans
+                  ? spanCostTarget
+                  : traceCostTarget,
             },
           };
         }

@@ -1,9 +1,11 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.BatchDelete;
 import com.comet.opik.api.GuardrailExecutionScope;
 import com.comet.opik.api.GuardrailPolicy;
 import com.comet.opik.api.GuardrailPolicy.GuardrailPolicyPage;
 import com.comet.opik.api.GuardrailPolicyRule;
+import com.comet.opik.api.GuardrailTrainingRunStatus;
 import com.comet.opik.api.GuardrailType;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
@@ -43,8 +45,10 @@ import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
+import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -55,6 +59,7 @@ import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABA
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
+import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -96,6 +101,9 @@ class GuardrailPoliciesResourceTest {
                 .customConfigs(List.of(
                         new TestDropwizardAppExtensionUtils.CustomConfig("serviceToggles.guardrailsValidationsEnabled",
                                 "true"),
+                        // The model rules these tests save and check are fine-tuning.
+                        new TestDropwizardAppExtensionUtils.CustomConfig("serviceToggles.guardrailsFineTuningEnabled",
+                                "true"),
                         // Required with the toggle on; the policy endpoints never call opik-inference.
                         new TestDropwizardAppExtensionUtils.CustomConfig("inference.url",
                                 wireMock.runtimeInfo().getHttpBaseUrl()),
@@ -106,11 +114,13 @@ class GuardrailPoliciesResourceTest {
 
     private ClientSupport client;
     private String baseURI;
+    private TransactionTemplate template;
 
     @BeforeAll
-    void setUpAll(ClientSupport client) {
+    void setUpAll(ClientSupport client, TransactionTemplate template) {
         this.client = client;
         this.baseURI = TestUtils.getBaseUrl(client);
+        this.template = template;
         ClientSupportUtils.config(client);
     }
 
@@ -119,7 +129,7 @@ class GuardrailPoliciesResourceTest {
         wireMock.server().stop();
     }
 
-    private record Workspace(String apiKey, String name) {
+    private record Workspace(String apiKey, String name, String id) {
     }
 
     private Workspace newWorkspace() {
@@ -127,9 +137,9 @@ class GuardrailPoliciesResourceTest {
     }
 
     private Workspace newWorkspace(boolean guardrailsEnabled) {
-        var workspace = new Workspace(randomUUID().toString(), randomUUID().toString());
-        AuthTestUtils.mockTargetWorkspace(wireMock.server(), workspace.apiKey(), workspace.name(),
-                randomUUID().toString(), USER);
+        var workspace = new Workspace(randomUUID().toString(), randomUUID().toString(), randomUUID().toString());
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), workspace.apiKey(), workspace.name(), workspace.id(),
+                USER);
         wireMock.server().stubFor(post(urlPathEqualTo("/opik/workspace-features"))
                 .withHeader(HttpHeaders.AUTHORIZATION, equalTo(workspace.apiKey()))
                 .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspace.name())))
@@ -148,6 +158,51 @@ class GuardrailPoliciesResourceTest {
 
     private static GuardrailPolicy piiPolicy(String name) {
         return policy(name, rule(GuardrailType.PII, "{\"entities\":[\"EMAIL_ADDRESS\"]}"));
+    }
+
+    private static GuardrailPolicyRule modelRule(UUID modelId) {
+        return rule(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId));
+    }
+
+    /**
+     * A guardrail model of the workspace with one run in the status, written directly: the models API is not this
+     * test's, and a rule only reads the rows.
+     */
+    private UUID model(Workspace workspace, GuardrailTrainingRunStatus status) {
+        var modelId = TestIdGeneratorFactory.create().generateId();
+        var runId = TestIdGeneratorFactory.create().generateId();
+        template.inTransaction(WRITE, handle -> {
+            handle.createUpdate("""
+                    INSERT INTO guardrail_models(id, workspace_id, name, config, created_by, last_updated_by)
+                    VALUES (:id, :workspaceId, :name, :config, :user, :user)
+                    """)
+                    .bind("id", modelId.toString())
+                    .bind("workspaceId", workspace.id())
+                    .bind("name", "model-" + modelId)
+                    .bind("config", "{\"version\":1,\"prompt\":\"Does the text promise a refund?\"}")
+                    .bind("user", USER)
+                    .execute();
+            handle.createUpdate("""
+                    INSERT INTO guardrail_training_runs(id, model_id, workspace_id, status, attempt, metadata,
+                        created_by, last_updated_by)
+                    VALUES (:id, :modelId, :workspaceId, :status, 1, '{}', :user, :user)
+                    """)
+                    .bind("id", runId.toString())
+                    .bind("modelId", modelId.toString())
+                    .bind("workspaceId", workspace.id())
+                    .bind("status", status.name())
+                    .bind("user", USER)
+                    .execute();
+            return null;
+        });
+        return modelId;
+    }
+
+    private void assertRejected(Workspace workspace, GuardrailPolicy policy, String message) {
+        try (var response = request(workspace, "").post(Entity.json(policy))) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+            assertThat(response.readEntity(ErrorMessage.class).getMessage()).isEqualTo(message);
+        }
     }
 
     private Invocation.Builder request(Workspace workspace, String path) {
@@ -270,7 +325,7 @@ class GuardrailPoliciesResourceTest {
     @DisplayName("writing a policy needs the guardrail policy update permission")
     void writeWithoutGuardrailPolicyUpdatePermissionIsForbidden(String endpoint, String path,
             Function<Invocation.Builder, Response> call) {
-        var workspace = new Workspace(randomUUID().toString(), randomUUID().toString());
+        var workspace = new Workspace(randomUUID().toString(), randomUUID().toString(), randomUUID().toString());
         AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), workspace.apiKey(), workspace.name(),
                 WorkspaceUserPermission.GUARDRAIL_POLICY_UPDATE.getValue());
 
@@ -308,9 +363,78 @@ class GuardrailPoliciesResourceTest {
         create(newWorkspace(), piiPolicy("support-bot"));
     }
 
+    @Test
+    @DisplayName("a custom classifier rule carries a prompt, or a model of the workspace with a completed run")
+    void customClassifierRules() {
+        var workspace = newWorkspace();
+        var modelId = model(workspace, GuardrailTrainingRunStatus.COMPLETED);
+
+        var withPrompt = create(workspace, policy("with-prompt", rule(GuardrailType.CUSTOM_CLASSIFIER,
+                "{\"prompt\":\"  Does the text promise a refund?  \"}")));
+        var withModel = create(workspace, policy("with-model", modelRule(modelId),
+                rule(GuardrailType.PROMPT_INJECTION, "{}")));
+
+        // The prompt is trimmed; the model id is kept as the one setting of its rule.
+        assertThat(withPrompt.rules()).containsExactly(
+                rule(GuardrailType.CUSTOM_CLASSIFIER, "{\"prompt\":\"Does the text promise a refund?\"}"));
+        assertThat(withModel.rules()).containsExactlyInAnyOrder(rule(GuardrailType.PROMPT_INJECTION, "{}"),
+                modelRule(modelId));
+
+        // An update swaps one shape for the other.
+        try (var response = request(workspace, "/" + withPrompt.id()).put(Entity.json(policy("with-prompt",
+                modelRule(modelId))))) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+        }
+        assertThat(get(workspace, withPrompt.id()).rules()).containsExactly(modelRule(modelId));
+    }
+
+    @Test
+    @DisplayName("a rule names only a model of the workspace that has a completed training run")
+    void modelRuleNeedsAUsableModelOfTheWorkspace() {
+        var workspace = newWorkspace();
+        var queued = model(workspace, GuardrailTrainingRunStatus.QUEUED);
+        var failed = model(workspace, GuardrailTrainingRunStatus.FAILED);
+        var another = model(newWorkspace(), GuardrailTrainingRunStatus.COMPLETED);
+        var noRun = "Guardrail model has no completed training run yet, field 'rules[0].config.model_id'";
+        var noModel = "Guardrail model not found in the workspace, field 'rules[0].config.model_id'";
+
+        assertRejected(workspace, policy("policy", modelRule(queued)), noRun);
+        assertRejected(workspace, policy("policy", modelRule(failed)), noRun);
+        assertRejected(workspace, policy("policy", modelRule(another)), noModel);
+        assertRejected(workspace, policy("policy", modelRule(randomUUID())), noModel);
+        assertThat(find(workspace, null, null, 1, 10).total()).isZero();
+
+        // On update as on create, and a refused update leaves the policy as it was.
+        var created = create(workspace, piiPolicy("policy"));
+        try (var response = request(workspace, "/" + created.id())
+                .put(Entity.json(policy("policy", modelRule(queued))))) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+            assertThat(response.readEntity(ErrorMessage.class).getMessage()).isEqualTo(noRun);
+        }
+        assertThat(get(workspace, created.id())).isEqualTo(created);
+    }
+
     static Stream<Arguments> invalidRules() {
         var tooManyTopics = IntStream.rangeClosed(1, 255).mapToObj(i -> "\"topic " + i + "\"").toList();
         return Stream.of(
+                Arguments.of(List.of(rule(GuardrailType.CUSTOM_CLASSIFIER, "{}")),
+                        "rules[0].config needs prompt or model_id"),
+                Arguments.of(List.of(rule(GuardrailType.CUSTOM_CLASSIFIER,
+                        "{\"prompt\":\"Is this spam?\",\"model_id\":\"" + randomUUID() + "\"}")),
+                        "rules[0].config needs prompt or model_id, not both"),
+                Arguments.of(List.of(rule(GuardrailType.CUSTOM_CLASSIFIER, "{\"prompt\":\" \"}")),
+                        "rules[0].config.prompt must be a non-blank string"),
+                Arguments.of(List.of(rule(GuardrailType.CUSTOM_CLASSIFIER,
+                        "{\"prompt\":\"" + "p".repeat(10_001) + "\"}")),
+                        "rules[0].config.prompt cannot exceed 10,000 characters"),
+                Arguments.of(List.of(rule(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"the-model\"}")),
+                        "rules[0].config.model_id must be a UUID"),
+                Arguments.of(List.of(rule(GuardrailType.CUSTOM_CLASSIFIER,
+                        "{\"prompt\":\"Is this spam?\",\"threshold\":0.5}")),
+                        "rules[0].config.threshold is not accepted: thresholds are set by the server"),
+                Arguments.of(List.of(rule(GuardrailType.CUSTOM_CLASSIFIER,
+                        "{\"prompt\":\"Is this spam?\",\"language\":\"en\"}")),
+                        "Custom classifier config has unsupported keys, config 'rules[0].config', keys 'language'"),
                 Arguments.of(List.of(rule(GuardrailType.PII, "{\"entities\":[\"PERSON\"]}"),
                         rule(GuardrailType.PII, "{\"entities\":[\"URL\"]}")),
                         "rules[1].type 'PII' is repeated: a policy holds at most one rule per type"),
@@ -321,7 +445,7 @@ class GuardrailPoliciesResourceTest {
                 Arguments.of(List.of(rule(GuardrailType.PROMPT_INJECTION, "{\"threshold\":0.5}")),
                         "rules[0].config.threshold is not accepted: thresholds are set by the server"),
                 Arguments.of(List.of(rule(GuardrailType.PII, "{\"entities\":[]}")),
-                        "rules[0].config.entities must be a list of 1 to 11 strings"),
+                        "rules[0].config.entities must be a list of 1 to 13 strings"),
                 Arguments.of(List.of(rule(GuardrailType.PII, "{\"entities\":[\"PERSON\",\" \"]}")),
                         "rules[0].config.entities must contain only non-blank strings"),
                 Arguments.of(List.of(rule(GuardrailType.PII, "{\"entities\":[\"PERSON\",\"PERSON \"]}")),
@@ -564,5 +688,29 @@ class GuardrailPoliciesResourceTest {
             assertThat(response.readEntity(ErrorMessage.class).getMessage())
                     .isEqualTo("Invalid query param names 'support-bot'");
         }
+    }
+
+    @Test
+    @DisplayName("Deleting policies by id removes the workspace's, with their rules, and leaves the rest alone")
+    void deleteBatch() {
+        var workspace = newWorkspace();
+        var otherWorkspace = newWorkspace();
+        var first = create(workspace, piiPolicy("first"));
+        var second = create(workspace, piiPolicy("second"));
+        var kept = create(workspace, piiPolicy("kept"));
+        var elsewhere = create(otherWorkspace, piiPolicy("first"));
+
+        try (var response = request(workspace, "/delete")
+                .post(Entity.json(new BatchDelete(Set.of(first.id(), second.id(), elsewhere.id(), randomUUID()))))) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+        }
+
+        assertThat(getStatus(workspace, first.id())).isEqualTo(HttpStatus.SC_NOT_FOUND);
+        assertThat(getStatus(workspace, second.id())).isEqualTo(HttpStatus.SC_NOT_FOUND);
+        assertThat(getStatus(workspace, kept.id())).isEqualTo(HttpStatus.SC_OK);
+        assertThat(get(otherWorkspace, elsewhere.id())).isEqualTo(elsewhere);
+        // Their names are free again: the rules went with them.
+        create(workspace, piiPolicy("first"));
+        create(workspace, piiPolicy("second"));
     }
 }

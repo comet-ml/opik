@@ -51,9 +51,9 @@ class ModelPriceExplainer {
                 line("input", price.inputPrice(), decidingRow, CustomModelPrice::inputPerMillion),
                 line("output", price.outputPrice(), decidingRow, CustomModelPrice::outputPerMillion),
                 line("cache_read", price.cacheReadInputTokenPrice(), decidingRow,
-                        CustomModelPrice::cacheReadPerMillion),
+                        ModelPriceMerger::cacheReadPerMillion),
                 line("cache_write", price.cacheCreationInputTokenPrice(), decidingRow,
-                        CustomModelPrice::cacheWritePerMillion));
+                        ModelPriceMerger::cacheWritePerMillion));
     }
 
     private @Nullable CustomModelPrice fixedRowOf(ModelPriceResolver.PriceMatch match) {

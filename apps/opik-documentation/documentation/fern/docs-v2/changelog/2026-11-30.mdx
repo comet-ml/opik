@@ -1,3 +1,51 @@
+## Test Multi-Turn Agents with Test Suites
+
+Test suites now test whole conversations, not only single answers. Each test case describes one conversation, for example who the user is and what they want, and its assertions say what the agent must do in that conversation. `opik.run_multi_turn_tests()` runs your conversation task for each test case and judges the result.
+
+```python title="Python"
+import opik
+from opik.simulation import SimulatedUser
+
+
+@opik.track
+def my_agent(message: str, thread_id: str) -> str:
+    ...  # Call your agent and return its reply.
+
+
+def conversation(data: dict, thread_id: str) -> None:
+    user = SimulatedUser(persona=data["persona"])
+    messages = []
+    for _ in range(5):
+        message = user.generate_response(messages)
+        reply = my_agent(message, thread_id=thread_id)
+        messages += [
+            {"role": "user", "content": message},
+            {"role": "assistant", "content": reply},
+        ]
+
+
+suite = opik.Opik().get_test_suite("support-conversations", project_name="my-project")
+result = opik.run_multi_turn_tests(test_suite=suite, task=conversation)
+```
+
+- The task plays the user with the Opik `SimulatedUser`, a fixed script or your own logic, and calls your agent with the same `thread_id` for each turn.
+- Each tracked call to your agent is one turn. The judge sees the full conversation and the spans under it, so assertions can check tool calls too.
+- `run_multi_turn_tests` takes the same options as `opik.run_tests`, for example `experiment_name` and `worker_threads`.
+
+In the experiment, each test case shows the conversation and the result and reason of each assertion:
+
+<Frame>
+  <img src="/img/evaluation/multi_turn_test_suite_results.png" alt="A multi-turn test case with its data, the conversation, and the result and reason of each assertion" />
+</Frame>
+
+To keep test cases next to your agent code, `TestSuite.sync()` makes a suite match a list of items or a JSON or YAML file. Items with the same `data` keep their id and experiment history, new items are added and missing ones are deleted, all in one new version. When nothing changed, no version is created, so you can call it before every run.
+
+<Note>
+  `SimulatedUser` no longer logs its own LLM calls by default, so they do not show up as turns of the conversation. Pass `track=True` to log them, for example in `run_simulation`.
+</Note>
+
+[Learn more in the multi-turn agents docs](/evaluation/evaluate_multi_turn_agents) and in [Sync test suites from a file](/evaluation/advanced/sync_test_suites).
+
 ## Ollie Draws Any Dashboard Widget
 
 Ollie no longer picks from a fixed list of chart types when you ask for a dashboard widget. Describe what you want and Ollie draws it: any chart, a table, or a KPI. Style requests work too, such as specific colors, a dashed target line, or red for failing rows.
@@ -11,3 +59,45 @@ Ollie no longer picks from a fixed list of chart types when you ask for a dashbo
 Existing Ollie chart widgets keep working and switch to the new kind when you edit them in Ollie. A chart in an earlier conversation shows a short note; ask Ollie to draw it again.
 
 [Learn more in the custom widgets docs](/tracing/dashboards/custom_widgets).
+
+## Bug Fixes & Improvements
+
+- **Playground scoring status** - When a judge cannot score a Playground run, the metric chip says why as soon as the judge reports: **Scoring failed** with the reason (for example no API key configured or a timeout), **Scoring is retrying** with the attempt, or **Scoring skipped**. Click the icon to open the rule's execution logs for that trace. Test suite rows show the same status.
+- **Annotation queue automation** - Automation adds traces or threads that match any Logs filter, not only feedback scores: tags, metadata, input and output, errors, duration, cost, tokens, guardrails, comments and scores. A thread can join the queue while the conversation goes on. Existing automations keep working. In the API, `automation.filter_groups` replaces `conditions`, and a request that still sends `conditions` gets a 422. See [Annotation queues](/evaluation/annotation_queues).
+- **Score filters** - Feedback score filters in Logs and in automations offer **more than** and **less than**.
+- **Spans with a missing trace** - The **Orphans (Missing trace)** filter on the Spans tab finds spans whose trace was never logged, for example when an OpenTelemetry gateway does not export its root span. Opening one shows a **Missing trace** root with every span of that trace id, so you can still inspect them.
+- **OpenTelemetry** - The [OpenTelemetry endpoint](/integrations/opentelemetry) reads more of what your spans send:
+  - `opik.span_type` sets the span type (`general`, `llm`, `tool` or `guardrail`).
+  - `opik.environment` or the standard `deployment.environment.name` sets the environment of the span and its trace, so OpenTelemetry traces show in the environment selector.
+  - Resource attributes such as `service.name` and the instrumentation scope are kept in the span metadata, where you can filter on them.
+  - Structured attribute values, such as the GenAI `gen_ai.input.messages` and `gen_ai.output.messages`, are stored as JSON with their content.
+- **Experiment sidebars** - A dataset or test suite item whose output is a conversation shows only the conversation. A one-line hint names any extra output fields and points to the raw view.
+- **Dashboards** - Ollie chart widgets can move to another section. The view widget menu is grouped more clearly, and **Version history** shows the full description of each version on hover.
+- **OpenRouter regions** - On a server that sends OpenRouter traffic to `eu.openrouter.ai` or `us.openrouter.ai`, the model pickers show only the models that region serves, and new prompts and decision model rules start on one of them.
+- **Links from the SDK** - Dataset, experiment and optimization links printed by the SDKs open on the host you opened them from, and work for workspaces whose name starts with `opik`.
+- **Threads** - The thread **Delete** actions show only for users who can delete traces.
+- **Claude desktop app** - The MCP OAuth consent page sends you back to the Claude desktop app after you click **Allow**, so connecting Claude to Opik completes.
+- **Translated pages** - Select fields keep working when the browser translates the page.
+- **Dataset versions** - `compareDatasetVersions` and `GET /v1/private/datasets/{id}/versions/diff` compare against the latest version when no target version is given.
+- **Python SDK**
+  - Streamed Azure OpenAI calls keep their model, id and creation time, and each Bedrock `invoke_model` response is logged on the span of its own call.
+  - Tracked generators keep their close results and apply `opik_args` trace options. `track_anthropic` copies the client metadata for each call.
+  - `Contains`, `Equals` and `LevenshteinRatio` match Unicode text correctly. The conversation judges read wrapped yes or no verdicts, and `ConversationDegenerationMetric` matches fallback phrases however they are typeset.
+  - GEval reads wrapped JSON in logprob responses, `PromptInjection` needs a target after "reveal", and BLEU metrics raise a `ValueError` for an unknown `smoothing_method`.
+  - `evaluate_experiment` and `evaluate_resume` read every experiment item, pass@k ranks candidates by the metric's objective score, and HRPO keeps its winning prompt when the winning candidate ends the run.
+  - Project and experiment exports close their manifests when they end, and bulk uploads accept tuple and frozenset keys.
+- **TypeScript SDK**
+  - `trackOpenAI` logs calls as `llm` spans, keeps `withResponse()`, and logs the span when a stream fails or stops early.
+  - The LangChain handler keeps parallel root runs in separate traces, and the Vercel AI SDK exporter counts each model call once.
+  - `IsJson` returns 0.0 for non-string outputs, and Comet cloud is detected by an exact host match.
+- **Documentation** - New integration guides for [agentgateway](/integrations/agentgateway) and [Straitly](/integrations/straitly).
+
+## Performance Improvements
+
+- **Trace statistics** - The feedback score statistics for traces use much less memory on the server.
+
+---
+
+And much more! 👉 [See full commit log on GitHub](https://github.com/comet-ml/opik/compare/2.3.7...2.4.7)
+
+_Releases_: `2.4.0`, `2.4.1`, `2.4.2`, `2.4.3`, `2.4.4`, `2.4.5`, `2.4.6`, `2.4.7`

@@ -130,6 +130,8 @@ Common gotchas:
 
 ### 3. Open the page with an authed browser session
 
+Tool names below are the MCP servers' own names: `browser_*` come from the `opik-playwright` server and `browser_generate_locator` / `test_run` from `opik-playwright-test` (both in `.mcp.json`). Your agent may show them with a server prefix.
+
 **Auth setup once per discovery session:**
 
 The browser MCP needs an authenticated page. Against local OSS (`http://localhost:5173`, workspace `default`) there's no login wall — navigate straight to the page. Against an authenticated deployment, reuse the suite's storage state: `global-setup` mints `.auth/user.json` the first time you run a Playwright test, and the browser MCP can load it as its `storageState`. Don't script a full login flow during discovery — it's a distraction.
@@ -139,7 +141,7 @@ The browser MCP needs an authenticated page. Against local OSS (`http://localhos
 1. **Register an auto-accept handler at the start of the session**, before your first navigation:
 
    ```
-   mcp__Playwright__browser_handle_dialog(accept=true)
+   browser_handle_dialog(accept=true)
    ```
 
    This dismisses any `beforeunload`/`confirm` that appears so navigation never hangs. (If one has *already* blocked you, call the same tool to clear it, then carry on.)
@@ -149,7 +151,7 @@ The browser MCP needs an authenticated page. Against local OSS (`http://localhos
 **Standard discovery navigation:**
 
 ```
-mcp__Playwright__browser_navigate(url="http://localhost:5173/...")
+browser_navigate(url="http://localhost:5173/...")
 ```
 
 Get the exact route from the FE source — `apps/opik-frontend/src/v2/router.tsx` for the route table, or the page directory under `apps/opik-frontend/src/v2/pages/<PageName>/`. Most data pages are project-scoped, e.g. `/{workspace}/projects/{projectId}/datasets/` or `/{workspace}/projects/{projectId}/logs`. Confirm against the router rather than guessing — routes change.
@@ -157,7 +159,7 @@ Get the exact route from the FE source — `apps/opik-frontend/src/v2/router.tsx
 ### 4. Snapshot the accessibility tree
 
 ```
-mcp__Playwright__browser_snapshot()
+browser_snapshot()
 ```
 
 This returns the **structured accessibility tree**, not pixels. Each interactive element has:
@@ -175,7 +177,7 @@ Why this is the right primitive: Playwright's `getByRole(...)` selectors map 1:1
 The snapshot tells you what's interactive but not what's been explicitly marked stable by the FE team. For that:
 
 ```
-mcp__Playwright__browser_evaluate(function="""() => {
+browser_evaluate(function="""() => {
   return Array.from(document.querySelectorAll('[data-testid]'))
     .map(e => ({
       testid: e.getAttribute('data-testid'),
@@ -206,13 +208,13 @@ In priority order:
 If the accessibility tree shows three buttons with similar names, or the element has both a test id and a role and you're not sure which is canonical:
 
 ```
-mcp__Playwright__browser_snapshot()  # to find the ref of the element
-mcp__playwright-test__browser_generate_locator(ref="<the-ref>")
+browser_snapshot()  # to find the ref of the element
+browser_generate_locator(ref="<the-ref>")
 ```
 
 This returns the locator code **Playwright itself would generate** if you used `codegen` against this element. Trust that output — Playwright's locator selection logic is well-tuned for resilience.
 
-If you don't have access to `mcp__playwright-test__` tools, fall back to writing the selector manually based on the snapshot + test id list, then verify in step 8.
+If you don't have access to the `opik-playwright-test` tools, fall back to writing the selector manually based on the snapshot + test id list, then verify in step 8.
 
 ### 8. Verify by running
 
@@ -234,7 +236,7 @@ test('discovery: LogsPage.filterByProject works', async ({ page }) => {
 Run it through:
 
 ```
-mcp__playwright-test__test_run(testPath="path/to/scratch.spec.ts")
+test_run(testPath="path/to/scratch.spec.ts")
 ```
 
 If it passes, the POM method works against the live page. If it fails, **read the failure trace** (Playwright's artifacts), don't just adjust selectors blindly. Common failures:

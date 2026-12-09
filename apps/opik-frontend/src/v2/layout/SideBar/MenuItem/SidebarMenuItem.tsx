@@ -1,4 +1,4 @@
-import React, { MouseEventHandler } from "react";
+import React, { MouseEventHandler, useState } from "react";
 import { Link } from "@tanstack/react-router";
 
 import { cn } from "@/lib/utils";
@@ -6,6 +6,10 @@ import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { useActiveWorkspaceName, useActiveProjectId } from "@/store/AppStore";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
+import PinnedMenuSubItems from "@/v2/layout/SideBar/MenuItem/PinnedMenuSubItems";
+import SidebarActionButton from "@/v2/layout/SideBar/MenuItem/SidebarActionButton";
+import CollapsedMenuPopover from "@/v2/layout/SideBar/MenuItem/CollapsedMenuPopover";
+import useRouteSidebar from "@/v2/layout/SideBar/MenuItem/useRouteSidebar";
 
 export enum MENU_ITEM_TYPE {
   link = "link",
@@ -45,6 +49,9 @@ const SidebarMenuItem: React.FunctionComponent<SidebarMenuItemProps> = ({
   const workspaceName = useActiveWorkspaceName();
   const activeProjectId = useActiveProjectId();
   const isFeatureEnabled = useIsFeatureEnabled(item.featureFlag!);
+  const { pinned, action, projectId } = useRouteSidebar(item.path);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogKey, setDialogKey] = useState(0);
 
   if (item.featureFlag && !isFeatureEnabled) {
     return null;
@@ -69,10 +76,25 @@ const SidebarMenuItem: React.FunctionComponent<SidebarMenuItemProps> = ({
     </>
   );
 
+  const openDialog = () => {
+    setDialogKey((key) => key + 1);
+    setDialogOpen(true);
+  };
+
+  const dialog = action && (
+    <action.Dialog
+      key={dialogKey}
+      open={dialogOpen}
+      setOpen={setDialogOpen}
+      projectId={projectId}
+    />
+  );
+
   const linkClasses = cn(
-    "comet-body-s group relative flex items-center gap-2 rounded-md hover:bg-primary-foreground data-[status=active]:bg-primary-100 data-[status=active]:text-primary",
+    "comet-body-xs group relative flex items-center gap-1.5 rounded-md hover:bg-primary-foreground data-[status=active]:bg-primary-100 data-[status=active]:text-primary",
     item.muted ? "text-muted-slate" : "text-foreground",
-    expanded ? "h-7 w-full px-2 py-1" : "size-6 justify-center",
+    expanded ? "h-6 w-full px-1.5" : "size-6 justify-center",
+    expanded && action && "pr-6",
   );
 
   if (item.disabled) {
@@ -96,15 +118,23 @@ const SidebarMenuItem: React.FunctionComponent<SidebarMenuItemProps> = ({
       params.projectId = activeProjectId;
     }
     itemElement = (
-      <li className="flex">
+      <li className="relative flex flex-col">
         <Link
           to={item.path}
           params={params}
           activeOptions={{ exact: item.exact ?? false }}
-          className={linkClasses}
+          className={cn(linkClasses, "peer")}
         >
           {content}
         </Link>
+        {expanded && action && (
+          <div className="absolute right-1.5 top-[5px] flex opacity-0 focus-within:opacity-100 hover:opacity-100 peer-hover:opacity-100 peer-focus-visible:opacity-100">
+            <SidebarActionButton label={action.label} onClick={openDialog} />
+          </div>
+        )}
+        {expanded && pinned && (
+          <PinnedMenuSubItems pinned={pinned} projectId={projectId} guide />
+        )}
       </li>
     );
   } else if (item.type === MENU_ITEM_TYPE.link && item.path) {
@@ -130,8 +160,31 @@ const SidebarMenuItem: React.FunctionComponent<SidebarMenuItemProps> = ({
     );
   }
 
-  if (expanded || !itemElement) {
-    return itemElement;
+  if (!itemElement) return null;
+
+  if (expanded) {
+    return (
+      <>
+        {itemElement}
+        {dialog}
+      </>
+    );
+  }
+
+  if (pinned || action) {
+    return (
+      <>
+        <CollapsedMenuPopover
+          label={item.label}
+          pinned={pinned}
+          projectId={projectId}
+          action={action && { label: action.label, openDialog }}
+        >
+          {itemElement}
+        </CollapsedMenuPopover>
+        {dialog}
+      </>
+    );
   }
 
   return (

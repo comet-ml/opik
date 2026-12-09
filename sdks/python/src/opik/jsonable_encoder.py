@@ -26,7 +26,7 @@ def register_encoder_extension(obj_type: Type, encoder: Callable[[Any], Any]) ->
     _ENCODER_EXTENSIONS.add((obj_type, encoder))
 
 
-def _stringify_key(key: Any) -> str:
+def stringify_key(key: Any) -> str:
     if isinstance(key, frozenset):
         # Set iteration order depends on PYTHONHASHSEED; sort for a stable key.
         return "frozenset({" + ", ".join(sorted(repr(k) for k in key)) + "})"
@@ -102,7 +102,7 @@ def encode(obj: Any, seen: Optional[Set[int]] = None) -> Any:
                         continue
                     encoded_dict[encoded_key] = encode(value, seen)
             for key, value in stringified:
-                text = _stringify_key(key)
+                text = stringify_key(key)
                 while text in encoded_dict:
                     text = f"{text} [{type(key).__name__}]"
                 encoded_dict[text] = encode(value, seen)

@@ -190,6 +190,32 @@ class ModelPriceExplainerTest {
     }
 
     @Test
+    void fixedRowWithAFreeInputMakesTheCacheRatesItLeavesOutFree() {
+        var row = fixed("gpt-5-mini", "openai", "0", "0");
+
+        var resolution = ModelPriceExplainer.explain(request("gpt-5-mini", "openai", 1_000_000, 500_000, 100_000),
+                layers(row));
+
+        assertThat(resolution).isEqualTo(CustomModelPriceResolution.builder()
+                .model("gpt-5-mini")
+                .provider("openai")
+                .cost("0")
+                .costSource(CostSource.ORGANIZATION)
+                .listVersion(LIST_VERSION)
+                .match(CustomModelPriceMatch.builder()
+                        .provider("openai")
+                        .nameForm("exact")
+                        .row(ModelPriceMapper.INSTANCE.toRow(row))
+                        .build())
+                .lines(List.of(
+                        line("input", "0", CostSource.ORGANIZATION),
+                        line("output", "0", CostSource.ORGANIZATION),
+                        line("cache_read", "0", CostSource.ORGANIZATION),
+                        line("cache_write", "0", CostSource.ORGANIZATION)))
+                .build());
+    }
+
+    @Test
     void unpricedModelHasNoMatchAndNoLines() {
         var resolution = ModelPriceExplainer.explain(request("aide-gpt-5-mini", "azure", 1000, 0, 500),
                 PriceLayers.BUILT_IN_ONLY);

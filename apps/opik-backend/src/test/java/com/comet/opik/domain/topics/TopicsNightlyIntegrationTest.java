@@ -181,7 +181,7 @@ class TopicsNightlyIntegrationTest {
             "runStartedAt", "runFinishedAt", "runQueuedAt", "deadlineAt", "heartbeatAt"};
     /** The times a failed attempt sets; its run id and code are known, so they are compared. */
     private static final String[] FAILED_FIELDS = {"runStartedAt", "runFinishedAt", "runQueuedAt", "deadlineAt",
-            "heartbeatAt", "firstFailedAt", "lastFailedAt"};
+            "heartbeatAt", "lastFailedAt"};
 
     /** The time and run fields a saved nightly update sets, when its row keeps that run. */
     private static final String[] SAVED_FIELDS = {"lastSuccessAt", "runStartedAt", "runFinishedAt", "runQueuedAt",
@@ -927,7 +927,7 @@ class TopicsNightlyIntegrationTest {
         assertThat(retired(update.runId())).containsOnlyKeys(before.stream().map(Topic::id).toList())
                 .allSatisfy((topicId, reason) -> assertThat(reason).isEqualTo("low_share"));
         var cleared = row.toBuilder().savedRuns(row.savedRuns() + 1).listRunId(null).windowUntil(null)
-                .labelsComplete(false).labelsFingerprint(null).otherVectors(null).embedModel(null).runId(update.runId())
+                .labelsComplete(false).labelsFingerprint(null).otherVectors(null).runId(update.runId())
                 .runMode(TopicProject.RunMode.UPDATE).runStatus(TopicProject.RunStatus.SAVED).lastNight(today())
                 .build();
         assertThat(data.topicProject(projectId)).usingRecursiveComparison().ignoringFields(SAVED_FIELDS)
@@ -938,7 +938,7 @@ class TopicsNightlyIntegrationTest {
 
         var rediscovered = discoverByHand(workspaceId, projectId, today());
 
-        assertSavedNight(projectId, cleared.toBuilder().embedModel(row.embedModel()).build(), rediscovered,
+        assertSavedNight(projectId, cleared, rediscovered,
                 todayStart(), today());
         assertThat(data.topics(projectId)).isNotEmpty()
                 .allSatisfy(topic -> {
@@ -1090,8 +1090,7 @@ class TopicsNightlyIntegrationTest {
                 wireMock.findAll(postRequestedFor(urlEqualTo(GENERATE_PATH)))).hasSize(1));
         var other = ID_GENERATOR.generateId();
         int saved = template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).saveList(workspaceId,
-                projectId, row.listRunId(), other, Instant.now(), row.windowUntil(), row.otherVectors(),
-                row.embedModel()));
+                projectId, row.listRunId(), other, Instant.now(), row.windowUntil(), row.otherVectors()));
         assertThat(saved).isEqualTo(1);
         awaitEnded(projectId, queued.get(projectId));
 

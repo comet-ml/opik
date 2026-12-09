@@ -9,14 +9,30 @@ export const toSeriesValues = (
     labelledFrom && day < labelledFrom ? null : count,
   );
 
-// Full days only: today, the series' last day, is still filling in.
+export type OccurrencePoint = {
+  day: string;
+  traces: number | null;
+  // Today, still filling in: shown only while no full labelled day exists.
+  isToday?: boolean;
+};
+
+// Full days only: today, the series' last day, is still filling in. A project labelled only today has no full day
+// yet, so it gets today's point instead of an empty chart.
 export const toOccurrencePoints = (
   series: TopicDayCount[],
   labelledFrom?: string,
-) => {
-  const days = series.slice(0, -1);
-  const values = toSeriesValues(days, labelledFrom);
-  return days.map(({ day }, i) => ({ day, traces: values[i] }));
+): OccurrencePoint[] => {
+  const values = toSeriesValues(series, labelledFrom);
+  const points: OccurrencePoint[] = series
+    .slice(0, -1)
+    .map(({ day }, i) => ({ day, traces: values[i] }));
+  const today = series.length - 1;
+  if (today < 0 || values[today] === null) return points;
+  if (points.some(({ traces }) => traces !== null)) return points;
+  return [
+    ...points,
+    { day: series[today].day, traces: values[today], isToday: true },
+  ];
 };
 
 // `count` labels from the first day to the last, evenly spread.

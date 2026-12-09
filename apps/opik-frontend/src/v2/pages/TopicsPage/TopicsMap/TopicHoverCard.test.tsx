@@ -36,14 +36,15 @@ describe("TopicHoverCard", () => {
     expect(screen.getByText("30% share").parentElement?.textContent).toBe(text);
   });
 
-  // The series ends today (Nov 04), which the sparkline leaves out.
+  // The series ends today (Nov 04), which the sparkline leaves out once a full day is labelled.
   it.each([
-    ["no sparkline when only today is labelled", "2026-11-04", 0],
-    ["a flat sparkline for one labelled day", "2026-11-03", 1],
-  ])("draws %s", (_, labelledFrom, count) => {
+    ["today, so far, when only today is labelled", "2026-11-04", true],
+    ["a flat sparkline for one labelled day", "2026-11-03", false],
+  ])("draws %s", (_, labelledFrom, todaySoFar) => {
     const { container } = renderCard(undefined, labelledFrom);
     expect(
       container.querySelectorAll("svg[viewBox='0 0 300 35']"),
-    ).toHaveLength(count);
+    ).toHaveLength(1);
+    expect(screen.queryByText("Today, so far") !== null).toBe(todaySoFar);
   });
 });

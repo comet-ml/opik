@@ -278,8 +278,14 @@ export const extractIdFromLocation = (location: string) =>
 export const formatNumericData = (value: number, precision = 2) =>
   String(round(value, precision));
 
-export const formatCount = (count: number, unit?: string) =>
-  unit ? `${count} ${unit}${count === 1 ? "" : "s"}` : String(count);
+export const formatCount = (
+  count: number,
+  unit?: string,
+  formatNumber: (count: number) => string = String,
+) =>
+  unit
+    ? `${formatNumber(count)} ${unit}${count === 1 ? "" : "s"}`
+    : formatNumber(count);
 
 export const padDecimalsString = (
   raw: string,

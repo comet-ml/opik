@@ -4,6 +4,7 @@ import sys
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
+import pytest
 
 from opik.cli.exports.trace_filter import matches_trace_filter
 
@@ -555,3 +556,47 @@ class TestMatchesTraceFilter:
             result = matches_trace_filter(trace, 'created_at >= "2024-01-01T00:00:00Z"')
 
         assert result is False
+
+
+class TestMatchesTraceFilterFeedbackScores:
+    """Feedback scores on a fetched trace are a list of score objects, not a dict."""
+
+    @pytest.mark.parametrize(
+        "filter_string, expected",
+        [
+            pytest.param("feedback_scores.accuracy > 0.5", True, id="gt__matches"),
+            pytest.param("feedback_scores.accuracy < 0.5", False, id="lt__excludes"),
+            pytest.param(
+                "feedback_scores.relevance > 9", True, id="compared_as_number__matches"
+            ),
+            pytest.param(
+                "feedback_scores.accuracy is_not_empty",
+                True,
+                id="is_not_empty__matches",
+            ),
+            pytest.param(
+                "feedback_scores.accuracy is_empty", False, id="is_empty__excludes"
+            ),
+            pytest.param(
+                "feedback_scores.missing is_empty", True, id="missing_is_empty__matches"
+            ),
+            pytest.param(
+                "feedback_scores.Accuracy > 0.5", True, id="name_in_other_case__matches"
+            ),
+            pytest.param(
+                "feedback_scores.Accuracy is_empty",
+                False,
+                id="name_in_other_case__is_empty__excludes",
+            ),
+        ],
+    )
+    def test_matches_trace_filter__feedback_score(self, filter_string, expected):
+        trace = {
+            "name": "run",
+            "feedback_scores": [
+                {"name": "accuracy", "value": 0.9, "source": "sdk"},
+                {"name": "relevance", "value": 10.0, "source": "sdk"},
+            ],
+        }
+
+        assert matches_trace_filter(trace, filter_string) is expected

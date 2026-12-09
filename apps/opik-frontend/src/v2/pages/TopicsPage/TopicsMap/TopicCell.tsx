@@ -10,6 +10,7 @@ import { CardPoint } from "@/v2/pages/TopicsPage/TopicsMap/MapHoverCard";
 import {
   CELL_CONTENT,
   getCellContent,
+  getNameLines,
 } from "@/v2/pages/TopicsPage/helpers/cellContent";
 import { TreemapRect } from "@/v2/pages/TopicsPage/helpers/treemapLayout";
 import {
@@ -48,7 +49,9 @@ const TopicCell: React.FC<TopicCellProps> = ({
   const share = `${formatShareChip(topic.share)} share`;
   const change = formatTileChange(trend);
   const date = formatTopicDate(topic.born);
-  // Date first, then the share; rank and name always stay. Measure again when any shown text changes.
+  const nameLines = getNameLines(rect);
+  // Date first, then the share; rank and name always stay, so a third name line pushes them out. Measure again when
+  // the size or any shown text changes.
   useDropOverflow(
     buttonRef,
     rect.width,
@@ -97,7 +100,12 @@ const TopicCell: React.FC<TopicCellProps> = ({
         <RankBadge rank={position} active={selected} />
         {content !== CELL_CONTENT.badge && (
           <span className="flex w-full min-w-0 items-start gap-1 pt-1">
-            <span className="comet-body-xs-accented line-clamp-2 min-w-0 break-words text-foreground">
+            <span
+              className={cn(
+                "comet-body-xs-accented min-w-0 break-words text-foreground",
+                nameLines === 3 ? "line-clamp-3" : "line-clamp-2",
+              )}
+            >
               {topic.name}
             </span>
             {topic.is_new && <NewTag />}

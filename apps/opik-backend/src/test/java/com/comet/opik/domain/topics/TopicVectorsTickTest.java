@@ -1964,7 +1964,7 @@ class TopicVectorsTickTest {
             var runDAO = handle.attach(TopicProjectDAO.class);
             var topicDAO = handle.attach(TopicDAO.class);
             TopicsTestData.startRun(runDAO, workspaceId, projectId, runId, TopicProject.RunMode.DISCOVERY, savedAt);
-            runDAO.saveList(workspaceId, projectId, null, runId, savedAt, savedAt, otherVectors, TopicEmbedding.MODEL);
+            runDAO.saveList(workspaceId, projectId, null, runId, savedAt, savedAt, otherVectors);
             if (!topics.isEmpty()) {
                 topicDAO.insertTopics(topics);
             }

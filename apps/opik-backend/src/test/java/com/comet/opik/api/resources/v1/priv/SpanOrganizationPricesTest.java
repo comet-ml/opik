@@ -52,6 +52,8 @@ class SpanOrganizationPricesTest {
     private static final String API_KEY = UUID.randomUUID().toString();
     private static final String WORKSPACE_NAME = ProjectService.DEFAULT_WORKSPACE_NAME;
     private static final String CUSTOM_PROVIDER = "ollama:local";
+    // A real model, so the built-in price has a cache read rate the free row has to override.
+    private static final String FREE_BUILT_IN_MODEL = "gpt-4.1-nano";
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
@@ -101,7 +103,8 @@ class SpanOrganizationPricesTest {
                 fixedPrice(pricedModel, "openai", "1.00", "10.00"),
                 fixedPrice(customProviderModel, CUSTOM_PROVIDER, "0.50", "1.50"),
                 fixedPrice(selfHostedModel, "openai", "0.10", "0.20"),
-                fixedPrice(freeModel, "openai", "0", "0"));
+                fixedPrice(freeModel, "openai", "0", "0"),
+                fixedPrice(FREE_BUILT_IN_MODEL, "openai", "0", "0"));
         try (var response = client.target(pricesUrl).request()
                 .put(Entity.json(Map.of("rows", rows, "expected_version", expectedVersion)))) {
             assertThat(response.getStatus()).isEqualTo(200);
@@ -234,6 +237,16 @@ class SpanOrganizationPricesTest {
 
         assertThat(costOf(free.id())).isZero();
         assertThat(costOf(unpriced.id())).isNull();
+    }
+
+    @Test
+    void freeRowAlsoMakesCachedTokensFree() {
+        var span = span(FREE_BUILT_IN_MODEL, "openai", Map.of("prompt_tokens", 1_000_000,
+                "prompt_tokens_details.cached_tokens", 500_000, "completion_tokens", 100_000));
+
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+        assertCost(span.id(), "0");
     }
 
     @Test
