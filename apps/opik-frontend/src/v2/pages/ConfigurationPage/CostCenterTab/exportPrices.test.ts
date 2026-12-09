@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { json2csv } from "json-2-csv";
 import {
+  ModelPriceCatalogEntry,
   ModelPriceList,
-  buildCatalog,
+  ModelPriceRates,
+  ModelPriceRow,
+  PriceField,
+  catalogEntriesOf,
   isSameRow,
   parsePriceCsv,
   parsePriceUpload,
@@ -10,21 +14,32 @@ import {
 } from "@/lib/model-prices";
 import { toCsvExportRows, toExportRows } from "./exportPrices";
 
-const BUILT_INS = [
-  {
-    model: "gpt-4o",
-    provider: "openai",
-    input_price: "2.5",
-    output_price: "10",
-    cache_read_price: "1.25",
-  },
-  {
-    model: "claude-haiku-4-5",
-    provider: "anthropic",
-    input_price: "1",
-    output_price: "5",
-  },
-];
+const rates = (
+  prices: Partial<Record<PriceField, string>> = {},
+): ModelPriceRates => ({
+  input_price: null,
+  output_price: null,
+  cache_read_price: null,
+  cache_write_price: null,
+  ...prices,
+});
+
+const customEntryOf = (row: ModelPriceRow): ModelPriceCatalogEntry => ({
+  model: row.model,
+  provider: row.provider ?? "",
+  type: "custom",
+  mode: null,
+  built_in: null,
+  prices: rates({ input_price: row.input_price ?? undefined }),
+  alias_prices: null,
+  row,
+});
+
+const GPT_4O_PRICES = {
+  input_price: "2",
+  output_price: "10",
+  cache_read_price: "1.25",
+};
 
 const LIST: ModelPriceList = {
   version: 7,
@@ -47,7 +62,43 @@ const LIST: ModelPriceList = {
   ],
 };
 
-const catalog = buildCatalog(BUILT_INS, LIST.rows);
+const catalog = catalogEntriesOf([
+  {
+    model: "gpt-4o",
+    provider: "openai",
+    type: "override",
+    mode: "chat",
+    built_in: rates({
+      input_price: "2.5",
+      output_price: "10",
+      cache_read_price: "1.25",
+    }),
+    prices: rates(GPT_4O_PRICES),
+    alias_prices: null,
+    row: LIST.rows[0],
+  },
+  customEntryOf(LIST.rows[1]),
+  {
+    model: "team-model",
+    provider: "gateway",
+    type: "alias",
+    mode: null,
+    built_in: null,
+    prices: rates(),
+    alias_prices: rates(GPT_4O_PRICES),
+    row: LIST.rows[2],
+  },
+  {
+    model: "claude-haiku-4-5",
+    provider: "anthropic",
+    type: "default",
+    mode: "chat",
+    built_in: rates({ input_price: "1", output_price: "5" }),
+    prices: rates({ input_price: "1", output_price: "5" }),
+    alias_prices: null,
+    row: null,
+  },
+]);
 const rowOf = (model: string) =>
   toExportRows(catalog).find((row) => row.model === model)!;
 
@@ -172,7 +223,7 @@ describe("toCsvExportRows", () => {
       },
     ],
   };
-  const formulaCatalog = buildCatalog([], formulaList.rows);
+  const formulaCatalog = catalogEntriesOf(formulaList.rows.map(customEntryOf));
   const csvRowOf = (model: string) =>
     toCsvExportRows(formulaCatalog).find(
       (row) => row.model.replace(/^'/, "") === model,

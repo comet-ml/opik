@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { AxiosError } from "axios";
-import useModelPrices from "@/api/model-prices/useModelPrices";
+import useModelPriceCatalog from "@/api/model-prices/useModelPriceCatalog";
 import useModelPricesReplaceMutation from "@/api/model-prices/useModelPricesReplaceMutation";
 import { useToast } from "@/ui/use-toast";
 import {
@@ -31,7 +31,7 @@ export const failureMessageOf = (outcome: SaveOutcome) =>
 
 const useSaveModelPrices = ({ toastFailures = true } = {}) => {
   const { toast } = useToast();
-  const { refetch } = useModelPrices();
+  const { refetch } = useModelPriceCatalog();
   const { mutateAsync, isPending } = useModelPricesReplaceMutation();
 
   const send = useCallback(

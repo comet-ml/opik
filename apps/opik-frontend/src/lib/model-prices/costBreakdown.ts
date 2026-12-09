@@ -1,10 +1,10 @@
 import type {
   BuiltInPrice,
+  CatalogType,
   ModelPriceResolution,
   ModelPriceRow,
   PriceField,
 } from "./types";
-import type { CatalogType } from "./catalog";
 import { CATALOG_TYPE_LABELS, findBuiltIn } from "./catalog";
 import { isFreeCache } from "./rows";
 import type { CostLineName, UsageHint } from "./spanUsage";

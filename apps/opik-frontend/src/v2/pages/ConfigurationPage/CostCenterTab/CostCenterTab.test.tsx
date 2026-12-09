@@ -16,17 +16,101 @@ import {
   ModelPricesAccess,
   ModelPricesAccessProvider,
 } from "@/contexts/ModelPricesAccessContext";
+import type {
+  ModelPriceCatalogEntry,
+  ModelPriceRow,
+  PriceField,
+} from "@/lib/model-prices";
 
 const {
   LIST,
   HISTORY,
-  BUILT_INS,
+  CATALOG,
+  DEFAULTS,
+  GPT_4O_BUILT_IN,
+  GPT_4O_MINI_BUILT_IN,
+  catalogOf,
+  defaultEntry,
+  overrideEntry,
+  customEntry,
+  aliasEntry,
   mutateAsync,
   refetch,
-  listState,
+  catalogState,
   historyState,
   fetchNextPage,
 } = vi.hoisted(() => {
+  type Prices = Partial<Record<PriceField, string | null>>;
+  type Row = ModelPriceRow;
+  type Entry = ModelPriceCatalogEntry;
+  const rates = (prices: Prices = {}) => ({
+    input_price: prices.input_price ?? null,
+    output_price: prices.output_price ?? null,
+    cache_read_price: prices.cache_read_price ?? null,
+    cache_write_price: prices.cache_write_price ?? null,
+  });
+  const defaultEntry = (
+    model: string,
+    provider: string,
+    builtIn: Prices,
+  ): Entry => ({
+    model,
+    provider,
+    type: "default",
+    mode: "chat",
+    built_in: rates(builtIn),
+    prices: rates(builtIn),
+    alias_prices: null,
+    row: null,
+  });
+  const overrideEntry = (row: Row, builtIn: Prices, prices: Prices): Entry => ({
+    model: row.model,
+    provider: row.provider ?? "",
+    type: "override",
+    mode: "chat",
+    built_in: rates(builtIn),
+    prices: rates(prices),
+    alias_prices: null,
+    row,
+  });
+  const customEntry = (row: Row): Entry => ({
+    model: row.model,
+    provider: row.provider ?? "",
+    type: "custom",
+    mode: null,
+    built_in: null,
+    prices: rates(row),
+    alias_prices: null,
+    row,
+  });
+  const aliasEntry = (row: Row, aliasPrices?: Prices): Entry => ({
+    model: row.model,
+    provider: row.provider ?? "",
+    type: "alias",
+    mode: null,
+    built_in: null,
+    prices: rates(),
+    alias_prices: aliasPrices ? rates(aliasPrices) : null,
+    row,
+  });
+  const GPT_4O_BUILT_IN = {
+    input_price: "2.5",
+    output_price: "10",
+    cache_read_price: "1.25",
+  };
+  const GPT_4O_MINI_BUILT_IN = { input_price: "0.15", output_price: "0.6" };
+  const DEFAULTS = [
+    defaultEntry("gpt-4o-mini", "openai", GPT_4O_MINI_BUILT_IN),
+    defaultEntry("claude-sonnet-4-5", "anthropic", {
+      input_price: "3",
+      output_price: "15",
+    }),
+  ];
+  const catalogOf = (
+    version: number,
+    rowEntries: Entry[],
+    defaults: Entry[] = DEFAULTS,
+  ) => ({ version, entries: [...rowEntries, ...defaults] });
   const gpt4o = {
     id: "row-1",
     model: "gpt-4o",
@@ -35,28 +119,23 @@ const {
     input_price: "2",
     note: "Contract rate",
   };
+  const acme = {
+    id: "row-2",
+    model: "acme-llama-70b",
+    provider: "",
+    kind: "fixed" as const,
+    input_price: "0.6",
+    output_price: "0.6",
+  };
+  const teamModel = {
+    id: "row-3",
+    model: "team-model",
+    provider: "gateway",
+    kind: "alias" as const,
+    alias_of: { model: "claude-sonnet-4-5", provider: "anthropic" },
+  };
   return {
-    LIST: {
-      version: 3,
-      rows: [
-        gpt4o,
-        {
-          id: "row-2",
-          model: "acme-llama-70b",
-          provider: "",
-          kind: "fixed" as const,
-          input_price: "0.6",
-          output_price: "0.6",
-        },
-        {
-          id: "row-3",
-          model: "team-model",
-          provider: "gateway",
-          kind: "alias" as const,
-          alias_of: { model: "claude-sonnet-4-5", provider: "anthropic" },
-        },
-      ],
-    },
+    LIST: { version: 3, rows: [gpt4o, acme, teamModel] },
     HISTORY: {
       page: 1,
       size: 100,
@@ -72,33 +151,25 @@ const {
         },
       ],
     },
-    BUILT_INS: [
-      {
-        model: "gpt-4o",
-        provider: "openai",
-        mode: "chat",
-        input_price: "2.5",
-        output_price: "10",
-        cache_read_price: "1.25",
-      },
-      {
-        model: "gpt-4o-mini",
-        provider: "openai",
-        mode: "chat",
-        input_price: "0.15",
-        output_price: "0.6",
-      },
-      {
-        model: "claude-sonnet-4-5",
-        provider: "anthropic",
-        mode: "chat",
-        input_price: "3",
-        output_price: "15",
-      },
-    ],
+    CATALOG: catalogOf(3, [
+      overrideEntry(gpt4o, GPT_4O_BUILT_IN, {
+        ...GPT_4O_BUILT_IN,
+        input_price: "2",
+      }),
+      customEntry(acme),
+      aliasEntry(teamModel, { input_price: "3", output_price: "15" }),
+    ]),
+    DEFAULTS,
+    GPT_4O_BUILT_IN,
+    GPT_4O_MINI_BUILT_IN,
+    catalogOf,
+    defaultEntry,
+    overrideEntry,
+    customEntry,
+    aliasEntry,
     mutateAsync: vi.fn(),
     refetch: vi.fn(),
-    listState: { current: undefined as unknown },
+    catalogState: { current: undefined as unknown },
     historyState: { current: undefined as unknown },
     fetchNextPage: vi.fn(),
   };
@@ -131,9 +202,9 @@ vi.mock("@uiw/react-codemirror", () => ({
   ),
 }));
 
-vi.mock("@/api/model-prices/useModelPrices", () => ({
+vi.mock("@/api/model-prices/useModelPriceCatalog", () => ({
   default: () => ({
-    data: listState.current ?? LIST,
+    data: catalogState.current ?? CATALOG,
     isPending: false,
     isError: false,
     refetch,
@@ -152,10 +223,6 @@ vi.mock("@/api/model-prices/useModelPriceHistory", () => ({
 
 vi.mock("@/api/model-prices/useModelPricesReplaceMutation", () => ({
   default: () => ({ mutateAsync, isPending: false }),
-}));
-
-vi.mock("@/api/model-prices/useBuiltInPrices", () => ({
-  default: () => ({ data: BUILT_INS, isPending: false }),
 }));
 
 // DataTable waits 200 ms before a row click counts, so text can be selected.
@@ -235,14 +302,16 @@ const replaceResult = (dryRun: boolean, warnings: unknown[] = []) => ({
 
 const sentRows = () => mutateAsync.mock.lastCall![0].request.rows;
 
-const LIST_WITH_ALIAS_OF_ACME = {
-  ...LIST,
-  rows: LIST.rows.map((row) =>
-    row.kind === "alias"
-      ? { ...row, alias_of: { model: "acme-llama-70b", provider: "" } }
-      : row,
-  ),
-};
+const [GPT_4O_ENTRY, ACME_ENTRY, TEAM_MODEL_ENTRY] = CATALOG.entries;
+
+const CATALOG_WITH_ALIAS_OF_ACME = catalogOf(3, [
+  GPT_4O_ENTRY,
+  ACME_ENTRY,
+  aliasEntry({
+    ...LIST.rows[2],
+    alias_of: { model: "acme-llama-70b", provider: "" },
+  }),
+]);
 
 // The picker hands typed text on after a short pause, or at once when the
 // field loses focus, as it does when someone clicks Save.
@@ -269,7 +338,7 @@ describe("CostCenterTab", () => {
     window.history.replaceState({}, "", "/");
     window.localStorage.clear();
     window.localStorage.setItem("cost-center:type-default-applied", "true");
-    listState.current = undefined;
+    catalogState.current = undefined;
     historyState.current = undefined;
     fetchNextPage.mockReset();
   });
@@ -409,10 +478,9 @@ describe("CostCenterTab", () => {
 
   describe("catalog", () => {
     it("shows a vendor-prefixed row on an aggregator over the vendor's built-in price", () => {
-      listState.current = {
-        ...LIST,
-        rows: [
-          ...LIST.rows,
+      catalogState.current = catalogOf(3, [
+        ...CATALOG.entries.slice(0, 3),
+        overrideEntry(
           {
             id: "row-4",
             model: "openai/gpt-4o-mini",
@@ -420,8 +488,10 @@ describe("CostCenterTab", () => {
             kind: "fixed",
             output_price: "0.5",
           },
-        ],
-      };
+          GPT_4O_MINI_BUILT_IN,
+          { input_price: "0.15", output_price: "0.5" },
+        ),
+      ]);
       renderTab(ADMIN);
 
       const row = rowOf("openai/gpt-4o-mini");
@@ -430,7 +500,73 @@ describe("CostCenterTab", () => {
       expect(within(row).getByText("$0.500")).toBeVisible();
     });
 
-    it("merges built-in prices with the organization's rows", () => {
+    it("shows each model exactly as the catalog returns it", () => {
+      const gpt4oPrices = {
+        input_price: "2.5",
+        output_price: "8",
+        cache_read_price: "1.25",
+      };
+      catalogState.current = catalogOf(
+        5,
+        [
+          overrideEntry(
+            {
+              id: "row-1",
+              model: "gpt-4o",
+              provider: "openai",
+              kind: "fixed",
+              output_price: "8",
+            },
+            GPT_4O_BUILT_IN,
+            gpt4oPrices,
+          ),
+          ACME_ENTRY,
+          aliasEntry(
+            {
+              id: "row-3",
+              model: "gpt-4o-mini",
+              provider: "openai",
+              kind: "alias",
+              alias_of: { model: "gpt-4o", provider: "openai" },
+            },
+            gpt4oPrices,
+          ),
+        ],
+        [
+          defaultEntry("o9-preview", "openai", {
+            input_price: "30",
+            output_price: "120",
+          }),
+        ],
+      );
+      renderTab(ADMIN);
+
+      expect(shownModels()).toEqual([
+        "acme-llama-70b",
+        "gpt-4o",
+        "gpt-4o-mini",
+        "o9-preview",
+      ]);
+      expect(screen.getByText(/^Showing 1-4 of 4/)).toBeInTheDocument();
+      const shown = (model: string) =>
+        Array.from(rowOf(model).querySelectorAll("td")).map(
+          (cell) => cell.textContent,
+        );
+      expect(shown("gpt-4o")).toEqual(
+        expect.arrayContaining(["Override", "$2.50", "$8.00"]),
+      );
+      expect(shown("gpt-4o-mini")).toEqual(
+        expect.arrayContaining(["Alias", "$2.50", "$8.00"]),
+      );
+      expect(shown("o9-preview")).toEqual(
+        expect.arrayContaining(["Default", "$30.00", "$120.00"]),
+      );
+      expect(shown("acme-llama-70b")).toEqual(
+        expect.arrayContaining(["Custom", "$0.600"]),
+      );
+    });
+
+    it("shows the organization's rows and the built-in prices from the catalog", () => {
       renderTab(ADMIN);
 
       expect(shownModels()).toEqual([
@@ -513,28 +649,24 @@ describe("CostCenterTab", () => {
     });
 
     it("goes back to the first page when the sort changes", () => {
-      BUILT_INS.push(
-        ...Array.from({ length: 30 }, (_, i) => ({
-          model: `zz-model-${String(i).padStart(2, "0")}`,
-          provider: "openai",
-          mode: "chat",
-          input_price: "1",
-          output_price: "2",
-        })),
+      catalogState.current = catalogOf(3, CATALOG.entries.slice(0, 3), [
+        ...DEFAULTS,
+        ...Array.from({ length: 30 }, (_, i) =>
+          defaultEntry(`zz-model-${String(i).padStart(2, "0")}`, "openai", {
+            input_price: "1",
+            output_price: "2",
+          }),
+        ),
+      ]);
+      renderTab(ADMIN);
+      fireEvent.click(
+        document.querySelector(".lucide-chevron-right")!.closest("button")!,
       );
-      try {
-        renderTab(ADMIN);
-        fireEvent.click(
-          document.querySelector(".lucide-chevron-right")!.closest("button")!,
-        );
-        expect(screen.getByText(/^Showing 26-/)).toBeInTheDocument();
+      expect(screen.getByText(/^Showing 26-/)).toBeInTheDocument();
 
-        sortByModel();
+      sortByModel();
 
-        expect(screen.getByText(/^Showing 1-25/)).toBeInTheDocument();
-      } finally {
-        BUILT_INS.splice(3);
-      }
+      expect(screen.getByText(/^Showing 1-25/)).toBeInTheDocument();
     });
 
     it.each([
@@ -630,7 +762,11 @@ describe("CostCenterTab", () => {
 
     it("shows every price when the organization has none of its own", () => {
       window.localStorage.removeItem("cost-center:type-default-applied");
-      listState.current = { version: 0, rows: [] };
+      catalogState.current = catalogOf(
+        0,
+        [],
+        [defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN), ...DEFAULTS],
+      );
       renderTab(ADMIN);
 
       expect(shownModels()).toEqual([
@@ -703,18 +839,15 @@ describe("CostCenterTab", () => {
       ["model", "acme-finetune-llama-3-70b-instruct-v3"],
       ["provider", "acme-internal-gateway-eu-west"],
     ])("shows a long %s name in full in a tooltip", async (_, name) => {
-      listState.current = {
-        ...LIST,
-        rows: [
-          ...LIST.rows,
-          {
-            model: "acme-finetune-llama-3-70b-instruct-v3",
-            provider: "acme-internal-gateway-eu-west",
-            kind: "fixed",
-            input_price: "1",
-          },
-        ],
-      };
+      catalogState.current = catalogOf(3, [
+        ...CATALOG.entries.slice(0, 3),
+        customEntry({
+          model: "acme-finetune-llama-3-70b-instruct-v3",
+          provider: "acme-internal-gateway-eu-west",
+          kind: "fixed",
+          input_price: "1",
+        }),
+      ]);
       renderTab(ADMIN);
 
       const cell = within(
@@ -786,10 +919,11 @@ describe("CostCenterTab", () => {
     });
 
     it("shows the note on one line with the full text in a tooltip", async () => {
-      listState.current = {
-        ...LIST,
-        rows: [{ ...LIST.rows[0], note: LONG_NOTE }, ...LIST.rows.slice(1)],
-      };
+      catalogState.current = catalogOf(3, [
+        { ...GPT_4O_ENTRY, row: { ...LIST.rows[0], note: LONG_NOTE } },
+        ACME_ENTRY,
+        TEAM_MODEL_ENTRY,
+      ]);
       showNoteColumn();
       renderTab(ADMIN);
 
@@ -1018,7 +1152,7 @@ describe("CostCenterTab", () => {
           },
         },
       });
-      listState.current = LIST_WITH_ALIAS_OF_ACME;
+      catalogState.current = CATALOG_WITH_ALIAS_OF_ACME;
       renderTab(ADMIN);
 
       fireEvent.click(rowAction("acme-llama-70b", /^Delete/)!);
@@ -1055,42 +1189,32 @@ describe("CostCenterTab", () => {
     });
 
     it("shows an override of a prefixed built-in as one row that goes back to the built-in price", async () => {
-      BUILT_INS.push({
-        model: "azure/gpt-4.1-mini",
-        provider: "azure",
-        mode: "chat",
-        input_price: "0.4",
-        output_price: "1.6",
-      });
-      listState.current = {
-        ...LIST,
-        rows: [
-          ...LIST.rows,
+      catalogState.current = catalogOf(3, [
+        ...CATALOG.entries.slice(0, 3),
+        overrideEntry(
           {
             id: "row-4",
             model: "gpt-4.1-mini",
             provider: "azure",
-            kind: "fixed" as const,
+            kind: "fixed",
             input_price: "0.3",
           },
-        ],
-      };
-      try {
-        renderTab(ADMIN);
+          { input_price: "0.4", output_price: "1.6" },
+          { input_price: "0.3", output_price: "1.6" },
+        ),
+      ]);
+      renderTab(ADMIN);
 
-        expect(screen.queryByText("azure/gpt-4.1-mini")).toBeNull();
-        expect(rowOf("gpt-4.1-mini")).toHaveTextContent("Override");
-        expect(rowOf("gpt-4.1-mini")).toHaveTextContent("$1.60");
+      expect(screen.queryByText("azure/gpt-4.1-mini")).toBeNull();
+      expect(rowOf("gpt-4.1-mini")).toHaveTextContent("Override");
+      expect(rowOf("gpt-4.1-mini")).toHaveTextContent("$1.60");
 
-        fireEvent.click(rowAction("gpt-4.1-mini", /^Restore all defaults/)!);
+      fireEvent.click(rowAction("gpt-4.1-mini", /^Restore all defaults/)!);
 
-        expect(
-          await screen.findByText(/use Opik's built-in price for this model/),
-        ).toBeVisible();
-        expect(screen.queryByText(/won't have a price/)).toBeNull();
-      } finally {
-        BUILT_INS.splice(3);
-      }
+      expect(
+        await screen.findByText(/use Opik's built-in price for this model/),
+      ).toBeVisible();
+      expect(screen.queryByText(/won't have a price/)).toBeNull();
     });
 
     it("offers no row action for built-in prices or to read-only users", () => {
@@ -1253,13 +1377,15 @@ describe("CostCenterTab", () => {
     });
 
     it("shows a free row's unset cache price as $0 and doesn't save it", async () => {
-      listState.current = {
-        ...LIST,
-        rows: [
+      catalogState.current = catalogOf(3, [
+        overrideEntry(
           { ...LIST.rows[0], input_price: "0", output_price: "0" },
-          ...LIST.rows.slice(1),
-        ],
-      };
+          GPT_4O_BUILT_IN,
+          { input_price: "0", output_price: "0", cache_read_price: "0" },
+        ),
+        ACME_ENTRY,
+        TEAM_MODEL_ENTRY,
+      ]);
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),
       );
@@ -1291,18 +1417,20 @@ describe("CostCenterTab", () => {
     });
 
     it("keeps a free row's saved cache price when only the note changes", async () => {
-      listState.current = {
-        ...LIST,
-        rows: [
+      catalogState.current = catalogOf(3, [
+        overrideEntry(
           {
             ...LIST.rows[0],
             input_price: "0",
             output_price: "0",
             cache_read_price: "1.25",
           },
-          ...LIST.rows.slice(1),
-        ],
-      };
+          GPT_4O_BUILT_IN,
+          { input_price: "0", output_price: "0", cache_read_price: "1.25" },
+        ),
+        ACME_ENTRY,
+        TEAM_MODEL_ENTRY,
+      ]);
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),
       );
@@ -1324,13 +1452,15 @@ describe("CostCenterTab", () => {
     });
 
     it("can give a free row the built-in cache price back", () => {
-      listState.current = {
-        ...LIST,
-        rows: [
+      catalogState.current = catalogOf(3, [
+        overrideEntry(
           { ...LIST.rows[0], input_price: "0", output_price: "0" },
-          ...LIST.rows.slice(1),
-        ],
-      };
+          GPT_4O_BUILT_IN,
+          { input_price: "0", output_price: "0", cache_read_price: "0" },
+        ),
+        ACME_ENTRY,
+        TEAM_MODEL_ENTRY,
+      ]);
       renderTab(ADMIN);
 
       openRow("gpt-4o");
@@ -1353,10 +1483,11 @@ describe("CostCenterTab", () => {
     });
 
     it("makes a built-in model free without saving the cache price its box was filled with", async () => {
-      listState.current = {
-        ...LIST,
-        rows: LIST.rows.filter((row) => row.model !== "gpt-4o"),
-      };
+      catalogState.current = catalogOf(
+        3,
+        [ACME_ENTRY, TEAM_MODEL_ENTRY],
+        [defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN), ...DEFAULTS],
+      );
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),
       );
@@ -2346,7 +2477,7 @@ describe("CostCenterTab", () => {
           },
         },
       });
-      listState.current = LIST_WITH_ALIAS_OF_ACME;
+      catalogState.current = CATALOG_WITH_ALIAS_OF_ACME;
       renderTab(ADMIN);
 
       openRow("acme-llama-70b");
@@ -2391,7 +2522,7 @@ describe("CostCenterTab", () => {
 
     it("reloads the list and keeps the edit when someone else saved first", async () => {
       mutateAsync.mockRejectedValue({ response: { status: 409 } });
-      refetch.mockResolvedValue({ isSuccess: true, data: LIST });
+      refetch.mockResolvedValue({ isSuccess: true, data: CATALOG });
       renderTab(ADMIN);
 
       openRow("gpt-4o");
@@ -2406,12 +2537,12 @@ describe("CostCenterTab", () => {
     });
 
     describe("when someone else changes the open model", () => {
-      const withAcme = (version: number, changes: object) => ({
-        version,
-        rows: LIST.rows.map((row) =>
-          row.model === "acme-llama-70b" ? { ...row, ...changes } : row,
-        ),
-      });
+      const withAcme = (version: number, changes: object) =>
+        catalogOf(version, [
+          GPT_4O_ENTRY,
+          customEntry({ ...LIST.rows[1], ...changes }),
+          TEAM_MODEL_ENTRY,
+        ]);
       const sentAcme = () =>
         sentRows().find(
           (row: { model: string }) => row.model === "acme-llama-70b",
@@ -2422,7 +2553,7 @@ describe("CostCenterTab", () => {
 
         openRow("acme-llama-70b");
         fireEvent.change(priceInput("Output"), { target: { value: "5" } });
-        listState.current = withAcme(4, {
+        catalogState.current = withAcme(4, {
           input_price: "2",
           last_updated_at: "2026-11-29T20:08:00Z",
         });
@@ -2443,7 +2574,7 @@ describe("CostCenterTab", () => {
 
         openRow("acme-llama-70b");
         fireEvent.change(priceInput("Output"), { target: { value: "5" } });
-        listState.current = withAcme(4, { input_price: "2" });
+        catalogState.current = withAcme(4, { input_price: "2" });
         view.rerender(tabTree(ADMIN));
 
         expect(priceInput("Input")).toHaveValue("2");
@@ -2476,7 +2607,7 @@ describe("CostCenterTab", () => {
         });
         fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
         await waitFor(() => expect(refetch).toHaveBeenCalled());
-        listState.current = withAcme(4, { output_price: "6" });
+        catalogState.current = withAcme(4, { output_price: "6" });
         view.rerender(tabTree(ADMIN));
 
         expect(priceInput("Output")).toHaveValue("6");
@@ -2503,10 +2634,7 @@ describe("CostCenterTab", () => {
         const view = renderTab(ADMIN);
 
         openRow("acme-llama-70b");
-        listState.current = {
-          version: 4,
-          rows: LIST.rows.filter((row) => row.model !== "acme-llama-70b"),
-        };
+        catalogState.current = catalogOf(4, [GPT_4O_ENTRY, TEAM_MODEL_ENTRY]);
         view.rerender(tabTree(ADMIN));
 
         expect(
@@ -2518,34 +2646,44 @@ describe("CostCenterTab", () => {
       });
 
       it("shows built-in prices and override actions when an alias becomes its own price", () => {
-        listState.current = {
-          version: 3,
-          rows: [
-            ...LIST.rows,
-            {
-              id: "row-4",
-              model: "gpt-4o-mini",
-              provider: "openai",
-              kind: "alias" as const,
-              alias_of: { model: "gpt-4o", provider: "openai" },
-            },
+        const [, claudeDefault] = DEFAULTS;
+        catalogState.current = catalogOf(
+          3,
+          [
+            ...CATALOG.entries.slice(0, 3),
+            aliasEntry(
+              {
+                id: "row-4",
+                model: "gpt-4o-mini",
+                provider: "openai",
+                kind: "alias",
+                alias_of: { model: "gpt-4o", provider: "openai" },
+              },
+              { ...GPT_4O_BUILT_IN, input_price: "2" },
+            ),
           ],
-        };
+          [claudeDefault],
+        );
         const view = renderTab(ADMIN);
         openRow("gpt-4o-mini");
-        listState.current = {
-          version: 4,
-          rows: [
-            ...LIST.rows,
-            {
-              id: "row-4",
-              model: "gpt-4o-mini",
-              provider: "openai",
-              kind: "fixed" as const,
-              input_price: "0.1",
-            },
+        catalogState.current = catalogOf(
+          4,
+          [
+            ...CATALOG.entries.slice(0, 3),
+            overrideEntry(
+              {
+                id: "row-4",
+                model: "gpt-4o-mini",
+                provider: "openai",
+                kind: "fixed",
+                input_price: "0.1",
+              },
+              GPT_4O_MINI_BUILT_IN,
+              { input_price: "0.1", output_price: "0.6" },
+            ),
           ],
-        };
+          [claudeDefault],
+        );
         view.rerender(tabTree(ADMIN));
 
         expect(priceInput("Input")).toHaveValue("0.1");
@@ -2561,20 +2699,17 @@ describe("CostCenterTab", () => {
       it("offers to remove, not restore, when an override becomes an alias", () => {
         const view = renderTab(ADMIN);
         openRow("gpt-4o");
-        listState.current = {
-          version: 4,
-          rows: LIST.rows.map((row) =>
-            row.model === "gpt-4o"
-              ? {
-                  id: "row-1",
-                  model: "gpt-4o",
-                  provider: "openai",
-                  kind: "alias" as const,
-                  alias_of: { model: "gpt-4.1", provider: "openai" },
-                }
-              : row,
-          ),
-        };
+        catalogState.current = catalogOf(4, [
+          aliasEntry({
+            id: "row-1",
+            model: "gpt-4o",
+            provider: "openai",
+            kind: "alias",
+            alias_of: { model: "gpt-4.1", provider: "openai" },
+          }),
+          ACME_ENTRY,
+          TEAM_MODEL_ENTRY,
+        ]);
         view.rerender(tabTree(ADMIN));
 
         expect(screen.getByLabelText("Priced like")).toHaveValue("gpt-4.1");
@@ -2591,12 +2726,18 @@ describe("CostCenterTab", () => {
 
         openRow("acme-llama-70b");
         fireEvent.change(priceInput("Output"), { target: { value: "5" } });
-        listState.current = {
-          version: 4,
-          rows: LIST.rows.map((row) =>
-            row.model === "gpt-4o" ? { ...row, input_price: "3" } : row,
+        catalogState.current = catalogOf(4, [
+          overrideEntry(
+            { ...LIST.rows[0], input_price: "3" },
+            GPT_4O_BUILT_IN,
+            {
+              ...GPT_4O_BUILT_IN,
+              input_price: "3",
+            },
           ),
-        };
+          ACME_ENTRY,
+          TEAM_MODEL_ENTRY,
+        ]);
         view.rerender(tabTree(ADMIN));
 
         expect(priceInput("Input")).toHaveValue("0.6");
@@ -3000,7 +3141,7 @@ describe("CostCenterTab", () => {
 
     it("says in the drawer, not in a toast over its buttons, why a preview failed", async () => {
       mutateAsync.mockRejectedValue({ response: { status: 409 } });
-      refetch.mockResolvedValue({ isSuccess: true, data: LIST });
+      refetch.mockResolvedValue({ isSuccess: true, data: CATALOG });
       renderTab(ADMIN);
 
       pasteAndPreview("model,provider,input_price_per_1m\nfresh,acme,1");

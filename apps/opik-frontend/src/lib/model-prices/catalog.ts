@@ -1,4 +1,13 @@
-import type { BuiltInPrice, ModelPriceRow, PriceField } from "./types";
+import type {
+  BuiltInPrice,
+  CatalogType,
+  ModelPriceCatalog,
+  ModelPriceCatalogEntry,
+  ModelPriceList,
+  ModelPriceRates,
+  ModelPriceRow,
+  PriceField,
+} from "./types";
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 import {
   canonicalPrice,
@@ -8,8 +17,6 @@ import {
   vendorPriceKeyOf,
 } from "./rows";
 import type { BuiltInOf } from "./describe";
-
-export type CatalogType = "default" | "override" | "custom" | "alias";
 
 export const CATALOG_TYPES: CatalogType[] = [
   "default",
@@ -42,29 +49,6 @@ export interface CatalogEntry {
   lastUpdatedAt?: string;
 }
 
-const identityOfPrice = (price: BuiltInPrice) =>
-  identityOf({ model: price.model, provider: price.provider, kind: "fixed" });
-
-const indexBuiltIns = (builtIns: BuiltInPrice[]) => {
-  const byIdentity = new Map<string, BuiltInPrice>();
-  const byPriceKey = new Map<string, BuiltInPrice[]>();
-  builtIns.forEach((price) => {
-    const identity = identityOfPrice(price);
-    if (byIdentity.has(identity)) return;
-    byIdentity.set(identity, price);
-    const key = priceKeyOf(price);
-    byPriceKey.set(key, [...(byPriceKey.get(key) ?? []), price]);
-  });
-  const find = (row: Pick<ModelPriceRow, "model" | "provider">) =>
-    byIdentity.get(identityOf({ ...row, kind: "fixed" })) ??
-    byPriceKey.get(priceKeyOf(row))?.[0];
-  const findUnderVendor = (row: Pick<ModelPriceRow, "model" | "provider">) => {
-    const key = vendorPriceKeyOf(row);
-    return key ? byPriceKey.get(key)?.[0] : undefined;
-  };
-  return { byIdentity, byPriceKey, find, findUnderVendor };
-};
-
 export const effectivePrices = (
   builtIn: BuiltInPrice | undefined,
   row: ModelPriceRow | undefined,
@@ -83,97 +67,16 @@ export const effectivePrices = (
   return prices;
 };
 
-export const buildCatalog = (
-  builtIns: BuiltInPrice[],
-  rows: ModelPriceRow[],
-): CatalogEntry[] => {
-  const index = indexBuiltIns(builtIns);
-  const overridden = new Set<string>();
-  const entries: CatalogEntry[] = rows.map((row) => {
-    const identity = identityOf(row);
-    const found = row.kind === "alias" ? undefined : index.find(row);
-    const builtIn =
-      found && !overridden.has(identityOfPrice(found)) ? found : undefined;
-    if (builtIn) {
-      // Every built-in under the same lookup key prices the same spans, so
-      // the row replaces all of them, not only the one it was matched to.
-      index.byPriceKey
-        .get(priceKeyOf(builtIn))
-        ?.forEach((price) => overridden.add(identityOfPrice(price)));
-    }
-    // A vendor's built-in price is only this row's base: its own spans keep it,
-    // so it stays a row of its own.
-    const base =
-      builtIn ??
-      (row.kind === "alias" ? undefined : index.findUnderVendor(row));
-    return {
-      // Keyed by model and provider, not by row, so a default that gets
-      // overridden keeps its table row (and focus) instead of remounting.
-      key:
-        row.kind === "alias"
-          ? `alias:${identity}`
-          : builtIn
-            ? identityOfPrice(builtIn)
-            : identity,
-      model: row.model,
-      provider: row.provider ?? "",
-      type: row.kind === "alias" ? "alias" : base ? "override" : "custom",
-      mode: base?.mode,
-      builtIn: base,
-      row,
-      prices: effectivePrices(base, row),
-      ...(row.kind === "alias" && index.find(row) && { shadowsBuiltIn: true }),
-      lastUpdatedAt: row.last_updated_at ?? row.created_at ?? undefined,
-    };
-  });
-  index.byIdentity.forEach((builtIn, identity) => {
-    if (!overridden.has(identity)) {
-      entries.push({
-        key: identity,
-        model: builtIn.model,
-        provider: builtIn.provider,
-        type: "default",
-        mode: builtIn.mode,
-        builtIn,
-        prices: effectivePrices(builtIn, undefined),
-      });
-    }
-  });
-  const priced = entries.filter((entry) => entry.type !== "alias");
-  const pricedByKey = new Map(priced.map((entry) => [entry.key, entry]));
-  const pricedByPriceKey = new Map<string, CatalogEntry>();
-  priced.forEach((entry) => {
-    const key = priceKeyOf(entry);
-    if (!pricedByPriceKey.has(key)) pricedByPriceKey.set(key, entry);
-  });
-  entries.forEach((entry) => {
-    const target = entry.type === "alias" ? entry.row?.alias_of : undefined;
-    // Without a provider the alias follows each span's own provider, so there
-    // is no single price to show.
-    if (!target?.provider) return;
-    entry.aliasPrices = (
-      pricedByKey.get(
-        identityOf({
-          model: target.model,
-          provider: target.provider,
-          kind: "fixed",
-        }),
-      ) ?? pricedByPriceKey.get(priceKeyOf(target))
-    )?.prices;
-  });
-  return entries;
-};
-
 export const findBuiltIn = (
   builtIns: BuiltInPrice[],
   model: string,
   provider: string,
 ): BuiltInPrice | undefined => {
-  const identity = identityOf({ model, provider, kind: "fixed" });
+  const identity = identityOf({ model, provider });
   const priceKey = priceKeyOf({ model, provider });
   const vendorKey = vendorPriceKeyOf({ model, provider });
   return (
-    builtIns.find((price) => identityOfPrice(price) === identity) ??
+    builtIns.find((price) => identityOf(price) === identity) ??
     builtIns.find((price) => priceKeyOf(price) === priceKey) ??
     (vendorKey
       ? builtIns.find((price) => priceKeyOf(price) === vendorKey)
@@ -182,9 +85,93 @@ export const findBuiltIn = (
 };
 
 export const builtInLookup = (builtIns: BuiltInPrice[]): BuiltInOf => {
-  const { find, findUnderVendor } = indexBuiltIns(builtIns);
-  return (row) => find(row) ?? findUnderVendor(row);
+  const byIdentity = new Map<string, BuiltInPrice>();
+  const byPriceKey = new Map<string, BuiltInPrice>();
+  builtIns.forEach((price) => {
+    const identity = identityOf(price);
+    if (byIdentity.has(identity)) return;
+    byIdentity.set(identity, price);
+    const key = priceKeyOf(price);
+    if (!byPriceKey.has(key)) byPriceKey.set(key, price);
+  });
+  return (row) => {
+    const vendorKey = vendorPriceKeyOf(row);
+    return (
+      byIdentity.get(identityOf(row)) ??
+      byPriceKey.get(priceKeyOf(row)) ??
+      (vendorKey ? byPriceKey.get(vendorKey) : undefined)
+    );
+  };
 };
+
+const pricesOf = (rates: ModelPriceRates | null) => {
+  const prices: Partial<Record<PriceField, string>> = {};
+  PRICE_FIELDS.forEach((field) => {
+    const price = rates?.[field];
+    if (price) {
+      prices[field] = price;
+    }
+  });
+  return prices;
+};
+
+// The catalog sends a built-in base as rates, without the name its price file
+// gives it, so it is filed under the entry's own name: the name the entry's
+// spans are priced by.
+const builtInPriceOf = (
+  entry: ModelPriceCatalogEntry,
+): BuiltInPrice | undefined =>
+  entry.built_in
+    ? {
+        model: entry.model,
+        provider: entry.provider,
+        mode: entry.mode ?? undefined,
+        ...pricesOf(entry.built_in),
+      }
+    : undefined;
+
+export const builtInsOf = (entries: CatalogEntry[]): BuiltInPrice[] =>
+  entries.flatMap((entry) => (entry.builtIn ? [entry.builtIn] : []));
+
+export const catalogEntriesOf = (
+  entries: ModelPriceCatalogEntry[],
+): CatalogEntry[] => {
+  const catalog = entries.map((entry): CatalogEntry => {
+    const row = entry.row ?? undefined;
+    const identity = identityOf(entry);
+    return {
+      // Keyed by model and provider, not by row, so a default that gets
+      // overridden keeps its table row (and focus) instead of remounting.
+      key: entry.type === "alias" ? `alias:${identity}` : identity,
+      model: entry.model,
+      provider: entry.provider,
+      type: entry.type,
+      mode: entry.mode ?? undefined,
+      builtIn: builtInPriceOf(entry),
+      row,
+      prices: pricesOf(entry.prices),
+      ...(entry.alias_prices && { aliasPrices: pricesOf(entry.alias_prices) }),
+      lastUpdatedAt: row?.last_updated_at ?? row?.created_at ?? undefined,
+    };
+  });
+  const builtInOfRow = builtInLookup(builtInsOf(catalog));
+  catalog.forEach((entry) => {
+    if (entry.row?.kind === "alias" && builtInOfRow(entry.row)) {
+      entry.shadowsBuiltIn = true;
+    }
+  });
+  return catalog;
+};
+
+// The catalog lists the organization's rows first, in their saved order, so a
+// save sends them back in the order the backend numbers them in its errors.
+export const organizationListOf = ({
+  version,
+  entries,
+}: ModelPriceCatalog): ModelPriceList => ({
+  version,
+  rows: entries.flatMap(({ row }) => (row ? [row] : [])),
+});
 
 export const extraFields = (entry: CatalogEntry): PriceField[] =>
   CACHE_FIELDS.filter((field) => entry.prices[field]);
@@ -315,16 +302,9 @@ const nameRank = (name: string, needle: string): number => {
   return 4;
 };
 
-const searchRank = (entry: CatalogEntry, needle: string): number =>
-  Math.min(
-    nameRank(entry.model, needle),
-    entry.builtIn ? nameRank(entry.builtIn.model, needle) : 4,
-  );
-
 const matchesSearch = (entry: CatalogEntry, needle: string): boolean =>
   !needle ||
   entry.model.toLowerCase().includes(needle) ||
-  (entry.builtIn?.model ?? "").toLowerCase().includes(needle) ||
   entry.provider.toLowerCase().includes(needle) ||
   (entry.row?.alias_of?.model ?? "").toLowerCase().includes(needle);
 
@@ -349,7 +329,9 @@ export const sortCatalog = (
   const needle = (search ?? "").trim().toLowerCase();
   return [...entries].sort(
     (left, right) =>
-      (needle ? searchRank(left, needle) - searchRank(right, needle) : 0) ||
+      (needle
+        ? nameRank(left.model, needle) - nameRank(right.model, needle)
+        : 0) ||
       sign *
         left.model.localeCompare(right.model, undefined, {
           sensitivity: "base",

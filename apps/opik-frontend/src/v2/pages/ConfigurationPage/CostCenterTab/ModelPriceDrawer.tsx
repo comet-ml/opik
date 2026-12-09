@@ -272,10 +272,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const [saveFailure, setSaveFailure] = useState<string>();
   const [isDirty, setIsDirty] = useState(false);
   const [confirming, setConfirming] = useState<"discard" | "remove">();
-  // Looked up by model and provider, not taken from the entry: an alias entry has no built-in, but the row can
-  // become a fixed price (an override of that built-in) while the drawer is open.
-  const [identityBuiltIn] = useState(() =>
-    entry ? findBuiltIn(builtIns, entry.model, entry.provider) : undefined,
+  // Looked up by model and provider in the latest catalog, not taken from the entry: an alias entry has no
+  // built-in, but the row can become a fixed price (an override of that built-in) while the drawer is open.
+  const identityBuiltIn = useMemo(
+    () =>
+      entry ? findBuiltIn(builtIns, entry.model, entry.provider) : undefined,
+    [builtIns, entry],
   );
   const [loaded, setLoaded] = useState<Loaded>(() => ({
     row: entry?.row,
@@ -310,15 +312,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     ? overrideFields(builtIn, values, loaded.row)
     : values;
 
-  const identity = entry
-    ? identityOf(
-        entry.row ?? {
-          model: entry.model,
-          provider: entry.provider,
-          kind: "fixed",
-        },
-      )
-    : undefined;
+  const identity = entry ? identityOf(entry.row ?? entry) : undefined;
   const latestRow = identity
     ? list.rows.find((row) => identityOf(row) === identity)
     : undefined;
@@ -461,8 +455,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           field: "model",
           code: "duplicate",
           message: `This model already has an organization price${
-            identityOf(duplicate) ===
-            identityOf({ model, provider, kind: "fixed" })
+            identityOf(duplicate) === identityOf({ model, provider })
               ? ""
               : ` as ${duplicate.model}`
           }. Open it from the table to change it.`,

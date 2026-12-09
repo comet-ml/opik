@@ -10,7 +10,7 @@ import { JsonParam } from "use-query-params";
 import { ColumnSort, OnChangeFn } from "@tanstack/react-table";
 import { History as HistoryIcon, Layers, Plus } from "lucide-react";
 import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStorageState";
-import useModelPrices from "@/api/model-prices/useModelPrices";
+import useModelPriceCatalog from "@/api/model-prices/useModelPriceCatalog";
 import useModelPriceHistory from "@/api/model-prices/useModelPriceHistory";
 import { useModelPricesAccess } from "@/contexts/ModelPricesAccessContext";
 import Loader from "@/shared/Loader/Loader";
@@ -32,12 +32,14 @@ import {
   CatalogEntry,
   NOT_DEFAULT_LABEL,
   NOT_DEFAULT_TYPE,
-  buildCatalog,
+  builtInsOf,
+  catalogEntriesOf,
   filterCatalog,
   replaceOne,
   errorsForRow,
   builtInLookup,
   groupLoadedHistory,
+  organizationListOf,
   providersOf,
   sortCatalog,
 } from "@/lib/model-prices";
@@ -57,7 +59,6 @@ import ModelPriceDrawer, {
 } from "./ModelPriceDrawer";
 import BatchUpdateDrawer from "./BatchUpdateDrawer";
 import PriceColumnsButton from "./PriceColumnsButton";
-import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
 
 const HISTORY_PAGE = { size: 1000 };
 const PAGE_SIZES = [25, 50, 100];
@@ -75,8 +76,16 @@ const IS_LABEL = { "=": "is" } as const;
 const CostCenterTab: React.FC = () => {
   const access = useModelPricesAccess();
   const canEdit = access.canEdit && !access.isPending;
-  const { data: list, isPending, isError } = useModelPrices();
-  const { data: builtIns, isPending: isBuiltInPending } = useBuiltInPrices();
+  const { data: priceCatalog, isPending, isError } = useModelPriceCatalog();
+  const list = useMemo(
+    () => priceCatalog && organizationListOf(priceCatalog),
+    [priceCatalog],
+  );
+  const catalog = useMemo(
+    () => catalogEntriesOf(priceCatalog?.entries ?? []),
+    [priceCatalog],
+  );
+  const builtIns = useMemo(() => builtInsOf(catalog), [catalog]);
   const {
     data: historyPages,
     hasNextPage: hasOlderHistory,
@@ -93,7 +102,7 @@ const CostCenterTab: React.FC = () => {
       groupLoadedHistory(
         historyEntries,
         hasOlderHistory,
-        builtInLookup(builtIns ?? []),
+        builtInLookup(builtIns),
       ),
     [historyEntries, hasOlderHistory, builtIns],
   );
@@ -144,10 +153,6 @@ const CostCenterTab: React.FC = () => {
         : null;
   }, []);
 
-  const catalog = useMemo(
-    () => buildCatalog(builtIns ?? [], list?.rows ?? []),
-    [builtIns, list],
-  );
   const providerOptions = useMemo(() => providersOf(catalog), [catalog]);
   const pricedModels = useMemo(
     () =>
@@ -382,7 +387,7 @@ const CostCenterTab: React.FC = () => {
       setPage(1);
     };
 
-  if (isPending || isBuiltInPending) {
+  if (isPending) {
     return <Loader />;
   }
 
@@ -534,7 +539,7 @@ const CostCenterTab: React.FC = () => {
           setOpen={(open) => !open && setDrawerTarget(undefined)}
           target={drawerTarget}
           list={list}
-          builtIns={builtIns ?? []}
+          builtIns={builtIns}
           providers={namedProviders}
           pricedModels={pricedModels}
           canEdit={canEdit}
@@ -560,7 +565,7 @@ const CostCenterTab: React.FC = () => {
           open={isBatchOpen}
           setOpen={setIsBatchOpen}
           list={list}
-          builtIns={builtIns ?? []}
+          builtIns={builtIns}
         />
       )}
     </div>
