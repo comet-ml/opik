@@ -163,14 +163,14 @@ class AiLabelSweepDAO {
     private static final String NEVER_ENDED = """
             SELECT count() AS never_ended
             FROM (
-                SELECT end_time, is_deleted
+                SELECT end_time, is_deleted, source
                 FROM traces
                 WHERE workspace_id IN :workspace_ids
                 AND created_at >= now64(6) - toIntervalSecond(:horizon_seconds)
                 ORDER BY workspace_id, project_id, id, last_updated_at DESC
                 LIMIT 1 BY workspace_id, project_id, id
             )
-            WHERE is_deleted = 0 AND end_time = toDateTime64(0, 6)
+            WHERE is_deleted = 0 AND source IN :logging_sources AND end_time = toDateTime64(0, 6)
             """ + SETTINGS;
 
     private final @NonNull ConnectionFactory connectionFactory;
@@ -210,6 +210,7 @@ class AiLabelSweepDAO {
         return Mono.from(connectionFactory.create())
                 .flatMapMany(connection -> connection.createStatement(template)
                         .bind("workspace_ids", workspaceIds.toArray(String[]::new))
+                        .bind("logging_sources", Source.loggingSourceDbValues())
                         .bind("horizon_seconds", config.getHorizon().toSeconds())
                         .execute())
                 .flatMap(result -> result.map((row, metadata) -> row.get("never_ended", Long.class)))

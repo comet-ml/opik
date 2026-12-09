@@ -344,6 +344,9 @@ class AiLabelSweepDAOTest {
             status(settled, "topic", "done", false, 1, 1, 60);
             trace(workspaceId).open(true).build().insert();
             trace(workspaceId).open(true).build().insert();
+            // Not logged by a user, so never labeled: in neither count.
+            trace(workspaceId).source(Source.EVALUATOR.getValue()).createdSecondsAgo(2 * 3600).build().insert();
+            trace(workspaceId).source(Source.EVALUATOR.getValue()).open(true).build().insert();
 
             var health = dao().health(List.of(workspaceId), List.of(SUMMARY, topic), 0).collectList().block();
             var neverEnded = dao().neverEnded(List.of(workspaceId), 0).block();
