@@ -64,8 +64,10 @@ public final class TopicVectorsTestSupport {
     private final @NonNull TopicVectorBackfillService backfillService;
     private final @NonNull TopicWorkspaceService workspaceService;
 
-    /** The long-read retry keys in Redis, as a key pattern. */
-    public static final String LONG_READ_RETRY_KEYS = "%s*".formatted(LongReadRetry.KEY_PREFIX);
+    /** The workspace's long-read retry key in Redis. */
+    public static String longReadRetryKey(String workspaceId) {
+        return LongReadRetry.key(workspaceId);
+    }
 
     /**
      * A tick service as Guice builds it, on the app's beans, with its own {@code workspaces} and a writer that inserts
@@ -167,6 +169,15 @@ public final class TopicVectorsTestSupport {
                 .block();
     }
 
+    /** One project per caller, created concurrently through the projects API, by workspace id. */
+    public Map<String, UUID> projects(List<Caller> callers) {
+        return Flux.fromIterable(callers)
+                .flatMap(caller -> Mono.fromCallable(() -> Map.entry(caller.workspaceId(), project(caller)))
+                        .subscribeOn(Schedulers.boundedElastic()), callers.size())
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue)
+                .block();
+    }
+
     /** A new project with {@code count} traces labeled, as ai-labels writes them. */
     public List<UUID> labelTraces(Caller caller, int count, int taskVersion) {
         return labelTraces(caller.workspaceId(), project(caller), count, taskVersion);
@@ -220,11 +231,9 @@ public final class TopicVectorsTestSupport {
         var traceIds = IntStream.range(0, count).mapToObj(i -> TopicsTestData.newId()).toList();
         labelsDAO.insert(traceIds.stream().map(traceId -> outputLabel(workspaceId, projectId, traceId, 1)).toList())
                 .block();
-        var tables = tables();
-        for (int i = 0; i < count; i++) {
-            tables.insertStatusAt(workspaceId, projectId, traceIds.get(i), 1,
-                    Instant.now().minus(daysAgo, ChronoUnit.DAYS).plusSeconds(i));
-        }
+        var first = Instant.now().minus(daysAgo, ChronoUnit.DAYS);
+        tables().insertStatusesAt(workspaceId, projectId, 1, IntStream.range(0, count).boxed()
+                .collect(Collectors.toMap(traceIds::get, i -> first.plusSeconds(i))));
         return traceIds;
     }
 

@@ -113,6 +113,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -262,6 +263,9 @@ class TopicVectorsJobTest {
         this.readUtils = new TopicsReadTestUtils(wireMock, client, baseUrl, projectClient, template, opikConfig);
         this.support = new TopicVectorsTestSupport(opikConfig, template, templateAsync, readUtils, labelsDAO,
                 statusDAO, backfillService, workspaceService);
+        // The mocked-job tests' config, loaded once: a test that changes it restores it through overrides.
+        this.mockConfig = TestConfigUtils.loadConfigTest().getTopics();
+        this.mockConfig.setEnabled(true);
     }
 
     @AfterAll
@@ -360,12 +364,11 @@ class TopicVectorsJobTest {
         var listedOnly = support.workspaceWith(false, true);
         var listedWithoutAiLabelsRow = support.listedWithoutAiLabelsRow();
         var callers = List.of(both, other, aiLabelsOnly, listedOnly, listedWithoutAiLabelsRow);
-        var projects = new HashMap<String, UUID>();
+        var projects = support.projects(callers);
         var labeled = new LinkedHashMap<String, List<UUID>>();
         for (var caller : callers) {
-            var projectId = support.project(caller);
-            projects.put(caller.workspaceId(), projectId);
-            labeled.put(caller.workspaceId(), support.labelTraces(caller.workspaceId(), projectId, 2, 1));
+            var workspaceId = caller.workspaceId();
+            labeled.put(workspaceId, support.labelTraces(workspaceId, projects.get(workspaceId), 2, 1));
         }
 
         assertThat(fire(callers.toArray(Caller[]::new))).isEqualTo(written(4));
@@ -605,9 +608,11 @@ class TopicVectorsJobTest {
     @Test
     @DisplayName("an embed timeout writes nothing and escapes nothing: its traces are embed_failed")
     void doJobWhenEmbedTimesOutSkipsAsEmbedFailed() {
+        var vectors = support.config();
+        overrides.set(vectors::getEmbedTimeout, vectors::setEmbedTimeout, TestConfigUtils.duration("300ms"));
         var caller = support.enabledWorkspace();
         support.labelTraces(caller, 4, 1);
-        embedStub.delay(Duration.ofMillis(2_500));
+        embedStub.delay(Duration.ofMillis(600));
 
         assertThat(fire(caller)).isEqualTo(skipped(SkipReason.EMBED_FAILED, 4));
         assertThat(support.countRows(caller.workspaceId())).isZero();
@@ -673,18 +678,18 @@ class TopicVectorsJobTest {
     }
 
     @Test
-    @DisplayName("with a cap of 4, one tick writes 4 of a drained project's 16 traces, oldest status first, four ticks "
-            + "write all, and a fifth neither writes nor embeds")
+    @DisplayName("with a cap of 4, one tick writes 4 of a drained project's 8 traces, oldest status first, two ticks "
+            + "write all, and a third neither writes nor embeds")
     void doJobWhenOverTheCapWritesOneCapPerTick() {
         var caller = support.enabledWorkspace();
         var workspaceId = caller.workspaceId();
         var projectId = support.project(caller);
         // A drained project: the workspace read serves it, one cap per tick. In backfill it would take turn after turn.
         support.markDrained(workspaceId, projectId);
-        // Four batches, labeled in this order. Each batch's ids are generated after the next one's, so trace id order
+        // Two batches, labeled in this order. The first batch's ids are generated after the second's, so trace id order
         // is the reverse of status order: the ticks can only follow status order if they sort by updated_at.
         var batches = new ArrayList<List<UUID>>();
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 2; i++) {
             batches.addFirst(IntStream.range(0, CAP).mapToObj(j -> TopicsTestData.newId()).toList());
         }
         for (var batch : batches) {
@@ -698,7 +703,7 @@ class TopicVectorsJobTest {
             assertThat(Set.copyOf(support.writtenTraceIds(workspaceId))).isEqualTo(written);
         }
 
-        assertThat(support.countRows(workspaceId)).isEqualTo(4L * CAP);
+        assertThat(support.countRows(workspaceId)).isEqualTo(2L * CAP);
         int calls = embedStub.calls();
         assertThat(fire(caller)).isEqualTo(written(0));
         assertThat(embedStub.calls()).isEqualTo(calls);
@@ -1002,12 +1007,18 @@ class TopicVectorsJobTest {
 
         private final Map<String, Caller> callers = new HashMap<>();
         private TopicsConfig.VectorsConfig classSettings;
+        private TopicsConfig.VectorsConfig testDefaults;
+
+        @BeforeAll
+        void loadTestDefaults() {
+            // Only read, so one load serves every test.
+            testDefaults = TestConfigUtils.loadConfigTest().getTopics().getVectors();
+        }
 
         @BeforeEach
         void setUpTickSettings() {
             var vectors = support.config();
             classSettings = copy(vectors);
-            var testDefaults = TestConfigUtils.loadConfigTest().getTopics().getVectors();
             vectors.setTickInterval(testDefaults.getTickInterval());
             vectors.setTickBudget(testDefaults.getTickBudget());
             vectors.setMaxTracesPerTick(testDefaults.getMaxTracesPerTick());
@@ -1062,13 +1073,7 @@ class TopicVectorsJobTest {
             var projectId = project(workspaceId);
             // A drained project: its old statuses are the long-window pass's, not the backfill's.
             markDrained(workspaceId, projectId);
-            var traceIds = IntStream.range(0, 5).mapToObj(i -> TopicsTestData.newId()).toList();
-            labelsDAO.insert(traceIds.stream().map(traceId -> outputLabel(workspaceId, projectId, traceId, 1)).toList())
-                    .block();
-            for (int i = 0; i < traceIds.size(); i++) {
-                support.tables().insertStatusAt(workspaceId, projectId, traceIds.get(i), 1,
-                        Instant.now().minus(2, ChronoUnit.DAYS).plusSeconds(i));
-            }
+            var traceIds = oldStatuses(workspaceId, projectId, 5);
             support.config().setTickInterval(io.dropwizard.util.Duration.seconds(2));
             // A fresh tick first gives the workspace its watermark row; every status is older than its short window.
             assertThat(tick()).isEqualTo(written(0));
@@ -1076,7 +1081,7 @@ class TopicVectorsJobTest {
             var ticks = new ArrayList<TickResult>();
             for (int pass = 0; pass < 3; pass++) {
                 if (pass > 0) {
-                    waitForRetryKeys();
+                    endRetryKey(workspaceId);
                 }
                 ticks.add(tick());
                 ticks.add(tick());
@@ -1114,7 +1119,7 @@ class TopicVectorsJobTest {
             var lateTraces = oldStatuses(read, readProject, 1);
             // The capped workspace's fresh read while its retry key lasts, then its long read again; the other is not due.
             assertThat(tick()).isEqualTo(written(0));
-            waitForRetryKeys();
+            endRetryKey(capped);
             assertThat(tick()).isEqualTo(written(1));
             assertThat(tick()).isEqualTo(written(0));
 
@@ -1144,7 +1149,7 @@ class TopicVectorsJobTest {
             // At the cap: the long read does not finish and sets the workspace's retry key.
             assertThat(tick()).isEqualTo(written(1));
             assertThat(tick()).isEqualTo(written(0));
-            waitForRetryKeys();
+            endRetryKey(workspaceId);
             assertThat(tick()).isEqualTo(written(1));
             assertVectors(support.tables().vectors(workspaceId, traceIds),
                     expectedVectors(workspaceId, projectId, traceIds, 1));
@@ -1172,7 +1177,8 @@ class TopicVectorsJobTest {
             // A new leader: another tick service on the same Redis and MySQL.
             var newLeader = TopicVectorsTestSupport.newTick(injector, workspaceService, vectorsDAO);
             assertThat(newLeader.tick(Instant.now()).block()).isEqualTo(written(0));
-            waitForRetryKeys();
+            // The one wait for a real expiry: the key's TTL of 1.5 tick intervals is what paces the retry.
+            waitForRetryKeyExpiry(workspaceId);
             assertThat(newLeader.tick(Instant.now()).block()).isEqualTo(written(1));
             assertVectors(support.tables().vectors(workspaceId, traceIds),
                     expectedVectors(workspaceId, projectId, traceIds, 1));
@@ -1180,14 +1186,7 @@ class TopicVectorsJobTest {
 
         /** {@code count} traces with output rows and done statuses written two days ago, older than the short window. */
         private List<UUID> oldStatuses(String workspaceId, UUID projectId, int count) {
-            var traceIds = IntStream.range(0, count).mapToObj(i -> TopicsTestData.newId()).toList();
-            labelsDAO.insert(traceIds.stream().map(traceId -> outputLabel(workspaceId, projectId, traceId, 1)).toList())
-                    .block();
-            for (int i = 0; i < count; i++) {
-                support.tables().insertStatusAt(workspaceId, projectId, traceIds.get(i), 1,
-                        Instant.now().minus(2, ChronoUnit.DAYS).plusSeconds(i));
-            }
-            return traceIds;
+            return support.oldStatuses(workspaceId, projectId, count, 2);
         }
 
         @Test
@@ -1275,13 +1274,12 @@ class TopicVectorsJobTest {
             var projectId = project(workspaceId);
             embedStub.zeroes(ZERO_TEXT);
             var zeros = List.of(TopicsTestData.newId(), TopicsTestData.newId());
-            for (int i = 0; i < zeros.size(); i++) {
-                labelsDAO.insert(List.of(outputLabel(workspaceId, projectId, zeros.get(i), 1, ZERO_TEXT)))
-                        .block();
-                // The oldest statuses, so the first page is only them.
-                support.tables().insertStatusAt(workspaceId, projectId, zeros.get(i), 1,
-                        Instant.now().minus(3, ChronoUnit.DAYS).plusSeconds(i));
-            }
+            labelsDAO.insert(zeros.stream().map(zero -> outputLabel(workspaceId, projectId, zero, 1, ZERO_TEXT))
+                    .toList()).block();
+            // The oldest statuses, so the first page is only them.
+            var oldest = Instant.now().minus(3, ChronoUnit.DAYS);
+            support.tables().insertStatusesAt(workspaceId, projectId, 1,
+                    Map.of(zeros.get(0), oldest, zeros.get(1), oldest.plusSeconds(1)));
             var traceIds = oldStatuses(workspaceId, projectId, 2);
 
             assertThat(tick()).isEqualTo(new TickResult(2, Map.of(SkipReason.INVALID_VECTOR, 2)));
@@ -1448,11 +1446,19 @@ class TopicVectorsJobTest {
             return support.labelIntents(workspaceId, projectId, texts);
         }
 
-        /** Waits until every long-read retry key has expired: with a 2s tick interval, they last 3s. */
-        private void waitForRetryKeys() {
-            Awaitility.await().atMost(10, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(100))
-                    .until(() -> redisClient.getKeys()
-                            .getKeysByPattern(TopicVectorsTestSupport.LONG_READ_RETRY_KEYS).count().block() == 0);
+        /**
+         * Ends the workspace's long-read retry key now, as its expiry would. A raw delete, as
+         * {@link #makeLongWindowPassDue} is a raw update, so the test does not wait out the key's TTL.
+         */
+        private void endRetryKey(String workspaceId) {
+            redisClient.getBucket(TopicVectorsTestSupport.longReadRetryKey(workspaceId)).delete().block();
+        }
+
+        /** Waits until the workspace's long-read retry key expires: with a 2s tick interval, it lasts 3s. */
+        private void waitForRetryKeyExpiry(String workspaceId) {
+            var key = redisClient.getBucket(TopicVectorsTestSupport.longReadRetryKey(workspaceId));
+            Awaitility.await().atMost(10, TimeUnit.SECONDS).pollDelay(Duration.ZERO)
+                    .pollInterval(Duration.ofMillis(100)).until(() -> !key.isExists().block());
         }
 
         /**
@@ -1497,18 +1503,25 @@ class TopicVectorsJobTest {
     /**
      * Fires the job until one fire ticks, and returns what that tick wrote and skipped for the callers' workspaces,
      * from their {@code topics.vectors.*} metrics. It first frees the tick lock, which the last tick holds for most of
-     * the interval; a fire while the last tick still holds the leader lock skips, so it fires again.
+     * the interval; a fire while the last tick still holds the leader lock skips as lock_held, so it fires again, and
+     * only then: one fire in flight at a time, so none outlives the call.
      */
     private TickResult fire(Caller... callers) {
         var workspaceIds = Arrays.stream(callers).map(Caller::workspaceId).toList();
         var before = counts(workspaceIds);
         var ran = sum(metricReader, "topics.vectors.ticks", "outcome", "ran");
+        var lockHeld = new AtomicReference<>(sum(metricReader, "topics.vectors.ticks", "outcome", "lock_held"));
         lockService.unlockUsingToken(TopicVectorsJob.TICK_LOCK).block();
-        Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(200)).until(() -> {
+        job.doJob(null);
+        Awaitility.await().atMost(WAIT).pollDelay(Duration.ZERO).pollInterval(Duration.ofMillis(100)).until(() -> {
             if (sum(metricReader, "topics.vectors.ticks", "outcome", "ran") > ran) {
                 return true;
             }
-            job.doJob(null);
+            var held = sum(metricReader, "topics.vectors.ticks", "outcome", "lock_held");
+            if (held > lockHeld.get()) {
+                lockHeld.set(held);
+                job.doJob(null);
+            }
             return false;
         });
         var after = counts(workspaceIds);
@@ -1585,13 +1598,13 @@ class TopicVectorsJobTest {
 
     @BeforeEach
     void setUpMocks() {
-        // The class's one instance keeps these across tests: each test starts from fresh config and clean mocks.
-        mockConfig = TestConfigUtils.loadConfigTest().getTopics();
-        mockConfig.setEnabled(true);
+        // The class's one instance keeps these across tests: each test starts from clean mocks and an empty log, so a
+        // log assertion sees only its own test's events. A test that changes mockConfig does it through overrides.
         reset(mockTick, mockLock, ticks);
         mockedJob = new TopicVectorsJob(mockConfig, mockTick, mockLock, meterOf(ticks));
         // Only the firings' own counts matter below.
         clearInvocations(ticks);
+        appender.list.clear();
         appender.start();
         logger.addAppender(appender);
         logger.setLevel(Level.DEBUG);
@@ -1635,10 +1648,9 @@ class TopicVectorsJobTest {
     @DisplayName("with topics off the job publishes no tick outcome")
     void constructorWhenTopicsDisabledPublishesNoOutcome() {
         var disabledTicks = mock(LongCounter.class);
-        var disabled = TestConfigUtils.loadConfigTest().getTopics();
-        disabled.setEnabled(false);
+        overrides.set(mockConfig::isEnabled, mockConfig::setEnabled, false);
 
-        new TopicVectorsJob(disabled, mockTick, mockLock, meterOf(disabledTicks));
+        new TopicVectorsJob(mockConfig, mockTick, mockLock, meterOf(disabledTicks));
 
         verifyNoInteractions(disabledTicks);
     }
@@ -1695,10 +1707,11 @@ class TopicVectorsJobTest {
     @DisplayName("a tick still running when the lease ends is cancelled, counted once as failed and logged at ERROR")
     void doJobWhenTickOutlivesLeaseCancelsIt() {
         var vectors = mockConfig.getVectors();
-        vectors.setTickBudget(io.dropwizard.util.Duration.milliseconds(200));
-        vectors.setEmbedTimeout(io.dropwizard.util.Duration.milliseconds(0));
-        vectors.getFind().setMaxExecutionTime(io.dropwizard.util.Duration.milliseconds(0));
-        vectors.setLeaseSlack(io.dropwizard.util.Duration.milliseconds(0));
+        var find = vectors.getFind();
+        overrides.set(vectors::getTickBudget, vectors::setTickBudget, TestConfigUtils.duration("200ms"));
+        overrides.set(vectors::getEmbedTimeout, vectors::setEmbedTimeout, TestConfigUtils.duration("0ms"));
+        overrides.set(find::getMaxExecutionTime, find::setMaxExecutionTime, TestConfigUtils.duration("0ms"));
+        overrides.set(vectors::getLeaseSlack, vectors::setLeaseSlack, TestConfigUtils.duration("0ms"));
         var cancelled = new AtomicBoolean();
         when(mockLock.bestEffortLock(eq(TopicVectorsJob.LEADER_LOCK), any(Mono.class), any(Mono.class),
                 eq(Duration.ofMillis(200)), eq(Duration.ZERO))).thenAnswer(invocation -> invocation.getArgument(1));
@@ -1752,11 +1765,16 @@ class TopicVectorsJobTest {
         private Scheduler scheduler;
         private OpikGuiceyLifecycleEventListener listener;
 
+        @BeforeAll
+        void loadConfig() {
+            // Loaded once: a test that changes it restores it through overrides.
+            shutdownConfig = TestConfigUtils.loadConfigTest();
+            shutdownConfig.getTopics().setEnabled(true);
+        }
+
         @BeforeEach
         void setUp() throws Exception {
             spiedLock = spy(lockService);
-            shutdownConfig = TestConfigUtils.loadConfigTest();
-            shutdownConfig.getTopics().setEnabled(true);
             tickService = mock(TopicVectorsTickService.class);
             shutdownJob = new TopicVectorsJob(shutdownConfig.getTopics(), tickService, spiedLock,
                     meterOf(mock(LongCounter.class)));
@@ -1817,7 +1835,8 @@ class TopicVectorsJobTest {
         @Test
         @DisplayName("disabled topics do not create the job at shutdown, and the scheduler still shuts down")
         void interruptWhenTopicsDisabledJobIsNotCreated() throws Exception {
-            shutdownConfig.getTopics().setEnabled(false);
+            var topics = shutdownConfig.getTopics();
+            overrides.set(topics::isEnabled, topics::setEnabled, false);
 
             shutdown();
 
