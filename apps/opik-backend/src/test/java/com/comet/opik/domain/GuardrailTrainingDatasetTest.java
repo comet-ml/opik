@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DisplayName("Guardrail Training Dataset")
 class GuardrailTrainingDatasetTest {
 
-    private static final GuardrailsTrainingDatasetConfig CONFIG = config(32, 20, 5_000, 5, 12_000);
+    private static final GuardrailsTrainingDatasetConfig CONFIG = config(10, 20, 5_000, 5, 12_000);
     private static final GuardrailTrainingDataset DATASET = new GuardrailTrainingDataset(CONFIG);
     private static final long MAX_BYTES = CONFIG.getMaxFileSizeMb() * 1024L * 1024L;
 
@@ -106,7 +106,7 @@ class GuardrailTrainingDatasetTest {
     }
 
     @Test
-    @DisplayName("A file over 32 MB is refused for its size alone, read no further than the limit")
+    @DisplayName("A file over 10 MB is refused for its size alone, read no further than the limit")
     void validateWhenTooLargeReportsOnlyTheSize() {
         var line = "{\"text\": \"a violating text\", \"label\": \"yes\"}\n".getBytes(StandardCharsets.UTF_8);
         // Endless rows, generated as read: the limit is what stops the reading.
@@ -122,11 +122,11 @@ class GuardrailTrainingDatasetTest {
         assertThatThrownBy(() -> DATASET.read(endless))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
-                                .containsExactly("the file is larger than 32 MB"));
+                                .containsExactly("the file is larger than 10 MB"));
     }
 
     @Test
-    @DisplayName("A file over 32 MB that the limit cuts inside a character is still refused for its size alone")
+    @DisplayName("A file over 10 MB that the limit cuts inside a character is still refused for its size alone")
     void validateWhenTooLargeAndCutInsideACharacterReportsOnlyTheSize() {
         // Two-byte characters in 64-byte lines: the limit, a multiple of 64, ends the read on a character's first byte.
         var line = ("é".repeat(31) + "\n\n").getBytes(StandardCharsets.UTF_8);
@@ -143,7 +143,7 @@ class GuardrailTrainingDatasetTest {
         assertThatThrownBy(() -> DATASET.read(endless))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
-                                .containsExactly("the file is larger than 32 MB"));
+                                .containsExactly("the file is larger than 10 MB"));
     }
 
     @Test

@@ -1805,9 +1805,9 @@ guardrails:
 # is held to. The trainer on opik-inference applies the same rules with caps of its own (20,000 rows and 32 MiB by
 # default) and fails a dataset over them as bad data: keep maxRows and maxFileSizeMb at or under the trainer's.
 guardrailsTrainingDataset:
-  # Default: 32
+  # Default: 10
   # Description: Largest training data file, in MB
-  maxFileSizeMb: 32
+  maxFileSizeMb: 10
   # Default: 20
   # Description: Fewest valid rows a file can train on
   minRows: 20
