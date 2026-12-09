@@ -20,16 +20,9 @@ The **AI fluency** score measures that difference. It rates, from 0 to 100, how 
   Sessions from before content capture was turned on are never scored.
 </Note>
 
-## Where you see it
+## Four habits that make agents pay off
 
-The score lives on the **Home** page, in two places:
-
-- **The AI fluency card** in the top bar shows the overall score for the last 7 days, its change from the week before, and its 12-week trend.
-- **The AI fluency panel** further down breaks the score into its four categories. Each row shows the category's question, its 12-week trend, its score, and a **Next step:** hint.
-
-The score covers the whole organization. There is no per-engineer score: the point is to see how the team works with agents, not to rank individuals.
-
-## The four categories
+The score is built from four categories. Each one looks at a habit that separates teams getting real leverage from their agents from teams that mostly use them to answer questions.
 
 | Category | The question it answers |
 | --- | --- |
@@ -38,64 +31,25 @@ The score covers the whole organization. There is no per-engineer score: the poi
 | **Efficient usage** | Does the work run on the right model, with a warm cache and clean context? |
 | **Teaches the agent** | Does the org write down what it learns? |
 
-Each category is made of a few measures. Every measure is a share of the work that shows a good habit, from 0% to 100%.
+**Hands-off** is about delegation. The agent is most valuable when it is handed a whole task and carries it through to a finished, committed change, rather than answering one question at a time while the developer does the rest.
 
-### Hands-off
+**Plan and prove** is about bookends. Work that starts with an agreed approach and ends with the agent checking its own result goes wrong less often, and costs less to fix when it does.
 
-| Measure | What counts as good |
-| --- | --- |
-| **The agent works in a loop** | Developer requests where the agent made at least five model calls on its own, rather than answering once and stopping |
-| **The agent delivers** | Sessions that changed code and ended with a commit |
+**Efficient usage** is about not paying for more than the work needs: the right model for each job, and a context that carries only what is actually used.
 
-**Next steps** you may see: "Define broader tasks and let the agent bring them to completion", or ask the agent to run the checks and commit once the change is done, instead of taking over at the end.
+**Teaches the agent** is about memory. A team that writes down what it learns, in instruction files and skills, stops re-explaining the same things to the agent in every session.
 
-### Plan and prove
+## From score to next step
 
-| Measure | What counts as good |
-| --- | --- |
-| **Requirements first** | Sessions where the developer and the agent discussed the change for more than one turn before implementation started |
-| **Validated changes** | Code changes the agent then checked by running tests, a linter, a type checker or a build |
+The score lives on the **Home** page: an overall figure out of 100 in the top bar, and a breakdown by category further down, each with its trend over the last 12 weeks. It covers the whole organization; it describes how the team works with agents, not how individuals rank.
 
-Formatters that only rewrite files don't count as a check. **Next steps** you may see: discuss the change with the agent before implementation starts, or ask it to check its work and run the tests before handing over.
-
-### Efficient usage
-
-| Measure | What counts as good |
-| --- | --- |
-| **Cheaper subagents** | Subagent runs on a cheaper model than the session's main model |
-| **Warm cache** | Developer requests sent while the previous call's prompt cache was still valid |
-| **Skills in use** | Skills in each repository's skill menu that are actually used there |
-| **MCP servers in use** | MCP servers loaded in each repository that are actually called there |
-
-Subagents run on the main model unless their definition or `CLAUDE_CODE_SUBAGENT_MODEL` names another, so most teams start low on the first measure. **Skills in use** scores low for almost everyone, because a skill menu usually lists far more skills than a repository needs. Each unused entry is sent again on every call, which is what the [unused skills](/cost-intelligence/savings/unused-skills) saving removes.
-
-### Teaches the agent
-
-| Measure | What counts as good |
-| --- | --- |
-| **Instruction files kept current** | Repositories where `CLAUDE.md` or `AGENTS.md` at the root changed during the week |
-| **Skills kept current** | Repository skills in use that were added or changed during the week |
-
-Only committed files count. Instruction files in subfolders and skills that were never committed are not seen. **Next steps** you may see: "Keep CLAUDE.md and AGENTS.md relevant by reviewing them frequently", or "Create skills to avoid re-explaining the workflow to the agent."
-
-## How the score is calculated
-
-- **Each week is the last 7 days**, ending now, and the trend shows the 12 weeks before it.
-- **A category's score is the average of its measures**, and the overall score is the average of the four categories. Every measure and every category weighs the same.
-- **A measure with no data is left out**, not counted as zero. A category with no data shows N/A.
-- **The Next step hint** comes from the category's lowest-scoring measure that week.
-- **Claude Code and Codex are scored.** Grok Build (Cursor) and GitHub Copilot are not. A Codex-only week has no **Warm cache** figure, because Codex does not report cache writes.
-- **Automated calls don't count.** Background and keep-alive calls are never treated as a developer's work.
+A score on its own doesn't tell you what to change, so every category comes with a **Next step**: one concrete change, picked from wherever the category is weakest that week. Act on it, and the trend shows whether the habit moved.
 
 <Tip>
   Read the trend, not the week. A single week moves with what the team happened
   to work on. A category that climbs over several weeks after you act on its
   next step is the signal that the habit changed.
 </Tip>
-
-## When the score is empty
-
-The score shows **--** and **Needs content capture** when none of the last 7 days' sessions has been analysed. That happens in three cases: content capture is off, it was turned on recently and the first sessions have not been analysed yet, or nobody used a coding agent that week. Select **Needs content capture** to see how to turn it on.
 
 ## Next steps
 
