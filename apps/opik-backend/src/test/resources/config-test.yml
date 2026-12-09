@@ -1165,7 +1165,6 @@ topics:
       maxThreads: 2
       priority: 100
       maxBlockSize: 1024
-      countSlice: 1d
   discovery:
     backfillMaxWait: 72h
     timedOutShare: 0.99
