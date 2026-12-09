@@ -1,0 +1,164 @@
+name: 'helm-docs'
+description: 'Install helm-docs, checksum-verified, and render chart READMEs; optionally fail on a diff or commit and push it'
+
+# Inputs mirror losisin/helm-docs-github-action, so moving a workflow over only changes its `uses:` line.
+inputs:
+  version:
+    description: 'helm-docs version to install. It needs a pinned checksum in this action.'
+    required: false
+    default: 'v1.14.2'
+  render:
+    description: 'If false, only install helm-docs and put it on PATH'
+    required: false
+    default: 'true'
+  chart-search-root:
+    description: 'Root directory to search recursively for charts'
+    required: false
+    default: '.'
+  values-file:
+    description: 'Path to the values file, relative to each chart'
+    required: false
+    default: 'values.yaml'
+  output-file:
+    description: 'Markdown file, relative to each chart, to write the docs to'
+    required: false
+    default: 'README.md'
+  template-files:
+    description: 'Comma-separated list of template files to render'
+    required: false
+    default: 'README.md.gotmpl'
+  sort-values-order:
+    description: 'Order in which to sort the values table'
+    required: false
+    default: ''
+  skip-version-footer:
+    description: 'If true, leave out the helm-docs version footer'
+    required: false
+    default: 'false'
+  fail-on-diff:
+    description: 'Fail if the rendered docs differ from the committed ones (takes precedence over git-push)'
+    required: false
+    default: 'false'
+  git-push:
+    description: 'Commit and push the rendered docs if they changed'
+    required: false
+    default: 'false'
+  git-push-user-name:
+    description: 'Commit author name'
+    required: false
+    default: 'github-actions[bot]'
+  git-push-user-email:
+    description: 'Commit author email'
+    required: false
+    default: 'github-actions[bot]@users.noreply.github.com'
+  git-commit-message:
+    description: 'Commit message'
+    required: false
+    default: 'update Helm documentation'
+
+outputs:
+  helm-docs-path:
+    description: 'Path to the installed helm-docs binary'
+    value: ${{ steps.install.outputs.helm-docs-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install helm-docs
+      id: install
+      shell: bash
+      env:
+        HELM_DOCS_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        version="${HELM_DOCS_VERSION#v}"
+        case "${RUNNER_OS}/${RUNNER_ARCH}" in
+          Linux/X64) platform=Linux_x86_64 ;;
+          Linux/ARM64) platform=Linux_arm64 ;;
+          *) echo "::error::helm-docs: unsupported runner ${RUNNER_OS}/${RUNNER_ARCH}"; exit 1 ;;
+        esac
+        # Pinned here rather than read from the release's checksums.txt, so a replaced asset fails.
+        case "${version}/${platform}" in
+          1.14.2/Linux_x86_64) sha256=a8cf72ada34fad93285ba2a452b38bdc5bd52cc9a571236244ec31022928d6cc ;;
+          1.14.2/Linux_arm64) sha256=c3787212332386dcd122debef7848feb165aa701467ae3e3442df7638f3ac4e4 ;;
+          *) echo "::error::helm-docs ${version} has no pinned checksum for ${platform}. Add it to .github/actions/helm-docs/action.yaml."; exit 1 ;;
+        esac
+        dir="${RUNNER_TEMP}/helm-docs-${version}"
+        mkdir -p "${dir}"
+        tarball="${dir}/helm-docs.tar.gz"
+        curl -fsSL --retry 3 -o "${tarball}" \
+          "https://github.com/norwoodj/helm-docs/releases/download/v${version}/helm-docs_${version}_${platform}.tar.gz"
+        echo "${sha256}  ${tarball}" | sha256sum -c -
+        tar -xzf "${tarball}" -C "${dir}" helm-docs
+        "${dir}/helm-docs" --version
+        echo "${dir}" >> "${GITHUB_PATH}"
+        echo "helm-docs-path=${dir}/helm-docs" >> "${GITHUB_OUTPUT}"
+
+    - name: Render docs
+      if: inputs.render == 'true'
+      shell: bash
+      env:
+        HELM_DOCS: ${{ steps.install.outputs.helm-docs-path }}
+        CHART_SEARCH_ROOT: ${{ inputs.chart-search-root }}
+        VALUES_FILE: ${{ inputs.values-file }}
+        OUTPUT_FILE: ${{ inputs.output-file }}
+        TEMPLATE_FILES: ${{ inputs.template-files }}
+        SORT_VALUES_ORDER: ${{ inputs.sort-values-order }}
+        SKIP_VERSION_FOOTER: ${{ inputs.skip-version-footer }}
+        FAIL_ON_DIFF: ${{ inputs.fail-on-diff }}
+        GIT_PUSH: ${{ inputs.git-push }}
+        GIT_USER_NAME: ${{ inputs.git-push-user-name }}
+        GIT_USER_EMAIL: ${{ inputs.git-push-user-email }}
+        GIT_COMMIT_MESSAGE: ${{ inputs.git-commit-message }}
+      run: |
+        set -euo pipefail
+        args=(--values-file "${VALUES_FILE}" --output-file "${OUTPUT_FILE}" --chart-search-root "${CHART_SEARCH_ROOT}")
+        if [[ -n "${SORT_VALUES_ORDER}" ]]
+        then
+          args+=(--sort-values-order "${SORT_VALUES_ORDER}")
+        fi
+        if [[ "${SKIP_VERSION_FOOTER}" == "true" ]]
+        then
+          args+=(--skip-version-footer)
+        fi
+        IFS=',' read -ra templates <<< "${TEMPLATE_FILES}"
+        for template in "${templates[@]}"
+        do
+          template="$(echo "${template}" | xargs)"
+          if [[ -n "${template}" ]]
+          then
+            args+=(--template-files "${template}")
+          fi
+        done
+        "${HELM_DOCS}" "${args[@]}"
+
+        if [[ "${FAIL_ON_DIFF}" != "true" && "${GIT_PUSH}" != "true" ]]
+        then
+          exit 0
+        fi
+        # Only each chart's own output file counts, so an unrelated README elsewhere is never committed.
+        mapfile -t outputs < <(find "${CHART_SEARCH_ROOT}" -name Chart.yaml -not -path '*/.git/*' -exec dirname {} \; |
+          while read -r chart; do realpath -m --relative-to=. "${chart}/${OUTPUT_FILE}"; done)
+        changed=()
+        if [[ ${#outputs[@]} -gt 0 ]]
+        then
+          mapfile -t changed < <(git ls-files --modified --others --exclude-standard -- "${outputs[@]}")
+        fi
+        if [[ ${#changed[@]} -eq 0 ]]
+        then
+          echo "helm-docs: no changes"
+          exit 0
+        fi
+        if [[ "${FAIL_ON_DIFF}" == "true" ]]
+        then
+          # Intent-to-add, so a brand-new README shows up in the diff too.
+          git add --intent-to-add -- "${changed[@]}"
+          git --no-pager diff -- "${changed[@]}"
+          echo "::error::helm-docs output is out of date: ${changed[*]}. Run helm-docs and commit the result."
+          exit 1
+        fi
+        git config user.name "${GIT_USER_NAME}"
+        git config user.email "${GIT_USER_EMAIL}"
+        git add -- "${changed[@]}"
+        git commit -m "${GIT_COMMIT_MESSAGE}"
+        git push
