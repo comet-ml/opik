@@ -2743,6 +2743,50 @@ describe("CostCenterTab", () => {
       );
     });
 
+    it("lists the keys of each file format and four short tips", () => {
+      renderTab(ADMIN);
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.click(screen.getByRole("button", { name: "File format" }));
+
+      const format = screen.getByTestId("batch-update-format");
+      expect(format).toHaveTextContent(
+        "JSON: LiteLLM format, keyed by model name, prices per token",
+      );
+      expect(format).toHaveTextContent(
+        "CSV: one row per model, prices per 1M tokens",
+      );
+      expect(
+        Array.from(format.querySelectorAll("p > code")).map(
+          (key) => key.textContent,
+        ),
+      ).toEqual([
+        "litellm_provider",
+        "input_cost_per_token",
+        "output_cost_per_token",
+        "cache_read_input_token_cost",
+        "cache_creation_input_token_cost",
+        "note",
+        "model",
+        "provider",
+        "input_price_per_1m",
+        "output_price_per_1m",
+        "cache_read_price_per_1m",
+        "cache_write_price_per_1m",
+        "priced_like",
+        "note",
+      ]);
+      expect(
+        within(format)
+          .getAllByRole("listitem")
+          .map((tip) => tip.textContent),
+      ).toEqual([
+        "Files from Export (CSV or JSON) work as they are.",
+        "Leave the provider out for any provider.",
+        "For an alias, set priced_like, e.g. gpt-4o on openai.",
+        "In a CSV, an empty cell clears that value and a missing column keeps it. Default rows are skipped.",
+      ]);
+    });
+
     it("counts the uploaded models that stay the same", async () => {
       mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
         ...replaceResult(dryRun),
