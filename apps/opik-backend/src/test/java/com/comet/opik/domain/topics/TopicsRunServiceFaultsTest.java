@@ -5,6 +5,7 @@ import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.WorkspaceNameService;
 import com.comet.opik.infrastructure.inference.InferenceClient;
+import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.comet.opik.infrastructure.inference.ItemResponse.GenerateResponse;
 import com.comet.opik.infrastructure.inference.ItemResponse.GenerateResult;
@@ -48,6 +49,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
@@ -109,9 +111,10 @@ class TopicsRunServiceFaultsTest {
         windowDAO = mock(TopicWindowDAO.class);
         when(windowDAO.readWindow(eq(projectId), any(), any(), anyInt(), anyLong()))
                 .thenReturn(Flux.fromIterable(window()));
-        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
         when(projectDAO.markSaved(any(), any(), any(), any())).thenReturn(1);
         when(traceTopicsDAO.insert(any())).thenReturn(Mono.just((long) TRACES));
+        when(traceTopicsDAO.deleteRowsOfDeletedTraces(any())).thenReturn(Mono.just(0));
         var idGenerator = mock(IdGenerator.class);
         when(idGenerator.generateId()).thenAnswer(invocation -> IDS.generate());
         var metrics = TopicsMetricsReader.metrics(metricReader);
@@ -197,7 +200,7 @@ class TopicsRunServiceFaultsTest {
     @DisplayName("a MySQL save that fails writes no trace_topics row and counts the run failed once")
     void failedSaveWritesNoLabels() {
         when(projectDAO.markFailed(eq(workspaceId), eq(projectId), eq(runId), any(), any())).thenReturn(1);
-        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any(), any()))
+        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("MySQL down"));
         answer(FIXTURE.answer);
 
@@ -350,7 +353,7 @@ class TopicsRunServiceFaultsTest {
             + "writes no trace_topics row: the traces keep last night's")
     void failedUpdateSaveWritesNoLabels(String failure) {
         discoveryThenEmptyNaming();
-        var save = when(projectDAO.saveList(any(), any(), eq(runId), any(), any(), any(), any(), any()));
+        var save = when(projectDAO.saveList(any(), any(), eq(runId), any(), any(), any(), any()));
         if (failure.equals("MySQL is down")) {
             save.thenThrow(new IllegalStateException("MySQL down"));
         } else {
@@ -370,6 +373,35 @@ class TopicsRunServiceFaultsTest {
         assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "save")).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("a nightly update whose naming call errors saves and counts the call in topics.nightly.degraded_calls "
+            + "by workspace, call and error code")
+    @SuppressWarnings("unchecked")
+    void failedCallIsCounted() {
+        discoveryThenEmptyNaming();
+        // Only the added call fails: any call of tonight's real steps gets the empty naming answer.
+        when(client.generate(argThat(request -> request.requestId().endsWith(":failing")), any()))
+                .thenReturn(Mono.error(mock(InferenceException.class)));
+        var naming = LlmRequest.builder().call(LlmCall.NAMING).tag("failing").prompt("p")
+                .schema(InferenceJson.MAPPER.createObjectNode()).maxTokens(10).build();
+        // One naming call ahead of tonight's real steps, whichever path it takes.
+        doAnswer(invocation -> {
+            var steps = (NightStep<TopicUpdate>) invocation.callRealMethod();
+            return NightStep.ask(naming, answer -> steps, () -> steps);
+        }).when(algorithm).update(any(), any(), anyInt());
+
+        var outcome = service.nightlyUpdate(IDS.generate(), projectId, night.plusDays(1), TRACES)
+                .contextWrite(TopicsTestData.context(workspace)).block();
+
+        assertThat(outcome.status()).isEqualTo(TopicProject.RunStatus.SAVED);
+        assertThat(points(metricReader, "topics.nightly.degraded_calls")).singleElement().satisfies(point -> {
+            assertThat(point.value()).isEqualTo(1);
+            assertThat(point.get("call")).isEqualTo("naming");
+            assertThat(point.get("error_code")).isEqualTo("llm_error");
+            assertThat(point.get("workspace_name")).isEqualTo(workspaceName);
+        });
+    }
+
     /**
      * The topics and the project row the discovery run saved, as the nightly update reads them back. Returns the
      * topics.
@@ -381,7 +413,7 @@ class TopicsRunServiceFaultsTest {
         var otherVectors = ArgumentCaptor.forClass(PrototypeVectors.class);
         var windowUntil = ArgumentCaptor.forClass(Instant.class);
         verify(projectDAO).saveList(eq(workspaceId), eq(projectId), isNull(), eq(runId), any(),
-                windowUntil.capture(), otherVectors.capture(), eq(TopicEmbedding.MODEL));
+                windowUntil.capture(), otherVectors.capture());
         verify(traceTopicsDAO).insert(any());
         var project = TopicProject.builder()
                 .workspaceId(workspaceId)
@@ -390,7 +422,6 @@ class TopicsRunServiceFaultsTest {
                 .listRunId(runId)
                 .windowUntil(windowUntil.getValue())
                 .otherVectors(otherVectors.getValue())
-                .embedModel(TopicEmbedding.MODEL)
                 .build();
         when(projectDAO.findProjects(eq(workspaceId), any())).thenReturn(List.of(project));
         when(topicDAO.findByProject(workspaceId, projectId)).thenReturn(topics.getValue());

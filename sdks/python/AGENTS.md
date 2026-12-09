@@ -36,6 +36,7 @@ Run commands from `sdks/python` unless noted.
 
 ## Testing Guidelines
 
+- When creating or modifying tests under `tests/`, follow the conventions in `.agents/skills/python-sdk/testing.md`.
 - Prefer unit tests (`tests/unit`) for behavior changes.
 - Add integration tests when touching backend or integration behavior, and e2e tests for cross-system flows.
 - Use existing fixture patterns in `tests/unit` and `tests/library_integration`.

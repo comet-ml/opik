@@ -19,15 +19,7 @@ def real_model_conversation():
         },
         {
             "role": "user",
-            "content": "But this doesn’t even center anything! This is incomplete.",
-        },
-        {
-            "role": "assistant",
-            "content": "You're right. You also need `justify-content` and `align-items`.",
-        },
-        {
-            "role": "user",
-            "content": "Why didn’t you include those in the first place? This is wasting my time.",
+            "content": "But this doesn’t even center anything! This is wasting my time.",
         },
     ]
 
@@ -35,7 +27,7 @@ def real_model_conversation():
 def test_user_frustration_metric(real_model_conversation):
     """Integration test with a real model."""
     metric = user_frustration.UserFrustrationMetric(
-        track=False, window_size=2, reasoning_effort="minimal"
+        track=False, window_size=2, reasoning_effort="none"
     )  # Uses default model
     result = metric.score(real_model_conversation)
 
@@ -51,7 +43,7 @@ async def test_user_frustration_metric_async(real_model_conversation):
     os.environ["SSL_CERT_FILE"] = certifi.where()
 
     metric = user_frustration.UserFrustrationMetric(
-        track=False, window_size=2, reasoning_effort="minimal"
+        track=False, window_size=2, reasoning_effort="none"
     )
     result = await metric.ascore(real_model_conversation)
 

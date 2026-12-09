@@ -23,17 +23,22 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The seeds and reads that the topics container tests share: vectors seeded into {@code topic_vectors}, the per-table
@@ -41,9 +46,9 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
  * {@code /v1/generate} answer.
  */
 @RequiredArgsConstructor
-final class TopicsTestData {
+public final class TopicsTestData {
 
-    static final String GENERATE_PATH = "/v1/generate";
+    public static final String GENERATE_PATH = "/v1/generate";
 
     private final @NonNull TransactionTemplate template;
     private final @NonNull TransactionTemplateAsync clickHouseTemplate;
@@ -56,7 +61,7 @@ final class TopicsTestData {
      * the {@code i}-th {@link TopicAlgorithm#DIMENSIONS} floats of {@code vectors}. {@code night} is the
      * start of the day after the last trace, so the traces are the window of that night.
      */
-    record Traces(List<UUID> traceIds, List<Instant> createdAt, String[] texts, float[] vectors, Instant night) {
+    public record Traces(List<UUID> traceIds, List<Instant> createdAt, String[] texts, float[] vectors, Instant night) {
 
         /** {@code count} traces of random unit vectors, ten minutes apart, the last one ten minutes before night. */
         static Traces synthetic(int count, Instant night, long seed) {
@@ -106,7 +111,7 @@ final class TopicsTestData {
      * The traces {@code [from, from + count)} as the project's vectors, and the project itself in MySQL, with its
      * {@code last_updated_trace_at} at its latest seeded trace, as the trace writes keep it.
      */
-    void seed(String workspaceId, UUID projectId, int from, int count) {
+    public void seed(String workspaceId, UUID projectId, int from, int count) {
         seed(workspaceId, projectId, from, count, traces.night());
     }
 
@@ -114,7 +119,7 @@ final class TopicsTestData {
      * As {@link #seed(String, UUID, int, int)}, with each trace's time moved from the traces' night to {@code night},
      * so the window keeps the same traces.
      */
-    void seed(String workspaceId, UUID projectId, int from, int count, Instant night) {
+    public void seed(String workspaceId, UUID projectId, int from, int count, Instant night) {
         var shift = Duration.between(traces.night(), night);
         var lastTrace = traces.createdAt().get(from + count - 1).plus(shift);
         template.inTransaction(WRITE, handle -> handle.execute("""
@@ -125,7 +130,7 @@ final class TopicsTestData {
     }
 
     /** As {@link #seed(String, UUID, int, int, Instant)}, the vectors only: the project row is left as it is. */
-    void seedVectors(String workspaceId, UUID projectId, int from, int count, Instant night) {
+    public void seedVectors(String workspaceId, UUID projectId, int from, int count, Instant night) {
         var shift = Duration.between(traces.night(), night);
         int dimensions = TopicEmbedding.DIMENSIONS;
         var rows = new ArrayList<TopicVector>(count);
@@ -148,7 +153,7 @@ final class TopicsTestData {
     }
 
     /** The project's row in MySQL, with no trace written yet; kept as it is when it exists. */
-    void project(String workspaceId, UUID projectId) {
+    public void project(String workspaceId, UUID projectId) {
         template.inTransaction(WRITE, handle -> handle.execute(
                 "INSERT IGNORE INTO projects (id, name, workspace_id) VALUES (?, ?, ?)",
                 projectId.toString(), "topics-" + projectId, workspaceId));
@@ -156,11 +161,15 @@ final class TopicsTestData {
 
     /**
      * What a saved discovery run leaves in MySQL for a project: its row with the run saved two hours after
-     * {@code night}, and a topic of {@code size} traces. The labels are not complete yet.
+     * {@code night} or a minute ago, whichever is earlier, and a topic of {@code size} traces. The labels are not
+     * complete yet.
      */
-    void savedList(String workspaceId, UUID projectId, Instant night, int size) {
+    public void savedList(String workspaceId, UUID projectId, Instant night, int size) {
         var runId = newId();
-        var savedAt = night.plus(Duration.ofHours(2));
+        // Never in the future: a labelling pass waits topics.arrival.timeout past its list's save.
+        var later = night.plus(Duration.ofHours(2));
+        var past = Instant.now().minus(Duration.ofMinutes(1)).truncatedTo(ChronoUnit.MICROS);
+        var savedAt = later.isBefore(past) ? later : past;
         var vectors = new PrototypeVectors(List.of(unit(0)));
         template.inTransaction(WRITE, handle -> {
             var projectDAO = handle.attach(TopicProjectDAO.class);
@@ -168,7 +177,7 @@ final class TopicsTestData {
             startRun(projectDAO, workspaceId, projectId, runId, TopicProject.RunMode.DISCOVERY,
                     savedAt.minus(Duration.ofMinutes(1)));
             projectDAO.saveList(workspaceId, projectId, null, runId, savedAt, night,
-                    new PrototypeVectors(List.of(unit(1))), TopicEmbedding.MODEL);
+                    new PrototypeVectors(List.of(unit(1))));
             topicDAO.insertTopics(List.of(Topic.builder()
                     .id(newId())
                     .workspaceId(workspaceId)
@@ -188,7 +197,7 @@ final class TopicsTestData {
      * Puts {@code runId} on the project's row, running since {@code at} with a deadline an hour later, as the
      * planner's queue and a pod's claim do. The project must have no run in flight.
      */
-    static void startRun(TopicProjectDAO projectDAO, String workspaceId, UUID projectId, UUID runId,
+    public static void startRun(TopicProjectDAO projectDAO, String workspaceId, UUID projectId, UUID runId,
             TopicProject.RunMode mode, Instant at) {
         projectDAO.ensureRow(workspaceId, projectId);
         if (projectDAO.queue(workspaceId, projectId, runId, mode, at) != 1
@@ -208,7 +217,14 @@ final class TopicsTestData {
         return context(new TopicsMetrics.Workspace(workspaceId, workspaceId));
     }
 
-    static UUID newId() {
+    /** Asserts {@code actual} equals {@code expected} field by field, comparing a JSON stats node by its value. */
+    public static <T> void assertRecursively(T actual, T expected) {
+        assertThat(actual).usingRecursiveComparison()
+                .withEqualsForType(Objects::equals, ObjectNode.class)
+                .isEqualTo(expected);
+    }
+
+    public static UUID newId() {
         return Generators.timeBasedEpochGenerator().generate();
     }
 
@@ -216,19 +232,19 @@ final class TopicsTestData {
     static final UUID RUN_ID = newId();
 
     /** A unit vector along {@code axis}. */
-    static float[] unit(int axis) {
+    public static float[] unit(int axis) {
         var vector = new float[TopicEmbedding.DIMENSIONS];
         vector[axis] = 1;
         return vector;
     }
 
-    List<Topic> topics(UUID projectId) {
+    public List<Topic> topics(UUID projectId) {
         return template.inTransaction(READ_ONLY, handle -> workspacesOf(handle, "topics", projectId).stream()
                 .flatMap(workspaceId -> handle.attach(TopicDAO.class).findByProject(workspaceId, projectId).stream())
                 .toList());
     }
 
-    TopicProject topicProject(UUID projectId) {
+    public TopicProject topicProject(UUID projectId) {
         var rows = template.inTransaction(READ_ONLY,
                 handle -> workspacesOf(handle, "topic_projects", projectId).stream()
                         .flatMap(workspaceId -> handle.attach(TopicProjectDAO.class)
@@ -249,10 +265,36 @@ final class TopicsTestData {
     }
 
     /**
+     * What topic on arrival relies on: the bound algorithm's labeller, made from the list the project saved in MySQL
+     * (its topics and its known-Other vectors), gives every trace of the window the topic it has in
+     * {@code trace_topics}, whichever run wrote it: a labelling pass writes only the topics that change. Call it once
+     * the labels are complete. {@code night} is the end of the run's window.
+     */
+    public void assertArrivalEqualsTheLabels(TopicWindowDAO windowDAO, TopicAlgorithm algorithm, String workspaceId,
+            UUID projectId, Instant night) {
+        var labels = traceTopics(workspaceId, projectId).stream()
+                .collect(Collectors.toMap(TraceTopic::traceId, TraceTopic::topicId));
+        // Wider than the test's window: every trace of the project.
+        var window = windowDAO.readWindow(projectId, night.minus(Duration.ofDays(90)), night.plus(Duration.ofDays(1)),
+                100_000, 120)
+                .contextWrite(context(workspaceId))
+                .collectList().block();
+        assertThat(window).isNotEmpty();
+        assertThat(labels.keySet()).containsAll(window.stream().map(TopicWindowDAO.WindowRow::traceId).toList());
+
+        var arrived = algorithm.labeller(topics(projectId), topicProject(projectId).otherVectors())
+                .label(window.stream().map(TopicWindowDAO.WindowRow::vector).toList());
+        for (int i = 0; i < window.size(); i++) {
+            assertThat(arrived[i]).as("trace '%s'", window.get(i).traceId())
+                    .isEqualTo(labels.get(window.get(i).traceId()));
+        }
+    }
+
+    /**
      * The latest row of every trace of the project, unless that row is a tombstone: the read shape every
      * {@code trace_topics} reader uses, a run row winning a tie with an arrival row.
      */
-    List<TraceTopic> traceTopics(String workspaceId, UUID projectId) {
+    public List<TraceTopic> traceTopics(String workspaceId, UUID projectId) {
         return clickHouseTemplate.nonTransaction(connection -> Flux.from(connection.createStatement("""
                 SELECT workspace_id, project_id, trace_id, trace_created_at, topic_id, source, run_id
                 FROM (
@@ -384,6 +426,34 @@ final class TopicsTestData {
                 "max_execution_time");
     }
 
+    /** How many {@code queryName} queries of the workspace finished, initial queries only. */
+    long queryCount(String queryName, String workspaceId) {
+        return clickHouseTemplate.nonTransaction(connection -> Mono
+                .from(connection.createStatement("SYSTEM FLUSH LOGS").execute())
+                .flatMap(result -> Mono.from(result.getRowsUpdated()))
+                .then(Mono.from(connection.createStatement("""
+                        SELECT count() AS queries
+                        FROM system.query_log
+                        WHERE type = 'QueryFinish' AND is_initial_query AND log_comment LIKE :log_comment
+                        """)
+                        .bind("log_comment", queryName + ":" + workspaceId + ":%")
+                        .execute()))
+                .flatMap(result -> Mono.from(result.map((row, metadata) -> row.get("queries", Long.class)))))
+                .block();
+    }
+
+    /** Every {@code trace_topics} row of the project, before any merge dedupes them. */
+    long traceTopicRows(String workspaceId, UUID projectId) {
+        return clickHouseTemplate.nonTransaction(connection -> Mono.from(connection.createStatement("""
+                SELECT count() AS rows FROM trace_topics WHERE workspace_id = :workspace_id AND project_id = :project_id
+                """)
+                .bind("workspace_id", workspaceId)
+                .bind("project_id", projectId.toString())
+                .execute())
+                .flatMap(result -> Mono.from(result.map((row, metadata) -> row.get("rows", Long.class)))))
+                .block();
+    }
+
     /** The distinct values of the named settings the workspace's finished {@code queryName} queries ran with. */
     List<List<String>> queryLogSettings(String queryName, String workspaceId, String... names) {
         return clickHouseTemplate.nonTransaction(connection -> Mono
@@ -402,8 +472,27 @@ final class TopicsTestData {
                 .block();
     }
 
+    /** How many {@code queryName} queries of the workspaces finished, from {@code system.query_log}. */
+    public long finishedQueries(String queryName, Collection<String> workspaceIds) {
+        return clickHouseTemplate.nonTransaction(connection -> Mono
+                .from(connection.createStatement("SYSTEM FLUSH LOGS").execute())
+                .flatMap(result -> Mono.from(result.getRowsUpdated()))
+                .then(Mono.from(connection.createStatement("""
+                        SELECT count() AS cnt
+                        FROM system.query_log
+                        WHERE type = 'QueryFinish' AND is_initial_query
+                        AND startsWith(log_comment, concat(:query_name, ':'))
+                        AND has(:workspace_ids, splitByChar(':', log_comment)[3])
+                        """)
+                        .bind("query_name", queryName)
+                        .bind("workspace_ids", workspaceIds.toArray(String[]::new))
+                        .execute()))
+                .flatMap(result -> Mono.from(result.map((row, metadata) -> row.get("cnt", Long.class)))))
+                .block();
+    }
+
     /** opik-inference's {@code /v1/generate} response with {@code output} as its result. */
-    static ResponseDefinitionBuilder answer(JsonNode output, int delayMillis) {
+    public static ResponseDefinitionBuilder answer(JsonNode output, int delayMillis) {
         ObjectNode body = InferenceJson.MAPPER.createObjectNode();
         body.put("request_id", "r-1");
         body.putObject("usage").put("input_tokens", 1_000).put("output_tokens", 200);

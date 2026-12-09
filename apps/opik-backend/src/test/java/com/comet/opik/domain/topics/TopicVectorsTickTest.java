@@ -1,5 +1,6 @@
 package com.comet.opik.domain.topics;
 
+import com.clickhouse.client.ClickHouseException;
 import com.comet.opik.api.events.ProjectsDeleted;
 import com.comet.opik.api.events.TracesDeleted;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
@@ -12,7 +13,9 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppCon
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.v1.jobs.TopicVectorsJob;
 import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.TestIdGeneratorFactory;
+import com.comet.opik.domain.WorkspaceNameService;
 import com.comet.opik.domain.ailabels.AiLabelStatusDAO;
 import com.comet.opik.domain.ailabels.AiLabelTaskRegistry;
 import com.comet.opik.domain.ailabels.AiLabelWorkspaceDAO;
@@ -93,7 +96,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -126,6 +128,7 @@ import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -209,8 +212,9 @@ class TopicVectorsTickTest {
     private AiLabelTaskRegistry taskRegistry;
     private TopicVectorWriter writer;
     private TopicVectorBackfiller backfiller;
-    private LongWindowPass longWindowPass;
     private TopicVectorsMetrics vectorsMetrics;
+    private LongReadRetry longReadRetry;
+    private TraceTopicsDAO traceTopicsDAO;
 
     @BeforeAll
     void beforeAll(OpikConfiguration opikConfig, TransactionTemplate template, TransactionTemplateAsync templateAsync,
@@ -219,16 +223,18 @@ class TopicVectorsTickTest {
             @Jit TopicWorkspaceService workspaceService, @Jit LockService lockService,
             @Jit TopicVectorBackfillService backfillService, GuiceJobManager jobManager, EventBus eventBus,
             @Jit TopicRunStore store, @Jit TopicAlgorithm algorithm, @Jit AiLabelTaskRegistry taskRegistry,
-            @Jit TopicVectorWriter writer, @Jit TopicVectorBackfiller backfiller, @Jit LongWindowPass longWindowPass,
-            @Jit TopicVectorsMetrics vectorsMetrics, @Jit TopicEmbedder embedder) {
+            @Jit TopicVectorWriter writer, @Jit TopicVectorBackfiller backfiller,
+            @Jit TopicVectorsMetrics vectorsMetrics, @Jit LongReadRetry longReadRetry, @Jit TopicEmbedder embedder,
+            @Jit TraceTopicsDAO traceTopicsDAO) {
         this.store = store;
+        this.traceTopicsDAO = traceTopicsDAO;
         this.embedder = embedder;
         this.algorithm = algorithm;
         this.taskRegistry = taskRegistry;
         this.writer = writer;
         this.backfiller = backfiller;
-        this.longWindowPass = longWindowPass;
         this.vectorsMetrics = vectorsMetrics;
+        this.longReadRetry = longReadRetry;
         this.opikConfig = opikConfig;
         this.template = template;
         this.templateAsync = templateAsync;
@@ -275,8 +281,6 @@ class TopicVectorsTickTest {
         wireMock.resetAll();
         wireMock.stubFor(post(urlEqualTo(EMBED_PATH)).willReturn(aResponse().withTransformers(EmbedStub.NAME)));
         embedStub.reset();
-        // Every tick a short one unless a test makes the long-window pass due: the first tick of a run would run it.
-        lockService.lockUsingToken(LongWindowPass.LOCK, Duration.ofHours(1)).block();
     }
 
     @AfterEach
@@ -373,13 +377,14 @@ class TopicVectorsTickTest {
         assertThat(tables.vectors(workspaceId, List.of(traceId))).isEmpty();
 
         makeLongWindowPassDue();
-        assertThat(tick()).isEqualTo(TickResult.builder().written(1).skipped(Map.of()).longWindowPass(true).build());
+        assertThat(tick()).isEqualTo(TickResult.written(1));
         assertVectors(tables.vectors(workspaceId, List.of(traceId)),
                 List.of(vector(workspaceId, projectId, traceId, 1)));
     }
 
     @Test
-    @DisplayName("the daily long-window pass stays on while its ticks reach the cap, and stops once one finds fewer")
+    @DisplayName("a workspace's long read that reaches the cap is tried again after one fresh read, until one finds "
+            + "fewer; then it is not due for longWindowInterval")
     void longWindowUntilDrained() {
         config().setMaxTracesPerTick(2);
         var workspaceId = enabledWorkspace();
@@ -393,33 +398,31 @@ class TopicVectorsTickTest {
             tables.insertStatusAt(workspaceId, projectId, traceIds.get(i), 1,
                     Instant.now().minus(2, ChronoUnit.DAYS).plusSeconds(i));
         }
-        // An undrained pass is due again after one short tick (1.5 tick intervals): wait for each pass tick.
         config().setTickInterval(io.dropwizard.util.Duration.seconds(1));
+        // A fresh tick first gives the workspace its watermark row; every status is older than its short window.
+        assertThat(tick()).isEqualTo(TickResult.EMPTY);
         makeLongWindowPassDue();
         var ticks = new ArrayList<TickResult>();
         for (int pass = 0; pass < 3; pass++) {
-            var result = new AtomicReference<TickResult>();
-            Awaitility.await().atMost(20, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(200))
-                    .until(() -> {
-                        result.set(tick());
-                        return result.get().longWindowPass();
-                    });
-            ticks.add(result.get());
+            if (pass > 0) {
+                waitForRetryKeys();
+            }
+            ticks.add(tick());
+            ticks.add(tick());
         }
-        // Drained: not due again for longWindowInterval.
-        ticks.add(tick());
 
-        var passTick = TickResult.builder().skipped(Map.of()).longWindowPass(true);
-        assertThat(ticks).containsExactly(passTick.written(2).build(), passTick.written(2).build(),
-                passTick.written(1).build(), TickResult.EMPTY);
+        // Long, fresh (its retry key), long, fresh, long (drained), and then not due.
+        assertThat(ticks).containsExactly(TickResult.written(2), TickResult.EMPTY, TickResult.written(2),
+                TickResult.EMPTY, TickResult.written(1), TickResult.EMPTY);
         assertVectors(tables.vectors(workspaceId, traceIds), expectedVectors(workspaceId, projectId, traceIds, 1));
     }
 
     @Test
-    @DisplayName("a long-window pass that takes two ticks reads each workspace's long window once: the second tick "
-            + "reads only the workspace the first left at the cap, and drains the pass")
+    @DisplayName("a workspace whose long read does not finish tries again by itself: the workspace whose long read "
+            + "finished is not read again for longWindowInterval")
     void longWindowAcrossTicks() {
         config().setMaxTracesPerTick(2);
+        config().setTickInterval(io.dropwizard.util.Duration.seconds(1));
         var capped = enabledWorkspace();
         var cappedProject = ID_GENERATOR.generateId();
         var read = enabledWorkspace();
@@ -429,23 +432,74 @@ class TopicVectorsTickTest {
         markDrained(read, readProject);
         var cappedTraces = oldStatuses(capped, cappedProject, 3);
         var readTraces = oldStatuses(read, readProject, 1);
-        // A short tick first: the pass's progress is kept on the watermark rows a fresh read creates.
+        // A short tick first: the daily pass's marks are kept on the watermark rows a fresh read creates.
         assertThat(tick()).isEqualTo(TickResult.EMPTY);
 
         makeLongWindowPassDue();
-        var passTick = TickResult.builder().skipped(Map.of()).longWindowPass(true);
-        assertThat(tick()).isEqualTo(passTick.written(3).build());
+        assertThat(tick()).isEqualTo(TickResult.written(3));
 
         // Found only by a long read of the workspace the first tick already read in full.
         var lateTraces = oldStatuses(read, readProject, 1);
-        makeLongWindowPassDue();
-        assertThat(tick()).isEqualTo(passTick.written(1).build());
-        // Drained: not due again for longWindowInterval.
+        // The capped workspace's fresh read while its retry key lasts, then its long read again; the other is not due.
+        assertThat(tick()).isEqualTo(TickResult.EMPTY);
+        waitForRetryKeys();
+        assertThat(tick()).isEqualTo(TickResult.written(1));
         assertThat(tick()).isEqualTo(TickResult.EMPTY);
 
         assertVectors(tables.vectors(capped, cappedTraces), expectedVectors(capped, cappedProject, cappedTraces, 1));
         assertVectors(tables.vectors(read, readTraces), expectedVectors(read, readProject, readTraces, 1));
         assertThat(tables.vectors(read, lateTraces)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("during a rolling deploy, the old pods' cluster-wide long-window key does not stop a due workspace's "
+            + "long read, and the tick does not set that key, so an old pod still finds its pass due")
+    void longWindowWithTheOldPodsKey() {
+        config().setMaxTracesPerTick(1);
+        config().setTickInterval(io.dropwizard.util.Duration.seconds(1));
+        var workspaceId = enabledWorkspace();
+        var projectId = ID_GENERATOR.generateId();
+        markDrained(workspaceId, projectId);
+        var traceIds = oldStatuses(workspaceId, projectId, 2);
+        assertThat(tick()).isEqualTo(TickResult.EMPTY);
+        var oldPodsKey = new LockService.Lock("topics:vectors:long_window");
+        // An old pod's pass ran a moment ago: the key says not due.
+        lockService.lockUsingToken(oldPodsKey, Duration.ofHours(1)).block();
+
+        makeLongWindowPassDue();
+        // At the cap: the long read does not finish and sets the workspace's retry key.
+        assertThat(tick()).isEqualTo(TickResult.written(1));
+        assertThat(tick()).isEqualTo(TickResult.EMPTY);
+        waitForRetryKeys();
+        assertThat(tick()).isEqualTo(TickResult.written(1));
+        assertVectors(tables.vectors(workspaceId, traceIds), expectedVectors(workspaceId, projectId, traceIds, 1));
+
+        // Without the old key, as when it expires, an old pod takes it and runs its pass: no tick set it, and the
+        // workspace's retry key, set again by the capped read, is another key.
+        lockService.unlockUsingToken(oldPodsKey).block();
+        assertThat(tick()).isEqualTo(TickResult.EMPTY);
+        assertThat(lockService.lockUsingToken(oldPodsKey, Duration.ofSeconds(1)).block()).isTrue();
+    }
+
+    @Test
+    @DisplayName("the pace of a long read that did not finish survives a change of leader: it is kept in Redis")
+    void longReadRetryAcrossLeaders() {
+        config().setMaxTracesPerTick(2);
+        config().setTickInterval(io.dropwizard.util.Duration.seconds(1));
+        var workspaceId = enabledWorkspace();
+        var projectId = ID_GENERATOR.generateId();
+        markDrained(workspaceId, projectId);
+        var traceIds = oldStatuses(workspaceId, projectId, 3);
+        assertThat(tick()).isEqualTo(TickResult.EMPTY);
+        makeLongWindowPassDue();
+        assertThat(tick()).isEqualTo(TickResult.written(2));
+
+        // A new leader: another tick service on the same Redis and MySQL.
+        var newLeader = tickWith(arrival(InMemoryMetricReader.create()));
+        assertThat(newLeader.tick(Instant.now()).block()).isEqualTo(TickResult.EMPTY);
+        waitForRetryKeys();
+        assertThat(newLeader.tick(Instant.now()).block()).isEqualTo(TickResult.written(1));
+        assertVectors(tables.vectors(workspaceId, traceIds), expectedVectors(workspaceId, projectId, traceIds, 1));
     }
 
     /** {@code count} traces with output rows and done statuses written two days ago, older than the short window. */
@@ -577,11 +631,12 @@ class TopicVectorsTickTest {
         labelsDAO.insert(List.of(outputLabel(workspaceId, projectId, traceId, 1))).block();
         // Inside the short window, older than the overlap before the next tick's start.
         tables.insertStatusAt(workspaceId, projectId, traceId, 1, Instant.now().minus(1, ChronoUnit.HOURS));
-        wireMock.stubFor(get(urlPathEqualTo("/workspaces/workspace-name"))
+        var slowName = wireMock.stubFor(get(urlPathEqualTo("/workspaces/workspace-name"))
                 .willReturn(aResponse().withStatus(200).withBody("slow-name").withFixedDelay(6_000)));
 
         assertThat(tick()).isEqualTo(TickResult.EMPTY);
         assertThat(watermark(workspaceId)).isNull();
+        wireMock.removeStub(slowName);
 
         config().setTickBudget(defaults.getTickBudget());
         config().setEmbedTimeout(defaults.getEmbedTimeout());
@@ -683,6 +738,43 @@ class TopicVectorsTickTest {
     }
 
     @Test
+    @DisplayName("a fresh read over its memory guard is read again over the first half of its status span: the "
+            + "watermark moves on each tick and a later tick writes the traces")
+    void freshReadOverItsGuardNarrows() {
+        var workspaceId = enabledWorkspace();
+        var projectId = ID_GENERATOR.generateId();
+        markDrained(workspaceId, projectId);
+        var traceIds = labelTraces(workspaceId, projectId, 3, 1);
+        // As a memory guard trips on a workspace with many statuses: a read whose status span is over 6 hours fails.
+        var guardedDAO = spy(vectorsDAO);
+        var spans = new ArrayList<Duration>();
+        doAnswer(invocation -> {
+            TopicVectorsFind find = invocation.getArgument(0);
+            var span = Duration.between(find.lowerBound(), find.upperBound());
+            spans.add(span);
+            return span.compareTo(Duration.ofHours(6)) > 0
+                    ? Flux.error(new RuntimeException(new ClickHouseException(241, "Memory limit exceeded", null)))
+                    : invocation.callRealMethod();
+        }).when(guardedDAO).findUnvectored(any());
+        var tick = new TopicVectorsTickService(opikConfig.getTopics(), opikConfig.getAiLabels(), workspaceService,
+                guardedDAO, taskRegistry, writer,
+                new TopicVectorDiscovery(opikConfig.getTopics(), vectorsDAO, backfillService, vectorsMetrics),
+                backfiller, vectorsMetrics, longReadRetry);
+
+        // The 24-hour read trips, then 12 hours, then 6 hours reads nothing: the statuses are newer.
+        assertThat(tick.tick(Instant.now()).block()).isEqualTo(TickResult.EMPTY);
+        assertThat(spans).hasSize(3);
+        assertThat(spans.getLast()).isLessThanOrEqualTo(Duration.ofHours(6));
+
+        var written = 0;
+        for (int i = 0; i < 5 && written == 0; i++) {
+            written = tick.tick(Instant.now()).block().written();
+        }
+        assertThat(written).isEqualTo(3);
+        assertThat(Set.copyOf(writtenTraceIds(workspaceId))).isEqualTo(Set.copyOf(traceIds));
+    }
+
+    @Test
     @DisplayName("done statuses without an output row or with a blank summary are not found or counted; the rest are "
             + "written")
     void unusableSummaries() {
@@ -762,7 +854,7 @@ class TopicVectorsTickTest {
         assertThat(backfillService.findUndrained(List.of(workspaceId))).isEmpty();
 
         makeLongWindowPassDue();
-        assertThat(tick()).isEqualTo(TickResult.builder().skipped(Map.of()).longWindowPass(true).build());
+        assertThat(tick()).isEqualTo(TickResult.EMPTY);
         assertThat(embedStub.calls.get()).isEqualTo(2);
     }
 
@@ -954,6 +1046,21 @@ class TopicVectorsTickTest {
     }
 
     @Test
+    @DisplayName("a new pod's tick does not discover again a workspace the last pod discovered within "
+            + "longWindowInterval: the discovery mark is read from topic_workspaces")
+    void discoveryMarkAcrossPods() {
+        var workspaceId = enabledWorkspace();
+        labelTraces(workspaceId, 1, 1);
+        tick();
+        var checked = backfillService.findChecked(List.of(workspaceId));
+        assertThat(checked).containsOnlyKeys(workspaceId);
+
+        tickWith(arrival(InMemoryMetricReader.create())).tick(Instant.now()).block();
+
+        assertThat(backfillService.findChecked(List.of(workspaceId))).isEqualTo(checked);
+    }
+
+    @Test
     @DisplayName("a trace deleted while its embed call is in flight, after the cascade found no vector, has no vector "
             + "after the tick; the other trace of the chunk keeps its own")
     void traceDeletedDuringEmbed() {
@@ -978,6 +1085,35 @@ class TopicVectorsTickTest {
 
         assertVectors(tables.vectors(workspaceId, traceIds), expectedVectors(workspaceId, projectId,
                 List.of(traceIds.getLast()), 1));
+    }
+
+    @Test
+    @DisplayName("a trace id two projects of one chunk share, deleted in one of them while its embed call is in "
+            + "flight, has no vector there after the tick; the other project's trace keeps its own")
+    void sharedTraceIdDeletedInOneProjectDuringEmbed() {
+        var workspaceId = enabledWorkspace();
+        var deletedIn = ID_GENERATOR.generateId();
+        var keptIn = ID_GENERATOR.generateId();
+        // Drained projects: both traces are the workspace read's, so they are embedded in one chunk.
+        markDrained(workspaceId, deletedIn);
+        markDrained(workspaceId, keptIn);
+        var traceId = ID_GENERATOR.generateId();
+        label(workspaceId, deletedIn, List.of(traceId), 1);
+        label(workspaceId, keptIn, List.of(traceId), 1);
+        config().setEmbedTimeout(io.dropwizard.util.Duration.seconds(20));
+        embedStub.beforeAnswer = () -> {
+            eventBus.post(new TracesDeleted(Set.of(traceId), deletedIn, workspaceId, "user"));
+            Awaitility.await().atMost(15, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(300))
+                    .until(() -> finishedDeletes(workspaceId, "topic_vector_status") > 0);
+        };
+
+        try {
+            tick();
+        } finally {
+            embedStub.beforeAnswer = null;
+        }
+
+        assertVectors(tables.vectors(workspaceId, List.of(traceId)), List.of(vector(workspaceId, keptIn, traceId, 1)));
     }
 
     private long finishedDeletes(String workspaceId, String table) {
@@ -1449,6 +1585,37 @@ class TopicVectorsTickTest {
         }
 
         @Test
+        @DisplayName("arrival skips the deleted-traces check: with a check slower than topics.arrival.timeout, its rows "
+                + "are written and counted and nothing fails")
+        void slowDeletedTracesCheck() {
+            var slowCheck = spy(traceTopicsDAO);
+            doReturn(Mono.delay(Duration.ofSeconds(4)).thenReturn(0)).when(slowCheck)
+                    .deleteRowsOfDeletedTraces(any());
+            var runStore = new TopicRunStore(opikConfig.getTopics(), template, slowCheck, mock(ProjectService.class),
+                    ID_GENERATOR, TopicsMetricsReader.metrics(InMemoryMetricReader.create()),
+                    mock(WorkspaceNameService.class));
+            var meter = InMemoryMetricReader.create();
+            var tick = tickWith(arrival(meter, runStore, algorithm));
+            opikConfig.getTopics().getArrival().setTimeout(io.dropwizard.util.Duration.seconds(2));
+            var workspaceId = enabledWorkspace();
+            var projectId = ID_GENERATOR.generateId();
+            saveList(workspaceId, projectId, List.of(topic(workspaceId, projectId, 0, intent(0))), null);
+            labelIntents(workspaceId, projectId, List.of(intent(0), intent(5), intent(10), intent(500), intent(667)));
+
+            var result = tick.tick(Instant.now()).block();
+
+            assertThat(result.written()).isEqualTo(5);
+            assertThat(countTraceTopicRows(workspaceId)).isEqualTo(5);
+            assertThat(TopicsMetricsReader.sum(meter, "topics.arrival.labelled", "outcome", "topic", "workspace_id",
+                    workspaceId)
+                    + TopicsMetricsReader.sum(meter, "topics.arrival.labelled", "outcome", "other", "workspace_id",
+                            workspaceId))
+                    .isEqualTo(5);
+            assertThat(TopicsMetricsReader.points(meter, "topics.arrival.failures")).isEmpty();
+            verify(slowCheck, never()).deleteRowsOfDeletedTraces(any());
+        }
+
+        @Test
         @DisplayName("topics.arrival.timeout is each workspace's: the time one workspace's steps take leaves another "
                 + "workspace's budget whole")
         void timeoutPerWorkspace() {
@@ -1581,9 +1748,17 @@ class TopicVectorsTickTest {
         }
     }
 
-    /** Drops the long-window lock, so the next tick runs the pass. */
+    /** With a 1s tick interval, the retry keys last 1.5s from their tick's start. */
+    private static void waitForRetryKeys() {
+        Awaitility.await().pollDelay(Duration.ofMillis(1_600)).atMost(5, TimeUnit.SECONDS).until(() -> true);
+    }
+
+    /** Clears every workspace's daily pass mark: each with a watermark row reads its long window next tick. */
     private void makeLongWindowPassDue() {
-        lockService.unlockUsingToken(LongWindowPass.LOCK).block();
+        template.inTransaction(WRITE, handle -> {
+            handle.execute("UPDATE topic_vector_watermarks SET long_window_read_at = NULL");
+            return null;
+        });
     }
 
     /** Gives the project a drained backfill row, as a project whose backfill ended earlier has. */
@@ -1709,7 +1884,9 @@ class TopicVectorsTickTest {
         var arrivalBackfiller = new TopicVectorBackfiller(opikConfig.getTopics(), vectorsDAO, backfillService,
                 arrivalWriter, vectorsMetrics);
         return new TopicVectorsTickService(opikConfig.getTopics(), opikConfig.getAiLabels(), workspaces,
-                vectorsDAO, taskRegistry, arrivalWriter, arrivalBackfiller, longWindowPass, vectorsMetrics);
+                vectorsDAO, taskRegistry, arrivalWriter,
+                new TopicVectorDiscovery(opikConfig.getTopics(), vectorsDAO, backfillService, vectorsMetrics),
+                arrivalBackfiller, vectorsMetrics, longReadRetry);
     }
 
     /** One failed arrival step of the workspace, as {@code topics.arrival.failures} records it. */
@@ -1787,7 +1964,7 @@ class TopicVectorsTickTest {
             var runDAO = handle.attach(TopicProjectDAO.class);
             var topicDAO = handle.attach(TopicDAO.class);
             TopicsTestData.startRun(runDAO, workspaceId, projectId, runId, TopicProject.RunMode.DISCOVERY, savedAt);
-            runDAO.saveList(workspaceId, projectId, null, runId, savedAt, savedAt, otherVectors, TopicEmbedding.MODEL);
+            runDAO.saveList(workspaceId, projectId, null, runId, savedAt, savedAt, otherVectors);
             if (!topics.isEmpty()) {
                 topicDAO.insertTopics(topics);
             }

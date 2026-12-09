@@ -12,10 +12,15 @@ import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.v1.jobs.AiLabelsJob;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
+import com.comet.opik.domain.topics.TopicVector;
+import com.comet.opik.domain.topics.TopicVectorsDAO;
+import com.comet.opik.domain.topics.TraceTopic;
+import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.AiLabelsConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.comet.opik.infrastructure.lock.LockService;
@@ -25,6 +30,12 @@ import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.stubbing.StubMapping;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jobs.GuiceJobManager;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -89,17 +100,22 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -210,6 +226,8 @@ class AiLabelsTickTest {
     private AiLabelResultMapper resultMapper;
     private AiLabelStatusDAO statusDAO;
     private AiLabelsDAO labelsDAO;
+    private TopicVectorsDAO topicVectorsDAO;
+    private TraceTopicsDAO traceTopicsDAO;
     private Connection clickHouseConnection;
 
     private Instant lastTick = Instant.EPOCH;
@@ -231,7 +249,8 @@ class AiLabelsTickTest {
             GuiceJobManager jobManager, @Jit AiLabelsTickService tickService, @Jit InferenceClient client,
             @Jit AiLabelSweepService sweepService, @Jit AiLabelTaskRegistry registry, @Jit AiLabelRenderer renderer,
             @Jit AiLabelItemBuilder itemBuilder, @Jit AiLabelResultMapper resultMapper,
-            @Jit AiLabelStatusDAO statusDAO, @Jit AiLabelsDAO labelsDAO) throws SQLException {
+            @Jit AiLabelStatusDAO statusDAO, @Jit AiLabelsDAO labelsDAO, @Jit TopicVectorsDAO topicVectorsDAO,
+            @Jit TraceTopicsDAO traceTopicsDAO) throws SQLException {
         this.opikConfig = opikConfig;
         this.template = template;
         this.lockService = lockService;
@@ -245,6 +264,8 @@ class AiLabelsTickTest {
         this.resultMapper = resultMapper;
         this.statusDAO = statusDAO;
         this.labelsDAO = labelsDAO;
+        this.topicVectorsDAO = topicVectorsDAO;
+        this.traceTopicsDAO = traceTopicsDAO;
         this.clickHouseConnection = clickHouse.createConnection("");
         this.defaultBudget = config().getBudgetBytes();
         this.defaultChunkTraces = config().getChunkTraces();
@@ -581,7 +602,7 @@ class AiLabelsTickTest {
         when(clock.instant()).thenAnswer(invocation -> now.get());
         var service = new AiLabelsTickService(config(), opikConfig.getInference(), template, client, lockService,
                 sweepService, registry,
-                renderer, itemBuilder, resultMapper, statusDAO, labelsDAO, clock);
+                renderer, itemBuilder, resultMapper, statusDAO, labelsDAO, topicVectorsDAO, traceTopicsDAO, clock);
 
         tick(service);
         var throttledAt = now.get();
@@ -643,6 +664,89 @@ class AiLabelsTickTest {
         tick(service);
 
         assertThat(sweptBuckets).containsExactly(0, 1, 1, 0);
+    }
+
+    @Test
+    @DisplayName("a trace with no input or output in it or its spans is skipped, never submitted, and not swept again")
+    void emptyTraceIsSkipped() {
+        var workspaceId = enabledWorkspace();
+        var projectId = ID_GENERATOR.generateId();
+        var empty = trace(workspaceId, projectId, "", "{}", "{\"answer\":\"\"}", "{\"prompt\":null}", "");
+        var threadId = RandomStringUtils.secure().nextAlphanumeric(32);
+        var emptyInThread = trace(workspaceId, projectId, threadId, "", "[]");
+        var spanContent = trace(workspaceId, projectId, "", "{}", "{}", "", "{\"text\":\"done\"}");
+
+        tick();
+        tick();
+
+        assertThat(statuses(workspaceId, List.of(empty, emptyInThread)))
+                .extracting(AiLabelStatus::traceId, AiLabelStatus::task, AiLabelStatus::status,
+                        AiLabelStatus::retryable, AiLabelStatus::attempt, AiLabelStatus::errorCode)
+                .containsExactlyInAnyOrder(
+                        tuple(empty, DECIDE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                "empty"),
+                        tuple(empty, GENERATE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                "empty"),
+                        tuple(emptyInThread, DECIDE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                "empty"),
+                        tuple(emptyInThread, GENERATE_TASK, AiLabelStatus.Status.SKIPPED, false, 1,
+                                "empty"));
+        assertThat(labels(workspaceId, List.of(empty, emptyInThread))).isEmpty();
+        assertThat(inFlight(workspaceId)).extracting(AiLabelJobItem::traceId).containsOnly(spanContent);
+        assertThat(submits(DECIDE_PATH, workspaceId)).singleElement()
+                .satisfies(body -> assertThat(items(body)).hasSize(1));
+        assertThat(submits(GENERATE_PATH, workspaceId)).singleElement()
+                .satisfies(body -> assertThat(items(body)).hasSize(1));
+    }
+
+    @Test
+    @DisplayName("an empty trace after a turn with content is skipped: its thread's history is not its content")
+    void emptyTraceWithHistoryIsSkipped() {
+        var workspaceId = enabledWorkspace();
+        var projectId = ID_GENERATOR.generateId();
+        var threadId = RandomStringUtils.secure().nextAlphanumeric(32);
+        var earlier = trace(workspaceId, projectId, 0, threadId);
+        var empty = trace(workspaceId, projectId, threadId, "", "{}");
+
+        tick();
+
+        assertThat(statuses(workspaceId, List.of(empty)))
+                .extracting(AiLabelStatus::task, AiLabelStatus::status, AiLabelStatus::errorCode)
+                .containsExactlyInAnyOrder(
+                        tuple(DECIDE_TASK, AiLabelStatus.Status.SKIPPED, "empty"),
+                        tuple(GENERATE_TASK, AiLabelStatus.Status.SKIPPED, "empty"));
+        assertThat(inFlight(workspaceId)).extracting(AiLabelJobItem::traceId).containsOnly(earlier);
+    }
+
+    @Test
+    @DisplayName("skipped pairs are counted per workspace and reason")
+    void skippedPairsAreCounted() {
+        var reader = InMemoryMetricReader.create();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build()).build());
+        try {
+            var workspaceId = enabledWorkspace();
+            var projectId = ID_GENERATOR.generateId();
+            trace(workspaceId, projectId, "", "{}", "{}");
+            var service = tickService(template, statusDAO);
+
+            tick(service);
+
+            assertThat(reader.collectAllMetrics())
+                    .filteredOn(metric -> metric.getName().equals("ai_labels.items.skipped"))
+                    .singleElement()
+                    .satisfies(metric -> assertThat(metric.getLongSumData().getPoints())
+                            .singleElement()
+                            .satisfies(point -> {
+                                assertThat(point.getValue()).isEqualTo(2);
+                                assertThat(point.getAttributes().asMap()).containsOnly(
+                                        entry(AttributeKey.stringKey("workspace_id"), workspaceId),
+                                        entry(AttributeKey.stringKey("reason"), "empty"));
+                            }));
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
     }
 
     @Nested
@@ -761,6 +865,44 @@ class AiLabelsTickTest {
         }
 
         @Test
+        @DisplayName("a trace that failed render_over_budget under an older renderer is rendered again and submitted")
+        void renderOverBudgetUnderAnOlderRendererIsSubmitted() {
+            var workspaceId = enabledWorkspace();
+            var projectId = UUID.randomUUID();
+            var embedding = IntStream.range(0, 10_000).mapToObj(i -> "0.%04d".formatted(i))
+                    .collect(Collectors.joining(",", "{\"embedding\":[", "]}"));
+            var traceId = trace(workspaceId, projectId, 0, "", ID_GENERATOR.generateId(), embedding);
+            statusDAO.insert(TASKS.stream()
+                    .map(task -> AiLabelStatus.builder()
+                            .workspaceId(workspaceId)
+                            .projectId(projectId)
+                            .task(task)
+                            .traceId(traceId)
+                            .traceCreatedAt(Instant.now().minusSeconds(60))
+                            .taskVersion(registry.get(task).version())
+                            .rendererVersion(AiLabelRenderer.RENDERER_VERSION - 1)
+                            .status(AiLabelStatus.Status.FAILED)
+                            .retryable(false)
+                            .attempt(1)
+                            .errorCode(AiLabelsTickService.RENDER_OVER_BUDGET)
+                            .jobId("")
+                            .compactionLevel(AiLabelsTickService.OVER_BUDGET_LEVEL)
+                            .build())
+                    .toList()).block();
+
+            tick();
+
+            assertThat(submits(DECIDE_PATH, workspaceId)).hasSize(1);
+            assertThat(submits(GENERATE_PATH, workspaceId)).hasSize(1);
+            assertThat(inFlight(workspaceId)).hasSize(TASKS.size()).allSatisfy(item -> {
+                assertThat(item.traceId()).isEqualTo(traceId);
+                assertThat(item.attempt()).isOne();
+                assertThat(item.rendererVersion()).isEqualTo(AiLabelRenderer.RENDERER_VERSION);
+                assertThat(item.compactionLevel()).isEqualTo("full");
+            });
+        }
+
+        @Test
         @DisplayName("items too large for any job are terminal item_too_large, and never submitted")
         void itemTooLargeForAnyJob() {
             config().setMaxJobBytes(4_096 + 100);
@@ -857,7 +999,7 @@ class AiLabelsTickTest {
             }).when(slowRenderer).render(anyString(), anyList(), anyCollection());
             var service = new AiLabelsTickService(config(), opikConfig.getInference(), template, client, lockService,
                     sweepService, registry,
-                    slowRenderer, itemBuilder, resultMapper, statusDAO, labelsDAO);
+                    slowRenderer, itemBuilder, resultMapper, statusDAO, labelsDAO, topicVectorsDAO, traceTopicsDAO);
 
             tick(service);
             var took = Duration.between(lastTick, Instant.now());
@@ -981,6 +1123,176 @@ class AiLabelsTickTest {
 
             assertThat(submits(DECIDE_PATH, workspaceId)).hasSize(1);
             assertThat(submits(GENERATE_PATH, workspaceId)).hasSize(1);
+        }
+
+        @Test
+        @DisplayName("a trace deleted while its jobs are in flight keeps no rows; the same id in another project does")
+        void traceDeletedWhileInFlight() {
+            var workspaceId = enabledWorkspace();
+            var deletedProject = ID_GENERATOR.generateId();
+            var keptProject = ID_GENERATOR.generateId();
+            // One id in two projects: the kept project's copy is labeled first, as a tick takes one copy at a time.
+            var traceId = trace(workspaceId, keptProject, 1);
+            tick();
+            completeJobs(workspaceId);
+            tick();
+            trace(workspaceId, deletedProject, 1, "", traceId);
+            var live = trace(workspaceId, deletedProject, 0);
+
+            tick();
+            assertThat(inFlight(workspaceId)).extracting(AiLabelJobItem::projectId).containsOnly(deletedProject)
+                    .hasSize(4);
+            completeJobs(workspaceId);
+            // The user deletes the trace after its answers are read and before they are written: the cascade runs
+            // first and finds nothing, then the tick inserts.
+            var deleting = spy(labelsDAO);
+            doAnswer(invocation -> {
+                execute("DELETE FROM %s.%s WHERE workspace_id = '%s' AND project_id = '%s' AND id = '%s'"
+                        .formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, deletedProject, traceId));
+                labelsDAO.deleteByTraceIds(Set.of(traceId), deletedProject)
+                        .then(statusDAO.deleteByTraceIds(Set.of(traceId), deletedProject))
+                        .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)
+                                .put(RequestContext.USER_NAME, "test"))
+                        .block();
+                // The vectors tick embeds the done status before the check: a status its own check would trust.
+                topicVectorsDAO.insert(List.of(TopicVector.builder()
+                        .workspaceId(workspaceId)
+                        .projectId(deletedProject)
+                        .task(GENERATE_TASK)
+                        .traceId(traceId)
+                        .traceCreatedAt(Instant.now())
+                        .taskVersion(1)
+                        .embedModel("test")
+                        .embedDimensions(2)
+                        .text("summary")
+                        .vector(new float[]{1, 0})
+                        .build())).block();
+                // TopicVectorStatus is package-private to the topics domain, so the row goes in as SQL.
+                execute("""
+                        INSERT INTO %s.topic_vector_status (workspace_id, project_id, task, trace_id,
+                            trace_created_at, task_version, reason)
+                        VALUES ('%s', '%s', '%s', '%s', now64(6), 1, 'invalid_vector')
+                        """.formatted(DATABASE_NAME, workspaceId, deletedProject, GENERATE_TASK, traceId));
+                // A topic is then assigned to that vector; the other project's copy of the id has one too.
+                traceTopicsDAO.insert(Stream.of(deletedProject, keptProject)
+                        .map(projectId -> TraceTopic.builder()
+                                .workspaceId(workspaceId)
+                                .projectId(projectId)
+                                .traceId(traceId)
+                                .traceCreatedAt(Instant.now())
+                                .topicId(ID_GENERATOR.generateId())
+                                .source(TraceTopic.Source.ARRIVAL)
+                                .build())
+                        .toList()).block();
+                return invocation.callRealMethod();
+            }).when(deleting).insert(anyList());
+            tick(tickService(template, statusDAO, deleting));
+
+            assertThat(jobs(workspaceId)).extracting(JobRow::status).containsOnly("loaded");
+            assertThat(labels(workspaceId, List.of(traceId, live)))
+                    .noneMatch(label -> label.projectId().equals(deletedProject) && label.traceId().equals(traceId))
+                    .anyMatch(label -> label.projectId().equals(keptProject))
+                    .anyMatch(label -> label.traceId().equals(live));
+            assertThat(statuses(workspaceId, List.of(traceId, live)))
+                    .noneMatch(status -> status.projectId().equals(deletedProject)
+                            && status.traceId().equals(traceId))
+                    .filteredOn(status -> !status.projectId().equals(deletedProject) || status.traceId().equals(live))
+                    .hasSize(2 * TASKS.size())
+                    .allSatisfy(status -> assertThat(status.status()).isEqualTo(AiLabelStatus.Status.DONE));
+            for (var table : List.of("topic_vectors", "topic_vector_status")) {
+                assertThat(count("SELECT count() FROM %s.%s WHERE workspace_id = '%s' AND trace_id = '%s'"
+                        .formatted(DATABASE_NAME, table, workspaceId, traceId))).as(table).isZero();
+            }
+            var traceTopics = "SELECT count() FROM %s.trace_topics WHERE workspace_id = '%s' AND project_id = '%s' "
+                    + "AND trace_id = '%s'";
+            assertThat(count(traceTopics.formatted(DATABASE_NAME, workspaceId, deletedProject, traceId)))
+                    .as("trace_topics").isZero();
+            assertThat(count(traceTopics.formatted(DATABASE_NAME, workspaceId, keptProject, traceId)))
+                    .as("trace_topics of the other project").isOne();
+        }
+
+        @Test
+        @DisplayName("the deleted-trace check fails: the jobs stay submitted and the next tick loads them")
+        void deletedTraceCheckFails() {
+            var workspaceId = enabledWorkspace();
+            var traceIds = List.of(trace(workspaceId, ID_GENERATOR.generateId(), 1),
+                    trace(workspaceId, ID_GENERATOR.generateId(), 0));
+
+            tick();
+            completeJobs(workspaceId);
+            var failing = spy(labelsDAO);
+            doReturn(Mono.error(new IllegalStateException("check failed"))).when(failing)
+                    .findLiveTraceIds(anyString(), any(UUID.class), anyCollection(), anyLong());
+            tick(tickService(template, statusDAO, failing));
+
+            assertThat(jobs(workspaceId)).extracting(JobRow::status).containsOnly("submitted");
+            assertThat(inFlight(workspaceId)).hasSize(4);
+
+            tick();
+
+            assertThat(jobs(workspaceId)).extracting(JobRow::status).containsOnly("loaded");
+            assertThat(statuses(workspaceId, traceIds)).hasSize(4)
+                    .allSatisfy(status -> assertThat(status.status()).isEqualTo(AiLabelStatus.Status.DONE));
+            assertThat(labels(workspaceId, traceIds)).hasSize(6);
+        }
+
+        @Test
+        @DisplayName("the tick's budget ends before the deleted-trace check: the jobs stay submitted and the next tick "
+                + "loads them")
+        void deletedTraceCheckOutOfBudget() {
+            var workspaceId = enabledWorkspace();
+            var traceIds = List.of(trace(workspaceId, ID_GENERATOR.generateId(), 1),
+                    trace(workspaceId, ID_GENERATOR.generateId(), 0));
+
+            tick();
+            completeJobs(workspaceId);
+            stubStatus();
+            var checking = spy(labelsDAO);
+            var tickEnd = Instant.now();
+            tickService(template, statusDAO, checking).pollAndLoad(tickEnd.plusSeconds(30), tickEnd);
+
+            verify(checking).insert(anyList());
+            verify(checking, never()).findLiveTraceIds(anyString(), any(UUID.class), anyCollection(), anyLong());
+            assertThat(jobs(workspaceId)).extracting(JobRow::status).containsOnly("submitted");
+
+            tick();
+
+            assertThat(jobs(workspaceId)).extracting(JobRow::status).containsOnly("loaded");
+            assertThat(statuses(workspaceId, traceIds)).hasSize(4)
+                    .allSatisfy(status -> assertThat(status.status()).isEqualTo(AiLabelStatus.Status.DONE));
+            assertThat(labels(workspaceId, traceIds)).hasSize(6);
+        }
+
+        @Test
+        @DisplayName("the deleted-trace check stops partway: the jobs it checked are loaded, the others stay "
+                + "submitted and the next tick loads them")
+        void deletedTraceCheckStopsPartway() {
+            var workspaceIds = List.of(enabledWorkspace(), enabledWorkspace());
+            var traceIds = workspaceIds.stream()
+                    .collect(Collectors.toMap(Function.identity(), id -> trace(id, ID_GENERATOR.generateId(), 0)));
+
+            tick();
+            workspaceIds.forEach(AiLabelsTickTest.this::completeJobs);
+            // The first of the two workspaces is checked, the check of the second fails.
+            var checks = new AtomicInteger();
+            var stopping = spy(labelsDAO);
+            doAnswer(invocation -> !workspaceIds.contains(invocation.<String>getArgument(0))
+                    || checks.getAndIncrement() == 0
+                            ? invocation.callRealMethod()
+                            : Mono.error(new IllegalStateException("check failed")))
+                    .when(stopping).findLiveTraceIds(anyString(), any(UUID.class), anyCollection(), anyLong());
+            tick(tickService(template, statusDAO, stopping));
+
+            assertThat(workspaceIds.stream().map(id -> jobs(id).stream().map(JobRow::status).distinct().toList()))
+                    .containsExactlyInAnyOrder(List.of("loaded"), List.of("submitted"));
+
+            tick();
+
+            workspaceIds.forEach(id -> {
+                assertThat(jobs(id)).extracting(JobRow::status).containsOnly("loaded");
+                assertThat(statuses(id, List.of(traceIds.get(id)))).hasSize(TASKS.size())
+                        .allSatisfy(status -> assertThat(status.status()).isEqualTo(AiLabelStatus.Status.DONE));
+            });
         }
 
         @Test
@@ -1109,10 +1421,16 @@ class AiLabelsTickTest {
     }
 
     private AiLabelsTickService tickService(TransactionTemplate template, AiLabelStatusDAO statusDAO,
+            AiLabelsDAO labelsDAO) {
+        return new AiLabelsTickService(config(), opikConfig.getInference(), template, client, lockService, sweepService,
+                registry, renderer, itemBuilder, resultMapper, statusDAO, labelsDAO, topicVectorsDAO, traceTopicsDAO);
+    }
+
+    private AiLabelsTickService tickService(TransactionTemplate template, AiLabelStatusDAO statusDAO,
             AiLabelTaskRegistry registry, AiLabelSweepService sweepService) {
         return new AiLabelsTickService(config(), opikConfig.getInference(), template, client, lockService, sweepService,
                 registry, renderer,
-                itemBuilder, resultMapper, statusDAO, labelsDAO);
+                itemBuilder, resultMapper, statusDAO, labelsDAO, topicVectorsDAO, traceTopicsDAO);
     }
 
     private static AiLabelSweepDAO countingSweeps(AiLabelSweepDAO sweepDAO, AtomicInteger sweeps) {
@@ -1184,6 +1502,34 @@ class AiLabelsTickTest {
         });
     }
 
+    /**
+     * An ended trace, created a minute ago, with the given input and output and one span per pair of
+     * {@code spanInputsAndOutputs}. Inserted into the shard to read back at once: the API can't backdate a trace into
+     * the window the sweep reads.
+     */
+    private UUID trace(String workspaceId, UUID projectId, String threadId, String input, String output,
+            String... spanInputsAndOutputs) {
+        var traceId = ID_GENERATOR.generateId();
+        execute("""
+                INSERT INTO %s.%s (workspace_id, project_id, id, name, start_time, end_time, input, output, metadata,
+                    thread_id, created_at, last_updated_at, is_deleted)
+                VALUES ('%s', '%s', '%s', 'workspace.exec', now64(6) - toIntervalSecond(60),
+                    now64(6) - toIntervalSecond(2), '%s', '%s', '{}', '%s', now64(6) - toIntervalSecond(60),
+                    now64(6) - toIntervalSecond(1), 0)
+                """.formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, projectId, traceId, input, output,
+                threadId));
+        for (int i = 0; i < spanInputsAndOutputs.length; i += 2) {
+            execute("""
+                    INSERT INTO %s.spans (id, workspace_id, project_id, trace_id, name, type, start_time, end_time,
+                        input, output)
+                    VALUES ('%s', '%s', '%s', '%s', 'step %d', 'general', now64(9) - toIntervalSecond(50),
+                        now64(9) - toIntervalSecond(40), '%s', '%s')
+                    """.formatted(DATABASE_NAME, ID_GENERATOR.generateId(), workspaceId, projectId, traceId, i,
+                    spanInputsAndOutputs[i], spanInputsAndOutputs[i + 1]));
+        }
+        return traceId;
+    }
+
     /** An ended trace, created a minute ago, with {@code spans} spans. Inserted into the shard to read back at once. */
     private UUID trace(String workspaceId, UUID projectId, int spans) {
         return trace(workspaceId, projectId, spans, "");
@@ -1194,14 +1540,19 @@ class AiLabelsTickTest {
     }
 
     private UUID trace(String workspaceId, UUID projectId, int spans, String threadId, UUID traceId) {
+        return trace(workspaceId, projectId, spans, threadId, traceId, "{\"answer\":\"it is on its way\"}");
+    }
+
+    private UUID trace(String workspaceId, UUID projectId, int spans, String threadId, UUID traceId, String output) {
         execute("""
                 INSERT INTO %s.%s (workspace_id, project_id, id, name, start_time, end_time, input, output, metadata,
                     thread_id, created_at, last_updated_at, is_deleted)
                 VALUES ('%s', '%s', '%s', 'support chat', now64(6) - toIntervalSecond(60),
                     now64(6) - toIntervalSecond(2), '{"question":"where is my refund?"}',
-                    '{"answer":"it is on its way"}', '{"channel":"web"}', '%s', now64(6) - toIntervalSecond(60),
+                    '%s', '{"channel":"web"}', '%s', now64(6) - toIntervalSecond(60),
                     now64(6) - toIntervalSecond(1), 0)
-                """.formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, projectId, traceId, threadId));
+                """.formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, projectId, traceId, output,
+                threadId));
         for (int i = 0; i < spans; i++) {
             execute("""
                     INSERT INTO %s.spans (id, workspace_id, project_id, trace_id, name, type, start_time, end_time,
@@ -1493,9 +1844,13 @@ class AiLabelsTickTest {
 
     /** Physical rows, before any dedup: a reload writes its labels again. */
     private long labelRowCount(String workspaceId) {
+        return count(
+                "SELECT count() FROM %s.ai_labels WHERE workspace_id = '%s'".formatted(DATABASE_NAME, workspaceId));
+    }
+
+    private long count(String sql) {
         try (var statement = clickHouseConnection.createStatement();
-                var result = statement.executeQuery("SELECT count() FROM %s.ai_labels WHERE workspace_id = '%s'"
-                        .formatted(DATABASE_NAME, workspaceId))) {
+                var result = statement.executeQuery(sql)) {
             result.next();
             return result.getLong(1);
         } catch (SQLException exception) {

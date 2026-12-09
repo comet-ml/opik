@@ -17,7 +17,7 @@ import java.util.UUID;
  * logs itself and emits metrics instead. The vectors tick creates the row when it first sees the project, a discovery
  * run when it first starts one. Each group of fields is null, 0 or false until its writer first writes it, and each
  * writer updates its own group: the vectors tick the backfill fields, a run the attempt fields ({@code run*},
- * {@code failedRuns}, {@code firstFailedAt}), the save the list fields ({@code savedRuns} to {@code embedModel}),
+ * {@code failedRuns}, {@code lastFailedAt}), the save the list fields ({@code savedRuns} to {@code otherVectors}),
  * the night {@code lastNight} and {@code notReachedNights}. For the backfill, ClickHouse stays the only source of
  * which traces have no vector.
  *
@@ -38,11 +38,12 @@ import java.util.UUID;
  * @param savedRuns the saved runs, discovery run or nightly update
  * @param listRunId the run whose list is saved; the save is a compare-and-set on it
  * @param windowUntil the end of that run's window
- * @param labelsComplete false from the save until the labelling pass has given every trace of that window a
- *        {@code trace_topics} row of the run
+ * @param labelsComplete false from the save until the labelling pass has given every trace of that window the topic
+ *        the saved list labels it with, as its latest {@code trace_topics} row
+ * @param labelsFingerprint the {@link TopicAlgorithm#labellerFingerprint} of the list a labelling pass last completed
+ *        the window's labels with; a save keeps it only when the labels were complete, so it never names a pass that
+ *        was cut. Null when no pass completed since the labels were last incomplete at a save
  * @param otherVectors the known-Other prototype vectors, null when the run kept none
- * @param embedModel the model of the saved vectors, the topics' and {@code otherVectors}; their size is
- *        {@link TopicEmbedding#DIMENSIONS}
  * @param runQueuedAt when the attempt was queued: by the planner, a run by hand, or a pod that stopped while it ran
  * @param deadlineAt the claim's time plus the run's limit; past it the planner cancels a run still running
  * @param heartbeatAt the last time the pod running the attempt wrote it; stale past {@code topics.runs.abandonGrace},
@@ -50,7 +51,7 @@ import java.util.UUID;
  * @param cancelReason why the attempt was cancelled, null unless it was
  * @param runErrorCode why the attempt failed, null unless it did
  * @param failedRuns the failed attempts since the last saved one
- * @param firstFailedAt the start of the first of them
+ * @param lastFailedAt when the last of them failed; a labelling pass does not change it
  * @param lastNight the last night that looked at the project
  * @param notReachedNights the nights in a row whose budget ended before the project
  */
@@ -69,8 +70,8 @@ public record TopicProject(
         @Nullable UUID listRunId,
         @Nullable Instant windowUntil,
         boolean labelsComplete,
+        @Nullable String labelsFingerprint,
         @Nullable PrototypeVectors otherVectors,
-        @Nullable String embedModel,
         @Nullable UUID runId,
         @Nullable RunMode runMode,
         @Nullable RunStatus runStatus,
@@ -82,7 +83,7 @@ public record TopicProject(
         @Nullable CancelReason cancelReason,
         @Nullable RunError runErrorCode,
         int failedRuns,
-        @Nullable Instant firstFailedAt,
+        @Nullable Instant lastFailedAt,
         @Nullable LocalDate lastNight,
         int notReachedNights) {
 

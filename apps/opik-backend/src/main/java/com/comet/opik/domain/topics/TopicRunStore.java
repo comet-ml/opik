@@ -46,6 +46,7 @@ class TopicRunStore {
             .toList();
 
     private final TopicsConfig.RunConfig runConfig;
+    private final TopicsConfig.StorageConfig storageConfig;
     private final TransactionTemplate template;
     private final TraceTopicsDAO traceTopicsDAO;
     private final ProjectService projectService;
@@ -59,6 +60,7 @@ class TopicRunStore {
             @NonNull IdGenerator idGenerator, @NonNull TopicsMetrics metrics,
             @NonNull WorkspaceNameService workspaceNames) {
         this.runConfig = config.getRun();
+        this.storageConfig = config.getStorage();
         this.template = template;
         this.traceTopicsDAO = traceTopicsDAO;
         this.projectService = projectService;
@@ -87,6 +89,45 @@ class TopicRunStore {
     Mono<Boolean> claim(@NonNull TopicsRunMessage message, @NonNull Instant deadline) {
         return write(dao -> dao.claim(message.workspaceId(), message.projectId(), message.runId(), Instant.now(),
                 deadline));
+    }
+
+    /**
+     * {@code queued -> running} for a nightly update, re-checking the night's skips on the row: a run that finds its
+     * project without a list, or its list already covering the night, ends {@code failed} with {@code cancelled} (not
+     * counted in {@code failed_runs}) and is counted as that skip in {@code topics.nightly.decisions}.
+     */
+    Mono<NightClaim> claimUpdate(@NonNull TopicsRunMessage message, @NonNull Instant deadline) {
+        var windowTo = TopicsNight.windowTo(message.night());
+        return jdbi(() -> template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            var now = Instant.now();
+            if (dao.claimUpdate(message.workspaceId(), message.projectId(), message.runId(), now, deadline,
+                    windowTo) == 1) {
+                return NightClaim.CLAIMED;
+            }
+            if (dao.skipUpdate(message.workspaceId(), message.projectId(), message.runId(), now, windowTo) != 1) {
+                return NightClaim.LOST;
+            }
+            return dao.findProjects(message.workspaceId(), List.of(message.projectId())).stream()
+                    .anyMatch(project -> project.listRunId() != null)
+                            ? NightClaim.ALREADY_SAVED
+                            : NightClaim.NO_LIST;
+        }))
+                .flatMap(claim -> {
+                    var reason = switch (claim) {
+                        case NO_LIST -> NightSkipReason.NO_LIST;
+                        case ALREADY_SAVED -> NightSkipReason.ALREADY_SAVED;
+                        case CLAIMED, LOST -> null;
+                    };
+                    if (reason == null) {
+                        return Mono.just(claim);
+                    }
+                    log.info("Topics run '{}' skipped at its claim, project '{}', night '{}', reason '{}'",
+                            message.runId(), message.projectId(), message.night(), reason.getValue());
+                    return resolveWorkspace(message.workspaceId())
+                            .doOnNext(workspace -> metrics.nightlyDecision(workspace, NightDecision.SKIP, reason, 1))
+                            .thenReturn(claim);
+                });
     }
 
     /**
@@ -242,7 +283,7 @@ class TopicRunStore {
                 var projectDAO = handle.attach(TopicProjectDAO.class);
                 // First, so a run that saved this project meanwhile fails the save before anything else.
                 if (projectDAO.saveList(run.workspaceId(), run.projectId(), null, run.runId(), now, run.to(),
-                        otherVectors, TopicEmbedding.MODEL) != 1) {
+                        otherVectors) != 1) {
                     throw new TopicsRunException(RunError.SAVE, "another run saved this project meanwhile");
                 }
                 if (!topics.isEmpty()) {
@@ -322,7 +363,7 @@ class TopicRunStore {
                 // First, so a run that saved this project meanwhile fails the save before anything else.
                 int listed = save.keep()
                         ? projectDAO.saveList(run.workspaceId(), run.projectId(), saved.listRunId(), run.runId(), now,
-                                run.to(), save.otherVectors(), TopicEmbedding.MODEL)
+                                run.to(), save.otherVectors())
                         : projectDAO.clearList(run.workspaceId(), run.projectId(), saved.listRunId(), now);
                 if (listed != 1) {
                     throw new TopicsRunException(RunError.SAVE, "another run saved this project meanwhile");
@@ -388,7 +429,8 @@ class TopicRunStore {
     /**
      * Inserts {@code trace_topics} rows of a run, for the run itself or its labelling pass, or of topic on arrival. A
      * transient error is retried up to {@code topics.run.insertRetries} times (a repeat writes the same rows, one per
-     * trace); any other fails at once. Each attempt stops after {@code topics.run.readTimeout}. Counted by result. No rows, no insert.
+     * trace); any other fails at once. Each attempt stops after {@code topics.run.readTimeout}. Counted by result. No
+     * rows, no insert.
      */
     Mono<Void> insertTraceTopics(@NonNull TopicsMetrics.Workspace workspace, @NonNull List<TraceTopic> rows) {
         if (rows.isEmpty()) {
@@ -411,6 +453,38 @@ class TopicRunStore {
                 })
                 .doOnError(__ -> metrics.traceTopicsInsert(workspace, false))
                 .then();
+    }
+
+    /**
+     * {@link #insertTraceTopics}, then the rows of traces deleted since the run or its labelling pass read them are
+     * deleted ({@link TraceTopicsDAO#deleteRowsOfDeletedTraces}): those reads come minutes before the insert. Topic on
+     * arrival writes its rows seconds after it reads the vectors, under its own short timeout, so it inserts without
+     * this check.
+     */
+    Mono<Void> insertTraceTopicsAndDropDeleted(@NonNull TopicsMetrics.Workspace workspace,
+            @NonNull List<TraceTopic> rows) {
+        if (rows.isEmpty()) {
+            return Mono.empty();
+        }
+        return insertTraceTopics(workspace, rows)
+                .then(Mono.defer(() -> traceTopicsDAO.deleteRowsOfDeletedTraces(rows)
+                        .doOnNext(deleted -> {
+                            if (deleted > 0) {
+                                log.info("Deleted the trace_topics rows of traces deleted since they were read, "
+                                        + "source '{}', run '{}', workspace '{}', traces '{}'",
+                                        rows.getFirst().source().getValue(), rows.getFirst().runId(), workspace.id(),
+                                        deleted);
+                            }
+                        })
+                        .then()
+                        .onErrorResume(error -> {
+                            // The rows hold ids only, every reader takes only traces that exist, and retention
+                            // deletes them.
+                            log.warn("Topics could not check a trace_topics insert for deleted traces, source '{}', "
+                                    + "run '{}', project '{}'", rows.getFirst().source().getValue(),
+                                    rows.getFirst().runId(), rows.getFirst().projectId(), error);
+                            return Mono.empty();
+                        })));
     }
 
     /** The project's saved list: its row and its topics, read in one transaction so they are of the same save. */
@@ -477,10 +551,68 @@ class TopicRunStore {
         });
     }
 
-    /** Sets {@code labels_complete} for the run, only while the project still names it; false when it no longer does. */
-    Mono<Boolean> markLabelsComplete(@NonNull String workspaceId, @NonNull UUID projectId, @NonNull UUID runId) {
+    /**
+     * Forgets the saved lists of the workspace's projects, {@code topics.storage.deleteBatchSize} projects per
+     * transaction: each row as {@link #resetList}, then the topics of the rows that moved. A row that did not move and
+     * is still there after its batch commits has a run in flight: that project keeps its list and is returned as
+     * skipped.
+     */
+    Mono<WorkspaceReset> resetLists(@NonNull String workspaceId) {
+        int limit = storageConfig.getDeleteBatchSize();
+        return resetBatch(workspaceId, "", limit)
+                .expand(batch -> batch.next() == null ? Mono.empty() : resetBatch(workspaceId, batch.next(), limit))
+                .map(ResetBatch::reset)
+                .reduce(new WorkspaceReset(List.of(), List.of()),
+                        (total, batch) -> new WorkspaceReset(
+                                Stream.concat(total.reset().stream(), batch.reset().stream()).toList(),
+                                Stream.concat(total.inFlight().stream(), batch.inFlight().stream()).toList()));
+    }
+
+    /** A batch of the workspace reset, and the project id the next batch starts after; null after the last. */
+    private record ResetBatch(WorkspaceReset reset, String next) {
+    }
+
+    /** The rows a batch reset, those it did not, and the project id the next batch starts after. */
+    private record Moved(List<UUID> reset, List<UUID> unmoved, String next) {
+    }
+
+    private Mono<ResetBatch> resetBatch(String workspaceId, String after, int limit) {
+        return jdbi(() -> template.inTransaction(WRITE, handle -> {
+            var projectDAO = handle.attach(TopicProjectDAO.class);
+            var keys = projectDAO.findLists(workspaceId, after, limit);
+            var lists = keys.stream()
+                    .map(TopicProjectKey::projectId)
+                    .collect(Collectors.partitioningBy(
+                            projectId -> projectDAO.resetList(workspaceId, projectId, ENDED) == 1));
+            var reset = lists.get(true);
+            if (!reset.isEmpty()) {
+                handle.attach(TopicDAO.class).deleteTopicsByProjects(workspaceId, reset);
+            }
+            var next = keys.size() < limit ? null : keys.getLast().projectId().toString();
+            return new Moved(reset, lists.get(false), next);
+        })).flatMap(moved -> stillListed(workspaceId, moved.unmoved())
+                .map(inFlight -> new ResetBatch(new WorkspaceReset(moved.reset(), inFlight), moved.next())));
+    }
+
+    /** Those of {@code projectIds} whose row is still there after the batch committed: their run is in flight. */
+    private Mono<List<UUID>> stillListed(String workspaceId, List<UUID> projectIds) {
+        if (projectIds.isEmpty()) {
+            return Mono.just(List.of());
+        }
+        return jdbi(() -> template.inTransaction(READ_ONLY, handle -> handle.attach(TopicProjectDAO.class)
+                .findProjects(workspaceId, projectIds).stream()
+                .map(TopicProject::projectId)
+                .toList()));
+    }
+
+    /**
+     * Sets {@code labels_complete} for the run, with the fingerprint of the labeller the pass labelled by, only while
+     * the project still names the run; false when it no longer does.
+     */
+    Mono<Boolean> markLabelsComplete(@NonNull String workspaceId, @NonNull UUID projectId, @NonNull UUID runId,
+            @NonNull String fingerprint) {
         return jdbi(() -> template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class)
-                .markLabelsComplete(workspaceId, projectId, runId)) > 0);
+                .markLabelsComplete(workspaceId, projectId, runId, fingerprint)) > 0);
     }
 
     private <T> Mono<T> jdbi(Callable<T> call) {

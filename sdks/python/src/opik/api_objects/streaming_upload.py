@@ -24,6 +24,7 @@ import pydantic
 
 from .. import config
 from .. import json_helpers
+from ..jsonable_encoder import stringify_key
 from ..rest_api.core.jsonable_encoder import jsonable_encoder
 
 LOGGER = logging.getLogger(__name__)
@@ -119,13 +120,48 @@ def encode_flexible(value: Any) -> Any:
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
+def stringify_unencodable_keys(value: Any) -> Any:
+    """`value` with every mapping key JSON cannot carry replaced by its text.
+
+    `default=` is only consulted for values, never for keys, so a tuple or frozenset key
+    -- legal in Python, and stringified on the trace path -- ends the serialiser with a
+    `TypeError`. Call this only after encoding raises.
+    """
+    if isinstance(value, dict):
+        result: Dict[Any, Any] = {}
+        stringified = []
+        for key, member in value.items():
+            if json_helpers.supports_mapping_key(key):
+                result[key] = stringify_unencodable_keys(member)
+            else:
+                stringified.append((key, member))
+        for key, member in stringified:
+            text = stringify_key(key)
+            while text in result:
+                text = f"{text} [{type(key).__name__}]"
+            result[text] = stringify_unencodable_keys(member)
+        return result
+    if isinstance(value, (list, tuple)):
+        return [stringify_unencodable_keys(member) for member in value]
+    if isinstance(value, (set, frozenset, pydantic.BaseModel)) or (
+        dataclasses.is_dataclass(value) and not isinstance(value, type)
+    ):
+        return stringify_unencodable_keys(encode_flexible(value))
+    return value
+
+
 def dumps(value: Any) -> bytes:
     """The wire form of one value.
 
     `default=` carries the flexible types the generated client used to accept, so only a
-    value that needs the normalisation pays for it.
+    value that needs the normalisation pass pays for it. A mapping key it cannot carry
+    (a tuple, a frozenset) is stringified the way the trace path does, on a retry.
     """
-    return json_helpers.dumps(value, default=encode_flexible, sort_keys=False)
+    try:
+        return json_helpers.dumps(value, default=encode_flexible, sort_keys=False)
+    except TypeError:
+        normalised = stringify_unencodable_keys(value)
+        return json_helpers.dumps(normalised, default=encode_flexible, sort_keys=False)
 
 
 # Compress a slice at a time, not a chunk at a time. `compress()` releases the GIL but

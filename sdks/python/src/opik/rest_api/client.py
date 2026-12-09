@@ -32,6 +32,7 @@ from .llm_models.client import AsyncLlmModelsClient, LlmModelsClient
 from .llm_provider_key.client import AsyncLlmProviderKeyClient, LlmProviderKeyClient
 from .manual_evaluation.client import AsyncManualEvaluationClient, ManualEvaluationClient
 from .mcp_o_auth.client import AsyncMcpOAuthClient, McpOAuthClient
+from .model_prices.client import AsyncModelPricesClient, ModelPricesClient
 from .ollama.client import AsyncOllamaClient, OllamaClient
 from .ollie_state.client import AsyncOllieStateClient, OllieStateClient
 from .open_telemetry_ingestion.client import AsyncOpenTelemetryIngestionClient, OpenTelemetryIngestionClient
@@ -146,6 +147,7 @@ class OpikApi:
         self.llm_provider_key = LlmProviderKeyClient(client_wrapper=self._client_wrapper)
         self.runners = RunnersClient(client_wrapper=self._client_wrapper)
         self.manual_evaluation = ManualEvaluationClient(client_wrapper=self._client_wrapper)
+        self.model_prices = ModelPricesClient(client_wrapper=self._client_wrapper)
         self.ollama = OllamaClient(client_wrapper=self._client_wrapper)
         self.ollie_state = OllieStateClient(client_wrapper=self._client_wrapper)
         self.open_telemetry_ingestion = OpenTelemetryIngestionClient(client_wrapper=self._client_wrapper)
@@ -308,6 +310,7 @@ class AsyncOpikApi:
         self.llm_provider_key = AsyncLlmProviderKeyClient(client_wrapper=self._client_wrapper)
         self.runners = AsyncRunnersClient(client_wrapper=self._client_wrapper)
         self.manual_evaluation = AsyncManualEvaluationClient(client_wrapper=self._client_wrapper)
+        self.model_prices = AsyncModelPricesClient(client_wrapper=self._client_wrapper)
         self.ollama = AsyncOllamaClient(client_wrapper=self._client_wrapper)
         self.ollie_state = AsyncOllieStateClient(client_wrapper=self._client_wrapper)
         self.open_telemetry_ingestion = AsyncOpenTelemetryIngestionClient(client_wrapper=self._client_wrapper)

@@ -47,7 +47,9 @@ import java.util.stream.Collectors;
  *
  * <p>The state is {@code {name, input, output, spans}}, with {@code spans} the {@link AiLabelSpan} tree, every object's
  * keys sorted, and absent fields left out. A span's {@code input} or {@code output} equal to its parent's (the
- * trace's, for a top-level span) is left out too: wrapper spans repeat it. For tasks with {@code {{history}}}, the
+ * trace's, for a top-level span) is left out too: wrapper spans repeat it. Every embedding-like array (64 or more numbers or
+ * nulls, at least one of them fractional) is a {@code …[N numbers omitted]…} string: it means nothing to a summary,
+ * only costs tokens. For tasks with {@code {{history}}}, the
  * state is fitted together with the history: the trace's earlier turns in its thread, oldest first, each
  * {@code {input, output}} as stored text. The same trace content always renders to the same bytes, so
  * {@link #RENDERER_VERSION} must be bumped with any change to the output; the golden-file test enforces it.
@@ -56,13 +58,14 @@ import java.util.stream.Collectors;
  * Spans are read in two steps: their sizes for the whole chunk, then their content in batches of traces bounded by
  * {@code renderReadBytes}, streamed one trace at a time so memory holds one trace's spans rather than the chunk's.
  * Rendering runs on its own {@code renderThreads} pool. A trace that is gone (deleted, or never found) yields no
- * outcome.
+ * outcome. A trace with no input or output in it or any of its spans is {@link RenderOutcome.Skipped}: a label of it
+ * could only restate its name.
  */
 @Slf4j
 @Singleton
 public class AiLabelRenderer {
 
-    public static final int RENDERER_VERSION = 1;
+    public static final int RENDERER_VERSION = 2;
 
     private static final Map<SpanType, String> SUMMARY_KEYS = Map.of(
             SpanType.llm, "llm_calls",
@@ -72,6 +75,8 @@ public class AiLabelRenderer {
 
     private static final String INPUT = "input";
     private static final String OUTPUT = "output";
+    private static final int MIN_VECTOR_LENGTH = 64;
+    private static final String NUMBERS_MARKER_CLOSE = " numbers omitted]…";
 
     // About 0.5 MB of keys in the read's query text.
     private static final int MAX_SPANS_PER_READ = 10_000;
@@ -281,7 +286,16 @@ public class AiLabelRenderer {
 
     private static RenderOutcome fit(TraceRef ref, TraceRow trace, List<AiLabelSpan> tree,
             @Nullable List<ThreadTurnRow> history, long budgetBytes) {
-        var fit = AiLabelStateFitter.fit(toState(trace, tree), history == null ? null : toHistory(history),
+        var state = toState(trace, tree);
+        if (!hasContent(state)) {
+            // The history isn't this trace: a label from it alone would describe the earlier turns.
+            return RenderOutcome.Skipped.builder()
+                    .trace(ref)
+                    .withHistory(history != null)
+                    .reason(AiLabelSkipReason.EMPTY)
+                    .build();
+        }
+        var fit = AiLabelStateFitter.fit(state, history == null ? null : toHistory(history),
                 spansSummary(tree), budgetBytes);
         return switch (fit) {
             case AiLabelStateFitter.Fitted fitted -> new RenderOutcome.Rendered(ref, fitted.state(), fitted.history(),
@@ -295,6 +309,48 @@ public class AiLabelRenderer {
         };
     }
 
+    /**
+     * Whether the state has any input or output to label, in the trace or in any of its spans: a name alone is not
+     * content. A span's input or output equal to its parent's is left out of the state, so it is checked through the
+     * parent's.
+     */
+    static boolean hasContent(@NonNull JsonNode state) {
+        if (isFilled(state.get(INPUT)) || isFilled(state.get(OUTPUT))) {
+            return true;
+        }
+        var spans = state.get("spans");
+        if (spans != null) {
+            for (var span : spans) {
+                if (hasContent(span)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether {@code node} holds a value: a number, a boolean, or a non-blank string, at any depth. Null, a blank
+     * string, and an object or array holding only those are empty; an object's keys are not values.
+     */
+    static boolean isFilled(@Nullable JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return false;
+        }
+        if (node.isTextual()) {
+            return StringUtils.isNotBlank(node.textValue());
+        }
+        if (node.isContainerNode()) {
+            for (var child : node) {
+                if (isFilled(child)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return true;
+    }
+
     static ObjectNode toState(TraceRow trace, List<AiLabelSpan> spans) {
         var state = AiLabelJson.NODE_FACTORY.objectNode();
         var input = AiLabelJson.parse(trace.input());
@@ -303,7 +359,38 @@ public class AiLabelRenderer {
         putNode(state, INPUT, input);
         putNode(state, OUTPUT, output);
         putSpans(state, spans, input, output);
+        state.properties().forEach(entry -> entry.setValue(elideVectors(entry.getValue())));
         return state;
+    }
+
+    /**
+     * A copy of {@code node} with every embedding-like array replaced by a marker: at least
+     * {@link #MIN_VECTOR_LENGTH} numbers, one of them fractional, so a list of counts or ids stays readable.
+     */
+    private static JsonNode elideVectors(JsonNode node) {
+        if (node instanceof ArrayNode array) {
+            // Null counts as a number: serializers write NaN in an embedding as null.
+            boolean vector = array.size() >= MIN_VECTOR_LENGTH;
+            boolean fractional = false;
+            for (int i = 0; vector && i < array.size(); i++) {
+                var element = array.get(i);
+                vector = element.isNumber() || element.isNull();
+                fractional |= element.isFloatingPointNumber();
+            }
+            if (vector && fractional) {
+                return AiLabelJson.NODE_FACTORY.textNode(
+                        AiLabelStateFitter.MARKER_OPEN + array.size() + NUMBERS_MARKER_CLOSE);
+            }
+            var copy = AiLabelJson.NODE_FACTORY.arrayNode();
+            array.forEach(child -> copy.add(elideVectors(child)));
+            return copy;
+        }
+        if (node instanceof ObjectNode object) {
+            var copy = AiLabelJson.NODE_FACTORY.objectNode();
+            object.properties().forEach(entry -> copy.set(entry.getKey(), elideVectors(entry.getValue())));
+            return copy;
+        }
+        return node;
     }
 
     static ArrayNode toHistory(List<ThreadTurnRow> turns) {

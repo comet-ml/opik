@@ -156,6 +156,14 @@ public class AiLabelsConfig {
     @MinDuration(value = 1, unit = TimeUnit.SECONDS)
     private Duration renderMaxExecutionTime = Duration.seconds(20);
 
+    /**
+     * Each render query's {@code max_memory_usage} on the shared ClickHouse. A read of one row reads its whole granule,
+     * and a merge can pack many wide rows into one granule well past {@code index_granularity_bytes}. A column read
+     * allocates in powers of two, so a granule just over 2 GiB needs a 4 GiB block on top of what is already held.
+     */
+    @JsonProperty
+    @Min(1) @Max(64L * 1024 * 1024 * 1024) private long renderMaxMemoryUsage;
+
     /** A trace or span field larger than this is replaced whole in SQL, before it reaches the JVM. */
     @JsonProperty
     @Min(1) private long maxFieldBytes = 1024L * 1024;
