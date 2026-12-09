@@ -241,7 +241,7 @@ class RetentionPolicyServiceTest {
         @DisplayName("The last fraction is open-ended: a workspace whose id is at the top of the id space gets its "
                 + "cycle")
         void lastFractionCoversTheTopOfTheIdSpace() {
-            var wsId = "ff" + UUID.randomUUID().toString().substring(2);
+            var wsId = "ff%s".formatted(idGenerator.generateId().toString().substring(2));
             var wsName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
             AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, wsName, wsId, USER);
             retentionClient.createAndGet(retentionClient.buildWorkspaceRule(RetentionPeriod.BASE_60D).build(),
@@ -395,11 +395,8 @@ class RetentionPolicyServiceTest {
             createTestTrace(sameWeekOldTraceId, API_KEY, wsName);
             waitForRows("traces", wsId, 1);
 
-            // The cycle processes one workspace-id fraction at a time; derive the one this random workspace
-            // falls into (48 = the configured retention.executionsPerDay) so the cycle includes it. The last
-            // fraction absorbs the top of the id space, so clamp to its index.
-            var fraction = Math.min((int) (Long.parseLong(wsId.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
-            retentionPolicyService.executeRetentionCycle(fraction, now).block();
+            // The cycle processes one workspace-id fraction at a time: run the one this random workspace falls into.
+            retentionPolicyService.executeRetentionCycle(fractionOf(wsId), now).block();
 
             assertThat(countRows("traces", wsId)).isZero();
             assertThat(countRowsById("traces", sameWeekOldTraceId)).isZero();
@@ -446,9 +443,7 @@ class RetentionPolicyServiceTest {
 
             waitForRows("spans", wsId, 2);
 
-            // Derive the fraction this random workspace falls into (48 = retention.executionsPerDay), as WeekBoundary.
-            var fraction = Math.min((int) (Long.parseLong(wsId.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
-            retentionPolicyService.executeRetentionCycle(fraction, now).block();
+            retentionPolicyService.executeRetentionCycle(fractionOf(wsId), now).block();
 
             assertThat(countRowsById("spans", lateSpanId)).isZero();
             assertThat(countRowsById("spans", recentSpanId)).isEqualTo(1);
@@ -680,9 +675,16 @@ class RetentionPolicyServiceTest {
             assertThat(created.catchUpVelocity()).isNull();
             assertThat(created.catchUpCursor()).isNull();
 
-            // Estimate this rule — populates velocity + cursor. The estimation job takes the oldest pending rules,
-            // and other tests and runs leave theirs pending, so the test estimates its own.
-            estimationService.estimateAndUpdate(created);
+            // Run the estimation job's pass until it reaches this rule — populates velocity + cursor. A pass takes
+            // the 10 oldest pending rules, and other tests and runs leave theirs pending, so one pass may not reach it.
+            Awaitility.await()
+                    .atMost(30, TimeUnit.SECONDS)
+                    .pollDelay(Duration.ZERO)
+                    .pollInterval(Duration.ofMillis(100))
+                    .until(() -> {
+                        estimationService.estimatePendingRules();
+                        return retentionClient.get(created.id(), API_KEY, wsName, 200).catchUpVelocity() != null;
+                    });
 
             // Run catch-up — small workspace should be processed in one shot
             catchUpService.executeCatchUpCycle(now).block();
@@ -730,9 +732,7 @@ class RetentionPolicyServiceTest {
             var otherWsId = UUID.randomUUID().toString();
             insertAiLabels(otherWsId, oldTraceId);
 
-            // Derive the fraction this random workspace falls into (48 = retention.executionsPerDay), as WeekBoundary.
-            var fraction = Math.min((int) (Long.parseLong(wsId.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
-            retentionPolicyService.executeRetentionCycle(fraction, now).block();
+            retentionPolicyService.executeRetentionCycle(fractionOf(wsId), now).block();
 
             assertThat(countRowsById("traces", oldTraceId)).isZero();
             assertAiLabelRows(wsId, oldTraceId, 0);
@@ -764,8 +764,7 @@ class RetentionPolicyServiceTest {
             insertAiLabels(wsId, linkedTraceId);
             insertAiLabels(wsId, oldTraceId);
 
-            var fraction = Math.min((int) (Long.parseLong(wsId.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
-            retentionPolicyService.executeRetentionCycle(fraction, now).block();
+            retentionPolicyService.executeRetentionCycle(fractionOf(wsId), now).block();
 
             assertThat(countRowsById("traces", linkedTraceId)).isOne();
             assertAiLabelRows(wsId, linkedTraceId, 1);
@@ -801,9 +800,7 @@ class RetentionPolicyServiceTest {
             insertAiLabels(wsHighFloor, deletedAboveHighFloor);
             insertAiLabels(wsWithoutRule, keptWithoutRule);
 
-            var fraction = Math.min(
-                    (int) (Long.parseLong(wsLowFloor.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
-            retentionPolicyService.executeRetentionCycle(fraction, now).block();
+            retentionPolicyService.executeRetentionCycle(fractionOf(wsLowFloor), now).block();
 
             assertAiLabelRows(wsLowFloor, deletedAboveLowFloor, 0);
             assertAiLabelRows(wsLowFloor, keptAfterCutoff, 1);
@@ -1011,6 +1008,14 @@ class RetentionPolicyServiceTest {
                     .block();
             assertThat(actual).as("rows in %s for trace %s", table, traceId).isEqualTo(expected);
         }
+    }
+
+    /**
+     * The workspace-id fraction a retention cycle processes the workspace in, of the 48 the test config sets as
+     * retention.executionsPerDay. The last fraction also takes the top of the id space, so the index is clamped to it.
+     */
+    private static int fractionOf(String workspaceId) {
+        return Math.min((int) (Long.parseLong(workspaceId.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
     }
 
     // -- ClickHouse read helpers for verification --

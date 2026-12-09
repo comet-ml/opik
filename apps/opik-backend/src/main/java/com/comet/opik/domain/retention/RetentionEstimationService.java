@@ -107,8 +107,7 @@ public class RetentionEstimationService {
         }
     }
 
-    // Package-visible so a test estimates its own rule, not the oldest pending ones of a shared database
-    void estimateAndUpdate(RetentionRule rule) {
+    private void estimateAndUpdate(RetentionRule rule) {
         Instant now = Instant.now();
         var estimation = estimateVelocity(rule.workspaceId(), rule.retention(), now);
 
