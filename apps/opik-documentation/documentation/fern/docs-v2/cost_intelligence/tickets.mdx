@@ -27,39 +27,39 @@ The **Tickets** page answers it. Every piece of agent work is traced back to the
 
 The **Tickets** page is visible to workspace admins.
 
-## Tickets find themselves
+## How tickets are linked
 
-There is no tracker to connect and nothing for developers to tag. Cost Intelligence reads each session and works out which tickets it served. It picks up the clear signals, such as a ticket key in the branch, the commits or the pull request, and it also catches tickets that only come up in the conversation, such as a developer asking the agent to pick one up.
+Linking is automatic: there is no tracker to connect and nothing for developers to tag. Cost Intelligence reads each session and works out which tickets it served. It picks up the clear signals, such as a ticket key in the branch, the commits or the pull request, and also tickets that only come up in the conversation, such as a developer asking the agent to pick one up.
 
-It links the work, not the mentions. A ticket pasted for background or named in passing stays unlinked; a ticket the agent actually worked on is linked, even when the work spans many sessions and engineers. Ticket titles are written from the session too, so the list reads well without a trip to your tracker.
+It links the work, not the mentions. A ticket pasted for background or named in passing stays unlinked; a ticket the agent actually worked on is linked, even when the work spans many sessions and engineers. Ticket titles are taken from the session too.
 
 New work appears once a session has been quiet for a few hours. Until then, and for any work that served no ticket, spend shows as **Not linked to a ticket**.
 
 <Tip>
-  The strongest signal is a ticket key in the branch name. If your team already
-  names branches after tickets, most of your agent work links itself.
+  The strongest signal is a ticket key in the branch name. Teams that already
+  name branches after tickets get most of their agent work linked.
 </Tip>
 
-## Questions you can finally answer
+## What it helps you answer
 
-With spend attached to tickets, the conversation about AI cost moves from tokens to work:
+With spend attached to tickets, you can discuss AI cost in terms of work rather than tokens:
 
 - **What did this feature cost to build?** Every ticket carries its own price, summed across every session, engineer and agent that worked on it.
-- **Is the spend going to planned work?** Cost Intelligence shows how much of your agent spend went to tickets and how much went nowhere on the board. A large unlinked share means agents are busy with exploration, side quests, or work nobody filed.
+- **Is the spend going to planned work?** Cost Intelligence shows how much of your agent spend went to tickets and how much went to work outside any ticket. A large unlinked share means agents are busy with exploration, side quests, or work nobody filed.
 - **Which kind of work is expensive?** Tickets are grouped by feature, debugging, code review, automation and other, with an average and a median spend per ticket, so a costly kind of work stands out. Home's **Feature development** tab gives the same view for the last week, one click away from the tickets behind it.
 - **Who is working on what?** Group tickets by engineer to see each person's tracked work and what it cost.
 
-## Follow one ticket from start to finish
+## A ticket's history
 
-Open a ticket and its whole history is in one place. Take a debugging ticket: fixing timeouts in a streaming pipeline under load.
+A ticket's page brings together all the work on it. For example, here is a debugging ticket for fixing timeouts in a streaming pipeline under load.
 
 <Frame>
   <img src="/img/v2/cost-intelligence/ticket_page.png" alt="Ticket DCL-4861, fixing streaming ingest timeouts under load: four tasks by two engineers, each with its spend and a summary, an activity timeline of sessions and commits, and the ticket's $225.88 spend split by phase" />
 </Frame>
 
-The ticket cost $225.88 across four Codex sessions on the same day. The task summaries tell the rest: two engineers worked the bug in parallel, and each landed on the same fix, pooling the HTTP client and retrying. Most of the spend went into implementing and validating rather than exploring, and the activity timeline shows three separate commits.
+The ticket cost $225.88 across four Codex sessions on the same day. The task summaries show that two engineers worked the bug in parallel, and each landed on the same fix, pooling the HTTP client and retrying. Most of the spend went into implementing and validating rather than exploring, and the activity timeline shows three separate commits.
 
-None of that is visible in a token total, or even in a single session. On the ticket it reads in seconds: much of the cost came from fixing the same bug twice. From here, any task opens its [session](/cost-intelligence/sessions), to see exactly how the work unfolded.
+This isn't visible in a token total or in any single session, but on the ticket it is clear that much of the cost came from fixing the same bug twice. Select any task to open its [session](/cost-intelligence/sessions) and see how the work unfolded.
 
 ## How spend is counted
 
