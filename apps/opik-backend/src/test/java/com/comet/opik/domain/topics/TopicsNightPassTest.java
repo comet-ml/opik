@@ -210,7 +210,8 @@ class TopicsNightPassTest {
                 .filter(point -> workspace.equals(point.get("workspace_id")) && point.value() > 0)
                 .collect(Collectors.toMap(point -> point.get("reason") == null
                         ? point.get("decision")
-                        : point.get("decision") + ":" + point.get("reason"), TopicsMetricsReader.Point::value,
+                        : "%s:%s".formatted(point.get("decision"), point.get("reason")),
+                        TopicsMetricsReader.Point::value,
                         Double::sum));
     }
 
@@ -400,7 +401,7 @@ class TopicsNightPassTest {
                 .thenReturn(List.of());
         when(projectDAO.countNight(List.of(workspaceId), night, start))
                 .thenReturn(new TopicProjectDAO.NightCounts(0, 1));
-        when(lockService.lockUsingToken(eq(new LockService.Lock("topics:nightly:end:" + night)), any()))
+        when(lockService.lockUsingToken(eq(new LockService.Lock("topics:nightly:end:%s".formatted(night))), any()))
                 .thenReturn(Mono.just(true)).thenReturn(Mono.just(false));
 
         assertThat(plan(afterBudget, 2)).isZero();

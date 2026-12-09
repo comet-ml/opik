@@ -873,7 +873,7 @@ class TopicsDiscoveryJobTest {
     /** Answers {@code answer} to the call whose request id ends with {@code :tag}, whatever its run. */
     private void stubCall(String tag, ResponseDefinitionBuilder answer) {
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH))
-                .withRequestBody(matchingJsonPath("$.request_id", matching(".*:" + tag)))
+                .withRequestBody(matchingJsonPath("$.request_id", matching(".*:%s".formatted(tag))))
                 .willReturn(answer));
     }
 
