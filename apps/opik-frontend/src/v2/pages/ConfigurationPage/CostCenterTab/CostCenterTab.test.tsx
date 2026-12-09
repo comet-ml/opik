@@ -1084,6 +1084,60 @@ describe("CostCenterTab", () => {
       });
     });
 
+    it("saves a note on a free row whose cache prices were saved as 0", async () => {
+      listState.current = {
+        ...LIST,
+        rows: [
+          {
+            ...LIST.rows[0],
+            input_price: "0",
+            output_price: "0",
+            cache_read_price: "0",
+            cache_write_price: "0",
+          },
+          ...LIST.rows.slice(1),
+        ],
+      };
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Free for the pilot" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(screen.queryByText(/Must be above 0/)).toBeNull();
+      expect(sentRows()[0]).toEqual({
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "0",
+        output_price: "0",
+        cache_read_price: "0",
+        cache_write_price: "0",
+        note: "Free for the pilot",
+      });
+    });
+
+    it("still refuses a cache price of 0 on a row whose input isn't free", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(priceInput("Cache read"), { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        screen.getByText(
+          "Must be above 0. Leave it empty to use the built-in cache price",
+        ),
+      ).toBeVisible();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
     it("can give a free row the built-in cache price back", () => {
       listState.current = {
         ...LIST,

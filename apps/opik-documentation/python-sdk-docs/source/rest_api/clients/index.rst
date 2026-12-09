@@ -69,11 +69,23 @@ Integration Clients
    
    chat_completions
    open_telemetry_ingestion
-   guardrails
    redirect
 
 These clients support integrations with external systems: chat completion APIs,
-OpenTelemetry data ingestion, content validation, and URL redirection.
+OpenTelemetry data ingestion, and URL redirection.
+
+Guardrails Clients
+------------------
+
+.. toctree::
+   :maxdepth: 1
+
+   guardrails
+   guardrail_policies
+   guardrail_models
+
+These clients run guardrail checks, manage the policies that group guardrail rules, and manage the
+models a workspace fine-tunes for custom classifier rules.
 
 Usage Examples
 --------------

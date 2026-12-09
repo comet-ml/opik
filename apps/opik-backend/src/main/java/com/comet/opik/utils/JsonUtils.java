@@ -267,6 +267,20 @@ public class JsonUtils {
         }
     }
 
+    /**
+     * Reads a value ignoring, at every level, the properties its type does not declare. For data that an
+     * instance of another version may have written, such as a shared cache entry.
+     */
+    public <T> T readValueIgnoringUnknownProperties(@NonNull String content, @NonNull Class<T> valueType) {
+        try {
+            return MAPPER.readerFor(valueType)
+                    .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                    .readValue(content);
+        } catch (JsonProcessingException exception) {
+            throw new UncheckedIOException(exception);
+        }
+    }
+
     public <T> T readValue(@NonNull InputStream inputStream, @NonNull TypeReference<T> valueTypeRef) {
         try {
             return MAPPER.readValue(inputStream, valueTypeRef);
