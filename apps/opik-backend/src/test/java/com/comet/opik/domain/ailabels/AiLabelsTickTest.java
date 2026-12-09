@@ -83,6 +83,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -432,6 +433,75 @@ class AiLabelsTickTest {
 
         assertThat(submits(DECIDE_PATH, workspaceId)).hasSize(1);
         assertThat(submits(GENERATE_PATH, workspaceId)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("a new version deployed with applies_from ahead: labels and in-flight jobs keep v1, unlabeled traces "
+            + "get the new prompt, and once applies_from passes only newer traces need it")
+    void newVersionRollout() {
+        var workspaceId = enabledWorkspace();
+        var projectId = UUID.randomUUID();
+        var v1 = tickService(template, statusDAO, summaryRegistry(yaml -> yaml
+                .replaceFirst("(?m)^version: .*$", "version: 1")
+                .replaceFirst("(?m)^applies_from: .*$", "applies_from: 2020-01-01T00:00:00Z")
+                .replaceFirst("(?ms)^history:.*?(?=^prompt:)", "history: []\n")
+                .replace("Current trace (JSON):", "Current trace, v1 (JSON):")), sweepService);
+        UnaryOperator<String> v2 = yaml -> yaml
+                .replaceFirst("(?m)^version: .*$", "version: 2")
+                .replaceFirst("(?ms)^history:.*?(?=^prompt:)",
+                        "history:\n  - {version: 1, applies_from: 2020-01-01T00:00:00Z}\n");
+
+        var labeled = trace(workspaceId, projectId, 0);
+        tick(v1);
+        completeJob(jobs(workspaceId).getLast(), List.of(List.of(generateResult(labeled))));
+        tick(v1);
+        var inFlight = trace(workspaceId, projectId, 0);
+        tick(v1);
+        var unlabeled = trace(workspaceId, projectId, 0);
+
+        // Deploy: v2 applies from an hour ahead, and v1's job for inFlight is still running.
+        var deployed = tickService(template, statusDAO, summaryRegistry(v2.andThen(yaml -> yaml.replaceFirst(
+                "(?m)^applies_from: .*$", "applies_from: " + Instant.now().plus(Duration.ofHours(1))))::apply),
+                sweepService);
+        completeJob(jobs(workspaceId).getLast(), List.of(List.of(generateResult(inFlight))));
+        tick(deployed);
+
+        var submitted = submits(GENERATE_PATH, workspaceId);
+        assertThat(submitted).hasSize(3);
+        assertThat(submitted.subList(0, 2)).allSatisfy(body -> assertThat(items(body)).singleElement()
+                .satisfies(item -> assertThat(item.path("messages").get(1).path("content").asText())
+                        .contains("Current trace, v1 (JSON):")));
+        assertThat(itemIds(submitted.getLast())).containsExactly(unlabeled + ":" + GENERATE_TASK);
+        assertThat(items(submitted.getLast()).getFirst().path("messages").get(1).path("content").asText())
+                .contains("Current trace (JSON):").doesNotContain("Current trace, v1");
+        assertThat(inFlight(workspaceId)).filteredOn(item -> item.traceId().equals(unlabeled)).singleElement()
+                .extracting(AiLabelJobItem::taskVersion).isEqualTo(2);
+
+        completeJob(jobs(workspaceId).getLast(), List.of(List.of(generateResult(unlabeled))));
+        tick(deployed);
+
+        assertThat(statuses(workspaceId, List.of(labeled, inFlight, unlabeled)))
+                .extracting(AiLabelStatus::traceId, AiLabelStatus::status, AiLabelStatus::taskVersion)
+                .containsExactlyInAnyOrder(tuple(labeled, AiLabelStatus.Status.DONE, 1),
+                        tuple(inFlight, AiLabelStatus.Status.DONE, 1),
+                        tuple(unlabeled, AiLabelStatus.Status.DONE, 2));
+        assertThat(labels(workspaceId, List.of(labeled, inFlight, unlabeled)))
+                .extracting(AiLabel::traceId, AiLabel::taskVersion)
+                .containsExactlyInAnyOrder(tuple(labeled, 1), tuple(inFlight, 1), tuple(unlabeled, 2));
+        assertThat(submits(GENERATE_PATH, workspaceId)).hasSize(3);
+
+        // The clock passes applies_from: a trace created after it requires v2, the earlier ones still don't.
+        pauseUntil(Instant.now().plusSeconds(5));
+        // created_at is a minute before the insert (see trace(...)), so this bound falls between the traces, with a
+        // few seconds of room either way for clock skew between the JVM and ClickHouse.
+        var appliesFrom = Instant.now().minusSeconds(62);
+        var newer = trace(workspaceId, projectId, 0);
+        var passed = tickService(template, statusDAO, summaryRegistry(v2.andThen(yaml -> yaml.replaceFirst(
+                "(?m)^applies_from: .*$", "applies_from: " + appliesFrom))::apply), sweepService);
+        tick(passed);
+
+        assertThat(submits(GENERATE_PATH, workspaceId)).hasSize(4).last()
+                .satisfies(body -> assertThat(itemIds(body)).containsExactly(newer + ":" + GENERATE_TASK));
     }
 
     @Test
@@ -1477,6 +1547,22 @@ class AiLabelsTickTest {
                 Files.writeString(directory.resolve(task.getKey() + ".yaml"), task.getValue());
             }
             return directory;
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+    }
+
+    /** A registry of the bundled trace_summary alone, its YAML changed by {@code edit}. */
+    private static AiLabelTaskRegistry summaryRegistry(UnaryOperator<String> edit) {
+        try (var bundled = AiLabelsTickTest.class.getClassLoader()
+                .getResourceAsStream(AiLabelTaskLoader.CLASSPATH_DIRECTORY + "/trace_summary.yaml")) {
+            var directory = Files.createTempDirectory("ai-labels-tasks");
+            Files.writeString(directory.resolve("trace_summary.yaml"),
+                    edit.apply(new String(bundled.readAllBytes(), StandardCharsets.UTF_8)));
+            var config = new AiLabelsConfig();
+            config.setEnabled(true);
+            config.setTasksDir(directory.toString());
+            return new AiLabelTaskRegistry(config);
         } catch (IOException exception) {
             throw new UncheckedIOException(exception);
         }
