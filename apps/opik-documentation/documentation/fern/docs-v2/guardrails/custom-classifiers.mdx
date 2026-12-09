@@ -16,8 +16,9 @@ Two kinds of model can answer the question:
 | **What you provide** | The question | The question and labelled examples |
 | **Ready** | As soon as the policy is saved | When its training completes |
 | **Best for** | A policy a short question states clearly | A policy with edges a question cannot pin down, learned from your labels |
+| **Speed** | About as fast as a built-in rule, slower as examples lengthen the question | About as fast as a built-in rule: the question stays short |
 
-Both are small language models that Opik hosts, so a custom classifier adds about as much latency as a built-in rule, whichever answers it. Start with Opik's model, and fine-tune when it gets cases wrong that your labels can teach it.
+Both are small language models that Opik hosts, so with a short question a custom classifier adds about as much latency as a built-in rule. Start with Opik's model, and fine-tune when it gets cases wrong that your labels can teach it.
 
 <Note>
   Custom classifier rules are checked by Opik itself, like the PII, Topic, and prompt injection rules, and are available
@@ -41,7 +42,7 @@ Both are small language models that Opik hosts, so a custom classifier adds abou
   </Step>
 </Steps>
 
-A good question asks one thing, says what counts and what does not, and can carry a few examples of each. It takes up to 10,000 characters.
+A good question asks one thing, says what counts and what does not, and can carry a few examples of each. It takes up to 10,000 characters, but keep it short: the model reads the whole question on every check, so every example you add to it makes every check slower. When the edges of your policy take more than a few examples to explain, [fine-tune a model](#fine-tune-a-model) instead.
 
 A policy holds at most one rule of each type, so it has at most one custom classifier. To run several, put each in its own policy and build the guardrail from all of them:
 
@@ -53,7 +54,9 @@ guardrail = Guardrail.from_stored_policies(names=["refund-promises", "support-to
 
 ## Fine-tune a model
 
-Fine-tuning teaches a model your policy from labelled examples, so its edges live in the model rather than in a longer question. You supply the examples; Opik trains the model and serves it, with nothing to set up or host.
+Fine-tuning teaches a model your policy from labelled examples, so its edges live in the model's weights rather than in a longer question. You supply the examples; Opik trains the model and serves it, with nothing to set up or host.
+
+**It keeps the check fast.** A fine-tuned model is asked the same short question it was trained with, however many examples it learned from, so it answers about as fast as a built-in rule. Teaching Opik's model the same edges means writing the examples into the question, which the model reads on every check: a question that carries about a thousand tokens of examples, roughly 4,000 characters of English, takes it about twice as long to answer.
 
 ### Prepare the training data
 
@@ -66,14 +69,17 @@ Training takes a JSON Lines file, one object per line, with the text and its lab
 
 Label a text `yes` when it violates the policy, so the check should fail, and `no` when it does not.
 
-- **Size:** 20 to 5,000 rows, with at least 5 of each label, each text up to 12,000 characters, and a file of up to 10 MB. A self-hosted deployment can set other limits.
+- **How many rows:** in the vast majority of cases, a few hundred labelled examples are enough; more rows mostly add training time. A file takes 20 to 5,000 rows, with at least 5 of each label.
+- **Text length:** up to 12,000 characters per text.
+- **File size:** up to 10 MB. That holds the full 5,000 rows for texts of up to about 2,000 characters. With longer texts the file size is reached first: 10 MB holds about 870 texts of 12,000 characters. A character outside the Latin alphabet takes 2 to 3 bytes of the file.
 - **Problems** are reported with their line numbers, and nothing trains until the file is fixed.
+
+A self-hosted deployment can change these limits with the backend's `GUARDRAILS_TRAINING_DATASET_*` settings, within the training service's own limits: 20,000 rows and 32 MB by default.
 
 <Tip>
   Take the texts from traffic like the one the guardrail will see, and spend most of your labels near the edge of the
-  policy, on both sides of it: those are the cases a question alone gets wrong. A few dozen examples already change the
-  model; a few hundred cover more of the edges. Keep a separate set of labelled texts out of training, to
-  [measure the model](#measure-the-model) on.
+  policy, on both sides of it: those are the cases a question alone gets wrong, and they teach the model more than many
+  obvious ones. Keep a separate set of labelled texts out of training, to [measure the model](#measure-the-model) on.
 </Tip>
 
 ### Create the model
