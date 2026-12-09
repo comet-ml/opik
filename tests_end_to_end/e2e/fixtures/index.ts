@@ -1,4 +1,4 @@
-export { test, expect } from './reused-attachment-list.fixture';
+export { test, expect } from './dashboard-ids-filter.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -657,3 +657,12 @@ export type {
   ReusedAttachmentListFixtures,
 } from './reused-attachment-list.fixture';
 export { SHARED_FILES, SPAN_A_ONLY_FILE } from './reused-attachment-list.fixture';
+export type {
+  IdsFilterDashboardsRef,
+  IdsFilterViewsRef,
+  DashboardIdsFilterFixtures,
+} from './dashboard-ids-filter.fixture';
+export {
+  IDS_FILTER_DASHBOARD_COUNT,
+  IDS_FILTER_VIEW_COUNT,
+} from './dashboard-ids-filter.fixture';

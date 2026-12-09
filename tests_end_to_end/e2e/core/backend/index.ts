@@ -6,6 +6,7 @@ export {
   type InsightsViewRef,
   type InsightsViewSectionRef,
   type InsightsViewDetail,
+  type IdsFilteredPage,
   type DatasetRef as BackendDatasetRef,
   type DatasetItemRef,
   type DatasetItemWithTagsRef,

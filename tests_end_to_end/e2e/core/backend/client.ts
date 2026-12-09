@@ -96,6 +96,24 @@ export interface InsightsViewDetail extends InsightsViewRef {
   sections: InsightsViewSectionRef[];
 }
 
+/**
+ * One page of a dashboard-family list read, as the `ids` filter path returns it.
+ *
+ * `total` and `ids` are both carried because the failure this exists to catch is
+ * a filter that was parsed and then ignored: the rows a caller recognises would
+ * still be in `content`, and only the envelope's `total` — or the presence of
+ * rows the caller never seeded — says the answer was the whole collection.
+ *
+ * `total` is `number | null` rather than defaulted to 0: a 400 carries no
+ * envelope at all, and "the endpoint refused" must not read as "the endpoint
+ * returned nothing". A 200 whose envelope has no numeric `total` throws in the
+ * reader instead of arriving here as null.
+ */
+export interface IdsFilteredPage extends RawApiResult {
+  total: number | null;
+  ids: string[];
+}
+
 export interface DatasetRef {
   id: string;
   name: string;
@@ -2458,6 +2476,76 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       } catch (err) {
         if (!isNotFoundError(err)) throw err;
       }
+    },
+
+    /**
+     * A list read of one of the two dashboard collections, driven by the `ids`
+     * query filter opik#10201 threaded into their shared query path.
+     *
+     * Through `rawFetch` rather than the SDK's `findDashboards` /
+     * `findInsightsViews` for two reasons, both load-bearing:
+     *
+     * - The pinned generated client has no field for the parameter, so the call
+     *   cannot be expressed through it at 2.4.11 at all.
+     * - The refusal branches ARE the contract. `idsParam` is a raw string, not a
+     *   `string[]`, so a spec can send `not-json` or `["nope"]` — the inputs that
+     *   must answer 400 instead of quietly listing the whole workspace. A typed
+     *   `string[]` argument could only ever send well-formed JSON.
+     *
+     * `paramName` defaults to the collection's own parameter and is overridable
+     * so a spec can prove the OTHER collection's name is ignored rather than
+     * honoured: JAX-RS drops an unknown query param silently, which looks
+     * exactly like a filter that failed to apply.
+     */
+    async findDashboardFamilyByIds(args: {
+      collection: 'dashboards' | 'insights-views';
+      /** The raw ids query value, sent exactly as given. Omitted = no filter. */
+      idsParam?: string;
+      /** Defaults to `dashboard_ids` / `insights_view_ids` per collection. */
+      paramName?: string;
+      name?: string;
+      projectId?: string;
+      filters?: BackendFilter[];
+      size?: number;
+    }): Promise<IdsFilteredPage> {
+      const defaultParam =
+        args.collection === 'dashboards' ? 'dashboard_ids' : 'insights_view_ids';
+      const query = new URLSearchParams({
+        page: '1',
+        size: String(args.size ?? 100),
+      });
+      if (args.idsParam !== undefined) {
+        query.set(args.paramName ?? defaultParam, args.idsParam);
+      }
+      if (args.name !== undefined) query.set('name', args.name);
+      if (args.projectId !== undefined) query.set('project_id', args.projectId);
+      if (args.filters?.length) query.set('filters', JSON.stringify(args.filters));
+
+      const { status, message, json } = await rawFetch(
+        'GET',
+        `/v1/private/${args.collection}`,
+        { query },
+      );
+      if (status !== 200) return { status, message, total: null, ids: [] };
+
+      const page = (json ?? {}) as { total?: unknown; content?: unknown };
+      if (typeof page.total !== 'number') {
+        throw new Error(
+          `findDashboardFamilyByIds(${args.collection}): 200 response carried no numeric ` +
+            "'total' — the envelope is where an ignored filter shows up, so it cannot be assumed.",
+        );
+      }
+      if (!Array.isArray(page.content)) {
+        throw new Error(
+          `findDashboardFamilyByIds(${args.collection}): 200 response carried no 'content' array.`,
+        );
+      }
+      return {
+        status,
+        message,
+        total: page.total,
+        ids: page.content.map((row) => String((row as { id?: unknown }).id ?? '')),
+      };
     },
 
     async createProject(name: string, description?: string): Promise<void> {
