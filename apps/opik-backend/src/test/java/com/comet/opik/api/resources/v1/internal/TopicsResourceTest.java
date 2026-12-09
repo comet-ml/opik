@@ -634,6 +634,7 @@ class TopicsResourceTest {
                 .traceId(traceId)
                 .traceCreatedAt(createdAt)
                 .taskVersion(1)
+                .embedModel(TopicEmbedding.MODEL)
                 .embedDimensions(TopicEmbedding.DIMENSIONS)
                 .text(FIXTURE.traces().texts()[i])
                 .vector(vector(i))
