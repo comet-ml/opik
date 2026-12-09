@@ -104,6 +104,7 @@ public class TopicVectorsTables {
         templateAsync.nonTransaction(connection -> Mono.from(connection.createStatement("""
                 INSERT INTO ai_label_status (workspace_id, project_id, task, trace_id, trace_created_at, task_version,
                     renderer_version, status, retryable, attempt, updated_at)
+                SETTINGS log_comment = 'topics_test:insert_status_at'
                 VALUES (:workspace_id, :project_id, :task, :trace_id, fromUnixTimestamp64Micro(:trace_created_at),
                     :task_version, 1, 'done', false, 1, fromUnixTimestamp64Micro(:updated_at))
                 """)
@@ -129,6 +130,7 @@ public class TopicVectorsTables {
                     fromUnixTimestamp64Micro(toInt64(tupleElement(row, 2))), :task_version, 1, 'done', false, 1,
                     fromUnixTimestamp64Micro(toInt64(tupleElement(row, 3)))
                 FROM (SELECT arrayJoin(arrayZip(:trace_ids, :trace_created_ats, :updated_ats)) AS row)
+                SETTINGS log_comment = 'topics_test:insert_statuses_at'
                 """)
                 .bind("workspace_id", workspaceId)
                 .bind("project_id", projectId.toString())
