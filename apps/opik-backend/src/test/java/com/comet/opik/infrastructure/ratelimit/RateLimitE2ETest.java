@@ -43,6 +43,7 @@ import jakarta.ws.rs.client.Invocation;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.hc.core5.http.HttpStatus;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -103,6 +104,7 @@ class RateLimitE2ETest {
     private static final long SINGLE_TRACING_OPS_LIMIT_VALUE = 3L;
     private static final long SINGLE_TRACING_OPS_DURATION_IN_SECONDS = 1L;
     private static final String IP_RATED_LIMIT_BUCKET_NAME = "ipRated";
+    private static final long LIST_LIMIT_DURATION_IN_SECONDS = 60L;
     public static final String TOO_MANY_REQUESTS_MESSAGEE = "Too Many Requests: %s";
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
@@ -118,6 +120,11 @@ class RateLimitE2ETest {
     private LimitConfig getSpanIdLimit;
     private LimitConfig singleTracingOpsLimit;
     private LimitConfig ipRatedLimit;
+    private final Map<String, LimitConfig> listLimits = Map.of(
+            "getTraces", listLimit("Get-Traces", "get_traces", 2),
+            "mcpGetTraces", listLimit("Mcp-Get-Traces", "mcp_get_traces", 3),
+            "getSpans", listLimit("Get-Spans", "get_spans", 2),
+            "mcpGetSpans", listLimit("Mcp-Get-Spans", "mcp_get_spans", 3));
 
     private final PodamFactory factory = PodamFactoryUtils.newPodamFactory();
 
@@ -182,9 +189,12 @@ class RateLimitE2ETest {
                         .limit(LIMIT)
                         .workspaceLimit(WORKSPACE_LIMIT)
                         .limitDurationInSeconds(LIMIT_DURATION_IN_SECONDS)
-                        .customLimits(Map.of(CUSTOM_LIMIT, customLimit, GET_SPAN_ID_LIMIT, getSpanIdLimit,
-                                SINGLE_TRACING_OPS_LIMIT, singleTracingOpsLimit, ipRatedLimit.userFacingBucketName(),
-                                ipRatedLimit))
+                        .customLimits(Stream.concat(
+                                Map.of(CUSTOM_LIMIT, customLimit, GET_SPAN_ID_LIMIT, getSpanIdLimit,
+                                        SINGLE_TRACING_OPS_LIMIT, singleTracingOpsLimit,
+                                        ipRatedLimit.userFacingBucketName(), ipRatedLimit).entrySet().stream(),
+                                listLimits.entrySet().stream())
+                                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)))
                         .build());
     }
 
@@ -826,6 +836,72 @@ class RateLimitE2ETest {
                         }
                     }
                 });
+    }
+
+    private static LimitConfig listLimit(String headerName, String userFacingBucketName, int limit) {
+        return new LimitConfig(headerName, userFacingBucketName, limit, LIST_LIMIT_DURATION_IN_SECONDS,
+                RandomStringUtils.secure().nextAlphanumeric(32));
+    }
+
+    Stream<Arguments> rateLimit__whenMcpAndOtherClientsListEntities__thenEachHasItsOwnBucket() {
+        return Stream.of(
+                Arguments.of("traces", "getTraces", "mcpGetTraces", true),
+                Arguments.of("traces", "getTraces", "mcpGetTraces", false),
+                Arguments.of("spans", "getSpans", "mcpGetSpans", true),
+                Arguments.of("spans", "getSpans", "mcpGetSpans", false));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    @DisplayName("Rate limit: When MCP and other clients list traces or spans, Then each has its own bucket")
+    void rateLimit__whenMcpAndOtherClientsListEntities__thenEachHasItsOwnBucket(String entity, String bucket,
+            String mcpBucket, boolean mcpFirst) {
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceName = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString(), UUID.randomUUID().toString());
+
+        String projectName = RandomStringUtils.secure().nextAlphanumeric(32);
+        traceResourceClient.createTrace(factory.manufacturePojo(Trace.class).toBuilder()
+                .projectName(projectName)
+                .build(), apiKey, workspaceName);
+
+        LimitConfig limit = listLimits.get(bucket);
+        LimitConfig mcpLimit = listLimits.get(mcpBucket);
+
+        // Spending one bucket to its end leaves the other one whole.
+        if (mcpFirst) {
+            spendBucket(entity, projectName, apiKey, workspaceName, true, mcpLimit, limit);
+            spendBucket(entity, projectName, apiKey, workspaceName, false, limit, mcpLimit);
+        } else {
+            spendBucket(entity, projectName, apiKey, workspaceName, false, limit, mcpLimit);
+            spendBucket(entity, projectName, apiKey, workspaceName, true, mcpLimit, limit);
+        }
+    }
+
+    private void spendBucket(String entity, String projectName, String apiKey, String workspaceName, boolean mcp,
+            LimitConfig charged, LimitConfig untouched) {
+        for (long i = 0; i <= charged.limit(); i++) {
+            var request = client.target("%s/v1/private/%s".formatted(baseURI, entity))
+                    .queryParam("project_name", projectName)
+                    .request()
+                    .accept(MediaType.APPLICATION_JSON_TYPE)
+                    .header(HttpHeaders.AUTHORIZATION, apiKey)
+                    .header(WORKSPACE_HEADER, workspaceName);
+            if (mcp) {
+                request = request.header("X-Opik-Client", "mcp");
+            }
+            try (var response = request.get()) {
+                if (i < charged.limit()) {
+                    assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+                    assertLimitHeaders(response, charged.limit() - i - 1, charged.userFacingBucketName(),
+                            (int) LIST_LIMIT_DURATION_IN_SECONDS, charged);
+                } else {
+                    assertLimitExceeded(response, charged);
+                }
+                assertThat(response.getHeaderString(
+                        RequestContext.REMAINING_LIMIT.formatted(untouched.headerName()))).isNull();
+            }
+        }
     }
 
     private static void assertLimitHeaders(Response response, long expected, String limitBucket, int limitDuration,

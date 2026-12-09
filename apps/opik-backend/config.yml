@@ -987,6 +987,37 @@ rateLimit:
       userFacingBucketName: get_traces
       # Description: Rate limit error message
       errorMessage: "You have exceeded the rate limit for this operation. Please try again later."
+    mcpGetTraces:
+      # Default: 30
+      # Description: how many getTracesByProject queries from the Opik MCP server (requests with the header
+      #   `X-Opik-Client: mcp`) are allowed per workspace in the specified time bucket. Replaces getTraces for those
+      #   requests, so agents and the UI or SDKs don't use up each other's budget. The same default as getTraces:
+      #   MCP gets the budget it could use before, and the UI and SDKs get theirs back.
+      limit: ${RATE_LIMIT_MCP_GET_TRACES_EVENTS_PER_WORKSPACE_LIMIT:-30}
+      # Default: 60
+      # Description: Time bucket size in seconds
+      durationInSeconds: ${RATE_LIMIT_WORKSPACE_EVENTS_DURATION_IN_SEC:-60}
+      # Description: Header name to use for rate limiting
+      headerName: Mcp-Get-Traces
+      # Description: User facing bucket name
+      userFacingBucketName: mcp_get_traces
+      # Description: Rate limit error message
+      errorMessage: "You have exceeded the rate limit for this operation. Please try again later."
+    mcpGetSpans:
+      # Default: 30
+      # Description: how many getSpansByProject queries from the Opik MCP server (requests with the header
+      #   `X-Opik-Client: mcp`) are allowed per workspace in the specified time bucket. Replaces getSpans for those
+      #   requests; the same default as getSpans, for the same reason as mcpGetTraces.
+      limit: ${RATE_LIMIT_MCP_GET_SPANS_EVENTS_PER_WORKSPACE_LIMIT:-30}
+      # Default: 60
+      # Description: Time bucket size in seconds
+      durationInSeconds: ${RATE_LIMIT_WORKSPACE_EVENTS_DURATION_IN_SEC:-60}
+      # Description: Header name to use for rate limiting
+      headerName: Mcp-Get-Spans
+      # Description: User facing bucket name
+      userFacingBucketName: mcp_get_spans
+      # Description: Rate limit error message
+      errorMessage: "You have exceeded the rate limit for this operation. Please try again later."
     getProjectTopics:
       # Default: 60
       # Description: how many getProjectTopics requests are allowed per workspace in the specified time bucket; each

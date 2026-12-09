@@ -93,7 +93,7 @@ class RateLimitInterceptor implements MethodInterceptor {
             limits.put(key, generalLimit);
         }
 
-        for (var limit : rateLimit.value()) {
+        for (var limit : getBuckets(rateLimit)) {
             String bucketName = getBucketName(limit);
             LimitConfig limitConfig = rateLimitConfig.getCustomLimits().get(bucketName);
             if (limitConfig != null) {
@@ -129,6 +129,19 @@ class RateLimitInterceptor implements MethodInterceptor {
         } finally {
             setLimitHeaders(limits, null);
         }
+    }
+
+    private String[] getBuckets(RateLimited rateLimit) {
+        String[] mcpBuckets = rateLimit.mcpValue();
+        boolean mcpConfigured = mcpBuckets.length > 0 && Arrays.stream(mcpBuckets)
+                .allMatch(limit -> rateLimitConfig.getCustomLimits().containsKey(getBucketName(limit)));
+        return mcpConfigured && isMcpRequest() ? mcpBuckets : rateLimit.value();
+    }
+
+    private boolean isMcpRequest() {
+        HttpServletRequest request = httpRequest.get();
+        return request != null
+                && RateLimited.MCP_CLIENT.equalsIgnoreCase(request.getHeader(RateLimited.MCP_CLIENT_HEADER));
     }
 
     /**
