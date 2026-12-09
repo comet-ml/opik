@@ -2,6 +2,7 @@ import {
   builtInLookup,
   builtInsOf,
   catalogEntriesOf,
+  catalogTypeLabel,
   effectivePrices,
   extraFields,
   filterCatalog,
@@ -144,6 +145,15 @@ const API_ENTRIES = [
     prices: rates({ input_price: "1" }),
   }),
 ];
+
+describe("catalogTypeLabel", () => {
+  it("names the four types, and a type a newer backend adds by its own name", () => {
+    expect(
+      ["default", "override", "custom", "alias"].map(catalogTypeLabel),
+    ).toEqual(["Default", "Override", "Custom", "Alias"]);
+    expect(catalogTypeLabel("shared")).toBe("Shared");
+  });
+});
 
 describe("catalogEntriesOf", () => {
   const catalog = catalogEntriesOf(API_ENTRIES);

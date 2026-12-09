@@ -32,6 +32,16 @@ export const CATALOG_TYPE_LABELS: Record<CatalogType, string> = {
   alias: "Alias",
 };
 
+const isCatalogType = (type: string): type is CatalogType =>
+  Object.prototype.hasOwnProperty.call(CATALOG_TYPE_LABELS, type);
+
+// The catalog comes from the backend, which can be newer than this page, so a
+// type it adds later still gets a name.
+export const catalogTypeLabel = (type: string): string =>
+  isCatalogType(type)
+    ? CATALOG_TYPE_LABELS[type]
+    : type.charAt(0).toUpperCase() + type.slice(1);
+
 export const NOT_DEFAULT_TYPE = "not_default";
 export const NOT_DEFAULT_LABEL = "Not default";
 
@@ -71,18 +81,8 @@ export const findBuiltIn = (
   builtIns: BuiltInPrice[],
   model: string,
   provider: string,
-): BuiltInPrice | undefined => {
-  const identity = identityOf({ model, provider });
-  const priceKey = priceKeyOf({ model, provider });
-  const vendorKey = vendorPriceKeyOf({ model, provider });
-  return (
-    builtIns.find((price) => identityOf(price) === identity) ??
-    builtIns.find((price) => priceKeyOf(price) === priceKey) ??
-    (vendorKey
-      ? builtIns.find((price) => priceKeyOf(price) === vendorKey)
-      : undefined)
-  );
-};
+): BuiltInPrice | undefined =>
+  builtInLookup(builtIns)({ model, provider, kind: "fixed" });
 
 export const builtInLookup = (builtIns: BuiltInPrice[]): BuiltInOf => {
   const byIdentity = new Map<string, BuiltInPrice>();

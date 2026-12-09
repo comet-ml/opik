@@ -5,7 +5,7 @@ import type {
   ModelPriceRow,
   PriceField,
 } from "./types";
-import { CATALOG_TYPE_LABELS, findBuiltIn } from "./catalog";
+import { catalogTypeLabel, findBuiltIn } from "./catalog";
 import { isFreeCache } from "./rows";
 import type { CostLineName, UsageHint } from "./spanUsage";
 import { COST_LINE_NAMES, numbersOf, readSpanUsage } from "./spanUsage";
@@ -323,7 +323,7 @@ export const priceTypeOf = (
 export const describePriceType = (tag: PriceTypeTag) => {
   if (tag.kind === "none") return "No price";
   if (tag.kind === "alias") return `Same as ${tag.target}`;
-  return CATALOG_TYPE_LABELS[tag.type];
+  return catalogTypeLabel(tag.type);
 };
 
 const HINT_LABELS: Record<UsageHint, string> = {

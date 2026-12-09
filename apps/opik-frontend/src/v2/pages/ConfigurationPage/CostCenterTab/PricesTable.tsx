@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
 import { COLUMN_PIN_ID, COLUMN_TYPE, ColumnData } from "@/types/shared";
 import {
   ANY_PROVIDER_LABEL,
-  CATALOG_TYPE_LABELS,
+  catalogTypeLabel,
   CatalogEntry,
   PRICE_FIELDS,
   PRICE_LABELS,
@@ -54,7 +54,7 @@ const TypeCell = (context: CellContext<CatalogEntry, unknown>) => {
       tableMetadata={context.table.options.meta}
     >
       <ColoredTag
-        label={CATALOG_TYPE_LABELS[type]}
+        label={catalogTypeLabel(type)}
         variant={TYPE_TAG_VARIANT[type]}
         tooltip={TYPE_DESCRIPTIONS[type]}
         size={getCellTagSize(context, TAG_SIZE_MAP)}
@@ -134,7 +134,7 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
     id: "type",
     label: "Type",
     type: COLUMN_TYPE.category,
-    accessorFn: (entry) => CATALOG_TYPE_LABELS[entry.type],
+    accessorFn: (entry) => catalogTypeLabel(entry.type),
     cell: TypeCell as never,
     size: 100,
   },

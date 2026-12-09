@@ -31,7 +31,7 @@ import {
   ANY_PROVIDER_LABEL,
   BuiltInPrice,
   CACHE_FIELDS,
-  CATALOG_TYPE_LABELS,
+  catalogTypeLabel,
   CatalogEntry,
   CatalogType,
   DrawerValues,
@@ -595,7 +595,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       >
         {!isNew && (
           <ColoredTag
-            label={CATALOG_TYPE_LABELS[type]}
+            label={catalogTypeLabel(type)}
             variant={TYPE_TAG_VARIANT[type]}
             tooltip={TYPE_DESCRIPTIONS[type]}
             size="default"
@@ -612,7 +612,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         )}
       </SheetTopBar>
       <SheetDescription className="sr-only">
-        {CATALOG_TYPE_LABELS[type]} price for {providerLabel}
+        {catalogTypeLabel(type)} price for {providerLabel}
       </SheetDescription>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-6">
         {!isNew && (
