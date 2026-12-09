@@ -5,10 +5,7 @@ import lombok.NonNull;
 
 import javax.annotation.Nullable;
 
-/**
- * The built-in price filed under one key of {@link ModelPriceTable}, with the model name its price file spells it with
- * and the mode it lists. When several names share the key, it's the one whose price the key settled on.
- */
+// When several names share a price key, this is the one whose price the key settled on.
 @Builder(toBuilder = true)
 record BuiltInModelPrice(
         @NonNull String modelName,

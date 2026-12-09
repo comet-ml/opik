@@ -88,7 +88,6 @@ public class ModelPriceTable {
         return modelProviderPrices.get(createModelProviderKey(modelName, provider));
     }
 
-    /** Every key's built-in price, each key once. */
     static Collection<BuiltInModelPrice> builtInPrices() {
         return modelProviderPrices.values();
     }

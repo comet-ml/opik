@@ -21,11 +21,6 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/**
- * Every model an organization can price with: its rows in their saved order, then one default per built-in price key
- * priced with token rates that no row replaces, by provider and model. Each row's type, built-in base and rates come
- * from {@link ModelPriceResolver}, as a span named like the row would be priced.
- */
 @UtilityClass
 public class ModelPriceCatalog {
 

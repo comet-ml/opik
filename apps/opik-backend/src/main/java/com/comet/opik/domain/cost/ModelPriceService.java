@@ -50,10 +50,6 @@ public interface ModelPriceService {
 
     Mono<ModelPriceHistoryPage> findHistory(String organizationId, int page, int size);
 
-    /**
-     * Every model the organization can price with: its rows, then the built-in prices they don't replace, each priced
-     * the way a span of it would be.
-     */
     Mono<CustomModelPriceCatalog> findCatalog(String organizationId);
 
     /**
