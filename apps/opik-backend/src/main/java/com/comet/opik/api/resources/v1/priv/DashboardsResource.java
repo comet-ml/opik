@@ -11,6 +11,7 @@ import com.comet.opik.api.DashboardWidgetQueryRequest;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.filter.DashboardFilter;
 import com.comet.opik.api.filter.FiltersFactory;
+import com.comet.opik.api.resources.v1.priv.validate.ParamsValidator;
 import com.comet.opik.api.sorting.SortingFactoryDashboards;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.DashboardService;
@@ -53,6 +54,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Path("/v1/private/dashboards")
@@ -125,18 +127,26 @@ public class DashboardsResource {
             @QueryParam("size") @Min(1) @DefaultValue("10") int size,
             @QueryParam("name") @Schema(description = "Filter dashboards by name (partial match, case insensitive)") String name,
             @QueryParam("project_id") UUID projectId,
+            @QueryParam("dashboard_ids") @Schema(description = "Filter dashboards by a JSON array of ids, at most "
+                    + DashboardService.FIND_IDS_MAX_SIZE
+                    + ". An empty array returns no dashboards; omit it to skip the filter") String idsQueryParam,
             @QueryParam("sorting") String sorting,
             @QueryParam("filters") String filters) {
 
         String workspaceId = requestContext.get().getWorkspaceId();
         List<SortingField> sortingFields = sortingFactory.newSorting(sorting);
         var dashboardFilters = filtersFactory.newFilters(filters, DashboardFilter.LIST_TYPE_REFERENCE);
+        var ids = Optional.ofNullable(idsQueryParam)
+                .filter(param -> !param.isBlank())
+                .map(ParamsValidator::getIds)
+                .orElse(null);
 
-        log.info("Finding dashboards in workspace '{}', page '{}', size '{}', name '{}', sorting '{}'",
-                workspaceId, page, size, name, sorting);
+        log.info(
+                "Finding dashboards in workspace '{}', page '{}', size '{}', name '{}', project_id '{}', ids '{}', sorting '{}'",
+                workspaceId, page, size, name, projectId, ids, sorting);
 
-        DashboardPage dashboardPage = service.find(page, size, name, projectId, sortingFields, dashboardFilters,
-                DashboardScope.WORKSPACE);
+        DashboardPage dashboardPage = service.find(page, size, name, projectId, ids, sortingFields,
+                dashboardFilters, DashboardScope.WORKSPACE);
 
         log.info("Found '{}' dashboards in workspace '{}'", dashboardPage.total(), workspaceId);
 
