@@ -1,151 +1,105 @@
 package com.comet.opik.infrastructure.auth;
 
-import com.comet.opik.infrastructure.usagelimit.Quota;
 import com.comet.opik.utils.JsonUtils;
+import com.google.common.base.Throwables;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
-import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.lang3.StringUtils;
+import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RBatchReactive;
-import org.redisson.api.RBucketsReactive;
-import org.redisson.api.RMapReactive;
 import org.redisson.api.RedissonReactiveClient;
+import org.redisson.client.codec.StringCodec;
 
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
- * Uses 2 caches:
- * 1. Workspace metadata cache (v2). Data type: Hash. Key pattern: authV2-{apiKey}-{workspaceName},
- *    value: Map with keys 'userName', 'workspaceId', 'workspaceName', 'quotas'
- * 2. Permission access cache (v3). Data type: String. Key pattern: authV3-{apiKey}-{workspaceName}-{permission},
- *    value: userName. Only used when requiredPermissions are specified.
+ * Caches the outcome of authenticating a credential, so that a warm request needs no call to the auth service.
+ * <p>
+ * Two kinds of entries, under the keys built by {@link AuthCacheKeys}, both strings written with their TTL in a
+ * single command:
+ * <ol>
+ * <li>Workspace entry: the resolved caller as JSON.</li>
+ * <li>Permission entry: present when the permission was granted. Only used when requiredPermissions are
+ * specified.</li>
+ * </ol>
  */
+@Slf4j
 @RequiredArgsConstructor
 class AuthCredentialsCacheService implements CacheService {
 
-    private static final String V2_KEY_FORMAT = "authV2-%s-%s";
-    private static final String V3_PERMISSION_KEY_FORMAT = "authV3-%s-%s-%s";
-
-    private static final String USER_NAME_KEY = "userName";
-    private static final String WORKSPACE_ID_KEY = "workspaceId";
-    private static final String WORKSPACE_NAME_KEY = "workspaceName";
-    private static final String QUOTAS_KEY = "quotas";
-    private static final String PERMISSIONS_KEY = "permissions";
-    private static final String DEVICE_ID_KEY = "deviceId";
-
-    private static final Set<String> V2_MAP_FIELDS = Set.of(
-            USER_NAME_KEY,
-            WORKSPACE_ID_KEY,
-            WORKSPACE_NAME_KEY,
-            QUOTAS_KEY,
-            PERMISSIONS_KEY,
-            DEVICE_ID_KEY);
+    private static final String GRANTED = "1";
 
     private final @NonNull RedissonReactiveClient redissonClient;
     private final int ttlInSeconds;
 
     @Override
-    public Optional<AuthCredentials> resolveApiKeyUserAndWorkspaceIdFromCache(
-            @NonNull String apiKey, @NonNull String workspaceName, List<String> requiredPermissions) {
-        if (CollectionUtils.isNotEmpty(requiredPermissions)
-                && !hasAllPermissions(apiKey, workspaceName, requiredPermissions)) {
+    public Optional<AuthCredentials> resolve(@NonNull CredentialType credentialType, @NonNull String credential,
+            @NonNull String workspaceName, List<String> requiredPermissions) {
+        var keys = AuthCacheKeys.of(credentialType, credential, workspaceName, requiredPermissions);
+        Set<String> allKeys = keys.all();
+
+        Map<String, String> entries = withoutCommandDetails(
+                () -> redissonClient.getBuckets(StringCodec.INSTANCE)
+                        .<String>get(allKeys.toArray(String[]::new))
+                        .block());
+        if (entries == null || !entries.keySet().containsAll(allKeys)) {
             return Optional.empty();
         }
-        return resolveFromV2Cache(apiKey, workspaceName);
-    }
-
-    private Optional<AuthCredentials> resolveFromV2Cache(String apiKey, String workspaceName) {
-        String key = getV2Key(apiKey, workspaceName);
-        RMapReactive<String, String> map = redissonClient.getMap(key);
-        return map.getAll(V2_MAP_FIELDS)
-                .blockOptional()
-                .filter(m -> !m.isEmpty())
-                .map(m -> AuthCredentials.builder()
-                        .userName(m.get(USER_NAME_KEY))
-                        .workspaceId(m.get(WORKSPACE_ID_KEY))
-                        .workspaceName(m.get(WORKSPACE_NAME_KEY))
-                        .quotas(getQuotas(m))
-                        .permissions(getPermissions(m))
-                        // Blank for every credential that is not a CIPX device token, and absent for entries
-                        // written before device ids; both mean no device, so they read back the same.
-                        .deviceId(StringUtils.trimToNull(m.get(DEVICE_ID_KEY)))
-                        .build());
-    }
-
-    private boolean hasAllPermissions(String apiKey, String workspaceName, List<String> requiredPermissions) {
-        List<String> requiredPermissionKeys = requiredPermissions.stream()
-                .map(permission -> getV3PermissionKey(apiKey, workspaceName, permission))
-                .toList();
-
-        RBucketsReactive buckets = redissonClient.getBuckets();
-        Map<String, Object> bucketMap = buckets.get(requiredPermissionKeys.toArray(new String[0])).block();
-        if (bucketMap == null) {
-            return false;
+        try {
+            // Unknown properties are ignored, so that an instance still reads the entries a newer one writes
+            // during a rolling upgrade.
+            return Optional.ofNullable(JsonUtils.readValueIgnoringUnknownProperties(
+                    entries.get(keys.workspaceKey()), AuthCredentials.class));
+        } catch (UncheckedIOException unreadable) {
+            // A miss sends the request through full authentication, which then overwrites the entry. The
+            // exception's message quotes the entry, so only its type is logged.
+            log.warn("Ignoring an unreadable auth cache entry, exception '{}'",
+                    unreadable.getCause().getClass().getSimpleName());
+            return Optional.empty();
         }
-        long presentPermissionsCount = requiredPermissionKeys.stream()
-                .map(bucketMap::get)
-                .filter(Objects::nonNull)
-                .count();
-        return presentPermissionsCount == requiredPermissionKeys.size();
     }
 
     @Override
     public void cache(
-            @NonNull String apiKey,
+            @NonNull CredentialType credentialType,
+            @NonNull String credential,
             @NonNull String requestWorkspaceName,
             List<String> requiredPermissions,
             @NonNull AuthCredentials credentials) {
         Duration ttl = Duration.ofSeconds(ttlInSeconds);
-
-        String v2Key = getV2Key(apiKey, requestWorkspaceName);
-        Map<String, String> v2Entry = Map.of(
-                USER_NAME_KEY, credentials.userName(),
-                WORKSPACE_ID_KEY, credentials.workspaceId(),
-                WORKSPACE_NAME_KEY, Optional.ofNullable(credentials.workspaceName()).orElse(requestWorkspaceName),
-                QUOTAS_KEY, JsonUtils.writeValueAsString(Optional.ofNullable(credentials.quotas()).orElse(List.of())),
-                PERMISSIONS_KEY,
-                JsonUtils.writeValueAsString(Optional.ofNullable(credentials.permissions()).orElse(List.of())),
-                DEVICE_ID_KEY, StringUtils.defaultString(credentials.deviceId()));
+        var keys = AuthCacheKeys.of(credentialType, credential, requestWorkspaceName, requiredPermissions);
+        var entry = credentials.toBuilder()
+                .workspaceName(Optional.ofNullable(credentials.workspaceName()).orElse(requestWorkspaceName))
+                .quotas(Optional.ofNullable(credentials.quotas()).orElse(List.of()))
+                .permissions(Optional.ofNullable(credentials.permissions()).orElse(List.of()))
+                .build();
 
         RBatchReactive batch = redissonClient.createBatch();
-        RMapReactive<String, String> v2Map = batch.getMap(v2Key);
-        v2Map.putAll(v2Entry);
-        v2Map.expire(ttl);
-
-        if (CollectionUtils.isNotEmpty(requiredPermissions)) {
-            for (String permission : requiredPermissions) {
-                String permKey = getV3PermissionKey(apiKey, requestWorkspaceName, permission);
-                batch.getBucket(permKey).set(credentials.userName(), ttl);
-            }
+        batch.getBucket(keys.workspaceKey(), StringCodec.INSTANCE).set(JsonUtils.writeValueAsString(entry), ttl);
+        for (String permissionKey : keys.permissionKeys()) {
+            batch.getBucket(permissionKey, StringCodec.INSTANCE).set(GRANTED, ttl);
         }
-
-        batch.execute().block();
-    }
-
-    private String getV2Key(String apiKey, String workspaceName) {
-        return V2_KEY_FORMAT.formatted(apiKey, workspaceName);
-    }
-
-    private String getV3PermissionKey(String apiKey, String workspaceName, String permissionName) {
-        return V3_PERMISSION_KEY_FORMAT.formatted(apiKey, workspaceName, permissionName);
-    }
-
-    private List<Quota> getQuotas(Map<String, String> redisMap) {
-        var rawQuotas = Optional.ofNullable(redisMap.get(QUOTAS_KEY)).orElse("[]");
-        return JsonUtils.readCollectionValue(rawQuotas, List.class, Quota.class);
+        withoutCommandDetails(() -> batch.execute().block());
     }
 
     /**
-     * Absent for entries written before permissions were cached, which read back as no permissions until the
-     * entry expires — the same answer an unpermitted caller gets, so a stale entry withholds rather than grants.
+     * Redisson puts a command's keys and values in its exception messages, so a failure is rethrown naming only
+     * its type, with no message, cause, stack or suppressed exceptions of the original. The stack is the caller's:
+     * the original's is mostly Netty event-loop frames.
      */
-    private List<String> getPermissions(Map<String, String> redisMap) {
-        var rawPermissions = Optional.ofNullable(redisMap.get(PERMISSIONS_KEY)).orElse("[]");
-        return JsonUtils.readCollectionValue(rawPermissions, List.class, String.class);
+    private static <T> T withoutCommandDetails(Supplier<T> redisCall) {
+        try {
+            return redisCall.get();
+        } catch (RuntimeException exception) {
+            Throwable root = Throwables.getRootCause(exception);
+            var stripped = new IllegalStateException(
+                    "Auth cache call failed, exception '%s'".formatted(root.getClass().getName()));
+            throw stripped;
+        }
     }
 }
