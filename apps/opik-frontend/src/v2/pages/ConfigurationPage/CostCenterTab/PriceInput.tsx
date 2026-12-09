@@ -58,7 +58,7 @@ const PriceInput: React.FC<PriceInputProps> = ({
   const title = isSuspicious ? PER_TOKEN_TITLE : WARNING_TITLE;
   const warningsText = warnings.join("\n");
 
-  // The save's check returns these, so the reason the save stopped opens next to the price it is about. Keyed on the
+  // These come from the save's check, so the popover opens by itself to say why the save stopped. Keyed on the
   // text: the drawer hands a new array on every render, which would reopen a popover just closed.
   useEffect(() => {
     if (warningsText) setIsPopupOpen(true);

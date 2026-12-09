@@ -272,8 +272,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const [saveFailure, setSaveFailure] = useState<string>();
   const [isDirty, setIsDirty] = useState(false);
   const [confirming, setConfirming] = useState<"discard" | "remove">();
-  // Looked up by model and provider in the latest catalog, not taken from the entry: an alias entry has no
-  // built-in, but the row can become a fixed price (an override of that built-in) while the drawer is open.
+  // Looked up in the latest catalog, not taken from the entry: the row can turn from an alias into a fixed price
+  // while the drawer is open.
   const identityBuiltIn = useMemo(
     () =>
       entry ? findBuiltIn(builtIns, entry.model, entry.provider) : undefined,
@@ -832,9 +832,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 canonicalPrice(line.value) !== builtInValue;
               const lineProblems = fieldProblems(line.field);
               const lineWarnings = fieldWarnings(line.field);
-              // What the save keeps, not what the box shows: the box opens
-              // filled with the built-in price, which the save leaves out, so
-              // that price reads as built-in until it is changed.
+              // From what the save keeps: a box still showing the built-in price is left
+              // out of it.
               const perToken = describePerToken(
                 savedPrices[line.field],
                 keepsBuiltIn ? inherited : undefined,
