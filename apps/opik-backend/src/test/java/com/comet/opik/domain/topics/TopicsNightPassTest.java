@@ -45,6 +45,7 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -86,6 +87,7 @@ class TopicsNightPassTest {
     private InMemoryMetricReader reader;
     private TopicProjectDAO projectDAO;
     private TopicWorkspaceService workspaceService;
+    private ProjectService projectService;
     private TopicsDiscoveryCandidates candidates;
     private LockService lockService;
     private TopicsNightPass pass;
@@ -108,30 +110,47 @@ class TopicsNightPassTest {
                 .filter(row -> row.runStatus() == null || !row.runStatus().inFlight())
                 .map(row -> new TopicProjectDAO.NightDue(row, deleted.contains(row.projectId())))
                 .toList());
-        when(projectDAO.findProjects(anyString(), any())).thenAnswer(invocation -> invocation
-                .<Collection<UUID>>getArgument(1).stream().map(rows::get).toList());
-        var projectService = mock(ProjectService.class);
-        when(projectService.findByIds(anyString(), any())).thenAnswer(invocation -> invocation
-                .<Set<UUID>>getArgument(1).stream().filter(id -> !deleted.contains(id))
-                .map(id -> Project.builder().id(id).name(RandomStringUtils.secure().nextAlphanumeric(10)).build())
-                .toList());
-
+        projectService = mock(ProjectService.class);
         candidates = mock(TopicsDiscoveryCandidates.class);
-        // As the count: a project with no count in vectors failed its own count and is left out.
-        when(candidates.windowVectors(anyString(), anyCollection(), eq(night))).thenAnswer(invocation -> {
-            counted.add(invocation.getArgument(0));
-            return Mono.just(invocation.<Collection<UUID>>getArgument(1).stream().filter(vectors::containsKey)
-                    .collect(Collectors.toMap(id -> id, vectors::get)));
-        });
-        when(candidates.windowVectors(anyString(), any(UUID.class), eq(night))).thenAnswer(invocation -> Mono
-                .justOrEmpty(vectors.get(invocation.<UUID>getArgument(1))));
         workspaceService = mock(TopicWorkspaceService.class);
-        when(workspaceService.enabledWorkspaceIds(TopicsStage.NIGHTLY)).thenReturn(List.of(workspaceId));
+        enable(List.of(workspaceId));
         var workspaceNames = mock(WorkspaceNameService.class);
         when(workspaceNames.nameOrId(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
         lockService = mock(LockService.class);
         pass = new TopicsNightPass(CONFIG, template, workspaceService, candidates,
                 TopicsMetricsReader.metrics(reader), workspaceNames, projectService, lockService);
+    }
+
+    /** Opts {@code workspaces} in at stage nightly, each with its own workspace-scoped store reads. */
+    private void enable(List<String> workspaces) {
+        doAnswer(invocation -> workspaces).when(workspaceService).enabledWorkspaceIds(TopicsStage.NIGHTLY);
+        workspaces.forEach(this::stubReads);
+    }
+
+    /**
+     * The stores' reads of {@code workspace}, as their queries bind it: they answer only for that workspace and only
+     * with its projects. A count leaves out a project with no count in {@link #vectors}, as its own failed count does.
+     */
+    private void stubReads(String workspace) {
+        doAnswer(invocation -> invocation.<Collection<UUID>>getArgument(1).stream().filter(id -> inWorkspace(id,
+                workspace)).map(rows::get).toList()).when(projectDAO).findProjects(eq(workspace), any());
+        doAnswer(invocation -> invocation.<Set<UUID>>getArgument(1).stream()
+                .filter(id -> inWorkspace(id, workspace) && !deleted.contains(id))
+                .map(id -> Project.builder().id(id).name(RandomStringUtils.secure().nextAlphanumeric(10)).build())
+                .toList()).when(projectService).findByIds(eq(workspace), any());
+        doAnswer(invocation -> {
+            counted.add(workspace);
+            return Mono.just(invocation.<Collection<UUID>>getArgument(1).stream()
+                    .filter(id -> inWorkspace(id, workspace) && vectors.containsKey(id))
+                    .collect(Collectors.toMap(id -> id, vectors::get)));
+        }).when(candidates).windowVectors(eq(workspace), anyCollection(), eq(night));
+        doAnswer(invocation -> Mono.justOrEmpty(inWorkspace(invocation.getArgument(1), workspace)
+                ? vectors.get(invocation.<UUID>getArgument(1))
+                : null)).when(candidates).windowVectors(eq(workspace), any(UUID.class), eq(night));
+    }
+
+    private boolean inWorkspace(UUID projectId, String workspace) {
+        return rows.containsKey(projectId) && workspace.equals(rows.get(projectId).workspaceId());
     }
 
     /** A project of the workspace with a list saved for the night before, and its window count. */
@@ -145,6 +164,21 @@ class TopicsNightPassTest {
         rows.put(projectId, row(workspace, projectId).windowUntil(nightStart.minus(Duration.ofDays(nightsAgo)))
                 .build());
         vectors.put(projectId, count);
+        return projectId;
+    }
+
+    /** A project of the workspace whose list already covers the night. */
+    private UUID savedForTheNight() {
+        var projectId = listed(big());
+        rows.put(projectId, rows.get(projectId).toBuilder().windowUntil(nightStart).build());
+        return projectId;
+    }
+
+    /** A project of the workspace paused by its failures: the last of them just before the night. */
+    private UUID paused() {
+        var projectId = listed(big());
+        rows.put(projectId, rows.get(projectId).toBuilder().failedRuns(CONFIG.getNightly().getPauseFailures())
+                .lastFailedAt(nightStart.minusSeconds(60)).runStatus(TopicProject.RunStatus.FAILED).build());
         return projectId;
     }
 
@@ -187,11 +221,8 @@ class TopicsNightPassTest {
     void plan() {
         var gone = listed(big());
         deleted.add(gone);
-        var saved = listed(big());
-        rows.put(saved, rows.get(saved).toBuilder().windowUntil(nightStart).build());
-        var paused = listed(big());
-        rows.put(paused, rows.get(paused).toBuilder().failedRuns(CONFIG.getNightly().getPauseFailures())
-                .lastFailedAt(nightStart.minusSeconds(60)).runStatus(TopicProject.RunStatus.FAILED).build());
+        var saved = savedForTheNight();
+        var paused = paused();
         var small = listed(small());
         var built = listed(big());
 
@@ -231,7 +262,7 @@ class TopicsNightPassTest {
             + "stale projects does not take both free slots from one with a fresher project")
     void planWhenWorkspacesShareTheSlotsTakesThemInTurn() {
         var other = TopicsTestData.newId().toString();
-        when(workspaceService.enabledWorkspaceIds(TopicsStage.NIGHTLY)).thenReturn(List.of(workspaceId, other));
+        enable(List.of(workspaceId, other));
         var stalest = listed(workspaceId, big(), 5);
         listed(workspaceId, big(), 4);
         listed(workspaceId, big(), 3);
@@ -249,7 +280,7 @@ class TopicsNightPassTest {
             + "free slots it counts two workspaces, queues one project in each, and decides nothing else")
     void planWhenSlotsFillCountsNoOtherWorkspace() {
         var workspaces = IntStream.range(0, 5).mapToObj(i -> TopicsTestData.newId().toString()).toList();
-        when(workspaceService.enabledWorkspaceIds(TopicsStage.NIGHTLY)).thenReturn(workspaces);
+        enable(workspaces);
         workspaces.forEach(workspace -> {
             listed(workspace, big(), 1);
             listed(workspace, big(), 1);
@@ -313,13 +344,13 @@ class TopicsNightPassTest {
             + "nightly nothing is read")
     void planWhenTheReadFailsCountsAFailedNight() {
         listed(big());
-        when(projectDAO.findNightDue(List.of(workspaceId), night, start))
-                .thenThrow(new IllegalStateException(RandomStringUtils.secure().nextAlphanumeric(20)));
+        doThrow(new IllegalStateException(RandomStringUtils.secure().nextAlphanumeric(20))).when(projectDAO)
+                .findNightDue(List.of(workspaceId), night, start);
 
         assertThat(plan(inBudget, 2)).isZero();
         assertThat(sum(reader, "topics.nightly.nights", "outcome", "failed")).isEqualTo(1);
 
-        when(workspaceService.enabledWorkspaceIds(TopicsStage.NIGHTLY)).thenReturn(List.of());
+        enable(List.of());
         assertThat(plan(inBudget, 2)).isZero();
         verify(projectDAO, times(1)).findNightDue(List.of(workspaceId), night, start);
         assertThat(queued).isEmpty();
@@ -404,15 +435,12 @@ class TopicsNightPassTest {
             + "writes no night field; it is refused with the night's skip reason for no list, a deleted project, a "
             + "list that covers the night and a small window, and while a run is in flight")
     void byHand() {
-        var paused = listed(big());
-        rows.put(paused, rows.get(paused).toBuilder().failedRuns(CONFIG.getNightly().getPauseFailures())
-                .lastFailedAt(nightStart.minusSeconds(60)).runStatus(TopicProject.RunStatus.FAILED).build());
+        var paused = paused();
         var listless = TopicsTestData.newId();
         rows.put(listless, row(workspaceId, listless).listRunId(null).build());
         var gone = listed(big());
         deleted.add(gone);
-        var saved = listed(big());
-        rows.put(saved, rows.get(saved).toBuilder().windowUntil(nightStart).build());
+        var saved = savedForTheNight();
         var small = listed(small());
 
         pass.byHand(workspaceId, paused, night, queue).block();
@@ -422,8 +450,9 @@ class TopicsNightPassTest {
         assertRefused(listless, skipped(listless, "no_list"));
         assertRefused(gone, skipped(gone, "deleted"));
         assertRefused(saved, skipped(saved, "already_saved"));
-        assertRefused(small, skipped(small, "small") + ", vectors '%d', minimum '%d'".formatted(vectors.get(small),
-                CONFIG.getRun().getMinVectors()));
+        assertRefused(small,
+                "Project is skipped for the night, project '%s', night '%s', reason 'small', vectors '%d', minimum '%d'"
+                        .formatted(small, night, vectors.get(small), CONFIG.getRun().getMinVectors()));
         assertThatThrownBy(() -> pass.byHand(workspaceId, paused, night, planned -> Mono.empty()).block())
                 .isInstanceOfSatisfying(ConflictException.class, error -> assertThat(message(error))
                         .isEqualTo("Project has a topics run in flight, project '%s'".formatted(paused)));
