@@ -34,6 +34,15 @@ public class ParamsValidator {
         }
     }
 
+    public static Set<UUID> getIds(String idsQueryParam, int maxSize) {
+        var ids = getIds(idsQueryParam);
+        if (ids.size() > maxSize) {
+            throw new BadRequestException(
+                    "Query param ids accepts at most '%d' ids, got '%d'".formatted(maxSize, ids.size()));
+        }
+        return ids;
+    }
+
     public static <T> Set<T> get(String listParamValue, @NonNull Class<T> clazz, @NonNull String paramName) {
         var message = "Invalid query param %s '%s'".formatted(paramName, listParamValue);
         try {

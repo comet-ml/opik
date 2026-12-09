@@ -72,8 +72,8 @@ public class ProjectDashboardsResource {
         log.info("Finding dashboards for project '{}' in workspace '{}', page '{}', size '{}'",
                 projectId, workspaceId, page, size);
 
-        DashboardPage dashboardPage = service.find(page, size, name, projectId, sortingFields, dashboardFilters,
-                DashboardScope.WORKSPACE);
+        DashboardPage dashboardPage = service.find(page, size, name, projectId, null, sortingFields,
+                dashboardFilters, DashboardScope.WORKSPACE);
 
         log.info("Found '{}' dashboards for project '{}' in workspace '{}'", dashboardPage.total(), projectId,
                 workspaceId);

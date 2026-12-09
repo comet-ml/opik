@@ -503,6 +503,8 @@ class CustomModelPriceValidatorTest {
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "cache_write_price", -1),
                         "cache_write_price", Code.CACHE_PRICE_NOT_POSITIVE,
                         "cache_write_price must be above 0; leave it out to keep the built-in cache price"),
+                Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "input_price", 0, "cache_write_price", -1),
+                        "cache_write_price", Code.NEGATIVE_PRICE, "cache_write_price can't be negative"),
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "output_price", "100000.01"),
                         "output_price", Code.PRICE_TOO_HIGH, "output_price is over 100000 per 1M tokens"),
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "input_price", true),
@@ -517,6 +519,27 @@ class CustomModelPriceValidatorTest {
     @MethodSource("invalidRows")
     void validateRejectsAnInvalidRow(Map<String, Object> row, String field, Code code, String message) {
         assertResult(validate(row), rejected(List.of(problem(0, field, code, message))));
+    }
+
+    @Test
+    void validateAcceptsAFreeCachePriceOnARowWithAFreeInputAndBillsItLikeOneLeftOut() {
+        var result = validate(row("model", "gpt-5-mini", "provider", "openai", "kind", "fixed", "input_price", 0,
+                "cache_read_price", 0, "cache_write_price", "0.00"));
+
+        CustomModelPrice leftOut = fixed("gpt-5-mini", "openai", BigDecimal.ZERO, null);
+        CustomModelPrice saved = leftOut.toBuilder()
+                .cacheReadPerMillion(BigDecimal.ZERO)
+                .cacheWritePerMillion(BigDecimal.ZERO)
+                .build();
+        assertResult(result, accepted(List.of(valid(saved))));
+        int promptTokens = RandomUtils.secure().randomInt(2, 1_000_000);
+        Map<String, Integer> usage = Map.of("prompt_tokens", promptTokens,
+                "prompt_tokens_details.cached_tokens", promptTokens / 2);
+        var free = new PricedCost(BigDecimal.ZERO, CostSource.ORGANIZATION);
+        assertPriced(CostService.price("gpt-5-mini", "openai", usage, null, PriceLayers.of("org-1", 1,
+                List.of(saved))), free);
+        assertPriced(CostService.price("gpt-5-mini", "openai", usage, null, PriceLayers.of("org-1", 1,
+                List.of(leftOut))), free);
     }
 
     @Test

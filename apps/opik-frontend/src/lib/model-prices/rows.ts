@@ -125,13 +125,15 @@ export const vendorPriceKeyOf = (
 
 type RowPrices = Partial<Record<PriceField, string | null>>;
 
-// The backend bills a cache rate that a row with a free input leaves out at 0,
-// not at the built-in rate: a cache rate of 0 can't be saved, so this is how a
-// model is made fully free.
+export const isFreeInput = (inputPrice?: string | null) =>
+  canonicalPrice(inputPrice) === "0";
+
+// The backend bills a cache rate that a row with a free input leaves out or
+// sets to 0 at 0, not at the built-in rate.
 export const isFreeCache = (row: RowPrices, field: PriceField) =>
   CACHE_FIELDS.includes(field) &&
-  !canonicalPrice(row[field]) &&
-  canonicalPrice(row.input_price) === "0";
+  ["", "0"].includes(canonicalPrice(row[field])) &&
+  isFreeInput(row.input_price);
 
 export const inheritedPrice = (
   builtIn: BuiltInPrice | undefined,

@@ -14,7 +14,7 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
     spanUserDefinedMetricPythonEnabled: core.serialization.boolean(),
     guardrailsEnabled: core.serialization.boolean(),
     guardrailsValidationsEnabled: core.serialization.boolean(),
-    guardrailsTrainingEnabled: core.serialization.boolean(),
+    guardrailsFineTuningEnabled: core.serialization.boolean(),
     opikAiEnabled: core.serialization.property("opikAIEnabled", core.serialization.boolean()),
     alertsEnabled: core.serialization.boolean(),
     welcomeWizardEnabled: core.serialization.boolean(),
@@ -51,7 +51,7 @@ export declare namespace ServiceTogglesConfig {
         spanUserDefinedMetricPythonEnabled: boolean;
         guardrailsEnabled: boolean;
         guardrailsValidationsEnabled: boolean;
-        guardrailsTrainingEnabled: boolean;
+        guardrailsFineTuningEnabled: boolean;
         opikAIEnabled: boolean;
         alertsEnabled: boolean;
         welcomeWizardEnabled: boolean;

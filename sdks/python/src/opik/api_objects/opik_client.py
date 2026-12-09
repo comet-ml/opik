@@ -5,6 +5,7 @@ import functools
 import json
 import logging
 import threading
+import warnings
 import weakref
 from typing import (
     Any,
@@ -1402,8 +1403,7 @@ class Opik:
 
         Args:
             name: The name of the dashboard.
-            type: The dashboard type, either ``"multi_project"`` or ``"experiments"``.
-                Determines which widget types are allowed.
+            type: Deprecated and ignored. Any widget fits any dashboard.
             description: An optional description of the dashboard.
             project_name: For a project-scoped dashboard, the project name. If it does
                 not exist it will be created. Ignored when ``project_id`` is provided.
@@ -1426,12 +1426,17 @@ class Opik:
                 dashboard_validation.as_section_dicts(sections)
             )
 
-        dashboard_type = getattr(type, "value", type)
+        if type is not None:
+            warnings.warn(
+                "The `type` argument of create_dashboard() is deprecated and ignored: "
+                "any widget fits any dashboard. It will be removed in a future version.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+
         for section in section_dicts:
             for widget in section.get("widgets", []):
-                dashboard_validation.validate_widget_for_dashboard(
-                    widget, dashboard_type
-                )
+                dashboard_validation.validate_widget(widget)
                 if project_id is not None:
                     dashboard_validation.inject_project_id(widget, project_id)
                 elif project_name is None:
@@ -1448,7 +1453,6 @@ class Opik:
         response = self._rest_client.dashboards.create_dashboard(
             name=name,
             config=config,
-            type=dashboard_type,
             description=description,
             project_id=project_id,
             project_name=project_name,
