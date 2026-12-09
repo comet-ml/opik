@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { HttpStatusCode } from "axios";
@@ -70,11 +70,15 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
   });
 
   const { reset, setError, clearErrors } = form;
+  // A refused file's problems, kept apart from the form's errors: the schema only sees that no file
+  // is attached, and its "required" would replace them on the next submit.
+  const [pickErrors, setPickErrors] = useState<string[] | undefined>();
 
   // The same panel instance is reused, so it re-seeds every time it opens.
   useEffect(() => {
     if (!open) return;
     reset({ name: "", description: "", prompt: "", file: undefined });
+    setPickErrors(undefined);
   }, [open, reset]);
 
   const file = form.watch("file");
@@ -88,13 +92,10 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
         shouldValidate: Boolean(picked),
         shouldDirty: true,
       });
-      if (errors) {
-        setError("file", { message: errors.join("\n") });
-      } else {
-        clearErrors("file");
-      }
+      setPickErrors(errors);
+      clearErrors("file");
     },
-    [form, setError, clearErrors],
+    [form, clearErrors],
   );
   const { handleFileSelect, isValidating } = useLatestFilePick(applyPick);
 
@@ -269,7 +270,10 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
                     <FormControl>
                       <TrainingDatasetDropzone
                         file={file}
-                        errors={fileError ? fileError.split("\n") : undefined}
+                        errors={
+                          pickErrors ??
+                          (fileError ? fileError.split("\n") : undefined)
+                        }
                         onFileSelect={handleFileSelect}
                         disabled={isSubmitting}
                       />
