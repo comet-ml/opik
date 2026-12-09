@@ -13,6 +13,7 @@ import {
   formatTrainingDataset,
   getAttemptsInTraining,
   getPoliciesUsingModel,
+  getTrainingRunSteps,
   isModelTraining,
   isModelUsable,
 } from "./guardrail-models";
@@ -161,5 +162,58 @@ describe("getAttemptsInTraining", () => {
     expect(getAttemptsInTraining(first, runs)).toBe(2);
     expect(getAttemptsInTraining(second, runs)).toBe(2);
     expect(getAttemptsInTraining(other, runs)).toBe(1);
+  });
+});
+
+describe("getTrainingRunSteps", () => {
+  const stages = (r: GuardrailTrainingRun) =>
+    getTrainingRunSteps(r).map(({ key, status, detail, submitted }) => ({
+      key,
+      status,
+      detail,
+      submitted,
+    }));
+
+  it("puts the live line under the stage the run is in", () => {
+    expect(
+      stages(
+        run("run-1", GUARDRAIL_TRAINING_RUN_STATUS.QUEUED, {
+          metadata: {
+            submitted_at: "2026-12-01T10:00:01Z",
+            detail: "waiting in the queue",
+          },
+        }),
+      ),
+    ).toEqual([
+      { key: "dataset", status: "done" },
+      {
+        key: "queue",
+        status: "active",
+        detail: "Waiting in the queue",
+        submitted: true,
+      },
+      { key: "training", status: "pending" },
+      { key: "ready", status: "pending" },
+    ]);
+
+    expect(
+      stages(
+        run("run-1", GUARDRAIL_TRAINING_RUN_STATUS.RUNNING, {
+          metadata: { detail: "Training: epoch 2 of 3" },
+        }),
+      ).map(({ status, detail }) => [status, detail]),
+    ).toEqual([
+      ["done", undefined],
+      ["done", undefined],
+      ["active", "Training: epoch 2 of 3"],
+      ["pending", undefined],
+    ]);
+  });
+
+  it("does not call a run queued on opik-inference before it accepted it", () => {
+    const [, queue] = getTrainingRunSteps(
+      run("run-1", GUARDRAIL_TRAINING_RUN_STATUS.QUEUED),
+    );
+    expect(queue).toMatchObject({ status: "active", submitted: false });
   });
 });

@@ -54,6 +54,7 @@ import TrainingRunStatusPill from "@/v2/pages-shared/guardrails/GuardrailModel/T
 import WarningCallout from "@/v2/pages-shared/guardrails/WarningCallout";
 import TrainingRunsList from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingRunsList";
 import TrainingRunDataset from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingRunDataset";
+import TrainingRunProgress from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingRunProgress";
 import DeleteGuardrailModelDialog from "@/v2/pages-shared/guardrails/GuardrailModelPanel/DeleteGuardrailModelDialog";
 import RetrainGuardrailModelDialog from "@/v2/pages-shared/guardrails/GuardrailModelPanel/RetrainGuardrailModelDialog";
 import {
@@ -267,10 +268,19 @@ const GuardrailModelPanel: React.FunctionComponent<
               <TrainingRunStatusPill run={model.latest_run} />
             )}
           </div>
-          {!isUsable && (
-            <Description className="mt-1 block">
-              A rule can use the model once a training completes.
-            </Description>
+          {isTraining && model.latest_run ? (
+            // The run in flight, stage by stage, first: it is what the model is waiting on.
+            <TrainingRunProgress
+              run={model.latest_run}
+              isRetrain={isUsable}
+              className="mt-4"
+            />
+          ) : (
+            !isUsable && (
+              <Description className="mt-1 block">
+                A rule can use the model once a training completes.
+              </Description>
+            )
           )}
 
           <Separator className="my-4" />
@@ -404,17 +414,23 @@ const GuardrailModelPanel: React.FunctionComponent<
 
           <Separator className="my-4" />
 
-          <h2 className="comet-title-xs">Serving run</h2>
-          {model.serving_run ? (
-            // The data it trained on, and the file itself; the run's dates are in the list below.
-            <TrainingRunDataset run={model.serving_run} className="mt-2" />
-          ) : (
-            <Description className="mt-1 block">
-              No training has completed yet.
-            </Description>
-          )}
+          {/* Left out while the first training is in flight: the card above already says the
+              model serves once it completes. */}
+          {(model.serving_run || !isTraining) && (
+            <>
+              <h2 className="comet-title-xs">Serving run</h2>
+              {model.serving_run ? (
+                // The data it trained on, and the file itself; the run's dates are in the list below.
+                <TrainingRunDataset run={model.serving_run} className="mt-2" />
+              ) : (
+                <Description className="mt-1 block">
+                  No training has completed yet.
+                </Description>
+              )}
 
-          <Separator className="my-4" />
+              <Separator className="my-4" />
+            </>
+          )}
 
           <h2 className="comet-title-xs">Training runs</h2>
           {open && (

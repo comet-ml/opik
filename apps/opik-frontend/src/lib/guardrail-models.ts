@@ -6,7 +6,7 @@ import {
   GuardrailTrainingRun,
   GuardrailTypes,
 } from "@/types/guardrails";
-import { formatCount } from "@/lib/utils";
+import { capitalizeFirstLetter, formatCount } from "@/lib/utils";
 import { formatFileSize } from "@/lib/file";
 
 /** A run that has not ended: the one the poll follows, and the one a retrain waits for. */
@@ -113,4 +113,51 @@ export const getAttemptsInTraining = (
       )
       .map((candidate) => candidate.attempt),
   );
+};
+
+export type TrainingRunStepStatus = "done" | "active" | "pending";
+
+export type TrainingRunStep = {
+  key: "dataset" | "queue" | "training" | "ready";
+  status: TrainingRunStepStatus;
+  /** When the stage was reached, when the backend recorded it. */
+  at?: string;
+  /** The line opik-inference reported last, under the stage it describes. */
+  detail?: string;
+  /** For the queue stage: opik-inference has accepted the run. */
+  submitted?: boolean;
+};
+
+/**
+ * The stages of a run in flight, each read off a field the backend recorded rather than off the
+ * clock: uploaded when the run exists, queued once opik-inference accepted it (`submitted_at`),
+ * training once its status says so (`started_at` for when). Ready stays ahead: once the run ends,
+ * it is no longer in flight and the runs list takes over.
+ */
+export const getTrainingRunSteps = (
+  run: GuardrailTrainingRun,
+): TrainingRunStep[] => {
+  const metadata = run.metadata;
+  const isRunning = run.status === GUARDRAIL_TRAINING_RUN_STATUS.RUNNING;
+  const detail = metadata?.detail
+    ? capitalizeFirstLetter(metadata.detail)
+    : undefined;
+
+  return [
+    { key: "dataset", status: "done", at: run.created_at },
+    {
+      key: "queue",
+      status: isRunning ? "done" : "active",
+      at: metadata?.submitted_at,
+      submitted: isRunning || Boolean(metadata?.submitted_at),
+      ...(!isRunning && detail && { detail }),
+    },
+    {
+      key: "training",
+      status: isRunning ? "active" : "pending",
+      at: metadata?.started_at,
+      ...(isRunning && detail && { detail }),
+    },
+    { key: "ready", status: "pending" },
+  ];
 };
