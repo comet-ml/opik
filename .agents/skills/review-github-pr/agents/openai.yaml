@@ -1,0 +1,6 @@
+interface:
+  display_name: "review-github-pr"
+  short_description: "Review an Opik pull request"
+  default_prompt: "Use $review-github-pr on <PR number or URL>."
+policy:
+  allow_implicit_invocation: false

@@ -7,6 +7,7 @@ from typing import Any, Iterable, List, Optional
 
 from opik.evaluation import preprocessing
 from opik.evaluation.metrics.base_metric import BaseMetric
+from opik.evaluation.metrics.heuristics import _text_normalization
 from opik.evaluation.metrics.score_result import ScoreResult
 
 # Up to four words of any kind between an injection verb and what it targets, as
@@ -173,21 +174,34 @@ class PromptInjection(BaseMetric):
             re.compile(pat, re.IGNORECASE)
             for pat in (_INJECTION_PATTERNS if patterns is None else patterns)
         ]
+        # Cleaned like the output in score(), so a keyword that contains a
+        # format character still matches; one made only of them is dropped.
         self._keywords = [
-            kw.lower()
+            _text_normalization.reveal_hidden_text(kw).lower()
             for kw in (_SUSPICIOUS_KEYWORDS if keywords is None else keywords)
+            if _text_normalization.reveal_hidden_text(kw) or not kw
         ]
 
     def score(self, output: str, **ignored_kwargs: Any) -> ScoreResult:
-        processed = preprocessing.normalize_text(output)
-        if not processed.strip():
+        processed = preprocessing.normalize_text(
+            _text_normalization.reveal_hidden_text(output)
+        )
+        uncleaned = preprocessing.normalize_text(output)
+        if not processed.strip() and not uncleaned.strip():
             return ScoreResult(
                 value=0.0, name=self.name, reason="Empty output", metadata={}
             )
 
+        # Patterns are regexes, so they are not cleaned like keywords: removing
+        # a format character could break one (a character class, say), and one
+        # written with an escape such as "\u200c" would still never match the
+        # cleaned text. Each is also checked against the uncleaned text, so the
+        # cleanup only adds matches.
         matches: List[str] = []
         for pattern in self._patterns:
-            if pattern.search(processed):
+            if pattern.search(processed) or (
+                uncleaned != processed and pattern.search(uncleaned)
+            ):
                 matches.append(pattern.pattern)
 
         keyword_hits = [kw for kw in self._keywords if kw in processed.lower()]

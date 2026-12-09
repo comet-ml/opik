@@ -3,10 +3,15 @@ import useAppStore from "@/store/AppStore";
 const EVENT_PREFIX = "opik_";
 
 export const OpikEvent = {
-  ONBOARDING_INTENT_SELECTED: "opik_onboarding_intent_selected",
   ONBOARDING_AGENT_NAME_SUBMITTED: "opik_onboarding_agent_name_submitted",
   ONBOARDING_FIRST_TRACE_RECEIVED: "opik_onboarding_first_trace_received",
   ONBOARDING_SKIPPED: "opik_onboarding_skipped",
+  ONBOARDING_PROMPT_ACTION: "opik_onboarding_prompt_action",
+  ONBOARDING_API_KEY_COPIED: "opik_onboarding_api_key_copied",
+  ONBOARDING_TAB_CHANGED: "opik_onboarding_tab_changed",
+  ONBOARDING_BACK_CLICKED: "opik_onboarding_back_clicked",
+  ONBOARDING_EXPLORE_CLICKED: "opik_onboarding_explore_clicked",
+  ONBOARDING_DEMO_PROJECT_CLICKED: "opik_onboarding_demo_project_clicked",
   MOBILE_ONBOARDING_ABANDONED: "opik_mobile_onboarding_abandoned",
   MOBILE_ONBOARDING_EMAIL_SENT: "opik_mobile_onboarding_email_sent",
   EVAL_SUITE_UI_CONFIGURED: "opik_eval_suite_ui_configured",
@@ -56,13 +61,11 @@ export const OpikEvent = {
   DASHBOARD_EDIT_IN_OLLIE_CLICKED: "opik_dashboard_edit_in_ollie_clicked",
   DASHBOARD_OLLIE_WIDGET_REMOVED: "opik_dashboard_ollie_widget_removed",
   DASHBOARD_OLLIE_WIDGET_LOAD_FAILED: "opik_dashboard_ollie_widget_load_failed",
-  DASHBOARD_WITH_OLLIE_WIDGETS_OPENED:
-    "opik_dashboard_with_ollie_widgets_opened",
   DASHBOARD_VIEW_WIDGET_REMOVED: "opik_dashboard_view_widget_removed",
   DASHBOARD_VIEW_WIDGET_LOAD_FAILED: "opik_dashboard_view_widget_load_failed",
   DASHBOARD_VIEW_WIDGET_VERSION_CHANGED:
     "opik_dashboard_view_widget_version_changed",
-  DASHBOARD_WITH_VIEW_WIDGETS_OPENED: "opik_dashboard_with_view_widgets_opened",
+  DASHBOARD_OPENED: "opik_dashboard_opened",
   ANNOTATION_QUEUE_VIEW_OLLIE_CLICKED:
     "opik_annotation_queue_view_ollie_clicked",
   ANNOTATION_QUEUE_VIEW_FAILED: "opik_annotation_queue_view_failed",

@@ -1,13 +1,13 @@
 ---
 headline: Rules
-og:description: The five rule types available in Opik guardrails — PII, topic, prompt
-  injection, LLM judge, and custom classifier — what each one checks and what you configure.
+og:description: The four rule types available in Opik guardrails — PII, topic, prompt
+  injection, and LLM judge — what each one checks and what you configure.
 og:site_name: Opik Documentation
 og:title: Rules for LLM Guardrails - Opik
 title: Rules
 ---
 
-A **rule** is one check, configured. This page covers the five rule types Opik offers: what each one detects, what you configure on it, and what it needs in order to run.
+A **rule** is one check, configured. This page covers the four rule types Opik offers: what each one detects, what you configure on it, and what it needs in order to run.
 
 You put PII, Topic, and prompt injection rules into a [policy](/guardrails/policies) in the Opik UI, and your application runs that policy by name. Configuration lives in Opik; your code only calls `validate`.
 
@@ -36,23 +36,22 @@ except exceptions.GuardrailValidationFailed as e:
 The call is blocking, since the whole point is to stop your application before it returns a response you would not want a user to see.
 
 <Tip>
-  See [Policies](/guardrails/policies) for creating a policy, combining several of them, and enforcing one across
-  every application in the workspace.
+  See [Policies](/guardrails/policies) for creating a policy, combining several of them, and making one global so
+  every guardrail built from stored policies runs it.
 </Tip>
 
 <Note>
   PII, Topic, and prompt injection rules, and the policies that hold them, are checked by Opik itself and are
-  available on the Enterprise plan of Opik Cloud. The LLM judge rule runs in the SDK, and the custom classifier rule
-  runs on a self-hosted [guardrails server](/guardrails/server).
+  available on the Enterprise plan of Opik Cloud. The LLM judge rule runs in the SDK.
 </Note>
 
-## The five rule types
+## The four rule types
 
 Providers like OpenAI or Anthropic already block the most universal risks, such as harmful or malicious content. Opik's rules cover the residual risks, which tend to be specific to your product and need configuring in more detail.
 
 Each rule picks the method that gives the best balance of accuracy, latency, and cost for its problem — a small language model answering focused questions for personal data, topics, and injection detection, a full LLM for nuanced judgement.
 
-PII, Topic, and prompt injection rules are configured in a policy: switch the rule on and fill in its fields. The LLM judge and custom classifier rules are [defined in code](#defining-rules-in-code).
+PII, Topic, and prompt injection rules are configured in a policy: switch the rule on and fill in its fields. The LLM judge rule is [defined in code](#defining-rules-in-code).
 
 ### PII
 
@@ -60,9 +59,9 @@ Detects sensitive personal information such as names, addresses, email addresses
 
 **What you configure**
 
-- **Personal data to block** — which categories to look for: credit card numbers, phone numbers, email addresses, bank account numbers (IBAN), IP addresses, vehicle registration plates, postal addresses, person names, cryptocurrency wallet addresses, medical license numbers, and URLs.
+- **Personal data to block** — which categories to look for: person names, email addresses, phone numbers, postal addresses, credit and debit card numbers, IBANs, IP addresses, URLs, cryptocurrency wallet addresses, and US medical license numbers (such as DEA numbers). Values are detected in any format, such as digits separated by spaces or dots, or spelled out in words.
 
-_Each category is one yes-or-no question to a small language model._
+_Values whose format can be confirmed exactly, such as an email address, a web link, an IP address, a card number or an IBAN with valid check digits, a Bitcoin or Litecoin address with a valid checksum, or an Ethereum address, fail the check at once. Otherwise each category is one yes-or-no question to a small language model._
 
 ### Topic
 
@@ -92,7 +91,7 @@ Checks text against a rule you describe in plain language. Because a full LLM do
 **What you configure**
 
 - **Instructions** — the rule, in your own words. For example: "The text must not provide medical advice, diagnoses, or dosage recommendations."
-- **Model** — which model judges. It must be available through an LLM provider configured under [AI Providers](/administration/workspace-settings/ai_providers).
+- **Model** — which model judges. It must be available through an LLM provider configured under [AI Providers](/administration/workspace-settings/ai_providers). Use the model's full name, such as `claude-haiku-4-5-20251001` rather than the `claude-haiku-4-5` alias: a model name Opik does not support, or a provider with no key configured, makes the check fail closed.
 
 <Note>
   The judge runs inline and adds latency to every call it guards, so prefer a fast, small model from your provider's
@@ -104,26 +103,14 @@ The SDK runs this rule itself. Its model call is recorded as a nested LLM span u
 
 _This guardrail relies on a large language model, and is best suited to complex checks where accuracy matters more than latency._
 
-### Custom classifier
-
-Runs a [model you fine-tuned yourself](/guardrails/custom-guardrails) — a check that answers one yes-or-no question specific to your product, such as whether a reply is off-brand. The [guardrails server](/guardrails/server) trains it on your labeled examples and serves it.
-
-**What you configure**
-
-- **Model** — which of your models to run.
-- **Threshold** — the score at or above which the rule fails.
-
-See [Custom models](/guardrails/custom-guardrails) for how to fine-tune one.
-
-_This guardrail relies on a small language model fine-tuned on your own labeled examples._
-
 ## Handling a failure
 
 A failing guardrail raises an exception, and your application code needs to handle it — retry, fall back to a safe default, or return an error, whichever suits the situation.
 
 <Warning>
   Guardrails fail closed. If a check cannot be evaluated (for example Opik is unreachable, the request times out,
-  guardrails are not available in the workspace, or an LLM judge provider call fails),
+  guardrails are not available in the workspace, the text is over the [length limit](#limits), or an LLM judge
+  provider call fails),
   `validate` raises `opik.exceptions.GuardrailValidationError` rather than letting the text through. This exception subclasses `GuardrailValidationFailed`, so an existing
   `except GuardrailValidationFailed` block also stops the request. Structure your code so the protected path only
   proceeds when `validate` returns successfully.
@@ -131,7 +118,7 @@ A failing guardrail raises an exception, and your application code needs to hand
 
 ### Streaming responses and long inputs
 
-Call `guardrail.validate` repeatedly to check a response chunk by chunk, or to check parts of a long input separately. The results are added as additional spans on the same trace.
+Call `guardrail.validate` repeatedly to check a response chunk by chunk, or to check parts of a long input separately. A text over the [length limit](#limits) has to be checked in parts. The results are added as additional spans on the same trace.
 
 ```python wordWrap
 for chunk in response:
@@ -153,13 +140,14 @@ To see how often each guardrail is failing over time, open the **Metrics** secti
 
 ## Limits
 
+- PII, Topic, and prompt injection rules check a text of up to 16,384 characters, counted on the text's JSON encoding: a quote, backslash, or line break counts as 2 characters, and any other control or non-ASCII character as 6 (an emoji as 12). That is about 16,380 characters of English text, about 2,730 of text in Cyrillic, Greek, Hebrew, Arabic, Chinese, or Japanese, and about 1,365 emoji. A longer text is rejected rather than cut, so the guardrail fails closed.
 - A Topic rule takes up to 254 topics in each list, each up to 256 characters.
 - A guardrail checks at most 32 PII, Topic, and prompt injection rules, counting those it takes from policies.
 - Together those rules can ask the model at most 64 questions: one for each PII class, one for each topic list, and one for prompt injection. A guardrail that needs more is rejected before any check runs.
 
 ## Defining rules in code
 
-Rules can also be listed inline instead of stored in a policy. This is handy for a quick experiment or a check that only one script cares about, and it is how the LLM judge and custom classifier rules are used.
+Rules can also be listed inline instead of stored in a policy. This is handy for a quick experiment or a check that only one script cares about, and it is how the LLM judge rule is used.
 
 <Warning>
   Rules defined this way are invisible to everyone else and can only be changed by editing and redeploying your
@@ -187,11 +175,10 @@ Each rule type has a matching class, taking the same settings the UI exposes:
 
 | Rule | Class | Arguments |
 | --- | --- | --- |
-| PII | `PII` | `entities` (any of `CREDIT_CARD`, `PHONE_NUMBER`, `EMAIL_ADDRESS`, `IBAN_CODE`, `IP_ADDRESS`, `NRP`, `LOCATION`, `PERSON`, `CRYPTO`, `MEDICAL_LICENSE`, `URL`) |
+| PII | `PII` | `entities` (any of `PERSON`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `LOCATION`, `CREDIT_CARD`, `IBAN_CODE`, `IP_ADDRESS`, `URL`, `CRYPTO`, `MEDICAL_LICENSE` (US)) |
 | Topic | `Topic` | `restricted_topics`, `allowed_topics` |
 | Prompt injection | `PromptInjection` | none |
 | LLM judge | `LLMJudge` | `name`, `instructions`, `model` |
-| Custom classifier | `CustomGuardrail` | `model_name`, `threshold` |
 
 ### Upgrading from guards
 
@@ -204,18 +191,13 @@ Earlier SDK versions called rules _guards_ and ran PII, Topic, and prompt inject
 | `PII(blocked_entities=[...], threshold=..., language=...)` | `PII(entities=[...])` |
 | `Topic(restricted_topics=[...], allowed_topics=[...], threshold=...)` | `Topic(restricted_topics=[...], allowed_topics=[...])` |
 | `PromptInjection(threshold=...)` | `PromptInjection()` |
+| `CustomGuardrail(...)` | Removed: the SDK has no custom classifier rule |
 
-`LLMJudge` and `CustomGuardrail` take the same arguments as before. `Guardrail.from_stored_policies(names=[...])` is unchanged.
+`LLMJudge` takes the same arguments as before. `Guardrail.from_stored_policies(names=[...])` is unchanged.
 
 ## Manual guardrails
 
-For a check that fits none of the five rule types — a one-off heuristic, or a business rule that is genuinely just code — you can run it yourself and log the result to Opik directly. No rule class and no guardrails server are involved.
-
-<Tip>
-  This is different from a [custom model](/guardrails/custom-guardrails), which Opik fine-tunes and serves for you.
-  Reach for a manual guardrail for a one-off heuristic; fine-tune a model once that same check needs to run fast and
-  consistently at high volume.
-</Tip>
+For a check that fits none of the four rule types — a one-off heuristic, or a business rule that is genuinely just code — you can run it yourself and log the result to Opik directly. No rule class is involved.
 
 <AccordionGroup>
   <Accordion title="Example: blocking competitor mentions">
@@ -265,7 +247,7 @@ For a check that fits none of the five rule types — a one-off heuristic, or a 
             "project_name": opik_client._project_name,
             "entity_id": trace_id,
             "secondary_id": guardrail_span.id,
-            "name": "TOPIC", # Supports either "TOPIC" or "PII"
+            "name": "TOPIC", # One of "TOPIC", "PII", "PROMPT_INJECTION", "LLM_JUDGE", "CUSTOM_CLASSIFIER"
             "result": guardrail_result,
             "config": {"blocked_brands": competitor_brands},
             "details": output,
@@ -305,7 +287,7 @@ The guardrail spans appear alongside your traces just like the built-in rules, s
   <Card title="Policies" href="/guardrails/policies" icon="fa-regular fa-list-check">
     Group these rules into a named policy your application references.
   </Card>
-  <Card title="Custom models" href="/guardrails/custom-guardrails" icon="fa-regular fa-brain">
-    Fine-tune a model for a check none of the built-in rule types cover.
+  <Card title="Guardrails overview" href="/guardrails/overview" icon="fa-regular fa-circle-info">
+    Understand when to use guardrails versus online evaluation.
   </Card>
 </CardGroup>

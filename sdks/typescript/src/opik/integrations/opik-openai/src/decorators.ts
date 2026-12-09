@@ -100,11 +100,14 @@ const wrapMethod = <T extends GenericMethod>(
       const wrappedPromise = res
         .then((result) => {
           if (isAsyncIterable(result)) {
-            return wrapAsyncIterable(
+            return keepStream(
               result,
-              rootTracer,
-              hasUserProvidedParent,
-              observationData
+              wrapAsyncIterable(
+                result,
+                rootTracer,
+                hasUserProvidedParent,
+                observationData
+              )
             );
           }
 
@@ -141,7 +144,7 @@ const wrapMethod = <T extends GenericMethod>(
           throw err;
         });
 
-      return wrappedPromise;
+      return keepWithResponse(res, wrappedPromise);
     }
 
     return res as ReturnType<T>;
@@ -149,6 +152,58 @@ const wrapMethod = <T extends GenericMethod>(
     handleError(error as Error, rootTracer, observationData);
     throw error;
   }
+};
+
+type WithResponse = () => Promise<{
+  response: Response;
+  request_id?: string | null;
+}>;
+
+// OpenAI methods return an APIPromise, whose `withResponse()` gives the raw
+// HTTP response next to the data. `.then()` returns a plain Promise without
+// it, so add it back on the traced promise.
+const keepWithResponse = <P extends Promise<unknown>>(
+  original: Promise<unknown> & { withResponse?: WithResponse },
+  traced: P
+): P => {
+  const withResponse = original.withResponse?.bind(original);
+  if (!withResponse) {
+    return traced;
+  }
+
+  return Object.assign(traced, {
+    withResponse: async () => {
+      const [data, { response, request_id }] = await Promise.all([
+        traced,
+        withResponse(),
+      ]);
+      return { data, response, request_id };
+    },
+  });
+};
+
+type StreamClass = new (
+  iterator: () => AsyncIterator<unknown>,
+  controller: AbortController
+) => AsyncIterable<unknown>;
+
+// `create({ stream: true })` resolves to an OpenAI `Stream`, which also has
+// `controller`, `tee()` and `toReadableStream()`. Return a stream of the same
+// class that reads the traced chunks, so those keep working and stay traced.
+const keepStream = (
+  original: AsyncIterable<unknown>,
+  traced: AsyncIterable<unknown>
+): AsyncIterable<unknown> => {
+  const { controller, tee } = original as {
+    controller?: unknown;
+    tee?: unknown;
+  };
+  if (!(controller instanceof AbortController) || typeof tee !== "function") {
+    return traced;
+  }
+
+  const OpenAIStream = original.constructor as StreamClass;
+  return new OpenAIStream(() => traced[Symbol.asyncIterator](), controller);
 };
 
 type ChunkUsage =

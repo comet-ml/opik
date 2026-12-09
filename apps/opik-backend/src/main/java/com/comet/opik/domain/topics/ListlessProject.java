@@ -16,6 +16,6 @@ import java.util.UUID;
 @Builder(toBuilder = true)
 public record ListlessProject(@NonNull String workspaceId, @NonNull UUID projectId,
         @Nullable Instant backfillStartedAt, @Nullable Instant backfillDrainedAt, long backfillTracesTotal,
-        long backfillTracesDone, int failedRuns, @Nullable Instant firstFailedAt, @Nullable Instant runFinishedAt,
+        long backfillTracesDone, int failedRuns, @Nullable Instant runFinishedAt,
         @Nullable Instant vectorsCheckedAt) {
 }

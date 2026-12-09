@@ -12,10 +12,12 @@ export enum GuardrailResult {
 }
 
 export enum PiiSupportedEntities {
+  BANK_ACCOUNT = "BANK_ACCOUNT",
   CREDIT_CARD = "CREDIT_CARD",
   CRYPTO = "CRYPTO",
   DATE_TIME = "DATE_TIME",
   EMAIL_ADDRESS = "EMAIL_ADDRESS",
+  GOVERNMENT_ID = "GOVERNMENT_ID",
   IBAN_CODE = "IBAN_CODE",
   IP_ADDRESS = "IP_ADDRESS",
   NRP = "NRP",

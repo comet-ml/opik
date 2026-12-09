@@ -283,7 +283,7 @@ class TopicRunStore {
                 var projectDAO = handle.attach(TopicProjectDAO.class);
                 // First, so a run that saved this project meanwhile fails the save before anything else.
                 if (projectDAO.saveList(run.workspaceId(), run.projectId(), null, run.runId(), now, run.to(),
-                        otherVectors, TopicEmbedding.MODEL) != 1) {
+                        otherVectors) != 1) {
                     throw new TopicsRunException(RunError.SAVE, "another run saved this project meanwhile");
                 }
                 if (!topics.isEmpty()) {
@@ -363,7 +363,7 @@ class TopicRunStore {
                 // First, so a run that saved this project meanwhile fails the save before anything else.
                 int listed = save.keep()
                         ? projectDAO.saveList(run.workspaceId(), run.projectId(), saved.listRunId(), run.runId(), now,
-                                run.to(), save.otherVectors(), TopicEmbedding.MODEL)
+                                run.to(), save.otherVectors())
                         : projectDAO.clearList(run.workspaceId(), run.projectId(), saved.listRunId(), now);
                 if (listed != 1) {
                     throw new TopicsRunException(RunError.SAVE, "another run saved this project meanwhile");

@@ -47,8 +47,10 @@ public final class PriceLayers {
         this.origin = origin;
         this.organizationId = organizationId;
         this.listVersion = listVersion;
+        // A row keeps its model name as typed, while a span is looked up by its name after the first '/'.
         this.rowsByKey = rows.stream()
-                .collect(Collectors.toUnmodifiableMap(row -> RowKey.of(row.modelName(), row.provider()),
+                .collect(Collectors.toUnmodifiableMap(
+                        row -> RowKey.of(ModelPriceTable.rowModelName(row.modelName()), row.provider()),
                         Function.identity(), (first, duplicate) -> first));
     }
 
