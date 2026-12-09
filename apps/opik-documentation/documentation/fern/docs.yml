@@ -162,6 +162,9 @@ navigation:
           - page: Diagnostics
             path: ./docs-v2/observability/diagnostics.mdx
             slug: diagnostics
+          - page: Topics
+            path: ./docs-v2/observability/topics.mdx
+            slug: topics
           - section: Advanced
             slug: /advanced
             contents:
