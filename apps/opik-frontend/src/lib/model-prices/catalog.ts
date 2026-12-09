@@ -320,6 +320,9 @@ export const filterCatalog = (
   );
 };
 
+const defaultsLast = (entry: CatalogEntry) =>
+  entry.type === "default" ? 1 : 0;
+
 export const sortCatalog = (
   entries: CatalogEntry[],
   direction: "asc" | "desc",
@@ -329,6 +332,7 @@ export const sortCatalog = (
   const needle = (search ?? "").trim().toLowerCase();
   return [...entries].sort(
     (left, right) =>
+      defaultsLast(left) - defaultsLast(right) ||
       (needle
         ? nameRank(left.model, needle) - nameRank(right.model, needle)
         : 0) ||

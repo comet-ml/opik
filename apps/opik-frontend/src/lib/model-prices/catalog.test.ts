@@ -496,6 +496,30 @@ describe("filtering and sorting the catalog", () => {
     ).toEqual(["GPT-5"]);
   });
 
+  it("lists the organization's own prices before the defaults, in both directions", () => {
+    const mixed = catalogEntriesOf([
+      defaultOf("aaa-default", "openai"),
+      ...API_ENTRIES,
+      defaultOf("zzz-default", "openai"),
+    ]);
+    expect(models(sortCatalog(mixed, "asc"))).toEqual([
+      "acme-llama",
+      "gpt-5",
+      "GPT-5",
+      "aaa-default",
+      "claude-haiku-4-5",
+      "zzz-default",
+    ]);
+    expect(models(sortCatalog(mixed, "desc"))).toEqual([
+      "GPT-5",
+      "gpt-5",
+      "acme-llama",
+      "zzz-default",
+      "claude-haiku-4-5",
+      "aaa-default",
+    ]);
+  });
+
   it("ranks the exact name, then the same name behind a prefix, then names that start with the search", () => {
     const searchable = catalogEntriesOf([
       defaultOf("azure/gpt-5", "azure"),

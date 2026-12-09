@@ -571,10 +571,10 @@ describe("CostCenterTab", () => {
 
       expect(shownModels()).toEqual([
         "acme-llama-70b",
-        "claude-sonnet-4-5",
         "gpt-4o",
-        "gpt-4o-mini",
         "team-model",
+        "claude-sonnet-4-5",
+        "gpt-4o-mini",
       ]);
       expect(within(rowOf("gpt-4o")).getByText("Override")).toBeVisible();
       expect(within(rowOf("gpt-4o")).getByText("$2.00")).toBeVisible();
@@ -675,7 +675,7 @@ describe("CostCenterTab", () => {
       [
         "the model an alias points to",
         "sonnet",
-        ["claude-sonnet-4-5", "team-model"],
+        ["team-model", "claude-sonnet-4-5"],
       ],
     ])("finds rows by %s", async (_, needle, expected) => {
       renderTab(ADMIN);
@@ -1062,10 +1062,10 @@ describe("CostCenterTab", () => {
       fireEvent.click(pinButton("gpt-4o-mini"));
       expect(shownModels()).toEqual([
         "acme-llama-70b",
-        "claude-sonnet-4-5",
         "gpt-4o",
-        "gpt-4o-mini",
         "team-model",
+        "claude-sonnet-4-5",
+        "gpt-4o-mini",
       ]);
     });
 
@@ -1090,7 +1090,7 @@ describe("CostCenterTab", () => {
       );
 
       await waitFor(() =>
-        expect(shownModels()).toEqual(["claude-sonnet-4-5", "team-model"]),
+        expect(shownModels()).toEqual(["team-model", "claude-sonnet-4-5"]),
       );
     });
 
@@ -1264,7 +1264,7 @@ describe("CostCenterTab", () => {
       openRow("gpt-4o");
       fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
 
-      expect(drawerTitle()).toBe("gpt-4o-mini");
+      expect(drawerTitle()).toBe("team-model");
 
       fireEvent.click(screen.getByRole("button", { name: /^Previous/ }));
 
@@ -1302,7 +1302,7 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
 
-      await waitFor(() => expect(drawerTitle()).toBe("gpt-4o-mini"));
+      await waitFor(() => expect(drawerTitle()).toBe("team-model"));
     });
 
     it("steps to the next model with the K key", () => {
@@ -1311,7 +1311,7 @@ describe("CostCenterTab", () => {
       openRow("gpt-4o");
       fireEvent.keyDown(document.body, { key: "k", code: "KeyK" });
 
-      expect(drawerTitle()).toBe("gpt-4o-mini");
+      expect(drawerTitle()).toBe("team-model");
     });
   });
 
