@@ -2005,10 +2005,8 @@ describe("CostCenterTab", () => {
         fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
         expect(
-          await within(priceLine("Input")).findByText(
-            "Input changes by more than 50%",
-          ),
-        ).toBeVisible();
+          await screen.findByRole("dialog", { name: "Check this price" }),
+        ).toHaveTextContent("Input changes by more than 50%");
         expect(priceLine("Input")).not.toHaveTextContent("Matches spans");
         expect(screen.getByTestId("model-price-notes")).toHaveTextContent(
           NAME_NOTES[1][1],
@@ -2128,7 +2126,7 @@ describe("CostCenterTab", () => {
         expect(priceLine("Output")).toHaveTextContent("/ tok");
       });
 
-      it("gives its place to the field's warning", async () => {
+      it("stays under the field while the field's warning opens next to it", async () => {
         mutateAsync.mockImplementation(async ({ dryRun }) =>
           replaceResult(dryRun, [
             {
@@ -2146,11 +2144,12 @@ describe("CostCenterTab", () => {
         fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
         expect(
-          await within(priceLine("Input")).findByText(
-            "Input is far from the built-in price",
-          ),
-        ).toBeVisible();
-        expect(priceLine("Input")).not.toHaveTextContent("/ tok");
+          await screen.findByRole("dialog", { name: "Check this price" }),
+        ).toHaveTextContent("Input is far from the built-in price");
+        expect(priceLine("Input")).not.toHaveTextContent(
+          "Input is far from the built-in price",
+        );
+        expect(priceLine("Input")).toHaveTextContent("/ tok");
       });
     });
 
@@ -2176,18 +2175,68 @@ describe("CostCenterTab", () => {
         await screen.findByRole("button", { name: "Save anyway" });
       };
 
-      it("shows under its field, every one of them, and not in the list to check", async () => {
+      const warningPopup = () =>
+        screen.findByRole("dialog", { name: "Check this price" });
+
+      it("opens next to its field with every one of them, not under it and not in the list to check", async () => {
         await saveWithWarnings([
           outOfRange(FAR_FROM_BUILT_IN),
           outOfRange(ANOTHER),
         ]);
 
+        expect(await warningPopup()).toHaveTextContent(FAR_FROM_BUILT_IN);
+        expect(await warningPopup()).toHaveTextContent(ANOTHER);
         expect(
-          within(priceLine("Input")).getByText(FAR_FROM_BUILT_IN),
+          within(priceLine("Input")).getByRole("button", {
+            name: "Input: check this price",
+          }),
         ).toBeVisible();
-        expect(within(priceLine("Input")).getByText(ANOTHER)).toBeVisible();
+        expect(within(priceLine("Input")).queryByText(ANOTHER)).toBeNull();
         expect(screen.queryByTestId("model-price-warnings")).toBeNull();
         expect(screen.queryByText("Check these before saving")).toBeNull();
+      });
+
+      it("puts the built-in price back with Use built-in", async () => {
+        await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
+
+        fireEvent.click(
+          within(await warningPopup()).getByRole("button", {
+            name: "Use built-in",
+          }),
+        );
+
+        expect(priceInput("Input")).toHaveValue("2.5");
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("dialog", { name: "Check this price" }),
+          ).toBeNull(),
+        );
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeVisible();
+      });
+
+      it("hides the warning with Keep as is, and still needs Save anyway", async () => {
+        await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
+
+        fireEvent.click(
+          within(await warningPopup()).getByRole("button", {
+            name: "Keep as is",
+          }),
+        );
+
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("dialog", { name: "Check this price" }),
+          ).toBeNull(),
+        );
+        expect(
+          screen.queryByRole("button", { name: "Input: check this price" }),
+        ).toBeNull();
+        expect(priceInput("Input")).toHaveValue("0.5");
+        expect(
+          screen.getByRole("button", { name: "Save anyway" }),
+        ).toBeVisible();
       });
 
       it("still needs Save anyway before it saves", async () => {
@@ -2227,9 +2276,7 @@ describe("CostCenterTab", () => {
           "Cache write is far from the built-in price",
         );
         expect(listed).not.toHaveTextContent(FAR_FROM_BUILT_IN);
-        expect(
-          within(priceLine("Input")).getByText(FAR_FROM_BUILT_IN),
-        ).toBeVisible();
+        expect(await warningPopup()).toHaveTextContent(FAR_FROM_BUILT_IN);
       });
 
       it("goes once its field is edited", async () => {

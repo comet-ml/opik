@@ -890,8 +890,14 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                       value={line.value}
                       readOnly={readOnly}
                       hasError={lineProblems.length > 0}
-                      hasWarning={lineWarnings.length > 0}
+                      warnings={lineWarnings.map(({ message }) => message)}
                       onValueChange={(value) => updateLine(line.id, { value })}
+                      onUseBuiltIn={
+                        canReset
+                          ? () =>
+                              updateLine(line.id, { value: builtInValue ?? "" })
+                          : undefined
+                      }
                     />
                     {canReset ? (
                       <TooltipWrapper content="Reset to built-in price">
@@ -932,16 +938,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     <span className="break-words">
                       <KeyName name={LITELLM_KEYS[line.field]} />
                     </span>
-                    {lineProblems.length > 0 || lineWarnings.length > 0 ? (
+                    {lineProblems.length > 0 ? (
                       <div className="col-span-2 space-y-1 break-words">
                         {lineProblems.map((problem, i) => (
                           <p key={i} className="text-destructive">
                             {problem.message}
-                          </p>
-                        ))}
-                        {lineWarnings.map((warning, i) => (
-                          <p key={i} className="text-warning-box-text">
-                            {warning.message}
                           </p>
                         ))}
                       </div>

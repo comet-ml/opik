@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Input } from "@/ui/input";
 import { Button } from "@/ui/button";
@@ -12,6 +12,7 @@ import {
 import { PRICE_UNIT_SUFFIX, formatPrice } from "@/shared/CostBreakdown/format";
 
 const PER_TOKEN_TITLE = "Possibly per token?";
+const WARNING_TITLE = "Check this price";
 
 type PriceInputProps = {
   label: string;
@@ -19,10 +20,13 @@ type PriceInputProps = {
   placeholder: string;
   readOnly: boolean;
   hasError: boolean;
-  hasWarning?: boolean;
+  warnings?: string[];
   className?: string;
   onValueChange: (value: string) => void;
+  onUseBuiltIn?: () => void;
 };
+
+const NO_WARNINGS: string[] = [];
 
 const PriceInput: React.FC<PriceInputProps> = ({
   label,
@@ -30,18 +34,31 @@ const PriceInput: React.FC<PriceInputProps> = ({
   placeholder,
   readOnly,
   hasError,
-  hasWarning = false,
+  warnings = NO_WARNINGS,
   className,
   onValueChange,
+  onUseBuiltIn,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isPopupOpen, setIsPopupOpen] = useState(false);
   const [keptValue, setKeptValue] = useState<string>();
+  const [warningKeptValue, setWarningKeptValue] = useState<string>();
   const isSuspicious =
     !readOnly && !hasError && looksPerToken(value) && keptValue !== value;
+  const isWarned =
+    !readOnly && !hasError && warnings.length > 0 && warningKeptValue !== value;
+  const hasAlert = isSuspicious || isWarned;
   const converted = isSuspicious
     ? perTokenToPerMillion(Number(canonicalPrice(value)))
     : "";
+  const title = isSuspicious ? PER_TOKEN_TITLE : WARNING_TITLE;
+  const warningsText = warnings.join("\n");
+
+  // The save's check returns these, so the reason the save stopped opens next to the price it is about. Keyed on the
+  // text: the drawer hands a new array on every render, which would reopen a popover just closed.
+  useEffect(() => {
+    if (warningsText) setIsPopupOpen(true);
+  }, [warningsText]);
 
   const closePopup = () => {
     setIsPopupOpen(false);
@@ -49,14 +66,16 @@ const PriceInput: React.FC<PriceInputProps> = ({
   };
 
   return (
-    <Popover open={isPopupOpen && isSuspicious} onOpenChange={setIsPopupOpen}>
+    <Popover open={isPopupOpen && hasAlert} onOpenChange={setIsPopupOpen}>
       <PopoverAnchor asChild>
         <div className="relative">
-          {isSuspicious ? (
+          {hasAlert ? (
             <button
               type="button"
               className="absolute left-2.5 top-1/2 flex -translate-y-1/2"
-              aria-label={`${label}: possibly per token`}
+              aria-label={`${label}: ${
+                isSuspicious ? "possibly per token" : "check this price"
+              }`}
               onClick={() => setIsPopupOpen(true)}
             >
               <TriangleAlert className="size-3.5 text-warning-box-icon-bg" />
@@ -71,7 +90,7 @@ const PriceInput: React.FC<PriceInputProps> = ({
             dimension="sm"
             className={cn(
               "pl-7 pr-16",
-              (isSuspicious || hasWarning) &&
+              hasAlert &&
                 "border-warning-box-icon-bg focus-visible:border-warning-box-icon-bg",
               className,
             )}
@@ -90,7 +109,7 @@ const PriceInput: React.FC<PriceInputProps> = ({
       </PopoverAnchor>
       <PopoverContent
         align="start"
-        aria-label={PER_TOKEN_TITLE}
+        aria-label={title}
         className="w-72"
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}
@@ -98,36 +117,72 @@ const PriceInput: React.FC<PriceInputProps> = ({
         // field would close it before it could be read.
         onFocusOutside={(event) => event.preventDefault()}
       >
-        <p className="comet-body-s-accented">{PER_TOKEN_TITLE}</p>
-        <p className="comet-body-s mt-1 text-muted-slate">
-          If so, it converts to{" "}
-          <span className="comet-body-s-accented text-foreground">
-            {formatPrice(converted)} / 1M tok
-          </span>
-          .
-        </p>
-        <div className="mt-3 flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              onValueChange(converted);
-              closePopup();
-            }}
-          >
-            Convert
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setKeptValue(value);
-              closePopup();
-            }}
-          >
-            Keep as is
-          </Button>
-        </div>
+        <p className="comet-body-s-accented">{title}</p>
+        {isSuspicious ? (
+          <>
+            <p className="comet-body-s mt-1 text-muted-slate">
+              If so, it converts to{" "}
+              <span className="comet-body-s-accented text-foreground">
+                {formatPrice(converted)} / 1M tok
+              </span>
+              .
+            </p>
+            <div className="mt-3 flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  onValueChange(converted);
+                  closePopup();
+                }}
+              >
+                Convert
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setKeptValue(value);
+                  closePopup();
+                }}
+              >
+                Keep as is
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            {warnings.map((warning) => (
+              <p key={warning} className="comet-body-s mt-1 text-muted-slate">
+                {warning}
+              </p>
+            ))}
+            <div className="mt-3 flex items-center gap-2">
+              {onUseBuiltIn && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    onUseBuiltIn();
+                    closePopup();
+                  }}
+                >
+                  Use built-in
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setWarningKeptValue(value);
+                  closePopup();
+                }}
+              >
+                Keep as is
+              </Button>
+            </div>
+          </>
+        )}
       </PopoverContent>
     </Popover>
   );
