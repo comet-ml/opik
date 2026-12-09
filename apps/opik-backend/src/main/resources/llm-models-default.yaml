@@ -629,6 +629,16 @@ openrouter:
     supportedParameters: [max_tokens, temperature, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 29491}, stop: {accepted: false}, effort: {accepted: false}}
+  - id: "amazon/ergo-1.0"
+    label: "amazon/ergo-1.0"
+    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
+    regions: [global, us]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}}
+  - id: "amazon/ergo-1.0:tee"
+    label: "amazon/ergo-1.0:tee"
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}}
   - id: "amazon/nova-2-lite-v1"
     label: "amazon/nova-2-lite-v1"
     supportedParameters: [max_tokens, reasoning, temperature, top_k, top_p]
@@ -649,12 +659,6 @@ openrouter:
     supportedParameters: [max_tokens, temperature, top_k, top_p]
     regions: [global, eu]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 5120}, stop: {accepted: true}, effort: {accepted: false}}
-  - id: "anthracite-org/magnum-v4-72b"
-    label: "anthracite-org/magnum-v4-72b"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, repetition_penalty, temperature, top_a, top_k, top_p]
-    regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 4096}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "anthropic/claude-fable-5"
     label: "anthropic/claude-fable-5"
     structuredOutput: true
@@ -689,6 +693,24 @@ openrouter:
     reasoningEfforts: [max, xhigh, high, medium, low, none]
     regions: [global, eu, us]
     params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, medium, high, xhigh, max], default: medium}}
+  - id: "anthropic/claude-mythos-5"
+    label: "anthropic/claude-mythos-5"
+    supportedParameters: [max_completion_tokens, max_tokens, reasoning, reasoning_effort]
+    reasoningEfforts: [max, xhigh, high, medium, low]
+    regions: [global]
+    params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh, max], default: high}}
+  - id: "anthropic/claude-mythos-5.1"
+    label: "anthropic/claude-mythos-5.1"
+    supportedParameters: [max_completion_tokens, max_tokens, reasoning, reasoning_effort]
+    reasoningEfforts: [max, xhigh, high, medium, low]
+    regions: [global]
+    params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh, max], default: high}}
+  - id: "anthropic/claude-mythos-5.2"
+    label: "anthropic/claude-mythos-5.2"
+    supportedParameters: [max_tokens, reasoning, reasoning_effort]
+    reasoningEfforts: [max, xhigh, high, medium, low]
+    regions: [global]
+    params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh, max], default: high}}
   - id: "anthropic/claude-opus-4.1"
     label: "anthropic/claude-opus-4.1"
     supportedParameters: [max_tokens, reasoning, temperature, top_k, top_p]
@@ -762,9 +784,8 @@ openrouter:
     reasoningEfforts: [max, xhigh, high, medium, low]
     regions: [global, eu, us]
     params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh, max], default: high}}
-  - id: "baidu/ernie-5.5-flash-preview:free"
-    label: "baidu/ernie-5.5-flash-preview:free"
-    structuredOutput: true
+  - id: "baidu/ernie-5.5-flash-preview"
+    label: "baidu/ernie-5.5-flash-preview"
     supportedParameters: [max_tokens, reasoning, reasoning_effort, temperature, top_p]
     reasoningEfforts: [high, medium, low, none]
     regions: [global]
@@ -843,7 +864,7 @@ openrouter:
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, repetition_penalty, temperature, top_k, top_p]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 16000}, stop: {accepted: true}, effort: {accepted: false}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 16384}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "deepseek/deepseek-chat-v3-0324"
     label: "deepseek/deepseek-chat-v3-0324"
     structuredOutput: true
@@ -862,7 +883,7 @@ openrouter:
     reasoning: true
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 147456}, stop: {accepted: true}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 32768}, stop: {accepted: true}}
   - id: "deepseek/deepseek-v3.1-terminus"
     label: "deepseek/deepseek-v3.1-terminus"
     structuredOutput: true
@@ -874,7 +895,7 @@ openrouter:
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 147456}, stop: {accepted: true}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}}
   - id: "deepseek/deepseek-v3.2-exp"
     label: "deepseek/deepseek-v3.2-exp"
     structuredOutput: true
@@ -884,14 +905,14 @@ openrouter:
   - id: "deepseek/deepseek-v4-flash"
     label: "deepseek/deepseek-v4-flash"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_a, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [xhigh, high, none]
     regions: [global, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 393216}, stop: {accepted: true}, effort: {accepted: true, levels: [none, high, xhigh], default: high}}
   - id: "deepseek/deepseek-v4-flash-0731"
     label: "deepseek/deepseek-v4-flash-0731"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_a, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [max, high, low, none]
     regions: [global, eu, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, max], default: high}}
@@ -915,14 +936,14 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [max, high, low, none]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, max], default: high}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 393216}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, max], default: high}}
   - id: "deepseek/deepseek-v4.1-flash"
     label: "deepseek/deepseek-v4.1-flash"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_a, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [max, high, low, none]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, max], default: high}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 393216}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, max], default: high}}
   - id: "deepseek/deepseek-v4.1-flash-1017"
     label: "deepseek/deepseek-v4.1-flash-1017"
     structuredOutput: true
@@ -930,6 +951,12 @@ openrouter:
     reasoningEfforts: [max, high, low, none]
     regions: [global, eu, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 384000}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, max], default: high}}
+  - id: "deepseek/deepseek-v4.1-flash-1017:tee"
+    label: "deepseek/deepseek-v4.1-flash-1017:tee"
+    supportedParameters: [max_tokens, reasoning, reasoning_effort]
+    reasoningEfforts: [max, high, low, none]
+    regions: [global]
+    params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: false}, effort: {accepted: true, levels: [none, low, high, max], default: high}}
   - id: "elorian/glimpse"
     label: "elorian/glimpse"
     structuredOutput: true
@@ -1099,6 +1126,12 @@ openrouter:
     reasoningEfforts: [high, minimal, none]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 58982}, stop: {accepted: false}, effort: {accepted: true, levels: [none, minimal, high], default: minimal}}
+  - id: "google/gemini-nano-banana-3"
+    label: "google/gemini-nano-banana-3"
+    supportedParameters: [max_tokens, reasoning, reasoning_effort, temperature, top_p]
+    reasoningEfforts: [high, minimal, none]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: false}, effort: {accepted: true, levels: [none, minimal, high], default: minimal}}
   - id: "google/gemini-omni-1.1-flash"
     label: "google/gemini-omni-1.1-flash"
     supportedParameters: [max_tokens, reasoning, reasoning_effort, temperature, top_p]
@@ -1128,7 +1161,7 @@ openrouter:
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, repetition_penalty, temperature, top_k, top_p]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 117964}, stop: {accepted: true}, effort: {accepted: false}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 16384}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "google/gemma-3-4b-it"
     label: "google/gemma-3-4b-it"
     structuredOutput: true
@@ -1147,6 +1180,11 @@ openrouter:
     supportedParameters: [max_tokens, reasoning, temperature, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 32768}, stop: {accepted: false}}
+  - id: "google/gemma-4-26b-a4b-it:tee"
+    label: "google/gemma-4-26b-a4b-it:tee"
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}}
   - id: "google/gemma-4-31b-it"
     label: "google/gemma-4-31b-it"
     structuredOutput: true
@@ -1159,18 +1197,23 @@ openrouter:
     supportedParameters: [max_tokens, reasoning, temperature, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 32768}, stop: {accepted: false}}
+  - id: "google/gemma-4-31b-it:tee"
+    label: "google/gemma-4-31b-it:tee"
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}}
   - id: "gryphe/mythomax-l2-13b"
     label: "gryphe/mythomax-l2-13b"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, repetition_penalty, temperature, top_a, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, repetition_penalty, temperature, top_k, top_p]
     regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 7372}, stop: {accepted: true}, effort: {accepted: false}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 3686}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "ibm-granite/granite-4.2-8b"
     label: "ibm-granite/granite-4.2-8b"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [high, low, none]
-    regions: [global, us]
+    regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 117964}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high], default: high}}
   - id: "inclusionai/ling-3.0-flash"
     label: "inclusionai/ling-3.0-flash"
@@ -1198,9 +1241,9 @@ openrouter:
   - id: "inclusionai/ling-3.2-flash"
     label: "inclusionai/ling-3.2-flash"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, temperature, top_k, top_p]
-    regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 262144}, stop: {accepted: true}}
+    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
+    regions: [global, us]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 235929}, stop: {accepted: true}}
   - id: "inclusionai/lingsante-3.1-air-vl"
     label: "inclusionai/lingsante-3.1-air-vl"
     structuredOutput: true
@@ -1243,12 +1286,6 @@ openrouter:
     supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 8192}, stop: {accepted: true}}
-  - id: "mancer/weaver"
-    label: "mancer/weaver"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, repetition_penalty, temperature, top_a, top_k, top_p]
-    regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 6000}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "meta-llama/llama-3.1-70b-instruct"
     label: "meta-llama/llama-3.1-70b-instruct"
     structuredOutput: true
@@ -1292,6 +1329,12 @@ openrouter:
     reasoningEfforts: [max, xhigh, high, medium, low, minimal]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: false}, effort: {accepted: true, levels: [minimal, low, medium, high, xhigh, max], default: max}}
+  - id: "meta/muse-ember-1.1:free"
+    label: "meta/muse-ember-1.1:free"
+    supportedParameters: [max_tokens, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
+    reasoningEfforts: [max, xhigh, high, medium, low, minimal]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 524288}, stop: {accepted: false}, effort: {accepted: true, levels: [minimal, low, medium, high, xhigh, max], default: max}}
   - id: "meta/muse-glimmer-30b"
     label: "meta/muse-glimmer-30b"
     structuredOutput: true
@@ -1379,18 +1422,18 @@ openrouter:
     reasoningEfforts: [max, xhigh, high, medium, low]
     regions: [global, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 524288}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh, max], default: max}}
+  - id: "minimax/minimax-m4"
+    label: "minimax/minimax-m4"
+    supportedParameters: [max_tokens, reasoning, reasoning_effort, temperature, top_p]
+    reasoningEfforts: [max, xhigh, high, medium, low]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 524288}, stop: {accepted: false}, effort: {accepted: true, levels: [low, medium, high, xhigh, max], default: max}}
   - id: "mistralai/codestral-2508"
     label: "mistralai/codestral-2508"
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, presence_penalty, temperature, top_p]
     regions: [global, eu]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 204800}, stop: {accepted: true}, effort: {accepted: false}}
-  - id: "mistralai/devstral-2512"
-    label: "mistralai/devstral-2512"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, temperature, top_p]
-    regions: [global, eu]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 209715}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "mistralai/ministral-14b-2512"
     label: "mistralai/ministral-14b-2512"
     structuredOutput: true
@@ -1409,18 +1452,6 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, presence_penalty, temperature, top_p]
     regions: [global, eu]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 209715}, stop: {accepted: true}, effort: {accepted: false}}
-  - id: "mistralai/mistral-large"
-    label: "mistralai/mistral-large"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, temperature, top_p]
-    regions: [global, eu]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 102400}, stop: {accepted: true}, effort: {accepted: false}}
-  - id: "mistralai/mistral-large-2407"
-    label: "mistralai/mistral-large-2407"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, temperature, top_p]
-    regions: [global, eu]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 104857}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "mistralai/mistral-large-2512"
     label: "mistralai/mistral-large-2512"
     structuredOutput: true
@@ -1445,14 +1476,8 @@ openrouter:
     label: "mistralai/mistral-nemo"
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, repetition_penalty, temperature, top_k, top_p]
-    regions: [global, eu, us]
+    regions: [global, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 16384}, stop: {accepted: true}, effort: {accepted: false}}
-  - id: "mistralai/mistral-saba"
-    label: "mistralai/mistral-saba"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, temperature, top_p]
-    regions: [global, eu]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 26214}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "mistralai/mistral-small-24b-instruct-2501"
     label: "mistralai/mistral-small-24b-instruct-2501"
     structuredOutput: true
@@ -1478,12 +1503,6 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, repetition_penalty, temperature, top_k, top_p]
     regions: [global, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 16384}, stop: {accepted: true}, effort: {accepted: false}}
-  - id: "mistralai/mixtral-8x22b-instruct"
-    label: "mistralai/mixtral-8x22b-instruct"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, temperature, top_p]
-    regions: [global, eu]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 52428}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "mistralai/pixtral-large-2502"
     label: "mistralai/pixtral-large-2502"
     supportedParameters: [max_tokens, temperature, top_k, top_p]
@@ -1495,18 +1514,12 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, presence_penalty, temperature, top_p]
     regions: [global, eu]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 26214}, stop: {accepted: true}, effort: {accepted: false}}
-  - id: "moonshotai/kimi-k2-0905"
-    label: "moonshotai/kimi-k2-0905"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, repetition_penalty, temperature, top_k, top_p]
-    regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 98304}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "moonshotai/kimi-k2.5"
     label: "moonshotai/kimi-k2.5"
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, reasoning, temperature, top_k, top_p]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 235929}, stop: {accepted: true}}
   - id: "moonshotai/kimi-k2.6"
     label: "moonshotai/kimi-k2.6"
     structuredOutput: true
@@ -1532,7 +1545,7 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [max, high, low, none]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, max], default: max}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 693000}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, max], default: max}}
   - id: "morph/morph-v3-fast"
     label: "morph/morph-v3-fast"
     structuredOutput: true
@@ -1581,7 +1594,7 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [high, medium, none]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 235929}, stop: {accepted: true}, effort: {accepted: true, levels: [none, medium, high], default: high}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 16384}, stop: {accepted: true}, effort: {accepted: true, levels: [none, medium, high], default: high}}
   - id: "nvidia/nemotron-3-ultra-550b-a55b:free"
     label: "nvidia/nemotron-3-ultra-550b-a55b:free"
     supportedParameters: [max_tokens, reasoning, reasoning_effort, temperature, top_p]
@@ -1593,7 +1606,7 @@ openrouter:
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 235929}, stop: {accepted: true}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 32768}, stop: {accepted: true}}
   - id: "nvidia/nemotron-3.5-lightning:free"
     label: "nvidia/nemotron-3.5-lightning:free"
     supportedParameters: [max_tokens, reasoning, temperature, top_p]
@@ -1614,24 +1627,6 @@ openrouter:
   - id: "nvidia/switchyard"
     label: "nvidia/switchyard"
     regions: [global]
-  - id: "openai/gpt-3.5-turbo-0613"
-    label: "openai/gpt-3.5-turbo-0613"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_completion_tokens, presence_penalty, temperature, top_p]
-    regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 3685}, stop: {accepted: true}, effort: {accepted: false}}
-  - id: "openai/gpt-3.5-turbo-16k"
-    label: "openai/gpt-3.5-turbo-16k"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_completion_tokens, presence_penalty, temperature, top_p]
-    regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 4096}, stop: {accepted: true}, effort: {accepted: false}}
-  - id: "openai/gpt-4"
-    label: "openai/gpt-4"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_completion_tokens, presence_penalty, temperature, top_p]
-    regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 4096}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "openai/gpt-4.1"
     label: "openai/gpt-4.1"
     structuredOutput: true
@@ -1819,6 +1814,12 @@ openrouter:
     reasoningEfforts: [xhigh, high, medium]
     regions: [global]
     params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: false}, effort: {accepted: true, levels: [medium, high, xhigh], default: medium}}
+  - id: "openai/gpt-5.6-cyber"
+    label: "openai/gpt-5.6-cyber"
+    supportedParameters: [max_tokens, reasoning, reasoning_effort]
+    reasoningEfforts: [max, xhigh, high, medium, low, none]
+    regions: [global]
+    params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: false}, effort: {accepted: true, levels: [none, low, medium, high, xhigh, max], default: medium}}
   - id: "openai/gpt-5.6-luna"
     label: "openai/gpt-5.6-luna"
     structuredOutput: true
@@ -1978,7 +1979,7 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [high, medium, low]
     regions: [global, eu, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high], default: medium}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 117964}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high], default: medium}}
   - id: "openai/gpt-oss-safeguard-20b"
     label: "openai/gpt-oss-safeguard-20b"
     structuredOutput: true
@@ -2008,13 +2009,13 @@ openrouter:
   - id: "openrouter/auto-beta"
     label: "openrouter/auto-beta"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_a, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: true}}
   - id: "openrouter/auto-code"
     label: "openrouter/auto-code"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_a, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: true}}
   - id: "openrouter/free"
@@ -2029,7 +2030,7 @@ openrouter:
   - id: "openrouter/pareto-code"
     label: "openrouter/pareto-code"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_a, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true}, stop: {accepted: true}}
   - id: "particle-ai/particle-1"
@@ -2212,6 +2213,11 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
     regions: [global, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 81920}, stop: {accepted: true}}
+  - id: "qwen/qwen3.5-27b:tee"
+    label: "qwen/qwen3.5-27b:tee"
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 235929}, stop: {accepted: true}}
   - id: "qwen/qwen3.5-35b-a3b"
     label: "qwen/qwen3.5-35b-a3b"
     structuredOutput: true
@@ -2253,7 +2259,12 @@ openrouter:
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 81920}, stop: {accepted: true}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}}
+  - id: "qwen/qwen3.6-27b:tee"
+    label: "qwen/qwen3.6-27b:tee"
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}}
   - id: "qwen/qwen3.6-35b-a3b"
     label: "qwen/qwen3.6-35b-a3b"
     structuredOutput: true
@@ -2304,10 +2315,16 @@ openrouter:
     reasoningEfforts: [xhigh, medium, low, none]
     regions: [global, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 235929}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, medium, xhigh], default: xhigh}}
+  - id: "qwen/qwen3.8-27b:tee"
+    label: "qwen/qwen3.8-27b:tee"
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
+    reasoningEfforts: [xhigh, medium, low, none]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, medium, xhigh], default: xhigh}}
   - id: "qwen/qwen3.8-flash"
     label: "qwen/qwen3.8-flash"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, temperature, top_k, top_p]
     regions: [global, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}}
   - id: "qwen/qwen3.8-max-0902"
@@ -2330,6 +2347,18 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, temperature, top_k, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}}
+  - id: "qwen/qwen4-35b-a3b"
+    label: "qwen/qwen4-35b-a3b"
+    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
+    reasoningEfforts: [xhigh, high, low, none]
+    regions: [global, us]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, xhigh], default: high}}
+  - id: "qwen/qwen4-35b-a3b:tee"
+    label: "qwen/qwen4-35b-a3b:tee"
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
+    reasoningEfforts: [xhigh, high, low, none]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, xhigh], default: high}}
   - id: "qwen/qwen4-max"
     label: "qwen/qwen4-max"
     structuredOutput: true
@@ -2344,8 +2373,8 @@ openrouter:
     reasoningEfforts: [xhigh, medium, low, none]
     regions: [global, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 235929}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, medium, xhigh], default: xhigh}}
-  - id: "recursive/flint-v1.0:free"
-    label: "recursive/flint-v1.0:free"
+  - id: "recursive/flint-v1.1:free"
+    label: "recursive/flint-v1.1:free"
     supportedParameters: [max_tokens, reasoning, temperature, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 235929}, stop: {accepted: true}}
@@ -2355,7 +2384,7 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [max, xhigh, high, medium, low]
     regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh, max], default: max}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh, max], default: max}}
   - id: "rekaai/reka-edge"
     label: "rekaai/reka-edge"
     structuredOutput: true
@@ -2379,7 +2408,7 @@ openrouter:
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
     regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 117964}, stop: {accepted: true}}
   - id: "sakana/fugu-max"
     label: "sakana/fugu-max"
     structuredOutput: true
@@ -2408,18 +2437,6 @@ openrouter:
     reasoningEfforts: [high, none]
     regions: [global]
     params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: false}, stop: {accepted: false}, effort: {accepted: true, levels: [none, high], default: high}}
-  - id: "sao10k/l3-lunaris-8b"
-    label: "sao10k/l3-lunaris-8b"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, repetition_penalty, temperature, top_k, top_p]
-    regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 7372}, stop: {accepted: true}, effort: {accepted: false}}
-  - id: "sao10k/l3.1-euryale-70b"
-    label: "sao10k/l3.1-euryale-70b"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, repetition_penalty, temperature, top_k, top_p]
-    regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 16384}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "scaledown/extract"
     label: "scaledown/extract"
     supportedParameters: [max_tokens]
@@ -2430,6 +2447,11 @@ openrouter:
     supportedParameters: [max_tokens]
     regions: [global, us]
     params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 4000}, stop: {accepted: false}, effort: {accepted: false}}
+  - id: "scaledown/toolcall:free"
+    label: "scaledown/toolcall:free"
+    supportedParameters: []
+    regions: [global, us]
+    params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: false}, stop: {accepted: false}, effort: {accepted: false}}
   - id: "stepfun/step-3.7-flash"
     label: "stepfun/step-3.7-flash"
     structuredOutput: true
@@ -2439,17 +2461,11 @@ openrouter:
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 230400}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high], default: medium}}
   - id: "stepfun/step-5"
     label: "stepfun/step-5"
-    supportedParameters: [frequency_penalty, max_tokens, reasoning, reasoning_effort, temperature, top_p]
-    reasoningEfforts: [max, xhigh, high, medium, low]
-    regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 64000}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh, max], default: max}}
-  - id: "stepfun/step-5-preview"
-    label: "stepfun/step-5-preview"
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
-    reasoningEfforts: [high, medium, low]
+    reasoningEfforts: [max, xhigh, high, medium, low]
     regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 32768}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high], default: medium}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh, max], default: max}}
   - id: "tencent/hy-mt2-1.8b"
     label: "tencent/hy-mt2-1.8b"
     supportedParameters: [max_completion_tokens, max_tokens, temperature]
@@ -2480,7 +2496,7 @@ openrouter:
     supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [high, low, none]
     regions: [global, us]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high], default: high}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high], default: high}}
   - id: "tencent/hy4-flash"
     label: "tencent/hy4-flash"
     structuredOutput: true
@@ -2490,10 +2506,10 @@ openrouter:
   - id: "tencent/hy4-preview"
     label: "tencent/hy4-preview"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, reasoning, reasoning_effort, temperature, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_tokens, reasoning, reasoning_effort, temperature, top_k, top_p]
     reasoningEfforts: [high, low, none]
     regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 64000}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high], default: high}}
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 262144}, stop: {accepted: false}, effort: {accepted: true, levels: [none, low, high], default: high}}
   - id: "thedrummer/cydonia-24b-v4.1"
     label: "thedrummer/cydonia-24b-v4.1"
     structuredOutput: true
@@ -2525,6 +2541,12 @@ openrouter:
     reasoningEfforts: [max, high, medium, low, minimal, none]
     regions: [global, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}, effort: {accepted: true, levels: [none, minimal, low, medium, high, max], default: high}}
+  - id: "thinkingmachines/inkling-2-mini:tee"
+    label: "thinkingmachines/inkling-2-mini:tee"
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
+    reasoningEfforts: [max, high, medium, low, minimal, none]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: true}, effort: {accepted: true, levels: [none, minimal, low, medium, high, max], default: high}}
   - id: "thinkingmachines/inkling-2-small"
     label: "thinkingmachines/inkling-2-small"
     structuredOutput: true
@@ -2548,24 +2570,11 @@ openrouter:
   - id: "typesafe/jev-router"
     label: "typesafe/jev-router"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_a, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_completion_tokens, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: true}}
-  - id: "undi95/remm-slerp-l2-13b"
-    label: "undi95/remm-slerp-l2-13b"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, repetition_penalty, temperature, top_a, top_k, top_p]
-    regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 5529}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "upstage/solar-mini-4-5"
     label: "upstage/solar-mini-4-5"
-    structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, reasoning_effort, temperature, top_p]
-    reasoningEfforts: [max, xhigh, high, medium, low, minimal, none]
-    regions: [global]
-    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: false}, effort: {accepted: true, levels: [none, minimal, low, medium, high, xhigh, max], default: medium}}
-  - id: "upstage/solar-mini4"
-    label: "upstage/solar-mini4"
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, reasoning_effort, temperature, top_p]
     reasoningEfforts: [max, xhigh, high, medium, low, minimal, none]
@@ -2687,7 +2696,7 @@ openrouter:
   - id: "z-ai/glm-4.7"
     label: "z-ai/glm-4.7"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_a, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
     regions: [global, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}}
   - id: "z-ai/glm-4.7-flash"
@@ -2714,6 +2723,11 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}}
+  - id: "z-ai/glm-5.1:tee"
+    label: "z-ai/glm-5.1:tee"
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, reasoning, repetition_penalty, temperature, top_k, top_p]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 65535}, stop: {accepted: true}}
   - id: "z-ai/glm-5.2"
     label: "z-ai/glm-5.2"
     structuredOutput: true
@@ -2735,6 +2749,12 @@ openrouter:
     reasoningEfforts: [max, high, low]
     regions: [global, eu, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}, effort: {accepted: true, levels: [low, high, max], default: max}}
+  - id: "z-ai/glm-5.3-flash:tee"
+    label: "z-ai/glm-5.3-flash:tee"
+    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
+    reasoningEfforts: [max, high, low]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [low, high, max], default: max}}
   - id: "z-ai/glm-5.3-flashx"
     label: "z-ai/glm-5.3-flashx"
     structuredOutput: true
@@ -2756,6 +2776,12 @@ openrouter:
     reasoningEfforts: [max, high, low]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}, effort: {accepted: true, levels: [low, high, max], default: max}}
+  - id: "z-ai/glm-5.4"
+    label: "z-ai/glm-5.4"
+    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
+    reasoningEfforts: [max, high, low]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [low, high, max], default: max}}
   - id: "z-ai/glm-5v-turbo"
     label: "z-ai/glm-5v-turbo"
     structuredOutput: true
@@ -2797,6 +2823,12 @@ openrouter:
     reasoningEfforts: [max, high, low, none]
     regions: [global, eu, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 384000}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, max], default: high}}
+  - id: "~deepseek/deepseek-flash-latest:tee"
+    label: "~deepseek/deepseek-flash-latest:tee"
+    supportedParameters: [max_tokens, reasoning, reasoning_effort]
+    reasoningEfforts: [max, high, low, none]
+    regions: [global, eu, us]
+    params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: false}, effort: {accepted: true, levels: [none, low, high, max], default: high}}
   - id: "~deepseek/deepseek-pro-latest"
     label: "~deepseek/deepseek-pro-latest"
     structuredOutput: true
@@ -2807,12 +2839,13 @@ openrouter:
   - id: "~deepseek/deepseek-v4-flash-latest"
     label: "~deepseek/deepseek-v4-flash-latest"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_a, top_k, top_p]
+    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [max, high, low, none]
     regions: [global, eu, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, max], default: high}}
   - id: "~google/gemini-carbon-latest"
     label: "~google/gemini-carbon-latest"
+    structuredOutput: true
     supportedParameters: [max_tokens, reasoning, reasoning_effort, temperature, top_p]
     reasoningEfforts: [high, medium, low]
     regions: [global, eu, us]
@@ -2826,12 +2859,14 @@ openrouter:
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh], default: medium}}
   - id: "~google/gemini-hydrogen-latest"
     label: "~google/gemini-hydrogen-latest"
+    structuredOutput: true
     supportedParameters: [max_tokens, reasoning, reasoning_effort, temperature, top_p]
     reasoningEfforts: [xhigh, high, medium, low]
     regions: [global, eu, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh], default: medium}}
   - id: "~google/gemini-neon-latest"
     label: "~google/gemini-neon-latest"
+    structuredOutput: true
     supportedParameters: [max_tokens, reasoning, reasoning_effort, temperature, top_p]
     reasoningEfforts: [xhigh, high, medium, low]
     regions: [global, eu, us]
@@ -2852,6 +2887,7 @@ openrouter:
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [none, low, high, max], default: max}}
   - id: "~moonshotai/kimi-pro-latest"
     label: "~moonshotai/kimi-pro-latest"
+    structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [max, high, low, none]
     regions: [global, us]
@@ -2891,6 +2927,11 @@ openrouter:
     reasoningEfforts: [max, xhigh, high, medium, low, none]
     regions: [global, eu, us]
     params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: false}, effort: {accepted: true, levels: [none, low, medium, high, xhigh, max], default: medium}}
+  - id: "~recursive/flint-latest:free"
+    label: "~recursive/flint-latest:free"
+    supportedParameters: [max_tokens, reasoning, temperature, top_p]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 235929}, stop: {accepted: true}}
   - id: "~unbiased/pareto-latest"
     label: "~unbiased/pareto-latest"
     regions: [global]
@@ -2908,12 +2949,18 @@ openrouter:
     reasoningEfforts: [max, high, low]
     regions: [global, eu, us]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}, effort: {accepted: true, levels: [low, high, max], default: max}}
+  - id: "~z-ai/glm-flash-latest:tee"
+    label: "~z-ai/glm-flash-latest:tee"
+    supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
+    reasoningEfforts: [max, high, low]
+    regions: [global, eu, us]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [low, high, max], default: max}}
   - id: "~z-ai/glm-latest"
     label: "~z-ai/glm-latest"
     structuredOutput: true
     supportedParameters: [frequency_penalty, max_tokens, min_p, presence_penalty, reasoning, reasoning_effort, repetition_penalty, temperature, top_k, top_p]
     reasoningEfforts: [max, high, low]
-    regions: [global, eu, us]
+    regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: true}, effort: {accepted: true, levels: [low, high, max], default: max}}
   - id: "ai21/jamba-large-1.7"
     regions: []
@@ -2946,9 +2993,12 @@ openrouter:
   - id: "alpindale/goliath-120b"
     regions: []
   - id: "amazon/nova-premier-v1"
-    supportedParameters: [max_tokens, temperature, top_k, top_p]
-    regions: [global]
+    regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 32000}, stop: {accepted: true}, effort: {accepted: false}}
+  - id: "anthracite-org/magnum-v4-72b"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 4096}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "anthropic/claude-3-haiku"
     regions: []
   - id: "anthropic/claude-3.5-haiku"
@@ -3105,6 +3155,10 @@ openrouter:
     regions: []
   - id: "baidu/ernie-4.5-vl-424b-a47b"
     regions: []
+  - id: "baidu/ernie-5.5-flash-preview:free"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 921600}, stop: {accepted: false}, effort: {accepted: true, levels: [none, low, medium, high], default: high}}
   - id: "baidu/qianfan-ocr-fast"
     regions: []
   - id: "baidu/qianfan-ocr-fast:free"
@@ -3219,8 +3273,7 @@ openrouter:
     regions: []
   - id: "google/gemini-2.5-flash"
     structuredOutput: true
-    supportedParameters: [max_tokens, reasoning, temperature, top_p]
-    regions: [global]
+    regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 65535}, stop: {accepted: true}}
   - id: "google/gemini-2.5-flash-image-preview"
     regions: []
@@ -3236,8 +3289,7 @@ openrouter:
     regions: []
   - id: "google/gemini-2.5-pro"
     structuredOutput: true
-    supportedParameters: [max_tokens, reasoning, temperature, top_p]
-    regions: [global]
+    regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: false}}
   - id: "google/gemini-2.5-pro-preview-05-06"
     structuredOutput: true
@@ -3254,6 +3306,11 @@ openrouter:
   - id: "google/gemini-3-pro-preview"
     structuredOutput: true
     regions: []
+  - id: "google/gemini-3.1-flash-lite-image:batch"
+    supportedParameters: [max_tokens, reasoning, reasoning_effort, temperature, top_p]
+    reasoningEfforts: [high, minimal, none]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 58982}, stop: {accepted: false}, effort: {accepted: true, levels: [none, minimal, high], default: minimal}}
   - id: "google/gemini-3.1-flash-lite:batch"
     structuredOutput: true
     supportedParameters: [max_tokens, reasoning, reasoning_effort, temperature, top_p]
@@ -3320,6 +3377,11 @@ openrouter:
     reasoningEfforts: [xhigh, high, medium, low]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 943718}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high, xhigh], default: medium}}
+  - id: "google/gemini-nano-banana-2.1:batch"
+    supportedParameters: [max_tokens, reasoning, reasoning_effort, temperature, top_p]
+    reasoningEfforts: [high, minimal, none]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 58982}, stop: {accepted: false}, effort: {accepted: true, levels: [none, minimal, high], default: minimal}}
   - id: "google/gemma-2-9b-it"
     regions: []
   - id: "google/gemma-3-12b-it:free"
@@ -3435,6 +3497,10 @@ openrouter:
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 8192}, stop: {accepted: true}}
   - id: "liquid/lfm2-8b-a1b"
     regions: []
+  - id: "mancer/weaver"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 6000}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "meituan/longcat-2.0"
     regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 262144}, stop: {accepted: true}}
@@ -3541,6 +3607,10 @@ openrouter:
     supportedParameters: [frequency_penalty, max_tokens, presence_penalty, temperature, top_p]
     regions: [global]
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 204800}, stop: {accepted: true}, effort: {accepted: false}}
+  - id: "mistralai/devstral-2512"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 209715}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "mistralai/devstral-medium"
     regions: []
   - id: "mistralai/devstral-small"
@@ -3575,6 +3645,14 @@ openrouter:
     regions: []
   - id: "mistralai/mistral-7b-instruct:free"
     regions: []
+  - id: "mistralai/mistral-large"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 102400}, stop: {accepted: true}, effort: {accepted: false}}
+  - id: "mistralai/mistral-large-2407"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 104857}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "mistralai/mistral-large-2411"
     structuredOutput: true
     regions: []
@@ -3603,6 +3681,10 @@ openrouter:
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 104857}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "mistralai/mistral-nemo:free"
     regions: []
+  - id: "mistralai/mistral-saba"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 26214}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "mistralai/mistral-small"
     structuredOutput: true
     regions: []
@@ -3623,6 +3705,10 @@ openrouter:
   - id: "mistralai/mistral-tiny"
     structuredOutput: true
     regions: []
+  - id: "mistralai/mixtral-8x22b-instruct"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 52428}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "mistralai/mixtral-8x7b-instruct"
     structuredOutput: true
     regions: []
@@ -3641,6 +3727,10 @@ openrouter:
   - id: "moonshotai/kimi-dev-72b"
     regions: []
   - id: "moonshotai/kimi-k2"
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 98304}, stop: {accepted: true}, effort: {accepted: false}}
+  - id: "moonshotai/kimi-k2-0905"
+    structuredOutput: true
     regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 98304}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "moonshotai/kimi-k2-0905:exacto"
@@ -3762,11 +3852,23 @@ openrouter:
     structuredOutput: true
     regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 4096}, stop: {accepted: true}, effort: {accepted: false}}
+  - id: "openai/gpt-3.5-turbo-0613"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 3685}, stop: {accepted: true}, effort: {accepted: false}}
+  - id: "openai/gpt-3.5-turbo-16k"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 4096}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "openai/gpt-3.5-turbo-instruct"
     structuredOutput: true
     regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 3685}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "openai/gpt-3.5-turbo:batch"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 4096}, stop: {accepted: true}, effort: {accepted: false}}
+  - id: "openai/gpt-4"
     structuredOutput: true
     regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 4096}, stop: {accepted: true}, effort: {accepted: false}}
@@ -3783,8 +3885,7 @@ openrouter:
     regions: []
   - id: "openai/gpt-4-turbo:batch"
     structuredOutput: true
-    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, temperature, top_p]
-    regions: [global]
+    regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 4096}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "openai/gpt-4.1-mini:batch"
     structuredOutput: true
@@ -3793,8 +3894,7 @@ openrouter:
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 32768}, stop: {accepted: false}, effort: {accepted: false}}
   - id: "openai/gpt-4.1-nano:batch"
     structuredOutput: true
-    supportedParameters: [max_tokens, temperature, top_p]
-    regions: [global]
+    regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 32768}, stop: {accepted: false}, effort: {accepted: false}}
   - id: "openai/gpt-4.1:batch"
     structuredOutput: true
@@ -3833,8 +3933,7 @@ openrouter:
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: false}}
   - id: "openai/gpt-5-image-mini"
     structuredOutput: true
-    supportedParameters: [max_tokens, reasoning, temperature, top_p]
-    regions: [global]
+    regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: false}}
   - id: "openai/gpt-5-mini:batch"
     structuredOutput: true
@@ -4105,8 +4204,7 @@ openrouter:
     regions: []
   - id: "openai/o3-mini:batch"
     structuredOutput: true
-    supportedParameters: [max_tokens, reasoning]
-    regions: [global]
+    regions: []
     params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 100000}, stop: {accepted: false}}
   - id: "openai/o3-pro:batch"
     regions: []
@@ -4132,8 +4230,7 @@ openrouter:
     regions: []
   - id: "openai/o4-mini:batch"
     structuredOutput: true
-    supportedParameters: [max_tokens, reasoning]
-    regions: [global]
+    regions: []
     params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 100000}, stop: {accepted: false}}
   - id: "opengvlab/internvl3-78b"
     regions: []
@@ -4301,6 +4398,9 @@ openrouter:
     regions: []
   - id: "raifle/sorcererlm-8x22b"
     regions: []
+  - id: "recursive/flint-v1.0:free"
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 235929}, stop: {accepted: true}}
   - id: "reka/reka-edge"
     regions: []
   - id: "relace/relace-apply-3"
@@ -4309,8 +4409,17 @@ openrouter:
     params: {temperature: {accepted: false}, topP: {accepted: false}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 128000}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "sao10k/l3-euryale-70b"
     regions: []
+  - id: "sao10k/l3-lunaris-8b"
+    structuredOutput: true
+    supportedParameters: [frequency_penalty, max_tokens, presence_penalty, repetition_penalty, temperature, top_k, top_p]
+    regions: [global]
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 7372}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "sao10k/l3.1-70b-hanami-x1"
     regions: []
+  - id: "sao10k/l3.1-euryale-70b"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 16384}, stop: {accepted: true}, effort: {accepted: false}}
   - id: "sao10k/l3.3-euryale-70b"
     structuredOutput: true
     regions: []
@@ -4331,6 +4440,10 @@ openrouter:
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 65536}, stop: {accepted: false}}
   - id: "stepfun/step-3.5-flash:free"
     regions: []
+  - id: "stepfun/step-5-preview"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 32768}, stop: {accepted: true}, effort: {accepted: true, levels: [low, medium, high], default: medium}}
   - id: "switchpoint/router"
     regions: []
   - id: "tencent/hunyuan-a13b-instruct"
@@ -4387,6 +4500,14 @@ openrouter:
   - id: "unbiased/pareto-26.9"
     regions: []
     params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: false}, presencePenalty: {accepted: false}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: false}, effort: {accepted: false}}
+  - id: "undi95/remm-slerp-l2-13b"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: true}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 5529}, stop: {accepted: true}, effort: {accepted: false}}
+  - id: "upstage/solar-mini4"
+    structuredOutput: true
+    regions: []
+    params: {temperature: {accepted: true}, topP: {accepted: true}, topK: {accepted: false}, frequencyPenalty: {accepted: true}, presencePenalty: {accepted: true}, maxOutputTokens: {accepted: true, max: 131072}, stop: {accepted: false}, effort: {accepted: true, levels: [none, minimal, low, medium, high, xhigh, max], default: medium}}
   - id: "upstage/solar-pro-3"
     structuredOutput: true
     regions: []
