@@ -82,6 +82,7 @@ class AuthModuleOrganizationResolverTest {
                 .organizationCacheTTL(Duration.minutes(10))
                 .organizationCacheStaleTTL(Duration.minutes(60))
                 .organizationCacheRetryAfterFailure(Duration.seconds(30))
+                .organizationLookupPollInterval(Duration.milliseconds(50))
                 .build();
     }
 
