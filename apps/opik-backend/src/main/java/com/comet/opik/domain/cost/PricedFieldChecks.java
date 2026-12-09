@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -385,7 +386,7 @@ class PricedFieldChecks {
     }
 
     private <E> Optional<E> enumValue(String path, @Nullable JsonNode value, E[] values,
-            java.util.function.Function<E, String> name, Code code, List<Problem> errors) {
+            Function<E, String> name, Code code, List<Problem> errors) {
         Optional<String> sent = text(path, value, errors);
         if (sent.isEmpty()) {
             return Optional.empty();
@@ -400,7 +401,7 @@ class PricedFieldChecks {
         return match;
     }
 
-    private <E> String valuesOf(E[] values, java.util.function.Function<E, String> name) {
+    private <E> String valuesOf(E[] values, Function<E, String> name) {
         return Arrays.stream(values).map(name).collect(Collectors.joining(", "));
     }
 

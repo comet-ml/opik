@@ -294,7 +294,11 @@ class SpanCostCalculator {
                 }
             }
             // The other formats bill no audio or reasoning slice.
-            case null, default -> {
+            case AnthropicNativeUsage _ -> {
+            }
+            case BedrockConverseNativeUsage _ -> {
+            }
+            case null -> {
             }
         }
         return List.copyOf(charges);
