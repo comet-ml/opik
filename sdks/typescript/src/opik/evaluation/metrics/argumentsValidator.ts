@@ -19,15 +19,19 @@ export function validateRequiredArguments(
   // Handle the schema based on its type
   const validationSchema = metric.validationSchema;
 
+  // Only required keys are refined: a refine on an `.optional()` key would
+  // reject the undefined value the schema itself allows.
   const enhancedSchema = validationSchema.extend(
     Object.fromEntries(
-      Object.entries(validationSchema.shape).map(([key, schema]) => [
-        key,
-        (schema as z.ZodTypeAny).refine((val) => val !== undefined, {
-          message: `${key} cannot be undefined`,
-          path: [key],
-        }),
-      ])
+      Object.entries(validationSchema.shape)
+        .filter(([, schema]) => !isDeclaredOptional(schema))
+        .map(([key, schema]) => [
+          key,
+          (schema as z.ZodTypeAny).refine((val) => val !== undefined, {
+            message: `${key} cannot be undefined`,
+            path: [key],
+          }),
+        ])
     )
   );
 
@@ -41,6 +45,15 @@ export function validateRequiredArguments(
 
     throw new Error(getMissingArgumentsMessage(metric, args, uniqueMissedKeys));
   }
+}
+
+// `.optional()` wraps the schema in ZodOptional: Zod 3 names it in
+// `_def.typeName`, Zod 4 in `_def.type`. Checked by name rather than with
+// `instanceof` so a schema built with either Zod major is recognized.
+function isDeclaredOptional(schema: unknown): boolean {
+  const def = (schema as { _def?: { typeName?: unknown; type?: unknown } })
+    ._def;
+  return def?.typeName === "ZodOptional" || def?.type === "optional";
 }
 
 /**
