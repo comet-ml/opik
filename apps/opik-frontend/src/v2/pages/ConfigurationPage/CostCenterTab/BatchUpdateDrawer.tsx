@@ -291,28 +291,31 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                 label="File format"
                 contentTestId="batch-update-format"
               >
-                <div className="space-y-1">
-                  <p>
-                    JSON: LiteLLM format, keyed by model name, prices per token
-                  </p>
-                  <FormatKeys keys={JSON_KEYS} />
+                <div className="space-y-4 [&_code]:rounded [&_code]:bg-background [&_code]:px-1 [&_code]:py-px [&_code]:font-code [&_code]:text-chart-burgundy">
+                  <div className="space-y-1">
+                    <p>
+                      JSON: LiteLLM format, keyed by model name, prices per
+                      token
+                    </p>
+                    <FormatKeys keys={JSON_KEYS} />
+                  </div>
+                  <div className="space-y-1">
+                    <p>CSV: one row per model, prices per 1M tokens</p>
+                    <FormatKeys keys={CSV_COLUMNS} />
+                  </div>
+                  <ul className="list-disc space-y-1 pl-4">
+                    <li>Files from Export (CSV or JSON) work as they are.</li>
+                    <li>Leave the provider out for any provider.</li>
+                    <li>
+                      For an alias, set <code>priced_like</code>, e.g.{" "}
+                      <code>gpt-4o on openai</code>.
+                    </li>
+                    <li>
+                      In a CSV, an empty cell clears that value and a missing
+                      column keeps it. Default rows are skipped.
+                    </li>
+                  </ul>
                 </div>
-                <div className="space-y-1">
-                  <p>CSV: one row per model, prices per 1M tokens</p>
-                  <FormatKeys keys={CSV_COLUMNS} />
-                </div>
-                <ul className="list-disc space-y-1 pl-4">
-                  <li>Files from Export (CSV or JSON) work as they are.</li>
-                  <li>Leave the provider out for any provider.</li>
-                  <li>
-                    For an alias, set <code>priced_like</code>, e.g.{" "}
-                    <code>gpt-4o on openai</code>.
-                  </li>
-                  <li>
-                    In a CSV, an empty cell clears that value and a missing
-                    column keeps it. Default rows are skipped.
-                  </li>
-                </ul>
               </ExpandableHint>
               {parseErrors.length > 0 && (
                 <Alert variant="destructive" size="sm">
