@@ -680,7 +680,7 @@ class GuardrailModelsResourceTest {
                         dataset(10, 10) + "\n{\"text\": \"%s\", \"label\": \"no\"}".formatted(tooLongText),
                         List.of("\"text\" is longer than 12,000 characters, line '21'")),
                 Arguments.of("too few rows", dataset(5, 5),
-                        List.of("the file needs 20 to 50,000 valid rows, rows '10'")),
+                        List.of("the file needs 20 to 5,000 valid rows, rows '10'")),
                 Arguments.of("too few rows of one label", dataset(18, 4),
                         List.of("the file needs at least 5 rows per label, label 'no', rows '4'")));
     }

@@ -83,7 +83,7 @@ public class GuardrailModelsResource {
     private static final String DATASET_UNAVAILABLE = "Could not verify with the platform that guardrails are enabled for the workspace's organization, or could not read the training data from storage; retry later";
     // An annotation needs a constant, so the description gives the defaults; guardrailsTrainingDataset in config.yml sets
     // the limits that apply.
-    private static final String FILE_DESCRIPTION = "JSON Lines in UTF-8, one {\"text\": \"...\", \"label\": \"yes\" | \"no\"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB";
+    private static final String FILE_DESCRIPTION = "JSON Lines in UTF-8, one {\"text\": \"...\", \"label\": \"yes\" | \"no\"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 5,000 rows, at least 5 per label, up to 12,000 characters each, 32 MB";
 
     private final @NonNull GuardrailModelService modelService;
     private final @NonNull GuardrailTrainingService trainingService;
