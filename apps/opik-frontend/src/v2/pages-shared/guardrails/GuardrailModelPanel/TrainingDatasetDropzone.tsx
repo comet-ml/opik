@@ -6,6 +6,7 @@ import { FormErrorSkeleton } from "@/ui/form";
 import { TRAINING_DATASET_ACCEPTED_TYPES } from "@/lib/file";
 import {
   GUARDRAIL_MODEL_DATASET_MAX_ROWS,
+  GUARDRAIL_MODEL_DATASET_MAX_SIZE_MB,
   GUARDRAIL_MODEL_DATASET_MIN_ROWS,
   GUARDRAIL_MODEL_DATASET_MIN_ROWS_PER_LABEL,
 } from "@/constants/guardrail-models";
@@ -136,8 +137,9 @@ const TrainingDatasetDropzone: React.FunctionComponent<
           </button>
         </p>
         <p className="comet-body-xs text-muted-slate">
-          A .jsonl file, one row per line: {`{"text": "…", "label": "yes"}`},
-          yes meaning the text violates. {GUARDRAIL_MODEL_DATASET_MIN_ROWS} to{" "}
+          A .jsonl file of up to {GUARDRAIL_MODEL_DATASET_MAX_SIZE_MB} MB, one
+          row per line: {`{"text": "…", "label": "yes"}`}, yes meaning the text
+          violates. {GUARDRAIL_MODEL_DATASET_MIN_ROWS} to{" "}
           {GUARDRAIL_MODEL_DATASET_MAX_ROWS.toLocaleString("en-US")} rows, at
           least {GUARDRAIL_MODEL_DATASET_MIN_ROWS_PER_LABEL} per label.
         </p>
