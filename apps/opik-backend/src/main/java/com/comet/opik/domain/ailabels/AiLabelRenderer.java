@@ -59,13 +59,14 @@ import java.util.stream.Collectors;
  * {@code renderReadBytes}, streamed one trace at a time so memory holds one trace's spans rather than the chunk's.
  * Rendering runs on its own {@code renderThreads} pool. A trace that is gone (deleted, or never found) yields no
  * outcome. A trace with no input or output in it or any of its spans is {@link RenderOutcome.Skipped}: a label of it
- * could only restate its name.
+ * could only restate its name. A trace with no input of its own whose spans don't fit at all takes its first span's
+ * input that has one, in tree order: without it the model would see no request.
  */
 @Slf4j
 @Singleton
 public class AiLabelRenderer {
 
-    public static final int RENDERER_VERSION = 2;
+    public static final int RENDERER_VERSION = 3;
 
     private static final Map<SpanType, String> SUMMARY_KEYS = Map.of(
             SpanType.llm, "llm_calls",
@@ -297,6 +298,14 @@ public class AiLabelRenderer {
         }
         var fit = AiLabelStateFitter.fit(state, history == null ? null : toHistory(history),
                 spansSummary(tree), budgetBytes);
+        if (fit instanceof AiLabelStateFitter.Fitted fitted && !fitted.state().has("spans")
+                && !isFilled(fitted.state().get(INPUT))) {
+            var spanInput = firstSpanInput(tree);
+            if (spanInput != null) {
+                fit = AiLabelStateFitter.fit(toState(trace, tree, spanInput),
+                        history == null ? null : toHistory(history), spansSummary(tree), budgetBytes);
+            }
+        }
         return switch (fit) {
             case AiLabelStateFitter.Fitted fitted -> new RenderOutcome.Rendered(ref, fitted.state(), fitted.history(),
                     toInt(fitted.bytes()), fitted.compactionLevel());
@@ -352,8 +361,11 @@ public class AiLabelRenderer {
     }
 
     static ObjectNode toState(TraceRow trace, List<AiLabelSpan> spans) {
+        return toState(trace, spans, AiLabelJson.parse(trace.input()));
+    }
+
+    private static ObjectNode toState(TraceRow trace, List<AiLabelSpan> spans, JsonNode input) {
         var state = AiLabelJson.NODE_FACTORY.objectNode();
-        var input = AiLabelJson.parse(trace.input());
         var output = AiLabelJson.parse(trace.output());
         putText(state, "name", StringUtils.defaultIfBlank(trace.name(), null));
         putNode(state, INPUT, input);
@@ -361,6 +373,19 @@ public class AiLabelRenderer {
         putSpans(state, spans, input, output);
         state.properties().forEach(entry -> entry.setValue(elideVectors(entry.getValue())));
         return state;
+    }
+
+    private static JsonNode firstSpanInput(List<AiLabelSpan> spans) {
+        if (spans == null) {
+            return null;
+        }
+        for (var span : spans) {
+            var input = isFilled(span.input()) ? span.input() : firstSpanInput(span.spans());
+            if (input != null) {
+                return input;
+            }
+        }
+        return null;
     }
 
     /**
