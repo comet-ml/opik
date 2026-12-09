@@ -14,7 +14,6 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.Custom
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.domain.topics.PrototypeVectors;
-import com.comet.opik.domain.topics.Topic;
 import com.comet.opik.domain.topics.TopicAlgorithm;
 import com.comet.opik.domain.topics.TopicDAO;
 import com.comet.opik.domain.topics.TopicEmbedding;
@@ -42,6 +41,8 @@ import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.infrastructure.lock.LockService.Lock;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
@@ -68,8 +69,6 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
@@ -136,6 +135,9 @@ class TopicsDiscoveryJobTest {
     /** A run's own ids and times, and its prototypes: new on every run. */
     private static final String[] RUN_FIELDS = {"runId", "listRunId", "otherVectors", "labelsFingerprint",
             "lastSuccessAt", "runStartedAt", "runFinishedAt", "runQueuedAt", "deadlineAt", "heartbeatAt"};
+    /** A {@code /v1/generate} body, read as the map it is on the wire. */
+    private static final TypeReference<Map<String, Object>> GENERATE_BODY = new TypeReference<>() {
+    };
 
     private final InMemoryMetricReader metricReader = InMemoryMetricReader.create();
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
@@ -700,7 +702,7 @@ class TopicsDiscoveryJobTest {
         var runningRun = TopicsTestData.newId();
         var notNightly = TopicsTestData.newId();
         Flux.just(projectId, small, lookedAt, running, notNightly)
-                .flatMap(id -> Mono.fromRunnable(() -> {
+                .flatMap(id -> Offload.blocking(() -> {
                     if (id.equals(projectId)) {
                         data.seed(workspaceId, id, 0, FIXTURE.size(), todayStart.minus(Duration.ofDays(1)));
                         return;
@@ -709,7 +711,7 @@ class TopicsDiscoveryJobTest {
                     data.seed(workspace, id, 0, id.equals(small) ? SMALL : FIXTURE.size(), todayStart);
                     data.savedList(workspace, id, todayStart.minus(Duration.ofDays(1)), FIXTURE.size());
                     support.markLabelsComplete(workspace, id);
-                }).subscribeOn(Schedulers.boundedElastic()), 5)
+                }), 5)
                 .blockLast();
         // As an earlier plan of tonight and a pod leave them: no entry point holds these states on cue. The run starts
         // in tonight's first minutes, so its heartbeat is fresh and its deadline ahead at both plans below, whatever
@@ -793,15 +795,20 @@ class TopicsDiscoveryJobTest {
                         .runMode(TopicProject.RunMode.LABELS).runStatus(TopicProject.RunStatus.SAVED)
                         .labelsComplete(true).lastNight(today).build());
         var requests = wireMock.findAll(postRequestedFor(urlEqualTo(GENERATE_PATH))).stream()
-                .map(request -> JsonUtils.getJsonNodeFromString(request.getBodyAsString())).toList();
-        assertThat(requests).extracting(request -> request.path("request_id").asText())
-                .containsExactly(update + ":naming", update + ":verify_naming", update + ":naming_new");
-        for (var request : requests) {
-            var deadline = request.path("request_id").asText().endsWith(":verify_naming")
-                    ? run.getVerifyDeadline()
-                    : run.getNamingDeadline();
-            assertThat(request.path("deadline_ms").asLong())
-                    .isBetween(deadline.toMilliseconds() - elapsedMillis, deadline.toMilliseconds());
+                .map(request -> JsonUtils.readValue(request.getBodyAsString(), GENERATE_BODY)).toList();
+        // The prompt, its schema and its token cap come from the task files and the night's groups; the deadline is
+        // the time left, checked below.
+        assertThat(requests)
+                .usingRecursiveFieldByFieldElementComparatorIgnoringFields("messages", "schema", "max_tokens",
+                        "deadline_ms")
+                .containsExactly(generateCall(workspaceId, update, "naming"),
+                        generateCall(workspaceId, update, "verify_naming"),
+                        generateCall(workspaceId, update, "naming_new"));
+        var deadlines = List.of(run.getNamingDeadline(), run.getVerifyDeadline(), run.getNamingDeadline());
+        for (int i = 0; i < requests.size(); i++) {
+            var deadline = deadlines.get(i).toMilliseconds();
+            assertThat(((Number) requests.get(i).get("deadline_ms")).longValue())
+                    .isBetween(deadline - elapsedMillis, deadline);
         }
         var live = data.topics(projectId);
         var theme = live.stream().filter(topic -> topic.name().equals(NEW_THEME)).findFirst().orElseThrow();
@@ -819,24 +826,10 @@ class TopicsDiscoveryJobTest {
         assertThat(sum(metricReader, "topics.topics.retired", "workspace_id", workspaceId, "reason", "low_share"))
                 .isEqualTo(1);
         assertThat(sum(metricReader, "topics.topics.retired", "workspace_id", workspaceId)).isEqualTo(1);
-        var liveIds = live.stream().map(Topic::id).collect(Collectors.toSet());
-        var labels = data.traceTopics(workspaceId, projectId);
-        assertThat(labels).filteredOn(label -> label.traceId().equals(late.traceId())).singleElement()
-                .satisfies(label -> {
-                    assertThat(label.runId()).isEqualTo(update);
-                    assertThat(label.source()).isEqualTo(TraceTopic.Source.RUN);
-                    assertThat(label.topicId()).isNotEqualTo(retiring.id());
-                });
-        assertThat(labels).noneMatch(label -> deleted.contains(label.traceId()));
-        // The update labels its own window, the windowDays before tonight: the traces of the build's first day are
-        // before it and keep the build's rows, whatever topic those name.
-        assertThat(labels).filteredOn(label -> label.traceCreatedAt().isBefore(windowFrom)).isNotEmpty()
-                .containsExactlyInAnyOrderElementsOf(buildLabels.stream()
-                        .filter(label -> label.traceCreatedAt().isBefore(windowFrom)).toList());
-        assertThat(labels).filteredOn(label -> !label.traceCreatedAt().isBefore(windowFrom))
-                .allSatisfy(label -> assertThat(label.topicId().equals(TraceTopic.OTHER)
-                        || liveIds.contains(label.topicId())).isTrue());
-        data.assertArrivalEqualsTheLabels(windowDAO, algorithm, workspaceId, projectId, windowFrom, todayStart);
+        // Deleted while the update named, the traces have no vector and no row left.
+        assertThat(data.traceTopics(workspaceId, projectId)).containsExactlyInAnyOrderElementsOf(data
+                .labelsAfterUpdate(windowDAO, algorithm, workspaceId, projectId, buildLabels, windowFrom, todayStart,
+                        update));
         assertThat(logs).filteredOn(line -> line.contains("prompt, call 'naming'")).isNotEmpty()
                 .allSatisfy(line -> assertThat(line).containsPattern("chars '\\d+', sha256 '[0-9a-f]{64}'"));
         assertThat(logs).noneMatch(line -> line.contains(NEW_THEME))
@@ -849,6 +842,12 @@ class TopicsDiscoveryJobTest {
 
         assertThat(data.topicProject(projectId).runId()).isEqualTo(labelsRun);
         assertThat(sum(metricReader, "topics.nightly.decisions", "workspace_id", workspaceId)).isEqualTo(2);
+    }
+
+    /** A {@code /v1/generate} call of the run, as the client sends it. */
+    private static Map<String, Object> generateCall(String workspaceId, UUID runId, String tag) {
+        return Map.of("org_id", workspaceId, "workspace_id", workspaceId, "request_id", "%s:%s".formatted(runId, tag),
+                "cache", true, "lane", "batch", "temperature", 0.0);
     }
 
     /**
@@ -897,10 +896,6 @@ class TopicsDiscoveryJobTest {
     }
 
     /**
-     * Frees the plan lock and fires the job until the project has a run: a fire skips while the startup fire still
-     * holds the leader lock.
-     */
-    /**
      * Frees the plan lock and plans as a job fire at {@code start} does: the night's decisions follow {@code start},
      * not the wall clock. Its queue writes are done when it returns.
      */
@@ -909,6 +904,10 @@ class TopicsDiscoveryJobTest {
         job.planIfDue(start).block();
     }
 
+    /**
+     * Frees the plan lock and fires the job until the project has a run: a fire skips while the startup fire still
+     * holds the leader lock.
+     */
     private void fireUntilPlanned(UUID projectId) {
         lockService.unlockUsingToken(PLAN_LOCK).block();
         Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100)).untilAsserted(() -> {
