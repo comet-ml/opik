@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.jobs;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ConfigOverrides;
@@ -105,6 +106,11 @@ class TopicsDiscoveryJobTest {
 
     private static final TopicsFixture FIXTURE = TopicsFixture.load();
     private static final int SMALL = 50;
+    /**
+     * topics.run.minVectors in config-test.yml: enough to plan a project, for the runs that fail at their first LLM
+     * call.
+     */
+    private static final int MIN_VECTORS = 100;
     private static final Lock PLAN_LOCK = new Lock("topics:discovery:plan");
 
     private final InMemoryMetricReader metricReader = InMemoryMetricReader.create();
@@ -145,8 +151,10 @@ class TopicsDiscoveryJobTest {
                         new CustomConfig("topics.runs.poolingInterval", "200ms"),
                         new CustomConfig("topics.runs.longPollingDuration", "200ms"),
                         new CustomConfig("topics.runs.heartbeatInterval", "1s"),
-                        new CustomConfig("topics.arrival.timeout", "1s"),
                         new CustomConfig("topics.arrival.minStepTime", "100ms"),
+                        // No test here is about paging: a labelling pass reads its window in one page.
+                        new CustomConfig("topics.run.labelPageTraces", "1000"),
+                        new CustomConfig("topics.run.labelSliceTraces", "100000"),
                         new CustomConfig("topics.runs.abandonGrace", "5s")))
                 .build());
     }
@@ -183,6 +191,8 @@ class TopicsDiscoveryJobTest {
                 PodamFactoryUtils.newPodamFactory());
         this.data = new TopicsTestData(template, clickHouseTemplate, vectorsDAO, FIXTURE.traces());
         this.support = new TopicsRunsTestSupport(opikConfig, template, data, client, wireMock, lockService);
+        // Below its 1s floor, as no arrival step runs here: each labelling pass after a save waits it.
+        opikConfig.getTopics().getArrival().setTimeout(TestConfigUtils.duration("100ms"));
     }
 
     @AfterAll
@@ -268,12 +278,12 @@ class TopicsDiscoveryJobTest {
         var quiet = support.createProject(workspaceId);
         var notOptedIn = TopicsTestData.newId();
         var deleted = TopicsTestData.newId();
-        for (var projectId : List.of(built, withList, deleted)) {
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-        }
-        data.seedVectors(workspaceId, quiet, 0, FIXTURE.size(), tomorrowStart());
-        data.seed(workspaceId, small, 0, SMALL, tomorrowStart());
-        data.seed(support.aiLabelsOnlyWorkspace(), notOptedIn, 0, FIXTURE.size(), tomorrowStart());
+        var notOptedInWorkspace = support.aiLabelsOnlyWorkspace();
+        inParallel(
+                () -> seed(workspaceId, List.of(built, withList, deleted), FIXTURE.size()),
+                () -> data.seedVectors(workspaceId, quiet, 0, FIXTURE.size(), tomorrowStart()),
+                () -> data.seed(workspaceId, small, 0, SMALL, tomorrowStart()),
+                () -> data.seed(notOptedInWorkspace, notOptedIn, 0, FIXTURE.size(), tomorrowStart()));
         data.savedList(workspaceId, withList, tomorrowStart(), FIXTURE.size());
         support.markLabelsComplete(workspaceId, withList);
         var withListRun = data.topicProject(withList).runId();
@@ -323,7 +333,7 @@ class TopicsDiscoveryJobTest {
         var workspaceId = support.enabledWorkspace();
         overrides.set(runs::getMaxInFlight, runs::setMaxInFlight, 2);
         var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId(), TopicsTestData.newId());
-        seed(workspaceId, projects);
+        seed(workspaceId, projects, MIN_VECTORS);
         refuseTheCalls();
         // The cap counts every run in flight, of any workspace: none may take a slot here.
         assertThat(support.runsInFlight()).isEmpty();
@@ -351,7 +361,7 @@ class TopicsDiscoveryJobTest {
             }
         }
         projects.entrySet().parallelStream().forEach(project -> data.seed(project.getValue(), project.getKey(),
-                0, FIXTURE.size(), tomorrowStart()));
+                0, MIN_VECTORS, tomorrowStart()));
         refuseTheCalls();
         assertThat(support.runsInFlight()).isEmpty();
 
@@ -371,7 +381,7 @@ class TopicsDiscoveryJobTest {
         overrides.set(runs::getMaxInFlight, runs::setMaxInFlight, 1);
         overrides.set(runs::isPlanAfterRun, runs::setPlanAfterRun, true);
         var projects = List.of(TopicsTestData.newId(), TopicsTestData.newId());
-        seed(workspaceId, projects);
+        seed(workspaceId, projects, MIN_VECTORS);
         refuseTheCalls();
         assertThat(support.runsInFlight()).isEmpty();
 
@@ -425,9 +435,7 @@ class TopicsDiscoveryJobTest {
         var workspaceId = support.enabledWorkspace();
         var failedRecently = TopicsTestData.newId();
         var failedAnHourAgo = TopicsTestData.newId();
-        for (var projectId : List.of(failedRecently, failedAnHourAgo)) {
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-        }
+        seed(workspaceId, List.of(failedRecently, failedAnHourAgo), FIXTURE.size());
         var failedRecentlyRun = insertFailedRun(workspaceId, failedRecently, Duration.ofMinutes(30));
         insertFailedRun(workspaceId, failedAnHourAgo, Duration.ofMinutes(70));
 
@@ -456,9 +464,10 @@ class TopicsDiscoveryJobTest {
         var waiting = TopicsTestData.newId();
         var drained = TopicsTestData.newId();
         var small = TopicsTestData.newId();
-        data.seed(workspaceId, waiting, 0, FIXTURE.size(), tomorrowStart());
-        data.seed(workspaceId, drained, 0, FIXTURE.size(), tomorrowStart());
-        data.seed(workspaceId, small, 0, SMALL, tomorrowStart());
+        inParallel(
+                () -> data.seed(workspaceId, waiting, 0, FIXTURE.size(), tomorrowStart()),
+                () -> data.seed(workspaceId, drained, 0, MIN_VECTORS, tomorrowStart()),
+                () -> data.seed(workspaceId, small, 0, SMALL, tomorrowStart()));
         support.backfill(workspaceId, waiting, false);
         support.backfill(workspaceId, drained, true);
         refuseTheCalls();
@@ -492,9 +501,10 @@ class TopicsDiscoveryJobTest {
         var late = TopicsTestData.newId();
         var deleted = TopicsTestData.newId();
         var lost = TopicsTestData.newId();
-        for (var projectId : List.of(stale, late, lost)) {
-            data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-        }
+        // The stale and late runs never run: their projects need no vectors.
+        data.project(workspaceId, stale);
+        data.project(workspaceId, late);
+        data.seed(workspaceId, lost, 0, FIXTURE.size(), tomorrowStart());
         var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         var staleRun = TopicsTestData.newId();
         var lateRun = TopicsTestData.newId();
@@ -544,11 +554,12 @@ class TopicsDiscoveryJobTest {
     void resumesAnUnfinishedPass() {
         var workspaceId = support.enabledWorkspace();
         var unfinished = TopicsTestData.newId();
-        data.seed(workspaceId, unfinished, 0, FIXTURE.size(), tomorrowStart());
-        data.savedList(workspaceId, unfinished, tomorrowStart(), FIXTURE.size());
         var notOptedInWorkspace = support.aiLabelsOnlyWorkspace();
         var notOptedIn = TopicsTestData.newId();
-        data.seed(notOptedInWorkspace, notOptedIn, 0, FIXTURE.size(), tomorrowStart());
+        inParallel(
+                () -> data.seed(workspaceId, unfinished, 0, FIXTURE.size(), tomorrowStart()),
+                () -> data.seed(notOptedInWorkspace, notOptedIn, 0, FIXTURE.size(), tomorrowStart()));
+        data.savedList(workspaceId, unfinished, tomorrowStart(), FIXTURE.size());
         data.savedList(notOptedInWorkspace, notOptedIn, tomorrowStart(), FIXTURE.size());
         var runId = data.topicProject(unfinished).listRunId();
         var notOptedInRow = data.topicProject(notOptedIn);
@@ -621,8 +632,9 @@ class TopicsDiscoveryJobTest {
         support.optIn(atBuild, TopicsStage.BUILD);
         var skipped = TopicsTestData.newId();
         var planned = TopicsTestData.newId();
-        data.seed(vectorsOnly, skipped, 0, FIXTURE.size(), tomorrowStart());
-        data.seed(atBuild, planned, 0, FIXTURE.size(), tomorrowStart());
+        inParallel(
+                () -> data.seed(vectorsOnly, skipped, 0, MIN_VECTORS, tomorrowStart()),
+                () -> data.seed(atBuild, planned, 0, MIN_VECTORS, tomorrowStart()));
         support.backfill(vectorsOnly, TopicsTestData.newId(), true);
         support.backfill(atBuild, TopicsTestData.newId(), true);
         refuseTheCalls();
@@ -645,9 +657,15 @@ class TopicsDiscoveryJobTest {
         });
     }
 
-    private void seed(String workspaceId, List<UUID> projectIds) {
-        projectIds.parallelStream().forEach(projectId -> data.seed(workspaceId, projectId, 0, FIXTURE.size(),
+    /** Seeds each project with the fixture's first {@code count} traces, in parallel. */
+    private void seed(String workspaceId, List<UUID> projectIds, int count) {
+        projectIds.parallelStream().forEach(projectId -> data.seed(workspaceId, projectId, 0, count,
                 tomorrowStart()));
+    }
+
+    /** Runs independent seeds at once: each writes its own project's rows. */
+    private static void inParallel(Runnable... seeds) {
+        Stream.of(seeds).parallel().forEach(Runnable::run);
     }
 
     /**

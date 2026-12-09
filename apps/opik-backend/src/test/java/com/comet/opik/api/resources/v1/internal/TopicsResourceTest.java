@@ -3,6 +3,7 @@ package com.comet.opik.api.resources.v1.internal;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.ConfigOverrides;
@@ -103,10 +104,12 @@ class TopicsResourceTest {
 
     private static final TopicsFixture FIXTURE = TopicsFixture.load();
     /**
-     * How long the stub holds a run's LLM call: the time a test has to change the project meanwhile, and two of the
-     * run's 1 s heartbeats (topics.runs.heartbeatInterval's floor).
+     * How long the stub holds a run's LLM call for a delete: the time to delete the project meanwhile, and the run's
+     * next 1 s heartbeat (topics.runs.heartbeatInterval's floor) that finds its row gone.
      */
-    private static final int CALL_HELD_MILLIS = 2_000;
+    private static final Duration DELETE_HELD = Duration.ofSeconds(2);
+    /** How long the stub holds a run's LLM call for one row write meanwhile. */
+    private static final Duration WRITE_HELD = Duration.ofMillis(500);
     private static final String RESET_WAITING = """
             SELECT COUNT(*) FROM information_schema.PROCESSLIST
             WHERE COMMAND = 'Query' AND INFO LIKE '%UPDATE topic_projects%' AND ID <> CONNECTION_ID()
@@ -150,7 +153,6 @@ class TopicsResourceTest {
                         new CustomConfig("topics.runs.poolingInterval", "200ms"),
                         new CustomConfig("topics.runs.longPollingDuration", "200ms"),
                         new CustomConfig("topics.runs.heartbeatInterval", "1s"),
-                        new CustomConfig("topics.arrival.timeout", "1s"),
                         new CustomConfig("topics.arrival.minStepTime", "100ms"),
                         new CustomConfig("topics.runs.abandonGrace", "5s")))
                 .build());
@@ -179,6 +181,8 @@ class TopicsResourceTest {
         this.traceTopicsDAO = traceTopicsDAO;
         this.data = new TopicsTestData(template, clickHouseTemplate, vectorsDAO, FIXTURE.traces());
         this.support = new TopicsRunsTestSupport(opikConfig, template, data, client, wireMock, lockService);
+        // Below its 1s floor, as no arrival step runs here: each labelling pass after a save waits it.
+        opikConfig.getTopics().getArrival().setTimeout(TestConfigUtils.duration("100ms"));
     }
 
     @AfterAll
@@ -233,7 +237,8 @@ class TopicsResourceTest {
         var workspaceId = support.enabledWorkspace();
         var read = opikConfig.getTopics().getRun().getRead();
         var projectId = TopicsTestData.newId();
-        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        // A few rows: the count reads more than the guard's 1 row.
+        data.seed(workspaceId, projectId, 0, 10, tomorrowStart());
         var before = data.topicProject(projectId);
         overrides.set(read::getMaxRowsToRead, read::setMaxRowsToRead, 1L);
 
@@ -275,7 +280,7 @@ class TopicsResourceTest {
         var workspaceId = support.enabledWorkspace();
         var projectId = TopicsTestData.newId();
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-        holdTheCall();
+        holdTheCall(WRITE_HELD);
 
         var runId = support.runByHand(workspaceId, projectId, tomorrow(), false);
         awaitCallOut();
@@ -304,7 +309,7 @@ class TopicsResourceTest {
         var workspaceId = support.enabledWorkspace();
         var projectId = support.createProject(workspaceId);
         data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
-        holdTheCall();
+        holdTheCall(DELETE_HELD);
 
         var appender = new ListAppender<ILoggingEvent>();
         var logger = (Logger) LoggerFactory.getLogger(TopicsRunSubscriber.class);
@@ -320,13 +325,17 @@ class TopicsResourceTest {
                 projectId);
         Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(List.copyOf(appender.list))
                 .extracting(ILoggingEvent::getFormattedMessage).contains(stopped));
-        // Lets the stopped run end before checking that it wrote nothing.
-        support.releaseAll();
-        assertThat(data.topicProject(projectId)).isNull();
-        assertThat(sum(metricReader, "topics.runs", "status", "failed", "workspace_id", workspaceId)).isZero();
-        assertThat(data.topics(projectId)).isEmpty();
-        assertThat(data.traceTopics(workspaceId, projectId)).isEmpty();
-        assertThat(sum(metricReader, "topics.trace_topics.inserts", "workspace_id", workspaceId)).isZero();
+        // The stopped run writes nothing, for a second after its stop.
+        Awaitility.await().atMost(WAIT).during(Duration.ofSeconds(1)).pollInterval(Duration.ofMillis(100))
+                .untilAsserted(() -> {
+                    assertThat(data.topicProject(projectId)).isNull();
+                    assertThat(sum(metricReader, "topics.runs", "status", "failed", "workspace_id", workspaceId))
+                            .isZero();
+                    assertThat(data.topics(projectId)).isEmpty();
+                    assertThat(data.traceTopics(workspaceId, projectId)).isEmpty();
+                    assertThat(sum(metricReader, "topics.trace_topics.inserts", "workspace_id", workspaceId))
+                            .isZero();
+                });
     }
 
     @Test
@@ -546,10 +555,10 @@ class TopicsResourceTest {
                 TopicsTestData.newId(), TopicProject.RunMode.UPDATE, Instant.now()));
     }
 
-    /** Stubs the run's LLM call to answer after {@link #CALL_HELD_MILLIS}, so the test changes the project meanwhile. */
-    private void holdTheCall() {
+    /** Stubs the run's LLM call to answer after {@code held}, so the test changes the project meanwhile. */
+    private void holdTheCall(Duration held) {
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer(),
-                0).withFixedDelay(CALL_HELD_MILLIS)));
+                0).withFixedDelay((int) held.toMillis())));
     }
 
     /** Waits until the run's LLM call reached opik-inference, held there by the stub's delay. */
