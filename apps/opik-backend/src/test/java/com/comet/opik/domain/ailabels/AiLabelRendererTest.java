@@ -274,7 +274,10 @@ class AiLabelRendererTest {
                 List.of(callback, agent), null, 1_000);
 
         assertThat(outcome.compactionLevel()).isEqualTo("spans_summarized");
-        assertThat(outcome.state().get("input")).isEqualTo(AiLabelJson.parse(callback.input()));
+        assertThat(AiLabelRenderer.canonicalJson(outcome.state())).isEqualTo(
+                "{\"input\":{\"messages\":[{\"content\":\"%s\",\"role\":\"user\"}]},".formatted(request)
+                        + "\"output\":{\"content\":\"\",\"role\":\"assistant\"},"
+                        + "\"spans_summary\":{\"other_spans\":2}}");
 
         var fitting = (RenderOutcome.Rendered) AiLabelRenderer.render(AiLabelRenderFixtures.refOf(trace), trace,
                 List.of(callback), null, 1_000);

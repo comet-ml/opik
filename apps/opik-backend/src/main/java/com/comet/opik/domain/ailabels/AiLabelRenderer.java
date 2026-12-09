@@ -296,14 +296,15 @@ public class AiLabelRenderer {
                     .reason(AiLabelSkipReason.EMPTY)
                     .build();
         }
-        var fit = AiLabelStateFitter.fit(state, history == null ? null : toHistory(history),
-                spansSummary(tree), budgetBytes);
+        // The fitter changes the state and history in place, so each fit gets fresh ones.
+        Function<ObjectNode, AiLabelStateFitter.Fit> fitState = candidate -> AiLabelStateFitter.fit(candidate,
+                history == null ? null : toHistory(history), spansSummary(tree), budgetBytes);
+        var fit = fitState.apply(state);
         if (fit instanceof AiLabelStateFitter.Fitted fitted && !fitted.state().has("spans")
                 && !isFilled(fitted.state().get(INPUT))) {
             var spanInput = firstSpanInput(tree);
             if (spanInput != null) {
-                fit = AiLabelStateFitter.fit(toState(trace, tree, spanInput),
-                        history == null ? null : toHistory(history), spansSummary(tree), budgetBytes);
+                fit = fitState.apply(toState(trace, tree, spanInput));
             }
         }
         return switch (fit) {
