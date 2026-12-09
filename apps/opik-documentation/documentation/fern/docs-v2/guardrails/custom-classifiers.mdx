@@ -66,7 +66,7 @@ Training takes a JSON Lines file, one object per line, with the text and its lab
 
 Label a text `yes` when it violates the policy, so the check should fail, and `no` when it does not.
 
-- **Size:** 20 to 50,000 rows, with at least 5 of each label, each text up to 12,000 characters, and a file of up to 50 MB. A self-hosted deployment can set other limits.
+- **Size:** 20 to 5,000 rows, with at least 5 of each label, each text up to 12,000 characters, and a file of up to 32 MB. A self-hosted deployment can set other limits.
 - **Problems** are reported with their line numbers, and nothing trains until the file is fixed.
 
 <Tip>
@@ -180,7 +180,7 @@ Creating, retraining, changing, and deleting models needs the **Configure worksp
 ## Limits
 
 - A question takes up to 10,000 characters, a model name up to 255, and a description up to 1,000.
-- Training data: 20 to 50,000 rows, at least 5 of each label, texts up to 12,000 characters, files up to 50 MB.
+- Training data: 20 to 5,000 rows, at least 5 of each label, texts up to 12,000 characters, files up to 32 MB.
 - A policy holds at most one custom classifier. Each counts as one question toward a guardrail's [limits](/guardrails/guardrails#limits).
 
 ## Next steps
