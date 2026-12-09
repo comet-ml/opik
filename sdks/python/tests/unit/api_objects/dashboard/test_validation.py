@@ -53,9 +53,11 @@ def test_validate_structure__duplicate_section_ids_raises():
         validation.validate_structure(state)
 
 
-def test_validate_widget__any_widget_type__accepted():
-    for widget_type in ("experiment_leaderboard", "project_metrics", "text_markdown"):
-        validation.validate_widget({"type": widget_type, "config": {}})
+@pytest.mark.parametrize(
+    "widget_type", ["experiment_leaderboard", "project_metrics", "text_markdown"]
+)
+def test_validate_widget__any_widget_type__accepted(widget_type):
+    validation.validate_widget({"type": widget_type, "config": {}})
 
 
 def test_validate_widget__unknown_metric_warns_not_raises():
