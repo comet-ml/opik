@@ -89,7 +89,9 @@ class CrewAITrackDecorator(base_track_decorator.BaseTrackDecorator):
         kwargs: Dict[str, Any],
     ) -> arguments_helpers.StartSpanParameters:
         name = track_options.name if track_options.name is not None else func.__name__
-        metadata = track_options.metadata if track_options.metadata is not None else {}
+        metadata = (
+            dict(track_options.metadata) if track_options.metadata is not None else {}
+        )
         metadata["created_from"] = "crewai"
         tags = ["crewai"]
 
@@ -120,12 +122,21 @@ class CrewAITrackDecorator(base_track_decorator.BaseTrackDecorator):
         if name in ("kickoff", "kickoff_for_each"):
             metadata["object_type"] = "crew"
             if name == "kickoff_for_each":
+                has_inputs = "inputs" in kwargs or len(args) > 1
                 raw_inputs = (
                     kwargs["inputs"]
                     if "inputs" in kwargs
-                    else (args[1] if len(args) > 1 else [])
+                    else (args[1] if len(args) > 1 else None)
                 )
-                input_dict = {"inputs": jsonable_encoder.encode(raw_inputs)}
+                if isinstance(raw_inputs, list):
+                    input_dict = {"inputs": jsonable_encoder.encode(raw_inputs)}
+                elif has_inputs:
+                    LOGGER.warning(
+                        "Expected list inputs for Crew.kickoff_for_each, got %s",
+                        type(raw_inputs).__name__,
+                    )
+                    if raw_inputs is not None:
+                        input_dict = {"inputs": jsonable_encoder.encode(raw_inputs)}
             else:
                 input_dict = kwargs.get("inputs", {})
 
@@ -186,6 +197,8 @@ class CrewAITrackDecorator(base_track_decorator.BaseTrackDecorator):
             output_dict = _encode_dict_and_keep_keys(
                 output, TASK_KWARGS_KEYS_TO_LOG_AS_OUTPUT
             )
+        elif output is not None:
+            output_dict = {"output": output}
 
         result = arguments_helpers.EndSpanParameters(
             output=output_dict,
