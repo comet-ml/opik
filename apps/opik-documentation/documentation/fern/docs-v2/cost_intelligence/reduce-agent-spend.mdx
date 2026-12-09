@@ -30,10 +30,15 @@ Each stage produces the evidence for the next: the pilot's realized savings are 
 
 ## Step 1: See where the money goes
 
-The **Home** page covers the last 7 days. Along the top it shows weekly spend, weekly active users, spend per user and an [AI fluency](/cost-intelligence/ai-fluency) score, each with its 12-week trend. Below that, **How are your tokens being spent?** has two tabs:
+The **Home** page covers the last 7 days. Along the top it shows weekly spend, weekly active users, spend per user and an [AI fluency](/cost-intelligence/ai-fluency) score, each with its 12-week trend. Below that, **How are your tokens being spent?** answers the question two ways.
 
-- **Feature development** splits agent spend by the kind of work: implementing features, debugging, reviewing code, automations and other. Each kind shows how many [tickets](/cost-intelligence/tickets) it went to and the average spend per ticket.
-- **Token attribution** splits the same spend by cost bucket. This is the first time most teams see the split between the work their developers asked for and the overhead carried on every request.
+**Feature development** splits agent spend by the kind of work: implementing features, debugging and fixing issues, reviewing code, automations and other. The chart compares this week with four weeks ago, so a shift from building toward firefighting shows up at a glance. Each kind also shows how many [tickets](/cost-intelligence/tickets) it went to and the average spend per ticket.
+
+<Frame>
+  <img src="/img/v2/cost-intelligence/feature_development.png" alt="Feature development tab: a radar chart of spend by task kind, this week against four weeks ago, next to a breakdown showing 61% of agent spend going to implementing features, with ticket counts and spend per ticket for each kind" />
+</Frame>
+
+**Token attribution** splits the same spend by cost bucket. This is the first time most teams see the split between the work their developers asked for and the overhead carried on every request.
 
 <Frame>
   <img src="/img/v2/cost-intelligence/token_attribution.png" alt="Token attribution: spend flowing from input cost buckets through Claude Code to output buckets" />
