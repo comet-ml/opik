@@ -20,6 +20,7 @@ import atexit
 import hashlib
 import json
 import logging
+import os
 import threading
 from typing import Callable, Dict, Optional, Tuple
 
@@ -264,7 +265,11 @@ class Lease:
                 return None
             self._released = True
         return self._manager.release(
-            self._key, timeout, flush=flush, close_on_zero=close_on_zero
+            self._key,
+            timeout,
+            flush=flush,
+            close_on_zero=close_on_zero,
+            resources=self.resources,
         )
 
 
@@ -348,6 +353,7 @@ class ConnectionResourceManager:
         *,
         flush: bool = True,
         close_on_zero: bool,
+        resources: Optional[SharedConnectionResourcesBundle] = None,
     ) -> Optional[bool]:
         # Durability under sharing: an explicit ``end(flush=True)`` on a handle
         # that still shares its bundle must drain the shared queue *before* this
@@ -370,7 +376,9 @@ class ConnectionResourceManager:
                 entry = self._entries.get(key)
                 shared_bundle = (
                     entry.resources
-                    if entry is not None and entry.refcount > 1
+                    if entry is not None
+                    and entry.refcount > 1
+                    and (resources is None or entry.resources is resources)
                     else None
                 )
             if shared_bundle is not None:
@@ -382,7 +390,11 @@ class ConnectionResourceManager:
         # count cannot reach zero until its flush returns.
         with self._lock:
             entry = self._entries.get(key)
-            if entry is None:
+            # A lease inherited through fork() points at the parent's bundle; it
+            # must not decrement a bundle the child built under the same key.
+            if entry is None or (
+                resources is not None and entry.resources is not resources
+            ):
                 return flushed
             entry.refcount -= 1
             if entry.refcount > 0:
@@ -424,6 +436,19 @@ class ConnectionResourceManager:
                     exc_info=True,
                 )
 
+    def _reset_after_fork(self) -> None:
+        """Forget every bundle inherited from the parent process.
+
+        Threads do not survive ``fork()``: an inherited bundle's streamer has no
+        consumer, batching or replay thread in the child, so anything queued on it
+        is never sent. Dropping the cache makes the child's next ``acquire`` build
+        its own transport stack. The inherited bundles are dropped, not closed:
+        closing would take locks a parent thread may have held at fork time. The
+        lock is replaced for the same reason.
+        """
+        self._lock = threading.Lock()
+        self._entries = {}
+
     def active_connection_count(self) -> int:
         """Number of live cached bundles. For tests and debugging."""
         with self._lock:
@@ -441,3 +466,6 @@ class ConnectionResourceManager:
 
 MANAGER = ConnectionResourceManager()
 atexit.register(MANAGER.close_all)
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=MANAGER._reset_after_fork)

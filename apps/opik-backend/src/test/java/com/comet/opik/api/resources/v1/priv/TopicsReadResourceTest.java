@@ -8,6 +8,7 @@ import com.comet.opik.api.Source;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
@@ -183,6 +184,7 @@ class TopicsReadResourceTest {
     private TraceTopicsDAO traceTopicsDAO;
     private TopicVectorsDAO vectorsDAO;
     private OpikConfiguration opikConfig;
+    private final ConfigOverrides overrides = new ConfigOverrides();
     private ConnectionFactory connectionFactory;
     private CacheManager cacheManager;
 
@@ -217,6 +219,7 @@ class TopicsReadResourceTest {
 
     @AfterEach
     void tearDown() {
+        overrides.restoreAll();
         opikConfig.getTopics().setEnabled(true);
     }
 
@@ -241,7 +244,7 @@ class TopicsReadResourceTest {
             saveRun(handle, caller.workspaceId(), projectId, firstRun,
                     discovery.atTime(2, 0).toInstant(ZoneOffset.UTC));
             handle.attach(TopicProjectDAO.class).saveList(caller.workspaceId(), projectId, firstRun, saved, lastRun,
-                    startOf(today), null, TopicEmbedding.MODEL);
+                    startOf(today), null);
             handle.attach(TopicDAO.class).insertTopics(List.of(first, newborn, largest));
             return null;
         });
@@ -390,15 +393,14 @@ class TopicsReadResourceTest {
         var caller = topics.caller();
         var ready = readyProject(caller);
         var read = opikConfig.getTopics().getRead();
-        var maxRowsToRead = read.getMaxRowsToRead();
-        read.setMaxRowsToRead(1);
+        overrides.set(read::getMaxRowsToRead, read::setMaxRowsToRead, 1L);
         try (var response = topics.request(caller, ready.projectId()).get()) {
             assertTooLarge(response);
-        } finally {
-            read.setMaxRowsToRead(maxRowsToRead);
         }
         assertThat(durationStatuses()).containsExactly("too_large");
 
+        // The limit back: the read is not served from the cache.
+        overrides.restoreAll();
         assertThat(topics.get(caller, ready.projectId())).isEqualTo(readyBody(ready.savedAt(), 3, today(), Map.of(),
                 stats(ready.topic(), 1, 3, false, Map.of(today(), 3L))));
     }
@@ -411,13 +413,10 @@ class TopicsReadResourceTest {
         topics.optIn(caller.workspaceId());
         vectorsDAO.insert(List.of(vector(caller.workspaceId(), projectId, today()))).block();
         var read = opikConfig.getTopics().getRead();
-        var maxMemoryUsage = read.getMaxMemoryUsage();
-        read.setMaxMemoryUsage(1);
+        overrides.set(read::getMaxMemoryUsage, read::setMaxMemoryUsage, 1L);
 
         try (var response = topics.request(caller, projectId).get()) {
             assertTooLarge(response);
-        } finally {
-            read.setMaxMemoryUsage(maxMemoryUsage);
         }
     }
 
@@ -427,14 +426,11 @@ class TopicsReadResourceTest {
         var caller = topics.caller();
         var ready = readyProject(caller);
         var read = opikConfig.getTopics().getRead();
-        var budget = read.getBudget();
-        read.setBudget(Duration.milliseconds(1));
+        overrides.set(read::getBudget, read::setBudget, Duration.milliseconds(1));
 
         try (var response = topics.request(caller, ready.projectId()).get()) {
             assertThat(response.getStatus()).isEqualTo(503);
             assertThat(response.getHeaderString(HttpHeaders.RETRY_AFTER)).isEqualTo("5");
-        } finally {
-            read.setBudget(budget);
         }
         assertThat(durationStatuses()).containsExactly("error");
     }
@@ -604,7 +600,7 @@ class TopicsReadResourceTest {
         var nextRun = ID_GENERATOR.generateId();
         var nextSavedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).saveList(caller.workspaceId(),
-                ready.projectId(), ready.runId(), nextRun, nextSavedAt, startOf(today()), null, TopicEmbedding.MODEL));
+                ready.projectId(), ready.runId(), nextRun, nextSavedAt, startOf(today()), null));
         assertThat(topics.get(caller, ready.projectId())).isEqualTo(readyBody(nextSavedAt, 5, today(), Map.of(),
                 stats(ready.topic(), 1, 5, false, Map.of(today(), 5L))));
     }

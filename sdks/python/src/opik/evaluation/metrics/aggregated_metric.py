@@ -27,7 +27,7 @@ class AggregatedMetric(
 
     Example:
         >>> from opik.evaluation.metrics import AggregatedMetric, Contains, RegexMatch
-        >>> metrics = [Contains(track=False), RegexMatch(pattern=r"\\d+", track=False)]
+        >>> metrics = [Contains(track=False), RegexMatch(regex=r"\\d+", track=False)]
         >>> from opik.evaluation.metrics import score_result
         >>> def combine(results):
         ...     score = sum(result.value for result in results) / len(results)

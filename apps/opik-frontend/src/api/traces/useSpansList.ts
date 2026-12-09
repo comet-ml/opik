@@ -30,7 +30,7 @@ export type UseSpansListResponse = {
   total: number;
 };
 
-const getSpansList = async (
+export const getSpansList = async (
   { signal }: QueryFunctionContext,
   {
     projectId,
@@ -49,7 +49,7 @@ const getSpansList = async (
     logsSource,
   }: UseSpansListParams,
 ) => {
-  const { data } = await api.get(SPANS_REST_ENDPOINT, {
+  const { data } = await api.get<UseSpansListResponse>(SPANS_REST_ENDPOINT, {
     signal,
     params: {
       project_id: projectId,

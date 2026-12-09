@@ -15,19 +15,6 @@ from . import types
 
 LOGGER = logging.getLogger(__name__)
 
-_WIDGET_TYPES_BY_DASHBOARD_TYPE = {
-    types.DashboardType.MULTI_PROJECT.value: {
-        types.WidgetType.PROJECT_METRICS.value,
-        types.WidgetType.PROJECT_STATS_CARD.value,
-        types.WidgetType.TEXT_MARKDOWN.value,
-    },
-    types.DashboardType.EXPERIMENTS.value: {
-        types.WidgetType.EXPERIMENTS_FEEDBACK_SCORES.value,
-        types.WidgetType.EXPERIMENT_LEADERBOARD.value,
-        types.WidgetType.TEXT_MARKDOWN.value,
-    },
-}
-
 _PROJECT_METRIC_TYPES = {m.value for m in types.ProjectMetricType}
 _STATS_CARD_METRICS = {m.value for m in types.StatsCardMetric}
 _PROJECT_SCOPED_WIDGET_TYPES = {
@@ -92,21 +79,9 @@ def validate_structure(state: Dict[str, Any]) -> None:
             )
 
 
-def validate_widget_for_dashboard(
-    widget: Dict[str, Any], dashboard_type: Optional[str]
-) -> None:
+def validate_widget(widget: Dict[str, Any]) -> None:
     """Construct-time semantic checks for a single widget being added/updated."""
-    widget_type = widget.get("type")
-
-    if dashboard_type is not None:
-        allowed = _WIDGET_TYPES_BY_DASHBOARD_TYPE.get(dashboard_type)
-        if allowed is not None and widget_type not in allowed:
-            raise exceptions.DashboardValidationError(
-                f"Widget type {widget_type!r} is not supported on a {dashboard_type!r} "
-                f"dashboard. Allowed types: {sorted(allowed)}"
-            )
-
-    _warn_on_unknown_metric(widget_type, widget.get("config", {}))
+    _warn_on_unknown_metric(widget.get("type"), widget.get("config", {}))
 
 
 def _warn_on_unknown_metric(widget_type: Optional[str], config: Dict[str, Any]) -> None:

@@ -5,9 +5,9 @@ import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
 /**
- * Redisson's exception messages list the command's keys, and keys embed values that must not reach the logs, such as
- * the caller's API key in a rate limiter's bucket name. A Redis error is logged by its root cause's type and stack
- * frames (class, method, line; no data) only.
+ * Redisson's exception messages list the command's keys, and keys embed caller identifiers that must not reach the
+ * logs, such as a credential digest, a workspace id or a client IP in a rate limiter's bucket name. A Redis error is
+ * logged by its root cause's type and stack frames (class, method, line; no data) only.
  */
 @UtilityClass
 public class RedisErrors {

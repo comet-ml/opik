@@ -127,18 +127,22 @@ public interface GuardrailModelDAO {
     @UseStringTemplateEngine
     List<GuardrailModel> findByIds(@BindList("ids") Collection<UUID> ids, @Bind("workspaceId") String workspaceId);
 
-    // The delete guard. A rule names its model only inside its config JSON, so this reads the CUSTOM_CLASSIFIER rules
-    // of every policy in the workspace: few policies, each with at most one rule per type. A generated model_id column
-    // on the rules, with an index, is one migration if that ever shows.
-    @SqlQuery("""
-            SELECT EXISTS (
-                SELECT 1 FROM guardrail_policies p
-                JOIN guardrail_policy_rules r ON r.policy_id = p.id AND r.type = 'CUSTOM_CLASSIFIER'
-                WHERE p.workspace_id = :workspaceId AND r.config ->> '$.model_id' = :id
-            )
-            """)
-    boolean isUsedByCustomClassifierRule(@Bind("id") UUID id, @Bind("workspaceId") String workspaceId);
+    /** The workspace's models among the ids, their rows held until the transaction ends, as {@link #lock}. */
+    @SqlQuery("SELECT id FROM guardrail_models WHERE workspace_id = :workspaceId AND id IN (<ids>) FOR UPDATE")
+    @UseStringTemplateEngine
+    List<UUID> lockAll(@BindList("ids") Collection<UUID> ids, @Bind("workspaceId") String workspaceId);
 
-    @SqlUpdate("DELETE FROM guardrail_models WHERE id = :id AND workspace_id = :workspaceId")
-    int delete(@Bind("id") UUID id, @Bind("workspaceId") String workspaceId);
+    /** The models among the ids that a policy rule names: the delete guard. */
+    @SqlQuery("""
+            SELECT DISTINCT r.config ->> '$.model_id' FROM guardrail_policies p
+            JOIN guardrail_policy_rules r ON r.policy_id = p.id AND r.type = 'CUSTOM_CLASSIFIER'
+            WHERE p.workspace_id = :workspaceId AND r.config ->> '$.model_id' IN (<ids>)
+            """)
+    @UseStringTemplateEngine
+    List<UUID> usedByCustomClassifierRule(@BindList("ids") Collection<UUID> ids,
+            @Bind("workspaceId") String workspaceId);
+
+    @SqlUpdate("DELETE FROM guardrail_models WHERE workspace_id = :workspaceId AND id IN (<ids>)")
+    @UseStringTemplateEngine
+    int deleteAll(@BindList("ids") Collection<UUID> ids, @Bind("workspaceId") String workspaceId);
 }

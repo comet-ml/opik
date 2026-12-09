@@ -78,4 +78,4 @@ Produce a high-level report:
 
 ## Definition of done
 
-Implementation merged-quality in the host checkout, MCP verification passed, tests added per host conventions and passing, host docs updated, report produced. If you changed files under `.agents/` in *this* repo, run `make claude`.
+Implementation merged-quality in the host checkout, MCP verification passed, tests added per host conventions and passing, host docs updated, report produced.

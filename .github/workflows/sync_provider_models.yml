@@ -25,6 +25,9 @@ jobs:
   sync-models:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      BRANCH_PREFIX: github-actions/NA-sync-provider-models-
+      PARTIAL_SYNC_NOTE: Some provider API calls failed in this run
 
     steps:
       - name: Checkout Repository
@@ -45,7 +48,7 @@ jobs:
 
       - name: Set branch name
         run: |
-          echo "BRANCH_NAME=github-actions/NA-sync-provider-models-$(date +%Y-%m-%d-%H-%M-%S)" >> "$GITHUB_ENV"
+          echo "BRANCH_NAME=${BRANCH_PREFIX}$(date +%Y-%m-%d-%H-%M-%S)" >> "$GITHUB_ENV"
 
       - name: Run sync script
         id: sync
@@ -118,11 +121,25 @@ jobs:
           git add apps/opik-backend/src/main/resources/llm-models-default.yaml
           git commit -m "[NA] [BE][FE] chore: sync provider model definitions"
 
+      # comet-ci App token: checks don't run on a PR that GITHUB_TOKEN opens.
+      - name: Mint comet-ci App token
+        id: app-token
+        if: steps.check_changes.outputs.has_changes == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          owner: comet-ml
+          repositories: opik
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Create Pull Request
+        id: create_pr
         if: steps.check_changes.outputs.has_changes == 'true'
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
         with:
-          token: ${{ secrets.COMET_ACTION_CREATE_PR }}
+          token: ${{ steps.app-token.outputs.token }}
           branch: ${{ env.BRANCH_NAME }}
           title: "[NA] [BE][FE] chore: sync provider model definitions"
           body: |
@@ -130,7 +147,7 @@ jobs:
 
             Automated sync of LLM provider model definitions from source APIs and prices JSON.
 
-            ${{ steps.sync.outputs.exit_code == '3' && format('**Some provider API calls failed in this run, so those providers kept their current models ([run log]({0}/{1}/actions/runs/{2})).**', github.server_url, github.repository, github.run_id) || '' }}
+            ${{ steps.sync.outputs.exit_code == '3' && format('**{0} ({1}), so those providers kept their current models ([run log]({2}/{3}/actions/runs/{4})).**', env.PARTIAL_SYNC_NOTE, steps.sync.outputs.failed_api_calls, github.server_url, github.repository, github.run_id) || '' }}
 
             **Sync summary:**
             ```
@@ -164,6 +181,17 @@ jobs:
 
             N/A
           base: main
+
+      - name: Close the older model-sync PRs this one replaces
+        if: steps.create_pr.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_OPERATION: ${{ steps.create_pr.outputs.pull-request-operation }}
+          NEW_PR: ${{ steps.create_pr.outputs.pull-request-number }}
+          # A partial run kept the failed providers' models from main. An older PR where other calls failed, or none,
+          # may have newer models for them, so only older PRs where exactly the same calls failed are closed.
+          CLOSE_ONLY_IF_BODY_HAS: ${{ steps.sync.outputs.exit_code == '3' && format('{0} ({1})', env.PARTIAL_SYNC_NOTE, steps.sync.outputs.failed_api_calls) || '' }}
+        run: .github/scripts/close-superseded-bot-prs.sh "$BRANCH_PREFIX"
 
       - name: Fail if a provider API call failed
         if: steps.sync.outputs.exit_code != '0' && steps.sync.outputs.exit_code != '1'

@@ -1,0 +1,43 @@
+{
+  "mcpServers": {
+    "opik-atlassian": {
+      "type": "http",
+      "url": "https://mcp.atlassian.com/v2/mcp"
+    },
+    "opik-chrome-devtools": {
+      "command": "npx",
+      "args": [
+        "chrome-devtools-mcp@1.14.0"
+      ]
+    },
+    "opik-context7": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@upstash/context7-mcp@4.8.0"
+      ]
+    },
+    "opik-notion": {
+      "type": "http",
+      "url": "https://mcp.notion.com/mcp"
+    },
+    "opik-playwright": {
+      "command": "npx",
+      "args": [
+        "@playwright/mcp@0.0.86"
+      ],
+      "env": {}
+    },
+    "opik-playwright-test": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "cd \"$(git rev-parse --show-toplevel)/tests_end_to_end/e2e\" && exec npx playwright run-test-mcp-server"
+      ]
+    },
+    "opik-sentry": {
+      "type": "http",
+      "url": "https://mcp.sentry.dev/mcp"
+    }
+  }
+}

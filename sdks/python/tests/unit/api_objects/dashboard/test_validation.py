@@ -53,37 +53,28 @@ def test_validate_structure__duplicate_section_ids_raises():
         validation.validate_structure(state)
 
 
-def test_validate_widget_for_dashboard__incompatible_type_raises():
-    widget = {"type": "experiment_leaderboard", "config": {}}
-    with pytest.raises(exceptions.DashboardValidationError, match="not supported"):
-        validation.validate_widget_for_dashboard(widget, "multi_project")
+@pytest.mark.parametrize(
+    "widget_type", ["experiment_leaderboard", "project_metrics", "text_markdown"]
+)
+def test_validate_widget__any_widget_type__accepted(widget_type):
+    validation.validate_widget({"type": widget_type, "config": {}})
 
 
-def test_validate_widget_for_dashboard__compatible_type_ok():
-    widget = {"type": "project_metrics", "config": {"metricType": "TRACE_COUNT"}}
-    validation.validate_widget_for_dashboard(widget, "multi_project")
-
-
-def test_validate_widget_for_dashboard__no_dashboard_type_skips_compatibility():
-    widget = {"type": "experiment_leaderboard", "config": {}}
-    validation.validate_widget_for_dashboard(widget, None)
-
-
-def test_validate_widget_for_dashboard__unknown_metric_warns_not_raises():
+def test_validate_widget__unknown_metric_warns_not_raises():
     widget = {"type": "project_metrics", "config": {"metricType": "not_a_metric"}}
     with mock.patch.object(validation.LOGGER, "warning") as mock_warning:
-        validation.validate_widget_for_dashboard(widget, "multi_project")
+        validation.validate_widget(widget)
     mock_warning.assert_called_once()
     assert "Unknown project_metrics metricType" in mock_warning.call_args[0][0]
 
 
-def test_validate_widget_for_dashboard__dynamic_feedback_metric_no_warning():
+def test_validate_widget__dynamic_feedback_metric_no_warning():
     widget = {
         "type": "project_stats_card",
         "config": {"metric": "feedback_scores.helpfulness"},
     }
     with mock.patch.object(validation.LOGGER, "warning") as mock_warning:
-        validation.validate_widget_for_dashboard(widget, "multi_project")
+        validation.validate_widget(widget)
     mock_warning.assert_not_called()
 
 

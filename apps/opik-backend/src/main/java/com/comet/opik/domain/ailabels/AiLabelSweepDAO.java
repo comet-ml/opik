@@ -101,7 +101,7 @@ class AiLabelSweepDAO {
                         AND renderer_version \\< :render_over_budget_fixed_in AS rerender,
                     if(rerender, 0, attempt) AS attempts_made,
                     is_current AND NOT rerender AND (
-                        status = 'done'
+                        status IN ('done', 'skipped')
                         OR (status = 'failed' AND (NOT retryable OR attempt >= :max_attempts))
                         OR (status = 'failed' AND retryable AND updated_at > now64(6) - toIntervalSecond(:retry_delay_seconds))
                     ) AS settled

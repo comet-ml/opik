@@ -1,5 +1,6 @@
 """Main CLI entry point for Opik."""
 
+import sys
 from importlib import metadata
 from typing import Optional
 
@@ -25,6 +26,21 @@ except metadata.PackageNotFoundError:
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 
 
+def _replace_unencodable_output_errors() -> None:
+    """Redirected output is written in the ANSI code page on Windows (cp1252 on most
+    Western-locale machines), and the CLI prints spinner dots and summary emoji that
+    code page cannot encode, so an export or import died mid-run with a chained
+    UnicodeEncodeError. Replace unencodable characters instead of raising; UTF-8
+    streams are unaffected."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(errors="replace")
+            except (OSError, ValueError):
+                pass  # a closed or detached stream must not break the CLI
+
+
 @click.group(invoke_without_command=True, context_settings=CONTEXT_SETTINGS)
 @click.version_option(__version__, *("--version", "-v"))
 @click.option(
@@ -37,6 +53,7 @@ def cli(ctx: click.Context, api_key: Optional[str]) -> None:
     """
     CLI tool for Opik.
     """
+    _replace_unencodable_output_errors()
     # Store API key in context for subcommands to access
     ctx.ensure_object(dict)
     ctx.obj["api_key"] = api_key

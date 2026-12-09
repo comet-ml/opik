@@ -1,0 +1,48 @@
+---
+headline: Topics
+og:description: Opik Topics groups a project's traces from the last 30 days into up to 10 recurring topics, so you see what users ask your agent to do.
+og:site_name: Opik Documentation
+og:title: Topics - Opik
+title: Topics
+---
+
+<Note>
+  Topics is in **preview** on Opik Cloud. Contact your Comet account team to enable it for your
+  workspace.
+</Note>
+
+Topics groups a project's traces from the last 30 days into up to 10 recurring topics. Use it to
+see what users ask your agent to do, and which requests grow or shrink from week to week.
+
+To open it, select a project and click **Topics** in the sidebar. Topics appear once the project
+has enough traces, and they update every day.
+
+<Frame>
+  <img src="/img/v2/observability/topics-map.png" alt="Topics map with ten topic tiles and the hover card of one topic" />
+</Frame>
+
+## Explore topics
+
+Each tile on the map is a topic, sized by its number of traces. You can sort the topics by volume,
+growth or first seen. Point at a tile to see the topic's definition and its traces per day.
+
+Click a tile to open the topic's details, with its traffic, weekly change and sample traces. The
+weekly change compares a topic's share of the traces in the last 7 days with the 7 days before, in
+percentage points.
+
+<Frame>
+  <img src="/img/v2/observability/topics-panel.png" alt="Topic details with traffic, weekly change, summary and occurrence over time" />
+</Frame>
+
+A row under the map counts the traces that fit no topic.
+
+## View a topic's traces
+
+To see all of a topic's traces, click the link under **Sample traces** in its details. You can add
+filters to narrow the list.
+
+On the **Logs** page, use the **Topic** filter to show the traces of one topic.
+
+<Frame>
+  <img src="/img/v2/observability/topics-logs-filter.png" alt="Logs page with the Topic filter open over the traces table" />
+</Frame>

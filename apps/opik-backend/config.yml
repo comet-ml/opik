@@ -132,24 +132,14 @@ databaseAnalytics:
   #   definition ('cluster') isn't visible from the node. Leave false for single-shard / non-Distributed deployments;
   #   turn true only for the Distributed (Hyperscale) topology.
   clusterHealthCheckEnabled: ${ANALYTICS_DB_CLUSTER_HEALTH_CHECK_ENABLED:-false}
-  #  Default: false
-  #  Description: How span and trace input/output are written to ClickHouse. true writes each payload and its slim copy
-  #   from the parsed JSON without reparsing it, embeds them in JSONEachRow rows as raw JSON, and writes bulk insert rows
-  #   straight into the request body while it is sent, so the batch is never buffered (each insert then holds its
-  #   pooled connection while its rows are serialized). false is the string path: payloads serialized to strings, slim
-  #   copies reparsed from them, and bulk insert bodies buffered before the connection is taken.
-  #   Turn it on together with a larger clientMaxOpenConnections (20 was tested), sized to ClickHouse's headroom: at
-  #   the default 10, large batches can wait past the pool's lease timeout. Watch opik.clickhouse.client.pool.pending
-  #   to see inserts waiting for a connection; turning it off again restores the string path.
-  streamPayloads: ${ANALYTICS_DB_STREAM_PAYLOADS:-false}
-  #  Default: 10
+  #  Default: 20
   #  Description: Size of the ClickHouse v2 client's connection pool per backend instance. Every JSONEachRow bulk insert
   #   and v2 query holds one connection for its whole request, including ClickHouse's async-insert wait, so this caps how
   #   many run at once; a request that cannot get one within 10s is retried by the client. Every backend instance opens
   #   up to this many, so ClickHouse sees instances x this: keep that within its max_concurrent_queries headroom, and
   #   raise it only while opik.clickhouse.client.pool.pending stays above zero and ClickHouse insert and read latency
   #   have room. max_open_connections in queryParameters does not apply here: it only reaches the R2DBC driver.
-  clientMaxOpenConnections: ${ANALYTICS_DB_CLIENT_MAX_OPEN_CONNECTIONS:-10}
+  clientMaxOpenConnections: ${ANALYTICS_DB_CLIENT_MAX_OPEN_CONNECTIONS:-20}
   #  Default: false
   #  Description: Gates the 'clickhouse-cold-storage-disk' health check, which fails readiness when the 'cold_s3'
   #   tiered-storage disk isn't reachable from the node. Leave false for deployments without tier storage (OSS Docker);
@@ -1643,6 +1633,18 @@ optimizationStalledReaper:
 environment:
   # Maximum number of environments allowed per workspace.
   maxPerWorkspace: ${OPIK_ENVIRONMENT_MAX_PER_WORKSPACE:-100}
+  # Default: 10
+  # Description: Trace batches one pod auto-creates environments for at once. A batch over the cap skips auto-create
+  #   and logs a warning; the next batch with the same name creates it.
+  autoCreateConcurrency: ${OPIK_ENVIRONMENT_AUTO_CREATE_CONCURRENCY:-10}
+  # Default: 2s
+  # Description: How long auto-create waits for the workspace's create lock before it skips the batch. Between 100ms
+  #   and 1m.
+  autoCreateLockWait: ${OPIK_ENVIRONMENT_AUTO_CREATE_LOCK_WAIT:-2s}
+  # Default: 10s
+  # Description: How long auto-create holds the workspace's create lock at most. Between 100ms and 5m. One insert of
+  #   the new names takes milliseconds.
+  autoCreateLockLease: ${OPIK_ENVIRONMENT_AUTO_CREATE_LOCK_LEASE:-10s}
 
 # Data retention policy enforcement
 # Spans gate (OPIK-8364): unlike the trace sweeps, the spans retention sweeps cannot prune to partitions - their range
@@ -2108,8 +2110,9 @@ serviceToggles:
   # Description: Whether or not the backend runs guardrails itself: the checks on opik-inference (POST /v1/private/guardrails/validations) and the guardrail policies API
   guardrailsValidationsEnabled: ${TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED:-"false"}
   # Default: false
-  # Description: Whether or not workspaces can train their own guardrail models: the guardrail models API
-  guardrailsTrainingEnabled: ${TOGGLE_GUARDRAILS_TRAINING_ENABLED:-"false"}
+  # Description: Whether or not workspaces fine-tune their own guardrail models: the guardrail models API, their training runs on opik-inference, and the policy rules and checks that name a model. Needs guardrailsValidationsEnabled
+  # TOGGLE_GUARDRAILS_TRAINING_ENABLED, the toggle's first name, is read as a fallback; set the new one
+  guardrailsFineTuningEnabled: ${TOGGLE_GUARDRAILS_FINE_TUNING_ENABLED:-${TOGGLE_GUARDRAILS_TRAINING_ENABLED:-"false"}}
   # Default: false
   # Description: Whether or not to enable the trace thread Python evaluator
   traceThreadPythonEvaluatorEnabled: ${TOGGLE_TRACE_THREAD_PYTHON_EVALUATOR_ENABLED:-"true"}
@@ -2718,6 +2721,7 @@ inference:
     #  Default: 1000
     #  Description: Job ids in one batch status call
     maxStatusJobIds: ${OPIK_INFERENCE_MAX_STATUS_JOB_IDS:-1000}
+    maxStatusRunIds: ${OPIK_INFERENCE_MAX_STATUS_RUN_IDS:-1000}
   retry:
     #  Default: 2
     #  Description: Retries after the first attempt, for a retryable failure. A submit or embed answered with
@@ -3366,8 +3370,38 @@ topics:
 # server-side only; the validations endpoint rejects a threshold sent by the caller.
 guardrails:
   # Default: 0.5
-  # Description: A PII check fails when any selected class scores at or above this
+  # Description: The threshold of a PII class missing from piiClassThresholds
   piiThreshold: ${GUARDRAILS_PII_THRESHOLD:-0.5}
+  # Description: Each PII class's threshold, evaluated with its question. A PII check fails when a selected class
+  # scores at or above its own, or when a pattern finds its value without asking. Tuned with the questions and
+  # patterns on public datasets: see GuardrailQuestions.PII_QUESTIONS
+  piiClassThresholds:
+    # Default: 0.65
+    PERSON: ${GUARDRAILS_PII_THRESHOLD_PERSON:-0.65}
+    # Default: 0.8
+    EMAIL_ADDRESS: ${GUARDRAILS_PII_THRESHOLD_EMAIL_ADDRESS:-0.8}
+    # Default: 0.49
+    PHONE_NUMBER: ${GUARDRAILS_PII_THRESHOLD_PHONE_NUMBER:-0.49}
+    # Default: 0.34
+    LOCATION: ${GUARDRAILS_PII_THRESHOLD_LOCATION:-0.34}
+    # Default: 0.59
+    CREDIT_CARD: ${GUARDRAILS_PII_THRESHOLD_CREDIT_CARD:-0.59}
+    # Default: 0.8
+    IP_ADDRESS: ${GUARDRAILS_PII_THRESHOLD_IP_ADDRESS:-0.8}
+    # Default: 0.8
+    URL: ${GUARDRAILS_PII_THRESHOLD_URL:-0.8}
+    # Default: 0.34
+    MEDICAL_LICENSE: ${GUARDRAILS_PII_THRESHOLD_MEDICAL_LICENSE:-0.34}
+    # Default: 0.4
+    BANK_ACCOUNT: ${GUARDRAILS_PII_THRESHOLD_BANK_ACCOUNT:-0.4}
+    # Default: 0.8
+    IBAN_CODE: ${GUARDRAILS_PII_THRESHOLD_IBAN_CODE:-0.8}
+    # Default: 0.3
+    GOVERNMENT_ID: ${GUARDRAILS_PII_THRESHOLD_GOVERNMENT_ID:-0.3}
+    # Default: 0.65
+    CRYPTO: ${GUARDRAILS_PII_THRESHOLD_CRYPTO:-0.65}
+    # Default: 0.7
+    NRP: ${GUARDRAILS_PII_THRESHOLD_NRP:-0.7}
   # Default: 0.3
   # Description: A topic counts as matched when its probability is at or above this
   topicThreshold: ${GUARDRAILS_TOPIC_THRESHOLD:-0.3}
@@ -3379,20 +3413,63 @@ guardrails:
   customClassifierThreshold: ${GUARDRAILS_CUSTOM_CLASSIFIER_THRESHOLD:-0.5}
 
 # Training data of the guardrail models a workspace trains (the guardrail models API): the limits a member's JSONL upload
-# is held to. The trainer on opik-inference applies the same rules and reads the same variables.
+# is held to. The trainer on opik-inference applies the same rules with caps of its own (20,000 rows and 32 MiB by
+# default) and fails a dataset over them as bad data: keep maxRows and maxFileSizeMb at or under the trainer's.
 guardrailsTrainingDataset:
-  # Default: 50
+  # Default: 10
   # Description: Largest training data file, in MB
-  maxFileSizeMb: ${GUARDRAILS_TRAINING_DATASET_MAX_FILE_SIZE_MB:-50}
+  maxFileSizeMb: ${GUARDRAILS_TRAINING_DATASET_MAX_FILE_SIZE_MB:-10}
   # Default: 20
   # Description: Fewest valid rows a file can train on
   minRows: ${GUARDRAILS_TRAINING_DATASET_MIN_ROWS:-20}
-  # Default: 50000
+  # Default: 5000
   # Description: Most valid rows a file can hold
-  maxRows: ${GUARDRAILS_TRAINING_DATASET_MAX_ROWS:-50000}
+  maxRows: ${GUARDRAILS_TRAINING_DATASET_MAX_ROWS:-5000}
   # Default: 5
   # Description: Fewest rows of each label, yes and no
   minRowsPerLabel: ${GUARDRAILS_TRAINING_DATASET_MIN_ROWS_PER_LABEL:-5}
   # Default: 12000
   # Description: Longest text of a row, in characters (Unicode code points, as Python's len() counts them); at most 100000
   maxTextLength: ${GUARDRAILS_TRAINING_DATASET_MAX_TEXT_LENGTH:-12000}
+
+# How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsFineTuningEnabled
+guardrailsTraining:
+  # Default: s3Config's bucket
+  # Description: The bucket a training run's dataset lives in, when it is not s3Config's: the one this deployment's
+  #   opik-inference admits through its training_s3_prefixes. Same region and credentials as s3Config. Fixed for the
+  #   deployment's lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing
+  #   either leaves the datasets of existing runs behind
+  bucket: ${GUARDRAILS_TRAINING_BUCKET:-}
+  # Default: guardrails/
+  # Description: The key prefix, in that bucket, of a training run's dataset, which this side writes at
+  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit; opik-inference reads it through this
+  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>. The adapter a run trains is opik-inference's own
+  storagePrefix: ${GUARDRAILS_TRAINING_STORAGE_PREFIX:-guardrails/}
+  # Default: 30s
+  # Description: How often the runs in flight are polled on opik-inference, one replica at a time
+  pollInterval: ${GUARDRAILS_TRAINING_POLL_INTERVAL:-30s}
+  # Default: 30s
+  # Description: How long after startup the first poll runs
+  startupDelay: ${GUARDRAILS_TRAINING_STARTUP_DELAY:-30s}
+  # Default: 25s
+  # Description: How long the poll holds its lock; below pollInterval, so the next poll is never skipped
+  lockDuration: ${GUARDRAILS_TRAINING_LOCK_DURATION:-25s}
+  # Default: 2m
+  # Description: How long a run opik-inference does not report is left alone, counted from the row's last write, before
+  #   a QUEUED one is submitted again and a RUNNING one is failed as lost; at least three pollIntervals
+  lostGracePeriod: ${GUARDRAILS_TRAINING_LOST_GRACE_PERIOD:-2m}
+  # Default: 3d
+  # Description: How long a QUEUED run opik-inference has not accepted (every submit refused, or unanswered in time) is
+  #   submitted again, counted from the run's creation, before it is failed as not accepted; at least lostGracePeriod.
+  #   A run opik-inference accepted and holds in its own queue is not subject to it
+  acceptDeadline: ${GUARDRAILS_TRAINING_ACCEPT_DEADLINE:-3d}
+  # Default: 20s
+  # Description: The deadline of each call to opik-inference about a run (submit, status, cancel), retries included
+  callDeadline: ${GUARDRAILS_TRAINING_CALL_DEADLINE:-20s}
+  # Default: 2
+  # Description: How many attempts one training gets: a run that fails with retryable true is trained again as a new
+  #   attempt, on the same dataset, until this many were made
+  maxAttempts: ${GUARDRAILS_TRAINING_MAX_ATTEMPTS:-2}
+  # Default: true
+  # Description: The poll job's kill switch; runs are still submitted on create and retrain
+  pollEnabled: ${GUARDRAILS_TRAINING_POLL_ENABLED:-true}
