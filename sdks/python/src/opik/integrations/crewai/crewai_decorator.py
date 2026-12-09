@@ -117,9 +117,17 @@ class CrewAITrackDecorator(base_track_decorator.BaseTrackDecorator):
         input_dict: Dict[str, Any] = {}
 
         # Crew
-        if name == "kickoff":
+        if name in ("kickoff", "kickoff_for_each"):
             metadata["object_type"] = "crew"
-            input_dict = kwargs.get("inputs", {})
+            if name == "kickoff_for_each":
+                raw_inputs = (
+                    kwargs["inputs"]
+                    if "inputs" in kwargs
+                    else (args[1] if len(args) > 1 else [])
+                )
+                input_dict = {"inputs": jsonable_encoder.encode(raw_inputs)}
+            else:
+                input_dict = kwargs.get("inputs", {})
 
         # Agent
         elif name == "execute_task":
@@ -158,11 +166,20 @@ class CrewAITrackDecorator(base_track_decorator.BaseTrackDecorator):
 
         if current_span_data and current_span_data.metadata:
             metadata = current_span_data.metadata
-            object_type = metadata.pop("object_type")
+            object_type = metadata.pop("object_type", None)
 
         if object_type == "crew":
-            output_dict = jsonable_encoder.encode(output)
-            output_dict.pop("token_usage", None)
+            encoded_output = jsonable_encoder.encode(output)
+            if isinstance(encoded_output, dict):
+                encoded_output.pop("token_usage", None)
+                output_dict = encoded_output
+            elif isinstance(encoded_output, list):
+                for item in encoded_output:
+                    if isinstance(item, dict):
+                        item.pop("token_usage", None)
+                output_dict = {"output": encoded_output}
+            elif encoded_output is not None:
+                output_dict = {"output": encoded_output}
         elif object_type == "agent":
             output_dict = {"output": output}
         elif object_type == "task":
