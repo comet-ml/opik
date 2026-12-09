@@ -129,7 +129,7 @@ public class InsightsViewsResource {
             @QueryParam("project_id") UUID projectId,
             @QueryParam("insights_view_ids") @Schema(description = "Filter insights views by a JSON array of ids, at most "
                     + DashboardService.FIND_IDS_MAX_SIZE
-                    + ". Set size to at least the number of ids to get them all in one page. An empty array returns no insights views; omit it to skip the filter") String idsQueryParam,
+                    + ". An empty array returns no insights views; omit it to skip the filter") String idsQueryParam,
             @QueryParam("sorting") String sorting,
             @QueryParam("filters") String filters) {
 
