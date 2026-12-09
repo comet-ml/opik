@@ -33,6 +33,7 @@ import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.utils.JsonUtils;
+import com.github.tomakehurst.wiremock.client.WireMock;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.client.Client;
 import jakarta.ws.rs.client.ClientBuilder;
@@ -100,6 +101,7 @@ import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.notMatching;
@@ -218,6 +220,12 @@ class GuardrailModelsResourceTest {
                 .willReturn(aResponse().withStatus(404)
                         .withHeader("Content-Type", "application/json")
                         .withBody(NOT_FOUND_BODY)));
+        // An adapter delete finds nothing to remove: the same answer as for one that removed the files.
+        wireMock.server().stubFor(WireMock.delete(urlPathMatching(TRAINING_RUNS_PATH + "/[^/]+/adapter"))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"run_id\":\"{{request.pathSegments.[3]}}\",\"files\":0}")
+                        .withTransformers("response-template")));
     }
 
     private void stubSubmit() {
@@ -921,10 +929,11 @@ class GuardrailModelsResourceTest {
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(run.id().toString())))
                 .withRequestBody(matchingJsonPath("$.dataset_uri",
                         equalTo("s3://" + BUCKET + "/" + datasetKey(workspace, run.id()))))
-                .withRequestBody(matchingJsonPath("$.config.version", equalTo("1")))
-                .withRequestBody(matchingJsonPath("$.config.prompt", equalTo(configFor(name).prompt())))
-                // Where the model is kept is opik-inference's: nothing about it is sent.
-                .withRequestBody(notMatching(".*output_uri.*")));
+                // Where the adapter goes is opik-inference's; the question is the prompt as a check asks it.
+                .withRequestBody(notMatching(".*output_uri.*"))
+                .withRequestBody(matchingJsonPath("$.question.type", equalTo("noul")))
+                .withRequestBody(matchingJsonPath("$.question.instructions", equalTo(configFor(name).prompt())))
+                .withRequestBody(notMatching(".*\"config\".*")));
     }
 
     @Test
@@ -1336,7 +1345,7 @@ class GuardrailModelsResourceTest {
     }
 
     @Test
-    @DisplayName("Deleting a model removes its runs' datasets")
+    @DisplayName("Deleting a model removes its runs' datasets here and their adapters on opik-inference")
     void deleteRemovesTheFiles() {
         var workspace = newWorkspace();
         var id = create(workspace, newName());
@@ -1346,12 +1355,19 @@ class GuardrailModelsResourceTest {
         var second = retrain(workspace, id);
         assertThat(keys("guardrails/%s/".formatted(workspace.id())))
                 .containsExactlyInAnyOrder(datasetKey(workspace, first), datasetKey(workspace, second));
+        wireMock.server().resetRequests();
 
         try (var response = request(workspace, "/" + id).delete()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
         }
 
         assertThat(keys("guardrails/%s/".formatted(workspace.id()))).isEmpty();
+        // The adapters are opik-inference's: one delete per run, which cancels a run still training itself.
+        for (var runId : List.of(first, second)) {
+            wireMock.server().verify(1,
+                    deleteRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH + "/" + runId + "/adapter")));
+        }
+        wireMock.server().verify(0, postRequestedFor(urlPathMatching(TRAINING_RUNS_PATH + "/[^/]+/cancel")));
     }
 
     @Test
@@ -1826,7 +1842,8 @@ class GuardrailModelsResourceTest {
         assertThat(get(otherWorkspace, elsewhere).id()).isEqualTo(elsewhere);
         assertThat(keys(datasetKey(workspace, firstRun))).isEmpty();
         assertThat(keys(datasetKey(workspace, keptRun))).isNotEmpty();
-        // The deleted models' runs in flight were cancelled on opik-inference, the others left alone.
-        wireMock.server().verify(2, postRequestedFor(urlPathMatching(TRAINING_RUNS_PATH + "/[^/]+/cancel")));
+        // The deleted models' runs had their adapters deleted on opik-inference, the others left alone.
+        wireMock.server().verify(2, deleteRequestedFor(urlPathMatching(TRAINING_RUNS_PATH + "/[^/]+/adapter")));
+        wireMock.server().verify(0, postRequestedFor(urlPathMatching(TRAINING_RUNS_PATH + "/[^/]+/cancel")));
     }
 }
