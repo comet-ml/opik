@@ -1,5 +1,6 @@
 package com.comet.opik.domain.ailabels;
 
+import com.comet.opik.api.Source;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.domain.IdGenerator;
@@ -30,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -104,6 +106,19 @@ class AiLabelSweepDAOTest {
             ended.toBuilder().open(false).lastUpdatedSecondsAgo(2 * 3600).build().insert();
 
             assertThat(sweep(workspaceId)).extracting(Candidate::traceId).containsExactly(ended.id());
+        }
+
+        @Test
+        @DisplayName("only logged traces (sdk, or unknown from before sources) are candidates, never our own calls")
+        void onlyLoggedSources() {
+            var workspaceId = workspace();
+            var legacy = trace(workspaceId).source(Source.UNKNOWN_VALUE).build().insert();
+            var bySource = Stream.of(Source.values())
+                    .collect(Collectors.toMap(source -> source,
+                            source -> trace(workspaceId).source(source.getValue()).build().insert()));
+
+            assertThat(sweep(workspaceId)).extracting(Candidate::traceId)
+                    .containsExactlyInAnyOrder(bySource.get(Source.SDK).id(), legacy.id());
         }
     }
 
@@ -404,27 +419,29 @@ class AiLabelSweepDAOTest {
             long createdSecondsAgo,
             long lastUpdatedSecondsAgo,
             boolean open,
-            boolean deleted) {
+            boolean deleted,
+            String source) {
 
         private static final long DEFAULT_CREATED_SECONDS_AGO = 3 * 3600;
 
         TraceFixture {
             createdSecondsAgo = createdSecondsAgo == 0 ? DEFAULT_CREATED_SECONDS_AGO : createdSecondsAgo;
             lastUpdatedSecondsAgo = lastUpdatedSecondsAgo == 0 ? createdSecondsAgo : lastUpdatedSecondsAgo;
+            source = source == null ? Source.UNKNOWN_VALUE : source;
         }
 
         TraceFixture insert() {
             var sql = """
                     INSERT INTO %s.%s (workspace_id, project_id, id, name, start_time, end_time, created_at,
-                        last_updated_at, is_deleted)
+                        last_updated_at, is_deleted, source)
                     VALUES ('%s', '%s', '%s', 'trace', now64(6) - toIntervalSecond(%d), %s,
-                        now64(6) - toIntervalSecond(%d), now64(6) - toIntervalSecond(%d), %d)
+                        now64(6) - toIntervalSecond(%d), now64(6) - toIntervalSecond(%d), %d, '%s')
                     """.formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, projectId, id,
                     createdSecondsAgo,
                     open
                             ? "toDateTime64(0, 6)"
                             : "now64(6) - toIntervalSecond(%d)".formatted(lastUpdatedSecondsAgo),
-                    createdSecondsAgo, lastUpdatedSecondsAgo, deleted ? 1 : 0);
+                    createdSecondsAgo, lastUpdatedSecondsAgo, deleted ? 1 : 0, source);
             try (var statement = connection.createStatement()) {
                 statement.execute(sql);
             } catch (Exception exception) {

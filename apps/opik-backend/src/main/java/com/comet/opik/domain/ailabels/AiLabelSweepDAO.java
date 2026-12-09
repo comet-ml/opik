@@ -1,5 +1,6 @@
 package com.comet.opik.domain.ailabels;
 
+import com.comet.opik.api.Source;
 import com.comet.opik.infrastructure.AiLabelsConfig;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.Result;
@@ -70,17 +71,21 @@ class AiLabelSweepDAO {
     // narrowing. Open traces carry the epoch end_time, not NULL.
     private static final String CANDIDATE_CTES = """
             WITH latest_traces AS (
-                SELECT workspace_id, project_id, id, created_at, end_time, last_updated_at, is_deleted
+                SELECT workspace_id, project_id, id, created_at, end_time, last_updated_at, is_deleted, source
                 FROM traces
                 WHERE workspace_id IN :workspace_ids
                 AND created_at >= now64(6) - toIntervalSecond(:horizon_seconds)
                 ORDER BY workspace_id, project_id, id, last_updated_at DESC
                 LIMIT 1 BY workspace_id, project_id, id
             ),
+            -- Only traces the app logged (sdk, or unknown from before sources), as Logs and Topics count them: online
+            -- evaluator, experiment, playground and optimization traces are our own calls, and their summaries restate
+            -- the judge or task prompt.
             eligible AS (
                 SELECT workspace_id, project_id, id, created_at
                 FROM latest_traces
                 WHERE is_deleted = 0
+                AND source IN :logging_sources
                 AND end_time > toDateTime64(0, 6)
                 AND last_updated_at \\< now64(6) - toIntervalSecond(:quiet_seconds)
             ),
@@ -223,6 +228,7 @@ class AiLabelSweepDAO {
                     var statement = connection.createStatement(template)
                             .bind("workspace_ids", workspaceIds.toArray(String[]::new))
                             .bind("task_names", tasks.stream().map(SweepTask::name).toArray(String[]::new))
+                            .bind("logging_sources", Source.loggingSourceDbValues())
                             .bind("horizon_seconds", config.getHorizon().toSeconds())
                             .bind("quiet_seconds", config.getQuietPeriod().toSeconds())
                             .bind("max_attempts", config.getRetry().getMaxAttempts())
