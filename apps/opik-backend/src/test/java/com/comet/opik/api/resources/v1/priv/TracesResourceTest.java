@@ -2776,6 +2776,39 @@ class TracesResourceTest {
                     .build()
                     .assertBatchAndSingleCreateStoreTheSameSlimPayload();
         }
+
+        @Test
+        @DisplayName("the deepest payload a batch create and a single create accept is stored and read back as sent")
+        void storeTheDeepestPayload() {
+            var payload = PayloadCases.deepestPayload();
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var batchTrace = PayloadCases.trace(factory, projectName, payload);
+            var singleTrace = PayloadCases.trace(factory, projectName, payload);
+
+            traceResourceClient.batchCreateTraces(List.of(batchTrace), API_KEY, TEST_WORKSPACE);
+            traceResourceClient.createTrace(singleTrace, API_KEY, TEST_WORKSPACE);
+
+            var expectedTraces = List.of(batchTrace, singleTrace);
+            var actualTraces = expectedTraces.stream()
+                    .map(trace -> traceResourceClient.getById(trace.id(), TEST_WORKSPACE, API_KEY))
+                    .toList();
+            var actualPayloads = actualTraces.stream()
+                    .map(trace -> List.of(trace.input().toString(), trace.output().toString()))
+                    .toList();
+            assertThat(actualPayloads).isEqualTo(PayloadCases.storedAsText(payload, 2));
+            TraceAssertions.assertTraces(withoutPayload(actualTraces), withoutPayload(expectedTraces), USER);
+        }
+
+        /**
+         * Drops {@code input} and {@code output}, which the test compares as text: the recursive comparison in
+         * {@link TraceAssertions} overflows the stack at the deepest payload's depth.
+         */
+        private List<Trace> withoutPayload(List<Trace> traces) {
+            return traces.stream()
+                    .map(TraceAssertions.EXCLUDE_FUNCTIONS.get(Trace.TraceField.INPUT))
+                    .map(TraceAssertions.EXCLUDE_FUNCTIONS.get(Trace.TraceField.OUTPUT))
+                    .toList();
+        }
     }
 
     private Trace getAndAssert(Trace expectedTrace, UUID expectedProjectId, String apiKey, String workspaceName) {
