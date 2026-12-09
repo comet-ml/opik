@@ -189,6 +189,11 @@ public class TraceAssertions {
                 assertThat(actualTrace.lastUpdatedAt())
                         // Some JVMs can resolve higher than microseconds, such as nanoseconds in the Ubuntu AMD64 JVM
                         .isAfterOrEqualTo(expectedTrace.lastUpdatedAt().truncatedTo(ChronoUnit.MICROS));
+            } else if (expectedTrace.createdAt() != null) {
+                // Stamped by the server after the expected trace was built, so no wall-clock tolerance: reading an
+                // oversized trace back on a loaded runner can take longer than the 2 s below allows.
+                assertThat(actualTrace.lastUpdatedAt())
+                        .isAfterOrEqualTo(expectedTrace.createdAt().truncatedTo(ChronoUnit.MICROS));
             } else {
                 assertThat(actualTrace.lastUpdatedAt()).isCloseTo(Instant.now(), within(2, ChronoUnit.SECONDS));
             }

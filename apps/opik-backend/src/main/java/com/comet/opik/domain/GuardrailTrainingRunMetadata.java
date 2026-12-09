@@ -18,6 +18,7 @@ import java.util.UUID;
  * @param layout the version of the key layout the run's files were written with, {@link #LAYOUT}
  * @param datasetRunId the run whose dataset key this run trains on: itself for a first attempt, the first attempt for
  *                     a retry, which trains on the same file
+ * @param dataset the stats of that dataset, counted when the file was uploaded; a retry carries its first attempt's
  * @param submittedAt when opik-inference accepted the run; null while no submit has succeeded
  * @param detail the view's detail, for people, never parsed
  * @param retryable the view's, once the run failed: whether training again, as a new run, may work
@@ -33,6 +34,7 @@ import java.util.UUID;
 public record GuardrailTrainingRunMetadata(
         Integer layout,
         UUID datasetRunId,
+        DatasetStats dataset,
         Instant submittedAt,
         String detail,
         Boolean retryable,
@@ -44,7 +46,15 @@ public record GuardrailTrainingRunMetadata(
     public static final int LAYOUT = 1;
 
     /** A first attempt's metadata: its own dataset, written in the current layout. */
-    public static GuardrailTrainingRunMetadata firstAttempt(UUID runId) {
-        return builder().layout(LAYOUT).datasetRunId(runId).build();
+    public static GuardrailTrainingRunMetadata firstAttempt(UUID runId, DatasetStats dataset) {
+        return builder().layout(LAYOUT).datasetRunId(runId).dataset(dataset).build();
+    }
+
+    /** What a run's dataset holds: the valid rows, in all and per label, and the bytes stored for the trainer. */
+    @Builder
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record DatasetStats(Integer rows, Integer rowsYes, Integer rowsNo, Long bytes) {
     }
 }
