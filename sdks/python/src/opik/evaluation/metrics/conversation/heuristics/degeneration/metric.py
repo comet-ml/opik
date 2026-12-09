@@ -83,7 +83,7 @@ class ConversationDegenerationMetric(ConversationThreadMetric):
         >>> metric = ConversationDegenerationMetric(ngram_size=3)
         >>> result = metric.score(conversation)
         >>> float(result.value)  # doctest: +SKIP
-        0.75
+        0.25
     """
 
     def __init__(
