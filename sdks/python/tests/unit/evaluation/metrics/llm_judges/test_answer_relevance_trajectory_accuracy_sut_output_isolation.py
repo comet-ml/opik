@@ -168,7 +168,7 @@ def test_trajectory_accuracy_build_messages__empty_trajectory__placeholder_in_se
     )
 
 
-def test_trajectory_accuracy_build_messages__step_values_of_any_type__rendered_as_given():
+def test_trajectory_accuracy_build_messages__any_step_value_type__rendered_as_given():
     messages = trajectory_accuracy_templates.build_messages(
         goal="a goal",
         trajectory=[{"action": {"tool": "search", "args": ["a", 1]}, "observation": 3}],

@@ -35,9 +35,10 @@ def build_messages(
     final_result: str,
 ) -> List[base_model.ConversationDict]:
     """Build the [system, user] message pair for trajectory accuracy assessment."""
+    steps = _format_trajectory_steps(trajectory)
     user_content = (
         f"GOAL:\n<opik_goal>\n{goal}\n</opik_goal>\n\n"
-        f"TRAJECTORY:\n<opik_trajectory>\n{_format_trajectory_steps(trajectory)}\n</opik_trajectory>\n\n"
+        f"TRAJECTORY:\n<opik_trajectory>\n{steps}\n</opik_trajectory>\n\n"
         f"FINAL RESULT:\n<opik_final_result>\n{final_result}\n</opik_final_result>"
     )
     return [
