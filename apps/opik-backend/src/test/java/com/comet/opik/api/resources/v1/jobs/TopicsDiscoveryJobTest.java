@@ -14,6 +14,7 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.Custom
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.domain.topics.PrototypeVectors;
+import com.comet.opik.domain.topics.Topic;
 import com.comet.opik.domain.topics.TopicAlgorithm;
 import com.comet.opik.domain.topics.TopicDAO;
 import com.comet.opik.domain.topics.TopicEmbedding;
@@ -772,8 +773,9 @@ class TopicsDiscoveryJobTest {
         stubCall("verify_naming", TopicsTestData.answer(verifyAnswer(), 0));
         stubCall("naming_new", TopicsTestData.answer(named(), 0));
         var untouched = Map.of(lookedAt, data.topicProject(lookedAt), running, data.topicProject(running),
-                small, data.topicProject(small).toBuilder().lastNight(today).build(),
                 notNightly, data.topicProject(notNightly));
+        // Skipped tonight: only its night is recorded.
+        var smallSkipped = data.topicProject(small).toBuilder().lastNight(today).build();
         long started = System.nanoTime();
 
         var logs = LogCaptureUtils.logEventsOf(() -> {
@@ -822,9 +824,15 @@ class TopicsDiscoveryJobTest {
                     .isBetween(deadline - elapsedMillis, deadline);
         }
         var live = data.topics(projectId);
-        var theme = live.stream().filter(topic -> topic.name().equals(NEW_THEME)).findFirst().orElseThrow();
+        var beforeIds = before.stream().map(Topic::id).collect(Collectors.toUnmodifiableSet());
+        // The theme's id is the app's: the one live topic that was not there before.
+        var bornIds = live.stream().map(Topic::id).filter(id -> !beforeIds.contains(id)).toList();
+        assertThat(bornIds).hasSize(1);
+        // Only id, name, definition and born are compared: the rest is the retiring topic's.
+        var theme = retiring.toBuilder().id(bornIds.getFirst()).name(NEW_THEME).definition(NEW_THEME_DEFINITION)
+                .born(today).build();
         var expected = Stream.concat(before.stream().filter(topic -> !topic.id().equals(retiring.id())),
-                Stream.of(theme.toBuilder().definition(NEW_THEME_DEFINITION).born(today).build())).toList();
+                Stream.of(theme)).toList();
         assertThat(live).usingRecursiveFieldByFieldElementComparatorOnFields("id", "name", "definition", "born")
                 .containsExactlyInAnyOrderElementsOf(expected);
         assertThat(sum(metricReader, "topics.nightly.decisions", "workspace_id", workspaceId, "decision", "update"))
@@ -846,6 +854,7 @@ class TopicsDiscoveryJobTest {
         assertThat(logs).noneMatch(line -> line.contains(NEW_THEME))
                 .noneMatch(line -> NIGHTLY.intents().stream().anyMatch(line::contains));
         untouched.forEach((id, expectedRow) -> assertThat(data.topicProject(id)).isEqualTo(expectedRow));
+        assertThat(data.topicProject(small)).isEqualTo(smallSkipped);
         assertConflict(support.night(beforeNightly, notNightly, today.toString()), "stage 'nightly'");
         var labelsRun = data.topicProject(projectId).runId();
 
