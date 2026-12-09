@@ -12,14 +12,14 @@ A session's token count tells you it was expensive. It doesn't tell you why. Was
 
 The **Sessions** page answers that. Cost Intelligence reads each session, splits it into the tasks it contained, labels each task by kind of work and by how it ended, and draws a timeline of where the tokens went. You see what an expensive session was actually doing, turn by turn, without reading the whole transcript.
 
-<Warning>
+<Note>
   **Session analysis requires content capture.** Tasks, kinds, outcomes,
   timelines, summaries and transcripts all come from reading the session, so
   they only work with [content capture](/cost-intelligence/data-privacy-security#the-content-capture-control)
   turned on. Without it, a session still shows its tokens, model, agent and
   timing, and its analysis reads **Skipped**. Sessions from before content
   capture was turned on are never analysed.
-</Warning>
+</Note>
 
 The **Sessions** page is visible to workspace admins.
 
