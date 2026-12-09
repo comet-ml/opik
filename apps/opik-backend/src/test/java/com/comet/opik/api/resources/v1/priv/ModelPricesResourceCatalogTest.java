@@ -25,6 +25,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -266,6 +268,17 @@ class ModelPricesResourceCatalogTest {
                 withoutProvider, CustomModelPriceCatalogEntry.builder()
                         .type(CustomModelPriceCatalogType.ALIAS)
                         .prices(noRates))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"openai", ""})
+    void aliasNamedLikeABuiltInModelTakesItsSpansAndReplacesItsDefault(String provider) {
+        replace(List.of(alias("gpt-4o", provider, "gpt-4o-mini", "openai")));
+
+        var catalog = catalog();
+
+        assertThat(catalog.entries().getFirst().type()).isEqualTo(CustomModelPriceCatalogType.ALIAS);
+        assertThat(catalog.entries()).doesNotContain(GPT_4O_DEFAULT);
     }
 
     @Test

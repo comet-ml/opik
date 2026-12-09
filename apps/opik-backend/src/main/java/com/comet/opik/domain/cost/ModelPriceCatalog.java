@@ -50,7 +50,7 @@ public class ModelPriceCatalog {
     }
 
     @Builder(toBuilder = true)
-    private record RowEntry(@NonNull CustomModelPriceCatalogEntry entry, @Nullable BuiltInModelPrice replaces) {
+    private record RowEntry(@NonNull CustomModelPriceCatalogEntry entry, @NonNull List<BuiltInModelPrice> replaces) {
     }
 
     public CustomModelPriceCatalog withoutOrganization() {
@@ -65,7 +65,7 @@ public class ModelPriceCatalog {
                 rows.rows().stream().map(ModelPriceRow::price).toList());
         List<RowEntry> rowEntries = rows.rows().stream().map(row -> rowEntry(row, layers)).toList();
         Set<BuiltInModelPrice> replaced = rowEntries.stream()
-                .flatMap(rowEntry -> Stream.ofNullable(rowEntry.replaces()))
+                .flatMap(rowEntry -> rowEntry.replaces().stream())
                 .collect(Collectors.toUnmodifiableSet());
         return CustomModelPriceCatalog.builder()
                 .version(rows.version())
@@ -96,7 +96,7 @@ public class ModelPriceCatalog {
                                 .builtIn(base.map(ModelPriceCatalog::builtInRates).orElse(null))
                                 .prices(match.map(ModelPriceCatalog::pricesOf).orElse(CustomModelPriceRates.NONE))
                                 .build())
-                        .replaces(base.filter(builtIn -> pricesOwnSpansOf(builtIn, price, layers)).orElse(null))
+                        .replaces(base.filter(builtIn -> pricesOwnSpansOf(builtIn, price, layers)).stream().toList())
                         .build();
             }
             case ALIAS -> RowEntry.builder()
@@ -104,6 +104,7 @@ public class ModelPriceCatalog {
                             .prices(CustomModelPriceRates.NONE)
                             .aliasPrices(aliasPrices(price, match))
                             .build())
+                    .replaces(shadowedBy(price, layers))
                     .build();
         };
     }
@@ -115,6 +116,21 @@ public class ModelPriceCatalog {
                 .map(PriceMatch::customRow)
                 .filter(row::equals)
                 .isPresent();
+    }
+
+    // An alias named like a built-in model takes the spans that built-in price would get. Without a provider it follows
+    // each span's provider, so it can take that model's spans on every provider.
+    private List<BuiltInModelPrice> shadowedBy(CustomModelPrice alias, PriceLayers layers) {
+        return Stream.concat(
+                DEFAULTS.stream()
+                        .map(Default::builtIn)
+                        .filter(builtIn -> builtIn.modelName().equalsIgnoreCase(alias.modelName())),
+                ModelPriceResolver.resolve(alias.modelName(), alias.provider(), PriceLayers.BUILT_IN_ONLY)
+                        .map(PriceMatch::builtIn)
+                        .stream())
+                .distinct()
+                .filter(builtIn -> pricesOwnSpansOf(builtIn, alias, layers))
+                .toList();
     }
 
     // Without a provider, the alias follows each span's provider, so it has no single price. A span named like the alias
