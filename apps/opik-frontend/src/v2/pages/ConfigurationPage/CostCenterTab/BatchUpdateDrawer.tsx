@@ -293,16 +293,12 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
               >
                 <div className="space-y-1">
                   <p>
-                    <strong className="text-foreground">JSON</strong>: LiteLLM
-                    format, keyed by model name, prices per token
+                    JSON: LiteLLM format, keyed by model name, prices per token
                   </p>
                   <FormatKeys keys={JSON_KEYS} />
                 </div>
                 <div className="space-y-1">
-                  <p>
-                    <strong className="text-foreground">CSV</strong>: one row
-                    per model, prices per 1M tokens
-                  </p>
+                  <p>CSV: one row per model, prices per 1M tokens</p>
                   <FormatKeys keys={CSV_COLUMNS} />
                 </div>
                 <ul className="list-disc space-y-1 pl-4">
