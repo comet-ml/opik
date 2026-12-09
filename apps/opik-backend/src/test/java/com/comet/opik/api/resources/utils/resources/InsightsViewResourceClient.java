@@ -8,6 +8,7 @@ import com.comet.opik.api.DashboardWidgetQueryRequest;
 import com.comet.opik.api.filter.DashboardFilter;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.sorting.SortingField;
+import com.comet.opik.utils.JsonUtils;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
@@ -110,6 +111,12 @@ public class InsightsViewResourceClient {
 
     public DashboardPage find(String apiKey, String workspaceName, int page, int size, String name,
             UUID projectId, List<SortingField> sorting, List<DashboardFilter> filters, int expectedStatus) {
+        return find(apiKey, workspaceName, page, size, name, projectId, null, sorting, filters, expectedStatus);
+    }
+
+    public DashboardPage find(String apiKey, String workspaceName, int page, int size, String name,
+            UUID projectId, Set<UUID> ids, List<SortingField> sorting, List<DashboardFilter> filters,
+            int expectedStatus) {
         var target = client.target(RESOURCE_PATH.formatted(baseURI))
                 .queryParam("page", page)
                 .queryParam("size", size);
@@ -120,6 +127,11 @@ public class InsightsViewResourceClient {
 
         if (projectId != null) {
             target = target.queryParam("project_id", projectId);
+        }
+
+        if (CollectionUtils.isNotEmpty(ids)) {
+            target = target.queryParam("insights_view_ids",
+                    JsonUtils.writeValueAsString(ids));
         }
 
         if (CollectionUtils.isNotEmpty(sorting)) {

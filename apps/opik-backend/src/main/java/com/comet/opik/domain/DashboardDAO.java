@@ -101,6 +101,7 @@ public interface DashboardDAO {
             "<endif>" +
             "<endif>" +
             "<if(scope)> AND scope = :scope <endif>" +
+            "<if(ids)> AND id IN (<ids>) <endif>" +
             "<if(filters)> AND <filters> <endif>")
     @UseStringTemplateEngine
     @AllowUnusedBindings
@@ -109,6 +110,7 @@ public interface DashboardDAO {
             @Define("project_id") @Bind("projectId") UUID projectId,
             @Define("insights_scope") boolean insightsScope,
             @Define("scope") @Bind("scope") String scope,
+            @Define("ids") @BindList(onEmpty = BindList.EmptyHandling.NULL_VALUE, value = "ids") Collection<UUID> ids,
             @Define("filters") String filters,
             @BindMap Map<String, Object> filterMapping);
 
@@ -134,6 +136,7 @@ public interface DashboardDAO {
             "<endif>" +
             "<endif>" +
             "<if(scope)> AND scope = :scope <endif>" +
+            "<if(ids)> AND id IN (<ids>) <endif>" +
             "<if(filters)> AND <filters> <endif> " +
             "ORDER BY <if(sort_fields)> <sort_fields>, <endif> id DESC " +
             "LIMIT :limit OFFSET :offset")
@@ -144,6 +147,7 @@ public interface DashboardDAO {
             @Define("project_id") @Bind("projectId") UUID projectId,
             @Define("insights_scope") boolean insightsScope,
             @Define("scope") @Bind("scope") String scope,
+            @Define("ids") @BindList(onEmpty = BindList.EmptyHandling.NULL_VALUE, value = "ids") Collection<UUID> ids,
             @Define("filters") String filters,
             @BindMap Map<String, Object> filterMapping,
             @Define("sort_fields") String sortingFields,

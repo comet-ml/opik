@@ -526,6 +526,25 @@ class DashboardsResourceTest {
         }
 
         @Test
+        @DisplayName("Find dashboards by ids returns only the requested dashboards")
+        void findDashboardsByIds() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+            String workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var firstId = dashboardResourceClient.create(apiKey, workspaceName);
+            dashboardResourceClient.create(apiKey, workspaceName);
+            var thirdId = dashboardResourceClient.create(apiKey, workspaceName);
+
+            var page = dashboardResourceClient.find(apiKey, workspaceName, 1, 10, null, null,
+                    Set.of(firstId, thirdId, UUID.randomUUID()), null, null, HttpStatus.SC_OK);
+
+            assertThat(page.total()).isEqualTo(2);
+            assertThat(page.content()).extracting(Dashboard::id).containsExactlyInAnyOrder(firstId, thirdId);
+        }
+
+        @Test
         @DisplayName("Find dashboards with pagination")
         void findDashboardsWithPagination() {
             String apiKey = UUID.randomUUID().toString();

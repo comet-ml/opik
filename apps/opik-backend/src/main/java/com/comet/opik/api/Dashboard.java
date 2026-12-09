@@ -33,7 +33,7 @@ public record Dashboard(
         @JsonView({Dashboard.View.Public.class,
                 Dashboard.View.Write.class}) @NotBlank @Size(min = 1, max = 120, message = "name must be between 1 and 120 characters") String name,
         @JsonView({Dashboard.View.Public.class,
-                Dashboard.View.Write.class}) DashboardType type,
+                Dashboard.View.Write.class}) @Schema(deprecated = true, description = "Ignored by the UI; any widget fits any dashboard") DashboardType type,
         @JsonView({Dashboard.View.Public.class}) @Schema(accessMode = Schema.AccessMode.READ_ONLY) DashboardScope scope,
         @JsonView({Dashboard.View.Public.class,
                 Dashboard.View.Write.class}) @Nullable @Size(max = 1000, message = "description cannot exceed 1000 characters") String description,

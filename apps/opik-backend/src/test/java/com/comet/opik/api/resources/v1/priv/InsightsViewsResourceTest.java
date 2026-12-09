@@ -207,6 +207,25 @@ class InsightsViewsResourceTest {
         }
 
         @Test
+        @DisplayName("Find insights views by ids returns only the requested views of the insights scope")
+        void findInsightsViewsByIds() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+            String workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var viewId = insightsViewClient.create(apiKey, workspaceName);
+            insightsViewClient.create(apiKey, workspaceName);
+            var dashboardId = dashboardResourceClient.create(apiKey, workspaceName);
+
+            var page = insightsViewClient.find(apiKey, workspaceName, 1, 10, null, null,
+                    Set.of(viewId, dashboardId), null, null, HttpStatus.SC_OK);
+
+            assertThat(page.total()).isEqualTo(1);
+            assertThat(page.content()).extracting(Dashboard::id).containsExactly(viewId);
+        }
+
+        @Test
         @DisplayName("Find insights views by project excludes other projects and keeps unassigned views")
         void findInsightsViewsByProject() {
             String apiKey = UUID.randomUUID().toString();

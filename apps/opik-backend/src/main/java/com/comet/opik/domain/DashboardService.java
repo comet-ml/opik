@@ -52,8 +52,8 @@ public interface DashboardService {
 
     Dashboard findByName(String name, UUID projectId);
 
-    DashboardPage find(int page, int size, String name, UUID projectId, List<SortingField> sortingFields,
-            List<? extends Filter> filters, DashboardScope scope);
+    DashboardPage find(int page, int size, String name, UUID projectId, Set<UUID> ids,
+            List<SortingField> sortingFields, List<? extends Filter> filters, DashboardScope scope);
 
     Dashboard update(UUID id, DashboardUpdate dashboardUpdate, DashboardScope scope);
 
@@ -169,8 +169,8 @@ class DashboardServiceImpl implements DashboardService {
     }
 
     @Override
-    public DashboardPage find(int page, int size, String name, UUID projectId, List<SortingField> sortingFields,
-            List<? extends Filter> filters, @NonNull DashboardScope scope) {
+    public DashboardPage find(int page, int size, String name, UUID projectId, Set<UUID> ids,
+            List<SortingField> sortingFields, List<? extends Filter> filters, @NonNull DashboardScope scope) {
         String workspaceId = requestContext.get().getWorkspaceId();
         String sortingFieldsSql = sortingQueryBuilder.toOrderBySql(sortingFields);
 
@@ -193,14 +193,14 @@ class DashboardServiceImpl implements DashboardService {
             String nameTerm = StringUtils.isNotBlank(name) ? name.trim() : null;
             int offset = (page - 1) * size;
 
-            long total = dao.findCount(workspaceId, nameTerm, projectId, insightsScope, scope.getValue(), filtersSql,
-                    filterMapping);
+            long total = dao.findCount(workspaceId, nameTerm, projectId, insightsScope, scope.getValue(), ids,
+                    filtersSql, filterMapping);
 
             // Two-step fetch (OPIK-6482): order and paginate on id only, then load the page bodies and
             // re-order them in memory. This keeps the large JSON `config` column out of every sort
             // buffer, which otherwise triggers ER_OUT_OF_SORTMEMORY on the filesort.
             List<UUID> pageIds = dao.findPageIdsSorted(workspaceId, nameTerm, projectId, insightsScope,
-                    scope.getValue(), filtersSql, filterMapping, sortingFieldsSql, size, offset);
+                    scope.getValue(), ids, filtersSql, filterMapping, sortingFieldsSql, size, offset);
 
             List<Dashboard> dashboards;
             if (pageIds.isEmpty()) {
