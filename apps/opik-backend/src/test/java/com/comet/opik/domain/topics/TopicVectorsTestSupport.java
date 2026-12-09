@@ -2,12 +2,14 @@ package com.comet.opik.domain.topics;
 
 import com.comet.opik.api.resources.utils.TopicsReadTestUtils;
 import com.comet.opik.api.resources.utils.TopicsReadTestUtils.Caller;
+import com.comet.opik.domain.ailabels.AiLabelStatus;
 import com.comet.opik.domain.ailabels.AiLabelStatusDAO;
 import com.comet.opik.domain.ailabels.AiLabelTaskRegistry;
 import com.comet.opik.domain.ailabels.AiLabelWorkspaceDAO;
 import com.comet.opik.domain.ailabels.AiLabelsDAO;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.TopicsConfig;
+import com.comet.opik.infrastructure.TopicsStage;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.google.inject.Injector;
 import lombok.NonNull;
@@ -31,8 +33,10 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.TreeSet;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static com.comet.opik.domain.ailabels.AiLabelTaskLoader.CLASSPATH_DIRECTORY;
@@ -100,10 +104,7 @@ public final class TopicVectorsTestSupport {
     /** Enabled in ai_label_workspaces or not, and listed in topics.enabledWorkspaces or not. */
     public Caller workspaceWith(boolean aiLabels, boolean listed) {
         var caller = readUtils.caller();
-        template.inTransaction(WRITE, handle -> {
-            handle.attach(AiLabelWorkspaceDAO.class).upsert(caller.workspaceId(), aiLabels, USER);
-            return null;
-        });
+        setAiLabels(caller.workspaceId(), aiLabels);
         if (listed) {
             setListed(caller.workspaceId(), true);
         }
@@ -112,8 +113,13 @@ public final class TopicVectorsTestSupport {
 
     /** Takes the workspace off ai-labels, as its admin does, with no deploy. */
     public void workspaceOptOut(String workspaceId) {
+        setAiLabels(workspaceId, false);
+    }
+
+    /** The workspace's ai_label_workspaces row, as its admin's opt-in or opt-out writes it. */
+    private void setAiLabels(String workspaceId, boolean enabled) {
         template.inTransaction(WRITE, handle -> {
-            handle.attach(AiLabelWorkspaceDAO.class).upsert(workspaceId, false, USER);
+            handle.attach(AiLabelWorkspaceDAO.class).upsert(workspaceId, enabled, USER);
             return null;
         });
     }
@@ -130,16 +136,21 @@ public final class TopicVectorsTestSupport {
         return caller;
     }
 
-    /** Adds the workspace to, or removes it from, topics.enabledWorkspaces, as a Helm change would. */
+    /**
+     * Adds the workspace to topics.enabledWorkspaces at every stage, or removes it, as a Helm change would. The other
+     * listed workspaces keep their stage.
+     */
     public void setListed(String workspaceId, boolean listed) {
         var topics = opikConfig.getTopics();
-        var ids = new TreeSet<>(topics.enabledWorkspaceIds());
+        var stages = new TreeMap<>(topics.enabledWorkspaceStages());
         if (listed) {
-            ids.add(workspaceId);
+            stages.put(workspaceId, TopicsStage.ALL);
         } else {
-            ids.remove(workspaceId);
+            stages.remove(workspaceId);
         }
-        topics.setEnabledWorkspaces(String.join(",", ids));
+        topics.setEnabledWorkspaces(stages.entrySet().stream()
+                .map(entry -> "%s:%s".formatted(entry.getKey(), entry.getValue().configName()))
+                .collect(Collectors.joining(",")));
     }
 
     /** A project created as a user does, through the projects API. */
@@ -182,8 +193,7 @@ public final class TopicVectorsTestSupport {
 
     /** The trace labeled with {@code summary}: an output row, then a done status, as ai-labels writes them. */
     public void labelWith(String workspaceId, UUID projectId, UUID traceId, String summary) {
-        labelsDAO.insert(List.of(outputLabel(workspaceId, projectId, traceId, 1, summary))).block();
-        statusDAO.insert(List.of(doneStatus(workspaceId, projectId, traceId, 1))).block();
+        labelIntents(workspaceId, projectId, List.of(traceId), List.of(summary));
     }
 
     /** One trace per text, labeled with the text as its summary. */
@@ -285,20 +295,13 @@ public final class TopicVectorsTestSupport {
                 .block();
     }
 
-    /** Which of {@code traceIds} still have an {@code ai_label_status} row in the project. */
+    /** Which of {@code traceIds} still have an {@code ai_label_status} row in the project, read through ai-labels. */
     public List<UUID> aiLabelStatuses(String workspaceId, UUID projectId, Collection<UUID> traceIds) {
-        return templateAsync.nonTransaction(connection -> Flux
-                .from(connection.createStatement("""
-                        SELECT DISTINCT trace_id
-                        FROM ai_label_status
-                        WHERE workspace_id = :workspace_id AND project_id = :project_id AND trace_id IN :trace_ids
-                        """)
-                        .bind("workspace_id", workspaceId)
-                        .bind("project_id", projectId.toString())
-                        .bind("trace_ids", traceIds.stream().map(UUID::toString).toArray(String[]::new))
-                        .execute())
-                .flatMap(result -> result.map((row, metadata) -> UUID.fromString(row.get("trace_id", String.class))))
-                .collectList())
+        return statusDAO.findLatestByTraceIds(workspaceId, Set.copyOf(traceIds))
+                .filter(status -> status.projectId().equals(projectId))
+                .map(AiLabelStatus::traceId)
+                .distinct()
+                .collectList()
                 .block();
     }
 
@@ -386,7 +389,7 @@ public final class TopicVectorsTestSupport {
      * differ by the offsets. The cosine of two of them depends only on the distance of their offsets around the cycle.
      */
     public static String intent(int offset) {
-        return "intent " + (char) ('一' + offset);
+        return "intent %c".formatted((char) ('一' + offset));
     }
 
     public static double cosine(String first, String second) {
@@ -405,7 +408,7 @@ public final class TopicVectorsTestSupport {
      */
     public static Path writeTasks() {
         try (var bundled = TopicVectorsTestSupport.class.getClassLoader()
-                .getResourceAsStream(CLASSPATH_DIRECTORY + "/trace_summary.yaml")) {
+                .getResourceAsStream("%s/trace_summary.yaml".formatted(CLASSPATH_DIRECTORY))) {
             var summary = new String(bundled.readAllBytes(), StandardCharsets.UTF_8)
                     .replaceFirst("(?m)^applies_from: .*$", "applies_from: 2020-01-01T00:00:00Z");
             var directory = Files.createTempDirectory("topics-tasks");

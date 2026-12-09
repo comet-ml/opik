@@ -62,9 +62,7 @@ class TopicsArrivalServiceTest {
     @DisplayName("each read project's traces get the bound algorithm's labeller's topic, made from the list's topics "
             + "and known-Other vectors, as arrival rows with no run id; the insert skips the deleted-traces check")
     void label() {
-        var list = savedList();
-        when(store.readSavedLists(workspaceId, List.of(projectId))).thenReturn(Mono.just(List.of(list)));
-        when(algorithm.labeller(list.topics(), list.project().otherVectors())).thenReturn(labeller);
+        stubSavedList(labeller);
         var rows = expectedRows();
         when(store.insertTraceTopics(storeWorkspace(), rows)).thenReturn(Mono.empty());
 
@@ -82,19 +80,14 @@ class TopicsArrivalServiceTest {
     @DisplayName("a failing step (the saved lists read, the labelling or the insert) stops arrival for the workspace: "
             + "it is counted once by phase and error type, and after a failed read the traces count as after_failure")
     void labelWhenStepFailsStopsArrival(ArrivalPhase phase) {
-        var list = savedList();
         var error = new IllegalStateException(RandomStringUtils.secure().nextAlphanumeric(20));
         switch (phase) {
             case READ -> when(store.readSavedLists(workspaceId, List.of(projectId))).thenReturn(Mono.error(error));
-            case ASSIGN -> {
-                when(store.readSavedLists(workspaceId, List.of(projectId))).thenReturn(Mono.just(List.of(list)));
-                when(algorithm.labeller(list.topics(), list.project().otherVectors())).thenReturn(input -> {
-                    throw error;
-                });
-            }
+            case ASSIGN -> stubSavedList(input -> {
+                throw error;
+            });
             case INSERT -> {
-                when(store.readSavedLists(workspaceId, List.of(projectId))).thenReturn(Mono.just(List.of(list)));
-                when(algorithm.labeller(list.topics(), list.project().otherVectors())).thenReturn(labeller);
+                stubSavedList(labeller);
                 when(store.insertTraceTopics(storeWorkspace(), expectedRows())).thenReturn(Mono.error(error));
             }
         }
@@ -114,12 +107,10 @@ class TopicsArrivalServiceTest {
     @DisplayName("a saved lists read or a trace_topics insert that hangs is cut at topics.arrival.timeout as a "
             + "TimeoutException, and the step's time is recorded")
     void labelWhenStepHangsCutsItAtTheTimeout(ArrivalPhase phase) {
-        var list = savedList();
         if (phase == ArrivalPhase.READ) {
             when(store.readSavedLists(workspaceId, List.of(projectId))).thenReturn(Mono.never());
         } else {
-            when(store.readSavedLists(workspaceId, List.of(projectId))).thenReturn(Mono.just(List.of(list)));
-            when(algorithm.labeller(list.topics(), list.project().otherVectors())).thenReturn(labeller);
+            stubSavedList(labeller);
             when(store.insertTraceTopics(storeWorkspace(), expectedRows())).thenReturn(Mono.never());
         }
 
@@ -134,9 +125,7 @@ class TopicsArrivalServiceTest {
     @Test
     @DisplayName("a slow trace_topics insert that still answers within topics.arrival.timeout writes the rows")
     void labelWhenInsertSlowButWithinTimeoutWritesTheRows() {
-        var list = savedList();
-        when(store.readSavedLists(workspaceId, List.of(projectId))).thenReturn(Mono.just(List.of(list)));
-        when(algorithm.labeller(list.topics(), list.project().otherVectors())).thenReturn(labeller);
+        stubSavedList(labeller);
         when(store.insertTraceTopics(storeWorkspace(), expectedRows()))
                 .thenReturn(Mono.delay(TIMEOUT.dividedBy(4)).then());
 
@@ -154,9 +143,7 @@ class TopicsArrivalServiceTest {
     @DisplayName("topics.arrival.timeout is each workspace's: a workspace whose steps spent its time labels nothing, "
             + "while another one's steps start whole")
     void labelWhenAnotherWorkspaceSpentItsTimeStillLabels() {
-        var list = savedList();
-        when(store.readSavedLists(workspaceId, List.of(projectId))).thenReturn(Mono.just(List.of(list)));
-        when(algorithm.labeller(list.topics(), list.project().otherVectors())).thenReturn(labeller);
+        stubSavedList(labeller);
         when(store.insertTraceTopics(storeWorkspace(), expectedRows())).thenReturn(Mono.empty());
 
         var spent = run(ArrivalSteps.STARTED.spend(TIMEOUT));
@@ -175,9 +162,7 @@ class TopicsArrivalServiceTest {
     @DisplayName("with less than topics.arrival.minStepTime left after the read, the labelling step does not start: "
             + "its traces count as over_budget and get no row")
     void labelWhenLessThanAStepLeftCountsOverBudget() {
-        var list = savedList();
-        when(store.readSavedLists(workspaceId, List.of(projectId))).thenReturn(Mono.just(List.of(list)));
-        when(algorithm.labeller(list.topics(), list.project().otherVectors())).thenReturn(labeller);
+        stubSavedList(labeller);
         var budget = TickBudget.of(Instant.now(), Duration.ofSeconds(50), Clock.systemUTC());
 
         var read = arrival.loadLabellers(workspace, List.of(projectId), budget, ArrivalSteps.STARTED).block();
@@ -213,6 +198,13 @@ class TopicsArrivalServiceTest {
         return arrival.loadLabellers(workspace, List.of(projectId), budget, steps)
                 .flatMap(read -> arrival.label(workspace, vectors, budget, read))
                 .block();
+    }
+
+    /** The saved lists read answers one list, which the algorithm binds to {@code listLabeller}. */
+    private void stubSavedList(TopicLabeller listLabeller) {
+        var list = savedList();
+        when(store.readSavedLists(workspaceId, List.of(projectId))).thenReturn(Mono.just(List.of(list)));
+        when(algorithm.labeller(list.topics(), list.project().otherVectors())).thenReturn(listLabeller);
     }
 
     private TopicRunStore.SavedList savedList() {

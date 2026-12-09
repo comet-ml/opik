@@ -42,6 +42,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -585,8 +586,9 @@ class TopicVectorBackfillerTest {
         // 2.3s with a 1s embed timeout: the turn starts with more than a read's 2s left; the 0.5s name lookup after
         // it leaves less, so the read does not start.
         setup.config.getVectors().setTickBudget(Duration.milliseconds(2_300));
-        when(setup.metrics.workspace(setup.workspaceId)).thenReturn(Mono.delay(java.time.Duration.ofMillis(500))
-                .thenReturn(TopicVectorsMetrics.Workspace.unnamed(setup.workspaceId)));
+        doAnswer(invocation -> Mono.delay(java.time.Duration.ofMillis(500))
+                .thenReturn(TopicVectorsMetrics.Workspace.unnamed(setup.workspaceId)))
+                .when(setup.metrics).workspace(setup.workspaceId);
 
         tick.tick(Instant.now()).block();
 
@@ -594,8 +596,8 @@ class TopicVectorBackfillerTest {
         verify(setup.workspaces, never()).setVectorsWatermark(any(), any(), any());
 
         setup.config.getVectors().setTickBudget(Duration.seconds(50));
-        when(setup.metrics.workspace(setup.workspaceId))
-                .thenReturn(Mono.just(TopicVectorsMetrics.Workspace.unnamed(setup.workspaceId)));
+        doAnswer(invocation -> Mono.just(TopicVectorsMetrics.Workspace.unnamed(setup.workspaceId)))
+                .when(setup.metrics).workspace(setup.workspaceId);
         var start = Instant.now();
         tick.tick(start).block();
 
@@ -612,14 +614,14 @@ class TopicVectorBackfillerTest {
         setup.config.getVectors().getFind().setMinNarrowedSpan(Duration.minutes(1));
         // As a memory guard trips on a workspace with many statuses: a read whose status span is over 6 hours fails.
         var spans = new ArrayList<java.time.Duration>();
-        when(setup.dao.findUnvectored(argThat(find -> find.projectId() == null))).thenAnswer(invocation -> {
+        doAnswer(invocation -> {
             TopicVectorsFind find = invocation.getArgument(0);
             var span = java.time.Duration.between(find.lowerBound(), find.upperBound());
             spans.add(span);
             return span.compareTo(java.time.Duration.ofHours(6)) > 0
                     ? Flux.error(new RuntimeException(new ClickHouseException(241, "Memory limit exceeded", null)))
                     : Flux.empty();
-        });
+        }).when(setup.dao).findUnvectored(argThat(find -> find.projectId() == null));
         var start = Instant.now();
 
         tick.tick(start).block();
