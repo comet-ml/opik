@@ -44,6 +44,31 @@ export const looksPerToken = (value?: string | null): boolean => {
   return price > 0 && price < LOWEST_PER_MILLION_PRICE;
 };
 
+// The backend's price_out_of_range warning fires past ten times above or below
+// the built-in price.
+const NEAR_PRICE_FACTOR = 10;
+
+const positiveNumberOf = (value?: string | null) => {
+  const canonical = canonicalPrice(value);
+  return isDecimal(canonical) && Number(canonical) > 0
+    ? Number(canonical)
+    : undefined;
+};
+
+export const isNearPrice = (
+  price?: string | null,
+  reference?: string | null,
+): boolean => {
+  const value = positiveNumberOf(price);
+  const base = positiveNumberOf(reference);
+  return (
+    value !== undefined &&
+    base !== undefined &&
+    value <= base * NEAR_PRICE_FACTOR &&
+    value * NEAR_PRICE_FACTOR >= base
+  );
+};
+
 type JsonObject = Record<string, unknown>;
 
 const isObject = (value: unknown): value is JsonObject =>

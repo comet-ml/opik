@@ -2347,6 +2347,76 @@ describe("CostCenterTab", () => {
         ).toBeVisible();
       });
 
+      it("offers Convert, not Use built-in, for the built-in price typed per token", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun, [
+            outOfRange(
+              "0.0000025 per 1M tokens is far from the built-in 2.5: prices are per 1M tokens, not per token",
+            ),
+          ]),
+        );
+        renderTab(ADMIN);
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), {
+          target: { value: "0.0000025" },
+        });
+        fireEvent.click(
+          screen.getByRole("button", { name: "Input: possibly per token" }),
+        );
+        fireEvent.click(
+          within(
+            await screen.findByRole("dialog", { name: "Possibly per token?" }),
+          ).getByRole("button", { name: "Keep as is" }),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        const popup = await warningPopup();
+        expect(
+          within(popup).queryByRole("button", { name: "Use built-in" }),
+        ).toBeNull();
+        expect(
+          within(popup).getByRole("button", { name: "Keep as is" }),
+        ).toBeVisible();
+        fireEvent.click(within(popup).getByRole("button", { name: "Convert" }));
+
+        expect(priceInput("Input")).toHaveValue("2.5");
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("dialog", { name: "Check this price" }),
+          ).toBeNull(),
+        );
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeVisible();
+      });
+
+      it("offers Use built-in, not Convert, for a price far above the built-in one", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun, [
+            outOfRange(
+              "30 per 1M tokens is far from the built-in 2.5: prices are per 1M tokens, not per token",
+            ),
+          ]),
+        );
+        renderTab(ADMIN);
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "30" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        const popup = await warningPopup();
+        expect(
+          within(popup).queryByRole("button", { name: "Convert" }),
+        ).toBeNull();
+        expect(
+          within(popup).getByRole("button", { name: "Keep as is" }),
+        ).toBeVisible();
+        fireEvent.click(
+          within(popup).getByRole("button", { name: "Use built-in" }),
+        );
+
+        expect(priceInput("Input")).toHaveValue("2.5");
+      });
+
       it("hides the warning with Keep as is, and still needs Save anyway", async () => {
         await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
 

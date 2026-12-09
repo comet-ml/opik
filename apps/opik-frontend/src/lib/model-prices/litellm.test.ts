@@ -1,4 +1,5 @@
 import {
+  isNearPrice,
   looksPerToken,
   parseBuiltInPrices,
   parseLiteLlmUpload,
@@ -41,6 +42,25 @@ describe("price units", () => {
   ])("says whether %j looks like a per-token price", (value, expected) => {
     expect(looksPerToken(value)).toBe(expected);
   });
+
+  it.each([
+    ["2.5", "2.5", true],
+    ["25", "2.5", true],
+    ["0.25", "2.5", true],
+    ["25.01", "2.5", false],
+    ["0.249", "2.5", false],
+    ["30000000", "2.5", false],
+    ["0", "2.5", false],
+    ["2.5", "0", false],
+    ["2.5", undefined, false],
+    ["-2.5", "-2.5", false],
+    ["abc", "2.5", false],
+  ])(
+    "says whether %j is within ten times of the built-in %j, as the backend's range check",
+    (price, reference, expected) => {
+      expect(isNearPrice(price, reference)).toBe(expected);
+    },
+  );
 });
 
 describe("parseBuiltInPrices", () => {

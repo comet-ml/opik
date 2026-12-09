@@ -884,6 +884,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                       readOnly={readOnly}
                       hasError={lineProblems.length > 0}
                       warnings={lineWarnings.map(({ message }) => message)}
+                      builtInPrice={builtInValue}
                       onValueChange={(value) => updateLine(line.id, { value })}
                       onUseBuiltIn={
                         canReset

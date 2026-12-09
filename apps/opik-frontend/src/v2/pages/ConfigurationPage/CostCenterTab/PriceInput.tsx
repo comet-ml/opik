@@ -6,6 +6,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "@/ui/popover";
 import { cn } from "@/lib/utils";
 import {
   canonicalPrice,
+  isNearPrice,
   looksPerToken,
   perTokenToPerMillion,
 } from "@/lib/model-prices";
@@ -21,6 +22,7 @@ type PriceInputProps = {
   readOnly: boolean;
   hasError: boolean;
   warnings?: string[];
+  builtInPrice?: string;
   className?: string;
   onValueChange: (value: string) => void;
   onUseBuiltIn?: () => void;
@@ -35,6 +37,7 @@ const PriceInput: React.FC<PriceInputProps> = ({
   readOnly,
   hasError,
   warnings = NO_WARNINGS,
+  builtInPrice,
   className,
   onValueChange,
   onUseBuiltIn,
@@ -48,9 +51,10 @@ const PriceInput: React.FC<PriceInputProps> = ({
   const isWarned =
     !readOnly && !hasError && warnings.length > 0 && warningKeptValue !== value;
   const hasAlert = isSuspicious || isWarned;
-  const converted = isSuspicious
-    ? perTokenToPerMillion(Number(canonicalPrice(value)))
-    : "";
+  const converted = perTokenToPerMillion(Number(canonicalPrice(value)));
+  // A price far from the built-in one is often that price typed per token, but
+  // the same warning fires for one far above it, where converting is no fix.
+  const canConvertWarned = isNearPrice(converted, builtInPrice);
   const title = isSuspicious ? PER_TOKEN_TITLE : WARNING_TITLE;
   const warningsText = warnings.join("\n");
 
@@ -64,6 +68,19 @@ const PriceInput: React.FC<PriceInputProps> = ({
     setIsPopupOpen(false);
     inputRef.current?.focus();
   };
+
+  const convertButton = (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={() => {
+        onValueChange(converted);
+        closePopup();
+      }}
+    >
+      Convert
+    </Button>
+  );
 
   return (
     <Popover open={isPopupOpen && hasAlert} onOpenChange={setIsPopupOpen}>
@@ -128,16 +145,7 @@ const PriceInput: React.FC<PriceInputProps> = ({
               .
             </p>
             <div className="mt-3 flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  onValueChange(converted);
-                  closePopup();
-                }}
-              >
-                Convert
-              </Button>
+              {convertButton}
               <Button
                 size="sm"
                 variant="ghost"
@@ -158,18 +166,20 @@ const PriceInput: React.FC<PriceInputProps> = ({
               </p>
             ))}
             <div className="mt-3 flex items-center gap-2">
-              {onUseBuiltIn && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    onUseBuiltIn();
-                    closePopup();
-                  }}
-                >
-                  Use built-in
-                </Button>
-              )}
+              {canConvertWarned
+                ? convertButton
+                : onUseBuiltIn && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        onUseBuiltIn();
+                        closePopup();
+                      }}
+                    >
+                      Use built-in
+                    </Button>
+                  )}
               <Button
                 size="sm"
                 variant="ghost"
