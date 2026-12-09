@@ -24,6 +24,8 @@ export type SaveOutcome =
 
 export const SAVE_FAILURE_TITLE = "Prices not saved";
 
+const SAVED_MESSAGE = "A new version is saved.";
+
 export const failureMessageOf = (outcome: SaveOutcome) =>
   outcome.kind === "conflict" || outcome.kind === "failed"
     ? outcome.message
@@ -38,17 +40,11 @@ const useSaveModelPrices = ({ toastFailures = true } = {}) => {
     async (
       request: ModelPriceReplace,
       dryRun: boolean,
-      savedNote?: string,
     ): Promise<SaveOutcome> => {
       try {
         const result = await mutateAsync({ request, dryRun });
         if (result.saved) {
-          const saved = `Prices saved as version ${result.version}`;
-          toast(
-            savedNote
-              ? { title: saved, description: savedNote }
-              : { description: saved },
-          );
+          toast({ description: SAVED_MESSAGE });
           return { kind: "saved", result };
         }
         return { kind: "previewed", result };

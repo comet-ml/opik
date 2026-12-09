@@ -2114,6 +2114,12 @@ describe("CostCenterTab", () => {
           expect(
             screen.queryByRole("button", { name: "Save anyway" }),
           ).toBeNull();
+          await waitFor(() =>
+            expect(toast).toHaveBeenCalledWith({
+              description: "A new version is saved.",
+            }),
+          );
+          expect(toast).toHaveBeenCalledTimes(1);
         },
       );
 
@@ -2145,6 +2151,15 @@ describe("CostCenterTab", () => {
         expect(
           screen.getByRole("button", { name: "Save anyway" }),
         ).toBeVisible();
+
+        fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
+
+        await waitFor(() =>
+          expect(toast).toHaveBeenCalledWith({
+            description: "A new version is saved.",
+          }),
+        );
+        expect(toast).toHaveBeenCalledTimes(1);
       });
     });
 
