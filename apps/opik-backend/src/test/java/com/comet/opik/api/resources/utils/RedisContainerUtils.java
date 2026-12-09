@@ -26,8 +26,8 @@ public class RedisContainerUtils {
     private static final String SENTINEL_SCRIPT = "redis/sentinel-topology.sh";
 
     public static RedisContainer newRedisContainer() {
-        return new RedisContainer(REDIS_IMAGE)
-                .withReuse(true);
+        return ContainerForks.perFork(new RedisContainer(REDIS_IMAGE)
+                .withReuse(true));
     }
 
     @Builder(toBuilder = true)

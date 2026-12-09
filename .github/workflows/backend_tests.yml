@@ -7,6 +7,7 @@ on:
       - "apps/opik-backend/**"
       - ".github/workflows/backend_tests.yml"
       - ".github/scripts/discover-backend-tests.sh"
+      - ".github/scripts/backend-test-durations.tsv"
   push:
     branches:
       - 'main'
@@ -14,6 +15,7 @@ on:
       - "apps/opik-backend/**"
       - ".github/workflows/backend_tests.yml"
       - ".github/scripts/discover-backend-tests.sh"
+      - ".github/scripts/backend-test-durations.tsv"
 
   workflow_dispatch:
 
@@ -76,11 +78,14 @@ jobs:
                 distribution: 'corretto'
                 cache: maven
 
+            # Two forks share the runner's cores: each fork boots its own app and reuses its own containers
+            # (ContainerForks labels them per fork), so the forks never share a database or a Redis stream.
             - name: Run ${{ matrix.name }}
               env:
                 TESTCONTAINERS_REUSE_ENABLE: true
               run: >-
                 mvn clean test
+                -DforkCount=2
                 -Dspotless.skip=true
                 -Dresolve.skip=true
                 -Dtest="${{ matrix.tests }}"
