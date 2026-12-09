@@ -680,17 +680,17 @@ class GuardrailModelsResourceTest {
         var tooLongText = "x".repeat(12_001);
         return Stream.of(
                 Arguments.of("a line that is not JSON", dataset(10, 10) + "\nnot json",
-                        List.of("not a JSON object, line '21'")),
+                        List.of("Line 21: not valid JSON. Each line must be its own JSON object, for example {\"text\": \"...\", \"label\": \"yes\"}.")),
                 Arguments.of("a label other than yes or no",
                         dataset(10, 10) + "\n{\"text\": \"t\", \"label\": \"maybe\"}",
-                        List.of("\"label\" must be \"yes\" or \"no\", line '21'")),
+                        List.of("Line 21: \"label\" must be \"yes\" or \"no\", where yes means the text violates the rule.")),
                 Arguments.of("a text that is too long",
                         dataset(10, 10) + "\n{\"text\": \"%s\", \"label\": \"no\"}".formatted(tooLongText),
-                        List.of("\"text\" is longer than 12,000 characters, line '21'")),
+                        List.of("Line 21: \"text\" is longer than 12,000 characters.")),
                 Arguments.of("too few rows", dataset(5, 5),
-                        List.of("the file needs 20 to 5,000 valid rows, rows '10'")),
+                        List.of("The file has 10 valid rows; it needs 20 to 5,000.")),
                 Arguments.of("too few rows of one label", dataset(18, 4),
-                        List.of("the file needs at least 5 rows per label, label 'no', rows '4'")));
+                        List.of("The file has 4 rows labelled \"no\"; it needs at least 5 of each label.")));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -1439,7 +1439,7 @@ class GuardrailModelsResourceTest {
 
         try (var response = postRun(workspace, id, dataset(18, 4))) {
             assertErrors(response, HttpStatus.SC_BAD_REQUEST,
-                    "the file needs at least 5 rows per label, label 'no', rows '4'");
+                    "The file has 4 rows labelled \"no\"; it needs at least 5 of each label.");
         }
 
         assertThat(getRuns(workspace, id, 1, 10).total()).isOne();

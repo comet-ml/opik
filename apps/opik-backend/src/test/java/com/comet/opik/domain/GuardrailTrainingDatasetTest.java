@@ -62,7 +62,8 @@ class GuardrailTrainingDatasetTest {
                 "\uFEFF{\"text\": \"t\", \"label\": \"no\"}")))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
-                                .containsExactly("not a JSON object, line '21'"));
+                                .containsExactly(
+                                        "Line 21: not valid JSON. Each line must be its own JSON object, for example {\"text\": \"...\", \"label\": \"yes\"}."));
     }
 
     @Test
@@ -83,7 +84,7 @@ class GuardrailTrainingDatasetTest {
         assertThatThrownBy(() -> DATASET.read(lines(rows(5, "yes"), rows(15, "no"), hugeLine)))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
-                                .containsExactly("the line is longer than any valid row, line '21'"));
+                                .containsExactly("Line 21: too long: \"text\" can be at most 12,000 characters."));
     }
 
     @Test
@@ -100,9 +101,9 @@ class GuardrailTrainingDatasetTest {
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
                                 .containsExactly(
-                                        "the file needs 2 to 3 valid rows, rows '4'",
-                                        "the file needs at least 2 rows per label, label 'no', rows '1'",
-                                        "\"text\" is longer than 4 characters, line '5'"));
+                                        "The file has 4 valid rows; it needs 2 to 3.",
+                                        "The file has 1 row labelled \"no\"; it needs at least 2 of each label.",
+                                        "Line 5: \"text\" is longer than 4 characters."));
     }
 
     @Test
@@ -122,7 +123,7 @@ class GuardrailTrainingDatasetTest {
         assertThatThrownBy(() -> DATASET.read(endless))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
-                                .containsExactly("the file is larger than 10 MB"));
+                                .containsExactly("The file is larger than 10 MB."));
     }
 
     @Test
@@ -143,7 +144,7 @@ class GuardrailTrainingDatasetTest {
         assertThatThrownBy(() -> DATASET.read(endless))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
-                                .containsExactly("the file is larger than 10 MB"));
+                                .containsExactly("The file is larger than 10 MB."));
     }
 
     @Test
@@ -158,7 +159,7 @@ class GuardrailTrainingDatasetTest {
         assertThatThrownBy(() -> DATASET.read(new ByteArrayInputStream(file)))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
-                                .containsExactly("the file is not valid UTF-8"));
+                                .containsExactly("The file is not UTF-8 text. Save it as UTF-8 and upload it again."));
     }
 
     @Test
@@ -173,7 +174,7 @@ class GuardrailTrainingDatasetTest {
                 "{\"text\": \"%s\", \"label\": \"no\"}".formatted(emoji.repeat(12_001)))))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
-                                .containsExactly("\"text\" is longer than 12,000 characters, line '21'"));
+                                .containsExactly("Line 21: \"text\" is longer than 12,000 characters."));
     }
 
     @Test
@@ -186,8 +187,9 @@ class GuardrailTrainingDatasetTest {
                 .isInstanceOfSatisfying(BadRequestException.class, exception -> {
                     var errors = ((ErrorMessage) exception.getResponse().getEntity()).errors();
                     assertThat(errors).hasSize(21);
-                    assertThat(errors.getFirst()).isEqualTo("not a JSON object, line '21'");
-                    assertThat(errors.getLast()).isEqualTo("more lines with problems not listed, count '5'");
+                    assertThat(errors.getFirst()).isEqualTo(
+                            "Line 21: not valid JSON. Each line must be its own JSON object, for example {\"text\": \"...\", \"label\": \"yes\"}.");
+                    assertThat(errors.getLast()).isEqualTo("5 more lines have problems.");
                 });
     }
 
@@ -198,9 +200,18 @@ class GuardrailTrainingDatasetTest {
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
                                 .containsExactly(
-                                        "the file needs 20 to 5,000 valid rows, rows '5'",
-                                        "the file needs at least 5 rows per label, label 'no', rows '0'",
-                                        "not a JSON object, line '6'"));
+                                        "The file has 5 valid rows; it needs 20 to 5,000.",
+                                        "The file has 0 rows labelled \"no\"; it needs at least 5 of each label.",
+                                        "Line 6: not valid JSON. Each line must be its own JSON object, for example {\"text\": \"...\", \"label\": \"yes\"}."));
+    }
+
+    @Test
+    @DisplayName("Valid JSON that is not an object is told apart from a line that is not JSON")
+    void validateWhenJsonButNotAnObjectSaysSo() {
+        assertThatThrownBy(() -> DATASET.read(lines(rows(5, "yes"), rows(15, "no"), "[\"a\", \"yes\"]")))
+                .isInstanceOfSatisfying(BadRequestException.class,
+                        exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
+                                .containsExactly("Line 21: expected a JSON object."));
     }
 
     @ParameterizedTest
@@ -212,7 +223,8 @@ class GuardrailTrainingDatasetTest {
         assertThatThrownBy(() -> DATASET.read(lines(rows(5, "yes"), rows(15, "no"), line)))
                 .isInstanceOfSatisfying(BadRequestException.class,
                         exception -> assertThat(((ErrorMessage) exception.getResponse().getEntity()).errors())
-                                .containsExactly("not a JSON object, line '21'"));
+                                .containsExactly(
+                                        "Line 21: not valid JSON. Each line must be its own JSON object, for example {\"text\": \"...\", \"label\": \"yes\"}."));
     }
 
     @Test
