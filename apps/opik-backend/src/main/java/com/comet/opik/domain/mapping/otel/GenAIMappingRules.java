@@ -6,6 +6,7 @@ import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -151,8 +152,11 @@ public final class GenAIMappingRules {
         return RULES;
     }
 
-    /** The span type a well-known {@code gen_ai.operation.name} value implies, or empty for a custom one. */
+    /**
+     * The span type a well-known {@code gen_ai.operation.name} value implies, or empty for a custom one. Matched
+     * ignoring case, like {@code opik.span_type}.
+     */
     public static Optional<SpanType> spanTypeOf(@NonNull String operationName) {
-        return Optional.ofNullable(SPAN_TYPE_BY_OPERATION.get(operationName.strip()));
+        return Optional.ofNullable(SPAN_TYPE_BY_OPERATION.get(operationName.strip().toLowerCase(Locale.ROOT)));
     }
 }

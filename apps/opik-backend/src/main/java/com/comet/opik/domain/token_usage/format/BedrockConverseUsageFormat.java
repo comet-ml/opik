@@ -6,8 +6,9 @@ import com.comet.opik.domain.token_usage.model.NativeUsage;
 import java.util.List;
 
 /**
- * Bedrock Converse usage: {@code inputTokens} excludes the cache, unlike the OTel GenAI usage that counts it inside. Names match ignoring case, so the Converse names and
- * the InvokeModel bodies that use Anthropic's snake_case spelling of them fall into the same variant.
+ * Bedrock Converse usage: {@code inputTokens} excludes the cache, unlike the OTel GenAI usage that counts it inside.
+ * Names match ignoring case, so the Converse names and the InvokeModel bodies that use Anthropic's snake_case spelling
+ * of them fall into the same variant.
  */
 final class BedrockConverseUsageFormat implements UsageFormat {
 

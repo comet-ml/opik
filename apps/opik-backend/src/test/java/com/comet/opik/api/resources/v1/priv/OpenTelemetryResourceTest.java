@@ -2021,6 +2021,8 @@ class OpenTelemetryResourceTest {
                     arguments("create_agent", List.of(), SpanType.general, Map.of(), Map.of(), null),
                     arguments("invoke_workflow", List.of(), SpanType.general, Map.of(), Map.of(), null),
                     arguments("retrieval", List.of(), SpanType.general, Map.of(), Map.of(), null),
+                    arguments("Chat", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    arguments("EXECUTE_TOOL", List.of(), SpanType.tool, Map.of(), Map.of(), null),
                     arguments(customOperation, List.of(attribute("gen_ai.request.model", model)), SpanType.llm,
                             Map.of(), Map.of(), model),
                     arguments(customOperation, List.of(), SpanType.general, Map.of(), Map.of(), null),
