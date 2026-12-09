@@ -140,6 +140,10 @@ class TracesFilterByTopicResourceTest {
                 .redisUrl(redis.getRedisURI())
                 .customConfigs(List.of(
                         new CustomConfig("databaseAnalyticsDataModel.traceColumnsNonNullable", "true"),
+                        // A short async-insert busy window: each small insert would otherwise wait out the buffer
+                        // window from config-test.yml. The inserts stay async and waited-for.
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMaxMs", "5"),
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMinMs", "1"),
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true"),
                         new CustomConfig("aiLabels.enabled", "true"),
                         new CustomConfig("inference.url", wireMock.server().baseUrl()),
