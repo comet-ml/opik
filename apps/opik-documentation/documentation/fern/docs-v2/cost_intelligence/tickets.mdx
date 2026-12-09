@@ -1,0 +1,110 @@
+---
+headline: Spend per ticket
+og:description: Cost Intelligence links coding-agent sessions to the Jira or
+  Linear tickets they worked on, so you can see what each piece of tracked work
+  cost, who worked on it and with which agent.
+og:site_name: Opik Documentation
+og:title: Spend per ticket - Opik
+title: Spend per ticket
+---
+
+Your provider bill tells you what your coding agents cost. It doesn't tell you what they cost **for**. Engineering plans in tickets, not tokens, so the question that matters at a budget review is "what did this feature cost to build?" — and a token total can't answer it.
+
+Cost Intelligence answers it by linking each coding-agent session to the Jira or Linear tickets it worked on. You see what every ticket cost, which engineers and agents worked on it, and what they did — with no tracker to connect and nothing for developers to change.
+
+<Warning>
+  **Tickets require content capture.** Ticket linking works only on devices
+  with [content capture](/cost-intelligence/data-privacy-security#the-content-capture-control)
+  turned on, because tickets are found by reading the session. Without it, the
+  **Tickets** page stays empty and the **Feature development** tab on Home
+  shows **Needs content capture**. Sessions from before content capture was
+  turned on are never linked.
+</Warning>
+
+The **Tickets** page is visible to workspace admins.
+
+## How a session is linked to a ticket
+
+Linking is automatic: there is no tracker to connect and no tagging to enforce. After a session goes quiet, Cost Intelligence analyses it, splits it into tasks, and finds the tickets each task worked on. It looks at:
+
+- the git branch name, such as `feature/acme-4821-retry-logic`;
+- the text of the commit, push and pull request commands the agent ran;
+- calls to Jira, Linear or other ticket tools, such as an Atlassian MCP server;
+- what the developer asked for, such as "implement ACME-4821".
+
+Only tickets the task **worked on** count. A ticket that is only **mentioned** is not linked: a key in a code comment or TODO, a ticket pasted for background, a ticket from someone else's pull request under review, or an example like `ABC-123`.
+
+A few rules shape what is linked:
+
+- **Keys look like `ACME-4821`**: a project key, a hyphen and a number. This covers Jira and Linear. GitHub issue numbers such as `#123` are not linked.
+- **The key must appear in the session.** A key the analysis cannot find verbatim in that task's text is dropped, so it never invents a ticket.
+- **One task can work on several tickets**, up to ten. One ticket can span many tasks, sessions, engineers and agents.
+- **Work with no ticket stays unlinked.** Its spend shows as **Not linked to a ticket**.
+
+<Tip>
+  The most reliable signal is the branch name. If your team already puts the
+  ticket key in every branch name, most of your agent work links itself.
+</Tip>
+
+### When tickets appear
+
+A session is analysed once it has been idle for about 3 hours, and at the latest a day after it started. Until then its spend counts as **Not linked to a ticket**. When a session continues later, it is analysed again, and its links are updated.
+
+## Where you see tickets
+
+### On Home
+
+The **Feature development** tab of **How are your tokens being spent?** splits the last 7 days of agent spend by kind of work: implementing features, debugging and fixing issues, reviewing code, automations and other. Each kind shows how many tickets it went to and the average spend per ticket, for example **3 tickets · $12.40/ticket**. Hover over a kind and select **View 3 tickets** to open those tickets on the **Tickets** page.
+
+### The Tickets page
+
+**Tickets**, under **Overview** in the sidebar, lists every ticket with agent work in the selected period: 1, 7, 30 or 90 days. Four figures sit at the top:
+
+| Figure | What it shows |
+| --- | --- |
+| **Tickets** | How many tickets had agent work, and how many tasks went into them |
+| **Spend on tickets** | Agent spend linked to a ticket, and its share of all spend |
+| **Spend per ticket** | The average spend per ticket, with the median underneath |
+| **Not linked to a ticket** | Agent spend with no ticket, and its share of all spend |
+
+Below them, tickets are grouped by kind of work, or by engineer with **Group by**. The tabs filter to one kind: Feature, Debugging, Code review, Automation or Other. The search box matches ticket keys and titles, and engineer names when you group by engineer. Each row shows the ticket's key and title, its tasks, the engineers who worked on it, its spend and its last activity.
+
+### A ticket's page
+
+Select a ticket to open its page. It shows:
+
+- **Tasks**: every agent task linked to the ticket, with its spend, a short summary, its outcome (completed, abandoned or unclear), the engineer, the agent, and the number of turns and tokens. Select a task to open its session; the back button returns you to the ticket.
+- **Activity**: a timeline of the work, oldest first. It lists when each engineer started a task and each commit the agent made, with files added or deleted and lines changed.
+- **Properties**: the kind of work, the engineers and agents, total spend, tokens, sessions and turns, spend by phase (explore, implement, validate and discuss), and the first and last activity.
+
+## How spend is counted
+
+- **Spend is the API list price** of the agent's calls, the same figure as everywhere else in Cost Intelligence.
+- **A task's full spend counts toward each of its tickets.** A task that worked on two tickets adds its whole spend to both, so the spend of several tickets can add up to more than the spend they share.
+- **The period picks the tickets; a ticket's row covers its whole life.** A ticket is listed when it had agent work in the period. Its spend, tasks and engineers on the list and on its page cover all of its linked work, including work before the period. The four figures at the top count only spend inside the period.
+- **A ticket's kind** is the most significant kind of work across its tasks. Feature work outranks debugging, which outranks code review, then automations, then other.
+
+## Boundaries worth knowing
+
+- **There is no link to your tracker.** The ticket key is plain text. Cost Intelligence does not connect to Jira or Linear.
+- **Ticket titles come from the session**, not from your tracker. The analysis uses a title the developer pasted into the session where there is one, and otherwise writes a short one.
+- **GitHub issues are not linked**, because their numbers have no project key.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card
+    title="Reduce coding agent spend"
+    icon="fa-regular fa-arrow-trend-down"
+    href="/cost-intelligence/reduce-agent-spend"
+  >
+    Find where the money goes and price the savings on your own traffic.
+  </Card>
+  <Card
+    title="Data, privacy and security"
+    icon="fa-regular fa-lock"
+    href="/cost-intelligence/data-privacy-security"
+  >
+    What content capture stores, and how to turn it on.
+  </Card>
+</CardGroup>

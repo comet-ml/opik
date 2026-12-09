@@ -15,9 +15,9 @@ Cost Intelligence sees every request a developer's coding agent sends. For each 
 - **What the skill cost to carry.** Every installed skill adds its name and description to the skill list sent with each request. Cost Intelligence prices that entry at the model and cache rates the developer's requests actually paid.
 - **How often the skill ran.**
 
-A skill that was carried but ran **zero times in those 30 days** is unused **for that developer**. The same skill can be unused for one developer and essential for another, so the decision is never made fleet-wide. The recommendation's dollar figure is the carrying cost summed over every developer and skill pair that qualifies.
+A skill that was carried but ran **zero times in those 30 days** is unused **for that developer**. The same skill can be unused for one developer and essential for another, so the decision is never made fleet-wide. The saving's dollar figure is the carrying cost summed over every developer and skill pair that qualifies.
 
-Unlike most recommendations, this one does not change the organization baseline. Applying it writes a **user policy** for each affected developer, listing only the skills that developer left unused; everyone else is untouched. Policies reach devices as described in [Roll out cost policies](/cost-intelligence/roll-out-cost-policies). On the device, an unused skill keeps its name in the skill list and loses its description, which is where almost all of its weight is.
+This saving comes with the **Enforced** level on the **Cost savings** page. Unlike the rest of the level, it does not change the organization baseline. Switching to the level writes a **user policy** for each affected developer, listing only the skills that developer left unused; everyone else is untouched. Policies reach devices as described in [Roll out cost policies](/cost-intelligence/roll-out-cost-policies). On the device, each unused skill is turned off, so neither its name nor its description is sent with requests any more. Nothing is uninstalled.
 
 ## Why this saves money
 
@@ -29,7 +29,7 @@ The skill list sits near the start of every request, so every request in a conve
 
 ## Keeping skills available when they are needed
 
-A name alone is often not enough for the agent to know a skill fits. `review-pr` explains itself; a team-specific name such as `payments-runbook-v2` says little about when to use it. The **skill gate** makes sure a hidden skill is still found when a prompt needs it. It runs on the developer's laptop.
+A developer who asks for a turned-off skill by name still gets it. Most prompts that need a skill don't name it, though. The **skill gate** makes sure a turned-off skill, called a hidden skill below, is still found when a prompt needs it. It runs on the developer's laptop.
 
 Before Claude reads a prompt, the gate sends it to a small decision model together with the hidden skills, and gets back a yes or a no.
 

@@ -1,0 +1,117 @@
+---
+headline: AI fluency
+og:description: The AI fluency score measures how well your engineers get value
+  from coding agents, across four habits, with a concrete next step for each,
+  worked out from your own sessions.
+og:site_name: Opik Documentation
+og:title: AI fluency - Opik
+title: AI fluency
+---
+
+Spend tells you what your coding agents cost. It doesn't tell you whether the money is well spent. Two teams with the same bill can get very different value from it: one hands the agent whole tasks and lets it test and commit its own work, the other asks it questions and finishes everything by hand.
+
+The **AI fluency** score measures that difference. It rates, from 0 to 100, how well your engineers get value from coding agents, across four habits, and tells you the next step that would move each one. Every figure is worked out from your own sessions, so it describes what your team actually does rather than what a survey says it does.
+
+<Warning>
+  **AI fluency requires content capture.** Several measures read what the
+  developer asked and which commands the agent ran, so the score only works with
+  [content capture](/cost-intelligence/data-privacy-security#the-content-capture-control)
+  turned on. Without it, the score shows **--** and **Needs content capture**.
+  Sessions from before content capture was turned on are never scored.
+</Warning>
+
+## Where you see it
+
+The score lives on the **Home** page, in two places:
+
+- **The AI fluency card** in the top bar shows the overall score for the last 7 days, its change from the week before, and its 12-week trend.
+- **The AI fluency panel** further down breaks the score into its four categories. Each row shows the category's question, its 12-week trend, its score, and a **Next step:** hint.
+
+The score covers the whole organization. There is no per-engineer score: the point is to see how the team works with agents, not to rank individuals.
+
+## The four categories
+
+| Category | The question it answers |
+| --- | --- |
+| **Hands-off** | Does the agent do the work, or only answer questions? |
+| **Plan and prove** | Is the work planned at the start and checked at the end? |
+| **Efficient usage** | Does the work run on the right model, with a warm cache and clean context? |
+| **Teaches the agent** | Does the org write down what it learns? |
+
+Each category is made of a few measures. Every measure is a share of the work that shows a good habit, from 0% to 100%.
+
+### Hands-off
+
+| Measure | What counts as good |
+| --- | --- |
+| **The agent works in a loop** | Developer requests where the agent made at least five model calls on its own, rather than answering once and stopping |
+| **The agent delivers** | Sessions that changed code and ended with a commit |
+
+**Next steps** you may see: "Define broader tasks and let the agent bring them to completion", or ask the agent to run the checks and commit once the change is done, instead of taking over at the end.
+
+### Plan and prove
+
+| Measure | What counts as good |
+| --- | --- |
+| **Requirements first** | Sessions where the developer and the agent discussed the change for more than one turn before implementation started |
+| **Validated changes** | Code changes the agent then checked by running tests, a linter, a type checker or a build |
+
+Formatters that only rewrite files don't count as a check. **Next steps** you may see: discuss the change with the agent before implementation starts, or ask it to check its work and run the tests before handing over.
+
+### Efficient usage
+
+| Measure | What counts as good |
+| --- | --- |
+| **Cheaper subagents** | Subagent runs on a cheaper model than the session's main model |
+| **Warm cache** | Developer requests sent while the previous call's prompt cache was still valid |
+| **Skills in use** | Skills in each repository's skill menu that are actually used there |
+| **MCP servers in use** | MCP servers loaded in each repository that are actually called there |
+
+Subagents run on the main model unless their definition or `CLAUDE_CODE_SUBAGENT_MODEL` names another, so most teams start low on the first measure. **Skills in use** scores low for almost everyone, because a skill menu usually lists far more skills than a repository needs. Each unused entry is sent again on every call, which is what the [unused skills](/cost-intelligence/savings/unused-skills) saving removes.
+
+### Teaches the agent
+
+| Measure | What counts as good |
+| --- | --- |
+| **Instruction files kept current** | Repositories where `CLAUDE.md` or `AGENTS.md` at the root changed during the week |
+| **Skills kept current** | Repository skills in use that were added or changed during the week |
+
+Only committed files count. Instruction files in subfolders and skills that were never committed are not seen. **Next steps** you may see: "Keep CLAUDE.md and AGENTS.md relevant by reviewing them frequently", or "Create skills to avoid re-explaining the workflow to the agent."
+
+## How the score is calculated
+
+- **Each week is the last 7 days**, ending now, and the trend shows the 12 weeks before it.
+- **A category's score is the average of its measures**, and the overall score is the average of the four categories. Every measure and every category weighs the same.
+- **A measure with no data is left out**, not counted as zero. A category with no data shows N/A.
+- **The Next step hint** comes from the category's lowest-scoring measure that week.
+- **Claude Code and Codex are scored.** Grok Build (Cursor) and GitHub Copilot are not. A Codex-only week has no **Warm cache** figure, because Codex does not report cache writes.
+- **Automated calls don't count.** Background and keep-alive calls are never treated as a developer's work.
+
+<Tip>
+  Read the trend, not the week. A single week moves with what the team happened
+  to work on. A category that climbs over several weeks after you act on its
+  next step is the signal that the habit changed.
+</Tip>
+
+## When the score is empty
+
+The score shows **--** and **Needs content capture** when none of the last 7 days' sessions has been analysed. That happens in three cases: content capture is off, it was turned on recently and the first sessions have not been analysed yet, or nobody used a coding agent that week. Select **Needs content capture** to see how to turn it on.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card
+    title="Reduce coding agent spend"
+    icon="fa-regular fa-arrow-trend-down"
+    href="/cost-intelligence/reduce-agent-spend"
+  >
+    Find where the money goes and price the savings on your own traffic.
+  </Card>
+  <Card
+    title="Data, privacy and security"
+    icon="fa-regular fa-lock"
+    href="/cost-intelligence/data-privacy-security"
+  >
+    What content capture stores, and how to turn it on.
+  </Card>
+</CardGroup>
