@@ -94,13 +94,20 @@ public class ModelPriceCatalog {
                         .replaces(base.filter(builtIn -> pricesOwnSpansOf(builtIn, price, layers)).stream().toList())
                         .build();
             }
-            case ALIAS -> RowEntry.builder()
-                    .entry(entry.type(CustomModelPriceCatalogType.ALIAS)
-                            .prices(CustomModelPriceRates.NONE)
-                            .aliasPrices(aliasPrices(price, match))
-                            .build())
-                    .replaces(shadowedBy(price, layers))
-                    .build();
+            case ALIAS -> {
+                List<BuiltInModelPrice> shadowed = shadowedBy(price, layers);
+                // Deleting the alias brings this built-in price back, so its entry carries it.
+                Optional<BuiltInModelPrice> hidden = shadowed.stream().findFirst();
+                yield RowEntry.builder()
+                        .entry(entry.type(CustomModelPriceCatalogType.ALIAS)
+                                .mode(hidden.map(BuiltInModelPrice::mode).orElse(null))
+                                .builtIn(hidden.map(ModelPriceCatalog::builtInRates).orElse(null))
+                                .prices(CustomModelPriceRates.NONE)
+                                .aliasPrices(aliasPrices(price, match))
+                                .build())
+                        .replaces(shadowed)
+                        .build();
+            }
         };
     }
 

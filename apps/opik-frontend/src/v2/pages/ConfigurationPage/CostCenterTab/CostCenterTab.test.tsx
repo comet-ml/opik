@@ -1134,6 +1134,31 @@ describe("CostCenterTab", () => {
       expect(screen.queryByLabelText("Model name")).toBeNull();
     });
 
+    it("says deleting an alias named like a built-in model brings the built-in price back", async () => {
+      const shadowing = {
+        id: "row-9",
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "alias" as const,
+        alias_of: { model: "gpt-4o-mini", provider: "openai" },
+      };
+      catalogState.current = catalogOf(3, [
+        {
+          ...aliasEntry(shadowing),
+          mode: "chat",
+          built_in: defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN).built_in,
+        },
+      ]);
+      renderTab(ADMIN);
+
+      fireEvent.click(rowAction("gpt-4o", /^Delete/)!);
+
+      expect(
+        await screen.findByText(/use Opik's built-in price for this model/),
+      ).toBeVisible();
+      expect(screen.queryByText(/won't have a price/)).toBeNull();
+    });
+
     it("names the alias that blocks deleting a model from its row", async () => {
       mutateAsync.mockRejectedValue({
         response: {

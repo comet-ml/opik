@@ -272,12 +272,15 @@ class ModelPricesResourceCatalogTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"openai", ""})
-    void aliasNamedLikeABuiltInModelTakesItsSpansAndReplacesItsDefault(String provider) {
+    void aliasNamedLikeABuiltInModelTakesItsSpansReplacesItsDefaultAndCarriesItsBuiltInPrice(String provider) {
         replace(List.of(alias("gpt-4o", provider, "gpt-4o-mini", "openai")));
 
         var catalog = catalog();
 
-        assertThat(catalog.entries().getFirst().type()).isEqualTo(CustomModelPriceCatalogType.ALIAS);
+        var aliasEntry = catalog.entries().getFirst();
+        assertThat(aliasEntry.type()).isEqualTo(CustomModelPriceCatalogType.ALIAS);
+        assertThat(aliasEntry.builtIn()).isEqualTo(GPT_4O_RATES);
+        assertThat(aliasEntry.mode()).isEqualTo("chat");
         assertThat(catalog.entries()).doesNotContain(GPT_4O_DEFAULT);
     }
 
