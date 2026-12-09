@@ -4,6 +4,7 @@ import type * as OpikApi from "../../api/index.js";
 import * as core from "../../core/index.js";
 import type * as serializers from "../index.js";
 import { GuardrailTrainingRunStatus } from "./GuardrailTrainingRunStatus.js";
+import { JsonNode } from "./JsonNode.js";
 
 export const GuardrailTrainingRun: core.serialization.ObjectSchema<
     serializers.GuardrailTrainingRun.Raw,
@@ -14,6 +15,7 @@ export const GuardrailTrainingRun: core.serialization.ObjectSchema<
     status: GuardrailTrainingRunStatus.optional(),
     statusMessage: core.serialization.property("status_message", core.serialization.string().optional()),
     attempt: core.serialization.number().optional(),
+    metadata: JsonNode.optional(),
     finishedAt: core.serialization.property("finished_at", core.serialization.date().optional()),
     createdAt: core.serialization.property("created_at", core.serialization.date().optional()),
     createdBy: core.serialization.property("created_by", core.serialization.string().optional()),
@@ -28,6 +30,7 @@ export declare namespace GuardrailTrainingRun {
         status?: GuardrailTrainingRunStatus.Raw | null;
         status_message?: string | null;
         attempt?: number | null;
+        metadata?: JsonNode.Raw | null;
         finished_at?: string | null;
         created_at?: string | null;
         created_by?: string | null;

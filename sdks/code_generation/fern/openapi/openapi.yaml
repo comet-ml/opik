@@ -5017,8 +5017,8 @@ paths:
           description: No Content
         "403":
           description: "The caller lacks the workspace settings permission, or guardrail\
-            \ model training is not enabled for this deployment, or guardrails are\
-            \ not enabled for the workspace's organization"
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
           content:
             application/json:
               schema:
@@ -5099,7 +5099,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/GuardrailModelPage"
         "403":
-          description: "Guardrail model training is not enabled for this deployment,\
+          description: "Guardrail fine-tuning is not enabled for this deployment,\
             \ or guardrails are not enabled for the workspace's organization"
           content:
             application/json:
@@ -5167,8 +5167,8 @@ paths:
                 $ref: "#/components/schemas/ErrorMessage"
         "403":
           description: "The caller lacks the workspace settings permission, or guardrail\
-            \ model training is not enabled for this deployment, or guardrails are\
-            \ not enabled for the workspace's organization"
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
           content:
             application/json:
               schema:
@@ -5214,7 +5214,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/GuardrailModel"
         "403":
-          description: "Guardrail model training is not enabled for this deployment,\
+          description: "Guardrail fine-tuning is not enabled for this deployment,\
             \ or guardrails are not enabled for the workspace's organization"
           content:
             application/json:
@@ -5251,8 +5251,8 @@ paths:
           description: No Content
         "403":
           description: "The caller lacks the workspace settings permission, or guardrail\
-            \ model training is not enabled for this deployment, or guardrails are\
-            \ not enabled for the workspace's organization"
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
           content:
             application/json:
               schema:
@@ -5295,8 +5295,8 @@ paths:
           description: No Content
         "403":
           description: "The caller lacks the workspace settings permission, or guardrail\
-            \ model training is not enabled for this deployment, or guardrails are\
-            \ not enabled for the workspace's organization"
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
           content:
             application/json:
               schema:
@@ -5316,6 +5316,96 @@ paths:
         "503":
           description: Could not verify with the platform that guardrails are enabled
             for the workspace's organization; retry later
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/guardrails/models/delete:
+    post:
+      tags:
+      - Guardrail models
+      summary: Delete guardrail models
+      description: "Delete guardrail models by id, with their runs: all of them or\
+        \ none. Ids the workspace does not have are skipped"
+      operationId: deleteGuardrailModels
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchDelete"
+      responses:
+        "204":
+          description: No Content
+        "403":
+          description: "The caller lacks the workspace settings permission, or guardrail\
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "409":
+          description: "A policy rule uses one of the models, named in the errors;\
+            \ none is deleted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "503":
+          description: Could not verify with the platform that guardrails are enabled
+            for the workspace's organization; retry later
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/guardrails/models/{id}/runs/{runId}/dataset:
+    get:
+      tags:
+      - Guardrail models
+      summary: Download guardrail model training run dataset
+      description: "The labelled rows the run trained on, as stored for the trainer:\
+        \ JSON Lines in UTF-8, one {\"text\", \"label\"} object per line, sent as\
+        \ an attachment. An attempt after the first serves the file of the attempt\
+        \ it trains on. The file stays until the model is deleted"
+      operationId: downloadGuardrailTrainingRunDataset
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: The dataset
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+                format: binary
+        "403":
+          description: "Guardrail fine-tuning is not enabled for this deployment,\
+            \ or guardrails are not enabled for the workspace's organization"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "404":
+          description: Training run or its dataset not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "503":
+          description: "Could not verify with the platform that guardrails are enabled\
+            \ for the workspace's organization, or could not read the training data\
+            \ from storage; retry later"
           content:
             application/json:
               schema:
@@ -5356,7 +5446,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/GuardrailTrainingRunPage"
         "403":
-          description: "Guardrail model training is not enabled for this deployment,\
+          description: "Guardrail fine-tuning is not enabled for this deployment,\
             \ or guardrails are not enabled for the workspace's organization"
           content:
             application/json:
@@ -5422,8 +5512,8 @@ paths:
                 $ref: "#/components/schemas/ErrorMessage"
         "403":
           description: "The caller lacks the workspace settings permission, or guardrail\
-            \ model training is not enabled for this deployment, or guardrails are\
-            \ not enabled for the workspace's organization"
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
           content:
             application/json:
               schema:
@@ -5481,7 +5571,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/GuardrailTrainingRun"
         "403":
-          description: "Guardrail model training is not enabled for this deployment,\
+          description: "Guardrail fine-tuning is not enabled for this deployment,\
             \ or guardrails are not enabled for the workspace's organization"
           content:
             application/json:
@@ -5627,6 +5717,36 @@ paths:
                 $ref: "#/components/schemas/ErrorMessage"
         "429":
           description: Too many requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/guardrails/policies/delete:
+    post:
+      tags:
+      - Guardrail policies
+      summary: Delete guardrail policies
+      description: "Delete guardrail policies by id, with their rules. Ids the workspace\
+        \ does not have are skipped"
+      operationId: deleteGuardrailPolicies
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchDelete"
+      responses:
+        "204":
+          description: No Content
+        "403":
+          description: "The caller lacks the guardrail policy update permission, or\
+            \ guardrails are not enabled for this deployment or the workspace's organization"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "503":
+          description: Could not verify with the platform that guardrails are enabled
+            for the workspace's organization; retry later
           content:
             application/json:
               schema:
@@ -21082,6 +21202,8 @@ components:
           description: "Which attempt of one training the run is, 1 for the first"
           format: int32
           readOnly: true
+        metadata:
+          $ref: "#/components/schemas/JsonNode"
         finished_at:
           type: string
           description: "When the run reached completed, failed or cancelled; null\
@@ -25078,7 +25200,7 @@ components:
       - exportEnabled
       - geminiProviderEnabled
       - guardrailsEnabled
-      - guardrailsTrainingEnabled
+      - guardrailsFineTuningEnabled
       - guardrailsValidationsEnabled
       - modelPricesEnabled
       - ollamaProviderEnabled
@@ -25107,7 +25229,7 @@ components:
           type: boolean
         guardrailsValidationsEnabled:
           type: boolean
-        guardrailsTrainingEnabled:
+        guardrailsFineTuningEnabled:
           type: boolean
         opikAIEnabled:
           type: boolean
