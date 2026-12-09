@@ -56,16 +56,46 @@ describe("validatePrice", () => {
       cache_read_price: "1.25",
     };
 
-    expect(validatePrice("cache_read_price", "0", builtIn)?.message).toBe(
-      "Must be above 0. Leave it empty to use the built-in cache price",
-    );
-    expect(validatePrice("cache_write_price", "0", builtIn)?.message).toBe(
-      "Must be above 0. Leave it empty for no cache price",
-    );
+    expect(
+      validatePrice("cache_read_price", "0", undefined, builtIn)?.message,
+    ).toBe("Must be above 0. Leave it empty to use the built-in cache price");
+    expect(
+      validatePrice("cache_write_price", "0", undefined, builtIn)?.message,
+    ).toBe("Must be above 0. Leave it empty for no cache price");
     expect(validatePrice("cache_read_price", "0")?.message).toBe(
       "Must be above 0. Leave it empty for no cache price",
     );
   });
+
+  it.each([["0"], ["0.000"], ["-0"], [" 0 "]])(
+    "accepts a zero cache price when the input price is %j, since it bills like an empty one",
+    (inputPrice) => {
+      expect(
+        validatePrice("cache_read_price", "0", inputPrice),
+      ).toBeUndefined();
+      expect(
+        validatePrice("cache_write_price", "0.00", inputPrice),
+      ).toBeUndefined();
+    },
+  );
+
+  it("still rejects a negative cache price when the input price is free", () => {
+    expect(validatePrice("cache_read_price", "-1", "0")?.code).toBe(
+      "negative_price",
+    );
+  });
+
+  it.each([["2.5"], ["0.0000000001"], [""], [null], [undefined], ["abc"]])(
+    "still rejects a zero cache price when the input price is %j",
+    (inputPrice) => {
+      expect(validatePrice("cache_read_price", "0", inputPrice)).toEqual({
+        row: null,
+        field: "cache_read_price",
+        code: "cache_price_not_positive",
+        message: "Must be above 0. Leave it empty for no cache price",
+      });
+    },
+  );
 });
 
 describe("validateRow", () => {
@@ -73,6 +103,37 @@ describe("validateRow", () => {
     expect(
       codes({ model: "gpt-4o", kind: "fixed", output_price: "8" }),
     ).toEqual([]);
+  });
+
+  it("accepts cache prices of 0 on a row with a free input", () => {
+    expect(
+      codes({
+        model: "gpt-4o",
+        kind: "fixed",
+        input_price: "0",
+        cache_read_price: "0",
+        cache_write_price: "0",
+      }),
+    ).toEqual([]);
+  });
+
+  it("rejects a cache price of 0 on a row whose input isn't free", () => {
+    expect(
+      codes({
+        model: "gpt-4o",
+        kind: "fixed",
+        input_price: "2",
+        cache_read_price: "0",
+      }),
+    ).toEqual(["cache_read_price:cache_price_not_positive"]);
+    expect(
+      codes({
+        model: "gpt-4o",
+        kind: "fixed",
+        output_price: "0",
+        cache_write_price: "0",
+      }),
+    ).toEqual(["cache_write_price:cache_price_not_positive"]);
   });
 
   it("needs a model and at least one price", () => {

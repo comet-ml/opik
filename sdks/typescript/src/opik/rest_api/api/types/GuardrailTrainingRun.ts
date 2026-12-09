@@ -10,6 +10,7 @@ export interface GuardrailTrainingRun {
     statusMessage?: string;
     /** Which attempt of one training the run is, 1 for the first */
     attempt?: number;
+    metadata?: OpikApi.JsonNode;
     /** When the run reached completed, failed or cancelled; null while it is in flight */
     finishedAt?: Date;
     createdAt?: Date;

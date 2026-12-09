@@ -1,6 +1,7 @@
 export type { CancelGuardrailTrainingRunRequest } from "./CancelGuardrailTrainingRunRequest.js";
 export type { CreateGuardrailModelRequest } from "./CreateGuardrailModelRequest.js";
 export type { DeleteGuardrailModelRequest } from "./DeleteGuardrailModelRequest.js";
+export type { DownloadGuardrailTrainingRunDatasetRequest } from "./DownloadGuardrailTrainingRunDatasetRequest.js";
 export type { FindGuardrailModelsRequest } from "./FindGuardrailModelsRequest.js";
 export type { FindGuardrailTrainingRunsRequest } from "./FindGuardrailTrainingRunsRequest.js";
 export type { GetGuardrailModelByIdRequest } from "./GetGuardrailModelByIdRequest.js";

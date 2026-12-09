@@ -18,24 +18,28 @@ interface CacheService {
             String deviceId) {
     }
 
-    void cache(
-            String apiKey, String requestWorkspaceName, List<String> requiredPermissions, AuthCredentials credentials);
+    /**
+     * @param credential the credential exactly as it was presented for validation; implementations key on a digest
+     *                   of it, so callers never derive a key themselves
+     */
+    void cache(CredentialType credentialType, String credential, String requestWorkspaceName,
+            List<String> requiredPermissions, AuthCredentials credentials);
 
-    Optional<AuthCredentials> resolveApiKeyUserAndWorkspaceIdFromCache(
-            String apiKey, String workspaceName, List<String> requiredPermissions);
+    Optional<AuthCredentials> resolve(CredentialType credentialType, String credential, String workspaceName,
+            List<String> requiredPermissions);
 }
 
 class NoopCacheService implements CacheService {
 
     @Override
-    public void cache(
-            String apiKey, String requestWorkspaceName, List<String> requiredPermissions, AuthCredentials credentials) {
+    public void cache(CredentialType credentialType, String credential, String requestWorkspaceName,
+            List<String> requiredPermissions, AuthCredentials credentials) {
         // no-op
     }
 
     @Override
-    public Optional<CacheService.AuthCredentials> resolveApiKeyUserAndWorkspaceIdFromCache(
-            String apiKey, String workspaceName, List<String> requiredPermissions) {
+    public Optional<CacheService.AuthCredentials> resolve(CredentialType credentialType, String credential,
+            String workspaceName, List<String> requiredPermissions) {
         return Optional.empty();
     }
 }

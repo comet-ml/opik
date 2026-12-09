@@ -91,7 +91,7 @@ class ChrF(BaseMetric):
         ...     reference="The quick brown fox jumps",
         ... )
         >>> round(result.value, 4)  # doctest: +SKIP
-        0.8795
+        0.7692
     """
 
     def __init__(

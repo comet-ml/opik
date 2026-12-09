@@ -5,7 +5,7 @@ import type {
   PriceField,
 } from "./types";
 import { PRICE_FIELDS } from "./types";
-import { canonicalPrice, isDecimal } from "./rows";
+import { canonicalPrice, isDecimal, isFreeInput } from "./rows";
 
 export const MAX_NAME_LENGTH = 255;
 export const MAX_NOTE_LENGTH = 500;
@@ -41,6 +41,7 @@ const isOverMaximum = (canonical: string) => {
 export const validatePrice = (
   field: PriceField,
   value?: string | null,
+  inputPrice?: string | null,
   builtIn?: BuiltInPrice,
 ): ModelPriceProblem | undefined => {
   const trimmed = (value ?? "").trim();
@@ -70,7 +71,9 @@ export const validatePrice = (
   }
   const isCachePrice =
     field === "cache_read_price" || field === "cache_write_price";
-  if (isCachePrice && canonical === "0") {
+  // The backend bills cached tokens at the input price when the cache price
+  // isn't above 0, so 0 is the same as leaving it empty only on a free input.
+  if (isCachePrice && canonical === "0" && !isFreeInput(inputPrice)) {
     return problem(
       field,
       "cache_price_not_positive",
@@ -142,7 +145,7 @@ export const validateRow = (
     add(validateName("alias_of.provider", targetProvider));
   } else {
     PRICE_FIELDS.forEach((field) =>
-      add(validatePrice(field, row[field], builtIn)),
+      add(validatePrice(field, row[field], row.input_price, builtIn)),
     );
     if (PRICE_FIELDS.every((field) => !(row[field] ?? "").trim())) {
       add(problem(null, "no_price", "Set at least one price"));

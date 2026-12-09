@@ -53,6 +53,7 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.S3Object;
@@ -74,6 +75,8 @@ import static com.comet.opik.api.GuardrailTrainingRunStatus.RUNNING;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.delete;
+import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.notMatching;
@@ -106,6 +109,8 @@ class GuardrailsFineTuningEndToEndTest {
     private static final String USER = randomUUID().toString();
     private static final String INFERENCE_API_KEY = randomUUID().toString();
     private static final String BUCKET = MinIOContainerUtils.MINIO_BUCKET;
+    // The training files' own bucket, as in production, where the cell admits a bucket of its own.
+    private static final String TRAINING_BUCKET = "training-bucket";
     private static final String PROMPT = "Does the text promise a refund?";
     private static final String EDITED_PROMPT = "Does the text promise a refund or a discount?";
     private static final String TEXT = "I promise you a full refund by Friday.";
@@ -148,6 +153,8 @@ class GuardrailsFineTuningEndToEndTest {
                                         "serviceToggles.guardrailsValidationsEnabled", "true"),
                                 new TestDropwizardAppExtensionUtils.CustomConfig(
                                         "serviceToggles.guardrailsFineTuningEnabled", "true"),
+                                new TestDropwizardAppExtensionUtils.CustomConfig("guardrailsTraining.bucket",
+                                        TRAINING_BUCKET),
                                 new TestDropwizardAppExtensionUtils.CustomConfig("inference.url",
                                         wireMock.runtimeInfo().getHttpBaseUrl()),
                                 new TestDropwizardAppExtensionUtils.CustomConfig("inference.credential",
@@ -182,6 +189,7 @@ class GuardrailsFineTuningEndToEndTest {
                 .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials
                         .create(MinIOContainerUtils.MINIO_USER, MinIOContainerUtils.MINIO_PASSWORD)))
                 .build();
+        s3.createBucket(CreateBucketRequest.builder().bucket(TRAINING_BUCKET).build());
     }
 
     @AfterAll
@@ -206,15 +214,20 @@ class GuardrailsFineTuningEndToEndTest {
                 .willReturn(aResponse().withStatus(404)
                         .withHeader("Content-Type", "application/json")
                         .withBody(NOT_FOUND_BODY)));
+        wireMock.server().stubFor(delete(urlPathMatching(TRAINING_RUNS_PATH + "/[^/]+/adapter"))
+                .willReturn(aResponse().withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"run_id\":\"{{request.pathSegments.[3]}}\",\"files\":3}")
+                        .withTransformers("response-template")));
     }
 
     @Test
-    @DisplayName("a model is trained, serves the checks that name it, follows its prompt edit and retrain, and goes with its datasets")
+    @DisplayName("a model is trained, serves the checks that name it, follows its prompt edit and retrain, and goes with its datasets and adapters")
     void fineTunedModelFromTrainingToDeletion() {
         var workspace = newWorkspace();
 
-        // The dataset is in the bucket before opik-inference is told about it, with the config and nothing about where
-        // the adapter goes.
+        // The dataset is in the bucket before opik-inference is told about it, named with the prompt as the question;
+        // where the adapter goes is opik-inference's own.
         var modelId = create(workspace, PROMPT, DATASET);
         var model = get(workspace, modelId);
         var firstRun = model.latestRun();
@@ -222,14 +235,17 @@ class GuardrailsFineTuningEndToEndTest {
         assertThat(model.servingRun()).isNull();
         assertThat(object(datasetKey(workspace, firstRun.id())).lines()).containsExactlyElementsOf(DATASET.lines()
                 .toList());
+        // In the training bucket, and nowhere in the attachments' one.
+        assertThat(keys(BUCKET, "guardrails/")).isEmpty();
         wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
                 .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer " + INFERENCE_API_KEY))
                 .withRequestBody(matchingJsonPath("$.org_id", equalTo(workspace.id())))
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(firstRun.id().toString())))
                 .withRequestBody(matchingJsonPath("$.dataset_uri", equalTo(datasetUri(workspace, firstRun.id()))))
-                .withRequestBody(matchingJsonPath("$.config.version", equalTo("1")))
-                .withRequestBody(matchingJsonPath("$.config.prompt", equalTo(PROMPT)))
-                .withRequestBody(notMatching(".*output_uri.*")));
+                .withRequestBody(notMatching(".*output_uri.*"))
+                .withRequestBody(matchingJsonPath("$.question.type", equalTo("noul")))
+                .withRequestBody(matchingJsonPath("$.question.instructions", equalTo(PROMPT)))
+                .withRequestBody(notMatching(".*\"config\".*")));
 
         // Until a run completes the model serves nothing: neither a policy rule nor a check takes it.
         assertNotUsable(workspace, modelId, NOT_USABLE);
@@ -274,7 +290,7 @@ class GuardrailsFineTuningEndToEndTest {
         wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
                 .withRequestBody(matchingJsonPath("$.run_id", equalTo(secondRunId.toString())))
                 .withRequestBody(matchingJsonPath("$.dataset_uri", equalTo(datasetUri(workspace, secondRunId))))
-                .withRequestBody(matchingJsonPath("$.config.prompt", equalTo(EDITED_PROMPT))));
+                .withRequestBody(matchingJsonPath("$.question.instructions", equalTo(EDITED_PROMPT))));
         assertThat(get(workspace, modelId).servingRun().id()).isEqualTo(firstRun.id());
         validate(workspace, modelId);
         verifyDecide(EDITED_PROMPT, firstRun.id());
@@ -299,7 +315,12 @@ class GuardrailsFineTuningEndToEndTest {
         try (var response = request(workspace, MODELS_PATH + "/" + modelId).delete()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
         }
-        assertThat(keys("guardrails/" + workspace.id() + "/")).isEmpty();
+        assertThat(keys(TRAINING_BUCKET, "guardrails/%s/".formatted(workspace.id()))).isEmpty();
+        // The adapters are opik-inference's: each run's is deleted there, by the run id alone.
+        for (var runId : List.of(firstRun.id(), secondRunId)) {
+            wireMock.server().verify(1,
+                    deleteRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH + "/" + runId + "/adapter")));
+        }
         assertNotUsable(workspace, modelId, "Guardrail model not found in the workspace");
         wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(DECIDE_PATH)));
     }
@@ -492,19 +513,19 @@ class GuardrailsFineTuningEndToEndTest {
     }
 
     private static String datasetUri(Workspace workspace, UUID runId) {
-        return "s3://" + BUCKET + "/" + datasetKey(workspace, runId);
+        return "s3://%s/%s".formatted(TRAINING_BUCKET, datasetKey(workspace, runId));
     }
 
     private String object(String key) {
-        try (var object = s3.getObject(GetObjectRequest.builder().bucket(BUCKET).key(key).build())) {
+        try (var object = s3.getObject(GetObjectRequest.builder().bucket(TRAINING_BUCKET).key(key).build())) {
             return new String(object.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException exception) {
             throw new UncheckedIOException(exception);
         }
     }
 
-    private List<String> keys(String prefix) {
-        return s3.listObjectsV2(ListObjectsV2Request.builder().bucket(BUCKET).prefix(prefix).build()).contents()
+    private List<String> keys(String bucket, String prefix) {
+        return s3.listObjectsV2(ListObjectsV2Request.builder().bucket(bucket).prefix(prefix).build()).contents()
                 .stream()
                 .map(S3Object::key)
                 .toList();
