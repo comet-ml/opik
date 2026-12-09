@@ -3,7 +3,6 @@ import json
 import httpx
 import openai
 import pytest
-from openai import _types as openai_types
 
 import opik
 from opik.integrations.openai import track_openai
@@ -63,7 +62,7 @@ def _stream_events_response(request: httpx.Request) -> httpx.Response:
 
 def _is_logged_not_given_sentinel(value):
     # Span data is JSON-encoded before it is sent, so a sentinel arrives as its repr.
-    return value in (repr(openai_types.NOT_GIVEN), repr(openai_types.omit))
+    return value in (repr(openai.NOT_GIVEN), repr(openai.omit))
 
 
 def _assert_responses_span_logged_without_sentinels(fake_backend):
@@ -106,7 +105,7 @@ def test_openai_client_responses_stream__arguments_not_given_by_caller__not_logg
 
 
 @pytest.mark.asyncio
-async def test_async_openai_client_responses_stream__arguments_not_given_by_caller__not_logged(
+async def test_async_openai_responses_stream__arguments_not_given_by_caller__not_logged(
     fake_backend,
 ):
     openai_client = openai.AsyncOpenAI(
