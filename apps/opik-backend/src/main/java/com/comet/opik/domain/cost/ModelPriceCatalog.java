@@ -14,11 +14,11 @@ import javax.annotation.Nullable;
 
 import java.math.BigDecimal;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -70,18 +70,36 @@ public class ModelPriceCatalog {
         PriceLayers layers = PriceLayers.of(organizationId, rows.version(),
                 rows.rows().stream().map(ModelPriceRow::price).toList());
         List<RowEntry> rowEntries = rows.rows().stream().map(row -> rowEntry(row, layers)).toList();
-        Set<BuiltInModelPrice> replaced = rowEntries.stream()
-                .flatMap(rowEntry -> rowEntry.replaces().stream())
-                .collect(Collectors.toUnmodifiableSet());
+        Map<BuiltInModelPrice, CustomModelPriceRates> shownByTakingRow = new HashMap<>();
+        rowEntries.forEach(rowEntry -> rowEntry.replaces()
+                .forEach(builtIn -> shownByTakingRow.putIfAbsent(builtIn, shownPrices(rowEntry.entry()))));
         return CustomModelPriceCatalog.builder()
                 .version(rows.version())
                 .entries(Stream.concat(
                         rowEntries.stream().map(RowEntry::entry),
-                        DEFAULTS.stream()
-                                .filter(defaultEntry -> !replaced.contains(defaultEntry.builtIn()))
-                                .map(Default::entry))
+                        DEFAULTS.stream().flatMap(defaultEntry -> listed(defaultEntry, shownByTakingRow, layers)))
                         .toList())
                 .build();
+    }
+
+    // A default whose spans a row takes goes only when the row's entry shows what those spans pay. Otherwise it stays,
+    // priced as its spans now are: a dated model keeps its own output rate under a row that only sets input.
+    private Stream<CustomModelPriceCatalogEntry> listed(Default defaultEntry,
+            Map<BuiltInModelPrice, CustomModelPriceRates> shownByTakingRow, PriceLayers layers) {
+        BuiltInModelPrice builtIn = defaultEntry.builtIn();
+        if (!shownByTakingRow.containsKey(builtIn)) {
+            return Stream.of(defaultEntry.entry());
+        }
+        CustomModelPriceRates paid = ModelPriceResolver.resolve(builtIn.modelName(), builtIn.provider(), layers)
+                .map(ModelPriceCatalog::pricesOf)
+                .orElse(CustomModelPriceRates.NONE);
+        return paid.equals(shownByTakingRow.get(builtIn))
+                ? Stream.empty()
+                : Stream.of(defaultEntry.entry().toBuilder().prices(paid).build());
+    }
+
+    private @Nullable CustomModelPriceRates shownPrices(CustomModelPriceCatalogEntry entry) {
+        return entry.type() == CustomModelPriceCatalogType.ALIAS ? entry.aliasPrices() : entry.prices();
     }
 
     private RowEntry rowEntry(ModelPriceRow row, PriceLayers layers) {

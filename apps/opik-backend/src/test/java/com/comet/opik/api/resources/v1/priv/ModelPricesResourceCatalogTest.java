@@ -272,7 +272,7 @@ class ModelPricesResourceCatalogTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"openai", ""})
-    void aliasNamedLikeABuiltInModelTakesItsSpansReplacesItsDefaultAndCarriesItsBuiltInPrice(String provider) {
+    void aliasNamedLikeABuiltInModelReplacesItsDefaultAndCarriesItsBuiltInPrice(String provider) {
         replace(List.of(alias("gpt-4o", provider, "gpt-4o-mini", "openai")));
 
         var catalog = catalog();
@@ -281,7 +281,31 @@ class ModelPricesResourceCatalogTest {
         assertThat(aliasEntry.type()).isEqualTo(CustomModelPriceCatalogType.ALIAS);
         assertThat(aliasEntry.builtIn()).isEqualTo(GPT_4O_RATES);
         assertThat(aliasEntry.mode()).isEqualTo("chat");
-        assertThat(catalog.entries()).doesNotContain(GPT_4O_DEFAULT);
+        assertThat(catalog.entries()).noneMatch(entry -> entry.type() == CustomModelPriceCatalogType.DEFAULT
+                && "gpt-4o".equals(entry.model()) && "openai".equals(entry.provider()));
+    }
+
+    @Test
+    void rowWithoutAProviderKeepsTheDefaultItTakesPricedAsItsSpansNowAre() {
+        replace(List.of(fixed("gpt-4o", "", Map.of("input_price", "2.00"))));
+
+        assertThat(catalog().entries()).contains(GPT_4O_DEFAULT.toBuilder()
+                .prices(rates("2", "10", "1.25", null))
+                .build());
+    }
+
+    @Test
+    void overrideKeepsADatedModelWhoseOtherRatesDifferPricedAsItsSpansNowAre() {
+        replace(List.of(fixed("gpt-4o", "openai", Map.of("input_price", "2.00"))));
+
+        assertThat(catalog().entries())
+                .anySatisfy(entry -> {
+                    assertThat(entry.model()).isEqualTo("gpt-4o-2024-05-13");
+                    assertThat(entry.type()).isEqualTo(CustomModelPriceCatalogType.DEFAULT);
+                    assertThat(entry.builtIn()).isEqualTo(rates("5", "15", null, null));
+                    assertThat(entry.prices()).isEqualTo(rates("2", "15", null, null));
+                })
+                .noneMatch(ModelPricesResourceCatalogTest::isDatedGpt4oDefault);
     }
 
     @ParameterizedTest
