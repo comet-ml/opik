@@ -136,6 +136,13 @@ tests:
       - failedTemplate:
           errorPattern: "enabled must be true or false"
 
+  - it: refuses the user without the backup server
+    set:
+      clickhouse.backupServer.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "dedicatedUser.enabled needs clickhouse.backupServer.enabled"
+
   - it: refuses the same user in additionalUsers
     set:
       clickhouse.additionalUsers:

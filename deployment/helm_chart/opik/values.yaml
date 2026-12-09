@@ -1330,7 +1330,7 @@ clickhouse:
     # CLICKHOUSE_USERNAME/PASSWORD. Disabled, the sidecar logs in as its `env` says.
     # The password is `password`, or with `clickhouse.adminUser.useSecret.enabled` the key `password_key`
     # (default `<username>_pass`) of Secret `secretname` (default `clickhouse.adminUser.secretname`).
-    # Create the key before enabling: the sidecar does not start without it.
+    # Create the key before enabling: without it the sidecar can't start, so the ClickHouse pod never becomes Ready.
     dedicatedUser:
       enabled: false
       username: opikbackup

@@ -325,7 +325,10 @@ the pod. REGION is left out when empty so the backend resolves it from the ARN o
 {{- if not (kindIs "bool" (default false $bu.enabled)) -}}
 {{- fail "clickhouse.backupServer.dedicatedUser.enabled must be true or false" -}}
 {{- end -}}
-{{- if and $bs.enabled $bu.enabled -}}
+{{- if and $bu.enabled (not $bs.enabled) -}}
+{{- fail "clickhouse.backupServer.dedicatedUser.enabled needs clickhouse.backupServer.enabled; the user is the backup sidecar's login" -}}
+{{- end -}}
+{{- if $bu.enabled -}}
 {{- if not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" (toString $bu.username)) -}}
 {{- fail "clickhouse.backupServer.dedicatedUser.username must be a plain identifier" -}}
 {{- end -}}
