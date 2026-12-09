@@ -284,8 +284,7 @@ public final class TopicsTestData {
      */
     public void assertArrivalEqualsTheLabels(TopicWindowDAO windowDAO, TopicAlgorithm algorithm, String workspaceId,
             UUID projectId, Instant night) {
-        var labels = traceTopics(workspaceId, projectId).stream()
-                .collect(Collectors.toMap(TraceTopic::traceId, TraceTopic::topicId));
+        var labels = latestTopics(workspaceId, projectId);
         // Wider than the test's window: every trace of the project.
         var window = windowDAO.readWindow(projectId, night.minus(Duration.ofDays(90)), night.plus(Duration.ofDays(1)),
                 100_000, 120)
@@ -333,6 +332,12 @@ public final class TopicsTestData {
                         .build()))
                 .collectList())
                 .block();
+    }
+
+    /** Each trace's topic, as readers see it: its latest live row's. */
+    public Map<UUID, UUID> latestTopics(String workspaceId, UUID projectId) {
+        return traceTopics(workspaceId, projectId).stream()
+                .collect(Collectors.toMap(TraceTopic::traceId, TraceTopic::topicId));
     }
 
     /**

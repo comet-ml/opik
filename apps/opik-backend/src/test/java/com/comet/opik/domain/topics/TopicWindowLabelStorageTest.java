@@ -56,7 +56,6 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -207,7 +206,7 @@ class TopicWindowLabelStorageTest {
         assertThat(label(labelService, workspaceId, projectId, Instant.now().plus(Duration.ofMinutes(5))))
                 .isEqualTo(LabelPassOutcome.COMPLETE);
 
-        assertThat(latest(workspaceId, projectId)).isEqualTo(expectedTopics(workspaceId, projectId,
+        assertThat(data.latestTopics(workspaceId, projectId)).isEqualTo(expectedTopics(workspaceId, projectId,
                 List.of(topic(topicId, 0, 1)), 2));
         assertThat(data.topicProject(projectId).labelsFingerprint()).isEqualTo(completed);
     }
@@ -372,7 +371,8 @@ class TopicWindowLabelStorageTest {
                 Instant.now().plus(Duration.ofMinutes(5)))).isEqualTo(LabelPassOutcome.COMPLETE);
 
         var expected = expectedTopics(workspaceId, projectId, List.of(topic(topicId, 0, 2)), 1);
-        assertThat(latest(workspaceId, projectId)).containsEntry(rewritten.get(), expected.get(rewritten.get()))
+        assertThat(data.latestTopics(workspaceId, projectId))
+                .containsEntry(rewritten.get(), expected.get(rewritten.get()))
                 .isEqualTo(expected);
     }
 
@@ -729,7 +729,7 @@ class TopicWindowLabelStorageTest {
             if (outcome == LabelPassOutcome.COMPLETE) {
                 var expected = expected();
                 windowTraces = expected.size();
-                var latest = latest(workspaceId, projectId);
+                var latest = data.latestTopics(workspaceId, projectId);
                 wrong = expected.entrySet().stream()
                         .filter(entry -> !entry.getValue().equals(latest.get(entry.getKey()))).count();
                 assertThat(wrong).as("night %d, %s: traces whose topic is not a full relabel's", night, event)
@@ -905,12 +905,6 @@ class TopicWindowLabelStorageTest {
             expected.put(window.get(i).traceId(), topicIds[i]);
         }
         return expected;
-    }
-
-    /** Each trace's topic, as readers see it: its latest live row's. */
-    private Map<UUID, UUID> latest(String workspaceId, UUID projectId) {
-        return data.traceTopics(workspaceId, projectId).stream()
-                .collect(Collectors.toMap(TraceTopic::traceId, TraceTopic::topicId));
     }
 
     /** The window that ends at the seeded traces' night. */

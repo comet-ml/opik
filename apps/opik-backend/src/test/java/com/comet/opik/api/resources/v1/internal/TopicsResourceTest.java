@@ -351,10 +351,11 @@ class TopicsResourceTest {
     }
 
     @Test
-    @DisplayName("a run by hand's labelling pass gives every live window trace the topic the saved list's labeller "
-            + "gives its stored vector, whatever its keys hold: a relabelled trace (two task versions), a tombstoned "
-            + "one (none), traces tied on a slice bound, traces with an older run's or an arrival row; a trace after "
-            + "the window gets none, and every read runs under its guards")
+    @DisplayName("""
+            a run by hand's labelling pass gives every live window trace the topic the saved list's labeller \
+            gives its stored vector, whatever its keys hold: a relabelled trace (two task versions), a tombstoned \
+            one (none), traces tied on a slice bound, traces with an older run's or an arrival row; a trace after \
+            the window gets none, and every read runs under its guards""")
     void runLabelsTheWindow() {
         var workspaceId = support.enabledWorkspace();
         var projectId = TopicsTestData.newId();
@@ -366,8 +367,8 @@ class TopicsResourceTest {
         // Trace 19 is the first slice's bound: five traces tied on it, and one after the window, with its vector.
         var tied = IntStream.range(0, 5).mapToObj(i -> TopicsTestData.newId()).toList();
         var afterWindow = TopicsTestData.newId();
-        vectorsDAO.insert(Stream.concat(tied.stream().map(traceId -> copyOf(workspaceId, projectId, 19, traceId,
-                createdAt(19))), Stream.of(copyOf(workspaceId, projectId, 19, afterWindow,
+        vectorsDAO.insert(Stream.concat(tied.stream().map(traceId -> fixtureVector(workspaceId, projectId, 19, traceId,
+                createdAt(19))), Stream.of(fixtureVector(workspaceId, projectId, 19, afterWindow,
                         tomorrowStart().plus(Duration.ofHours(1)))))
                 .toList()).block();
         // Rows an older run and arrival wrote, each with a topic no list has.
@@ -392,7 +393,7 @@ class TopicsResourceTest {
         support.awaitLabelsSaved(projectId);
         var project = data.topicProject(projectId);
         var topics = data.topics(projectId);
-        assertThat(latestTopics(workspaceId, projectId)).isEqualTo(labelled(topics, project, live));
+        assertThat(data.latestTopics(workspaceId, projectId)).isEqualTo(labelled(topics, project, live));
         assertThat(project.labelsFingerprint()).isEqualTo(algorithm.labellerFingerprint(topics,
                 project.otherVectors()));
         var run = opikConfig.getTopics().getRun();
@@ -411,10 +412,11 @@ class TopicsResourceTest {
     }
 
     @Test
-    @DisplayName("the night endpoint's nightly update of a saved list runs on a pod and saves the list under its own "
-            + "run with the topics' ids; its labelling pass writes one row of the update only for a trace whose topic "
-            + "changes or is stale: one vectored with no topic, one re-vectored since its topic, one whose topic row is "
-            + "a tombstone")
+    @DisplayName("""
+            the night endpoint's nightly update of a saved list runs on a pod and saves the list under its own \
+            run with the topics' ids; its labelling pass writes one row of the update only for a trace whose topic \
+            changes or is stale: one vectored with no topic, one re-vectored since its topic, one whose topic row is \
+            a tombstone""")
     void runsANightlyUpdate() {
         var workspaceId = support.enabledWorkspace();
         var projectId = TopicsTestData.newId();
@@ -424,10 +426,10 @@ class TopicsResourceTest {
         support.awaitSaved(projectId);
         support.awaitLabelsSaved(projectId);
         var before = data.topics(projectId);
-        var labelsBefore = latestTopics(workspaceId, projectId);
+        var labelsBefore = data.latestTopics(workspaceId, projectId);
         var traceIds = FIXTURE.traces().traceIds();
         var unlabelled = TopicsTestData.newId();
-        vectorsDAO.insert(List.of(copyOf(workspaceId, projectId, 0, unlabelled, createdAt(0)))).block();
+        vectorsDAO.insert(List.of(fixtureVector(workspaceId, projectId, 0, unlabelled, createdAt(0)))).block();
         var revectored = traceIds.get(2);
         data.relabel(workspaceId, projectId, List.of(revectored));
         var tombstoned = traceIds.get(5);
@@ -447,9 +449,12 @@ class TopicsResourceTest {
         assertThat(project.savedRuns()).isEqualTo(2);
         assertThat(project.runMode()).isEqualTo(TopicProject.RunMode.LABELS);
         var topics = data.topics(projectId);
-        assertThat(topics).isNotEmpty().extracting(Topic::id).isSubsetOf(before.stream().map(Topic::id).toList());
+        // An empty naming keeps each topic's name, definition and birth; the night recounts its size and streak and
+        // moves its prototypes.
+        assertThat(topics).usingRecursiveFieldByFieldElementComparatorIgnoringFields("lowNights", "size", "vectors")
+                .containsExactlyInAnyOrderElementsOf(before);
         var expected = labelled(topics, project, live);
-        assertThat(latestTopics(workspaceId, projectId)).isEqualTo(expected);
+        assertThat(data.latestTopics(workspaceId, projectId)).isEqualTo(expected);
         var written = new HashSet<>(List.of(unlabelled, revectored, tombstoned));
         expected.forEach((traceId, topicId) -> {
             if (!topicId.equals(labelsBefore.get(traceId))) {
@@ -599,12 +604,6 @@ class TopicsResourceTest {
                 .one()) > 0;
     }
 
-    /** Each trace's topic, as readers see it: its latest live row's. */
-    private Map<UUID, UUID> latestTopics(String workspaceId, UUID projectId) {
-        return data.traceTopics(workspaceId, projectId).stream()
-                .collect(Collectors.toMap(TraceTopic::traceId, TraceTopic::topicId));
-    }
-
     /** Each trace's topic by the saved list's labeller over its stored vector. */
     private Map<UUID, UUID> labelled(List<Topic> topics, TopicProject project, Map<UUID, float[]> vectors) {
         var traceIds = List.copyOf(vectors.keySet());
@@ -626,7 +625,8 @@ class TopicsResourceTest {
     }
 
     /** A vector row for {@code traceId} created at {@code createdAt}, with the fixture's trace {@code i}'s text and vector. */
-    private static TopicVector copyOf(String workspaceId, UUID projectId, int i, UUID traceId, Instant createdAt) {
+    private static TopicVector fixtureVector(String workspaceId, UUID projectId, int i, UUID traceId,
+            Instant createdAt) {
         return TopicVector.builder()
                 .workspaceId(workspaceId)
                 .projectId(projectId)
