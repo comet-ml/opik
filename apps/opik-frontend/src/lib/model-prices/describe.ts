@@ -176,7 +176,8 @@ export const describeHistoryEntry = (
 const withoutRates = (row?: ModelPriceRow | null) =>
   row ? { ...row, custom_rates: undefined } : row;
 
-// The backend keeps fields and rates in history after custom rates are turned off, but the screen shows none.
+// With custom rates off, the backend still lists field changes and rate-only updates, only without their rates, and
+// the screen shows neither.
 export const withoutCustomRates = (
   entries: ModelPriceHistoryEntry[],
 ): ModelPriceHistoryEntry[] =>
