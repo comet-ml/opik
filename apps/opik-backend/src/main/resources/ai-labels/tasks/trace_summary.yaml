@@ -2,7 +2,7 @@ name: trace_summary
 endpoint: generate
 cache: false
 version: 2
-applies_from: 2026-12-10T00:00:00Z
+applies_from: 2026-12-15T00:00:00Z
 history:
   - {version: 1, applies_from: 2026-11-01T00:00:00Z}
 prompt:
