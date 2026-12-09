@@ -9,7 +9,7 @@ const StatChip = React.forwardRef<HTMLDivElement, TagProps>(
       ref={ref}
       size="lg"
       className={cn(
-        "flex max-w-full items-center gap-1.5 text-foreground",
+        "flex max-w-full items-center gap-1.5 px-2 text-foreground",
         className,
       )}
       {...props}

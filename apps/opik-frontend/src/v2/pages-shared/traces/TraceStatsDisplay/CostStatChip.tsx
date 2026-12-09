@@ -25,7 +25,7 @@ const CostStatChip: React.FC<CostStatChipProps> = ({ cost, target }) => {
         <Coins className="size-3.5 shrink-0 text-muted-slate" />
         {formatCost(cost)}
         {hasBreakdown && (
-          <Maximize2 className="size-3.5 shrink-0 text-muted-slate" />
+          <Maximize2 className="size-3.5 shrink-0 text-foreground" />
         )}
       </StatChip>
     </CostBreakdownHoverCard>
