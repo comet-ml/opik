@@ -568,6 +568,9 @@ navigation:
           - page: Rules
             path: ./docs-v2/guardrails/guardrails.mdx
             slug: guardrails
+          - page: Custom classifiers
+            path: ./docs-v2/guardrails/custom-classifiers.mdx
+            slug: custom-classifiers
       - section: Production
         slug: /production
         contents:
@@ -2185,7 +2188,7 @@ redirects:
     destination: "/docs/opik/guardrails/guardrails"
     permanent: true
   - source: "/docs/opik/guardrails/custom-guardrails"
-    destination: "/docs/opik/guardrails/guardrails"
+    destination: "/docs/opik/guardrails/custom-classifiers"
     permanent: true
   - source: "/docs/opik/guardrails/prompt-injection-model"
     destination: "/docs/opik/guardrails/guardrails"
