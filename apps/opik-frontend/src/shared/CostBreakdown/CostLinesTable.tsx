@@ -16,10 +16,10 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({ lines }) => {
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="comet-body-xs grid grid-cols-[1fr_auto_auto_auto] gap-x-4 gap-y-1 tabular-nums">
+      <div className="comet-body-s grid grid-cols-[1fr_auto_auto_auto] gap-x-4 gap-y-2 tabular-nums">
         <span className="text-muted-slate">Field</span>
         <span className="text-right text-muted-slate">Tokens</span>
-        <span className="text-right text-muted-slate">Rate / 1M tok</span>
+        <span className="text-right text-muted-slate">Rate/1M tok</span>
         <span className="text-right text-muted-slate">Cost</span>
         {lines.map((line) => (
           <React.Fragment key={line.name}>

@@ -11,12 +11,16 @@ const variantOf = (tag: PriceTypeTag): TagProps["variant"] => {
 
 type PriceTypeBadgeProps = {
   tag?: PriceTypeTag;
+  size?: TagProps["size"];
 };
 
-const PriceTypeBadge: React.FC<PriceTypeBadgeProps> = ({ tag }) => {
+const PriceTypeBadge: React.FC<PriceTypeBadgeProps> = ({
+  tag,
+  size = "sm",
+}) => {
   if (!tag) return null;
   return (
-    <Tag variant={variantOf(tag)} size="sm" className="max-w-40 shrink-0">
+    <Tag variant={variantOf(tag)} size={size} className="max-w-40 shrink-0">
       {describePriceType(tag)}
     </Tag>
   );

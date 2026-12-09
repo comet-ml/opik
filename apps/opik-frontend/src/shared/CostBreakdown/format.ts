@@ -37,3 +37,8 @@ export const TYPE_TAG_VARIANT: Record<CatalogType, TagProps["variant"]> = {
   custom: "green",
   alias: "blue",
 };
+
+export const formatShare = (share: number) => {
+  if (!Number.isFinite(share) || share <= 0) return "";
+  return share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`;
+};
