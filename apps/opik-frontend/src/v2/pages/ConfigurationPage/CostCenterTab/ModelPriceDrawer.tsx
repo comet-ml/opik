@@ -313,8 +313,14 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     : values;
 
   const identity = entry ? identityOf(entry.row ?? entry) : undefined;
+  // A default has no row of its own. Only an override saved for it later is its row; an alias with the same name is
+  // a separate entry and must not be pulled in here.
   const latestRow = identity
-    ? list.rows.find((row) => identityOf(row) === identity)
+    ? list.rows.find(
+        (row) =>
+          identityOf(row) === identity &&
+          (Boolean(entry?.row) || row.kind === "fixed"),
+      )
     : undefined;
   // The list refetches in the background (window focus, after a 409), so someone else's save can land while
   // the drawer is open. Rebase in render, not in an effect, so the stale values are never shown or saved.
@@ -424,7 +430,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     );
   };
 
-  const duplicate = isNew
+  const duplicate = !loaded.row
     ? list.rows.find(
         (row) => priceKeyOf(row) === priceKeyOf({ model, provider }),
       )

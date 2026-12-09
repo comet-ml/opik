@@ -477,6 +477,39 @@ describe("CostCenterTab", () => {
   });
 
   describe("catalog", () => {
+    it("leaves an alias named like a default alone when the default is saved", async () => {
+      const aliasLikeMini = {
+        id: "row-9",
+        model: "gpt-4o-mini",
+        provider: "openai",
+        kind: "alias" as const,
+        alias_of: { model: "gpt-4o", provider: "openai" },
+      };
+      catalogState.current = catalogOf(3, [
+        ...CATALOG.entries.slice(0, 3),
+        aliasEntry(aliasLikeMini, GPT_4O_BUILT_IN),
+      ]);
+      renderTab(ADMIN);
+
+      const defaultRow = tableRows().find(
+        (row) =>
+          within(row).queryByText("gpt-4o-mini", { exact: true }) &&
+          within(row).queryByText("Default"),
+      )!;
+      fireEvent.click(defaultRow);
+
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+      fireEvent.change(priceInput("Output"), { target: { value: "0.5" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        await screen.findByText(/This model already has an organization price/),
+      ).toBeInTheDocument();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
     it("shows a vendor-prefixed row on an aggregator over the vendor's built-in price", () => {
       catalogState.current = catalogOf(3, [
         ...CATALOG.entries.slice(0, 3),
