@@ -141,6 +141,11 @@ public class WebhookConfig implements StreamConfiguration {
         private Duration bucketTtl = Duration.minutes(3);
 
         @Valid @JsonProperty
+        @NotNull @MinDuration(value = 1, unit = TimeUnit.SECONDS)
+        @MaxDuration(value = 1, unit = TimeUnit.MINUTES)
+        private Duration alertJobInterval;
+
+        @Valid @JsonProperty
         @MinDuration(value = 1, unit = TimeUnit.SECONDS)
         private Duration alertJobTimeout = Duration.seconds(4);
 
