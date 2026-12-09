@@ -312,7 +312,7 @@ class RateLimitInterceptorTest {
             return Stream.of(
                     Arguments.of("device-id", apiKey, "device-id"),
                     Arguments.of(null, apiKey, sha256Hex(apiKey)),
-                    // A caller authenticated without an API key keeps the bucket it always had.
+                    // Existing behaviour, kept as is: callers without an API key (OAuth) share one bucket.
                     Arguments.of(null, null, "null"));
         }
 
