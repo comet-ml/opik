@@ -61,9 +61,9 @@ class TopicRunOutcomes {
         return store.fail(run.runId(), run.workspace(), run.projectId(), code)
                 .flatMap(marked -> marked ? Mono.just(false) : store.isSaved(run))
                 .onErrorResume(markError -> {
-                    log.error("Topics run '{}' could not be marked failed and stays running until a plan records it "
-                            + "abandoned, workspace '{}', project '{}'", run.runId(), run.workspace().id(),
-                            run.projectId(), markError);
+                    log.error(
+                            "Topics run could not be marked failed, stays running until a plan records it abandoned, workspace '{}', project '{}', run '{}'",
+                            run.workspace().id(), run.projectId(), run.runId(), markError);
                     return Mono.just(false);
                 })
                 .map(saved -> {
@@ -82,9 +82,9 @@ class TopicRunOutcomes {
         log.warn("Topics run '{}' cancelled, project '{}'", run.runId(), run.projectId());
         return store.fail(run.runId(), run.workspace(), run.projectId(), RunError.TIMEOUT)
                 .onErrorResume(error -> {
-                    log.error("Topics run '{}' could not be marked failed and stays running until a plan records it "
-                            + "abandoned, workspace '{}', project '{}'", run.runId(), run.workspace().id(),
-                            run.projectId(), error);
+                    log.error(
+                            "Topics run could not be marked failed, stays running until a plan records it abandoned, workspace '{}', project '{}', run '{}'",
+                            run.workspace().id(), run.projectId(), run.runId(), error);
                     return Mono.just(false);
                 });
     }
