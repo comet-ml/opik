@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -262,6 +263,10 @@ class ModelPriceResolver {
     // strip helpers lower-case too, so a spelling that only changed case is labelled LOWER_CASED wherever it first
     // appears: "GPT-5.2" misses as sent and normalized, then its date strip removes nothing and finds "gpt-5.2". The
     // label never changes the order spellings are tried in.
+    static Set<String> spellingsOf(@NonNull String modelName) {
+        return spellings(ModelPriceTable.parseModelName(modelName)).keySet();
+    }
+
     private Map<String, NameForm> spellings(String modelName) {
         String lowerCased = modelName.toLowerCase(Locale.ROOT);
         String normalized = normalize(modelName);

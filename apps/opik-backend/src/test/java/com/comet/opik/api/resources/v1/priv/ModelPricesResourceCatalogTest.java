@@ -284,6 +284,23 @@ class ModelPricesResourceCatalogTest {
         assertThat(catalog.entries()).doesNotContain(GPT_4O_DEFAULT);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"fixed", "alias"})
+    void rowNamedLikeABuiltInModelAlsoReplacesTheDatedModelsWhoseSpansItTakes(String kind) {
+        replace(List.of());
+        assertThat(catalog().entries()).anyMatch(ModelPricesResourceCatalogTest::isDatedGpt4oDefault);
+
+        replace(List.of("fixed".equals(kind)
+                ? fixed("gpt-4o", "openai", Map.of("input_price", "2.00"))
+                : alias("gpt-4o", "openai", "gpt-4o-mini", "openai")));
+
+        assertThat(catalog().entries()).noneMatch(ModelPricesResourceCatalogTest::isDatedGpt4oDefault);
+    }
+
+    private static boolean isDatedGpt4oDefault(CustomModelPriceCatalogEntry entry) {
+        return entry.type() == CustomModelPriceCatalogType.DEFAULT && "gpt-4o-2024-08-06".equals(entry.model());
+    }
+
     @Test
     void catalogEntrySendsUnsetFieldsAsNullAndTheRowAsTheListReturnsIt() {
         String model = randomModel();

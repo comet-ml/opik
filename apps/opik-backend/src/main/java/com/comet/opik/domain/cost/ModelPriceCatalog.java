@@ -15,6 +15,8 @@ import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -34,6 +36,15 @@ public class ModelPriceCatalog {
             .sorted(BY_PROVIDER_THEN_MODEL)
             .map(builtIn -> Default.builder().builtIn(builtIn).entry(defaultEntry(builtIn)).build())
             .toList();
+
+    // Spans of a built-in model reach an organization row through any spelling of the model's name, a dated model
+    // through its date-stripped name for one, so each spelling lists the defaults whose spans it can carry.
+    private static final Map<String, List<BuiltInModelPrice>> DEFAULTS_BY_SPELLING = DEFAULTS.stream()
+            .map(Default::builtIn)
+            .flatMap(builtIn -> ModelPriceResolver.spellingsOf(builtIn.modelName()).stream()
+                    .map(spelling -> Map.entry(spelling.toLowerCase(Locale.ROOT), builtIn)))
+            .collect(Collectors.groupingBy(Map.Entry::getKey,
+                    Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
 
     private static final CustomModelPriceCatalog WITHOUT_ORGANIZATION = CustomModelPriceCatalog.builder()
             .version(0)
@@ -91,11 +102,11 @@ public class ModelPriceCatalog {
                                 .builtIn(base.map(ModelPriceCatalog::builtInRates).orElse(null))
                                 .prices(match.map(ModelPriceCatalog::pricesOf).orElse(CustomModelPriceRates.NONE))
                                 .build())
-                        .replaces(base.filter(builtIn -> pricesOwnSpansOf(builtIn, price, layers)).stream().toList())
+                        .replaces(replacedBy(price, base, layers))
                         .build();
             }
             case ALIAS -> {
-                List<BuiltInModelPrice> shadowed = shadowedBy(price, layers);
+                List<BuiltInModelPrice> shadowed = replacedBy(price, Optional.empty(), layers);
                 // Deleting the alias brings this built-in price back, so its entry carries it.
                 Optional<BuiltInModelPrice> hidden = shadowed.stream().findFirst();
                 yield RowEntry.builder()
@@ -120,18 +131,19 @@ public class ModelPriceCatalog {
                 .isPresent();
     }
 
-    // An alias named like a built-in model takes the spans that built-in price would get. Without a provider it follows
-    // each span's provider, so it can take that model's spans on every provider.
-    private List<BuiltInModelPrice> shadowedBy(CustomModelPrice alias, PriceLayers layers) {
-        return Stream.concat(
-                DEFAULTS.stream()
-                        .map(Default::builtIn)
-                        .filter(builtIn -> builtIn.modelName().equalsIgnoreCase(alias.modelName())),
-                ModelPriceResolver.resolve(alias.modelName(), alias.provider(), PriceLayers.BUILT_IN_ONLY)
+    // A row takes the spans of every default whose spelling leads to it. Without a provider, it takes them on every
+    // provider.
+    private List<BuiltInModelPrice> replacedBy(CustomModelPrice row, Optional<BuiltInModelPrice> base,
+            PriceLayers layers) {
+        return Stream.of(
+                base.stream(),
+                ModelPriceResolver.resolve(row.modelName(), row.provider(), PriceLayers.BUILT_IN_ONLY)
                         .map(PriceMatch::builtIn)
-                        .stream())
+                        .stream(),
+                DEFAULTS_BY_SPELLING.getOrDefault(row.modelName().toLowerCase(Locale.ROOT), List.of()).stream())
+                .flatMap(Function.identity())
                 .distinct()
-                .filter(builtIn -> pricesOwnSpansOf(builtIn, alias, layers))
+                .filter(builtIn -> pricesOwnSpansOf(builtIn, row, layers))
                 .toList();
     }
 
