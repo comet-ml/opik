@@ -41,7 +41,7 @@ export const GUARDRAIL_MODEL_DESCRIPTION_MAX_LENGTH = 1000;
 export const GUARDRAIL_MODEL_PROMPT_MAX_LENGTH = 10_000;
 
 /** The defaults of guardrailsTrainingDataset in the backend's config. */
-export const GUARDRAIL_MODEL_DATASET_MAX_SIZE_MB = 32;
+export const GUARDRAIL_MODEL_DATASET_MAX_SIZE_MB = 10;
 export const GUARDRAIL_MODEL_DATASET_MIN_ROWS = 20;
 export const GUARDRAIL_MODEL_DATASET_MAX_ROWS = 5_000;
 export const GUARDRAIL_MODEL_DATASET_MIN_ROWS_PER_LABEL = 5;
