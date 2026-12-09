@@ -33,8 +33,11 @@ def merge_metadata(
     If both existing_metadata and new_metadata are None or empty, return None.
     """
     if prompts is not None:
-        new_metadata = new_metadata or {}
-        new_metadata["opik_prompts"] = prompts
+        # A new dict: the caller's metadata must not keep the prompts, or a
+        # later update that reuses it would link them to another span or trace.
+        if isinstance(new_metadata, pydantic.BaseModel):
+            new_metadata = new_metadata.model_dump()
+        new_metadata = {**(new_metadata or {}), "opik_prompts": prompts}
 
     return _merge_dictionary_with_data(existing_metadata, new_data=new_metadata)
 

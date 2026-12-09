@@ -2270,6 +2270,88 @@ def test_track__span_updated_with_prompts__happy_flow(fake_backend):
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
 
 
+def test_track__span_updated_with_prompts_and_shared_metadata__prompts_not_linked_to_next_span(
+    fake_backend,
+):
+    prompts = [
+        prompt.Prompt.from_fern_prompt_version(
+            name="system_prompt",
+            prompt_version=rest_api.PromptVersionDetail(
+                template="You are a helpful assistant.",
+                commit="asdb123",
+                type=PromptType.MUSTACHE,
+            ),
+        ),
+    ]
+    shared_metadata = {"team": "search"}
+
+    @tracker.track
+    def f_with_prompt():
+        opik_context.update_current_span(metadata=shared_metadata, prompts=prompts)
+
+    @tracker.track
+    def f_without_prompt():
+        opik_context.update_current_span(metadata=shared_metadata)
+
+    @tracker.track
+    def f_outer():
+        f_with_prompt()
+        f_without_prompt()
+
+    f_outer()
+    tracker.flush_tracker()
+
+    expected_prompts = [p.__internal_api__to_info_dict__() for p in prompts]
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f_outer",
+        input={},
+        output=None,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f_outer",
+                input={},
+                output=None,
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                source="sdk",
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_with_prompt",
+                        input={},
+                        output=None,
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        metadata={"team": "search", "opik_prompts": expected_prompts},
+                        source="sdk",
+                    ),
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_without_prompt",
+                        input={},
+                        output=None,
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        metadata={"team": "search"},
+                        source="sdk",
+                    ),
+                ],
+            )
+        ],
+        source="sdk",
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+    assert shared_metadata == {"team": "search"}
+
+
 def test_track__trace_updated_with_prompts__happy_flow(fake_backend):
     prompts = [
         prompt.Prompt.from_fern_prompt_version(
