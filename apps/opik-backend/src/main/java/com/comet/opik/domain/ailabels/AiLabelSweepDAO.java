@@ -78,9 +78,8 @@ class AiLabelSweepDAO {
                 ORDER BY workspace_id, project_id, id, last_updated_at DESC
                 LIMIT 1 BY workspace_id, project_id, id
             ),
-            -- Only traces the app logged (sdk, or unknown from before sources), as Logs and Topics count them: online
-            -- evaluator, experiment, playground and optimization traces are our own calls, and their summaries restate
-            -- the judge or task prompt.
+            -- Only traces a user logged (sdk, or unknown from before sources), as Logs and Topics count them. The rest
+            -- are the app's own calls, such as online evaluation judges, and their summaries restate our prompts.
             eligible AS (
                 SELECT workspace_id, project_id, id, created_at
                 FROM latest_traces
