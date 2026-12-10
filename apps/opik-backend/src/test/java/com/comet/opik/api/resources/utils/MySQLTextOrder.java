@@ -4,6 +4,7 @@ import lombok.experimental.UtilityClass;
 
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.stream.Collectors;
 
 /**
  * The order MySQL's case-insensitive utf8mb4 collations (utf8mb4_0900_ai_ci, utf8mb4_unicode_ci) give the random
@@ -21,10 +22,11 @@ public class MySQLTextOrder {
             (String text) -> text.replace('_', '\u0000'), String.CASE_INSENSITIVE_ORDER);
 
     /**
-     * Tags are stored as a JSON array in a MEDIUMTEXT column and sorted as that text. The stored array and
-     * {@code toString()} list the tags in the same order, and the first tag decides, so comparing the
-     * {@code toString()} forms in {@link #TEXT} order gives the server's order. Only for non-empty sets: MySQL sorts
-     * {@code []} after {@code ["..."]}, and {@code toString()} puts it first. Podam never generates empty sets.
+     * Tags are stored as a JSON array in a MEDIUMTEXT column and sorted as that text, so they are compared as the same
+     * JSON text ({@code ["a","b"]}, in iteration order). Its quote, comma and bracket sort in {@link #TEXT} as they do
+     * in the collations, which {@code toString()} does not: {@code [ab1]} sorts before {@code [ab]}, and {@code []}
+     * first.
      */
-    public static final Comparator<Collection<String>> TAGS = Comparator.comparing(Object::toString, TEXT);
+    public static final Comparator<Collection<String>> TAGS = Comparator.comparing(
+            tags -> tags.stream().map(tag -> "\"" + tag + "\"").collect(Collectors.joining(",", "[", "]")), TEXT);
 }
