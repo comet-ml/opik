@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPrice } from "./format";
+import { formatPrice, typeTagVariantOf } from "./format";
 
 describe("formatPrice", () => {
   it("groups thousands and keeps two to four decimals from $1 up", () => {
@@ -26,5 +26,15 @@ describe("formatPrice", () => {
   it("returns nothing for a missing price", () => {
     expect(formatPrice(undefined)).toBeUndefined();
     expect(formatPrice("")).toBeUndefined();
+  });
+});
+
+describe("typeTagVariantOf", () => {
+  it("colours each catalog type, and a type a newer backend adds like a default", () => {
+    expect(
+      ["default", "override", "custom", "alias", "shared"].map(
+        typeTagVariantOf,
+      ),
+    ).toEqual(["gray", "yellow", "green", "blue", "gray"]);
   });
 });

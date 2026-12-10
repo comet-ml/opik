@@ -22,6 +22,7 @@ export type ColumnsButtonProps<TColumnData> = {
   excludeFromSelectAll?: string[];
   layout?: "icon" | "labeled";
   size?: ButtonProps["size"];
+  tooltip?: string;
 };
 
 const ColumnsButton = <TColumnData,>({
@@ -34,6 +35,7 @@ const ColumnsButton = <TColumnData,>({
   excludeFromSelectAll = [],
   layout = "icon",
   size = "sm",
+  tooltip,
 }: ColumnsButtonProps<TColumnData>) => {
   const { selectedCount, totalCount } = useColumnsCount({
     columns,
@@ -44,7 +46,9 @@ const ColumnsButton = <TColumnData,>({
 
   return (
     <DropdownMenu>
-      <TooltipWrapper content={layout === "icon" ? "Columns" : undefined}>
+      <TooltipWrapper
+        content={tooltip ?? (layout === "icon" ? "Columns" : undefined)}
+      >
         <DropdownMenuTrigger asChild>
           {layout === "labeled" ? (
             <Button

@@ -1,4 +1,9 @@
-import { CatalogType, canonicalPrice, isDecimal } from "@/lib/model-prices";
+import {
+  CatalogType,
+  canonicalPrice,
+  isCatalogType,
+  isDecimal,
+} from "@/lib/model-prices";
 import { TagProps } from "@/ui/tag";
 
 export const PRICE_UNIT_SUFFIX = "/1M tok";
@@ -37,3 +42,6 @@ export const TYPE_TAG_VARIANT: Record<CatalogType, TagProps["variant"]> = {
   custom: "green",
   alias: "blue",
 };
+
+export const typeTagVariantOf = (type: string): TagProps["variant"] =>
+  isCatalogType(type) ? TYPE_TAG_VARIANT[type] : TYPE_TAG_VARIANT.default;
