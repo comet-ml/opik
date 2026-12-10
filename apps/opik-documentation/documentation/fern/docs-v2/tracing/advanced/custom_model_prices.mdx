@@ -16,13 +16,10 @@ The price list belongs to the organization, so every workspace in it uses the sa
 how you run Opik:
 
 - **Opik Cloud and Enterprise deployments**: organization admins manage the list in the
-  [Admin Dashboard](/administration/admin-dashboard/overview), on the **Opik cost center** page. The page is in beta
-  and may not show for your organization yet.
+  [Admin Dashboard](/administration/admin-dashboard/overview), on the **Opik cost center** page. The page is in beta:
+  if it doesn't show for your organization yet, contact your Comet account team to turn it on.
 - **Self-hosted Opik**: open **Configuration** and pick the **Cost center** tab. Everyone can edit the list. The tab
   only shows once custom prices are turned on, see [Self-hosted Opik](#self-hosted-opik).
-
-{/* TODO(sasha): confirm the beta wording for the Opik cost center page, and what an organization that doesn't have it
-yet should do. */}
 
 Each row prices one model, either on one provider or on any provider, in one of two ways:
 
@@ -121,10 +118,9 @@ curl -X POST "https://www.comet.com/opik/api/v1/private/model-prices/resolve" \
 
 ## Self-hosted Opik
 
-Custom model prices are off by default. To turn them on, set `TOGGLE_MODEL_PRICES_ENABLED=true` on the Opik backend
-and restart it. While they're off, the endpoints above return `503` and the Cost center tab isn't shown.
-
-{/* TODO(sasha): name the first Opik release that ships the Cost center with #9816 and #10097, once it's cut. */}
+Custom model prices need Opik 2.4.11 or later, and are off by default. To turn them on, set
+`TOGGLE_MODEL_PRICES_ENABLED=true` on the Opik backend and restart it. While they're off, the endpoints above return
+`503` and the Cost center tab isn't shown.
 
 ## Next steps
 
