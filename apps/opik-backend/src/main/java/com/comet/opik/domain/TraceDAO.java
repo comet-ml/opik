@@ -5787,8 +5787,7 @@ class TraceDAOImpl implements TraceDAO {
 
     @Override
     public Flux<Trace> search(int limit, @NonNull TraceSearchCriteria criteria) {
-        return asyncTemplate.stream(connection -> findTraceStream(limit, criteria, connection))
-                .flatMap(result -> mapToDto(result, Set.of()))
+        return streamTraces(limit, criteria)
                 .buffer(limit > 100 ? limit / 2 : limit)
                 .concatWith(Mono.just(List.of()))
                 .flatMap(Flux::fromIterable)
@@ -5797,9 +5796,13 @@ class TraceDAOImpl implements TraceDAO {
 
     @Override
     public Flux<Trace> searchUnbuffered(int limit, @NonNull TraceSearchCriteria criteria) {
-        return asyncTemplate.stream(connection -> findTraceStream(limit, criteria, connection))
-                .flatMap(result -> mapToDto(result, Set.of()))
+        return streamTraces(limit, criteria)
                 .onErrorResume(ErrorUtils::isMalformedJsonPath, e -> Flux.empty());
+    }
+
+    private Flux<Trace> streamTraces(int limit, TraceSearchCriteria criteria) {
+        return asyncTemplate.stream(connection -> findTraceStream(limit, criteria, connection))
+                .flatMap(result -> mapToDto(result, Set.of()));
     }
 
     @Override

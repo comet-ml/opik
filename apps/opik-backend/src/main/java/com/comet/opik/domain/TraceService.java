@@ -934,16 +934,17 @@ class TraceServiceImpl implements TraceService {
 
     @Override
     public Flux<Trace> search(int limit, @NonNull TraceSearchCriteria criteria) {
-        return findProjectAndVerifyVisibility(criteria)
-                .flatMapMany(it -> dao.search(limit, it)
-                        .concatMap(trace -> attachmentReinjectorService.reinjectAttachments(trace,
-                                !it.stripAttachments())));
+        return search(criteria, it -> dao.search(limit, it));
     }
 
     @Override
     public Flux<Trace> searchUnbuffered(int limit, @NonNull TraceSearchCriteria criteria) {
+        return search(criteria, it -> dao.searchUnbuffered(limit, it));
+    }
+
+    private Flux<Trace> search(TraceSearchCriteria criteria, Function<TraceSearchCriteria, Flux<Trace>> read) {
         return findProjectAndVerifyVisibility(criteria)
-                .flatMapMany(it -> dao.searchUnbuffered(limit, it)
+                .flatMapMany(it -> read.apply(it)
                         .concatMap(trace -> attachmentReinjectorService.reinjectAttachments(trace,
                                 !it.stripAttachments())));
     }
