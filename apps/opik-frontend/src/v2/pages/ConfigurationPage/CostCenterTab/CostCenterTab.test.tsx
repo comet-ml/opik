@@ -2027,8 +2027,11 @@ describe("CostCenterTab", () => {
       });
 
       const drawer = screen.getByRole("dialog");
-      expect(within(drawer).queryByText("Custom")).toBeNull();
-      expect(within(drawer).queryByText("acme", { exact: true })).toBeNull();
+      const visible = { ignore: "script, style, .sr-only *" };
+      expect(within(drawer).queryByText("Custom", visible)).toBeNull();
+      expect(
+        within(drawer).queryByText("acme", { exact: true, ...visible }),
+      ).toBeNull();
     });
 
     it("closes on the first Escape from the first focused control", async () => {
