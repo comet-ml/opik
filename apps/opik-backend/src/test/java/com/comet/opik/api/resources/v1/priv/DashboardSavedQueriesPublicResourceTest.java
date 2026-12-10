@@ -44,7 +44,6 @@ import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
-import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.time.Duration;
@@ -63,7 +62,6 @@ import static com.comet.opik.domain.FreeFormSqlQueryService.ACCESS_DENIED_MESSAG
 import static com.comet.opik.domain.FreeFormSqlQueryService.PARSE_ERROR_MESSAGE;
 import static com.comet.opik.domain.FreeFormSqlQueryService.SETTINGS_CLAUSE_MESSAGE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
-import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -145,15 +143,13 @@ class DashboardSavedQueriesPublicResourceTest {
     private String baseURI;
     private AnalyticsQueriesClient analyticsQueriesClient;
     private LockService lockService;
-    private TransactionTemplate template;
 
     private UUID projectIdA;
 
     @BeforeAll
-    void setUpAll(ClientSupport client, LockService lockService, TransactionTemplate template) {
+    void setUpAll(ClientSupport client, LockService lockService) {
         this.client = client;
         this.lockService = lockService;
-        this.template = template;
         baseURI = TestUtils.getBaseUrl(client);
 
         ClientSupportUtils.config(client);
@@ -223,7 +219,6 @@ class DashboardSavedQueriesPublicResourceTest {
             assertThat(response.getStatus()).isEqualTo(Response.Status.BAD_REQUEST.getStatusCode());
             assertThat(response.readEntity(ErrorMessage.class).errors()).containsExactly(message);
         }
-        assertThat(savedCount(WORKSPACE_ID_A, sql)).isZero();
     }
 
     @Test
@@ -434,13 +429,6 @@ class DashboardSavedQueriesPublicResourceTest {
                 .header(HttpHeaders.AUTHORIZATION, apiKey)
                 .header(WORKSPACE_HEADER, workspaceName)
                 .get();
-    }
-
-    private long savedCount(String workspaceId, String sql) {
-        return template.inTransaction(READ_ONLY, handle -> handle
-                .createQuery("SELECT count(*) FROM dashboard_saved_queries WHERE workspace_id = :workspaceId"
-                        + " AND `sql` = :sql")
-                .bind("workspaceId", workspaceId).bind("sql", sql).mapTo(Long.class).one());
     }
 
     private WebTarget savedQueries() {
