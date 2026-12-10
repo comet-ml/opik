@@ -7,6 +7,7 @@ import com.comet.opik.api.ReportPreference;
 import com.comet.opik.domain.OllieReportDAO.WorkspacePendingCount;
 import com.comet.opik.infrastructure.ReportGenerationConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
@@ -164,7 +165,10 @@ public class ReportService {
         orchestratorClient.triggerReportGeneration(
                 reportId.toString(), projectId.toString(), projectName,
                 workspaceName, customPrompt,
-                reason -> markReportFailed(reportId, workspaceId, workspaceName, projectId, reason));
+                // Called on the HTTP client's thread; the write blocks, so it gets its own hop
+                reason -> Offload.blocking(() -> markReportFailed(reportId, workspaceId, workspaceName, projectId,
+                        reason))
+                        .subscribe(null, error -> log.error("Failed to mark report '{}' as failed", reportId, error)));
 
         triggeredCounter.add(1, Attributes.of(
                 WORKSPACE_ID_KEY, workspaceId,
