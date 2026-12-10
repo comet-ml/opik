@@ -54,9 +54,9 @@ import { getDashboardLink } from "@/lib/dashboard/utils";
 const DashboardFormSchema = z.object({
   name: z
     .string()
+    .trim()
     .min(1, "Name is required")
-    .max(100, "Name must be less than 100 characters")
-    .trim(),
+    .max(100, "Name must be less than 100 characters"),
   description: z
     .string()
     .max(255, "Description must be less than 255 characters")

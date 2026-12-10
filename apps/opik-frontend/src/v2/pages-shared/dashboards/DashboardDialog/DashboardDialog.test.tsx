@@ -169,4 +169,14 @@ describe("DashboardDialog", () => {
     expect(setOpen).not.toHaveBeenCalledWith(false);
     expect(navigate).not.toHaveBeenCalled();
   });
+
+  it("rejects a name of only spaces before saving", async () => {
+    const post = vi.spyOn(api, "post");
+
+    renderDialog({});
+    fillAndSubmit("   ", "", "Create dashboard");
+
+    expect(await screen.findByText("Name is required")).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
 });

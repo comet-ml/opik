@@ -36,7 +36,7 @@ export const WIDGET_CATALOGUE: WidgetCatalogueEntry[] = [
     label: "Line chart",
     description: "Visualize trends in project metrics over time.",
     icon: ChartLine,
-    tagClassName: "bg-[#22d3ee]",
+    tagClassName: "bg-cyan-400",
   },
   {
     id: "traces-bar",
@@ -46,7 +46,7 @@ export const WIDGET_CATALOGUE: WidgetCatalogueEntry[] = [
     label: "Bar chart",
     description: "Compare project metrics across groups.",
     icon: ChartBarBig,
-    tagClassName: "bg-[#ec4899]",
+    tagClassName: "bg-pink-500",
   },
   {
     id: "traces-single-metric",
@@ -55,7 +55,7 @@ export const WIDGET_CATALOGUE: WidgetCatalogueEntry[] = [
     label: "Single metric",
     description: "Highlight key project numbers at a glance.",
     icon: Hash,
-    tagClassName: "bg-[#a3e635]",
+    tagClassName: "bg-lime-400",
   },
   {
     id: "experiments-line",
@@ -65,7 +65,7 @@ export const WIDGET_CATALOGUE: WidgetCatalogueEntry[] = [
     label: "Line chart",
     description: "Visualize experiment metrics over time or across runs.",
     icon: ChartLine,
-    tagClassName: "bg-[#22d3ee]",
+    tagClassName: "bg-cyan-400",
   },
   {
     id: "experiments-bar",
@@ -75,7 +75,7 @@ export const WIDGET_CATALOGUE: WidgetCatalogueEntry[] = [
     label: "Bar chart",
     description: "Compare experiment metrics side by side across runs.",
     icon: ChartBarBig,
-    tagClassName: "bg-[#ec4899]",
+    tagClassName: "bg-pink-500",
   },
   {
     id: "experiments-radar",
@@ -95,7 +95,7 @@ export const WIDGET_CATALOGUE: WidgetCatalogueEntry[] = [
     description:
       "Rank and compare experiments across multiple metrics in a sortable table.",
     icon: Trophy,
-    tagClassName: "bg-[#14b8a6]",
+    tagClassName: "bg-teal-500",
   },
   {
     id: "text-markdown",
