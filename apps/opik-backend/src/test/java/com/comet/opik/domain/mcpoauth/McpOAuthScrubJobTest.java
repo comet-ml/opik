@@ -18,6 +18,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.redisson.api.RedissonReactiveClient;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -84,14 +85,20 @@ class McpOAuthScrubJobTest {
                         .build());
     }
 
+    /** McpOAuthScrubJob's lock: a run holds it until mcpOAuth.scrubLockTimeout (5 min in config-test) expires. */
+    private static final String SCRUB_LOCK = "mcp_oauth_scrub:lock";
+
     private TransactionTemplate transactionTemplate;
     private McpOAuthScrubJob job;
+    private RedissonReactiveClient redisClient;
     private OAuthResourceClient oauthClient;
 
     @BeforeAll
-    void setUpAll(ClientSupport clientSupport, TransactionTemplate transactionTemplate, McpOAuthScrubJob job) {
+    void setUpAll(ClientSupport clientSupport, TransactionTemplate transactionTemplate, McpOAuthScrubJob job,
+            RedissonReactiveClient redisClient) {
         this.transactionTemplate = transactionTemplate;
         this.job = job;
+        this.redisClient = redisClient;
         this.oauthClient = new OAuthResourceClient(
                 clientSupport, TestUtils.getBaseUrl(clientSupport), REDIRECT_URI, RESOURCE_URI);
     }
@@ -109,6 +116,10 @@ class McpOAuthScrubJobTest {
         Awaitility.await().atMost(10, TimeUnit.SECONDS).pollInterval(100, TimeUnit.MILLISECONDS)
                 .until(() -> isExpired(fetchCodeExpiry(codeHash)) && isExpired(fetchTokenExpiry(accessHash)));
 
+        // The app's own schedule (every 5 minutes on the clock) runs the job too, and that run keeps the lock until it
+        // expires. When a 5-minute mark falls between the app start and this call, the call below finds the lock held
+        // and does nothing. Released here so the call under test is the one that scrubs.
+        redisClient.getPermitExpirableSemaphore(SCRUB_LOCK).delete().block();
         job.doJob(null);
 
         Awaitility.await().atMost(10, TimeUnit.SECONDS).pollInterval(100, TimeUnit.MILLISECONDS).untilAsserted(() -> {

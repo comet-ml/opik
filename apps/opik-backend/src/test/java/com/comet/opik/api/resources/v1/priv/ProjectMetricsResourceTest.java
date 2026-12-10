@@ -1433,8 +1433,9 @@ class ProjectMetricsResourceTest {
 
             List<Trace> traceForFilter = createTraces(projectName, subtract(marker, TIME_BUCKET_3, interval), 1,
                     startTime, endTime);
+            // At least 1 ms past the filter trace's end: with 0 the END_TIME EQUAL case would match these 5 too.
             List<Trace> tracesMinus3 = createTraces(projectName, subtract(marker, TIME_BUCKET_3, interval), 5, null,
-                    endTime.plusMillis(RANDOM.nextInt(50)));
+                    endTime.plusMillis(RANDOM.nextInt(1, 50)));
 
             List<BigDecimal> durationsTraceForFilter = calculateQuantiles(traceForFilter);
             List<BigDecimal> durationsMinus3 = calculateQuantiles(tracesMinus3);
@@ -4163,8 +4164,9 @@ class ProjectMetricsResourceTest {
 
             List<Trace> traceForFilter = createTracesWithDuration(projectName,
                     subtract(marker, TIME_BUCKET_3, interval), 1, startTime, endTime);
+            // At least 1 ms past the filter trace's end: with 0 the END_TIME EQUAL case would match these 5 too.
             List<Trace> tracesMinus3 = createTracesWithDuration(projectName,
-                    subtract(marker, TIME_BUCKET_3, interval), 5, null, endTime.plusMillis(RANDOM.nextInt(50)));
+                    subtract(marker, TIME_BUCKET_3, interval), 5, null, endTime.plusMillis(RANDOM.nextInt(1, 50)));
 
             BigDecimal avgFiltered = calcAvgDuration(traceForFilter);
             BigDecimal avgOthers = calcAvgDuration(tracesMinus3);

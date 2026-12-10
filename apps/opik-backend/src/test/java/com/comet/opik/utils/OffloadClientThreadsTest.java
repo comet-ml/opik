@@ -27,8 +27,17 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URI;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -50,6 +59,7 @@ class OffloadClientThreadsTest {
 
     private final ClickHouseContainer clickHouse = ClickHouseContainerUtils.newClickHouseContainer();
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
+    private final ReplyGate replies = new ReplyGate();
 
     private ConnectionFactory connectionFactory;
     private Client clickHouseClient;
@@ -63,15 +73,21 @@ class OffloadClientThreadsTest {
     }
 
     @BeforeAll
-    void setUpAll() {
+    void setUpAll() throws IOException {
         Startables.deepStart(clickHouse, redis).join();
 
+        // Every client talks to its server through the gate, which forwards bytes as they are and is open unless a
+        // test holds it
         var factory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouse, "default");
+        factory.setHost(ReplyGate.HOST);
+        factory.setPort(replies.forward(clickHouse.getHost(), clickHouse.getMappedPort(8123)));
         connectionFactory = factory.build();
         clickHouseClient = factory.buildClient();
 
+        var redisUri = URI.create(redis.getRedisURI());
         var redisConfig = new RedisConfig();
-        redisConfig.setSingleNodeUrl(redis.getRedisURI());
+        redisConfig.setSingleNodeUrl("redis://%s:%d".formatted(ReplyGate.HOST,
+                replies.forward(redisUri.getHost(), redisUri.getPort())));
         redissonClient = Redisson.create(redisConfig.build());
         redisClient = redissonClient.reactive();
         redisClient.getBucket(redisKey).set(RandomStringUtils.secure().nextAlphanumeric(10)).block();
@@ -81,6 +97,7 @@ class OffloadClientThreadsTest {
     void tearDownAll() {
         clickHouseClient.close();
         redissonClient.shutdown();
+        replies.close();
     }
 
     Stream<Arguments> stepAfterClientReply() {
@@ -109,9 +126,9 @@ class OffloadClientThreadsTest {
     void stepAfterClientReply(String name, Supplier<Mono<?>> reply, Function<Callable<String>, Mono<String>> offload,
             Pools expected) {
         var actual = Pools.builder()
-                .reply(reply.get().map(__ -> OffloadTest.pool()).block())
-                .withoutOffload(reply.get().flatMap(__ -> Mono.fromCallable(OffloadTest::pool)).block())
-                .withOffload(reply.get().flatMap(__ -> offload.apply(OffloadTest::pool)).block())
+                .reply(afterSubscription(reply.get().map(__ -> OffloadTest.pool())))
+                .withoutOffload(afterSubscription(reply.get().flatMap(__ -> Mono.fromCallable(OffloadTest::pool))))
+                .withOffload(afterSubscription(reply.get().flatMap(__ -> offload.apply(OffloadTest::pool))))
                 .build();
 
         assertThat(actual).isEqualTo(expected);
@@ -179,6 +196,25 @@ class OffloadClientThreadsTest {
         assertThat(resumed.getName()).startsWith("offload-request-");
     }
 
+    /**
+     * Subscribes {@code chain} while the servers' replies are held back, then lets them through. The client
+     * registers its callback right after sending, on the subscribing thread; a reply already in by then runs the next
+     * step on that thread instead of the client's ({@code main} when a fast local Redis beats a descheduled test
+     * thread). Held, the reply can only arrive once the callback is in place, so the pools below are the clients' own
+     * on every run.
+     */
+    private <T> T afterSubscription(Mono<T> chain) {
+        CompletableFuture<T> result;
+        replies.hold();
+        try {
+            // Subscribes now, on this thread: every client here registers its reply callback before returning
+            result = chain.toFuture();
+        } finally {
+            replies.release();
+        }
+        return result.orTimeout(30, TimeUnit.SECONDS).join();
+    }
+
     private Pools expected(String reply, String withOffload) {
         return Pools.builder().reply(reply).withoutOffload(reply).withOffload(withOffload).build();
     }
@@ -194,5 +230,87 @@ class OffloadClientThreadsTest {
 
     private Mono<Long> clickHouseV2Query() {
         return AsyncUtils.usingClickHouseFuture(() -> clickHouseClient.query("SELECT 1"), QueryResponse::getReadRows);
+    }
+
+    /**
+     * Forwards local ports to the test's servers and, while held, keeps every byte a server sends until released.
+     * Requests pass straight through. Only when a reply reaches the client changes; the client's threads are its own.
+     */
+    private static final class ReplyGate implements AutoCloseable {
+
+        static final String HOST = InetAddress.getLoopbackAddress().getHostAddress();
+
+        private final List<AutoCloseable> sockets = new CopyOnWriteArrayList<>();
+        private volatile CountDownLatch open = new CountDownLatch(0);
+
+        /** Starts forwarding a new local port to {@code host:port} and returns that port. */
+        int forward(String host, int port) throws IOException {
+            var listener = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+            sockets.add(listener);
+            Thread.ofVirtual().name("reply-gate-accept").start(() -> accept(listener, host, port));
+            return listener.getLocalPort();
+        }
+
+        void hold() {
+            open = new CountDownLatch(1);
+        }
+
+        void release() {
+            open.countDown();
+        }
+
+        private void accept(ServerSocket listener, String host, int port) {
+            while (!listener.isClosed()) {
+                try {
+                    var client = listener.accept();
+                    Socket server;
+                    try {
+                        server = new Socket(host, port);
+                    } catch (IOException exception) {
+                        client.close();
+                        throw exception;
+                    }
+                    client.setTcpNoDelay(true);
+                    server.setTcpNoDelay(true);
+                    sockets.add(client);
+                    sockets.add(server);
+                    Thread.ofVirtual().name("reply-gate-request").start(() -> pump(client, server, false));
+                    Thread.ofVirtual().name("reply-gate-reply").start(() -> pump(server, client, true));
+                } catch (IOException exception) {
+                    // The listener was closed, or the server refused: the client sees its connection fail
+                }
+            }
+        }
+
+        private void pump(Socket from, Socket to, boolean gated) {
+            var buffer = new byte[8192];
+            try (from; to) {
+                int read;
+                while ((read = from.getInputStream().read(buffer)) >= 0) {
+                    // Capped, so a client that waits for a reply before subscribe returns fails instead of hanging
+                    if (gated) {
+                        open.await(10, TimeUnit.SECONDS);
+                    }
+                    to.getOutputStream().write(buffer, 0, read);
+                    to.getOutputStream().flush();
+                }
+            } catch (IOException exception) {
+                // One side closed: closing both ends the other direction too
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        @Override
+        public void close() {
+            release();
+            sockets.forEach(socket -> {
+                try {
+                    socket.close();
+                } catch (Exception exception) {
+                    // Already closed
+                }
+            });
+        }
     }
 }
