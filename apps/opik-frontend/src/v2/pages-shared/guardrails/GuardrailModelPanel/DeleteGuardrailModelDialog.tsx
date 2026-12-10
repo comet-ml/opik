@@ -10,39 +10,34 @@ type DeleteGuardrailModelDialogProps = {
   model: GuardrailModel;
   open: boolean;
   setOpen: (open: boolean) => void;
-  onDeleted?: () => void;
+  onConfirmed?: () => void;
 };
 
 const DeleteGuardrailModelDialog: React.FunctionComponent<
   DeleteGuardrailModelDialogProps
-> = ({ model, open, setOpen, onDeleted }) => {
+> = ({ model, open, setOpen, onConfirmed }) => {
   const { toast } = useToast();
-  const { mutate } = useGuardrailModelDeleteMutation();
+  const { mutateAsync } = useGuardrailModelDeleteMutation();
 
-  const handleConfirm = useCallback(() => {
-    mutate(
-      { modelId: model.id },
-      {
-        onSuccess: () => {
-          toast({
-            title: "Model deleted",
-            description: `"${model.name}" and its training data have been removed.`,
-          });
-          onDeleted?.();
-        },
-        onError: (error) => {
-          toast({
-            title: "Model could not be deleted",
-            description: getApiErrorMessage(
-              error,
-              "Failed to delete the model",
-            ),
-            variant: "destructive",
-          });
-        },
-      },
-    );
-  }, [mutate, model, onDeleted, toast]);
+  // The caller may close what it is in before the request ends, so the outcome is awaited here
+  // rather than handed to mutate callbacks that an unmounted dialog would drop.
+  const handleConfirm = useCallback(async () => {
+    onConfirmed?.();
+    try {
+      await mutateAsync({ modelId: model.id });
+    } catch (error) {
+      toast({
+        title: "Model could not be deleted",
+        description: getApiErrorMessage(error, "Failed to delete the model"),
+        variant: "destructive",
+      });
+      return;
+    }
+    toast({
+      title: "Model deleted",
+      description: `"${model.name}" and its training data have been removed.`,
+    });
+  }, [mutateAsync, model, onConfirmed, toast]);
 
   return (
     <ConfirmDialog

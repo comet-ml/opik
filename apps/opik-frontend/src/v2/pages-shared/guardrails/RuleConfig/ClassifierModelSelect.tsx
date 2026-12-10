@@ -1,5 +1,7 @@
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useId, useMemo } from "react";
 import { Link } from "@tanstack/react-router";
+import { HttpStatusCode } from "axios";
+import get from "lodash/get";
 import { ArrowUpRight, Plus } from "lucide-react";
 
 import { Description } from "@/ui/description";
@@ -19,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
 import useAppStore from "@/store/AppStore";
 import useGuardrailModelsList from "@/api/guardrail-models/useGuardrailModelsList";
+import useGuardrailModelById from "@/api/guardrail-models/useGuardrailModelById";
 import { buildModelOptions } from "@/lib/guardrail-models";
 import {
   GUARDRAILS_ACTION_PARAM,
@@ -39,13 +42,29 @@ const ClassifierModelSelect: React.FunctionComponent<
 > = ({ value, error, onChange }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
 
-  const { data, isSuccess, refetch } = useGuardrailModelsList({
-    workspaceName,
-    usableOnly: true,
-    page: 1,
-    size: MODELS_PAGE_SIZE,
-  });
+  const triggerId = useId();
+  const { data, isPending, isError, isSuccess, refetch } =
+    useGuardrailModelsList({
+      workspaceName,
+      usableOnly: true,
+      page: 1,
+      size: MODELS_PAGE_SIZE,
+    });
   const models = useMemo(() => data?.content ?? [], [data?.content]);
+
+  // A rule's model missing from the ready ones is looked up by id, to name it or to say it is gone.
+  const isSavedModelListed = models.some((model) => model.id === value);
+  const { data: savedModel, error: savedModelError } = useGuardrailModelById(
+    { modelId: value },
+    {
+      enabled: Boolean(value) && isSuccess && !isSavedModelListed,
+      retry: false,
+    },
+  );
+  const isSavedModelDeleted =
+    get(savedModelError, ["response", "status"]) === HttpStatusCode.NotFound;
+  const savedModelLabel =
+    savedModel?.name ?? (isSavedModelDeleted ? "Deleted model" : undefined);
 
   // Refetched on open: members come back here after fine-tuning a model in another tab.
   const handleOpenChange = useCallback(
@@ -58,8 +77,8 @@ const ClassifierModelSelect: React.FunctionComponent<
   // `isSuccess` separates "this workspace has no usable model" from "the list has not answered";
   // only the first justifies calling the rule's model unavailable.
   const options = useMemo(
-    () => buildModelOptions(models, value, isSuccess),
-    [models, value, isSuccess],
+    () => buildModelOptions(models, value, isSuccess, savedModelLabel),
+    [models, value, isSuccess, savedModelLabel],
   );
   const selectedModel = models.find((model) => model.id === value);
   const isUnavailable = Boolean(
@@ -68,13 +87,14 @@ const ClassifierModelSelect: React.FunctionComponent<
 
   return (
     <div className="grid w-full gap-1">
-      <Label>Fine-tuned model</Label>
+      <Label htmlFor={triggerId}>Fine-tuned model</Label>
       <Select
         value={value}
         onValueChange={onChange}
         onOpenChange={handleOpenChange}
       >
         <SelectTrigger
+          id={triggerId}
           className={cn((error || isUnavailable) && FORM_ERROR_FIELD_CLASS)}
         >
           <SelectValue placeholder="Select a model" />
@@ -82,10 +102,27 @@ const ClassifierModelSelect: React.FunctionComponent<
         <SelectContent className="p-0">
           <div className="flex flex-col">
             <div className="flex-1 overflow-y-auto py-1">
-              {options.length === 0 && (
+              {isPending ? (
                 <div className="comet-body-s px-3 py-2 text-muted-slate">
-                  No model has completed its training yet.
+                  Loading models…
                 </div>
+              ) : isError ? (
+                <div className="comet-body-s px-3 py-2 text-muted-slate">
+                  Models could not be loaded.{" "}
+                  <button
+                    type="button"
+                    className="text-primary hover:underline"
+                    onClick={() => refetch()}
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : (
+                options.length === 0 && (
+                  <div className="comet-body-s px-3 py-2 text-muted-slate">
+                    No model is ready yet.
+                  </div>
+                )
               )}
               {options.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
@@ -131,8 +168,8 @@ const ClassifierModelSelect: React.FunctionComponent<
             {selectedModel.config.prompt}
           </p>
           <Description className="mt-1 block">
-            Asked as it is by this model. Edit it on the Models tab; the change
-            applies to every rule that uses the model.
+            Edit it on the Models tab; the change applies to every rule that
+            uses the model.
           </Description>
         </div>
       )}
@@ -140,12 +177,15 @@ const ClassifierModelSelect: React.FunctionComponent<
         <FormErrorSkeleton>{error}</FormErrorSkeleton>
       ) : isUnavailable ? (
         <FormErrorSkeleton>
-          This model is gone or has no completed training; pick another one.
+          {savedModel
+            ? "This model has no completed run; pick another one."
+            : isSavedModelDeleted
+              ? "This model was deleted; pick another one."
+              : "This model is not available; pick another one."}
         </FormErrorSkeleton>
       ) : (
         <Description>
-          The check asks the model&apos;s own prompt, set on the Models tab.
-          Only models with a completed training are listed.
+          Only ready models, with a completed run, are listed.
         </Description>
       )}
     </div>

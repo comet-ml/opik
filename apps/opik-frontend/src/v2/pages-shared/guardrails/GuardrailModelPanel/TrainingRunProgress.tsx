@@ -51,11 +51,12 @@ const TrainingRunProgress: React.FunctionComponent<
 > = ({ run, isRetrain, className }) => {
   const steps = getTrainingRunSteps(run);
   const dataset = formatTrainingDataset(run.metadata?.dataset);
+  const activeStep = steps.find((step) => step.status === "active");
 
   return (
     <div className={cn("rounded-md border border-border", className)}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-3">
-        <h2 className="comet-title-xs">Current training</h2>
+        <h2 className="comet-title-xs">Current run</h2>
         {run.attempt > 1 && (
           <span className="comet-body-xs text-light-slate">
             Attempt {run.attempt}
@@ -66,6 +67,9 @@ const TrainingRunProgress: React.FunctionComponent<
         </span>
       </div>
 
+      <span className="sr-only" role="status">
+        {activeStep ? getStepTitle(activeStep, isRetrain) : ""}
+      </span>
       <ol className="flex flex-col gap-2.5 px-4 py-3">
         {steps.map((step) => (
           <li

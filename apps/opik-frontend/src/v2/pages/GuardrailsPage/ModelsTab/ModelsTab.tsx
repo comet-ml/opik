@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
 import { ColumnSort } from "@tanstack/react-table";
 import {
+  BooleanParam,
   JsonParam,
   NumberParam,
   StringParam,
@@ -11,8 +12,6 @@ import useLocalStorageState from "use-local-storage-state";
 import { Plus } from "lucide-react";
 
 import { Button } from "@/ui/button";
-import { useToast } from "@/ui/use-toast";
-import { getApiErrorMessage } from "@/lib/api-error";
 import { Label } from "@/ui/label";
 import {
   Select,
@@ -28,8 +27,8 @@ import { usePermissions } from "@/contexts/PermissionsContext";
 import NoData from "@/shared/NoData/NoData";
 import PageEmptyState from "@/shared/PageEmptyState/PageEmptyState";
 import { buildDocsUrl } from "@/v2/lib/utils";
-import emptyAlertsLightUrl from "/images/empty-alerts-light.svg";
-import emptyAlertsDarkUrl from "/images/empty-alerts-dark.svg";
+import emptyModelsLightUrl from "/images/empty-optimization-studio-light.svg";
+import emptyModelsDarkUrl from "/images/empty-optimization-studio-dark.svg";
 import DataTable from "@/shared/DataTable/DataTable";
 import DataTableNoMatchingData from "@/shared/DataTableNoData/DataTableNoMatchingData";
 import DataTablePagination from "@/shared/DataTablePagination/DataTablePagination";
@@ -49,6 +48,7 @@ import {
 } from "@/types/guardrails";
 import useGuardrailModelsList from "@/api/guardrail-models/useGuardrailModelsList";
 import useGuardrailModelById from "@/api/guardrail-models/useGuardrailModelById";
+import { QueryConfig } from "@/api/api";
 import useGuardrailPoliciesList from "@/api/guardrail-policies/useGuardrailPoliciesList";
 import { isModelTraining } from "@/lib/guardrail-models";
 import {
@@ -59,6 +59,7 @@ import {
   GUARDRAILS_MODEL_PARAM,
   GUARDRAILS_TABS,
 } from "@/v2/constants/guardrails";
+import useOpenedEntityFromUrl from "@/v2/pages/GuardrailsPage/useOpenedEntityFromUrl";
 import useCreateActionOnArrival from "@/v2/pages/GuardrailsPage/useCreateActionOnArrival";
 import ModelStatusCell from "@/v2/pages/GuardrailsPage/ModelsTab/ModelStatusCell";
 import GuardrailModelRowActionsCell, {
@@ -97,20 +98,16 @@ const DEFAULT_COLUMNS_ORDER: string[] = [
 
 const RUN_STATUSES = Object.values(GUARDRAIL_TRAINING_RUN_STATUS);
 
+const useModelById = (modelId: string, options: QueryConfig<GuardrailModel>) =>
+  useGuardrailModelById({ modelId }, options);
+
 const ModelsTab: React.FunctionComponent = () => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
-  const { toast } = useToast();
   const {
     permissions: { canConfigureWorkspaceSettings },
   } = usePermissions();
 
   const [openCreatePanel, setOpenCreatePanel] = useState(false);
-
-  const [openedModelId, setOpenedModelId] = useQueryParam(
-    GUARDRAILS_MODEL_PARAM,
-    StringParam,
-    { updateType: "replaceIn" },
-  );
 
   // Its own parameters, so the two tabs' lists do not share a page or a search in the URL.
   const [search = "", setSearch] = useQueryParam("modelSearch", StringParam, {
@@ -119,11 +116,14 @@ const ModelsTab: React.FunctionComponent = () => {
   const [page = 1, setPage] = useQueryParam("modelPage", NumberParam, {
     updateType: "replaceIn",
   });
-  const [usableOnly = false, setUsableOnly] = useQueryParam(
+  const [usableOnly, setUsableOnly] = useQueryParam(
     "usableOnly",
-    StringParam,
+    BooleanParam,
     { updateType: "replaceIn" },
   );
+  // Read here as well as in useOpenedEntityFromUrl below: while a model is open, its panel is the
+  // one poller, and the table waits.
+  const [openedModelParam] = useQueryParam(GUARDRAILS_MODEL_PARAM, StringParam);
   const [runStatus, setRunStatus] = useQueryParam("runStatus", StringParam, {
     updateType: "replaceIn",
   });
@@ -158,7 +158,7 @@ const ModelsTab: React.FunctionComponent = () => {
         workspaceName,
         sorting: sortedColumns,
         search: search!,
-        usableOnly: usableOnly === "true",
+        usableOnly: Boolean(usableOnly),
         latestRunStatus,
         page: page!,
         size: size!,
@@ -166,7 +166,7 @@ const ModelsTab: React.FunctionComponent = () => {
       {
         placeholderData: keepPreviousData,
         refetchInterval: (query) =>
-          query.state.data?.content.some(isModelTraining)
+          !openedModelParam && query.state.data?.content.some(isModelTraining)
             ? GUARDRAIL_MODEL_POLL_INTERVAL
             : false,
       },
@@ -189,57 +189,17 @@ const ModelsTab: React.FunctionComponent = () => {
     [policiesData?.content],
   );
 
-  const modelOnPage = useMemo(
-    () => models.find((model) => model.id === openedModelId),
-    [models, openedModelId],
-  );
-
-  // Looked up by id only once the list has answered without it: a link to a model on another page,
-  // or filtered out, still opens.
-  const isModelLookupEnabled =
-    Boolean(openedModelId) && !isPending && !modelOnPage;
   const {
-    data: fetchedModel,
-    error: modelLookupError,
-    isFetching: isModelLookupFetching,
-  } = useGuardrailModelById(
-    { modelId: openedModelId! },
-    { enabled: isModelLookupEnabled },
-  );
-
-  // A link to a model that was deleted, or that failed to load, drops the id from the URL rather
-  // than leaving a panel that never opens. Only the lookup that just ran counts.
-  useEffect(() => {
-    if (!modelLookupError || !isModelLookupEnabled || isModelLookupFetching)
-      return;
-
-    setOpenedModelId(undefined);
-    toast({
-      title: "Model could not be opened",
-      description: getApiErrorMessage(
-        modelLookupError,
-        "Failed to load the model",
-      ),
-      variant: "destructive",
-    });
-  }, [
-    modelLookupError,
-    isModelLookupEnabled,
-    isModelLookupFetching,
-    setOpenedModelId,
-    toast,
-  ]);
-
-  // The last copy of the open model seen, so the panel stays while a refetch moves the model off
-  // this page; the panel reads the model by id itself while open.
-  const latestOpenedModel = modelOnPage ?? fetchedModel;
-  const [lastOpenedModel, setLastOpenedModel] = useState<GuardrailModel>();
-  useEffect(() => {
-    if (latestOpenedModel) setLastOpenedModel(latestOpenedModel);
-  }, [latestOpenedModel]);
-  const openedModel =
-    latestOpenedModel ??
-    (lastOpenedModel?.id === openedModelId ? lastOpenedModel : undefined);
+    openedId: openedModelId,
+    setOpenedId: setOpenedModelId,
+    opened: openedModel,
+  } = useOpenedEntityFromUrl({
+    param: GUARDRAILS_MODEL_PARAM,
+    entityName: "model",
+    pageItems: models,
+    isListPending: isPending,
+    useById: useModelById,
+  });
 
   const columnsDef: ColumnData<GuardrailModel>[] = useMemo(
     () => [
@@ -261,6 +221,7 @@ const ModelsTab: React.FunctionComponent = () => {
         label: "Status",
         type: COLUMN_TYPE.category,
         cell: ModelStatusCell as never,
+        size: 260,
       },
       {
         id: "description",
@@ -362,9 +323,7 @@ const ModelsTab: React.FunctionComponent = () => {
     [setOpenedModelId],
   );
 
-  const isFiltered = Boolean(
-    search || usableOnly === "true" || latestRunStatus,
-  );
+  const isFiltered = Boolean(search || usableOnly || latestRunStatus);
   const isTableLoading =
     isPending || (isPlaceholderData && models.length === 0);
   // Only a workspace with no models at all is empty: a filter can leave a page with none.
@@ -393,8 +352,8 @@ const ModelsTab: React.FunctionComponent = () => {
         </NoData>
       ) : isEmpty ? (
         <PageEmptyState
-          lightImageUrl={emptyAlertsLightUrl}
-          darkImageUrl={emptyAlertsDarkUrl}
+          lightImageUrl={emptyModelsLightUrl}
+          darkImageUrl={emptyModelsDarkUrl}
           title="No models yet"
           description={
             "A model answers one yes/no question about a text, trained on your own labelled examples,\nso a custom classifier rule can enforce your team's judgement rather than a general one."
@@ -437,12 +396,12 @@ const ModelsTab: React.FunctionComponent = () => {
             <Label className="flex cursor-pointer items-center gap-2 font-normal">
               <Switch
                 size="sm"
-                checked={usableOnly === "true"}
+                checked={Boolean(usableOnly)}
                 onCheckedChange={(checked) =>
-                  setUsableOnly(checked ? "true" : undefined)
+                  setUsableOnly(checked || undefined)
                 }
               />
-              <span className="comet-body-s">Active only</span>
+              <span className="comet-body-s">Ready only</span>
             </Label>
             <div className="flex flex-1 shrink-0 items-center justify-end gap-2">
               <ColumnsButton
@@ -493,6 +452,7 @@ const ModelsTab: React.FunctionComponent = () => {
       />
       {openedModel && (
         <GuardrailModelPanel
+          key={openedModel.id}
           model={openedModel}
           policies={policies}
           open={Boolean(openedModelId)}

@@ -6,7 +6,7 @@ import {
   GUARDRAIL_MODEL_PROMPT_MAX_LENGTH,
 } from "@/constants/guardrail-models";
 
-export const PROMPT_REQUIRED_MESSAGE =
+const PROMPT_REQUIRED_MESSAGE =
   "Describe what the model should flag: this is the question it is trained and judges with";
 export const FILE_REQUIRED_MESSAGE = "A labelled .jsonl file is required";
 
@@ -34,10 +34,17 @@ export const guardrailModelFormSchema = z.object({
       GUARDRAIL_MODEL_PROMPT_MAX_LENGTH,
       `Prompt cannot exceed ${GUARDRAIL_MODEL_PROMPT_MAX_LENGTH.toLocaleString()} characters`,
     ),
-  file: z.instanceof(File, { message: FILE_REQUIRED_MESSAGE }),
+  // Unset until a file is picked, and required on submit.
+  file: z
+    .instanceof(File)
+    .optional()
+    .pipe(z.instanceof(File, { message: FILE_REQUIRED_MESSAGE })),
 });
 
-export type GuardrailModelFormValues = z.infer<typeof guardrailModelFormSchema>;
+export type GuardrailModelFormInput = z.input<typeof guardrailModelFormSchema>;
+export type GuardrailModelFormValues = z.output<
+  typeof guardrailModelFormSchema
+>;
 
 export const guardrailModelEditSchema = guardrailModelFormSchema.pick({
   description: true,

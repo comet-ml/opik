@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { CheckedState } from "@radix-ui/react-checkbox";
+import { Control, useController } from "react-hook-form";
 
 import { Checkbox } from "@/ui/checkbox";
 import { Description } from "@/ui/description";
@@ -12,7 +13,7 @@ import { TEXT_AREA_CLASSES, Textarea } from "@/ui/textarea";
 import { FormErrorSkeleton } from "@/ui/form";
 import { cn } from "@/lib/utils";
 import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
-import { GuardrailPolicyRuleType } from "@/types/guardrails";
+import { GuardrailPolicyRuleType, GuardrailTypes } from "@/types/guardrails";
 import {
   GuardrailRuleTypeDescriptionMap,
   GuardrailRuleTypeIconMap,
@@ -23,6 +24,7 @@ import {
 import { GUARDRAIL_MODEL_PROMPT_MAX_LENGTH } from "@/constants/guardrail-models";
 import ClassifierModelSelect from "@/v2/pages-shared/guardrails/RuleConfig/ClassifierModelSelect";
 import { CUSTOM_CLASSIFIER_MODE } from "@/v2/pages-shared/guardrails/GuardrailPolicyPanel/rulesState";
+import { GuardrailPolicyFormValues } from "@/v2/pages-shared/guardrails/GuardrailPolicyPanel/schema";
 
 /** Widened so an entity stored through the API but absent from the offered list can be labelled. */
 const PII_ENTITY_LABELS: Record<string, string> = PIIEntitiesLabelMap;
@@ -196,15 +198,8 @@ const TopicsList: React.FC<TopicsListProps> = ({
 };
 
 type CustomClassifierProps = {
-  mode: CUSTOM_CLASSIFIER_MODE;
-  prompt: string;
-  modelId: string;
-  promptError?: string;
-  modelError?: string;
+  control: Control<GuardrailPolicyFormValues>;
   fineTuningEnabled: boolean | undefined;
-  onModeChange: (mode: CUSTOM_CLASSIFIER_MODE) => void;
-  onPromptChange: (prompt: string) => void;
-  onModelChange: (modelId: string) => void;
 };
 
 const JUDGES: {
@@ -227,38 +222,41 @@ const JUDGES: {
 ];
 
 const CustomClassifier: React.FC<CustomClassifierProps> = ({
-  mode,
-  prompt,
-  modelId,
-  promptError,
-  modelError,
+  control,
   fineTuningEnabled,
-  onModeChange,
-  onPromptChange,
-  onModelChange,
 }) => {
-  // With fine-tuning off a model rule turns into a prompt rule: the form sends what is shown.
-  useEffect(() => {
-    if (fineTuningEnabled === false && mode === CUSTOM_CLASSIFIER_MODE.MODEL) {
-      onModeChange(CUSTOM_CLASSIFIER_MODE.PROMPT);
-    }
-  }, [fineTuningEnabled, mode, onModeChange]);
+  const judgedById = useId();
+  const { field: mode } = useController({
+    control,
+    name: `rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.mode`,
+  });
+  const { field: prompt, fieldState: promptState } = useController({
+    control,
+    name: `rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.prompt`,
+  });
+  const { field: model, fieldState: modelState } = useController({
+    control,
+    name: `rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.modelId`,
+  });
+  const promptError = promptState.error?.message;
 
   const isModel =
-    fineTuningEnabled !== false && mode === CUSTOM_CLASSIFIER_MODE.MODEL;
+    fineTuningEnabled !== false && mode.value === CUSTOM_CLASSIFIER_MODE.MODEL;
 
   return (
     <>
       {fineTuningEnabled === true && (
         <div className="grid w-full gap-1.5">
-          <Label>Judged by</Label>
+          <Label id={judgedById}>Judged by</Label>
           {/* Radios rather than a segmented control: each choice carries what it costs, and both
               being visible at once is what makes the choice obvious. */}
           <RadioGroup
-            value={mode}
-            onValueChange={(value) =>
-              onModeChange(value as CUSTOM_CLASSIFIER_MODE)
-            }
+            aria-labelledby={judgedById}
+            value={mode.value}
+            onValueChange={(value) => {
+              const judge = JUDGES.find((option) => option.value === value);
+              if (judge) mode.onChange(judge.value);
+            }}
           >
             {JUDGES.map(({ value, label, description }) => (
               <Label
@@ -279,23 +277,23 @@ const CustomClassifier: React.FC<CustomClassifierProps> = ({
       )}
       {isModel ? (
         <ClassifierModelSelect
-          value={modelId}
-          error={modelError}
-          onChange={onModelChange}
+          value={model.value}
+          error={modelState.error?.message}
+          onChange={model.onChange}
         />
       ) : (
         <div className="grid w-full gap-1">
           <Label htmlFor="custom-classifier-prompt">What to flag</Label>
           <Textarea
             id="custom-classifier-prompt"
-            value={prompt}
+            value={prompt.value}
             placeholder="e.g. Does the text promise a refund or a discount the company does not offer?"
             className={cn(
               "min-h-20 text-sm",
               promptError && FORM_ERROR_FIELD_CLASS,
             )}
             maxLength={GUARDRAIL_MODEL_PROMPT_MAX_LENGTH}
-            onChange={(event) => onPromptChange(event.target.value)}
+            onChange={(event) => prompt.onChange(event.target.value)}
           />
           {promptError ? (
             <FormErrorSkeleton>{promptError}</FormErrorSkeleton>

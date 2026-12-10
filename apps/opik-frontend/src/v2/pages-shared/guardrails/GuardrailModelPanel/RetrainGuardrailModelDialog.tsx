@@ -17,10 +17,11 @@ import { useToast } from "@/ui/use-toast";
 import { getApiErrorMessage } from "@/lib/api-error";
 import useGuardrailModelRetrainMutation from "@/api/guardrail-models/useGuardrailModelRetrainMutation";
 import TrainingDatasetDropzone from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingDatasetDropzone";
-import { TrainingDatasetValidation } from "@/lib/file";
+import { TrainingDatasetValidation } from "@/lib/guardrail-models";
 import useLatestFilePick from "@/v2/pages-shared/guardrails/GuardrailModelPanel/useLatestFilePick";
 import { FILE_REQUIRED_MESSAGE } from "@/v2/pages-shared/guardrails/GuardrailModelPanel/guardrailModelFormSchema";
 import { GUARDRAIL_MODEL_RUN_IN_FLIGHT_MESSAGE } from "@/constants/guardrail-models";
+import { isModelUsable } from "@/lib/guardrail-models";
 import { GuardrailModel } from "@/types/guardrails";
 
 type RetrainGuardrailModelDialogProps = {
@@ -34,6 +35,7 @@ const RetrainGuardrailModelDialog: React.FunctionComponent<
 > = ({ model, open, setOpen }) => {
   const { toast } = useToast();
   const { mutate, isPending } = useGuardrailModelRetrainMutation();
+  const isUsable = isModelUsable(model);
 
   const [file, setFile] = useState<File | undefined>(undefined);
   const [fileErrors, setFileErrors] = useState<string[] | undefined>(undefined);
@@ -69,7 +71,9 @@ const RetrainGuardrailModelDialog: React.FunctionComponent<
           setOpen(false);
           toast({
             title: "Training started",
-            description: `"${model.name}" keeps serving its current run until the new one completes.`,
+            description: isUsable
+              ? `"${model.name}" keeps serving its current run until the new one completes.`
+              : `"${model.name}" can be used in a rule once the new run completes.`,
           });
         },
         onError: (error) => {
@@ -83,22 +87,31 @@ const RetrainGuardrailModelDialog: React.FunctionComponent<
           setFormError(
             status === HttpStatusCode.Conflict
               ? GUARDRAIL_MODEL_RUN_IN_FLIGHT_MESSAGE
-              : getApiErrorMessage(error, "Failed to start the training"),
+              : getApiErrorMessage(error, "Failed to start the run"),
           );
         },
       },
     );
-  }, [file, model, mutate, setOpen, toast]);
+  }, [file, model, isUsable, mutate, setOpen, toast]);
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!isPending) setOpen(next);
+      }}
+    >
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Retrain model</DialogTitle>
           <DialogDescription>
-            A new training of &quot;{model.name}&quot; on this dataset, with its
-            current prompt. The run serving today keeps serving until the new
-            one completes.
+            A new run of &quot;{model.name}&quot; on this dataset, with its
+            current prompt.{" "}
+            <span>
+              {isUsable
+                ? "The run serving today keeps serving until the new one completes."
+                : "A rule can use the model once it completes."}
+            </span>
           </DialogDescription>
         </DialogHeader>
         <TrainingDatasetDropzone

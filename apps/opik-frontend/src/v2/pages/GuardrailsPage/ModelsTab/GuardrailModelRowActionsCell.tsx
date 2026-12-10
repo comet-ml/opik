@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from "react";
 import { CellContext } from "@tanstack/react-table";
-import { MoreHorizontal, Pencil, RefreshCw, Trash } from "lucide-react";
+import { Eye, MoreHorizontal, RefreshCw, Trash } from "lucide-react";
 
 import { Button } from "@/ui/button";
 import {
@@ -11,14 +11,9 @@ import {
   DropdownMenuTrigger,
 } from "@/ui/dropdown-menu";
 import CellWrapper from "@/shared/DataTableCells/CellWrapper";
-import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import DeleteGuardrailModelDialog from "@/v2/pages-shared/guardrails/GuardrailModelPanel/DeleteGuardrailModelDialog";
 import RetrainGuardrailModelDialog from "@/v2/pages-shared/guardrails/GuardrailModelPanel/RetrainGuardrailModelDialog";
 import { getPoliciesUsingModel, isModelTraining } from "@/lib/guardrail-models";
-import {
-  GUARDRAIL_MODEL_RUN_IN_FLIGHT_MESSAGE,
-  GUARDRAIL_MODEL_USED_BY_POLICY_MESSAGE,
-} from "@/constants/guardrail-models";
 import { GuardrailModel, GuardrailPolicy } from "@/types/guardrails";
 
 export type GuardrailModelRowActionsMeta = {
@@ -61,43 +56,41 @@ const GuardrailModelRowActionsCell: React.FunctionComponent<
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
           <DropdownMenuItem onClick={handleOpen}>
-            <Pencil className="mr-2 size-4" />
+            <Eye className="mr-2 size-4" />
             Open
           </DropdownMenuItem>
-          <TooltipWrapper
-            content={isTraining ? GUARDRAIL_MODEL_RUN_IN_FLIGHT_MESSAGE : null}
+          <DropdownMenuItem
+            onClick={() => {
+              setOpenRetrain(true);
+              setOpen(false);
+            }}
+            disabled={isTraining}
           >
-            <span>
-              <DropdownMenuItem
-                onClick={() => {
-                  setOpenRetrain(true);
-                  setOpen(false);
-                }}
-                disabled={isTraining}
-              >
-                <RefreshCw className="mr-2 size-4" />
-                Retrain
-              </DropdownMenuItem>
-            </span>
-          </TooltipWrapper>
+            <RefreshCw className="mr-2 size-4 self-start" />
+            <div className="flex flex-col">
+              <span>Retrain</span>
+              {isTraining && (
+                <span className="comet-body-xs">A run is in progress</span>
+              )}
+            </div>
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <TooltipWrapper
-            content={isUsed ? GUARDRAIL_MODEL_USED_BY_POLICY_MESSAGE : null}
+          <DropdownMenuItem
+            onClick={() => {
+              setOpenDelete(true);
+              setOpen(false);
+            }}
+            disabled={isUsed}
+            variant="destructive"
           >
-            <span>
-              <DropdownMenuItem
-                onClick={() => {
-                  setOpenDelete(true);
-                  setOpen(false);
-                }}
-                disabled={isUsed}
-                variant="destructive"
-              >
-                <Trash className="mr-2 size-4" />
-                Delete
-              </DropdownMenuItem>
-            </span>
-          </TooltipWrapper>
+            <Trash className="mr-2 size-4 self-start" />
+            <div className="flex flex-col">
+              <span>Delete</span>
+              {isUsed && (
+                <span className="comet-body-xs">Used by a policy rule</span>
+              )}
+            </div>
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <RetrainGuardrailModelDialog

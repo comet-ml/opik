@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   loaded: true,
 }));
 
-vi.mock("@/api/feature-toggle/useGuardrailsFineTuningEnabled", () => ({
+vi.mock("@/api/guardrail-policies/useGuardrailsFineTuningEnabled", () => ({
   default: () => ({
     isEnabled: mocks.fineTuningEnabled,
     isLoaded: mocks.loaded,

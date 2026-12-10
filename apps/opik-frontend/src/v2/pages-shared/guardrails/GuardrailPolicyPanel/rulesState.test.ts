@@ -62,6 +62,24 @@ describe("custom classifier rules", () => {
     });
   });
 
+  it("opens a model rule as a prompt to write once the deployment says it has no fine-tuning", () => {
+    const rules: GuardrailPolicyRule[] = [
+      { type: GuardrailTypes.CUSTOM_CLASSIFIER, config: { model_id: "m-1" } },
+    ];
+
+    expect(
+      toRulesState(rules, false)[GuardrailTypes.CUSTOM_CLASSIFIER],
+    ).toEqual({
+      enabled: true,
+      mode: CUSTOM_CLASSIFIER_MODE.PROMPT,
+      prompt: "",
+      modelId: "",
+    });
+    expect(toRulesState(rules)[GuardrailTypes.CUSTOM_CLASSIFIER].mode).toBe(
+      CUSTOM_CLASSIFIER_MODE.MODEL,
+    );
+  });
+
   it("sends exactly one of the prompt and the model, by the mode, with the prompt trimmed", () => {
     const state = (mode: CUSTOM_CLASSIFIER_MODE) =>
       withRules({

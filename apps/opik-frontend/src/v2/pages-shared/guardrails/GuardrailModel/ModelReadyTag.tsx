@@ -4,21 +4,21 @@ import { Tag, TagProps } from "@/ui/tag";
 import { isModelUsable } from "@/lib/guardrail-models";
 import { GuardrailModel } from "@/types/guardrails";
 
-type ModelActiveTagProps = {
+type ModelReadyTagProps = {
   model: GuardrailModel;
   size?: TagProps["size"];
 };
 
-const ModelActiveTag: React.FC<ModelActiveTagProps> = ({
+const ModelReadyTag: React.FC<ModelReadyTagProps> = ({
   model,
   size = "sm",
 }) => {
-  const isUsable = isModelUsable(model);
+  const isReady = isModelUsable(model);
   return (
-    <Tag size={size} variant={isUsable ? "green" : "gray"}>
-      {isUsable ? "Active" : "Not active"}
+    <Tag size={size} variant={isReady ? "green" : "gray"}>
+      {isReady ? "Ready" : "Not ready"}
     </Tag>
   );
 };
 
-export default ModelActiveTag;
+export default ModelReadyTag;

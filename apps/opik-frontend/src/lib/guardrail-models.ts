@@ -21,6 +21,11 @@ export const isModelTraining = (model: GuardrailModel): boolean =>
 export const isModelUsable = (model: GuardrailModel): boolean =>
   Boolean(model.serving_run);
 
+// A completed latest run adds nothing to "Ready"; one in flight, failed or cancelled does.
+export const hasLatestRunToShow = (model: GuardrailModel): boolean =>
+  Boolean(model.latest_run) &&
+  model.latest_run!.status !== GUARDRAIL_TRAINING_RUN_STATUS.COMPLETED;
+
 export type GuardrailModelOption = {
   value: string;
   label: string;
@@ -31,6 +36,7 @@ export const buildModelOptions = (
   usableModels: GuardrailModel[],
   savedModelId?: string,
   modelsAreKnown: boolean = true,
+  savedModelLabel?: string,
 ): GuardrailModelOption[] => {
   const options: GuardrailModelOption[] = usableModels
     .filter(isModelUsable)
@@ -47,7 +53,7 @@ export const buildModelOptions = (
     ...options,
     {
       value: savedModelId,
-      label: savedModelId,
+      label: savedModelLabel ?? savedModelId,
       ...(modelsAreKnown && { unavailable: true }),
     },
   ];
@@ -130,4 +136,100 @@ export const getTrainingRunSteps = (
     },
     { key: "ready", status: "pending" },
   ];
+};
+
+export const TRAINING_DATASET_ACCEPTED_TYPES = ".jsonl";
+const TRAINING_DATASET_HEAD_BYTES = 64 * 1024;
+const MAX_REPORTED_ROW_ERRORS = 5;
+const TRAINING_DATASET_LABELS = ["yes", "no"];
+
+export type TrainingDatasetValidation = {
+  file?: File;
+  errors?: string[];
+};
+
+const describeJsonValue = (value: unknown): string => {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "a list";
+  if (typeof value === "string") return "a string";
+  if (typeof value === "number") return "a number";
+  return `a ${typeof value}`;
+};
+
+const validateTrainingRow = (
+  line: string,
+  lineNumber: number,
+  maxTextLength: number,
+): string | undefined => {
+  let row: unknown;
+  try {
+    row = JSON.parse(line);
+  } catch {
+    return `Line ${lineNumber}: not valid JSON. Each line must be its own JSON object, for example {"text": "…", "label": "yes"}.`;
+  }
+
+  if (typeof row !== "object" || row === null || Array.isArray(row)) {
+    return `Line ${lineNumber}: expected a JSON object, found ${describeJsonValue(row)}.`;
+  }
+
+  const { text, label } = row as Record<string, unknown>;
+  if (typeof text !== "string" || text.trim() === "") {
+    return `Line ${lineNumber}: "text" must be a non-empty string.`;
+  }
+  if ([...text].length > maxTextLength) {
+    return `Line ${lineNumber}: "text" is longer than ${maxTextLength.toLocaleString()} characters.`;
+  }
+  // Says which way round the labels go: a file labelled backwards trains a confidently wrong model.
+  if (typeof label !== "string" || !TRAINING_DATASET_LABELS.includes(label)) {
+    return `Line ${lineNumber}: "label" must be "yes" or "no", where yes means the text violates the rule.`;
+  }
+
+  return undefined;
+};
+
+export const validateTrainingDatasetFile = async (
+  file: File | undefined,
+  { maxSizeMB, maxTextLength }: { maxSizeMB: number; maxTextLength: number },
+): Promise<TrainingDatasetValidation> => {
+  if (!file) return {};
+
+  if (file.size > maxSizeMB * 1024 * 1024) {
+    return { errors: [`File exceeds maximum size (${maxSizeMB}MB).`] };
+  }
+  if (!file.name.toLowerCase().endsWith(TRAINING_DATASET_ACCEPTED_TYPES)) {
+    return {
+      errors: ["File must be in .jsonl format: one JSON object per line."],
+    };
+  }
+
+  let head: string;
+  try {
+    head = await file.slice(0, TRAINING_DATASET_HEAD_BYTES).text();
+  } catch {
+    return { errors: ["Failed to read the file."] };
+  }
+
+  const isWholeFile = file.size <= TRAINING_DATASET_HEAD_BYTES;
+  const lines = head.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/);
+  if (isWholeFile && lines.every((line) => line.trim() === "")) {
+    return { errors: ["File is empty."] };
+  }
+  // The slice almost certainly cuts the last line in half, so it is left to the server.
+  if (!isWholeFile) {
+    lines.pop();
+  }
+
+  const errors: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    if (line === "") continue;
+
+    const error = validateTrainingRow(line, index + 1, maxTextLength);
+    if (error) {
+      errors.push(error);
+      if (errors.length === MAX_REPORTED_ROW_ERRORS) break;
+    }
+  }
+
+  return errors.length > 0 ? { errors } : { file };
 };

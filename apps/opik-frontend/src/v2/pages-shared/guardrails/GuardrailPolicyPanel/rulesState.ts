@@ -8,7 +8,6 @@ import { GUARDRAIL_RULE_TYPES_ORDER } from "@/constants/guardrails";
 import { GUARDRAIL_MODEL_PROMPT_MAX_LENGTH } from "@/constants/guardrail-models";
 
 export const MAX_TOPIC_LENGTH = 256;
-export const MAX_PROMPT_LENGTH = GUARDRAIL_MODEL_PROMPT_MAX_LENGTH;
 
 export enum CUSTOM_CLASSIFIER_MODE {
   PROMPT = "prompt",
@@ -77,7 +76,10 @@ const trimList = (list: string[]) =>
  * Turns a stored policy back into form state. A rule the policy does not contain stays at its
  * default with the toggle off, so turning it on offers sensible values rather than blanks.
  */
-export const toRulesState = (rules: GuardrailPolicyRule[]): RulesState => {
+export const toRulesState = (
+  rules: GuardrailPolicyRule[],
+  fineTuningEnabled?: boolean,
+): RulesState => {
   const state: RulesState = {
     [GuardrailTypes.PII]: { ...DEFAULT_RULES_STATE[GuardrailTypes.PII] },
     [GuardrailTypes.TOPIC]: { ...DEFAULT_RULES_STATE[GuardrailTypes.TOPIC] },
@@ -107,16 +109,20 @@ export const toRulesState = (rules: GuardrailPolicyRule[]): RulesState => {
       case GuardrailTypes.PROMPT_INJECTION:
         state[GuardrailTypes.PROMPT_INJECTION] = { enabled: true };
         break;
-      case GuardrailTypes.CUSTOM_CLASSIFIER:
+      case GuardrailTypes.CUSTOM_CLASSIFIER: {
+        // Without fine-tuning the backend refuses a model rule, so it opens as a prompt to write.
+        const isModelRule =
+          Boolean(rule.config.model_id) && fineTuningEnabled !== false;
         state[GuardrailTypes.CUSTOM_CLASSIFIER] = {
           enabled: true,
-          mode: rule.config.model_id
+          mode: isModelRule
             ? CUSTOM_CLASSIFIER_MODE.MODEL
             : CUSTOM_CLASSIFIER_MODE.PROMPT,
           prompt: rule.config.prompt ?? "",
-          modelId: rule.config.model_id ?? "",
+          modelId: isModelRule ? (rule.config.model_id ?? "") : "",
         };
         break;
+      }
     }
   });
 
@@ -236,9 +242,11 @@ export const validateRules = (state: RulesState): RuleErrors => {
       }
     } else if (custom.prompt.trim() === "") {
       errors["customClassifier.prompt"] = "Describe what the check should flag";
-    } else if (custom.prompt.trim().length > MAX_PROMPT_LENGTH) {
+    } else if (
+      custom.prompt.trim().length > GUARDRAIL_MODEL_PROMPT_MAX_LENGTH
+    ) {
       errors["customClassifier.prompt"] =
-        `A prompt can be at most ${MAX_PROMPT_LENGTH.toLocaleString()} characters`;
+        `A prompt can be at most ${GUARDRAIL_MODEL_PROMPT_MAX_LENGTH.toLocaleString()} characters`;
     }
   }
 

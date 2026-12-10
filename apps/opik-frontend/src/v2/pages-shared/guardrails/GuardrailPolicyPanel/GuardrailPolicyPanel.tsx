@@ -20,9 +20,9 @@ import {
 } from "@/ui/form";
 import { cn } from "@/lib/utils";
 import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
-import WarningCallout from "@/v2/pages-shared/guardrails/WarningCallout";
+import WarningCallout from "@/shared/WarningCallout/WarningCallout";
 import { usePermissions } from "@/contexts/PermissionsContext";
-import useGuardrailsFineTuningEnabled from "@/api/feature-toggle/useGuardrailsFineTuningEnabled";
+import useGuardrailsFineTuningEnabled from "@/api/guardrail-policies/useGuardrailsFineTuningEnabled";
 import { formatDate } from "@/lib/date";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import ResizableSidePanel from "@/shared/ResizableSidePanel/ResizableSidePanel";
@@ -75,6 +75,9 @@ type GuardrailPolicyPanelProps = {
 const GuardrailPolicyPanel: React.FunctionComponent<
   GuardrailPolicyPanelProps
 > = ({ mode, policy, takenNames, open, setOpen }) => {
+  const { isEnabled: isFineTuningEnabled, isLoaded: isFineTuningKnown } =
+    useGuardrailsFineTuningEnabled();
+  const fineTuningEnabled = isFineTuningKnown ? isFineTuningEnabled : undefined;
   const {
     form,
     rulesError,
@@ -83,7 +86,14 @@ const GuardrailPolicyPanel: React.FunctionComponent<
     isDirty,
     isSubmitting,
     submitHandler,
-  } = useGuardrailPolicyForm({ mode, policy, takenNames, open, setOpen });
+  } = useGuardrailPolicyForm({
+    mode,
+    policy,
+    takenNames,
+    open,
+    setOpen,
+    fineTuningEnabled,
+  });
 
   const {
     permissions: { canUpdateGuardrailPolicies },
@@ -94,8 +104,6 @@ const GuardrailPolicyPanel: React.FunctionComponent<
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
   // One per panel: a closed panel stays in the page, and a shared id would let Save submit its form.
   const formId = useId();
-  const { isEnabled: isFineTuningEnabled, isLoaded: isFineTuningKnown } =
-    useGuardrailsFineTuningEnabled();
 
   const policyName = form.watch("name");
 
@@ -325,44 +333,9 @@ const GuardrailPolicyPanel: React.FunctionComponent<
                     enabled={field.value}
                     toggleEnabled={() => field.onChange(!field.value)}
                   >
-                    <FormField
+                    <RuleConfig.CustomClassifier
                       control={form.control}
-                      name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.mode`}
-                      render={({ field: mode }) => (
-                        <FormField
-                          control={form.control}
-                          name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.prompt`}
-                          render={({
-                            field: prompt,
-                            fieldState: promptState,
-                          }) => (
-                            <FormField
-                              control={form.control}
-                              name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.modelId`}
-                              render={({
-                                field: model,
-                                fieldState: modelState,
-                              }) => (
-                                <RuleConfig.CustomClassifier
-                                  mode={mode.value}
-                                  prompt={prompt.value}
-                                  modelId={model.value}
-                                  promptError={promptState.error?.message}
-                                  modelError={modelState.error?.message}
-                                  fineTuningEnabled={
-                                    isFineTuningKnown
-                                      ? isFineTuningEnabled
-                                      : undefined
-                                  }
-                                  onModeChange={mode.onChange}
-                                  onPromptChange={prompt.onChange}
-                                  onModelChange={model.onChange}
-                                />
-                              )}
-                            />
-                          )}
-                        />
-                      )}
+                      fineTuningEnabled={fineTuningEnabled}
                     />
                   </RuleConfig>
                 )}

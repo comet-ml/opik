@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
 import { ColumnPinningState, ColumnSort } from "@tanstack/react-table";
 import {
@@ -11,8 +11,6 @@ import useLocalStorageState from "use-local-storage-state";
 import { Plus } from "lucide-react";
 
 import { Button } from "@/ui/button";
-import { useToast } from "@/ui/use-toast";
-import { getApiErrorMessage } from "@/lib/api-error";
 import { Separator } from "@/ui/separator";
 import useAppStore from "@/store/AppStore";
 import NoData from "@/shared/NoData/NoData";
@@ -51,10 +49,12 @@ import {
 } from "@/constants/guardrails";
 import useGuardrailPoliciesList from "@/api/guardrail-policies/useGuardrailPoliciesList";
 import useGuardrailPolicyById from "@/api/guardrail-policies/useGuardrailPolicyById";
+import { QueryConfig } from "@/api/api";
 import { GUARDRAILS_POLICY_PARAM } from "@/v2/constants/guardrails";
 import RuleTypesCell from "@/v2/pages/GuardrailsPage/RuleTypesCell";
 import GuardrailPoliciesActionsPanel from "@/v2/pages/GuardrailsPage/GuardrailPoliciesActionsPanel";
 import GuardrailPolicyRowActionsCell from "@/v2/pages/GuardrailsPage/GuardrailPolicyRowActionsCell";
+import useOpenedEntityFromUrl from "@/v2/pages/GuardrailsPage/useOpenedEntityFromUrl";
 import GuardrailPolicyPanel from "@/v2/pages-shared/guardrails/GuardrailPolicyPanel/GuardrailPolicyPanel";
 import { usePermissions } from "@/contexts/PermissionsContext";
 
@@ -95,9 +95,13 @@ const getRuleTypes = (policy: GuardrailPolicy): GuardrailPolicyRuleType[] =>
     policy.rules.some((rule) => rule.type === type),
   );
 
+const usePolicyById = (
+  policyId: string,
+  options: QueryConfig<GuardrailPolicy>,
+) => useGuardrailPolicyById({ policyId }, options);
+
 const PoliciesTab: React.FunctionComponent = () => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
-  const { toast } = useToast();
   const {
     permissions: { canUpdateGuardrailPolicies },
   } = usePermissions();
@@ -105,14 +109,6 @@ const PoliciesTab: React.FunctionComponent = () => {
   const [openCreatePanel, setOpenCreatePanel] = useState(false);
   const [openDuplicatePanel, setOpenDuplicatePanel] = useState(false);
   const [policyToDuplicate, setPolicyToDuplicate] = useState<GuardrailPolicy>();
-
-  // Which policy is open, in the URL: a policy has no route of its own, so this is what a link to
-  // one resolves through.
-  const [openedPolicyId, setOpenedPolicyId] = useQueryParam(
-    GUARDRAILS_POLICY_PARAM,
-    StringParam,
-    { updateType: "replaceIn" },
-  );
 
   const columnsDef: ColumnData<GuardrailPolicy>[] = useMemo(
     () => [
@@ -238,59 +234,19 @@ const PoliciesTab: React.FunctionComponent = () => {
     [policies],
   );
 
-  const policyOnPage = useMemo(
-    () => policies.find((policy) => policy.id === openedPolicyId),
-    [policies, openedPolicyId],
-  );
-
-  // Looked up by id only once the list has answered without it: a link to a policy on this page
-  // needs no second request.
-  const isPolicyLookupEnabled =
-    Boolean(openedPolicyId) && !isPending && !policyOnPage;
+  // Which policy is open, in the URL: a policy has no route of its own, so this is what a link to
+  // one resolves through.
   const {
-    data: fetchedPolicy,
-    error: policyLookupError,
-    isFetching: isPolicyLookupFetching,
-  } = useGuardrailPolicyById(
-    { policyId: openedPolicyId! },
-    { enabled: isPolicyLookupEnabled },
-  );
-
-  // A link to a policy that was deleted, or that failed to load, drops the id from the URL rather
-  // than leaving a panel that never opens; opening the row again retries. Only the lookup that
-  // just ran counts: a disabled one still reports an earlier failure for the same id, which would
-  // close the policy when it is opened from the list.
-  useEffect(() => {
-    if (!policyLookupError || !isPolicyLookupEnabled || isPolicyLookupFetching)
-      return;
-
-    setOpenedPolicyId(undefined);
-    toast({
-      title: "Policy could not be opened",
-      description: getApiErrorMessage(
-        policyLookupError,
-        "Failed to load the policy",
-      ),
-      variant: "destructive",
-    });
-  }, [
-    policyLookupError,
-    isPolicyLookupEnabled,
-    isPolicyLookupFetching,
-    setOpenedPolicyId,
-    toast,
-  ]);
-
-  // The last copy of the open policy seen, so the panel, and whatever is typed in it, stays while a
-  // refetch moves the policy off this page and it is looked up by id.
-  const latestOpenedPolicy = policyOnPage ?? fetchedPolicy;
-  const [lastOpenedPolicy, setLastOpenedPolicy] = useState<GuardrailPolicy>();
-  useEffect(() => {
-    if (latestOpenedPolicy) setLastOpenedPolicy(latestOpenedPolicy);
-  }, [latestOpenedPolicy]);
-  const openedPolicy =
-    latestOpenedPolicy ??
-    (lastOpenedPolicy?.id === openedPolicyId ? lastOpenedPolicy : undefined);
+    openedId: openedPolicyId,
+    setOpenedId: setOpenedPolicyId,
+    opened: openedPolicy,
+  } = useOpenedEntityFromUrl({
+    param: GUARDRAILS_POLICY_PARAM,
+    entityName: "policy",
+    pageItems: policies,
+    isListPending: isPending,
+    useById: usePolicyById,
+  });
 
   const selectedPolicies = useMemo(
     () => policies.filter((policy) => rowSelection[policy.id]),

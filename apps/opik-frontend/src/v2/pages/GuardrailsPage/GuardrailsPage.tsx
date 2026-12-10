@@ -2,7 +2,7 @@ import React, { useEffect } from "react";
 import { StringParam, useQueryParam } from "use-query-params";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/ui/tabs";
-import useGuardrailsFineTuningEnabled from "@/api/feature-toggle/useGuardrailsFineTuningEnabled";
+import useGuardrailsFineTuningEnabled from "@/api/guardrail-policies/useGuardrailsFineTuningEnabled";
 import {
   GUARDRAILS_DEFAULT_TAB,
   GUARDRAILS_TABS,
@@ -21,7 +21,7 @@ const GuardrailsPage: React.FunctionComponent = () => {
       : GUARDRAILS_DEFAULT_TAB;
 
   // A link to the Models tab on a deployment without fine-tuning lands on the policies, and says
-  // so in the URL. Not before the toggles have answered: on a hard load they read as off first.
+  // so in the URL.
   useEffect(() => {
     if (!isLoaded) return;
     if (isFineTuningEnabled && !tab) {
@@ -31,35 +31,31 @@ const GuardrailsPage: React.FunctionComponent = () => {
     }
   }, [isLoaded, isFineTuningEnabled, tab, setTab]);
 
-  if (!isFineTuningEnabled) {
-    return (
-      <div className="flex min-h-full flex-col pt-4">
-        <PoliciesTab />
-      </div>
-    );
-  }
-
   return (
     <div className="flex min-h-full flex-col pt-4">
       <Tabs
         value={activeTab}
-        onValueChange={(value) => setTab(value, "replaceIn")}
+        onValueChange={setTab}
         className="flex min-h-0 flex-1 flex-col"
       >
-        <TabsList variant="underline" className="mb-4">
-          <TabsTrigger variant="underline" value={GUARDRAILS_TABS.POLICIES}>
-            Policies
-          </TabsTrigger>
-          <TabsTrigger variant="underline" value={GUARDRAILS_TABS.MODELS}>
-            Models
-          </TabsTrigger>
-        </TabsList>
+        {isFineTuningEnabled && (
+          <TabsList variant="underline" className="mb-4">
+            <TabsTrigger variant="underline" value={GUARDRAILS_TABS.POLICIES}>
+              Policies
+            </TabsTrigger>
+            <TabsTrigger variant="underline" value={GUARDRAILS_TABS.MODELS}>
+              Models
+            </TabsTrigger>
+          </TabsList>
+        )}
         <TabsContent value={GUARDRAILS_TABS.POLICIES} className="flex-1">
           <PoliciesTab />
         </TabsContent>
-        <TabsContent value={GUARDRAILS_TABS.MODELS} className="flex-1">
-          <ModelsTab />
-        </TabsContent>
+        {isFineTuningEnabled && (
+          <TabsContent value={GUARDRAILS_TABS.MODELS} className="flex-1">
+            <ModelsTab />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

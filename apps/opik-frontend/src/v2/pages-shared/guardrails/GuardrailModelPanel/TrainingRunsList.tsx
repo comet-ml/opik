@@ -10,11 +10,7 @@ import {
   getAttemptsInTraining,
   isTrainingRunInFlight,
 } from "@/lib/guardrail-models";
-import { GUARDRAIL_MODEL_POLL_INTERVAL } from "@/constants/guardrail-models";
-import {
-  GUARDRAIL_TRAINING_RUN_STATUS,
-  GuardrailTrainingRun,
-} from "@/types/guardrails";
+import { GuardrailTrainingRun } from "@/types/guardrails";
 
 const RUNS_PAGE_SIZE = 25;
 
@@ -27,46 +23,47 @@ const TrainingRunsList: React.FunctionComponent<TrainingRunsListProps> = ({
   modelId,
   servingRunId,
 }) => {
-  const { data, isPending } = useGuardrailTrainingRunsList(
-    { modelId, page: 1, size: RUNS_PAGE_SIZE },
-    {
-      refetchInterval: (query) =>
-        query.state.data?.content.some((run) =>
-          isTrainingRunInFlight(run.status),
-        )
-          ? GUARDRAIL_MODEL_POLL_INTERVAL
-          : false,
-    },
-  );
+  const { data, isPending } = useGuardrailTrainingRunsList({
+    modelId,
+    page: 1,
+    size: RUNS_PAGE_SIZE,
+  });
 
   const runs = useMemo(() => data?.content ?? [], [data?.content]);
+  // The run in flight has its own card at the top of the panel.
+  const endedRuns = useMemo(
+    () => runs.filter((run) => !isTrainingRunInFlight(run.status)),
+    [runs],
+  );
 
   if (isPending) {
     return <Loader className="min-h-16" />;
   }
 
-  if (runs.length === 0) {
+  if (endedRuns.length === 0) {
     return (
-      <Description className="mt-1 block">No training runs yet.</Description>
+      <Description className="mt-1 block">No run has ended yet.</Description>
     );
   }
 
   return (
-    <ul className="mt-2 flex flex-col gap-2">
-      {runs.map((run) => (
-        <TrainingRunItem
-          key={run.id}
-          run={run}
-          attempts={getAttemptsInTraining(run, runs)}
-          isServing={run.id === servingRunId}
-        />
-      ))}
+    <>
+      <ul className="mt-2 flex flex-col gap-2">
+        {endedRuns.map((run) => (
+          <TrainingRunItem
+            key={run.id}
+            run={run}
+            attempts={getAttemptsInTraining(run, runs)}
+            isServing={run.id === servingRunId}
+          />
+        ))}
+      </ul>
       {data && data.total > runs.length && (
-        <Description className="block">
+        <Description className="mt-2 block">
           Showing the latest {runs.length} of {data.total} runs.
         </Description>
       )}
-    </ul>
+    </>
   );
 };
 
@@ -80,46 +77,37 @@ const TrainingRunItem: React.FunctionComponent<TrainingRunItemProps> = ({
   run,
   attempts,
   isServing,
-}) => {
-  const isEnded = !isTrainingRunInFlight(run.status);
-  const ended = run.status === GUARDRAIL_TRAINING_RUN_STATUS.COMPLETED;
-
-  return (
-    <li className="rounded-md border border-border px-3 py-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <TrainingRunStatusPill run={run} />
-        {attempts > 1 && (
-          <span className="comet-body-xs text-light-slate">
-            Attempt {run.attempt} of {attempts}
-          </span>
-        )}
-        {isServing && (
-          <Tag size="sm" variant="green">
-            Serving
-          </Tag>
-        )}
-        <span className="comet-body-xs ml-auto text-light-slate">
-          {formatDate(run.created_at)}
-          {run.finished_at && ` to ${formatDate(run.finished_at)}`}
+}) => (
+  <li className="rounded-md border border-border px-3 py-2">
+    <div className="flex flex-wrap items-center gap-2">
+      <TrainingRunStatusPill run={run} />
+      {attempts > 1 && (
+        <span className="comet-body-xs text-light-slate">
+          Attempt {run.attempt} of {attempts}
         </span>
-      </div>
-      {run.status_message && (
-        <p className="comet-body-xs mt-1 whitespace-pre-wrap break-words text-foreground">
-          {run.status_message}
-          {run.metadata?.retryable === true &&
-            isEnded &&
-            !ended &&
-            " Retried as a new attempt."}
-        </p>
       )}
-      {!isEnded && run.metadata?.detail && (
-        <p className="comet-body-xs mt-1 text-light-slate">
-          {run.metadata.detail}
-        </p>
+      {isServing && (
+        <Tag size="sm" variant="green">
+          Serving
+        </Tag>
       )}
-      <TrainingRunDataset run={run} className="mt-1.5" />
-    </li>
-  );
-};
+      <span className="comet-body-xs ml-auto text-light-slate">
+        <span>{formatDate(run.created_at)}</span>
+        {run.finished_at && <span> to {formatDate(run.finished_at)}</span>}
+      </span>
+    </div>
+    {run.status_message && (
+      <p className="comet-body-xs mt-1 whitespace-pre-wrap break-words text-foreground">
+        {run.status_message}
+      </p>
+    )}
+    {run.attempt < attempts && (
+      <p className="comet-body-xs mt-1 text-light-slate">
+        Retried as attempt {run.attempt + 1}.
+      </p>
+    )}
+    <TrainingRunDataset run={run} className="mt-1.5" />
+  </li>
+);
 
 export default TrainingRunsList;

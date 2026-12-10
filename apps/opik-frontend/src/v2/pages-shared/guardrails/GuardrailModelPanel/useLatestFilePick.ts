@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import {
   TrainingDatasetValidation,
   validateTrainingDatasetFile,
-} from "@/lib/file";
+} from "@/lib/guardrail-models";
 import {
   GUARDRAIL_MODEL_DATASET_MAX_SIZE_MB,
   GUARDRAIL_MODEL_DATASET_MAX_TEXT_LENGTH,

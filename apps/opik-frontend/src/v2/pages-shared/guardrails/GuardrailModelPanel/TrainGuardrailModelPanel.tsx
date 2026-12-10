@@ -24,6 +24,8 @@ import { cn } from "@/lib/utils";
 import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { buildDocsUrl } from "@/v2/lib/utils";
+import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
+import { useConfirmAction } from "@/shared/ConfirmDialog/useConfirmAction";
 import ResizableSidePanel from "@/shared/ResizableSidePanel/ResizableSidePanel";
 import ResizableSidePanelTopBar from "@/shared/ResizableSidePanel/ResizableSidePanelTopBar";
 import useGuardrailModelCreateMutation from "@/api/guardrail-models/useGuardrailModelCreateMutation";
@@ -33,16 +35,17 @@ import {
   GUARDRAIL_MODEL_PROMPT_MAX_LENGTH,
 } from "@/constants/guardrail-models";
 import TrainingDatasetDropzone from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingDatasetDropzone";
-import { TrainingDatasetValidation } from "@/lib/file";
+import { TrainingDatasetValidation } from "@/lib/guardrail-models";
 import useLatestFilePick from "@/v2/pages-shared/guardrails/GuardrailModelPanel/useLatestFilePick";
 import {
+  GuardrailModelFormInput,
   GuardrailModelFormValues,
   guardrailModelFormSchema,
 } from "@/v2/pages-shared/guardrails/GuardrailModelPanel/guardrailModelFormSchema";
 
 const DOCS_URL = buildDocsUrl("/guardrails/guardrails");
 
-export const NAME_TAKEN_MESSAGE = "A model with this name already exists";
+const MODEL_NAME_TAKEN_MESSAGE = "A model with this name already exists";
 
 type TrainGuardrailModelPanelProps = {
   open: boolean;
@@ -55,7 +58,11 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
   const { toast } = useToast();
   const { mutateAsync: createModel } = useGuardrailModelCreateMutation();
 
-  const form = useForm<GuardrailModelFormValues>({
+  const form = useForm<
+    GuardrailModelFormInput,
+    unknown,
+    GuardrailModelFormValues
+  >({
     resolver: zodResolver(guardrailModelFormSchema),
     mode: "onTouched",
     defaultValues: { name: "", description: "", prompt: "", file: undefined },
@@ -80,7 +87,7 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
 
   const applyPick = useCallback(
     ({ file: picked, errors }: TrainingDatasetValidation) => {
-      form.setValue("file", picked as File, {
+      form.setValue("file", picked, {
         shouldValidate: Boolean(picked),
         shouldDirty: true,
       });
@@ -91,14 +98,28 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
   );
   const { handleFileSelect, isValidating } = useLatestFilePick(applyPick);
 
-  const handleClose = useCallback(() => setOpen(false), [setOpen]);
+  const isDirty = form.formState.isDirty;
+  const {
+    isOpen: isDiscardConfirmOpen,
+    requestConfirm,
+    confirm: discardAndClose,
+    cancel: keepEditing,
+  } = useConfirmAction();
+  const handleClose = useCallback(() => {
+    if (isSubmitting) return;
+    if (isDirty) {
+      requestConfirm(() => setOpen(false));
+    } else {
+      setOpen(false);
+    }
+  }, [isSubmitting, isDirty, requestConfirm, setOpen]);
 
   const handleError = useCallback(
     (error: unknown) => {
       const status = get(error, ["response", "status"]);
       if (status === HttpStatusCode.Conflict) {
         // On the name field, so the attached file is not lost to a rename.
-        setError("name", { message: NAME_TAKEN_MESSAGE });
+        setError("name", { message: MODEL_NAME_TAKEN_MESSAGE });
         return;
       }
       if (status === HttpStatusCode.BadRequest) {
@@ -133,7 +154,7 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
     setOpen(false);
     toast({
       title: "Training started",
-      description: `"${values.name}" can be used in a rule once its training completes.`,
+      description: `"${values.name}" can be used in a rule once its first run completes.`,
     });
   });
 
@@ -145,13 +166,14 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
       onClose={handleClose}
       initialWidth={0.4}
       minWidth={480}
-      blockOverlayClose={form.formState.isDirty}
-      ignoreHotkeys={form.formState.isDirty}
+      blockOverlayClose={isDirty}
+      ignoreHotkeys={isDirty}
       header={
         <ResizableSidePanelTopBar
           variant="form"
           title={<span className="comet-body-s-accented">New model</span>}
           onClose={handleClose}
+          closeDisabled={isSubmitting}
         >
           <Button variant="outline" size="2xs" asChild>
             <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">
@@ -215,9 +237,9 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
                       <FormMessage />
                     ) : (
                       <FormDescription>
-                        The yes/no question the model is trained and judges
-                        with; examples are welcome. It can be edited later
-                        without retraining.
+                        The yes/no question the model is trained on and asked;
+                        examples are welcome. Checks pick up an edit straight
+                        away, and the next retrain trains on it.
                       </FormDescription>
                     )}
                   </FormItem>
@@ -297,6 +319,17 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
           </div>
         </form>
       </Form>
+      <ConfirmDialog
+        open={isDiscardConfirmOpen}
+        setOpen={() => keepEditing()}
+        onConfirm={keepEditing}
+        onCancel={discardAndClose}
+        title="Discard changes?"
+        description="You have unsaved changes. Do you want to discard them and close?"
+        confirmText="Keep editing"
+        cancelText="Discard changes"
+        confirmButtonVariant="default"
+      />
     </ResizableSidePanel>
   );
 };

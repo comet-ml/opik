@@ -1,9 +1,9 @@
-import useAppStore from "@/store/AppStore";
 import useFeatureToggle from "@/api/feature-toggle/useFeatureToggle";
+import { useActiveWorkspaceName } from "@/store/AppStore";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
 
 export default function useGuardrailsFineTuningEnabled() {
-  const workspaceName = useAppStore((state) => state.activeWorkspaceName);
+  const workspaceName = useActiveWorkspaceName();
   const { data } = useFeatureToggle({ workspaceName });
 
   return {

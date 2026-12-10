@@ -18,12 +18,13 @@ const useGuardrailModelDeleteMutation = () => {
         `${GUARDRAIL_MODELS_REST_ENDPOINT}${modelId}`,
       );
 
-      // A deleted model reopened in the same session must not come back from the cache.
+      return data;
+    },
+    // Removed once the request ends, after the panel has closed: a panel still reading it would refetch it.
+    onSuccess: (_, { modelId }) => {
       queryClient.removeQueries({
         queryKey: [GUARDRAIL_MODEL_KEY, { modelId }],
       });
-
-      return data;
     },
     onSettled: () => {
       return queryClient.invalidateQueries({
