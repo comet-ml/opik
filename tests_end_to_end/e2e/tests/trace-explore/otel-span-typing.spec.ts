@@ -1,7 +1,7 @@
 import { test, expect, OPERATION_NAME_ATTR, OPIK_SPAN_TYPE_ATTR } from '@e2e/fixtures';
 import type { OtelSpanTypeSpansRef } from '@e2e/fixtures';
 import { LogsPage } from '@e2e/pom/logs.page';
-import type { BackendClient, BackendFilter } from '@e2e/core/backend';
+import type { BackendClient, BackendFilter, SpanPayload } from '@e2e/core/backend';
 
 /**
  * What an OTLP export's `gen_ai.operation.name` and `opik.span_type` decide a
@@ -95,33 +95,46 @@ test.describe(
         const byName = await test.step('Read the seeded spans back once all of them are queryable', async () =>
           readSeededSpans(backendClient, project.id, otelSpanTypeSpans));
 
-        await test.step('Every vector stored the type its rule decides', async () => {
+        // Read once per span, and re-read by nobody. Each payload is asserted
+        // from several angles below, and fetching it per angle turns a ten-span
+        // seed into thirty reads against a per-workspace rate limit — a burst
+        // this spec has no reason to make.
+        const payloads = await test.step('Read each vector’s stored payload', async () => {
+          const read = new Map<string, SpanPayload>();
           for (const vector of otelSpanTypeSpans.vectors) {
             const payload = await backendClient.getSpanPayload(idOf(byName, vector.name));
             expect(payload, `${vector.key} is readable by id`).not.toBeNull();
-            expect(payload!.type, `${vector.key}: ${vector.rule}`).toBe(vector.expectedType);
+            read.set(vector.key, payload!);
+          }
+          return read;
+        });
+
+        await test.step('Every vector stored the type its rule decides', async () => {
+          for (const vector of otelSpanTypeSpans.vectors) {
+            expect(payloads.get(vector.key)!.type, `${vector.key}: ${vector.rule}`).toBe(
+              vector.expectedType,
+            );
           }
         });
 
         await test.step('opik.span_type is consumed, not stored, and the operation name is kept as metadata', async () => {
           for (const vector of otelSpanTypeSpans.vectors) {
-            const payload = await backendClient.getSpanPayload(idOf(byName, vector.name));
-            expect(payload, `${vector.key} is readable by id`).not.toBeNull();
+            const payload = payloads.get(vector.key)!;
 
             // `opik.span_type` is an instruction to Opik, not data the user
             // logged, and its rule drops it. A build that let it fall through
-                // to the default bucket would publish it in the span's INPUT,
+            // to the default bucket would publish it in the span's INPUT,
             // where it would show up in the Messages tab and in every input
             // search — which is why both buckets are named here rather than
             // only the one the rule mentions.
             const sentSpanType = OPIK_SPAN_TYPE_ATTR in vector.attributes;
             if (sentSpanType) {
               expect(
-                JSON.stringify(payload!.input ?? {}),
+                JSON.stringify(payload.input ?? {}),
                 `${vector.key}: ${OPIK_SPAN_TYPE_ATTR} must not reach the span's input`,
               ).not.toContain(OPIK_SPAN_TYPE_ATTR);
               expect(
-                JSON.stringify(payload!.metadata ?? {}),
+                JSON.stringify(payload.metadata ?? {}),
                 `${vector.key}: ${OPIK_SPAN_TYPE_ATTR} must not reach the span's metadata either`,
               ).not.toContain(OPIK_SPAN_TYPE_ATTR);
             }
@@ -135,7 +148,7 @@ test.describe(
             const sentOperation = vector.attributes[OPERATION_NAME_ATTR];
             if (sentOperation !== undefined) {
               expect(
-                payload!.metadata,
+                payload.metadata,
                 `${vector.key} must record the operation name it was typed from`,
               ).toMatchObject({ [OPERATION_NAME_ATTR]: sentOperation });
             }
@@ -248,6 +261,14 @@ test.describe(
           const opened = await logs.openTraceById(otelSpanTypeSpans.pairTraceId);
           await opened.waitForFullyLoaded();
           return opened;
+        });
+
+        await test.step('The span tree holds both halves of the pair before either is selected', async () => {
+          // Gating on the count rather than on the node rules out a tree that
+          // holds only one of the two, which would make the absence assertion
+          // below pass for the wrong reason. See `waitForSpanTree` for why this
+          // needs more than a locator wait.
+          await panel.waitForSpanTree(otelSpanTypeSpans.pair.length);
         });
 
         for (const half of otelSpanTypeSpans.pair) {

@@ -88,6 +88,61 @@ export class TracePanelPage {
     return this.root.getByText(new RegExp(`^Spans\\s*\\(${n}\\)$`)).first();
   }
 
+  /**
+   * Wait until the span tree reports `expected` spans, remounting the panel if
+   * it has not.
+   *
+   * `waitForFullyLoaded` says the TRACE arrived, which is a different request
+   * from its span tree — so a spec that clicks a tree node straight afterwards
+   * can click before the tree has one. Waiting on the count closes that, but
+   * only most of the time: the panel passes its spans query no
+   * `refetchInterval`, so a read that comes back empty or fails is never asked
+   * again, and the tree reads `Spans (0)` for as long as the panel stays
+   * mounted. On a shared cloud workspace that read is behind a per-workspace
+   * rate limit on the spans listing (`getSpans:{workspaceId}`) which the
+   * browser, unlike `BackendClient`, does not retry — so several panel specs
+   * running together is exactly the burst that produces it. Observed on
+   * staging: a trace rendering its own rolled-up cost and token total beside an
+   * empty tree.
+   *
+   * Hence the reload: a remount is the only thing that re-issues the query. It
+   * loosens nothing — the assertion is still that the tree holds every span —
+   * and a tree that is genuinely short fails after the last attempt with the
+   * count it did report.
+   *
+   * Prefer this over `spansCountLabel(...)` directly in any spec that then
+   * selects a span; the bare locator is still there for a spec whose subject IS
+   * the count, where a reload would be hiding the thing under test.
+   */
+  async waitForSpanTree(
+    expected: number,
+    opts: { attempts?: number; perAttemptMs?: number } = {},
+  ): Promise<void> {
+    const attempts = opts.attempts ?? 3;
+    const perAttemptMs = opts.perAttemptMs ?? 30_000;
+    return test.step(`Wait for the span tree to report ${expected} spans`, async () => {
+      for (let attempt = 1; attempt < attempts; attempt += 1) {
+        try {
+          await this.spansCountLabel(expected).waitFor({
+            state: 'visible',
+            timeout: perAttemptMs,
+          });
+          return;
+        } catch {
+          await this.page.reload();
+          await this.waitForFullyLoaded();
+        }
+      }
+      // The last attempt asserts rather than retries, so the failure carries
+      // the locator and the message rather than a bare timeout from a catch.
+      await expect(
+        this.spansCountLabel(expected),
+        `the span tree must report ${expected} spans — after ${attempts} panel mounts this is ` +
+          `a span that never landed rather than a read that failed`,
+      ).toBeVisible({ timeout: perAttemptMs });
+    });
+  }
+
   /** A node in the span tree, keyed by the span/trace name. */
   spanTreeNode(name: string): Locator {
     return this.root.getByTestId(`trace-tree-node-${name}`);

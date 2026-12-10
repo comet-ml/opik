@@ -4779,15 +4779,25 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * an empty page, which again reads identically to "everything was deleted".
      */
     async listSpanRefs(args: { projectId: string; traceId?: string }): Promise<SpanRef[]> {
-      const content = await fetchAllPages(
-        (page) =>
-          opik.api.spans.getSpansByProject({
-            projectId: args.projectId,
-            ...(args.traceId ? { traceId: args.traceId } : {}),
-            page,
-            size: 100,
-          }),
-        100,
+      // `withRateLimitRetry` with `listSpanCosts`'s longer ladder, for its
+      // reason: the spans listing is limited per workspace
+      // (`getSpans:{workspaceId}`), callers poll this inside an `expect.poll`
+      // as an ingestion check, and `expect.poll` does not swallow a throw — so
+      // unretried, a 429 escapes and fails the test as though the spans had
+      // never landed. Observed on staging with four span specs in parallel.
+      const content = await withRateLimitRetry(
+        () =>
+          fetchAllPages(
+            (page) =>
+              opik.api.spans.getSpansByProject({
+                projectId: args.projectId,
+                ...(args.traceId ? { traceId: args.traceId } : {}),
+                page,
+                size: 100,
+              }),
+            100,
+          ),
+        [2_000, 5_000, 10_000, 20_000, 30_000, 30_000, 30_000],
       );
       return content.map((s) => ({
         id: String(s.id ?? ''),
@@ -5109,11 +5119,19 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * compares answers rather than defaults.
      */
     async getSpanPayload(spanId: string): Promise<SpanPayload | null> {
-      const { status, message, json } = await rawFetch('GET', `/v1/private/spans/${spanId}`);
+      // `withRateLimitRetry`, for the reason `listSpanCosts` gives, and more
+      // sharply here: a caller comparing a per-span rule across a seeded set
+      // reads this once per span in a loop, which is a burst against the
+      // per-workspace spans limit by construction. The thrown message carries
+      // a delimited `429`, which is what `isRateLimitedError` matches on.
+      const { status, message, json } = await withRateLimitRetry(async () => {
+        const answer = await rawFetch('GET', `/v1/private/spans/${spanId}`);
+        if (answer.status !== 200 && answer.status !== 404) {
+          throw new Error(`GET /v1/private/spans/${spanId} -> ${answer.status}: ${answer.message}`);
+        }
+        return answer;
+      });
       if (status === 404) return null;
-      if (status !== 200) {
-        throw new Error(`GET /v1/private/spans/${spanId} -> ${status}: ${message}`);
-      }
       const s = (json ?? {}) as Record<string, unknown>;
       return {
         id: String(s.id ?? ''),
@@ -6807,15 +6825,20 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     async listSpanIds(
       args: { projectId: string; filters?: BackendFilter[]; size?: number } & ReadWindow,
     ): Promise<string[]> {
-      const page = await opik.api.spans.getSpansByProject({
-        projectId: args.projectId,
-        size: args.size ?? 200,
-        page: 1,
-        truncate: true,
-        ...(args.filters?.length ? { filters: JSON.stringify(args.filters) } : {}),
-        ...(args.fromTime ? { fromTime: args.fromTime } : {}),
-        ...(args.toTime ? { toTime: args.toTime } : {}),
-      });
+      // `withRateLimitRetry`, for the reason `listSpanCosts` gives: the spans
+      // listing is limited per workspace, and a caller comparing what several
+      // filters each return issues a burst of them.
+      const page = await withRateLimitRetry(() =>
+        opik.api.spans.getSpansByProject({
+          projectId: args.projectId,
+          size: args.size ?? 200,
+          page: 1,
+          truncate: true,
+          ...(args.filters?.length ? { filters: JSON.stringify(args.filters) } : {}),
+          ...(args.fromTime ? { fromTime: args.fromTime } : {}),
+          ...(args.toTime ? { toTime: args.toTime } : {}),
+        }),
+      );
       return (page.content ?? []).map((s) => String(s.id));
     },
 

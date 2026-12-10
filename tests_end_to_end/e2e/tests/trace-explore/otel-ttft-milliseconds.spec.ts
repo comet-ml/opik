@@ -1,4 +1,5 @@
 import { test, expect, TTFT_ATTR } from '@e2e/fixtures';
+import type { SpanPayload } from '@e2e/core/backend';
 
 /**
  * `gen_ai.response.time_to_first_chunk` arrives in SECONDS and is stored in
@@ -81,26 +82,39 @@ test.describe(
           return payload!.ttft;
         });
 
+        // Read once per span, and re-read by nobody. Each payload answers three
+        // of the assertions below, and fetching it per assertion turns a
+        // ten-span seed into thirty reads against a per-workspace rate limit —
+        // a burst this spec has no reason to make.
+        const payloads = await test.step('Read each vector’s stored payload', async () => {
+          const read = new Map<string, SpanPayload>();
+          for (const vector of otelTtftSpans.vectors) {
+            const payload = await backendClient.getSpanPayload(byName.get(vector.name) ?? '');
+            expect(
+              payload,
+              `${vector.key} is stored and readable by id, whatever its attribute was`,
+            ).not.toBeNull();
+            read.set(vector.key, payload!);
+          }
+          return read;
+        });
+
         await test.step('Each valid value is stored as its own millisecond count', async () => {
           for (const vector of otelTtftSpans.vectors.filter((v) => v.expectedMillis !== null)) {
-            const payload = await backendClient.getSpanPayload(
-              byName.get(vector.name) ?? '',
-            );
-            expect(payload, `${vector.key} is readable by id`).not.toBeNull();
             // An equality on the number, not a range: the failure mode is a
             // factor of exactly 1,000, and `toBeCloseTo` with a loose
             // precision is what would let it through.
-            expect(payload!.ttft, `${vector.key}: ${vector.rule}`).toBe(vector.expectedMillis);
+            expect(payloads.get(vector.key)!.ttft, `${vector.key}: ${vector.rule}`).toBe(
+              vector.expectedMillis,
+            );
           }
         });
 
         await test.step('Each refused value leaves the span with the same absent ttft the control has', async () => {
           for (const vector of otelTtftSpans.vectors.filter((v) => v.expectedMillis === null)) {
-            const payload = await backendClient.getSpanPayload(
-              byName.get(vector.name) ?? '',
+            expect(payloads.get(vector.key)!.ttft, `${vector.key}: ${vector.rule}`).toBe(
+              controlTtft,
             );
-            expect(payload, `${vector.key} is stored despite its unusable attribute`).not.toBeNull();
-            expect(payload!.ttft, `${vector.key}: ${vector.rule}`).toBe(controlTtft);
           }
         });
 
@@ -116,12 +130,8 @@ test.describe(
           // are where a rule that matched BOTH would store the value twice,
           // and that is the shape a reader of the span would notice least.
           for (const vector of otelTtftSpans.vectors) {
-            const payload = await backendClient.getSpanPayload(
-              byName.get(vector.name) ?? '',
-            );
-            expect(payload, `${vector.key} is readable by id`).not.toBeNull();
             expect(
-              JSON.stringify(payload!.output ?? {}),
+              JSON.stringify(payloads.get(vector.key)!.output ?? {}),
               `${vector.key}: ${TTFT_ATTR} is consumed by the exact rule, so it must not also ` +
                 `reach the output through the gen_ai.response prefix`,
             ).not.toContain('time_to_first_chunk');

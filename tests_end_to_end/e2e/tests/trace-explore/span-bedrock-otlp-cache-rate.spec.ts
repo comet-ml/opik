@@ -279,6 +279,15 @@ test.describe(
           return opened;
         });
 
+        await test.step('The span tree holds every seeded span before any of them is selected', async () => {
+          // Gating on the COUNT rather than on the one node about to be clicked
+          // also says the read is scoped the way the amounts below assume: a
+          // tree listing the four seeded spans and something else would mean
+          // the trace is not what this spec thinks it is. See
+          // `waitForSpanTree` for why this needs more than a locator wait.
+          await panel.waitForSpanTree(bedrockOtlpCacheSpans.spans.length);
+        });
+
         await test.step('Each span shows the amount the API resolved for it', async () => {
           for (const seed of rendered) {
             await panel.selectSpan(seed.name);
