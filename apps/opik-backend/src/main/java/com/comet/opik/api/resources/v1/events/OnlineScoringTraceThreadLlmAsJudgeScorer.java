@@ -460,16 +460,16 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
         return searchByIds(projectId, ids, onlineScoringConfig.getThreadIdsFirstReadChunkSize(), BODY_EXCLUDE, true)
                 .concatMap(this::measureBody)
                 .scan((previous, next) -> next.after(previous))
-                .takeUntil(read -> read.chars() >= budgetChars)
+                .takeUntil(read -> read.threadChars() >= budgetChars)
                 .collectList()
-                .filter(reads -> reads.isEmpty() || reads.getLast().chars() < budgetChars)
+                .filter(reads -> reads.isEmpty() || reads.getLast().threadChars() < budgetChars)
                 .map(OnlineScoringTraceThreadLlmAsJudgeScorer::sortedTraces);
     }
 
     private Mono<ReadTrace> measureBody(Trace trace) {
         return Offload.cpu(() -> JsonUtils.getSerializedLength(trace.input())
                 + JsonUtils.getSerializedLength(trace.output()))
-                .map(length -> new ReadTrace(trace, length));
+                .map(length -> new ReadTrace(trace, length, length));
     }
 
     private static List<Trace> sortedTraces(List<ReadTrace> reads) {
@@ -506,10 +506,13 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
     private record ScoringRead(List<Trace> traces, int estimatedTokens) {
     }
 
-    /** A trace with the serialized body chars of the thread up to and including it. */
-    private record ReadTrace(Trace trace, long chars) {
+    /**
+     * {@code bodyChars} is this trace's serialized input and output; {@code threadChars} is the running total of the
+     * thread read so far, this trace included.
+     */
+    private record ReadTrace(Trace trace, long bodyChars, long threadChars) {
         ReadTrace after(ReadTrace previous) {
-            return new ReadTrace(trace, previous.chars() + chars);
+            return new ReadTrace(trace, bodyChars, previous.threadChars() + bodyChars);
         }
     }
 

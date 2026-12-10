@@ -545,14 +545,11 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
         // Common happy-path stubs shared by the scoring tests: everything except the agentic toggle and
         // the SpanService size/fetch, which each test drives itself. All stubs are exercised on every
         // path that reaches scoring (inline, toggle on or off), so strict stubbing stays satisfied.
-        /**
-         * A tool-calling judge reads the thread's ids, then searches by id; a judge without tool calls loads the
-         * whole thread through search.
-         */
         private void stubThreadScoringHappyPath(Trace trace, Project project,
                 AutomationRuleEvaluatorTraceThreadLlmAsJudge rule, TraceThreadLlmAsJudgeCode code,
                 LlmProvider provider) {
             when(llmProviderFactory.getLlmProvider("gpt-4o")).thenReturn(provider);
+            // A tool-calling judge reads the thread's ids, then searches by id; one without loads the whole thread.
             if (agenticScoringService.supportsToolCalling(provider)) {
                 when(traceService.getTraceIdsByThreadId(projectId, threadId))
                         .thenReturn(Mono.just(Set.of(trace.id())));
