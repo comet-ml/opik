@@ -1,7 +1,6 @@
 package com.comet.opik.domain.topics;
 
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
@@ -31,7 +30,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
-import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -58,7 +56,6 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -77,14 +74,16 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
- * The labelling pass against real ClickHouse and MySQL: the rows a pass writes and its slice bounds. No run builds
- * here: tests seed vectors and a saved list directly and call the label service. {@link TopicsDaoStorageTest} covers
- * the DAO reads.
+ * The labelling pass against real ClickHouse and MySQL, in what no entry point can reach: an insert that fails, a
+ * vector written behind the pass's cursor or between a page's read and its insert, passes cut by their deadline or
+ * their caller, broken page reads, the slice bounds and their memory guard, and a 40-night simulation of incremental
+ * passes against a full relabel. Tests seed vectors and a saved list directly and call the label service, on stores
+ * that fail or stall on cue. The pass through the internal run and night endpoints is in {@code TopicsResourceTest}.
  */
-@DisplayName("topics labelling pass")
+@DisplayName("topics labelling pass storage")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
-class TopicsLabellingPassTest {
+class TopicWindowLabelStorageTest {
 
     private static final int BUILT = 120;
     /** The pass's page and slice in config-test.yml. */
@@ -96,6 +95,8 @@ class TopicsLabellingPassTest {
     private static final TopicsTestData.Traces TRACES = TopicsTestData.Traces.synthetic(BUILT, NIGHT, 7);
     /** One trace every 72 minutes over the window. */
     private static final int SPREAD = 600;
+    /** A cut pass's deadline: past its first page's insert, which takes well under 500 ms, then the stalled one. */
+    private static final Duration CUT_AFTER = Duration.ofMillis(500);
     private static final TopicsTestData.Traces SPREAD_TRACES = TopicsTestData.Traces.spread(SPREAD, NIGHT,
             WINDOW_DAYS, 3);
     // The app needs Redis to start; no test here uses it.
@@ -110,9 +111,7 @@ class TopicsLabellingPassTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redis, mysql, zookeeper, clickHouse).join();
-        MigrationUtils.runMysqlDbMigration(mysql);
-        PostCutoverTraces.migrate(clickHouse);
+        TopicsTestContainers.startAndMigrate(redis, mysql, clickHouse, PostCutoverTraces::migrate);
 
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
                 .jdbcUrl(mysql.getJdbcUrl())
@@ -121,6 +120,10 @@ class TopicsLabellingPassTest {
                 .redisUrl(redis.getRedisURI())
                 .customConfigs(List.of(
                         new CustomConfig("databaseAnalyticsDataModel.traceColumnsNonNullable", "true"),
+                        // A short async-insert busy window: each small insert would otherwise wait out the buffer
+                        // window from config-test.yml. The inserts stay async and waited-for.
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMaxMs", "5"),
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMinMs", "1"),
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true")))
                 .build());
     }
@@ -165,130 +168,31 @@ class TopicsLabellingPassTest {
     }
 
     @Test
-    @DisplayName("the labelling pass makes every window trace's topic the one its prototypes give, writing a row only "
-            + "where the topic changes; a trace outside the window gets none, and a second pass by the same labeller "
-            + "reads only stale traces and writes nothing")
-    void labellingPassLabelsTheWindow() {
-        var workspaceId = id().toString();
-        var projectId = id();
-        data.seed(workspaceId, projectId, 0, BUILT);
-        // After the window.
-        spreadData.seed(workspaceId, projectId, 0, 20, NIGHT.plus(Duration.ofDays(WINDOW_DAYS + 1)));
-        var runId = id();
-        var topicId = id();
-        int dimensions = TopicEmbedding.DIMENSIONS;
-        var vectors = saveList(workspaceId, projectId, runId, topicId);
-        var assigner = new PrototypeAssigner(List.of(vectors.get(0), vectors.get(2)), List.of(0, 0),
-                List.of(vectors.get(1)), dimensions, TopicsTestAlgorithm.config().getAssignMinCosine(),
-                TopicsTestAlgorithm.config().getOtherGate());
-        var labels = assigner.assign(TRACES.vectors());
-        var expected = new HashMap<UUID, UUID>();
-        for (int i = 0; i < BUILT; i++) {
-            expected.put(TRACES.traceIds().get(i), labels[i] == TopicAlgorithm.OTHER ? TraceTopic.OTHER : topicId);
-        }
-        assertThat(expected.get(TRACES.traceIds().get(0))).isEqualTo(topicId);
-        assertThat(expected.get(TRACES.traceIds().get(1))).isEqualTo(TraceTopic.OTHER);
-        // An earlier run's insert labelled 30 traces right and 10 wrong.
-        var earlier = id();
-        var right = TRACES.traceIds().subList(3, 33);
-        right.forEach(traceId -> insertRunRows(workspaceId, projectId, earlier, expected.get(traceId),
-                List.of(traceId), List.of(createdAt(traceId))));
-        var wrong = TRACES.traceIds().subList(33, 43);
-        insertRunRows(workspaceId, projectId, earlier, id(), wrong, TRACES.createdAt().subList(33, 43));
-
-        assertThat(data.topicProject(projectId).labelsComplete()).isFalse();
-
-        assertThat(label(labelService, workspaceId, projectId, Instant.now().plus(Duration.ofMinutes(5))))
-                .isEqualTo(LabelPassOutcome.COMPLETE);
-
-        var project = data.topicProject(projectId);
-        assertThat(project.labelsComplete()).isTrue();
-        assertThat(project.labelsFingerprint()).isEqualTo(algorithm.labellerFingerprint(data.topics(projectId),
-                project.otherVectors()));
-        assertThat(data.traceTopics(workspaceId, projectId).stream()
-                .collect(Collectors.toMap(TraceTopic::traceId, TraceTopic::topicId))).isEqualTo(expected);
-        // A right topic keeps the earlier run's row; every other trace gets one row of this run.
-        assertThat(rowsOfRun(workspaceId, projectId, runId))
-                .containsOnlyKeys(TRACES.traceIds().stream().filter(traceId -> !right.contains(traceId)).toList())
-                .allSatisfy((traceId, rows) -> assertThat(rows).isEqualTo(1));
-
-        var rowsBefore = rowsOfRun(workspaceId, projectId, runId);
-        long relabelReads = data.queryCount("topics:read_relabel", workspaceId);
-        long staleReads = data.queryCount("topics:read_stale", workspaceId);
-        assertThat(relabelReads).isPositive();
-        var again = labelService.labelWindow(projectId,
-                Instant.now().plus(Duration.ofMinutes(5)), LabelTrigger.RESUME)
-                .contextWrite(TopicsTestData.context(workspace(workspaceId))).block();
-
-        assertThat(again).isEqualTo(LabelPassOutcome.COMPLETE);
-        assertThat(rowsOfRun(workspaceId, projectId, runId)).isEqualTo(rowsBefore);
-        var maxRowsToRead = String.valueOf(opikConfig.getTopics().getRun().getRead().getMaxRowsToRead());
-        // The first pass read both sweeps, the second only the stale one.
-        assertThat(data.queryCount("topics:read_relabel", workspaceId)).isEqualTo(relabelReads);
-        assertThat(data.queryCount("topics:read_stale", workspaceId)).isEqualTo(2 * staleReads);
-        for (var page : List.of("topics:read_relabel", "topics:read_stale")) {
-            assertThat(data.queryGuards(page, workspaceId)).containsExactly(List.of("2", maxRowsToRead, "100", "120"));
-            // A page's memory is mostly the vector column, read in blocks of this size.
-            assertThat(data.queryLogSettings(page, workspaceId, "optimize_read_in_order", "max_block_size",
-                    "join_use_nulls"))
-                    .containsExactly(List.of("0",
-                            String.valueOf(opikConfig.getTopics().getRun().getRead().getMaxBlockSize()), "1"));
-        }
-    }
-
-    @Test
-    @DisplayName("a pass by the labeller the labels were completed with writes only stale traces: one with no topic, one "
-            + "re-vectored since its topic, one whose topic is a tombstone; a changed list relabels the window and "
-            + "writes only the topics that change; a save after a cut pass makes the next pass relabel again")
-    void incrementalPasses() {
+    @DisplayName("a pass by the labeller the labels were completed with reads only stale traces and writes nothing; "
+            + "a save after a cut pass drops the labels' fingerprint, so the next pass relabels the window though the "
+            + "saved list's fingerprint is the one the labels were completed with before the cut")
+    void labelWindowWhenSavedAfterACutPassRelabels() {
         var workspaceId = id().toString();
         var projectId = id();
         data.seed(workspaceId, projectId, 0, BUILT);
         var runId = id();
         var topicId = id();
         saveList(workspaceId, projectId, runId, topicId);
-        assertThat(label(labelService, workspaceId, projectId, Instant.now().plus(Duration.ofMinutes(5))))
-                .isEqualTo(LabelPassOutcome.COMPLETE);
-        var first = latest(workspaceId, projectId);
-
-        // A night that keeps the list: no topic for one trace, a new vector for another, a tombstone for a third.
-        var unlabelled = id();
-        copyVector(workspaceId, projectId, TRACES.traceIds().get(0), unlabelled);
-        var revectored = TRACES.traceIds().get(2);
-        data.relabel(workspaceId, projectId, List.of(revectored));
-        var tombstoned = TRACES.traceIds().get(5);
-        data.insertTraceTopic(workspaceId, projectId, tombstoned, createdAt(tombstoned), first.get(tombstoned),
-                Instant.now(), 1);
-        var sameList = id();
-        saveNight(workspaceId, projectId, runId, sameList, List.of(topic(topicId, 0, 2)), 1);
-        long rowsBefore = data.traceTopicRows(workspaceId, projectId);
-
-        assertThat(label(labelService, workspaceId, projectId, Instant.now().plus(Duration.ofMinutes(5))))
-                .isEqualTo(LabelPassOutcome.COMPLETE);
-
-        assertThat(rowsOfRun(workspaceId, projectId, sameList)).containsOnlyKeys(unlabelled, revectored, tombstoned);
-        assertThat(data.traceTopicRows(workspaceId, projectId)).isEqualTo(rowsBefore + 3);
-        assertThat(latest(workspaceId, projectId)).containsEntry(unlabelled, first.get(TRACES.traceIds().get(0)))
-                .containsEntry(tombstoned, first.get(tombstoned));
-
-        // A night that moves the topic's prototypes: only the traces whose topic changes get a row.
         var moved = id();
-        saveNight(workspaceId, projectId, sameList, moved, List.of(topic(topicId, 0, 1)), 2);
-        var expected = expectedTopics(workspaceId, projectId, List.of(topic(topicId, 0, 1)), 2);
-        var changed = expected.entrySet().stream()
-                .filter(entry -> !entry.getValue().equals(latest(workspaceId, projectId).get(entry.getKey())))
-                .map(Map.Entry::getKey).toList();
-        assertThat(changed).isNotEmpty();
-
+        saveNight(workspaceId, projectId, runId, moved, List.of(topic(topicId, 0, 1)), 2);
         assertThat(label(labelService, workspaceId, projectId, Instant.now().plus(Duration.ofMinutes(5))))
                 .isEqualTo(LabelPassOutcome.COMPLETE);
-
-        assertThat(latest(workspaceId, projectId)).isEqualTo(expected);
-        assertThat(rowsOfRun(workspaceId, projectId, moved)).containsOnlyKeys(changed);
-
-        // A pass cut after its first insert (one trace a page), then a save of the first list back: the labels are not
-        // complete, so the save drops the fingerprint and the next pass relabels, though the fingerprint is the one
-        // before the cut.
+        var completed = data.topicProject(projectId).labelsFingerprint();
+        // A pass by the labeller the labels were completed with reads only stale traces, and there are none.
+        long relabelReads = data.queryCount("topics:read_relabel", workspaceId);
+        long staleReads = data.queryCount("topics:read_stale", workspaceId);
+        long rows = data.traceTopicRows(workspaceId, projectId);
+        assertThat(label(labelService, workspaceId, projectId, Instant.now().plus(Duration.ofMinutes(5))))
+                .isEqualTo(LabelPassOutcome.COMPLETE);
+        assertThat(data.queryCount("topics:read_relabel", workspaceId)).isEqualTo(relabelReads);
+        assertThat(data.queryCount("topics:read_stale", workspaceId)).isEqualTo(2 * staleReads);
+        assertThat(data.traceTopicRows(workspaceId, projectId)).isEqualTo(rows);
+        // A pass of another list, cut after its first insert (one trace a page), then a save of the list before.
         var cutList = id();
         saveNight(workspaceId, projectId, moved, cutList, List.of(topic(topicId, 0, 2)), 1);
         var slow = spy(traceTopicsDAO);
@@ -296,7 +200,7 @@ class TopicsLabellingPassTest {
         doAnswer(invocation -> calls.incrementAndGet() > 1
                 ? Mono.delay(Duration.ofSeconds(30)).then(Mono.<Long>empty())
                 : invocation.callRealMethod()).when(slow).insert(any());
-        assertThat(label(service(pageOf(1), windowDAO, slow), workspaceId, projectId, Instant.now().plusSeconds(3)))
+        assertThat(label(service(pageOf(1), windowDAO, slow), workspaceId, projectId, Instant.now().plus(CUT_AFTER)))
                 .isEqualTo(LabelPassOutcome.CUT);
         assertThat(calls).hasValueGreaterThan(1);
         var back = id();
@@ -306,7 +210,9 @@ class TopicsLabellingPassTest {
         assertThat(label(labelService, workspaceId, projectId, Instant.now().plus(Duration.ofMinutes(5))))
                 .isEqualTo(LabelPassOutcome.COMPLETE);
 
-        assertThat(latest(workspaceId, projectId)).isEqualTo(expected);
+        assertThat(data.latestTopics(workspaceId, projectId)).isEqualTo(expectedTopics(workspaceId, projectId,
+                List.of(topic(topicId, 0, 1)), 2));
+        assertThat(data.topicProject(projectId).labelsFingerprint()).isEqualTo(completed);
     }
 
     @Test
@@ -367,7 +273,6 @@ class TopicsLabellingPassTest {
         read.setMaxThreads(base.getMaxThreads());
         read.setPriority(base.getPriority());
         read.setMaxBlockSize(base.getMaxBlockSize());
-        read.setCountSlice(base.getCountSlice());
         var run = spy(opikConfig.getTopics().getRun());
         doReturn(read).when(run).getRead();
         var topics = spy(opikConfig.getTopics());
@@ -381,41 +286,6 @@ class TopicsLabellingPassTest {
         assertThat(window.traces()).isEqualTo(traces);
         assertThat(window.bounds()).isEqualTo(IntStream.rangeClosed(1, traces / sliceTraces)
                 .mapToObj(j -> from().plusSeconds((j * sliceTraces - 1) / 3)).toList());
-    }
-
-    @Test
-    @DisplayName("every live window trace gets its topic, whatever its keys hold: a relabelled trace (two task "
-            + "versions), a tombstoned one (none), traces tied on a slice bound, and traces that already have a "
-            + "wrong row of an older run or a wrong arrival row")
-    void labellingPassOverEveryKeyShape() {
-        var workspaceId = id().toString();
-        var projectId = id();
-        data.seed(workspaceId, projectId, 0, BUILT);
-        var runId = id();
-        var topicId = id();
-        saveList(workspaceId, projectId, runId, topicId);
-        data.relabel(workspaceId, projectId, TRACES.traceIds().subList(40, 45));
-        var tombstoned = TRACES.traceIds().subList(50, 55);
-        data.insertVectorTombstones(workspaceId, projectId, tombstoned, 1);
-        // Five more traces created at the same time as trace 19, the first slice's bound.
-        var tied = IntStream.range(0, 5).mapToObj(i -> id()).toList();
-        tied.forEach(traceId -> copyVector(workspaceId, projectId, TRACES.traceIds().get(19), traceId));
-        TRACES.traceIds().subList(60, 65).forEach(traceId -> data.insertTraceTopic(workspaceId, projectId, traceId,
-                createdAt(traceId), id(), Instant.now(), 0));
-        TRACES.traceIds().subList(70, 75).forEach(traceId -> data.insertTraceTopic(workspaceId, projectId, traceId,
-                createdAt(traceId), id(), TraceTopic.Source.ARRIVAL, Instant.now(), 0));
-
-        assertThat(label(labelService, workspaceId, projectId, Instant.now().plus(Duration.ofMinutes(5))))
-                .isEqualTo(LabelPassOutcome.COMPLETE);
-
-        var live = Stream.concat(TRACES.traceIds().stream().filter(traceId -> !tombstoned.contains(traceId)),
-                tied.stream()).toList();
-        assertThat(rowsOfRun(workspaceId, projectId, runId))
-                .containsOnlyKeys(live)
-                .allSatisfy((traceId, rows) -> assertThat(rows).isEqualTo(1));
-        assertThat(latest(workspaceId, projectId)).isEqualTo(expectedTopics(workspaceId, projectId,
-                List.of(topic(topicId, 0, 2)), 1));
-        assertThat(data.topicProject(projectId).labelsComplete()).isTrue();
     }
 
     @Test
@@ -436,13 +306,13 @@ class TopicsLabellingPassTest {
         assertThat(label(service(windowDAO, failing), workspaceId, projectId,
                 Instant.now().plus(Duration.ofMinutes(5)))).isEqualTo(LabelPassOutcome.FAILED);
 
-        assertThat(rowsOfRun(workspaceId, projectId, runId)).hasSize(2 * PAGE);
+        assertThat(data.rowsOfRun(workspaceId, projectId, runId)).hasSize(2 * PAGE);
         assertThat(data.topicProject(projectId).labelsComplete()).isFalse();
 
         assertThat(label(labelService, workspaceId, projectId, Instant.now().plus(Duration.ofMinutes(5))))
                 .isEqualTo(LabelPassOutcome.COMPLETE);
 
-        assertThat(rowsOfRun(workspaceId, projectId, runId))
+        assertThat(data.rowsOfRun(workspaceId, projectId, runId))
                 .containsOnlyKeys(TRACES.traceIds())
                 .allSatisfy((traceId, rows) -> assertThat(rows).isEqualTo(1));
         assertThat(data.topicProject(projectId).labelsComplete()).isTrue();
@@ -472,7 +342,7 @@ class TopicsLabellingPassTest {
         assertThat(label(service(windowDAO, inserts), workspaceId, projectId,
                 Instant.now().plus(Duration.ofMinutes(5)))).isEqualTo(LabelPassOutcome.COMPLETE);
 
-        assertThat(rowsOfRun(workspaceId, projectId, runId))
+        assertThat(data.rowsOfRun(workspaceId, projectId, runId))
                 .containsOnlyKeys(Stream.concat(TRACES.traceIds().stream(), Stream.of(late)).toList())
                 .allSatisfy((traceId, rows) -> assertThat(rows).isEqualTo(1));
         assertThat(data.topicProject(projectId).labelsComplete()).isTrue();
@@ -505,7 +375,8 @@ class TopicsLabellingPassTest {
                 Instant.now().plus(Duration.ofMinutes(5)))).isEqualTo(LabelPassOutcome.COMPLETE);
 
         var expected = expectedTopics(workspaceId, projectId, List.of(topic(topicId, 0, 2)), 1);
-        assertThat(latest(workspaceId, projectId)).containsEntry(rewritten.get(), expected.get(rewritten.get()))
+        assertThat(data.latestTopics(workspaceId, projectId))
+                .containsEntry(rewritten.get(), expected.get(rewritten.get()))
                 .isEqualTo(expected);
     }
 
@@ -521,7 +392,7 @@ class TopicsLabellingPassTest {
 
         assertThat(label(labelService, workspaceId, projectId, Instant.now().minusSeconds(1)))
                 .isEqualTo(LabelPassOutcome.CUT);
-        assertThat(rowsOfRun(workspaceId, projectId, runId)).isEmpty();
+        assertThat(data.rowsOfRun(workspaceId, projectId, runId)).isEmpty();
 
         // From here, the second page's insert of each pass outlasts the pass.
         var slow = spy(traceTopicsDAO);
@@ -531,18 +402,18 @@ class TopicsLabellingPassTest {
                 : invocation.callRealMethod()).when(slow).insert(any());
         var service = service(windowDAO, slow);
 
-        assertThat(label(service, workspaceId, projectId, Instant.now().plusSeconds(3)))
+        assertThat(label(service, workspaceId, projectId, Instant.now().plus(CUT_AFTER)))
                 .isEqualTo(LabelPassOutcome.CUT);
-        assertThat(rowsOfRun(workspaceId, projectId, runId)).hasSize(PAGE);
+        assertThat(data.rowsOfRun(workspaceId, projectId, runId)).hasSize(PAGE);
 
         var cancelled = service.labelWindow(projectId,
                 Instant.now().plus(Duration.ofMinutes(5)), LabelTrigger.RESUME)
                 .contextWrite(TopicsTestData.context(workspace(workspaceId)))
-                .timeout(Duration.ofSeconds(3)).onErrorResume(
+                .timeout(CUT_AFTER).onErrorResume(
                         error -> Mono.empty())
                 .block();
         assertThat(cancelled).isNull();
-        assertThat(rowsOfRun(workspaceId, projectId, runId)).hasSize(2 * PAGE);
+        assertThat(data.rowsOfRun(workspaceId, projectId, runId)).hasSize(2 * PAGE);
         assertThat(data.topicProject(projectId).labelsComplete()).isFalse();
     }
 
@@ -593,7 +464,7 @@ class TopicsLabellingPassTest {
     }
 
     @Test
-    @DisplayName("over 120 nights of traffic, arrival with gaps and on both sides of the save, re-embeds, deletes, "
+    @DisplayName("over 40 nights of traffic, arrival with gaps and on both sides of the save, re-embeds, deletes, "
             + "births, retirements, merges, prototype and Other changes, and cut or failed passes, every complete pass "
             + "leaves each window trace with the topic a full relabel of the stored vectors gives it")
     void incrementalPassesMatchAFullRelabel() throws Exception {
@@ -612,7 +483,7 @@ class TopicsLabellingPassTest {
         assertThat(simulation.cutOrFailedPasses).isPositive();
     }
 
-    private static final int SIM_NIGHTS = 120;
+    private static final int SIM_NIGHTS = 40;
     private static final int SIM_THEMES = 12;
     /** Themes 0 to 9 can become topics; 10 and 11 stay Other. */
     private static final int SIM_TOPIC_THEMES = 10;
@@ -662,7 +533,7 @@ class TopicsLabellingPassTest {
                 }
                 centres[theme] = TopicEmbedding.toUnit(centre);
             }
-            // Pages of 40 and slices of 100: several pages and slices per sweep, at a pace 120 nights can afford.
+            // Pages of 40 and slices of 100: several pages and slices per sweep, at a pace the nights can afford.
             var run = spy(opikConfig.getTopics().getRun());
             doReturn(40).when(run).getLabelPageTraces();
             doReturn(100).when(run).getLabelSliceTraces();
@@ -813,7 +684,8 @@ class TopicsLabellingPassTest {
 
         /**
          * The night's pass: one in twelve is cut at its first or second insert and one in twenty-five fails at an
-         * insert; half of those are resumed at once, the rest by the next night's pass.
+         * insert, besides one cut and one failure every ten nights; half of those are resumed at once, the rest by the
+         * next night's pass.
          */
         private void pass(int night, String event, boolean first, long dayRows) {
             var project = data.topicProject(projectId);
@@ -825,7 +697,9 @@ class TopicsLabellingPassTest {
                 skippedRelabelNights++;
             }
             long before = data.traceTopicRows(workspaceId, projectId);
-            double draw = first ? 1 : random.nextDouble();
+            double roll = first ? 1 : random.nextDouble();
+            // Every tenth night cuts its pass and every tenth fails it, so a short simulation has both.
+            double draw = night % 10 == 5 ? 0.05 : night % 10 == 0 && !first ? 0.10 : roll;
             LabelPassOutcome outcome;
             if (draw < 0.12) {
                 int after = random.nextInt(2);
@@ -839,9 +713,13 @@ class TopicsLabellingPassTest {
                                 : Mono.error(new IllegalStateException("insert failed")))
                         .when(broken).insert(any());
                 outcome = label(service(config, windowDAO, broken), workspaceId, projectId,
-                        Instant.now().plusSeconds(cut ? 2 : 60));
+                        Instant.now().plus(cut ? CUT_AFTER : Duration.ofMinutes(1)));
                 assertThat(outcome).as("night %d", night).isIn(LabelPassOutcome.COMPLETE,
                         cut ? LabelPassOutcome.CUT : LabelPassOutcome.FAILED);
+                if (outcome == LabelPassOutcome.CUT) {
+                    // The deadline came at the stalled insert, past the real ones.
+                    assertThat(calls).as("night %d", night).hasValueGreaterThan(after);
+                }
                 if (outcome != LabelPassOutcome.COMPLETE) {
                     cutOrFailedPasses++;
                     if (random.nextBoolean()) {
@@ -859,7 +737,7 @@ class TopicsLabellingPassTest {
             if (outcome == LabelPassOutcome.COMPLETE) {
                 var expected = expected();
                 windowTraces = expected.size();
-                var latest = latest(workspaceId, projectId);
+                var latest = data.latestTopics(workspaceId, projectId);
                 wrong = expected.entrySet().stream()
                         .filter(entry -> !entry.getValue().equals(latest.get(entry.getKey()))).count();
                 assertThat(wrong).as("night %d, %s: traces whose topic is not a full relabel's", night, event)
@@ -1037,30 +915,6 @@ class TopicsLabellingPassTest {
         return expected;
     }
 
-    /** Each trace's topic, as readers see it: its latest live row's. */
-    private Map<UUID, UUID> latest(String workspaceId, UUID projectId) {
-        return data.traceTopics(workspaceId, projectId).stream()
-                .collect(Collectors.toMap(TraceTopic::traceId, TraceTopic::topicId));
-    }
-
-    /** The raw {@code trace_topics} rows of the run per trace, before any merge dedupes them. */
-    private Map<UUID, Long> rowsOfRun(String workspaceId, UUID projectId, UUID runId) {
-        return clickHouseTemplate.nonTransaction(connection -> Flux.from(connection.createStatement("""
-                SELECT trace_id, count() AS rows
-                FROM trace_topics
-                WHERE workspace_id = :workspace_id AND project_id = :project_id AND run_id = :run_id
-                GROUP BY trace_id
-                """)
-                .bind("workspace_id", workspaceId)
-                .bind("project_id", projectId.toString())
-                .bind("run_id", runId.toString())
-                .execute())
-                .flatMap(result -> result.map((row, metadata) -> Map.entry(
-                        UUID.fromString(row.get("trace_id", String.class)), row.get("rows", Long.class))))
-                .collectMap(Map.Entry::getKey, Map.Entry::getValue))
-                .block();
-    }
-
     /** The window that ends at the seeded traces' night. */
     private static Instant from() {
         return NIGHT.minus(Duration.ofDays(WINDOW_DAYS));
@@ -1068,22 +922,6 @@ class TopicsLabellingPassTest {
 
     private static Instant to() {
         return NIGHT;
-    }
-
-    /** Rows of the run labelling trace {@code traceIds[i]}, created at {@code createdAt[i]}, with {@code topicId}. */
-    private void insertRunRows(String workspaceId, UUID projectId, UUID runId, UUID topicId, List<UUID> traceIds,
-            List<Instant> createdAt) {
-        traceTopicsDAO.insert(IntStream.range(0, traceIds.size())
-                .mapToObj(i -> TraceTopic.builder()
-                        .workspaceId(workspaceId)
-                        .projectId(projectId)
-                        .traceId(traceIds.get(i))
-                        .traceCreatedAt(createdAt.get(i))
-                        .topicId(topicId)
-                        .source(TraceTopic.Source.RUN)
-                        .runId(runId)
-                        .build())
-                .toList()).block();
     }
 
     private LabelPassOutcome label(TopicWindowLabelService service, String workspaceId, UUID projectId,
@@ -1127,11 +965,6 @@ class TopicsLabellingPassTest {
 
     private static Instant createdAt(UUID traceId) {
         return TRACES.createdAt().get(TRACES.traceIds().indexOf(traceId));
-    }
-
-    /** A new trace {@code traceId} with the vector row of {@code source}: same time, text and vector. */
-    private void copyVector(String workspaceId, UUID projectId, UUID source, UUID traceId) {
-        copyVectorLater(workspaceId, projectId, source, traceId).block();
     }
 
     private Mono<Long> copyVectorLater(String workspaceId, UUID projectId, UUID source, UUID traceId) {

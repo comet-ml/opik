@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import compact from "lodash/compact";
+import difference from "lodash/difference";
+import isArray from "lodash/isArray";
 import isEqual from "lodash/isEqual";
 import keyBy from "lodash/keyBy";
 import omit from "lodash/omit";
@@ -54,6 +56,9 @@ interface UseFilterChipsResult {
 export const getPinnedChipsStorageKey = (tableId: string) =>
   `chips:pinnedConfig:${tableId}`;
 
+export const getSeenDefaultPinnedChipsStorageKey = (tableId: string) =>
+  `chips:seenDefaultPinned:${tableId}`;
+
 const EMPTY_VALUES: ChipValueMap = {};
 const EMPTY_FILTERS: Filter[] = [];
 const NON_PERSISTING_STORAGE_KEY = "filter-chips:unused-persist-key";
@@ -66,9 +71,49 @@ const useFilterChips = ({
   onChange,
   persistKey,
 }: UseFilterChipsArgs): UseFilterChipsResult => {
-  const [pinnedIds = defaultPinned, setPinnedIds] = useLocalStorageState<
+  const [storedPinnedIds = defaultPinned, setPinnedIds] = useLocalStorageState<
     string[]
   >(getPinnedChipsStorageKey(tableId), { defaultValue: defaultPinned });
+  const [seenDefaultPinned, setSeenDefaultPinned] = useLocalStorageState<
+    string[]
+  >(getSeenDefaultPinnedChipsStorageKey(tableId));
+  const seenDefaults = useMemo(
+    () => (isArray(seenDefaultPinned) ? seenDefaultPinned : []),
+    [seenDefaultPinned],
+  );
+
+  // A saved pin list replaces the defaults, so a default added after it was saved
+  // is pinned once. Lists saved before the seen defaults were recorded get every
+  // missing default once; a default unpinned after that stays unpinned.
+  const newDefaultPinned = useMemo(
+    () => difference(defaultPinned, seenDefaults, storedPinnedIds),
+    [storedPinnedIds, seenDefaults, defaultPinned],
+  );
+
+  const pinnedIds = useMemo(
+    () => [...storedPinnedIds, ...newDefaultPinned],
+    [storedPinnedIds, newDefaultPinned],
+  );
+
+  useEffect(() => {
+    if (newDefaultPinned.length > 0) {
+      setPinnedIds((prev = defaultPinned) =>
+        uniq([...prev, ...newDefaultPinned]),
+      );
+    }
+    // A union, so a default that drops out for a while (a permission still
+    // loading) is not treated as new when it comes back.
+    const unseen = difference(defaultPinned, seenDefaults);
+    if (unseen.length > 0) {
+      setSeenDefaultPinned(uniq([...seenDefaults, ...unseen]));
+    }
+  }, [
+    newDefaultPinned,
+    seenDefaults,
+    defaultPinned,
+    setPinnedIds,
+    setSeenDefaultPinned,
+  ]);
 
   const [rawFilters, setRawFilters] = useQueryParam<Filter[] | undefined>(
     urlKey,

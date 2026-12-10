@@ -461,9 +461,9 @@ authentication:
   requestRetryMaxBackoff: 1s
   # Default: 10m
   # Description: How long a workspace's organization, as Comet reported it, is reused before Comet is asked again.
-  #   Used for organization settings such as custom model prices. After this time, requests still get the old
-  #   answer at once while Comet is asked again in the background, so a workspace moved to another organization
-  #   picks up the new one shortly after this time. Between 1m and 60m.
+  #   Used for organization settings such as custom model prices. After this time, one request asks Comet again
+  #   while the others still get the old answer at once, so a workspace moved to another organization picks up the
+  #   new one shortly after this time. Between 1m and 60m.
   organizationCacheTTL: 10m
   # Default: 60m
   # Description: How long the last known organization of a workspace is kept, for when Comet can't be reached and
@@ -475,8 +475,14 @@ authentication:
   #   When Comet itself fails (a 5xx, or no answer in time), a workspace with no known organization gets none for
   #   this time, without asking Comet. Each attempt already retries per requestMaxRetries with backoff, so this is
   #   the pause between those rounds: shorter notices recovery sooner but sends more calls to a failing Comet.
+  #   If the request asking Comet for a workspace's organization never finishes, another may ask after this time.
   #   Between 1s and 5m; a value above organizationCacheStaleTTL is capped at it.
   organizationCacheRetryAfterFailure: 30s
+  # Default: 50ms
+  # Description: While one request asks Comet for a workspace's organization and nothing is cached yet, how often the
+  #   other requests of that workspace check Redis for its answer. Shorter answers them sooner but reads Redis more.
+  #   Between 10ms and 1s.
+  organizationLookupPollInterval: 50ms
 
 sharedHttpClientHealthCheck:
   timeout: 1s
@@ -588,6 +594,18 @@ jacksonConfig:
   #   rejected with 413 before the body is read. Requests without a Content-Length (e.g. chunked)
   #   fall through and are bounded by maxDocumentLength during parsing.
   maxRequestSizeBytes: 52428800
+
+# Request scheduler (Offload.virtualThreads()): every resource chain starts on it and resumes its own logic on it
+# after its last client call, e.g. streamed responses write each row there instead of on the ClickHouse driver thread
+offload:
+  # Default: server.maxThreads, resolved at startup since only the server factory knows it
+  # Minimum: server.maxThreads (startup fails below it). Maximum: 100000
+  # Description: Most virtual threads running request work at once; further tasks queue
+  virtualThreadsCap: # Empty - server.maxThreads applies
+  # Default: 100000 (Reactor's boundedElastic default)
+  # Description: Most tasks queued per thread beyond the cap; once full, new tasks are rejected. Between 1 and
+  #   1000000
+  virtualThreadsQueueSize: 100000
 
 # Configuration for batch operations
 batchOperations:
@@ -1159,7 +1177,6 @@ topics:
       maxThreads: 2
       priority: 100
       maxBlockSize: 1024
-      countSlice: 1d
   discovery:
     backfillMaxWait: 72h
     timedOutShare: 0.99

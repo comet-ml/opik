@@ -9,6 +9,7 @@ export interface FindInsightsViewsRequest {
     size?: number;
     name?: string;
     projectId?: string;
+    insightsViewIds?: string;
     sorting?: string;
     filters?: string;
 }

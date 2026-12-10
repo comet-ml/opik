@@ -47,6 +47,7 @@ public class OpenTelemetryMappingRule {
         COST, // Attribute sets the span's total estimated cost directly (authoritative, bypasses cost calculation)
         TAGS, // Attribute contributes to tag set
         THREAD_ID, // Attribute sets the threadId for trace grouping (e.g., gen_ai.conversation.id)
+        TTFT, // Attribute sets the span's time to first token, reported in seconds
         DROP // Attribute should be ignored
     }
 }

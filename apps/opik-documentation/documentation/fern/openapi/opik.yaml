@@ -606,10 +606,12 @@ paths:
             \ than the vectors backfill window"
         "409":
           description: "The workspace is not opted in at stage build or later, or\
-            \ topics are off, the window is too small, a run is in flight, the project\
-            \ has a list, or its vectors backfill has not drained"
+            \ topics are off, the window is too small or too large to count, a run\
+            \ is in flight, the project has a list, or its vectors backfill has not\
+            \ drained"
         "503":
-          description: "The run could not be started; nothing is queued, try again"
+          description: "The window count is busy, or the run could not be started;\
+            \ nothing is queued, try again"
   /v1/internal/topics/projects/{projectId}/night:
     post:
       tags:
@@ -651,9 +653,11 @@ paths:
         "409":
           description: "The workspace is not opted in at stage nightly or later, or\
             \ topics are off, the night would skip the project (reason no_list, deleted,\
-            \ already_saved or small, named in the message), or a run is in flight"
+            \ already_saved or small, named in the message), the window is too large\
+            \ to count, or a run is in flight"
         "503":
-          description: "The run could not be started; nothing is queued, try again"
+          description: "The window count is busy, or the run could not be started;\
+            \ nothing is queued, try again"
   /v1/internal/usage/projects:
     post:
       tags:
@@ -2828,6 +2832,12 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: dashboard_ids
+        in: query
+        schema:
+          type: string
+          description: "Filter dashboards by a JSON array of ids, at most 100. An\
+            \ empty array returns no dashboards; omit it to skip the filter"
       - name: sorting
         in: query
         schema:
@@ -2843,6 +2853,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DashboardPage_Public"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage_Public"
     post:
       tags:
       - Dashboards
@@ -5146,8 +5162,8 @@ paths:
                   type: object
                   description: "JSON Lines in UTF-8, one {\"text\": \"...\", \"label\"\
                     : \"yes\" | \"no\"} object per line, yes meaning the text violates.\
-                    \ The deployment sets the limits; by default 20 to 50,000 rows,\
-                    \ at least 5 per label, up to 12,000 characters each, 50 MB"
+                    \ The deployment sets the limits; by default 20 to 5,000 rows,\
+                    \ at least 5 per label, up to 12,000 characters each, 10 MB"
       responses:
         "201":
           description: Created
@@ -5491,8 +5507,8 @@ paths:
                   type: object
                   description: "JSON Lines in UTF-8, one {\"text\": \"...\", \"label\"\
                     : \"yes\" | \"no\"} object per line, yes meaning the text violates.\
-                    \ The deployment sets the limits; by default 20 to 50,000 rows,\
-                    \ at least 5 per label, up to 12,000 characters each, 50 MB"
+                    \ The deployment sets the limits; by default 20 to 5,000 rows,\
+                    \ at least 5 per label, up to 12,000 characters each, 10 MB"
       responses:
         "201":
           description: Created
@@ -5998,6 +6014,12 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: insights_view_ids
+        in: query
+        schema:
+          type: string
+          description: "Filter insights views by a JSON array of ids, at most 100.\
+            \ An empty array returns no insights views; omit it to skip the filter"
       - name: sorting
         in: query
         schema:
@@ -6013,6 +6035,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DashboardPage_Public"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage_Public"
     post:
       tags:
       - Insights Views
@@ -16383,6 +16411,9 @@ components:
           type: string
         type:
           type: string
+          description: "Deprecated: the dashboard type will be removed and dashboards\
+            \ will accept any widget type"
+          deprecated: true
           enum:
           - multi_project
           - experiments
@@ -16438,6 +16469,9 @@ components:
           type: string
         type:
           type: string
+          description: "Deprecated: the dashboard type will be removed and dashboards\
+            \ will accept any widget type"
+          deprecated: true
           enum:
           - multi_project
           - experiments
@@ -16502,6 +16536,9 @@ components:
           type: string
         type:
           type: string
+          description: "Deprecated: the dashboard type will be removed and dashboards\
+            \ will accept any widget type"
+          deprecated: true
           enum:
           - multi_project
           - experiments

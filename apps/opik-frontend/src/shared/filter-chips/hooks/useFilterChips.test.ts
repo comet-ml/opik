@@ -6,9 +6,11 @@ import { Filter } from "@/types/filters";
 import { COLUMN_TYPE } from "@/types/shared";
 
 const setRawFilters = vi.fn();
-const setPinnedIds = vi.fn();
 let mockRawFilters: Filter[] | undefined;
 let mockPinnedIds: string[] | undefined;
+const setPinnedIds = vi.fn((update: (prev?: string[]) => string[]) => {
+  mockPinnedIds = update(mockPinnedIds);
+});
 
 vi.mock("use-query-params", () => ({
   JsonParam: {},
@@ -27,7 +29,9 @@ vi.mock("use-local-storage-state", async (importOriginal) => {
   };
 });
 
-import useFilterChips from "./useFilterChips";
+import useFilterChips, {
+  getSeenDefaultPinnedChipsStorageKey,
+} from "./useFilterChips";
 
 const booleanDef: ChipDefinition = {
   id: "with_errors",
@@ -344,6 +348,96 @@ describe("useFilterChips", () => {
       const { result } = setup();
       act(() => result.current.pinChip("type"));
       expect(setRawFilters).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("defaults added after the pins were saved", () => {
+    const SEEN_KEY = getSeenDefaultPinnedChipsStorageKey("test");
+
+    const seen = (ids: string[]) =>
+      localStorage.setItem(SEEN_KEY, JSON.stringify(ids));
+
+    const readSeen = () => JSON.parse(localStorage.getItem(SEEN_KEY) ?? "null");
+
+    it("records the defaults as seen and keeps them when nothing is saved", () => {
+      const { result } = setup({ defaultPinned: ["with_errors", "type"] });
+      expect(result.current.chipsPinned.map((d) => d.id)).toEqual([
+        "with_errors",
+        "type",
+      ]);
+      expect(setPinnedIds).not.toHaveBeenCalled();
+      expect(readSeen()).toEqual(["with_errors", "type"]);
+    });
+
+    it("pins a new default once after the saved pins", () => {
+      seen(["with_errors"]);
+      const { result } = setup({
+        pinned: ["duration", "with_errors"],
+        defaultPinned: ["with_errors", "type"],
+      });
+      expect(result.current.chipsPinned.map((d) => d.id)).toEqual([
+        "duration",
+        "with_errors",
+        "type",
+      ]);
+      expect(setPinnedIds).toHaveBeenCalledOnce();
+      const updater = setPinnedIds.mock.calls[0][0];
+      expect(updater(["duration", "with_errors"])).toEqual([
+        "duration",
+        "with_errors",
+        "type",
+      ]);
+      expect(readSeen()).toEqual(["with_errors", "type"]);
+    });
+
+    it("keeps a seen default unpinned", () => {
+      seen(["with_errors", "type"]);
+      const { result } = setup({
+        pinned: ["with_errors"],
+        defaultPinned: ["with_errors", "type"],
+      });
+      expect(result.current.chipsPinned.map((d) => d.id)).toEqual([
+        "with_errors",
+      ]);
+      expect(setPinnedIds).not.toHaveBeenCalled();
+    });
+
+    it("keeps defaults seen earlier in the seen list", () => {
+      seen(["duration"]);
+      setup({
+        pinned: ["with_errors", "type"],
+        defaultPinned: ["with_errors", "type"],
+      });
+      expect(setPinnedIds).not.toHaveBeenCalled();
+      expect(readSeen()).toEqual(["duration", "with_errors", "type"]);
+    });
+
+    it("replaces a malformed seen list", () => {
+      localStorage.setItem(SEEN_KEY, JSON.stringify("type"));
+      setup({
+        pinned: ["with_errors", "type"],
+        defaultPinned: ["with_errors", "type"],
+      });
+      expect(readSeen()).toEqual(["with_errors", "type"]);
+    });
+
+    it("pins every missing default once for pins saved before seen defaults were recorded", () => {
+      const { result } = setup({
+        pinned: ["duration"],
+        defaultPinned: ["with_errors", "type"],
+      });
+      expect(result.current.chipsPinned.map((d) => d.id)).toEqual([
+        "duration",
+        "with_errors",
+        "type",
+      ]);
+      const updater = setPinnedIds.mock.calls[0][0];
+      expect(updater(["duration"])).toEqual([
+        "duration",
+        "with_errors",
+        "type",
+      ]);
+      expect(readSeen()).toEqual(["with_errors", "type"]);
     });
   });
 

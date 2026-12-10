@@ -10,6 +10,7 @@ import com.comet.opik.domain.GuardrailsService;
 import com.comet.opik.domain.GuardrailsValidationService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -59,6 +60,7 @@ public class GuardrailsResource {
                 workspaceId);
 
         guardrailsService.addTraceGuardrails(batch.guardrails())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();
@@ -87,6 +89,7 @@ public class GuardrailsResource {
         String workspaceId = requestContext.get().getWorkspaceId();
         log.info("Validating guardrails, '{}' checks on workspaceId '{}'", request.validations().size(), workspaceId);
         var response = guardrailsValidationService.validate(request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Validated guardrails, passed '{}' on workspaceId '{}'", response.validationPassed(), workspaceId);

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -46,11 +47,18 @@ class ModelPriceResolver {
 
     /**
      * The price to bill, and the row the span matched: the organization's {@code customRow}, else a built-in one. For
-     * an alias, {@code targetRow} is the organization's row it led to, if it led to one.
+     * an alias, {@code targetRow} is the organization's row it led to, if it led to one. {@code builtIn} is the
+     * built-in row under the price: the one matched, or the base an organization row's rates replace.
      */
     @Builder(toBuilder = true)
     record PriceMatch(@NonNull ModelPrice price, @NonNull String provider, @NonNull NameForm nameForm,
-            @Nullable CustomModelPrice customRow, @Nullable CustomModelPrice targetRow) {
+            @Nullable CustomModelPrice customRow, @Nullable CustomModelPrice targetRow,
+            @Nullable BuiltInModelPrice builtIn) {
+
+        /** The organization's fixed row whose rates the price carries: the matched row, or the one an alias led to. */
+        @Nullable CustomModelPrice fixedRow() {
+            return customRow != null && customRow.kind() == CustomModelPrice.Kind.FIXED ? customRow : targetRow;
+        }
     }
 
     @Builder(toBuilder = true)
@@ -179,6 +187,7 @@ class ModelPriceResolver {
                 .provider(fixed.provider())
                 .nameForm(fixed.nameForm())
                 .customRow(fixed.row())
+                .builtIn(builtIn.map(PriceMatch::builtIn).orElse(null))
                 .build());
     }
 
@@ -186,7 +195,12 @@ class ModelPriceResolver {
     // one most spans hit, so trying it alone first skips building the other spellings on every span insert and update.
     private Optional<PriceMatch> findExact(String name, String provider) {
         return Optional.ofNullable(ModelPriceTable.get(name, provider))
-                .map(price -> PriceMatch.builder().price(price).provider(provider).nameForm(NameForm.EXACT).build());
+                .map(builtIn -> PriceMatch.builder()
+                        .price(builtIn.price())
+                        .provider(provider)
+                        .nameForm(NameForm.EXACT)
+                        .builtIn(builtIn)
+                        .build());
     }
 
     private boolean setsAnyRate(CustomModelPrice row) {
@@ -249,6 +263,10 @@ class ModelPriceResolver {
     // strip helpers lower-case too, so a spelling that only changed case is labelled LOWER_CASED wherever it first
     // appears: "GPT-5.2" misses as sent and normalized, then its date strip removes nothing and finds "gpt-5.2". The
     // label never changes the order spellings are tried in.
+    static Set<String> spellingsOf(@NonNull String modelName) {
+        return spellings(ModelPriceTable.parseModelName(modelName)).keySet();
+    }
+
     private Map<String, NameForm> spellings(String modelName) {
         String lowerCased = modelName.toLowerCase(Locale.ROOT);
         String normalized = normalize(modelName);
@@ -269,12 +287,13 @@ class ModelPriceResolver {
     private Optional<PriceMatch> findUnder(List<String> providers, Map<String, NameForm> spellings) {
         for (String candidateProvider : providers) {
             for (Map.Entry<String, NameForm> spelling : spellings.entrySet()) {
-                ModelPrice price = ModelPriceTable.get(spelling.getKey(), candidateProvider);
-                if (price != null) {
+                BuiltInModelPrice builtIn = ModelPriceTable.get(spelling.getKey(), candidateProvider);
+                if (builtIn != null) {
                     return Optional.of(PriceMatch.builder()
-                            .price(price)
+                            .price(builtIn.price())
                             .provider(candidateProvider)
                             .nameForm(spelling.getValue())
+                            .builtIn(builtIn)
                             .build());
                 }
             }

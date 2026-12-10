@@ -1,4 +1,9 @@
-import { CatalogType, canonicalPrice, isDecimal } from "@/lib/model-prices";
+import {
+  CatalogType,
+  canonicalPrice,
+  isCatalogType,
+  isDecimal,
+} from "@/lib/model-prices";
 import { TagProps } from "@/ui/tag";
 
 export const PRICE_UNIT_SUFFIX = "/1M tok";
@@ -42,3 +47,6 @@ export const formatShare = (share: number) => {
   if (!Number.isFinite(share) || share <= 0) return "";
   return share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`;
 };
+
+export const typeTagVariantOf = (type: string): TagProps["variant"] =>
+  isCatalogType(type) ? TYPE_TAG_VARIANT[type] : TYPE_TAG_VARIANT.default;
