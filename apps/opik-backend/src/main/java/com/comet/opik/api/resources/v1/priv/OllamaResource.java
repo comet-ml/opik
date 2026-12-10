@@ -9,6 +9,7 @@ import com.comet.opik.domain.OllamaService;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.llm.customllm.ProviderBaseUrlGuard;
+import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -77,6 +78,8 @@ public class OllamaResource {
         providerBaseUrlGuard.validate(request.baseUrl());
 
         OllamaConnectionTestResponse response = ollamaService.testConnection(request.baseUrl(), request.apiKey())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
 
         if (response != null && !response.connected()) {
@@ -112,6 +115,8 @@ public class OllamaResource {
         providerBaseUrlGuard.validate(request.baseUrl());
 
         List<OllamaModel> models = ollamaService.listModels(request.baseUrl(), request.apiKey())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
         return Response.ok(models).build();
     }

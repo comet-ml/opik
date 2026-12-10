@@ -41,6 +41,7 @@ import static com.comet.opik.domain.mapping.OpenTelemetryEventsMapper.processEve
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractCost;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractTags;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractToJsonColumn;
+import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractTtftMillis;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractUsageField;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.storageKey;
 
@@ -283,6 +284,10 @@ public class OpenTelemetryMapper {
                     }
                     break;
 
+                case TTFT :
+                    extractTtftMillis(value).ifPresent(spanBuilder::ttft);
+                    break;
+
                 case THREAD_ID :
                     // Store as 'thread_id' in metadata for trace grouping
                     // First value wins if multiple attributes map to THREAD_ID
@@ -324,11 +329,10 @@ public class OpenTelemetryMapper {
         model = resolved.model();
         provider = resolved.provider();
 
-        // Agent-run spans (gen_ai.operation.name=invoke_agent) are not LLM calls. Other attributes
-        // on them (e.g. gen_ai.system_instructions) would otherwise type them as llm; force general.
-        if ("invoke_agent".equals(metadata.path(GenAIMappingRules.OPERATION_NAME_ATTR).asText(null))) {
-            spanBuilder.type(SpanType.general);
-        }
+        // A well-known gen_ai.operation.name wins over the type inferred from the other attributes
+        extractStringAttribute(attributes, GenAIMappingRules.OPERATION_NAME_ATTR)
+                .flatMap(GenAIMappingRules::spanTypeOf)
+                .ifPresent(spanBuilder::type);
 
         // An explicit opik.span_type wins over the type inferred from the other attributes
         extractStringAttribute(attributes, GeneralMappingRules.OPIK_SPAN_TYPE_ATTR)

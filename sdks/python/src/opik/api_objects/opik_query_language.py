@@ -683,6 +683,15 @@ class OpikQueryLanguage:
                     f"Operator {operator} is not supported for field {parsed_field}, only the operators {supported_operators[parsed_field]} are supported."
                 )
             return {"operator": operator}
+        elif self.query_string.startswith("!=", self._cursor):
+            # A symbol like "=", so the value may follow without a space.
+            operator = "!="
+            self._cursor += 2
+            if operator not in supported_operators[parsed_field]:
+                raise ValueError(
+                    f"Operator {operator} is not supported for field {parsed_field}, only the operators {supported_operators[parsed_field]} are supported."
+                )
+            return {"operator": operator}
         else:
             start = self._cursor
             while (

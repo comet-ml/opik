@@ -7,16 +7,26 @@ import com.comet.opik.infrastructure.redaction.JsonNodeRedactor;
 import com.comet.opik.infrastructure.redaction.RedactionRule;
 import com.comet.opik.infrastructure.redaction.RedactionRules;
 import com.comet.opik.infrastructure.redaction.RedactionService;
+import com.comet.opik.utils.AsyncUtils;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.inject.OutOfScopeException;
 import com.google.inject.ProvisionException;
 import jakarta.inject.Provider;
+import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -128,6 +138,56 @@ class StreamerTest {
 
             assertThatThrownBy(() -> streamerWhoseContextThrows(enabledService(), failure).resolveRules())
                     .isSameAs(failure);
+        }
+    }
+
+    @Nested
+    @DisplayName("where each row is written")
+    class WhereRowsAreWritten {
+
+        /** Records the thread Jackson serializes it on, which is the thread the row is written on. */
+        @RequiredArgsConstructor
+        static final class Row {
+            private final int id;
+            private final List<Thread> writers;
+
+            @JsonProperty
+            public int getId() {
+                writers.add(Thread.currentThread());
+                return id;
+            }
+        }
+
+        @Test
+        @DisplayName("a stream resumed on the request scheduler writes each row on a request virtual thread")
+        void aResumedStreamWritesEachRowOnARequestVirtualThread() throws InterruptedException {
+            var client = Schedulers.newSingle("streamer-test-client");
+            try {
+                var writers = new CopyOnWriteArrayList<Thread>();
+                var done = new CountDownLatch(1);
+                var requestContext = RequestContext.builder()
+                        .userName(RandomStringUtils.secure().nextAlphanumeric(10))
+                        .workspaceId(RandomStringUtils.secure().nextAlphanumeric(10))
+                        .workspaceName(RandomStringUtils.secure().nextAlphanumeric(10))
+                        .build();
+                // As a streaming resource builds it: rows from a client thread, resumed, then the request context
+                var rows = Flux.range(0, 3)
+                        .map(id -> new Row(id, writers))
+                        .publishOn(client)
+                        .transform(Offload::resumeOriginal)
+                        .transform(Offload::subscribeOnOriginal)
+                        .contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, requestContext));
+
+                new Streamer(new RedactionService(new RedactionConfig()), () -> requestContext)
+                        .getOutputStream(rows, done::countDown);
+
+                assertThat(done.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(writers).hasSize(3)
+                        .allMatch(Thread::isVirtual)
+                        .allMatch(thread -> thread.getName().startsWith("offload-request-"));
+            } finally {
+                client.dispose();
+            }
         }
     }
 }

@@ -65,6 +65,17 @@ tests:
             - GRANT REMOTE ON *.*
             - GRANT SELECT(workspace_id, created_at) ON opik.traces
 
+  - it: renders templates in grants, so one list fits every install's database
+    set:
+      clickhouse.monitoring.enabled: true
+      component.backend.env.ANALYTICS_DB_DATABASE_NAME: opik_analytics
+      clickhouse.monitoring.additionalGrants:
+        - GRANT SELECT(workspace_id, created_at) ON {{ .Values.component.backend.env.ANALYTICS_DB_DATABASE_NAME }}.traces
+    asserts:
+      - contains:
+          path: spec.configuration.users["opikmon/grants/query"]
+          content: GRANT SELECT(workspace_id, created_at) ON opik_analytics.traces
+
   # Both would fail open: no grants means every privilege, no networks would mean nothing to restrict to.
   - it: refuses empty grants
     set:
@@ -89,3 +100,12 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "max_execution_time is set in both settings and limits"
+
+  - it: refuses a grant whose templated database rendered empty
+    set:
+      clickhouse.monitoring.enabled: true
+      clickhouse.monitoring.additionalGrants:
+        - GRANT SELECT(workspace_id) ON {{ .Values.noSuchKey }}.traces
+    asserts:
+      - failedTemplate:
+          errorPattern: "names no database"

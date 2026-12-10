@@ -82,7 +82,7 @@ spec:
             fi
           fi
 
-          if [ "$SKIP_INITIATE" = "false" ]; then
+          start_restore() {
             echo ""
             echo "=== Checking if backup ${BACKUP_NAME} is available locally ==="
             # On a list failure, fall back to restore_remote — it works either way.
@@ -102,7 +102,10 @@ spec:
 
             echo ""
             echo "=== Starting ${RESTORE_COMMAND} of backup ${BACKUP_NAME} at $(date) ==="
-            RESTORE_RESPONSE=$(curl --silent --fail -X POST "http://${RESTORE_SERVICE}/backup/${RESTORE_COMMAND}/${BACKUP_NAME}")
+            RESTORE_RESPONSE=$(curl --silent --show-error --fail -X POST "http://${RESTORE_SERVICE}/backup/${RESTORE_COMMAND}/${BACKUP_NAME}") || {
+              echo "ERROR: the backup server did not start the restore (busy with another operation, or unreachable)"
+              exit 1
+            }
             printf '%s\n' "$RESTORE_RESPONSE"
 
             case "$RESTORE_RESPONSE" in
@@ -111,11 +114,21 @@ spec:
                 exit 1
                 ;;
             esac
+          }
+
+          if [ "$SKIP_INITIATE" = "false" ]; then
+            start_restore
           fi
+
+          # A dedicated backup user gets its restore grants by a config reload that can trail
+          # this job, so a restore refused for privileges (code 497) is started again.
+          ACCESS_RETRIES={{ if include "opik.clickhouse.backupUser.enabled" . }}20{{ else }}0{{ end }}
+          EARLY_CHECKS=20
+          EARLY_INTERVAL=30
 
           # Poll for restore completion
           echo ""
-          echo "=== Waiting for restore to complete (checking every 15 minutes) ==="
+          echo "=== Waiting for restore to complete (every ${EARLY_INTERVAL}s for $((EARLY_CHECKS * EARLY_INTERVAL / 60)) minutes, then every $((CHECK_INTERVAL / 60)) minutes) ==="
           while true; do
             echo "$(date): Checking restore status for backup ${BACKUP_NAME}..."
 
@@ -128,7 +141,19 @@ spec:
               STATUS=$(json_field status "$RESTORE_ACTION")
 
               if [ "$STATUS" = "error" ]; then
-                echo "ERROR: Restore failed! $(json_field error "$RESTORE_ACTION")"
+                ERROR_TEXT=$(json_field error "$RESTORE_ACTION")
+                case "$ERROR_TEXT" in
+                  *[Cc]ode:\ 497*)
+                    if [ "$ACCESS_RETRIES" -gt 0 ]; then
+                      ACCESS_RETRIES=$((ACCESS_RETRIES - 1))
+                      echo "Restore refused for privileges; starting it again in ${EARLY_INTERVAL} seconds"
+                      sleep "${EARLY_INTERVAL}"
+                      start_restore
+                      continue
+                    fi
+                    ;;
+                esac
+                echo "ERROR: Restore failed! ${ERROR_TEXT}"
                 exit 1
               elif [ "$STATUS" = "success" ]; then
                 echo "✓ Restore completed successfully at $(date)"
@@ -138,8 +163,13 @@ spec:
               fi
             fi
 
-            echo "Waiting ${CHECK_INTERVAL} seconds before next check..."
-            sleep ${CHECK_INTERVAL}
+            if [ "$EARLY_CHECKS" -gt 0 ]; then
+              EARLY_CHECKS=$((EARLY_CHECKS - 1))
+              sleep "${EARLY_INTERVAL}"
+            else
+              echo "Waiting ${CHECK_INTERVAL} seconds before next check..."
+              sleep ${CHECK_INTERVAL}
+            fi
           done
 
           echo ""

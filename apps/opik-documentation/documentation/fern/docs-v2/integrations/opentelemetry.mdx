@@ -155,7 +155,7 @@ smolagents, LiveKit and Langfuse.
 | Opik field | GenAI | OpenInference | Opik general |
 | --- | --- | --- | --- |
 | Input | `gen_ai.prompt`, `gen_ai.input.*`, `gen_ai.system_instructions`, `gen_ai.request.*`, `gen_ai.tool.call.arguments` | `input.value` | `input`, `input.*` |
-| Output | `gen_ai.completion`, `gen_ai.output.*`, `gen_ai.response.*`, `gen_ai.tool.call.result` | `output.value` | `output`, `output.*` |
+| Output | `gen_ai.completion`, `gen_ai.output.*`, `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.tool.call.result` | `output.value` | `output`, `output.*` |
 | Model | `gen_ai.request.model`, `gen_ai.response.model` | `llm.model_name` | |
 | Provider | `gen_ai.system`, `gen_ai.provider.name` | | |
 | Token usage | `gen_ai.usage.*` | `llm.token_count.*` | |
@@ -163,6 +163,7 @@ smolagents, LiveKit and Langfuse.
 | Metadata | `gen_ai.request.temperature`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.operation.name`, `gen_ai.agent.*`, `gen_ai.tool.*`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source` | | `opik.metadata.*` |
 | Tags | | | `opik.tags` |
 | Thread ID | `gen_ai.conversation.id` | | `thread_id` |
+| Time to first token | `gen_ai.response.time_to_first_chunk` (seconds, stored in milliseconds) | | |
 
 Some other rules apply:
 
@@ -173,8 +174,14 @@ Some other rules apply:
   aggregated as USD, whatever currency is reported.
 - Opik renames the `input_tokens` and `output_tokens` usage keys to `prompt_tokens` and `completion_tokens`. If the span
   has no `total_tokens`, Opik calculates it.
+- Opik prices `gen_ai.usage.cache_read.input_tokens` and `gen_ai.usage.cache_creation.input_tokens` at the model's
+  cache rates, and `gen_ai.usage.reasoning.output_tokens` at its reasoning rate. As the semantic conventions define, these
+  tokens are counted inside `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, so Opik bills them only once.
 - Opik sets the span type to `llm` when the span has a GenAI or OpenInference model or token usage attribute. Opik sets
   the span type to `tool` when the span has `gen_ai.tool.call.arguments` or `gen_ai.tool.call.result`.
+- A well-known `gen_ai.operation.name` takes precedence over that: `chat`, `text_completion`, `generate_content` and
+  `embeddings` set the span type to `llm`, `execute_tool` sets it to `tool`, and `invoke_agent`, `create_agent`,
+  `invoke_workflow` and `retrieval` set it to `general`. Other values keep the inferred type.
 - When the value of `input`, `output` or `opik.metadata` is a JSON object in a string, Opik adds the keys of the object
   to the field.
 - Opik adds the span events to the metadata of the span. An `exception` event, or a span status of `ERROR`, becomes the
@@ -252,6 +259,19 @@ instrumentation scope are added as `otel.scope.name` and `otel.scope.version`.
   `opik.*` resource attributes, such as `opik.project_name`, are instructions to Opik and are not added.
 - Metadata keys that Opik acts on, such as `thread_id` or `gen_ai.operation.name`, are not added from the resource,
   so a resource attribute doesn't change how Opik processes the spans. Set them on the span instead.
+
+#### Filtering on a key that contains a dot
+
+These keys are stored as they are, with the dot in their name, for example `{"service.name": "checkout"}`. In a
+metadata filter, a dot separates nested keys: `service.name` looks for `{"service": {"name": …}}`. To filter on the
+key as it is stored, quote it in brackets:
+
+| Where | Filter |
+| --- | --- |
+| Metadata filter in the UI, or the `filters` parameter of the REST API | key `['service.name']` |
+| Opik query language in the SDKs | `metadata."['service.name']" = "checkout"` |
+
+The filter icon next to a metadata value in the UI already uses this form.
 
 ### Routing spans to a project
 
