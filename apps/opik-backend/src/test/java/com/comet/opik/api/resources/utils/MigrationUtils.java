@@ -47,18 +47,7 @@ public class MigrationUtils {
      * {@link ClickHouseSchemaSnapshot}.
      */
     public static void runClickhouseDbMigration(ClickHouseContainer container) {
-        ClickHouseSchemaSnapshot.migrate(container, () -> replayClickhouseDbMigration(container));
-    }
-
-    /** Applies the ClickHouse changelog as it is, with no saved schema. */
-    public static void replayClickhouseDbMigration(ClickHouseContainer container) {
-        try (var connection = container.createConnection("")) {
-            DatabaseConnection dbConnection = new JdbcConnection(
-                    new ClickHouseConnectionImpl(connection.getMetaData().getURL()));
-            runDbMigration(CLICKHOUSE_CHANGELOG_FILE, ClickHouseContainerUtils.migrationParameters(), dbConnection);
-        } catch (SQLException e) {
-            throw new RuntimeException("Failed to run ClickHouse DB migration", e);
-        }
+        ClickHouseSchemaSnapshot.migrate(container, () -> runClickhouseChangelog(container, CLICKHOUSE_CHANGELOG_FILE));
     }
 
     /**

@@ -27,9 +27,9 @@ import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABA
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * A server that gets the saved schema must hold what a server that replayed the changelog holds: every table, view and
- * dictionary with its engine, keys, TTL, settings, columns, codecs, indices and projections, and the rows the
- * migrations left, the Liquibase changelog tables included, so Liquibase finds nothing to apply on it.
+ * A server that gets the saved schema must hold what a server that replayed the changelog holds: every table and view
+ * as the server defines it, and the rows the migrations left, the Liquibase changelog tables included, so Liquibase
+ * finds nothing to apply on it.
  * <p>
  * Each server has its own network and ZooKeeper: two servers on one ZooKeeper would share replica paths.
  */
@@ -38,27 +38,19 @@ class ClickHouseSchemaSnapshotTest {
 
     private static final String DATABASES = "('default', '%s')".formatted(DATABASE_NAME);
 
-    /** Everything a migration can set, as the server reports it. Inner tables of views get a random name. */
+    /**
+     * The definition of every table and view (columns, codecs, keys, TTL, indices and projections are part of it), and
+     * what a migration could create outside the saved databases: another database, a function.
+     */
     private static final List<String> SCHEMA_QUERIES = List.of("""
-            SELECT database, name, engine, engine_full, create_table_query, as_select, partition_key, sorting_key,
-                primary_key, sampling_key, comment
+            SELECT database, name, engine, engine_full, create_table_query, as_select, comment
             FROM system.tables WHERE database IN %s AND NOT startsWith(name, '.inner') ORDER BY database, name
+            """.formatted(DATABASES), """
+            SELECT name, engine FROM system.databases
+            WHERE name NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema') ORDER BY name
             """, """
-            SELECT database, table, name, position, type, default_kind, default_expression, compression_codec, comment,
-                is_in_partition_key, is_in_sorting_key, is_in_primary_key, is_in_sampling_key
-            FROM system.columns WHERE database IN %s AND NOT startsWith(table, '.inner')
-            ORDER BY database, table, position
-            """, """
-            SELECT database, table, name, type_full, expr, granularity
-            FROM system.data_skipping_indices WHERE database IN %s ORDER BY database, table, name
-            """, """
-            SELECT database, table, name, type, sorting_key, query
-            FROM system.projections WHERE database IN %s ORDER BY database, table, name
-            """, """
-            SELECT database, name, key.names, key.types, attribute.names, attribute.types, source, lifetime_min,
-                lifetime_max, type
-            FROM system.dictionaries WHERE database IN %s ORDER BY database, name
-            """).stream().map(query -> query.formatted(DATABASES)).toList();
+            SELECT name, create_query FROM system.functions WHERE origin = 'SQLUserDefined' ORDER BY name
+            """);
 
     private final List<GenericContainer<?>> containers = new ArrayList<>();
     private final ClickHouseContainer replayed = newServer();
@@ -79,7 +71,7 @@ class ClickHouseSchemaSnapshotTest {
     void restoredServerHoldsWhatTheReplayBuilt(@TempDir Path directory) throws SQLException {
         Path snapshot = directory.resolve("snapshot.sql");
         ClickHouseSchemaSnapshot.migrate(replayed, snapshot,
-                () -> MigrationUtils.replayClickhouseDbMigration(replayed));
+                () -> MigrationUtils.runClickhouseChangelog(replayed, MigrationUtils.CLICKHOUSE_CHANGELOG_FILE));
 
         assertThat(ClickHouseSchemaSnapshot.restore(restored, snapshot)).isTrue();
 
@@ -98,22 +90,30 @@ class ClickHouseSchemaSnapshotTest {
             """
                     CREATE DATABASE opik
                     -- next statement
-                    CREATE TABLE opik.replayed (id UInt8) ENGINE = MergeTree ORDER BY id
+                    CREATE TABLE opik.replayed (id UInt8)
+                    ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/opik/replayed', '{replica}') ORDER BY id
                     -- next statement
                     CREATE TABLE default.left_by_the_snapshot (id UInt8) ENGINE = MergeTree ORDER BY id"""})
     void badSnapshotIsDeletedAndTheServerEmptiedBeforeTheReplay(String badSnapshot, @TempDir Path directory)
             throws Exception {
-        execute(emptied, "DROP DATABASE IF EXISTS `%s` SYNC".formatted(DATABASE_NAME));
+        execute(emptied, "DROP DATABASE IF EXISTS opik SYNC",
+                "DROP TABLE IF EXISTS default.DATABASECHANGELOGLOCK SYNC");
         Path snapshot = Files.writeString(directory.resolve("snapshot.sql"), badSnapshot);
 
-        // A two-statement changelog stands in for the real one, whose replay the test above covers
+        // A short changelog stands in for the real one, whose replay the test above covers. The table is replicated
+        // as the real ones are: the replay only works if emptying the server also removed its replica from ZooKeeper
         ClickHouseSchemaSnapshot.migrate(emptied, snapshot, () -> execute(emptied,
-                "CREATE DATABASE `%s`".formatted(DATABASE_NAME),
-                "CREATE TABLE `%s`.replayed (id UInt8) ENGINE = MergeTree ORDER BY id".formatted(DATABASE_NAME)));
+                "CREATE DATABASE opik",
+                """
+                        CREATE TABLE opik.replayed (id UInt8)
+                        ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/opik/replayed', '{replica}')
+                        ORDER BY id
+                        """,
+                "CREATE TABLE default.DATABASECHANGELOGLOCK (ID Int64, LOCKED UInt8) ENGINE = MergeTree ORDER BY ID"));
 
-        assertThat(query(emptied, "SELECT database, name FROM system.tables WHERE database IN " + DATABASES))
-                .containsExactly(DATABASE_NAME + "\treplayed");
-        // A save never replaces a file: the replay could only be saved once the bad file was gone
+        assertThat(query(emptied, "SELECT database, name FROM system.tables WHERE database IN %s ORDER BY ALL"
+                .formatted(DATABASES)))
+                .containsExactly("default\tDATABASECHANGELOGLOCK", "opik\treplayed");
         assertThat(Files.readString(snapshot)).contains("replayed").doesNotContain("left_by_the_snapshot");
     }
 
@@ -164,7 +164,6 @@ class ClickHouseSchemaSnapshotTest {
         for (String table : query(server, """
                 SELECT concat('`', database, '`.`', name, '`') FROM system.tables
                 WHERE database IN %s AND NOT startsWith(name, '.inner')
-                    AND engine NOT IN ('Distributed', 'Dictionary', 'View', 'MaterializedView')
                 ORDER BY database, name""".formatted(DATABASES))) {
             description.add(table);
             description.addAll(query(server, "SELECT * FROM %s ORDER BY ALL".formatted(table)));
