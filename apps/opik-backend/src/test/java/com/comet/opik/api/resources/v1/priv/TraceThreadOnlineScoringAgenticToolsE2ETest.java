@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.FeedbackScore;
 import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.Span;
@@ -28,6 +29,7 @@ import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.structuredoutput.InstructionStrategy;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.llm.LlmModule;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -175,8 +177,10 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
         evaluatorsResourceClient = new AutomationRuleEvaluatorResourceClient(client, baseURI);
     }
 
-    // config-test.yml: agenticToolsThresholdTokens 50000 x agenticToolsCharsPerToken 4.
-    private static final int THRESHOLD_CONTENT_CHARS = 200_000;
+    private static final OnlineScoringConfig ONLINE_SCORING_CONFIG = TestConfigUtils.loadConfigTest()
+            .getOnlineScoring();
+    private static final int THRESHOLD_CONTENT_CHARS = ONLINE_SCORING_CONFIG.getAgenticToolsThresholdTokens()
+            * ONLINE_SCORING_CONFIG.getAgenticToolsCharsPerToken();
 
     Stream<Arguments> judgeSeesTheWholeThread() {
         return Stream.of(

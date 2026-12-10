@@ -320,8 +320,18 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
                     // the context window. The estimate is a lower bound in this case, never an over-count.
                     var sizingUnavailable = spanBytes == SPAN_SIZE_UNAVAILABLE;
                     return readForScoring(message, threadTraces, sizingUnavailable ? 0L : spanBytes, hasAttachments)
-                            .flatMap(read -> scoreRead(message, read, traceIds, sizingUnavailable, hasAttachments,
-                                    threadModelId, threadId, rule, mdc, recorder));
+                            .flatMap(read -> {
+                                if (read.traces().isEmpty()) {
+                                    try (var logContext = wrapWithMdc(mdc)) {
+                                        userFacingLogger.info(
+                                                "No traces found for threadId '{}' in projectId '{}'. Skipping scoring.",
+                                                threadId, message.projectId());
+                                    }
+                                    return Mono.empty();
+                                }
+                                return scoreRead(message, read, traceIds, sizingUnavailable, hasAttachments,
+                                        threadModelId, threadId, rule, mdc, recorder);
+                            });
                 })
                 .doOnNext(withMdc(mdc, loggedScores -> userFacingLogger
                         .info("Scores for threadId '{}' stored successfully:\n\n{}", threadId, loggedScores)))
@@ -366,9 +376,11 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
 
     /**
      * The traces the judge renders and the routing estimate. With the thread already loaded (ids-first read off)
-     * this only measures it. Otherwise the bodies stream until the inline budget is crossed, which is exactly when
-     * the estimate would reach the threshold, so every thread takes the path it would take with the whole thread
-     * in heap; a thread over it loads only the skeleton fields the tools path renders.
+     * this only measures it. A judge that can't take the tools path renders the whole thread inline, so it reads
+     * every body once. Otherwise the bodies stream until the inline budget is crossed, which is exactly when the
+     * estimate would reach the threshold, so every thread takes the path it would take with the whole thread in
+     * heap; a thread over it loads only the skeleton fields the tools path renders. A trace deleted after the ids
+     * read is simply absent, so the traces read can be fewer than the ids, or none.
      */
     private Mono<ScoringRead> readForScoring(TraceThreadToScoreLlmAsJudge message, ThreadTraces threadTraces,
             long spanChars, boolean hasAttachments) {
@@ -376,37 +388,37 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
             return Mono.just(new ScoringRead(threadTraces.loaded(),
                     agenticScoringService.estimateThreadContextTokens(threadTraces.loaded(), spanChars)));
         }
-        var projectId = message.projectId();
-        var ids = threadTraces.ids().stream().sorted().toList();
-        if (hasAttachments) {
-            return Mono.defer(() -> toolsEligible(message)
-                    ? readTraces(projectId, ids, SKELETON_EXCLUDE)
-                            .map(traces -> new ScoringRead(traces,
-                                    agenticScoringService.estimateThreadContextTokens(List.of(), spanChars)))
-                    : readWholeThread(projectId, ids, spanChars));
-        }
-        var thresholdTokens = onlineScoringConfig.getAgenticToolsThresholdTokens();
-        var budgetChars = (long) thresholdTokens * onlineScoringConfig.getAgenticToolsCharsPerToken() - spanChars;
-        return readWithinBudget(projectId, ids, budgetChars)
-                .map(traces -> new ScoringRead(traces,
-                        agenticScoringService.estimateThreadContextTokens(traces, spanChars)))
-                .switchIfEmpty(Mono.defer(() -> toolsEligible(message)
-                        ? readTraces(projectId, ids, SKELETON_EXCLUDE)
-                                .map(traces -> new ScoringRead(traces, thresholdTokens))
-                        : readWholeThread(projectId, ids, spanChars)));
+        return Mono.defer(() -> {
+            var projectId = message.projectId();
+            var ids = threadTraces.ids().stream().sorted().toList();
+            if (!toolsEligible(message.code().model().name(), message.code().messages())) {
+                return readTraces(projectId, ids, BODY_EXCLUDE)
+                        .map(traces -> new ScoringRead(traces,
+                                agenticScoringService.estimateThreadContextTokens(traces, spanChars)));
+            }
+            if (hasAttachments) {
+                return readTraces(projectId, ids, SKELETON_EXCLUDE)
+                        .map(traces -> new ScoringRead(traces,
+                                agenticScoringService.estimateThreadContextTokens(List.of(), spanChars)));
+            }
+            var thresholdTokens = onlineScoringConfig.getAgenticToolsThresholdTokens();
+            var budgetChars = (long) thresholdTokens * onlineScoringConfig.getAgenticToolsCharsPerToken()
+                    - spanChars;
+            return readWithinBudget(projectId, ids, budgetChars)
+                    .map(traces -> new ScoringRead(traces,
+                            agenticScoringService.estimateThreadContextTokens(traces, spanChars)))
+                    .switchIfEmpty(Mono.defer(() -> readTraces(projectId, ids, SKELETON_EXCLUDE)
+                            .map(traces -> new ScoringRead(traces, thresholdTokens))));
+        });
     }
 
-    /** Mirrors the provider and template guards of {@link #shouldUseAgenticTools}. */
-    private boolean toolsEligible(TraceThreadToScoreLlmAsJudge message) {
-        return agenticScoringService.supportsToolCalling(
-                llmProviderFactory.getLlmProvider(message.code().model().name()))
-                && !OnlineScoringEngine.hasMultimodalTemplate(message.code().messages());
+    /** The guards {@link #shouldUseAgenticTools} applies besides size and attachments. */
+    private boolean toolsEligible(String modelName, List<LlmAsJudgeMessage> templateMessages) {
+        return providerSupportsTools(modelName) && !OnlineScoringEngine.hasMultimodalTemplate(templateMessages);
     }
 
-    private Mono<ScoringRead> readWholeThread(UUID projectId, List<UUID> ids, long spanChars) {
-        return readTraces(projectId, ids, BODY_EXCLUDE)
-                .map(traces -> new ScoringRead(traces,
-                        agenticScoringService.estimateThreadContextTokens(traces, spanChars)));
+    private boolean providerSupportsTools(String modelName) {
+        return agenticScoringService.supportsToolCalling(llmProviderFactory.getLlmProvider(modelName));
     }
 
     /** Empty once the bodies reach {@code budgetChars}: the buffer is dropped and the rest is never read. */
@@ -630,9 +642,7 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
         if (!overSizeThreshold && !hasAttachments) {
             return false;
         }
-        boolean providerSupportsTools = agenticScoringService.supportsToolCalling(
-                llmProviderFactory.getLlmProvider(modelName));
-        if (!providerSupportsTools) {
+        if (!providerSupportsTools(modelName)) {
             userFacingLogger.warn(
                     "Thread has attachments or context exceeds '{}' tokens but provider for model '{}'"
                             + " does not support tool calling; falling back to inline path for threadId"
