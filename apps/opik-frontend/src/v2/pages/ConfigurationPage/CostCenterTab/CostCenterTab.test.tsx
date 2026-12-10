@@ -3569,6 +3569,49 @@ describe("CostCenterTab", () => {
       fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
     };
 
+    it("leaves out the warnings of uploaded rows that stay as saved", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
+        ...replaceResult(dryRun, [
+          { row: 1, field: "model", message: "acme has no built-in price" },
+          { row: 3, field: "output_price", message: "fresh is pricey" },
+        ]),
+        created: [request.rows[3]],
+      }));
+      renderTab(ADMIN);
+
+      pasteAndPreview(
+        [
+          "model,provider,input_price_per_1m,output_price_per_1m",
+          "acme-llama-70b,Any provider,0.6,0.6",
+          "fresh,x,1,2",
+        ].join("\n"),
+      );
+
+      const warnings = await screen.findByTestId("batch-preview-warnings");
+      expect(warnings).toHaveTextContent("fresh is pricey");
+      expect(warnings).not.toHaveTextContent("acme has no built-in price");
+    });
+
+    it("lists every problem of a file at once, not one kind per try", () => {
+      renderTab(ADMIN);
+
+      pasteAndPreview(
+        [
+          "model,provider,input_price_per_1m,ouput_price_per_1m",
+          "bad,acme,abc,1",
+          "dup,acme,1,2",
+          "dup,acme,3,4",
+        ].join("\n"),
+      );
+
+      [
+        'Unknown column "ouput_price_per_1m". Did you mean "output_price_per_1m"?',
+        "Line 2 (bad): input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
+        "dup on acme appears more than once. Keep one row per model and provider.",
+      ].forEach((problem) => expect(screen.getByText(problem)).toBeVisible());
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
     it("refuses a CSV that lists one model twice instead of keeping the last row", () => {
       renderTab(ADMIN);
 
