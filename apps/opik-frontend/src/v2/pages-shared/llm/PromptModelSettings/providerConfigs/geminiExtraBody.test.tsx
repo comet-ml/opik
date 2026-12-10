@@ -92,6 +92,17 @@ describe("the Gemini extra body box", () => {
     });
   });
 
+  it("refuses a thinking key typed in the box, and says so", () => {
+    const { onChange, editor } = renderBox({ thinking: { level: "low" } });
+
+    type(editor, '{"topK": 40, "thinking": {"level": "high"}}');
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/"thinking" is Opik's thinking level/),
+    ).toBeInTheDocument();
+  });
+
   it("stores nothing when the box is cleared and there is no thinking level", () => {
     const { onChange, editor } = renderBox({ topK: 40 });
 

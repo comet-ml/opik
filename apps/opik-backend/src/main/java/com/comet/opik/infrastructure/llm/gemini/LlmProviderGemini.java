@@ -87,7 +87,7 @@ public class LlmProviderGemini implements LlmProviderService {
     // MAX_TOKENS. Asking for thought summaries keeps that chunk, but it delays every answer and models that cannot
     // think reject it, so the empty stream is read as the limit running out instead.
     static ChatResponse withCutOffWhileThinking(ChatCompletionRequest request, ChatResponse response) {
-        var outputLimit = GeminiMaxOutputTokens.firstPositive(request);
+        var outputLimit = GeminiMaxOutputTokens.sent(request);
         if (response.finishReason() != null
                 || response.tokenUsage() != null
                 || StringUtils.isNotEmpty(response.aiMessage().text())

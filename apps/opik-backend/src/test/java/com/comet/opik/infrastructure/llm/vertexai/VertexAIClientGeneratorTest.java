@@ -1291,6 +1291,20 @@ class VertexAIClientGeneratorTest {
         }
 
         @Test
+        @DisplayName("a reply cut off before any text names the custom limit, the one Google got")
+        void cutOffBeforeAnyTextNamesTheCustomLimit() {
+            stubGenerate(CUT_OFF_BEFORE_ANY_TEXT);
+            var request = ChatCompletionRequest.builder()
+                    .from(request(GEMINI_3_MODEL, 1024, null))
+                    .customParameters(Map.of("maxOutputTokens", 50))
+                    .build();
+
+            assertThatThrownBy(() -> provider().generate(request, "workspace"))
+                    .isExactlyInstanceOf(LlmProviderVertexAI.CutOffBeforeAnsweringException.class)
+                    .hasMessage(EXPECTED_CUT_OFF_MESSAGE.replace("(1024)", "(50)"));
+        }
+
+        @Test
         @DisplayName("a streamed reply cut off before any text ends the stream with an error")
         void streamedCutOffBeforeAnyTextFails() throws Exception {
             stubStream(CUT_OFF_BEFORE_ANY_TEXT);
