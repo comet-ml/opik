@@ -1,14 +1,17 @@
 import dataclasses
 import logging
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
+import httpx
 import litellm
 
 import opik.exceptions
 from opik.api_objects import opik_client
 from opik.message_processing.emulation import models
 from opik.evaluation.metrics import base_metric, score_result
+from opik.rest_api.core.api_error import ApiError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -63,10 +66,38 @@ def _opik_rest_client() -> Any:
 # Opik prices a span from its full usage with the organization's model prices, so asking it gives
 # the cost the span shows in Opik, cache reads and writes included, without a second calculator.
 class _OpikPrices:
-    def __init__(self) -> None:
+    def __init__(self, rest_client: Callable[[], Any]) -> None:
+        self._rest_client = rest_client
+        self._resolve: Callable[..., Any] | None = None
         self._available = True
         self._unpriced: set[tuple[str, str]] = set()
         self._costs: dict[tuple[str, str, tuple[tuple[str, int], ...]], float] = {}
+
+    # One failure turns Opik pricing off for the run, so the rest of its spans aren't priced a
+    # second way.
+    def _disable(self, reason: object) -> None:
+        self._available = False
+        LOGGER.warning(
+            "Opik couldn't price span costs (%s); using LiteLLM's public prices instead, "
+            "which don't include your organization's model prices.",
+            reason,
+        )
+
+    def _resolver(self) -> Callable[..., Any] | None:
+        if self._resolve is None:
+            try:
+                rest_client = self._rest_client()
+            except opik.exceptions.ConfigurationError as error:
+                self._disable(error)
+                return None
+            resolve = getattr(
+                getattr(rest_client, "model_prices", None), "resolve_model_price", None
+            )
+            if resolve is None:
+                self._disable("this Opik SDK can't ask Opik for model prices")
+                return None
+            self._resolve = resolve
+        return self._resolve
 
     def cost(
         self, model: str, provider: str | None, usage: dict[str, Any]
@@ -84,22 +115,18 @@ class _OpikPrices:
         key = (*pair, counts)
         if key in self._costs:
             return self._costs[key]
+        resolve = self._resolver()
+        if resolve is None:
+            return None
         try:
-            resolution = _opik_rest_client().model_prices.resolve_model_price(
+            resolution = resolve(
                 model=model,
                 provider=provider,
                 usage=dict(counts),
                 request_options={"timeout_in_seconds": RESOLVE_TIMEOUT_SECONDS},
             )
-        except Exception as error:
-            # An older SDK or Opik, prices turned off, or no connection: one failure turns Opik
-            # pricing off for the run, so the rest of its spans aren't priced a second way.
-            self._available = False
-            LOGGER.warning(
-                "Opik couldn't price span costs (%s); using LiteLLM's public prices instead, "
-                "which don't include your organization's model prices.",
-                error,
-            )
+        except (ApiError, httpx.HTTPError) as error:
+            self._disable(error)
             return None
         if resolution.cost_source == "none":
             self._unpriced.add(pair)
@@ -222,6 +249,8 @@ class SpanCost(base_metric.BaseMetric):
         track: Whether to track the metric. Defaults to True.
         project_name: Optional project name to track the metric in for the cases when
             there is no parent span/trace to inherit project name from.
+        opik_rest_client: Optional function returning the Opik REST client used to ask
+            Opik what a span costs. Defaults to the global Opik client's.
 
     Example:
         >>> from opik.evaluation.metrics.task_span import SpanCost
@@ -249,6 +278,7 @@ class SpanCost(base_metric.BaseMetric):
         target: float | None = None,
         invert: bool = True,
         target_cost_usd: float | None = None,
+        opik_rest_client: Callable[[], Any] | None = None,
     ):
         super().__init__(name=name, track=track, project_name=project_name)
         if target is not None and target_cost_usd is not None:
@@ -263,7 +293,7 @@ class SpanCost(base_metric.BaseMetric):
             None if resolved_target is None else float(resolved_target)
         )
         self.invert = bool(invert)
-        self._opik_prices = _OpikPrices()
+        self._opik_prices = _OpikPrices(opik_rest_client or _opik_rest_client)
 
     def score(
         self, task_span: models.SpanModel | None = None, **_: Any
