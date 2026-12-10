@@ -213,14 +213,13 @@ public class AiLabelRenderer {
                 threaded.stream().collect(Collectors.groupingBy(TraceRow::projectId,
                         Collectors.mapping(TraceRow::threadId, Collectors.toSet()))),
                 uuidMapper.toLowerBound(oldest.minus(lookback)), newest)
+                // Each turn is capped as it arrives, so no uncapped turn is held; capping grows with the payload
+                .concatMap(turn -> Offload.cpu(() -> turn.toBuilder()
+                        .input(capMiddle(turn.input(), history.getMaxFieldBytes()))
+                        .output(capMiddle(turn.output(), history.getMaxFieldBytes()))
+                        .build()))
                 .collectList()
-                // Capping every turn and selecting the histories grow with the turns
-                .flatMap(turns -> Offload.cpu(() -> selectHistories(threaded, turns.stream()
-                        .map(turn -> turn.toBuilder()
-                                .input(capMiddle(turn.input(), history.getMaxFieldBytes()))
-                                .output(capMiddle(turn.output(), history.getMaxFieldBytes()))
-                                .build())
-                        .toList(), history.getTurns(), lookback)))
+                .flatMap(turns -> Offload.cpu(() -> selectHistories(threaded, turns, history.getTurns(), lookback)))
                 .doOnError(exception -> historyErrors.add(1));
     }
 
