@@ -17,7 +17,7 @@ export const test = baseTest.extend<ProjectFixtures>({
     await use({ id: created.id, name: created.name });
     if (!shouldLeaveArtifacts(testInfo)) {
       try {
-        await backendClient.deleteProject(created.id);
+        await backendClient.deleteProjectWithInsightsViews(created.id);
       } catch (err) {
         console.warn(`[project fixture] delete warning for ${name}:`, err);
       }
