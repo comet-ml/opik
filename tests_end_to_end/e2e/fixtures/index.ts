@@ -1,4 +1,4 @@
-export { test, expect } from './otel-ttft-spans.fixture';
+export { test, expect } from './pinned-project-overview.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -721,3 +721,7 @@ export type {
   OtelTtftSpansFixtures,
 } from './otel-ttft-spans.fixture';
 export { TTFT_ATTR } from './otel-ttft-spans.fixture';
+export type {
+  PinnedOverviewProjectRef,
+  PinnedProjectOverviewFixtures,
+} from './pinned-project-overview.fixture';

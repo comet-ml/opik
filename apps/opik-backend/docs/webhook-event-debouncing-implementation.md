@@ -28,7 +28,7 @@ This document describes the implementation of webhook alert debouncing in the Op
                                   ↓
 ┌────────────────────────────────────────────────────────────────────────┐
 │                            AlertJob                                     │
-│             (Scheduled job runs every 5 seconds)                       │
+│        (Scheduled job runs every alertJobInterval, 5s by default)      │
 │                                                                         │
 │  1. Check buckets ready to process                                     │
 │  2. For each ready bucket:                                             │
@@ -96,10 +96,9 @@ These fields ensure that configuration changes do not affect existing buckets an
 
 ### 3. Background Processing
 
-**AlertJob** (runs every 5 seconds):
+**AlertJob** (runs every `alertJobInterval`, 5 seconds by default; scheduled in `OpikGuiceyLifecycleEventListener`):
 
 ```java
-@Every("5s")
 public class AlertJob extends Job {
     @Override
     public void doJob(JobExecutionContext context) {
@@ -136,6 +135,7 @@ webhook:
     enabled: true
     windowSize: 60 seconds    # Time to wait before sending consolidated notification
     bucketTtl: 3 minutes      # Bucket expiration time (safety cleanup)
+    alertJobInterval: 5s      # How often AlertJob checks for ready buckets (1s to 1m)
 ```
 
 ### Alert Configuration
@@ -293,7 +293,7 @@ See `AlertBucketServiceTest.java` for comprehensive tests covering:
 
 ### AlertJob Schedule
 
-- **Frequency**: Every 5 seconds
+- **Frequency**: Every `alertJobInterval` (5 seconds by default, `WEBHOOK_DEBOUNCING_ALERT_JOB_INTERVAL`)
 - **Concurrency**: Disabled (`@DisallowConcurrentExecution`)
 - **Purpose**: Check buckets and trigger webhooks for events past debouncing window
 

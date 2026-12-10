@@ -94,6 +94,33 @@ export interface InsightsViewSectionRef {
 export interface InsightsViewDetail extends InsightsViewRef {
   type: string | null;
   sections: InsightsViewSectionRef[];
+  /**
+   * Who the backend recorded as the author — `system` for a view the server
+   * seeded for a project, a user identity for one somebody made.
+   *
+   * The only field that tells the two apart. `GET /v1/private/insights-views`
+   * returns a seeded default in the same shape as a user's own view, so a spec
+   * asserting "this is the server's seed and not a leftover from another run"
+   * has nothing else to read.
+   */
+  createdBy: string | null;
+}
+
+/**
+ * The answer of `GET /v1/private/insights-views/pinned` — the project's
+ * requested views and its defaults, each as the bare `{id, name}` the endpoint
+ * serves.
+ *
+ * Kept as two separate lists rather than merged, because the split IS the
+ * contract: a view can come back under both at once (asking for the seeded
+ * default by id puts it in `pinned` and leaves it in `defaults`), so a helper
+ * that concatenated them would hide a duplicate from the caller — and a client
+ * that renders the concatenation is exactly what would show the user the same
+ * view twice.
+ */
+export interface PinnedInsightsViewsRef {
+  pinned: Array<{ id: string; name: string }>;
+  defaults: Array<{ id: string; name: string }>;
 }
 
 /**
@@ -2471,6 +2498,70 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     },
 
     /**
+     * `GET /v1/private/insights-views/pinned` — the read that answers "which
+     * views does this project pin, and what are its defaults", and whose FIRST
+     * call for a project also CREATES that project's default "Project overview"
+     * view (opik#10253).
+     *
+     * So this is not an idle read and a caller must treat it as a write: the
+     * view it mints belongs to the project forever, nothing cascades to it, and
+     * `global-teardown`'s prefix sweep does not know the collection. Register
+     * the id it hands back with `registerInsightsViewCleanup`.
+     *
+     * `rawFetch` rather than the typed client: the pinned TS SDK has no method
+     * for this endpoint at all (`opik.api.insightsViews` stops at
+     * find/create/get/update/delete), and the status is asserted here so a
+     * caller gets "the seed read answered 403" instead of an empty list that
+     * looks like a project with no defaults.
+     *
+     * `insightsViewIds` is sent as the JSON array the endpoint parses, and only
+     * when supplied — a blank param and an absent one take different branches
+     * server-side.
+     */
+    async getPinnedInsightsViews(args: {
+      projectId: string;
+      insightsViewIds?: string[];
+    }): Promise<PinnedInsightsViewsRef> {
+      const query = new URLSearchParams({ project_id: args.projectId });
+      if (args.insightsViewIds !== undefined) {
+        query.set('insights_view_ids', JSON.stringify(args.insightsViewIds));
+      }
+      const { status, message, json } = await rawFetch(
+        'GET',
+        '/v1/private/insights-views/pinned',
+        { query },
+      );
+      if (status !== 200) {
+        throw new Error(
+          `getPinnedInsightsViews(${args.projectId}) answered ${status}: ${message}`,
+        );
+      }
+      const body = (json ?? {}) as {
+        pinned?: Array<{ id?: unknown; name?: unknown }>;
+        defaults?: Array<{ id?: unknown; name?: unknown }>;
+      };
+      // Both lists are mapped through the same shape so a caller comparing them
+      // is comparing like with like; an entry missing either field is a
+      // malformed answer and says so rather than arriving as an empty string.
+      const toEntries = (
+        entries: Array<{ id?: unknown; name?: unknown }> | undefined,
+        label: string,
+      ): Array<{ id: string; name: string }> =>
+        (entries ?? []).map((entry) => {
+          if (typeof entry.id !== 'string' || typeof entry.name !== 'string') {
+            throw new Error(
+              `getPinnedInsightsViews: a '${label}' entry arrived without an id and a name: ${JSON.stringify(entry)}`,
+            );
+          }
+          return { id: entry.id, name: entry.name };
+        });
+      return {
+        pinned: toEntries(body.pinned, 'pinned'),
+        defaults: toEntries(body.defaults, 'defaults'),
+      };
+    },
+
+    /**
      * `GET /v1/private/insights-views/{id}` — the read a shared link resolves,
      * and the only one that carries the stored `config`.
      *
@@ -2501,6 +2592,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           projectId: view.projectId ?? null,
           scope: view.scope ?? null,
           type: view.type ?? null,
+          createdBy: view.createdBy ?? null,
           sections: (config.sections ?? []).map((section) => ({
             id: String(section.id ?? ''),
             title: String(section.title ?? ''),

@@ -50,6 +50,15 @@ export const PROJECT_OVERVIEW_KPI_CARDS = [
  */
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
+/**
+ * The tag `BuiltInViewItem` stamps on a template row in the view picker.
+ *
+ * The only thing in the picker that distinguishes a template from a stored view
+ * of the same name — which a project with a server-seeded "Project overview"
+ * has (opik#10253).
+ */
+const BUILT_IN_VIEW_BADGE = 'Built-in';
+
 /** The name `useCustomizeTemplate` gives the first copy of the built-in view. */
 export const PROJECT_OVERVIEW_COPY_NAME = 'Project overview (custom)';
 /** …and the second, once the first name is taken. */
@@ -195,6 +204,14 @@ export class ProjectDashboardsPage {
    * `useInsightsViewsList` has resolved. What makes an absence assertion
    * meaningful is `goto()` having awaited that request; this is a cheap guard on
    * the popover itself, not the readiness gate.
+   *
+   * The guard is scoped to the BUILT-IN row rather than to every row carrying
+   * that label, because the label is not unique any more: a project whose
+   * `/pinned` has been read owns a server-seeded view called "Project overview"
+   * too (opik#10253), and it renders as a custom row beside the template's.
+   * `viewOption(...).toHaveCount(1)` therefore counted two and failed on a
+   * perfectly healthy picker. Narrowing it keeps the same claim — "the template
+   * option is on screen" — and makes it true of both kinds of project.
    */
   async openViewPicker(currentViewName: string): Promise<Locator> {
     return test.step(`Open the view picker (showing "${currentViewName}")`, async () => {
@@ -202,10 +219,85 @@ export class ProjectDashboardsPage {
       const popover = this.viewPickerPopover;
       await popover.waitFor({ state: 'visible' });
       await expect(
-        this.viewOption(DEFAULT_PROJECT_VIEW_NAME),
+        this.builtInViewOption(DEFAULT_PROJECT_VIEW_NAME),
         'the picker lists the built-in view, so it really loaded its options',
       ).toHaveCount(1);
       return popover;
+    });
+  }
+
+  /**
+   * One option row in the open picker, as a row rather than as the text inside
+   * it — the handle `builtInViewOption` and `customViewOption` narrow.
+   *
+   * `div.group` is a structural selector and a deliberate last resort. The rows
+   * are plain clickable `div`s with no role and no `data-testid` (the same shape
+   * this page object documents for the picker's option text), and a
+   * `data-testid` cannot be added here: this page object also drives deployed
+   * release builds, where a hook added alongside it would not exist. `group` is
+   * the Tailwind marker both `BuiltInViewItem` and `CustomViewItem` put on their
+   * root, so inside the popover it selects exactly the option rows — and every
+   * caller below asserts the count it expected rather than taking `.first()`,
+   * so a change in that markup fails loudly instead of addressing the wrong row.
+   */
+  private viewOptionRow(label: string): Locator {
+    return this.viewPickerPopover
+      .locator('div.group')
+      .filter({ has: this.page.getByText(label, { exact: true }) });
+  }
+
+  /**
+   * The row for a BUILT-IN view of this label — the one carrying the "Built-in"
+   * tag.
+   *
+   * Separate from `customViewOption` because the two can now share a label, and
+   * a spec that means "the template" must not be satisfiable by a stored view
+   * that happens to be called the same thing.
+   */
+  builtInViewOption(label: string): Locator {
+    return this.viewOptionRow(label).filter({
+      has: this.page.getByText(BUILT_IN_VIEW_BADGE, { exact: true }),
+    });
+  }
+
+  /**
+   * The row for a STORED view of this label — the one with no "Built-in" tag,
+   * which the picker renders with Edit / Duplicate / Delete actions.
+   *
+   * The counterpart of `builtInViewOption`, and the only way to address the
+   * server-seeded "Project overview" (opik#10253): it is listed under the same
+   * label as the template it was copied from, so neither `viewOption` nor the
+   * trigger can tell them apart. The seeded row's sub-line is its widget count
+   * and timestamp, but that string is not matched on — it carries a formatted
+   * date, and pinning it would make the lookup fail at a clock boundary.
+   */
+  customViewOption(label: string): Locator {
+    return this.viewOptionRow(label).filter({
+      hasNot: this.page.getByText(BUILT_IN_VIEW_BADGE, { exact: true }),
+    });
+  }
+
+  /**
+   * Selects the STORED view carrying `label` and waits for the page to adopt it.
+   *
+   * `selectView`'s sibling for the case where the label is ambiguous. It waits
+   * on `dashboardId` becoming the id the caller named, for the reason
+   * `selectView` gives — and because here the trigger's text cannot be the
+   * signal at all: the stored view and the template render the trigger
+   * identically, so a wait on the label would be satisfied before the click.
+   */
+  async selectCustomView(label: string, expectedDashboardId: string): Promise<void> {
+    return test.step(`Select the stored "${label}" view`, async () => {
+      const option = this.customViewOption(label);
+      await expect(
+        option,
+        `exactly one stored (non-built-in) "${label}" row in the picker`,
+      ).toHaveCount(1);
+      await option.click();
+      await this.viewPickerPopover.waitFor({ state: 'hidden' });
+      await this.page.waitForURL(
+        (url) => url.searchParams.get('dashboardId') === expectedDashboardId,
+      );
     });
   }
 
@@ -269,6 +361,105 @@ export class ProjectDashboardsPage {
    */
   sectionTitle(title: string): Locator {
     return this.page.getByRole('heading', { level: 3, name: title });
+  }
+
+  /**
+   * The whole of one section — its header AND the widget grid under it.
+   *
+   * A section is a Radix `Accordion.Item`, which renders a
+   * `div[data-orientation="vertical"][data-state]`; its header lives in the item's trigger
+   * and its widgets in the item's content, so filtering items on the heading
+   * picks the item and not the content inside it (the content carries both
+   * attributes too, but not the heading). Radix's own data attributes rather
+   * than a class, because they are the primitive's public contract — and the
+   * `data-testid` route is closed here for the reason this page object gives
+   * above.
+   *
+   * Scoping matters because the subject is which widgets are in which section:
+   * reading `dashboard-widget` page-wide gives the right twelve in the right
+   * order and still cannot tell a 5/3/4 split from a 4/4/4 one.
+   */
+  private sectionContainer(title: string): Locator {
+    return this.page
+      .locator('div[data-orientation="vertical"][data-state]')
+      .filter({ has: this.sectionTitle(title) });
+  }
+
+  /**
+   * The titles of the widgets in one section, in render order.
+   *
+   * A widget's title is the first line of its text: `DashboardWidgetHeader`
+   * renders it as an unlabelled `div` with no role, ahead of everything else in
+   * the card — the same shape `kpiCardValue` reads the value out of, and for the
+   * same reason it is read as text rather than located.
+   *
+   * Deliberately NOT polled on the data: a header title is rendered the moment
+   * the widget mounts, before its metric read returns, so waiting for numbers
+   * here would be waiting for something this answer does not contain. The
+   * caller asserts the section is on screen first, which is what makes the
+   * count meaningful.
+   */
+  async sectionWidgetTitles(title: string): Promise<string[]> {
+    return test.step(`Read the widget titles in the "${title}" section`, async () => {
+      const section = this.sectionContainer(title);
+      await expect(section, `exactly one "${title}" section on the page`).toHaveCount(1);
+      const widgets = section.getByTestId('dashboard-widget');
+      const titles: string[] = [];
+      for (let i = 0; i < (await widgets.count()); i += 1) {
+        const lines = (await widgets.nth(i).innerText())
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0);
+        expect(
+          lines.length,
+          `widget ${i} of the "${title}" section must render at least a title`,
+        ).toBeGreaterThan(0);
+        titles.push(lines[0]);
+      }
+      return titles;
+    });
+  }
+
+  /**
+   * Every section's widget titles, keyed by section title, in the order the
+   * caller names the sections.
+   *
+   * The shape two renders of the same dashboard are compared as: section
+   * titles, the split between them and the widgets in each, in one object, so a
+   * single `toEqual` says which of the three disagreed.
+   */
+  async widgetTitlesBySection(
+    sectionTitles: readonly string[],
+  ): Promise<Record<string, string[]>> {
+    return test.step("Read every section's widget titles", async () => {
+      const bySection: Record<string, string[]> = {};
+      for (const title of sectionTitles) {
+        bySection[title] = await this.sectionWidgetTitles(title);
+      }
+      return bySection;
+    });
+  }
+
+  /** Every `dashboard-widget` on the page, however many sections they span. */
+  get allWidgets(): Locator {
+    return this.page.getByTestId('dashboard-widget');
+  }
+
+  /**
+   * The "Add section" control, which only an EDITABLE view offers.
+   *
+   * The one thing on the page that says which KIND of view is rendered, and the
+   * reason it is modelled: a built-in template is read-only, so it carries the
+   * three per-section "Add widget" controls (adding to a template makes a copy)
+   * but no "Add section". A stored view carries both.
+   *
+   * That makes it the positive control for a spec that switches from the
+   * template to a stored view whose render is supposed to be IDENTICAL: without
+   * something that differs, "the stored view renders what the template renders"
+   * would be satisfied just as well by a page that never switched at all.
+   */
+  get addSectionControl(): Locator {
+    return this.page.getByRole('button', { name: 'Add section', exact: true });
   }
 
   /**

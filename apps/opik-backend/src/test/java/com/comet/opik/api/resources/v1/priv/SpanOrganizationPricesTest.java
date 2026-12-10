@@ -85,6 +85,7 @@ class SpanOrganizationPricesTest {
     private final String freeModel = randomModelName();
     private final String customProviderModel = "custom-llm/local/" + randomModelName();
     private final String selfHostedModel = "meta-llama/" + randomModelName();
+    private final String cachedModel = randomModelName();
 
     private SpanResourceClient spanResourceClient;
 
@@ -104,7 +105,11 @@ class SpanOrganizationPricesTest {
                 fixedPrice(customProviderModel, CUSTOM_PROVIDER, "0.50", "1.50"),
                 fixedPrice(selfHostedModel, "openai", "0.10", "0.20"),
                 fixedPrice(freeModel, "openai", "0", "0"),
-                fixedPrice(FREE_BUILT_IN_MODEL, "openai", "0", "0"));
+                fixedPrice(FREE_BUILT_IN_MODEL, "openai", "0", "0"),
+                fixedPrice("openrouter/openai/gpt-4o-mini", "openrouter", "0.50", "2.00"),
+                fixedPrice(cachedModel, "", "10000", "20000")
+                        .put("cache_read_price", "30000")
+                        .put("cache_write_price", "40000"));
         try (var response = client.target(pricesUrl).request()
                 .put(Entity.json(Map.of("rows", rows, "expected_version", expectedVersion)))) {
             assertThat(response.getStatus()).isEqualTo(200);
@@ -291,5 +296,25 @@ class SpanOrganizationPricesTest {
         spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
 
         assertCost(span.id(), "0.30");
+    }
+
+    @Test
+    void gatewaySpanIsPricedByTheRowPickedFromTheBuiltInListUnderTheGatewaysName() {
+        var span = span("openai/gpt-4o-mini", "openrouter.ai", ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+        assertCost(span.id(), "2.50");
+    }
+
+    @Test
+    void spanWithoutAProviderBillsItsCacheAtTheRowsCacheRates() {
+        var span = span(cachedModel, null, Map.of("prompt_tokens", 1000, "completion_tokens", 100,
+                "cache_read_input_tokens", 200, "cache_creation_input_tokens", 300));
+
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+        // 500 input at 10000, 200 cache reads at 30000, 300 cache writes at 40000 and 100 output at 20000, per 1M
+        assertCost(span.id(), "25");
     }
 }
