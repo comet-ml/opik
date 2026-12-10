@@ -1757,6 +1757,10 @@ class OptimizationsResourceTest {
             assertThat(largeParent.toString()).isGreaterThan(smallParent.toString());
 
             var staleCost = BigDecimal.valueOf(0.07);
+            // last_updated_at is the version the dedup orders on and the API takes it from the client. Podam draws a
+            // random one and toBuilder() would copy it to the rewrite: a tie the dedup may break either way. So the
+            // stale write gets one now and the rewrite a later one, making it the newest write as described above.
+            var staleWrittenAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
             Span original = podamFactory.manufacturePojo(Span.class).toBuilder()
                     .projectId(project.id())
                     .projectName(project.name())
@@ -1765,6 +1769,7 @@ class OptimizationsResourceTest {
                     .startTime(Instant.now().minusSeconds(2))
                     .endTime(Instant.now().minusSeconds(1))
                     .totalEstimatedCost(staleCost)
+                    .lastUpdatedAt(staleWrittenAt)
                     .feedbackScores(null)
                     .build();
             spanResourceClient.batchCreateSpans(List.of(original), apiKey, workspaceName);
@@ -1794,6 +1799,7 @@ class OptimizationsResourceTest {
                     List.of(original.toBuilder()
                             .parentSpanId(smallParent)
                             .totalEstimatedCost(rewriteCost)
+                            .lastUpdatedAt(staleWrittenAt.plusMillis(1))
                             .build(), companion),
                     apiKey, workspaceName);
 
