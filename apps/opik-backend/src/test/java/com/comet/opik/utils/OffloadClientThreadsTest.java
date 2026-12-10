@@ -287,7 +287,8 @@ class OffloadClientThreadsTest {
             try (from; to) {
                 int read;
                 while ((read = from.getInputStream().read(buffer)) >= 0) {
-                    // Capped, so a client that waits for a reply before subscribe returns fails instead of hanging
+                    // Capped, so a client that waits for a reply before subscribe returns can't hang the gate: after
+                    // 10 s the reply goes through and the thread assertions decide
                     if (gated) {
                         open.await(10, TimeUnit.SECONDS);
                     }
