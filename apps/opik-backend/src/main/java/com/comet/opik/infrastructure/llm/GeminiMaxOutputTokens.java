@@ -18,4 +18,10 @@ public class GeminiMaxOutputTokens {
                 .filter(tokens -> tokens > 0)
                 .findFirst();
     }
+
+    /** The limit Google gets: a custom maxOutputTokens replaces the typed one. */
+    public static Optional<Integer> effective(@NonNull ChatCompletionRequest request) {
+        return Optional.ofNullable(GeminiCustomParameters.parse(request.customParameters()).maxOutputTokens())
+                .or(() -> firstPositive(request));
+    }
 }

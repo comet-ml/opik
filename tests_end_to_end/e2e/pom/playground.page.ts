@@ -1881,6 +1881,154 @@ export class PlaygroundPage {
   }
 
   /**
+   * The Gemini/Vertex AI "Thinking level" control's trigger — the SAME single
+   * combobox as {@link thinkingEffortTrigger}, since a panel serves one
+   * provider at a time.
+   *
+   * Named separately because the label differs and is itself assertable:
+   * `GeminiModelConfigs` and the catalog panel render "Thinking level", while
+   * `AnthropicModelConfigs` renders "Thinking effort" or "Effort". A spec
+   * reading the Gemini slot through a member called `thinkingEffortTrigger`
+   * reads as the wrong provider's control; `OnlineEvaluationPage` already
+   * documents the two spellings of this one slot the same way.
+   */
+  thinkingLevelTrigger(): Locator {
+    return this.effortSelectTrigger();
+  }
+
+  /** The Gemini thinking level the panel currently DISPLAYS, e.g. `Auto`. */
+  async readThinkingLevel(): Promise<string> {
+    return test.step('read the displayed thinking level', async () => this.readEffortValue());
+  }
+
+  /** Pick a Gemini thinking level by its rendered label, e.g. `Low`. */
+  async selectThinkingLevel(label: string): Promise<void> {
+    return test.step(`select thinking level "${label}"`, async () => {
+      await this.pickEffort(label);
+      // The trigger, for the reason `selectThinkingEffort` gives: a click Radix
+      // swallowed mid-remount would otherwise leave the caller asserting
+      // against the level it meant to leave behind.
+      await expect(this.thinkingLevelTrigger()).toHaveText(label);
+    });
+  }
+
+  // ── Extra body parameters (opik#9823) ───────────────────────────────────
+  //
+  // `GeminiExtraBodyParameters` wraps the shared `ExtraBodyParametersInput`: a
+  // CodeMirror editor whose JSON is sent as `custom_parameters`, under the
+  // names of Google's own `GenerateContentConfig`. The panel is the only place
+  // a user can set them, and `snakeCaseObj` is shallow, so what the box holds
+  // and what the request body carries can only be compared across both — which
+  // is why these return/accept raw JSON text and leave the wire assertion to
+  // `captureCompletionBody`.
+  //
+  // `OptimizationStudioPage.setExtraBodyParameters` drives the same component
+  // on the Studio's own panel; the two are deliberately separate because the
+  // panels are different popovers with different triggers, exactly as the two
+  // `modelParametersTrigger`s are.
+
+  /**
+   * The Extra body parameters editor inside the open model-parameters panel.
+   *
+   * `ExtraBodyParametersInput` puts `id="custom_parameters"` on the CodeMirror
+   * wrapper (its `<Label htmlFor>` points at it), which is the one stable
+   * handle: the editable node itself is a `contenteditable` div CodeMirror
+   * generates, carrying no id and no testid, and the panel holds no other
+   * `.cm-content`. Scoped to the panel rather than the page so a Playground
+   * message editor can never satisfy it.
+   *
+   * Not narrowed with `.first()`: callers assert `toHaveCount(1)` instead, so a
+   * panel offering no box fails saying so and one offering two fails rather
+   * than silently driving whichever came first.
+   */
+  extraBodyParametersEditor(): Locator {
+    return this.modelParametersPanel().locator('#custom_parameters .cm-content');
+  }
+
+  /**
+   * REPLACE the Extra body parameters editor's contents with `json`, and commit.
+   *
+   * Committed by clicking the control's own label rather than pressing Escape:
+   * `useJsonInput` saves on BLUR, and Escape unmounts the Radix menu without
+   * one, so a value set that way never reaches the request — the same trap
+   * `OptimizationStudioPage.setExtraBodyParameters` documents.
+   *
+   * Pass `''` to clear the box. Leaves the panel open, and asserts the editor
+   * accepted the text: an invalid value is silently not saved, so a caller
+   * that went on to run would be asserting against whatever was there before.
+   */
+  async setExtraBodyParameters(json: string): Promise<void> {
+    return test.step(`set the extra body parameters to ${json || '(empty)'}`, async () => {
+      const editor = this.extraBodyParametersEditor();
+      await expect(
+        editor,
+        'the model-parameters panel offers exactly one Extra body parameters editor',
+      ).toHaveCount(1);
+      await editor.click();
+      await editor.fill(json);
+      await this.extraBodyParametersLabel().click();
+      await expect(
+        this.modelParametersPanel().getByText('Invalid JSON', { exact: false }),
+        'the editor accepted the JSON — an invalid value is never saved',
+      ).toHaveCount(0);
+    });
+  }
+
+  /**
+   * The JSON text the Extra body parameters editor currently holds.
+   *
+   * The placeholder (`{"topK": 40}`) is a real DOM node inside `.cm-content`,
+   * so it is stripped for the reason {@link messageBodies} strips the message
+   * editors' — otherwise an EMPTY box reads back as a populated one, which is
+   * the exact state a "clearing the box drops the keys" assertion is about.
+   *
+   * Returned as text rather than parsed: the editor pretty-prints what it
+   * saved, so a caller compares parsed values, and a box holding something
+   * unparseable must fail the caller's own `JSON.parse` loudly instead of
+   * being handed back as `null`.
+   */
+  async readExtraBodyParameters(): Promise<string> {
+    return test.step('read the extra body parameters editor', async () => {
+      const editor = this.extraBodyParametersEditor();
+      await expect(editor, 'the Extra body parameters editor is mounted').toHaveCount(1);
+      return editor.evaluate((node) => {
+        const clone = node.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll('.cm-placeholder').forEach((n) => n.remove());
+        return (clone.textContent ?? '').trim();
+      });
+    });
+  }
+
+  /**
+   * The Extra body parameters control's label, which is what the editor is
+   * blurred onto to commit a value.
+   *
+   * Matched as a substring because the rendered label ends in "(Optional)",
+   * and narrowed to the first match because this is a click target, not an
+   * assertion: the tooltip the label carries repeats the phrase once it opens.
+   */
+  extraBodyParametersLabel(): Locator {
+    return this.modelParametersPanel()
+      .getByText('Extra body parameters', { exact: false })
+      .first();
+  }
+
+  /**
+   * The whole message behind one failed run's tag, read from its tooltip.
+   *
+   * The tag truncates to a single line (`PlaygroundOutputError` renders the
+   * message inside a `.truncate` span), and for a refused `custom_parameters`
+   * key the actionable half — the list of settings the provider does take — is
+   * at the END of the message. `TooltipWrapper` is what makes it readable, so
+   * the tooltip is part of the contract rather than decoration.
+   */
+  async promptOutputErrorTooltipText(index = 0): Promise<string> {
+    return test.step(`read failed-run tag ${index}'s tooltip`, async () =>
+      this.hoverAndReadTooltip(this.promptOutputErrorTags().nth(index)),
+    );
+  }
+
+  /**
    * The note that replaces the sampling controls while Claude can think.
    *
    * Its WORDING is load-bearing, which is why this returns the element rather
