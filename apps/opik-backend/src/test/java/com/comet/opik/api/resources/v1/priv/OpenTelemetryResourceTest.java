@@ -1831,6 +1831,42 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
+        @DisplayName("children of a span that takes its id from opik.span_id, without opik.trace_id, stay under it")
+        void childrenOfASpanWithOpikSpanIdStayUnderIt() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(20);
+            var parentSpanId = UUID_V7_GENERATOR.generate();
+            var parent = Span.newBuilder()
+                    .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                    .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                    .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                    .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .addAttributes(stringAttribute("opik.span_id", parentSpanId.toString()))
+                    .build();
+            var child = childOf(parent);
+            var grandchild = childOf(child);
+
+            sendProtobufTraces(List.of(parent, child, grandchild), projectName, workspaceName, okApikey, true, null);
+
+            var mappedTraceId = opikTraceIdOf(parent);
+            var expectedParent = expectedSpan(parent, mappedTraceId);
+            var expectedChild = expectedSpan(child, mappedTraceId).toBuilder()
+                    .parentSpanId(parentSpanId)
+                    .build();
+            var expectedGrandchild = expectedSpan(grandchild, mappedTraceId);
+
+            assertThat(spanResourceClient.getByTraceIdAndProject(mappedTraceId, projectName, workspaceName, okApikey)
+                    .content())
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .ignoringCollectionOrder()
+                    .isEqualTo(List.of(expectedParent, expectedChild, expectedGrandchild));
+        }
+
+        @Test
         @DisplayName("a span attached with opik.trace_id and no project keeps the header project with its descendants, not its ancestor's")
         void spanAttachedWithOpikTraceIdKeepsTheHeaderProject() {
             String workspaceName = UUID.randomUUID().toString();
