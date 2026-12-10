@@ -2302,10 +2302,18 @@ class GetTracesByProjectResourceTest {
                     values.all(), filters, Map.of());
         }
 
+        Stream<Arguments> whenFilterMetadataKeyStartsWithDigits__thenReturnTracesFiltered() {
+            return getFilterTestArguments().flatMap(args -> Stream.of(
+                    Arguments.of(args.get()[0], args.get()[1], "8EyFfXPPA7",
+                            (Function<String, Object>) value -> Map.of("8EyFfXPPA7", value)),
+                    Arguments.of(args.get()[0], args.get()[1], "parent.1_000",
+                            (Function<String, Object>) value -> Map.of("parent", Map.of("1_000", value)))));
+        }
+
         @ParameterizedTest
-        @MethodSource("getFilterTestArguments")
+        @MethodSource
         void whenFilterMetadataKeyStartsWithDigits__thenReturnTracesFiltered(String endpoint,
-                TracePageTestAssertion testAssertion) {
+                TracePageTestAssertion testAssertion, String key, Function<String, Object> metadataWithValue) {
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -2317,11 +2325,11 @@ class GetTracesByProjectResourceTest {
                     .stream()
                     .map(trace -> setCommonTraceDefaults(trace.toBuilder())
                             .projectName(projectName)
-                            .metadata(JsonUtils.valueToTree(Map.of("8EyFfXPPA7", "other-" + value)))
+                            .metadata(JsonUtils.valueToTree(metadataWithValue.apply("other-" + value)))
                             .build())
                     .collect(Collectors.toCollection(ArrayList::new));
             traces.set(0, traces.getFirst().toBuilder()
-                    .metadata(JsonUtils.valueToTree(Map.of("8EyFfXPPA7", value)))
+                    .metadata(JsonUtils.valueToTree(metadataWithValue.apply(value)))
                     .build());
 
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
@@ -2334,7 +2342,7 @@ class GetTracesByProjectResourceTest {
             var filters = List.of(TraceFilter.builder()
                     .field(TraceField.METADATA)
                     .operator(Operator.EQUAL)
-                    .key("8EyFfXPPA7")
+                    .key(key)
                     .value(value)
                     .build());
 

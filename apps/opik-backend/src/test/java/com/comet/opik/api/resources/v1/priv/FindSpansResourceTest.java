@@ -2446,61 +2446,22 @@ class FindSpansResourceTest {
             assertThat(actualPage.total()).isZero();
         }
 
-        @ParameterizedTest
-        @MethodSource("getFilterTestArguments")
-        void whenFilterMetadataKeyHasSpecialCharacters__thenReturnSpansFiltered(String endpoint,
-                SpanPageTestAssertion testAssertion) {
-
-            String workspaceName = UUID.randomUUID().toString();
-            String workspaceId = UUID.randomUUID().toString();
-            String apiKey = UUID.randomUUID().toString();
-
-            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
-
-            var projectName = generator.generate().toString();
-            var spans = PodamFactoryUtils.manufacturePojoList(podamFactory, Span.class)
-                    .stream()
-                    .map(span -> span.toBuilder()
-                            .projectId(null)
-                            .projectName(projectName)
-                            .metadata(JsonUtils.getJsonNodeFromString(
-                                    "{\"hidden_params\":{\"additional_headers\":{\"x-litellm-attempted-retries\":\"0\"}}}"))
-                            .feedbackScores(null)
-                            .totalEstimatedCost(null)
-                            .build())
-                    .collect(toCollection(ArrayList::new));
-            spans.set(0, spans.getFirst().toBuilder()
-                    .metadata(JsonUtils.getJsonNodeFromString(
-                            "{\"hidden_params\":{\"additional_headers\":{\"x-litellm-attempted-retries\":\"3\"}}}"))
-                    .build());
-
-            spanResourceClient.batchCreateSpans(spans, apiKey, workspaceName);
-
-            var expectedSpans = List.of(spans.getFirst());
-            var unexpectedSpans = List.of(podamFactory.manufacturePojo(Span.class).toBuilder()
-                    .projectId(null)
-                    .build());
-
-            spanResourceClient.batchCreateSpans(unexpectedSpans, apiKey, workspaceName);
-
-            var filters = List.of(SpanFilter.builder()
-                    .field(SpanField.METADATA)
-                    .operator(Operator.EQUAL)
-                    .key("hidden_params.additional_headers.x-litellm-attempted-retries")
-                    .value("3")
-                    .build());
-
-            var values = testAssertion.transformTestParams(spans, expectedSpans, unexpectedSpans);
-
-            testAssertion.runTestAndAssert(projectName, null, apiKey, workspaceName, values.expected(),
-                    values.unexpected(),
-                    values.all(), filters, Map.of());
+        Stream<Arguments> whenFilterMetadataKeyNeedsQuoting__thenReturnSpansFiltered() {
+            return getFilterTestArguments().flatMap(args -> Stream.of(
+                    Arguments.of(args.get()[0], args.get()[1],
+                            "hidden_params.additional_headers.x-litellm-attempted-retries",
+                            (Function<String, Object>) value -> Map.of("hidden_params",
+                                    Map.of("additional_headers", Map.of("x-litellm-attempted-retries", value)))),
+                    Arguments.of(args.get()[0], args.get()[1], "8EyFfXPPA7",
+                            (Function<String, Object>) value -> Map.of("8EyFfXPPA7", value)),
+                    Arguments.of(args.get()[0], args.get()[1], "parent.1_000",
+                            (Function<String, Object>) value -> Map.of("parent", Map.of("1_000", value)))));
         }
 
         @ParameterizedTest
-        @MethodSource("getFilterTestArguments")
-        void whenFilterMetadataKeyStartsWithDigits__thenReturnSpansFiltered(String endpoint,
-                SpanPageTestAssertion testAssertion) {
+        @MethodSource
+        void whenFilterMetadataKeyNeedsQuoting__thenReturnSpansFiltered(String endpoint,
+                SpanPageTestAssertion testAssertion, String key, Function<String, Object> metadataWithValue) {
 
             String workspaceName = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
@@ -2516,13 +2477,13 @@ class FindSpansResourceTest {
                     .map(span -> span.toBuilder()
                             .projectId(null)
                             .projectName(projectName)
-                            .metadata(JsonUtils.valueToTree(Map.of("8EyFfXPPA7", "other-" + value)))
+                            .metadata(JsonUtils.valueToTree(metadataWithValue.apply("other-" + value)))
                             .feedbackScores(null)
                             .totalEstimatedCost(null)
                             .build())
                     .collect(toCollection(ArrayList::new));
             spans.set(0, spans.getFirst().toBuilder()
-                    .metadata(JsonUtils.valueToTree(Map.of("8EyFfXPPA7", value)))
+                    .metadata(JsonUtils.valueToTree(metadataWithValue.apply(value)))
                     .build());
 
             spanResourceClient.batchCreateSpans(spans, apiKey, workspaceName);
@@ -2537,7 +2498,7 @@ class FindSpansResourceTest {
             var filters = List.of(SpanFilter.builder()
                     .field(SpanField.METADATA)
                     .operator(Operator.EQUAL)
-                    .key("8EyFfXPPA7")
+                    .key(key)
                     .value(value)
                     .build());
 
