@@ -21,6 +21,7 @@ import com.comet.opik.domain.TraceService;
 import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
+import com.comet.opik.utils.Offload;
 import com.google.inject.ImplementedBy;
 import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
@@ -109,8 +110,8 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                 ? Mono.just(Optional.<String>empty())
                 : organizationResolver.organizationId().singleOptional();
 
-        // First in the zip, so it runs while findByIds blocks the thread instead of after it
-        return Mono.zip(organization, Mono.fromCallable(() -> {
+        // The rules come from MySQL, so they load in Offload.blocking alongside the organization lookup
+        return Mono.zip(organization, Offload.blocking(() -> {
             Set<UUID> ruleIdSet = new HashSet<>(request.ruleIds());
             List<?> rawRules = automationRuleEvaluatorService.findByIds(ruleIdSet, Set.of(projectId), workspaceId);
             @SuppressWarnings("unchecked")
@@ -222,67 +223,67 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
 
         log.info("Fetching '{}' traces for span-level evaluation", traceIds.size());
 
-        // Fetch project to get project name
-        var project = projectService.get(projectId, workspaceId);
-
         // Fetch all traces
-        return traceService.getByIds(traceIds)
-                .collectList()
-                .flatMap(traces -> {
-                    if (ListUtils.emptyIfNull(traces).isEmpty()) {
-                        log.warn("No traces found to enqueue for span-level evaluation");
-                        return Mono.empty();
-                    }
+        return Offload.blocking(() -> projectService.get(projectId, workspaceId))
+                .flatMap(project -> traceService.getByIds(traceIds)
+                        .collectList()
+                        .flatMap(traces -> {
+                            if (ListUtils.emptyIfNull(traces).isEmpty()) {
+                                log.warn("No traces found to enqueue for span-level evaluation");
+                                return Mono.empty();
+                            }
 
-                    log.info("Successfully fetched '{}' traces for span-level evaluation", traces.size());
+                            log.info("Successfully fetched '{}' traces for span-level evaluation", traces.size());
 
-                    // Enqueue LLM as Judge evaluations
-                    var llmAsJudgeMono = Flux.fromIterable(llmAsJudgeRules)
-                            .flatMap(rule -> {
-                                List<TraceToScoreLlmAsJudge> messages = traces.stream()
-                                        .map(trace -> TraceToScoreLlmAsJudge.builder()
-                                                .trace(trace.toBuilder().projectName(project.name()).build())
-                                                .ruleId(rule.getId())
-                                                .ruleName(rule.getName())
-                                                .llmAsJudgeCode(rule.getCode())
-                                                .workspaceId(workspaceId)
-                                                .userName(userName)
-                                                .scoreNameMapping(Map.of())
-                                                .promptType(PromptType.MUSTACHE)
-                                                .build())
-                                        .toList();
-                                log.info("Enqueued '{}' span-level LLM as Judge messages for rule '{}'",
-                                        messages.size(), rule.getId());
-                                return onlineScorePublisher.enqueueMessage(messages, rule.getType(), organizationId);
-                            })
-                            .then();
+                            // Enqueue LLM as Judge evaluations
+                            var llmAsJudgeMono = Flux.fromIterable(llmAsJudgeRules)
+                                    .flatMap(rule -> {
+                                        List<TraceToScoreLlmAsJudge> messages = traces.stream()
+                                                .map(trace -> TraceToScoreLlmAsJudge.builder()
+                                                        .trace(trace.toBuilder().projectName(project.name()).build())
+                                                        .ruleId(rule.getId())
+                                                        .ruleName(rule.getName())
+                                                        .llmAsJudgeCode(rule.getCode())
+                                                        .workspaceId(workspaceId)
+                                                        .userName(userName)
+                                                        .scoreNameMapping(Map.of())
+                                                        .promptType(PromptType.MUSTACHE)
+                                                        .build())
+                                                .toList();
+                                        log.info("Enqueued '{}' span-level LLM as Judge messages for rule '{}'",
+                                                messages.size(), rule.getId());
+                                        return onlineScorePublisher.enqueueMessage(messages, rule.getType(),
+                                                organizationId);
+                                    })
+                                    .then();
 
-                    // Enqueue Python evaluations (if enabled)
-                    var pythonMono = Flux.fromIterable(pythonRules)
-                            .flatMap(rule -> {
-                                if (!serviceTogglesConfig.isPythonEvaluatorEnabled()) {
-                                    log.warn("Span-level Python evaluator is disabled, skipping rule '{}'",
-                                            rule.getId());
-                                    return Mono.<Void>empty();
-                                }
-                                List<TraceToScoreUserDefinedMetricPython> messages = traces.stream()
-                                        .map(trace -> TraceToScoreUserDefinedMetricPython.builder()
-                                                .trace(trace.toBuilder().projectName(project.name()).build())
-                                                .ruleId(rule.getId())
-                                                .ruleName(rule.getName())
-                                                .code(rule.getCode())
-                                                .workspaceId(workspaceId)
-                                                .userName(userName)
-                                                .build())
-                                        .toList();
-                                log.info("Enqueued '{}' span-level Python messages for rule '{}'", messages.size(),
-                                        rule.getId());
-                                return onlineScorePublisher.enqueueMessage(messages, rule.getType(), null);
-                            })
-                            .then();
+                            // Enqueue Python evaluations (if enabled)
+                            var pythonMono = Flux.fromIterable(pythonRules)
+                                    .flatMap(rule -> {
+                                        if (!serviceTogglesConfig.isPythonEvaluatorEnabled()) {
+                                            log.warn("Span-level Python evaluator is disabled, skipping rule '{}'",
+                                                    rule.getId());
+                                            return Mono.<Void>empty();
+                                        }
+                                        List<TraceToScoreUserDefinedMetricPython> messages = traces.stream()
+                                                .map(trace -> TraceToScoreUserDefinedMetricPython.builder()
+                                                        .trace(trace.toBuilder().projectName(project.name()).build())
+                                                        .ruleId(rule.getId())
+                                                        .ruleName(rule.getName())
+                                                        .code(rule.getCode())
+                                                        .workspaceId(workspaceId)
+                                                        .userName(userName)
+                                                        .build())
+                                                .toList();
+                                        log.info("Enqueued '{}' span-level Python messages for rule '{}'",
+                                                messages.size(),
+                                                rule.getId());
+                                        return onlineScorePublisher.enqueueMessage(messages, rule.getType(), null);
+                                    })
+                                    .then();
 
-                    return Mono.when(llmAsJudgeMono, pythonMono);
-                });
+                            return Mono.when(llmAsJudgeMono, pythonMono);
+                        }));
     }
 
     /**
@@ -314,64 +315,64 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
             return Mono.just(0);
         }
 
-        // Fetch project to get project name
-        var project = projectService.get(projectId, workspaceId);
-
         // Fetch all spans by their IDs
-        return spanService.getByIds(new HashSet<>(spanIds))
-                .collectList()
-                .flatMap(spans -> {
-                    if (ListUtils.emptyIfNull(spans).isEmpty()) {
-                        log.warn("No spans found to enqueue for span evaluation");
-                        return Mono.just(0);
-                    }
+        return Offload.blocking(() -> projectService.get(projectId, workspaceId))
+                .flatMap(project -> spanService.getByIds(new HashSet<>(spanIds))
+                        .collectList()
+                        .flatMap(spans -> {
+                            if (ListUtils.emptyIfNull(spans).isEmpty()) {
+                                log.warn("No spans found to enqueue for span evaluation");
+                                return Mono.just(0);
+                            }
 
-                    log.info("Successfully fetched '{}' spans for evaluation", spans.size());
+                            log.info("Successfully fetched '{}' spans for evaluation", spans.size());
 
-                    // Enqueue Span LLM as Judge evaluations
-                    var llmAsJudgeMono = Flux.fromIterable(spanLlmAsJudgeRules)
-                            .flatMap(rule -> {
-                                List<SpanToScoreLlmAsJudge> messages = spans.stream()
-                                        .map(span -> SpanToScoreLlmAsJudge.builder()
-                                                .span(span.toBuilder().projectName(project.name()).build())
-                                                .ruleId(rule.getId())
-                                                .ruleName(rule.getName())
-                                                .llmAsJudgeCode(rule.getCode())
-                                                .workspaceId(workspaceId)
-                                                .userName(userName)
-                                                .build())
-                                        .toList();
-                                log.info("Enqueued '{}' span LLM as Judge messages for rule '{}'", messages.size(),
-                                        rule.getId());
-                                return onlineScorePublisher.enqueueMessage(messages, rule.getType(), null);
-                            })
-                            .then();
+                            // Enqueue Span LLM as Judge evaluations
+                            var llmAsJudgeMono = Flux.fromIterable(spanLlmAsJudgeRules)
+                                    .flatMap(rule -> {
+                                        List<SpanToScoreLlmAsJudge> messages = spans.stream()
+                                                .map(span -> SpanToScoreLlmAsJudge.builder()
+                                                        .span(span.toBuilder().projectName(project.name()).build())
+                                                        .ruleId(rule.getId())
+                                                        .ruleName(rule.getName())
+                                                        .llmAsJudgeCode(rule.getCode())
+                                                        .workspaceId(workspaceId)
+                                                        .userName(userName)
+                                                        .build())
+                                                .toList();
+                                        log.info("Enqueued '{}' span LLM as Judge messages for rule '{}'",
+                                                messages.size(),
+                                                rule.getId());
+                                        return onlineScorePublisher.enqueueMessage(messages, rule.getType(), null);
+                                    })
+                                    .then();
 
-                    // Enqueue Span Python evaluations (if enabled)
-                    var pythonMono = Flux.fromIterable(spanPythonRules)
-                            .flatMap(rule -> {
-                                if (!serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()) {
-                                    log.warn("Span Python evaluator is disabled, skipping rule '{}'", rule.getId());
-                                    return Mono.<Void>empty();
-                                }
-                                List<SpanToScoreUserDefinedMetricPython> messages = spans.stream()
-                                        .map(span -> SpanToScoreUserDefinedMetricPython.builder()
-                                                .span(span.toBuilder().projectName(project.name()).build())
-                                                .ruleId(rule.getId())
-                                                .ruleName(rule.getName())
-                                                .code(rule.getCode())
-                                                .workspaceId(workspaceId)
-                                                .userName(userName)
-                                                .build())
-                                        .toList();
-                                log.info("Enqueued '{}' span Python messages for rule '{}'", messages.size(),
-                                        rule.getId());
-                                return onlineScorePublisher.enqueueMessage(messages, rule.getType(), null);
-                            })
-                            .then();
+                            // Enqueue Span Python evaluations (if enabled)
+                            var pythonMono = Flux.fromIterable(spanPythonRules)
+                                    .flatMap(rule -> {
+                                        if (!serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()) {
+                                            log.warn("Span Python evaluator is disabled, skipping rule '{}'",
+                                                    rule.getId());
+                                            return Mono.<Void>empty();
+                                        }
+                                        List<SpanToScoreUserDefinedMetricPython> messages = spans.stream()
+                                                .map(span -> SpanToScoreUserDefinedMetricPython.builder()
+                                                        .span(span.toBuilder().projectName(project.name()).build())
+                                                        .ruleId(rule.getId())
+                                                        .ruleName(rule.getName())
+                                                        .code(rule.getCode())
+                                                        .workspaceId(workspaceId)
+                                                        .userName(userName)
+                                                        .build())
+                                                .toList();
+                                        log.info("Enqueued '{}' span Python messages for rule '{}'", messages.size(),
+                                                rule.getId());
+                                        return onlineScorePublisher.enqueueMessage(messages, rule.getType(), null);
+                                    })
+                                    .then();
 
-                    return Mono.when(llmAsJudgeMono, pythonMono).thenReturn(spanIds.size());
-                });
+                            return Mono.when(llmAsJudgeMono, pythonMono).thenReturn(spanIds.size());
+                        }));
     }
 
     /**

@@ -19,6 +19,7 @@ import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.infrastructure.queues.Queue;
 import com.comet.opik.infrastructure.queues.QueueProducer;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.google.common.base.Preconditions;
 import com.google.common.eventbus.EventBus;
 import com.google.inject.ImplementedBy;
@@ -124,11 +125,9 @@ class OptimizationServiceImpl implements OptimizationService {
     public Mono<Optimization> getById(@NonNull UUID id) {
         log.info("Getting optimization by id '{}'", id);
         return optimizationDAO.getById(id)
-                .flatMap(optimization -> Mono.deferContextual(ctx -> {
-                    String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
-                    var enriched = enrichOptimizations(List.of(optimization), workspaceId).getFirst();
-                    return Mono.just(enriched);
-                }))
+                // Enriching reads datasets from MySQL
+                .flatMap(optimization -> Mono.deferContextual(ctx -> Offload.blocking(() -> enrichOptimizations(
+                        List.of(optimization), ctx.get(RequestContext.WORKSPACE_ID)).getFirst())))
                 .switchIfEmpty(Mono.defer(
                         () -> Mono.error(new NotFoundException("Not found optimization with id '%s'".formatted(id)))));
     }
@@ -140,18 +139,14 @@ class OptimizationServiceImpl implements OptimizationService {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
 
-            var resolvedCriteria = resolveDatasetNameFilter(searchCriteria, workspaceId);
-
-            if (resolvedCriteria == null) {
-                return Mono.just(Optimization.OptimizationPage.empty(page, List.of()));
-            }
-
-            return optimizationDAO.find(page, size, resolvedCriteria)
-                    .flatMap(optimizationPage -> {
-                        var enrichedOptimizations = enrichOptimizations(optimizationPage.content(), workspaceId);
-                        return Mono.just(optimizationPage.toBuilder()
-                                .content(enrichedOptimizations).build());
-                    });
+            // Resolving the dataset name filter and enriching read datasets from MySQL
+            return Offload.blocking(() -> Optional.ofNullable(resolveDatasetNameFilter(searchCriteria, workspaceId)))
+                    .flatMap(resolvedCriteria -> resolvedCriteria
+                            .map(criteria -> optimizationDAO.find(page, size, criteria)
+                                    .flatMap(optimizationPage -> Offload.blocking(() -> optimizationPage.toBuilder()
+                                            .content(enrichOptimizations(optimizationPage.content(), workspaceId))
+                                            .build())))
+                            .orElseGet(() -> Mono.just(Optimization.OptimizationPage.empty(page, List.of()))));
         });
     }
 
@@ -337,33 +332,13 @@ class OptimizationServiceImpl implements OptimizationService {
                                                                 userName));
                                             }
 
-                                            // Only enqueue job for NEW Studio optimizations
-                                            if (shouldEnqueueJob) {
-                                                String workspaceName = ctx.getOrDefault(
-                                                        RequestContext.WORKSPACE_NAME,
-                                                        null);
-                                                if (StringUtils.isBlank(workspaceName)) {
-                                                    try {
-                                                        workspaceName = workspaceNameService.getWorkspaceName(
-                                                                workspaceId,
-                                                                config.getAuthentication().getReactService()
-                                                                        .url());
-                                                    } catch (Exception e) {
-                                                        log.warn(
-                                                                "Failed to get workspace name for workspaceId '{}', using workspaceId as name: {}",
-                                                                workspaceId, e.getMessage());
-                                                        workspaceName = workspaceId;
-                                                    }
-                                                }
-
-                                                String opikApiKey = newOptimization.studioConfig() != null
-                                                        ? newOptimization.studioConfig().opikApiKey()
-                                                        : null;
-
-                                                enqueueStudioOptimizationJob(newOptimization, workspaceId,
-                                                        workspaceName, opikApiKey);
-                                            }
-                                        });
+                                        })
+                                        // Only enqueue job for NEW Studio optimizations
+                                        .flatMap(createdId -> shouldEnqueueJob
+                                                ? enqueueStudioOptimizationJob(newOptimization, workspaceId,
+                                                        ctx.getOrDefault(RequestContext.WORKSPACE_NAME, null))
+                                                        .thenReturn(createdId)
+                                                : Mono.just(createdId));
                             });
                 }))
                 .subscribeOn(Schedulers.boundedElastic())
@@ -602,42 +577,60 @@ class OptimizationServiceImpl implements OptimizationService {
                 newOptimization.id(), newOptimization.datasetId(), workspaceId);
     }
 
-    private void enqueueStudioOptimizationJob(Optimization optimization, String workspaceId, String workspaceName,
-            String opikApiKey) {
+    /**
+     * Enqueues the Studio job. The workspace name and project lookups block (HTTP, MySQL), so they run in
+     * Offload.blocking; a failure is logged and marks the run as failed without failing the create.
+     */
+    private Mono<Void> enqueueStudioOptimizationJob(Optimization optimization, String workspaceId,
+            String contextWorkspaceName) {
+        return Offload.blocking(() -> buildJobMessage(optimization, workspaceId, contextWorkspaceName))
+                .flatMap(jobMessage -> queueProducer.enqueue(resolveQueue(optimization), jobMessage)
+                        .doOnSuccess(jobId -> log.info(
+                                "Studio optimization job enqueued successfully for id: '{}', jobId: '{}'",
+                                optimization.id(), jobId)))
+                .onErrorResume(error -> {
+                    log.error("Failed to enqueue Studio optimization job for id: '{}', marking as ERROR",
+                            optimization.id(), error);
+                    markOptimizationFailedToStart(optimization.id(), workspaceId);
+                    return Mono.empty();
+                })
+                .then();
+    }
+
+    private OptimizationStudioJobMessage buildJobMessage(Optimization optimization, String workspaceId,
+            String contextWorkspaceName) {
+        String workspaceName = contextWorkspaceName;
+        if (StringUtils.isBlank(workspaceName)) {
+            try {
+                workspaceName = workspaceNameService.getWorkspaceName(workspaceId,
+                        config.getAuthentication().getReactService().url());
+            } catch (Exception e) {
+                log.warn("Failed to get workspace name for workspaceId '{}', using workspaceId as name: {}",
+                        workspaceId, e.getMessage());
+                workspaceName = workspaceId;
+            }
+        }
+
         if (workspaceName == null) {
             log.error(
                     "Cannot enqueue Studio optimization job for id: '{}' - workspaceName is null, marking as ERROR",
                     optimization.id());
             markOptimizationFailedToStart(optimization.id(), workspaceId);
-            return;
+            return null;
         }
 
         log.info("Enqueuing Optimization Studio job for id: '{}', workspace: '{}' (name: '{}')",
                 optimization.id(), workspaceId, workspaceName);
 
-        String projectName = resolveProjectNameForJob(optimization, workspaceId);
-
-        // Build job message (use workspace name for SDK, workspace ID for log storage)
-        var jobMessage = OptimizationStudioJobMessage.builder()
+        // Use workspace name for SDK, workspace ID for log storage
+        return OptimizationStudioJobMessage.builder()
                 .optimizationId(optimization.id())
                 .workspaceId(workspaceId)
                 .workspaceName(workspaceName)
                 .config(optimization.studioConfig())
-                .opikApiKey(opikApiKey)
-                .projectName(projectName)
+                .opikApiKey(optimization.studioConfig() != null ? optimization.studioConfig().opikApiKey() : null)
+                .projectName(resolveProjectNameForJob(optimization, workspaceId))
                 .build();
-
-        var queue = resolveQueue(optimization);
-        queueProducer.enqueue(queue, jobMessage)
-                .doOnSuccess(
-                        jobId -> log.info("Studio optimization job enqueued successfully for id: '{}', jobId: '{}'",
-                                optimization.id(), jobId))
-                .doOnError(error -> {
-                    log.error("Failed to enqueue Studio optimization job for id: '{}', marking as ERROR",
-                            optimization.id(), error);
-                    markOptimizationFailedToStart(optimization.id(), workspaceId);
-                })
-                .subscribe();
     }
 
     private Queue resolveQueue(Optimization optimization) {
