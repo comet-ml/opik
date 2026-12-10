@@ -16,6 +16,7 @@ import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,9 +33,15 @@ public class ModelPriceCatalog {
             .thenComparing(BuiltInModelPrice::modelName, String.CASE_INSENSITIVE_ORDER)
             .thenComparing(BuiltInModelPrice::modelName);
 
+    // LiteLLM files a few models twice under names that differ only in case (together_ai/thinkingmachines/Inkling and
+    // .../inkling). An organization's row matches a name in any case, and the pages key a model by its name in lower
+    // case, so the first of them stands for both.
     private static final List<Default> DEFAULTS = ModelPriceTable.builtInPrices().stream()
             .filter(builtIn -> isPricedPerToken(builtIn.price()))
             .sorted(BY_PROVIDER_THEN_MODEL)
+            .collect(Collectors.toMap(ModelPriceCatalog::caseInsensitiveName, Function.identity(),
+                    (first, second) -> first, LinkedHashMap::new))
+            .values().stream()
             .map(builtIn -> Default.builder().builtIn(builtIn).entry(defaultEntry(builtIn)).build())
             .toList();
 
@@ -58,6 +65,10 @@ public class ModelPriceCatalog {
 
     @Builder(toBuilder = true)
     private record RowEntry(@NonNull CustomModelPriceCatalogEntry entry, @NonNull List<BuiltInModelPrice> replaces) {
+    }
+
+    private List<String> caseInsensitiveName(BuiltInModelPrice builtIn) {
+        return List.of(builtIn.provider().toLowerCase(Locale.ROOT), builtIn.modelName().toLowerCase(Locale.ROOT));
     }
 
     public CustomModelPriceCatalog withoutOrganization() {

@@ -193,6 +193,16 @@ class ModelPricesResourceCatalogTest {
     }
 
     @Test
+    void catalogListsAModelFiledUnderNamesThatDifferOnlyInCaseOnce() {
+        replace(List.of());
+
+        assertThat(catalog().entries())
+                .filteredOn(entry -> entry.provider().equals("together_ai")
+                        && entry.model().equalsIgnoreCase("together_ai/thinkingmachines/inkling"))
+                .hasSize(1);
+    }
+
+    @Test
     void catalogLeavesOutABuiltInPricedZeroForInputAndOutput() {
         replace(List.of());
 
