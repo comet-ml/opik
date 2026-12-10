@@ -807,8 +807,10 @@ class TopicVectorsJobTest {
         });
         assertVectors(support.vectors(other.workspaceId(), List.of(deleted)),
                 List.of(vector(other.workspaceId(), otherWorkspaceProject, deleted, 1)));
-        // Scoped to the trace's partition, so the mutation does not visit every part.
-        assertThat(partitionScopedDeletes(workspaceId)).isPositive();
+        // Scoped to the trace's partition, so the mutation does not visit every part. The rows are gone as soon as
+        // the delete's mask is written, which is a moment before the server logs the query as finished.
+        Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(300))
+                .untilAsserted(() -> assertThat(partitionScopedDeletes(workspaceId)).isPositive());
     }
 
     private long partitionScopedDeletes(String workspaceId) {
