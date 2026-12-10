@@ -26,9 +26,6 @@ import static com.comet.opik.domain.token_usage.model.OpenAiLikeUsage.TOTAL_TOKE
 @UtilityClass
 public class SpanUsageFactory {
 
-    // Not a LiteLLM provider, so UsageFormats gives it the default format; it only names the provider in warnings.
-    static final String NO_PROVIDER = "unknown";
-
     /**
      * @param provider a LiteLLM provider name, as {@code ProviderRegistry} resolves it, or {@code null} when the span
      *                 has none.
@@ -40,30 +37,25 @@ public class SpanUsageFactory {
         }
         // Read only from its totals, a span with no provider would bill its cached tokens at the input rate, whatever
         // cache rates the organization's any-provider row sets.
-        String formatProvider = StringUtils.isBlank(provider) ? NO_PROVIDER : provider;
         var warnings = new ArrayList<UsageWarning>();
-        var nativeUsage = UsageFormats.normalize(formatProvider, original, warnings);
+        var nativeUsage = UsageFormats.normalize(provider, original, warnings);
         if (nativeUsage.isEmpty()) {
-            return withoutNativeUsage(original,
-                    List.of(UsageWarning.noMatchingVariant(formatProvider, original.keys().keySet())));
+            // The warning counts usage that a provider's own format can't read. A span that names no provider has none.
+            return withoutNativeUsage(original, StringUtils.isBlank(provider)
+                    ? List.of()
+                    : List.of(UsageWarning.noMatchingVariant(provider, original.keys().keySet())));
         }
         return new SpanUsage(original, nativeUsage.get(), nativeUsage.get().toOpenAiLike(), List.copyOf(warnings));
     }
 
     /**
-     * Without a native record, the totals are the client's own. A missing total is the sum when both others were sent,
-     * as the SDK does for usage it doesn't recognize.
+     * Without a native record, the totals are the client's own. Every format reads usage that has {@code prompt_tokens},
+     * so a prompt and a completion to add up into a missing total never get here.
      */
     private SpanUsage withoutNativeUsage(OriginalUsage original, List<UsageWarning> warnings) {
         var clientKeys = original.nested() ? original.outerKeys() : original.keys();
-        Long promptTokens = asLong(clientKeys.get(PROMPT_TOKENS));
-        Long completionTokens = asLong(clientKeys.get(COMPLETION_TOKENS));
-        Long totalTokens = asLong(clientKeys.get(TOTAL_TOKENS));
-        if (totalTokens == null && promptTokens != null && completionTokens != null) {
-            totalTokens = promptTokens + completionTokens;
-        }
-        return new SpanUsage(original, null, new OpenAiLikeUsage(promptTokens, completionTokens, totalTokens, null),
-                warnings);
+        return new SpanUsage(original, null, new OpenAiLikeUsage(asLong(clientKeys.get(PROMPT_TOKENS)),
+                asLong(clientKeys.get(COMPLETION_TOKENS)), asLong(clientKeys.get(TOTAL_TOKENS)), null), warnings);
     }
 
     private Long asLong(Integer value) {

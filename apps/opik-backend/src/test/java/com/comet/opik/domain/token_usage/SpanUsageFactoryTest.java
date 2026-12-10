@@ -113,7 +113,7 @@ class SpanUsageFactoryTest {
             var spanUsage = SpanUsageFactory.create(provider, usage);
 
             assertThat(spanUsage).isEqualTo(new SpanUsage(OriginalUsage.from(usage),
-                    OpenAiNativeUsage.builder().provider(SpanUsageFactory.NO_PROVIDER).variant("chat_completions")
+                    OpenAiNativeUsage.builder().provider("").variant("chat_completions")
                             .promptTokens(230).cachedTokens(30).completionTokens(100).totalTokens(330).build(),
                     OpenAiLikeUsage.of(230, 100, 330, 30), List.of()));
         }
@@ -126,9 +126,20 @@ class SpanUsageFactoryTest {
             var spanUsage = SpanUsageFactory.create(null, usage);
 
             assertThat(spanUsage.nativeUsage()).isEqualTo(OpenAiNativeUsage.builder()
-                    .provider(SpanUsageFactory.NO_PROVIDER).variant("chat_completions")
+                    .provider("").variant("chat_completions")
                     .promptTokens(1000).cachedTokens(200).cacheWriteTokens(300).completionTokens(100).build());
             assertThat(spanUsage.warnings()).isEmpty();
+        }
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        void createReportsNoWarningForUsageNoFormatReads(String provider) {
+            var usage = usage("characters", 1200, "images", 2);
+
+            var spanUsage = SpanUsageFactory.create(provider, usage);
+
+            assertThat(spanUsage).isEqualTo(new SpanUsage(OriginalUsage.from(usage), null, OpenAiLikeUsage.EMPTY,
+                    List.of()));
         }
 
         @Test
