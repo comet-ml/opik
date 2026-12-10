@@ -22,8 +22,8 @@ vi.mock("@/ui/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 const mocks = vi.hoisted(() => ({ fineTuningEnabled: false }));
 const MODEL = {
   id: "m-1",
-  name: "chat-put-downs",
-  config: { prompt: "Does this message put down another player?" },
+  name: "verification-bypass",
+  config: { prompt: "Does the message ask to skip a verification step?" },
   serving_run: { id: "r-1" },
 };
 
@@ -157,7 +157,7 @@ describe("GuardrailPolicyPanel", () => {
     });
 
     expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent(
-      "chat-put-downs",
+      "verification-bypass",
     );
     expect(screen.queryByLabelText("What to flag")).toBeNull();
   });

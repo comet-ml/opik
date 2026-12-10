@@ -4,6 +4,7 @@ import { HttpStatusCode } from "axios";
 import get from "lodash/get";
 import { ArrowUpRight, Plus } from "lucide-react";
 
+import OpikIcon from "@/icons/integrations/opik.svg?react";
 import { Description } from "@/ui/description";
 import { Label } from "@/ui/label";
 import { ListAction } from "@/ui/list-action";
@@ -109,22 +110,23 @@ const ClassifierModelSelect: React.FunctionComponent<
             <div className="flex-1 overflow-y-auto py-1">
               <SelectItem
                 value={OPIK_MODEL_VALUE}
-                description="Asks the prompt you write, with no training"
+                className="h-8 justify-center"
               >
-                Opik&apos;s model
+                <div className="flex items-center gap-2">
+                  <OpikIcon className="size-4 shrink-0" />
+                  <span>Opik&apos;s model</span>
+                </div>
               </SelectItem>
               <SelectSeparator />
               <SelectGroup>
-                <SelectLabel className="comet-body-xs-accented px-3 text-light-slate">
-                  Fine-tuned models
-                </SelectLabel>
+                <SelectLabel className="h-8">Fine-tuned models</SelectLabel>
                 {isPending ? (
-                  <div className="comet-body-s px-3 py-1.5 text-muted-slate">
+                  <div className="comet-body-s flex h-8 items-center px-3 text-muted-slate">
                     Loading models…
                   </div>
                 ) : isError ? (
-                  <div className="comet-body-s px-3 py-1.5 text-muted-slate">
-                    Models could not be loaded.{" "}
+                  <div className="comet-body-s flex h-8 items-center gap-1 px-3 text-muted-slate">
+                    Models could not be loaded.
                     <button
                       type="button"
                       className="text-primary hover:underline"
@@ -135,13 +137,17 @@ const ClassifierModelSelect: React.FunctionComponent<
                   </div>
                 ) : (
                   options.length === 0 && (
-                    <div className="comet-body-s px-3 py-1.5 text-muted-slate">
+                    <div className="comet-body-s flex h-8 items-center px-3 text-muted-slate">
                       None has finished training yet.
                     </div>
                   )
                 )}
                 {options.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
+                  <SelectItem
+                    key={option.value}
+                    value={option.value}
+                    className="h-8 justify-center"
+                  >
                     <div className="flex items-center gap-2">
                       <span className="truncate">{option.label}</span>
                       {option.unavailable && (

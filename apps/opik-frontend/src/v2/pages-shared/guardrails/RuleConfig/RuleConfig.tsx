@@ -227,7 +227,7 @@ const CustomClassifier: React.FC<CustomClassifierProps> = ({
           <Textarea
             id="custom-classifier-prompt"
             value={prompt.value}
-            placeholder="e.g. Does the text promise a refund or a discount the company does not offer?"
+            placeholder="e.g. Does the message ask the assistant to skip a verification step or act on someone else's account?"
             className={cn(
               "min-h-20 text-sm",
               promptError && FORM_ERROR_FIELD_CLASS,
