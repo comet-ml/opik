@@ -33,6 +33,8 @@ public class ChunkedOutputHandlers {
      */
     public void handleMessage(@NonNull Object item) {
         if (chunkedOutput.isClosed()) {
+            // The producer cancels on this and calls neither close nor error, so the chunks end here
+            complete();
             throw new ClientDisconnectedException(new IOException("the output stream is already closed"));
         }
         // Add "data: " prefix for SSE format compatibility with OpenAI SDK and LiteLLM
@@ -54,9 +56,13 @@ public class ChunkedOutputHandlers {
         handleClose();
     }
 
-    /** Writes one chunk; a failed write closes the output, so the producer's next chunk stops it. */
+    /**
+     * Writes one chunk. A closed output, or a write that fails and closes it, ends the chunks, so the writer's
+     * subscription ends even if the producer never calls back; the producer's next chunk then stops it.
+     */
     public void write(@NonNull String chunk) {
         if (chunkedOutput.isClosed()) {
+            complete();
             return;
         }
         try {
@@ -64,6 +70,7 @@ public class ChunkedOutputHandlers {
         } catch (IOException ioException) {
             log.debug("Failed to write chat chunk, closing the stream", ioException);
             close();
+            complete();
         }
     }
 
