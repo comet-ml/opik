@@ -459,6 +459,53 @@ class ProjectMetricsResourceTest {
 
         @ParameterizedTest
         @MethodSource
+        void filterOnMetadataKeyStartingWithDigits(String key, Function<String, Object> metadataWithValue) {
+            mockTargetWorkspace();
+            TimeInterval interval = TimeInterval.HOURLY;
+            Instant marker = getIntervalStart(interval);
+            String projectName = RandomStringUtils.secure().nextAlphabetic(10);
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+
+            var value = RandomStringUtils.secure().nextAlphanumeric(10);
+            var matchingTrace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .id(idGenerator.generateId(marker))
+                    .projectName(projectName)
+                    .startTime(marker)
+                    .metadata(JsonUtils.valueToTree(metadataWithValue.apply(value)))
+                    .build();
+            var otherTrace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .id(idGenerator.generateId(marker.plusSeconds(1)))
+                    .projectName(projectName)
+                    .startTime(marker.plusSeconds(1))
+                    .metadata(JsonUtils.valueToTree(metadataWithValue.apply("other-" + value)))
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(matchingTrace, otherTrace), API_KEY, WORKSPACE_NAME);
+
+            getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
+                    .metricType(MetricType.TRACE_COUNT)
+                    .interval(interval)
+                    .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
+                    .intervalEnd(Instant.now())
+                    .traceFilters(List.of(TraceFilter.builder()
+                            .field(TraceField.METADATA)
+                            .operator(EQUAL)
+                            .key(key)
+                            .value(value)
+                            .build()))
+                    .build(), marker, List.of(ProjectMetricsDAO.NAME_TRACES), Integer.class,
+                    null, null, Map.of(ProjectMetricsDAO.NAME_TRACES, 1));
+        }
+
+        Stream<Arguments> filterOnMetadataKeyStartingWithDigits() {
+            return Stream.of(
+                    Arguments.of("1e5", (Function<String, Object>) value -> Map.of("1e5", value)),
+                    Arguments.of("0EGy", (Function<String, Object>) value -> Map.of("0EGy", value)),
+                    Arguments.of("parent.1_000",
+                            (Function<String, Object>) value -> Map.of("parent", Map.of("1_000", value))));
+        }
+
+        @ParameterizedTest
+        @MethodSource
         void invalidParameters(Entity request, String expectedErr) {
             // setup
             mockTargetWorkspace();
