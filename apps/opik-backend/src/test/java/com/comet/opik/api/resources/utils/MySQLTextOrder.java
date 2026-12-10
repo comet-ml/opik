@@ -23,10 +23,10 @@ public class MySQLTextOrder {
 
     /**
      * Tags are stored as a JSON array in a MEDIUMTEXT column and sorted as that text, so they are compared as the same
-     * JSON text ({@code ["a","b"]}, in iteration order). Its quote, comma and bracket sort in {@link #TEXT} as they do
-     * in the collations, which {@code toString()} does not: {@code [ab1]} sorts before {@code [ab]}, and {@code []}
-     * first.
+     * JSON text ({@code ["a","b"]}, in iteration order). For tags in the {@code [A-Za-z0-9_]} alphabet above, its quote,
+     * comma and bracket sort in {@link #TEXT} as they do in the collations, which {@code toString()} does not:
+     * {@code [ab1]} sorts before {@code [ab]}, and {@code []} first. Other punctuation in a tag is not covered.
      */
     public static final Comparator<Collection<String>> TAGS = Comparator.comparing(
-            tags -> tags.stream().map(tag -> "\"" + tag + "\"").collect(Collectors.joining(",", "[", "]")), TEXT);
+            tags -> tags.stream().map("\"%s\""::formatted).collect(Collectors.joining(",", "[", "]")), TEXT);
 }
