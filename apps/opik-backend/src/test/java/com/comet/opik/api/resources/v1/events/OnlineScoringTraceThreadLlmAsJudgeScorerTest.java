@@ -549,7 +549,6 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
                 AutomationRuleEvaluatorTraceThreadLlmAsJudge rule, TraceThreadLlmAsJudgeCode code,
                 LlmProvider provider) {
             when(llmProviderFactory.getLlmProvider("gpt-4o")).thenReturn(provider);
-            // A tool-calling judge reads the thread's ids, then searches by id; one without loads the whole thread.
             if (agenticScoringService.supportsToolCalling(provider)) {
                 when(traceService.getTraceIdsByThreadId(projectId, threadId))
                         .thenReturn(Mono.just(Set.of(trace.id())));
