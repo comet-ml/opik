@@ -107,6 +107,24 @@ function costOf(
   return span.totalEstimatedCost!;
 }
 
+/**
+ * The toggle the cost-breakdown hover card is behind.
+ *
+ * `CostBreakdownHoverCard` returns a plain `TooltipWrapper` — the amount and
+ * nothing else — unless `model_prices_enabled` is on, so with the toggle off
+ * there is no rate table on the page to assert and no way to tell a missing
+ * breakdown from a broken one. It defaults to `false` in BOTH halves of the
+ * product (`serviceToggles.modelPricesEnabled` in `config.yml`, and the front
+ * end's own `DEFAULT_STATE`), so a stock OSS stack never renders the card while
+ * staging, where this spec was settled, does.
+ *
+ * Measured off the deployed build rather than assumed, for the reason
+ * `project-home-traces-logged-today.spec.ts` gives about its own toggle: the
+ * surface is absent here rather than broken, and a `test.fail()` would turn a
+ * correct build with the toggle ON into a red run.
+ */
+const MODEL_PRICES_TOGGLE = 'model_prices_enabled';
+
 test.describe(
   'Span cost — how the provider reaches the built-in price table',
   { tag: ['@t2-cuj', '@area:traces'] },
@@ -287,6 +305,32 @@ test.describe(
           expect(await logs.activeLogsTab(), 'the Spans table is the one on screen').toBe('spans');
         });
 
+        /**
+         * The two breakdown steps, run only where the card exists at all.
+         *
+         * Gated as a PAIR, deliberately. The second step asserts the absence of
+         * a card for the unpriced span, and its own comment explains that the
+         * absence is only evidence because the card has just been seen to open
+         * for a priced one — so with the toggle off it would pass vacuously,
+         * which is a false green rather than a saving. The column assertions
+         * above are not gated: they render on every deployment and are this
+         * test's deployment-independent half.
+         */
+        const modelPricesEnabled = await backendClient.isFeatureToggleEnabled(MODEL_PRICES_TOGGLE);
+        const breakdownStep = async (
+          title: string,
+          body: () => Promise<void>,
+        ): Promise<void> => {
+          if (modelPricesEnabled) return test.step(title, body);
+          // Reported as a skipped step rather than silently not run, so the
+          // trace and the Allure timeline say which assertions this deployment
+          // did not make and why.
+          return test.step.skip(
+            `${title} — skipped: this deployment reports ${MODEL_PRICES_TOGGLE} as off, so the breakdown card never renders`,
+            async () => {},
+          );
+        };
+
         await test.step('Each span’s Estimated cost cell renders what the server resolved for it', async () => {
           for (const vector of seed.spans) {
             const spanId = byName.get(vector.name)!.id;
@@ -314,7 +358,7 @@ test.describe(
           }
         });
 
-        await test.step('Hovering the cached span’s cost shows the exact rate line the discount came from', async () => {
+        await breakdownStep('Hovering the cached span’s cost shows the exact rate line the discount came from', async () => {
           // The hover card is the sharpest oracle in this release: it renders
           // the full breakdown the server resolved, so it catches a cache-read
           // line that silently stopped being applied while the TOTAL still
@@ -368,7 +412,7 @@ test.describe(
           );
         });
 
-        await test.step('The provider-less span offers no breakdown at all, because there is no price behind it', async () => {
+        await breakdownStep('The provider-less span offers no breakdown at all, because there is no price behind it', async () => {
           // The UI half of the unpriced vector. `CostBreakdownHoverCard` falls
           // back to a plain tooltip when the target's cost is not positive, so
           // the absence of the card is the rendered consequence of the absent

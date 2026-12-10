@@ -1,4 +1,4 @@
-import { test, expect } from '../../fixtures/prompt-version-environments.fixture';
+import { test, expect } from '@e2e/fixtures/prompt-version-environments.fixture';
 import { ConfigurationPage } from '@e2e/pom/configuration.page';
 
 /**
