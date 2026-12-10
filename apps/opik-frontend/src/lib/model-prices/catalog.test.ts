@@ -759,6 +759,16 @@ describe("saving one model", () => {
     expect(positions).toEqual([0]);
   });
 
+  it("tells the rows an upload changes from the ones it leaves as saved", () => {
+    const { positions, changedPositions } = upsertMany(list, [
+      { ...rows[0] },
+      { ...rows[1], input_price: "0.5" },
+      { model: "fresh", provider: "x", kind: "fixed", input_price: "1" },
+    ]);
+    expect(positions).toEqual([0, 1, 3]);
+    expect(changedPositions).toEqual([1, 3]);
+  });
+
   it("reports two spellings of one model in the same upload", () => {
     const { duplicates } = upsertMany(list, [
       { model: "gpt-4o", provider: "openai", kind: "fixed", input_price: "1" },

@@ -160,19 +160,28 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const previewChanges = async () => {
     setSaveFailure(undefined);
     const upload = parsePriceUpload(text);
-    if (upload.errors.length) {
-      setParseErrors(upload.errors);
-      return;
-    }
-    const { request, positions, duplicates } = upsertMany(list, upload.rows);
+    const { request, positions, changedPositions, duplicates } = upsertMany(
+      list,
+      upload.rows,
+    );
     const rowLimit = describeRowLimit(list, request);
-    if (duplicates.length || rowLimit) {
-      setParseErrors(rowLimit ? [...duplicates, rowLimit] : duplicates);
+    const problems = [
+      ...upload.errors,
+      ...duplicates,
+      ...(rowLimit ? [rowLimit] : []),
+    ];
+    if (problems.length) {
+      setParseErrors(problems);
       return;
     }
     const outcome = await send(request, true);
     if (outcome.kind === "previewed") {
-      const warnings = problemsForRows(outcome.result.warnings, positions);
+      // The preview checks every uploaded row, so a re-uploaded export would
+      // repeat the warnings of all the rows it leaves as they are.
+      const warnings = problemsForRows(
+        outcome.result.warnings,
+        changedPositions,
+      );
       const describeProblem = (problem: ModelPriceProblem) =>
         describeBatchProblem(problem, request.rows);
       setPreview({
