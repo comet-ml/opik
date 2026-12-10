@@ -448,6 +448,18 @@ export interface ExecutePromptSeed {
    * same payload shape the Playground sends.
    */
   experimentName?: string;
+  /**
+   * The variant's model settings, as `PromptVariant.configs` —
+   * `{ custom_parameters: … }` among them.
+   *
+   * This is the half of the request `ExperimentExecutionService.validatePrompts`
+   * hands to `ChatCompletionService.validateRequest`, so it is the only way to
+   * reach the provider's parameter gate on THIS endpoint rather than on
+   * `POST /v1/private/chat/completions`. Typed as `unknown` values rather than
+   * a settings shape on purpose: a caller probing a strict read has to be able
+   * to send a value no settings record would accept.
+   */
+  configs?: Record<string, unknown>;
 }
 
 /**
@@ -648,15 +660,33 @@ export interface TrackedSpanRef {
  */
 export interface OtelSpanSeed {
   name: string;
-  /**
-   * Numbers are sent as OTLP `intValue`, strings as `stringValue`.
-   *
-   * There is no float case, and that is not an omission: every numeric
-   * attribute Opik reads off an OTel span is a token count, and
-   * `extractUsageField` only reads `hasIntValue()`.
-   */
-  attributes: Record<string, string | number>;
+  /** See {@link OtelAttributeValue} for how each JS type reaches the wire. */
+  attributes: Record<string, OtelAttributeValue>;
 }
+
+/**
+ * One attribute value as a caller states it, and how it reaches the wire.
+ *
+ * - a `number` is an OTLP `intValue`, and a `string` a `stringValue`. That is
+ *   the mapping every existing seed relies on, and it is the one that matters
+ *   for a token count: `extractUsageField` reads `hasIntValue()` only, so a
+ *   count that arrived as a string leaves the span unpriced.
+ * - a `boolean` is a `boolValue`, and `{ double }` a `doubleValue`.
+ *
+ * The `double` wrapper is explicit rather than inferred from a fractional
+ * number, for two reasons. A caller asserting what Opik does with a `1.0` has
+ * to be able to send a double that happens to be whole — inference would send
+ * it as an int and the vector would be testing the other branch. And proto3
+ * JSON represents the non-finite doubles as the STRINGS `"Infinity"`,
+ * `"-Infinity"` and `"NaN"`, which no JS number can express at all; they are
+ * admitted here because "a bad attribute is skipped rather than fatal to the
+ * batch" is a claim about exactly those values.
+ */
+export type OtelAttributeValue =
+  | string
+  | number
+  | boolean
+  | { double: number | 'Infinity' | '-Infinity' | 'NaN' };
 
 /**
  * One span of a `postOtelExport` export — the general OTLP shape, where the
@@ -674,9 +704,10 @@ export interface OtelExportSpanSeed {
   name: string;
   /**
    * Span-level attributes, `opik.project_name` among them when the span routes
-   * itself. Sent through the same encoder as the resource attributes.
+   * itself. Sent through the same encoder as the resource attributes, so the
+   * value forms {@link OtelAttributeValue} describes all apply here too.
    */
-  attributes?: Record<string, string | number>;
+  attributes?: Record<string, OtelAttributeValue>;
   /**
    * This span's own OTLP trace id, as lowercase hex.
    *
@@ -1038,6 +1069,16 @@ export interface SpanPayload {
   output: Record<string, unknown> | null;
   metadata: Record<string, unknown> | null;
   tags: string[] | null;
+  /**
+   * Time to first token, in MILLISECONDS, as the server stored it.
+   *
+   * `null` for absent, kept distinct from `0`: a value the ingestion mapper
+   * skipped and one it read as zero seconds are different answers, and a caller
+   * that defaulted the first to 0 would pass over a skipped attribute as though
+   * it had been stored. The field is rendered nowhere in the product outside
+   * `explainStore.ts`, so this read is the only handle on it.
+   */
+  ttft: number | null;
 }
 
 /** One conversation thread as `GET /v1/private/traces/threads/retrieve` answers it. */
@@ -1885,14 +1926,27 @@ function hexToBase64(hex: string): string {
  *
  * Numbers become `intValue` carrying a STRING, not a bare JSON number: proto3
  * JSON represents int64 as a string, and a large count sent as a number
- * overflows silently. There is no float case for the reason `OtelSpanSeed`
- * gives — every numeric attribute Opik reads off an OTel span is a token count,
- * and `extractUsageField` only reads `hasIntValue()`.
+ * overflows silently.
+ *
+ * A `doubleValue` is the opposite case: proto3 JSON represents a double as a
+ * bare JSON number, and the three non-finite values as the strings
+ * `"Infinity"`, `"-Infinity"` and `"NaN"` — which is why `{ double }` carries
+ * either, and why those strings must NOT be sent as a `stringValue` (the
+ * backend's own `valueCase` switch treats a string as a different branch
+ * entirely). See {@link OtelAttributeValue} for why the wrapper is explicit
+ * rather than inferred from a fractional number.
  */
-function toOtelAnyValue(value: string | number): { intValue: string } | { stringValue: string } {
-  return typeof value === 'number'
-    ? { intValue: String(Math.trunc(value)) }
-    : { stringValue: value };
+function toOtelAnyValue(
+  value: OtelAttributeValue,
+):
+  | { intValue: string }
+  | { stringValue: string }
+  | { boolValue: boolean }
+  | { doubleValue: number | string } {
+  if (typeof value === 'number') return { intValue: String(Math.trunc(value)) };
+  if (typeof value === 'boolean') return { boolValue: value };
+  if (typeof value === 'string') return { stringValue: value };
+  return { doubleValue: value.double };
 }
 
 export function makeBackendClient(apiKey: string | null = null, workspaceName: string | null = null) {
@@ -4469,6 +4523,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
             ...(prompt.experimentName === undefined
               ? {}
               : { experiment_name: prompt.experimentName }),
+            ...(prompt.configs === undefined ? {} : { configs: prompt.configs }),
           })),
         },
       });
@@ -5073,6 +5128,11 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         // and one whose tags an update wiped are precisely what a caller here
         // is telling apart.
         tags: Array.isArray(s.tags) ? s.tags.map(String) : null,
+        // `typeof` rather than a truthiness check or a `?? null`: a stored ttft
+        // of 0 is a legitimate answer (an attribute of 0 seconds), and both of
+        // those would turn it into "absent" — collapsing the one distinction a
+        // caller asserting the skip rules is making.
+        ttft: typeof s.ttft === 'number' ? s.ttft : null,
       };
     },
 
@@ -6906,7 +6966,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       /** The `projectName` header — the fallback every unrouted span must follow. */
       projectNameHeader: string;
       /** Export-wide attributes, on `resource.attributes`. */
-      resourceAttributes?: Record<string, string | number>;
+      resourceAttributes?: Record<string, OtelAttributeValue>;
       spans: OtelExportSpanSeed[];
     }): Promise<{ status: number; message: string }> {
       if (args.spans.length === 0) {

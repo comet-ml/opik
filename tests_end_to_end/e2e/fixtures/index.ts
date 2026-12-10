@@ -1,4 +1,4 @@
-export { test, expect } from './genai-parts-thread.fixture';
+export { test, expect } from './otel-ttft-spans.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -690,3 +690,34 @@ export type {
   GenAIPartsThreadFixtures,
 } from './genai-parts-thread.fixture';
 export { GENAI_THREAD_MARKERS } from './genai-parts-thread.fixture';
+export type {
+  BedrockOtlpCacheSpanSeed,
+  BedrockOtlpCacheSpansRef,
+  BedrockOtlpCacheSpansFixtures,
+} from './bedrock-otlp-cache-spans.fixture';
+export {
+  BEDROCK_CACHE_MODEL,
+  BEDROCK_CACHE_PROVIDER,
+  BEDROCK_CACHE_SAVING,
+  BEDROCK_OTEL_GENAI_KEY,
+  BEDROCK_NO_CACHE_KEY,
+} from './bedrock-otlp-cache-spans.fixture';
+export type {
+  ExpectedSpanType,
+  OtelSpanTypeVector,
+  OtelSpanTypePairRef,
+  OtelSpanTypeSpansRef,
+  OtelSpanTypeSpansFixtures,
+} from './otel-span-typing-spans.fixture';
+export {
+  OPERATION_NAME_ATTR,
+  OPIK_SPAN_TYPE_ATTR,
+  CUSTOM_OPERATION,
+  PAIR_MESSAGES,
+} from './otel-span-typing-spans.fixture';
+export type {
+  OtelTtftVector,
+  OtelTtftSpansRef,
+  OtelTtftSpansFixtures,
+} from './otel-ttft-spans.fixture';
+export { TTFT_ATTR } from './otel-ttft-spans.fixture';

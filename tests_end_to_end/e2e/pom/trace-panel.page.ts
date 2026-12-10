@@ -297,6 +297,25 @@ export class TracePanelPage {
     return this.root.getByTestId('data-viewer-provider-model');
   }
 
+  /**
+   * The toolbar's Open-in-Playground action for the selected span.
+   *
+   * Conditional, and that is the whole reason it is here: the toolbar renders
+   * the button only when `canOpenSpanInPlayground` claims the selection, which
+   * needs the entity to be a span of type `llm` AND its input to parse as
+   * messages. So a caller asserts `toHaveCount(0)` as readily as
+   * `toBeVisible()`, and the absence is the interesting half — it is the door
+   * that closes for an OTel span the ingestion mapper retypes.
+   *
+   * Addressed by its `aria-label` rather than its text: the button renders an
+   * icon with the words only on a tooltip, so there is no accessible name to
+   * match on until it is hovered. Scoped to the panel, because the trace's own
+   * toolbar and the Logs page behind it are both on screen.
+   */
+  get openInPlaygroundButton(): Locator {
+    return this.root.getByRole('button', { name: 'Open in Playground' });
+  }
+
   /** Text within the panel — use to assert token usage / cost values render. */
   panelText(value: string | RegExp): Locator {
     return this.root.getByText(value);

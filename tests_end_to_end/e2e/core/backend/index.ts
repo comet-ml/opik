@@ -53,6 +53,7 @@ export {
   type SpanBatchSeed,
   type OtelSpanSeed,
   type OtelExportSpanSeed,
+  type OtelAttributeValue,
   type ProjectSpanRef,
   type TraceBatchSeed,
   type SpanIdPage,
