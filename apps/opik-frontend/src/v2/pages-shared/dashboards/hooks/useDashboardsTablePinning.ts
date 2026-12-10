@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo } from "react";
-import { QueryFunctionContext, useQuery } from "@tanstack/react-query";
 import {
   OnChangeFn,
   RowPinningState,
   functionalUpdate,
 } from "@tanstack/react-table";
-import { DASHBOARDS_KEY, INSIGHTS_VIEWS_KEY } from "@/api/api";
+import useDashboardsList from "@/api/dashboards/useDashboardsList";
+import useInsightsViewsList from "@/api/insights-views/useInsightsViewsList";
+import { MAX_DASHBOARD_PINS } from "@/lib/dashboard/utils";
 import { Dashboard } from "@/types/dashboard";
 import { PinningConfig } from "@/shared/DataTable/DataTable";
 import { useActiveWorkspaceName } from "@/store/AppStore";
@@ -14,41 +15,44 @@ import useDashboardPins from "@/v2/pages-shared/dashboards/hooks/useDashboardPin
 type UseDashboardsTablePinningParams = {
   projectId?: string;
   rows: Dashboard[];
-  queryKey: typeof DASHBOARDS_KEY | typeof INSIGHTS_VIEWS_KEY;
-  fetchByIds: (
-    context: QueryFunctionContext,
-    workspaceName: string,
-    ids: string[],
-  ) => Promise<Dashboard[]>;
 };
 
 const useDashboardsTablePinning = ({
   projectId,
   rows,
-  queryKey,
-  fetchByIds,
 }: UseDashboardsTablePinningParams) => {
   const workspaceName = useActiveWorkspaceName();
   const { ids: pinnedIds, pin, unpin, forget } = useDashboardPins(projectId);
 
   const missingIds = useMemo(() => {
     const loadedIds = new Set(rows.map((row) => row.id));
-    return pinnedIds.filter((id) => !loadedIds.has(id));
+    return pinnedIds
+      .filter((id) => !loadedIds.has(id))
+      .slice(0, MAX_DASHBOARD_PINS);
   }, [rows, pinnedIds]);
 
-  const { data: missingDashboards, isSuccess } = useQuery({
-    queryKey: [
-      queryKey,
-      "pinned-rows",
-      { workspaceName, projectId, ids: missingIds },
-    ],
-    queryFn: (context) => fetchByIds(context, workspaceName, missingIds),
-    enabled: missingIds.length > 0,
+  const listParams = {
+    workspaceName,
+    ids: missingIds,
+    page: 1,
+    size: missingIds.length,
+  };
+  const enabled = missingIds.length > 0;
+  const workspaceList = useDashboardsList(listParams, {
+    enabled: enabled && !projectId,
   });
+  const projectList = useInsightsViewsList(
+    { ...listParams, projectId },
+    { enabled: enabled && Boolean(projectId) },
+  );
+  const { data, isSuccess } = projectId ? projectList : workspaceList;
+  const missingDashboards = data?.content;
 
   const deletedKey = useMemo(() => {
     if (!isSuccess) return "";
-    const found = new Set(missingDashboards.map((dashboard) => dashboard.id));
+    const found = new Set(
+      (missingDashboards ?? []).map((dashboard) => dashboard.id),
+    );
     return missingIds.filter((id) => !found.has(id)).join(",");
   }, [isSuccess, missingDashboards, missingIds]);
 

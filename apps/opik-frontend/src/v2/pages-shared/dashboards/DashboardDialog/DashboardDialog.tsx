@@ -45,7 +45,7 @@ import {
   generateEmptyDashboard,
   regenerateAllIds,
 } from "@/lib/dashboard/utils";
-import { trackDashboardCreated } from "@/lib/dashboard/analytics";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { Dashboard, DASHBOARD_SCOPE } from "@/types/dashboard";
 import { useDashboardStore } from "@/store/DashboardStore";
 import { useActiveWorkspaceName } from "@/store/AppStore";
@@ -249,11 +249,11 @@ const DashboardDialog: React.FC<DashboardDialogProps> = ({
         },
         {
           onSuccess: (data) => {
-            trackDashboardCreated({
-              dashboardId: data?.id,
+            trackEvent(OpikEvent.DASHBOARD_CREATED, {
+              dashboard_id: data?.id,
               source: mode === "create" ? "blank" : "clone",
-              scope,
-              ...(projectId && { projectId }),
+              dashboard_scope: scope,
+              project_id: projectId,
             });
             setOpen(false);
             if (data?.id) openCreated(data.id);

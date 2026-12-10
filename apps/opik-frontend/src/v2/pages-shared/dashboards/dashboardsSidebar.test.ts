@@ -1,21 +1,19 @@
 import React from "react";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import {
-  QueryClient,
-  QueryClientProvider,
-  QueryFunctionContext,
-} from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import api from "@/api/api";
 import { MAX_DASHBOARD_PINS } from "@/lib/dashboard/utils";
-import useDashboardsByIds, { getDashboardsByIds } from "./useDashboardsByIds";
+import { workspaceDashboardsSidebar } from "./dashboardsSidebar";
+
+const usePinnedItems = workspaceDashboardsSidebar.pinned!.useItems;
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("getDashboardsByIds", () => {
-  it(`asks for at most ${MAX_DASHBOARD_PINS} ids`, async () => {
+describe("workspace dashboards sidebar pins", () => {
+  it(`asks the list for at most ${MAX_DASHBOARD_PINS} ids`, async () => {
     const get = vi
       .spyOn(api, "get")
       .mockResolvedValue({ data: { content: [] } });
@@ -24,8 +22,16 @@ describe("getDashboardsByIds", () => {
       (_, i) => `d${i}`,
     );
 
-    await getDashboardsByIds({} as QueryFunctionContext, "ws", ids);
+    renderHook(() => usePinnedItems(ids), {
+      wrapper: ({ children }) =>
+        React.createElement(
+          QueryClientProvider,
+          { client: new QueryClient() },
+          children,
+        ),
+    });
 
+    await waitFor(() => expect(get).toHaveBeenCalled());
     const params = get.mock.calls[0][1]!.params as {
       dashboard_ids: string;
       size: number;
@@ -37,7 +43,7 @@ describe("getDashboardsByIds", () => {
   });
 });
 
-describe("useDashboardsByIds", () => {
+describe("workspace dashboards sidebar pins", () => {
   it("keeps the pinned dashboards while a changed pin list loads", async () => {
     let resolveSecond: (value: unknown) => void = () => {};
     vi.spyOn(api, "get")
@@ -52,7 +58,7 @@ describe("useDashboardsByIds", () => {
       defaultOptions: { queries: { retry: false } },
     });
     const { result, rerender } = renderHook(
-      ({ ids }: { ids: string[] }) => useDashboardsByIds(ids),
+      ({ ids }: { ids: string[] }) => usePinnedItems(ids),
       {
         initialProps: { ids: ["a"] },
         wrapper: ({ children }) =>

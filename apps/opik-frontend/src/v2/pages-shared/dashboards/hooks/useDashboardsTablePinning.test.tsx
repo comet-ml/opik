@@ -2,7 +2,7 @@ import React from "react";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { DASHBOARDS_KEY } from "@/api/api";
+import api, { DASHBOARDS_KEY } from "@/api/api";
 import { Dashboard } from "@/types/dashboard";
 import useAppStore from "@/store/AppStore";
 
@@ -31,19 +31,23 @@ const seedPins = (ids: string[]) => {
 const renderPinning = (
   rows: Dashboard[],
   fetchByIds: (ids: string[]) => Promise<Dashboard[]>,
-) =>
-  renderHook(
+) => {
+  vi.spyOn(api, "get").mockImplementation(async (_url, config) => ({
+    data: {
+      content: await fetchByIds(
+        JSON.parse((config?.params as { dashboard_ids: string }).dashboard_ids),
+      ),
+    },
+  }));
+  return renderHook(
     () => {
-      const pinning = useDashboardsTablePinning({
-        rows,
-        queryKey: DASHBOARDS_KEY,
-        fetchByIds: (_, __, ids) => fetchByIds(ids),
-      });
+      const pinning = useDashboardsTablePinning({ rows });
       const pins = useDashboardPins();
       return { ...pinning, pins };
     },
     { wrapper },
   );
+};
 
 describe("useDashboardsTablePinning", () => {
   beforeEach(() => {
@@ -54,6 +58,7 @@ describe("useDashboardsTablePinning", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("pins loaded rows to the top, most recent pin first", () => {

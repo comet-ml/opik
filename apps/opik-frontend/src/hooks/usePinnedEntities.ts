@@ -10,9 +10,6 @@ export const getPinnedEntitiesKey = (
 
 const NO_IDS: string[] = [];
 
-const addPin = (ids: string[], id: string, limit: number) =>
-  ids.includes(id) || ids.length >= limit ? ids : [id, ...ids];
-
 const usePinnedEntities = (entityType: string, projectId?: string) => {
   const workspaceName = useActiveWorkspaceName();
   const [storedIds, setIds] = useLocalStorageState<string[]>(
@@ -24,7 +21,9 @@ const usePinnedEntities = (entityType: string, projectId?: string) => {
 
   const pin = useCallback(
     (id: string, limit = Infinity) =>
-      setIds((prev = []) => addPin(prev, id, limit)),
+      setIds((prev = []) =>
+        prev.includes(id) || prev.length >= limit ? prev : [id, ...prev],
+      ),
     [setIds],
   );
 

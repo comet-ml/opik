@@ -168,8 +168,11 @@ describe("useProjectPinnedDashboards", () => {
 
   it("keeps the sidebar's pins and the table's pinned rows in separate cache entries", async () => {
     localStorage.setItem(pinsKey, JSON.stringify(["x"]));
-    mockPinned([view("x", "X")], []);
-    const fetchByIds = vi.fn().mockResolvedValue([view("x", "X")]);
+    vi.spyOn(api, "get").mockImplementation(async (url) => ({
+      data: url.endsWith("pinned")
+        ? { pinned: [view("x", "X")], defaults: [] }
+        : { content: [view("x", "X")] },
+    }));
 
     const { result } = renderHook(
       () => {
@@ -180,12 +183,7 @@ describe("useProjectPinnedDashboards", () => {
         );
         return {
           sidebarItems: useProjectPinnedDashboards(ids),
-          table: useDashboardsTablePinning({
-            projectId: "p1",
-            rows: [],
-            queryKey: INSIGHTS_VIEWS_KEY,
-            fetchByIds,
-          }),
+          table: useDashboardsTablePinning({ projectId: "p1", rows: [] }),
         };
       },
       {
