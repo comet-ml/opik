@@ -1,3 +1,7 @@
+import asyncio
+
+import pytest
+
 from opik import opik_context
 from opik.decorator import tracker
 
@@ -61,6 +65,54 @@ def test_track_disabled_mode__update_current_span_and_trace_called__no_errors_ra
             opik_context.update_current_trace(name="some-name")
 
         f()
+        tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 0
+    assert len(fake_backend.span_trees) == 0
+
+
+@pytest.mark.parametrize(
+    "tracking_kwargs",
+    [
+        {"opik_args": {"trace": {"thread_id": "thread-1"}}},
+        {
+            "opik_distributed_trace_headers": {
+                "opik_trace_id": "some-trace-id",
+                "opik_parent_span_id": "some-span-id",
+            }
+        },
+    ],
+)
+def test_track_disabled_mode__tracking_kwargs_passed__function_called_without_them__nothing_logged(
+    fake_backend, tracking_kwargs
+):
+    tracker_instance = tracker.OpikTrackDecorator()
+
+    with patch_environ({"OPIK_TRACK_DISABLE": "true"}):
+
+        @tracker_instance.track
+        def f(x):
+            return x
+
+        @tracker_instance.track
+        async def async_f(x):
+            return x
+
+        @tracker_instance.track
+        def generator_f(x):
+            yield x
+
+        @tracker_instance.track
+        async def async_generator_f(x):
+            yield x
+
+        async def consume_async_generator():
+            return [item async for item in async_generator_f(42, **tracking_kwargs)]
+
+        assert f(42, **tracking_kwargs) == 42
+        assert asyncio.run(async_f(42, **tracking_kwargs)) == 42
+        assert list(generator_f(42, **tracking_kwargs)) == [42]
+        assert asyncio.run(consume_async_generator()) == [42]
         tracker.flush_tracker()
 
     assert len(fake_backend.trace_trees) == 0
