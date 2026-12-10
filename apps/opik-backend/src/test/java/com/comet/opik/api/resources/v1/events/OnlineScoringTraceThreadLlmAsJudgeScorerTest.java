@@ -48,6 +48,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatcher;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -73,6 +74,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -159,6 +161,7 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
         Mockito.lenient().when(onlineScoringConfig.getAgenticToolsCharsPerToken()).thenReturn(4);
         Mockito.lenient().when(onlineScoringConfig.getAgenticToolsThresholdTokens()).thenReturn(50_000);
         Mockito.lenient().when(onlineScoringConfig.getAgenticToolsMaxPreloadMb()).thenReturn(64);
+        Mockito.lenient().when(onlineScoringConfig.getThreadIdsFirstReadChunkSize()).thenReturn(100);
 
         Mockito.lenient().when(onlineEvaluationRecorder.begin(
                 any(EvaluatedSubject.class), any(), any(), any(), any(), any()))
@@ -543,9 +546,17 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
         // the SpanService size/fetch, which each test drives itself. All stubs are exercised on every
         // path that reaches scoring (inline, toggle on or off), so strict stubbing stays satisfied.
         private void stubThreadScoringHappyPath(Trace trace, Project project,
-                AutomationRuleEvaluatorTraceThreadLlmAsJudge rule, TraceThreadLlmAsJudgeCode code) {
-            when(traceService.search(anyInt(), any(TraceSearchCriteria.class)))
-                    .thenReturn(Flux.just(trace), Flux.empty());
+                AutomationRuleEvaluatorTraceThreadLlmAsJudge rule, TraceThreadLlmAsJudgeCode code,
+                LlmProvider provider) {
+            when(llmProviderFactory.getLlmProvider("gpt-4o")).thenReturn(provider);
+            if (agenticScoringService.supportsToolCalling(provider)) {
+                when(traceService.getTraceIdsByThreadId(projectId, threadId))
+                        .thenReturn(Mono.just(Set.of(trace.id())));
+                when(traceService.searchUnbuffered(eq(1), argThat(byTraceIds(trace)))).thenReturn(Flux.just(trace));
+            } else {
+                when(traceService.search(anyInt(), any(TraceSearchCriteria.class)))
+                        .thenReturn(Flux.just(trace), Flux.empty());
+            }
             when(traceThreadService.getThreadModelId(projectId, threadId)).thenReturn(Mono.just(threadModelId));
             when(automationRuleEvaluatorService.findById(ruleId, Set.of(projectId), workspaceId)).thenReturn(rule);
             when(projectService.get(projectId, workspaceId)).thenReturn(project);
@@ -564,6 +575,11 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
                     .thenReturn(Mono.just(false));
         }
 
+        private ArgumentMatcher<TraceSearchCriteria> byTraceIds(Trace trace) {
+            return criteria -> projectId.equals(criteria.projectId())
+                    && Set.of(trace.id()).equals(criteria.traceIds());
+        }
+
         @Test
         void scoresThreadAndPersistsScores() {
             var code = JsonUtils.readValue(EVALUATOR_JSON, TraceThreadLlmAsJudgeCode.class);
@@ -571,7 +587,7 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
             var trace = sampleTrace();
             var project = Project.builder().id(projectId).name("test-project").build();
             var rule = AutomationRuleEvaluatorTraceThreadLlmAsJudge.builder().name(ruleName).code(code).build();
-            stubThreadScoringHappyPath(trace, project, rule, code);
+            stubThreadScoringHappyPath(trace, project, rule, code, LlmProvider.OPEN_AI);
 
             scorer.score(message).block();
 
@@ -592,11 +608,10 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
             var trace = sampleTrace();
             var project = Project.builder().id(projectId).name("test-project").build();
             var rule = AutomationRuleEvaluatorTraceThreadLlmAsJudge.builder().name(ruleName).code(code).build();
-            stubThreadScoringHappyPath(trace, project, rule, code);
+            stubThreadScoringHappyPath(trace, project, rule, code, LlmProvider.OLLAMA);
             when(spanService.getSpansSizeByTraceIds(Set.of(trace.id()))).thenReturn(Mono.just(10_000_000L));
             when(attachmentService.hasAnyAttachmentByEntityIds(EntityType.TRACE, Set.of(trace.id())))
                     .thenReturn(Mono.just(false));
-            when(llmProviderFactory.getLlmProvider("gpt-4o")).thenReturn(LlmProvider.OLLAMA);
 
             scorer.score(message).block();
 
@@ -618,7 +633,7 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
                     .id(UUID.randomUUID()).name("fetch_weather").type(SpanType.tool)
                     .startTime(Instant.now()).traceId(trace.id()).projectId(projectId)
                     .build();
-            stubThreadScoringHappyPath(trace, project, rule, code);
+            stubThreadScoringHappyPath(trace, project, rule, code, LlmProvider.OPEN_AI);
             when(spanService.getSpansSizeByTraceIds(Set.of(trace.id()))).thenReturn(Mono.just(10L));
             when(attachmentService.hasAnyAttachmentByEntityIds(EntityType.TRACE, Set.of(trace.id())))
                     .thenReturn(Mono.just(false));
@@ -642,11 +657,10 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
             var trace = sampleTrace();
             var project = Project.builder().id(projectId).name("test-project").build();
             var rule = AutomationRuleEvaluatorTraceThreadLlmAsJudge.builder().name(ruleName).code(code).build();
-            stubThreadScoringHappyPath(trace, project, rule, code);
+            stubThreadScoringHappyPath(trace, project, rule, code, LlmProvider.OLLAMA);
             when(spanService.getSpansSizeByTraceIds(Set.of(trace.id()))).thenReturn(Mono.just(10L));
             when(attachmentService.hasAnyAttachmentByEntityIds(EntityType.TRACE, Set.of(trace.id())))
                     .thenReturn(Mono.just(true));
-            when(llmProviderFactory.getLlmProvider("gpt-4o")).thenReturn(LlmProvider.OLLAMA);
 
             scorer.score(message).block();
 
@@ -665,7 +679,7 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
             var trace = sampleTrace();
             var project = Project.builder().id(projectId).name("test-project").build();
             var rule = AutomationRuleEvaluatorTraceThreadLlmAsJudge.builder().name(ruleName).code(code).build();
-            stubThreadScoringHappyPath(trace, project, rule, code);
+            stubThreadScoringHappyPath(trace, project, rule, code, LlmProvider.OPEN_AI);
             Mockito.when(spanService.getSpansSizeByTraceIds(Set.of(trace.id())))
                     .thenReturn(Mono.error(new IllegalStateException("clickhouse unavailable")));
 
@@ -704,11 +718,11 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
                     .build();
             var project = Project.builder().id(projectId).name("test-project").build();
             var rule = AutomationRuleEvaluatorTraceThreadLlmAsJudge.builder().name(ruleName).code(code).build();
-            stubThreadScoringHappyPath(trace, project, rule, code);
+            stubThreadScoringHappyPath(trace, project, rule, code, LlmProvider.OPEN_AI);
             Mockito.when(spanService.getSpansSizeByTraceIds(Set.of(trace.id())))
                     .thenReturn(Mono.error(new IllegalStateException("clickhouse unavailable")));
-            Mockito.when(llmProviderFactory.getLlmProvider("gpt-4o"))
-                    .thenReturn(com.comet.opik.api.LlmProvider.OPEN_AI);
+            // Over the budget, the tools path reads the thread's skeleton by id.
+            when(traceService.search(eq(1), argThat(byTraceIds(trace)))).thenReturn(Flux.just(trace));
 
             scorer.score(message).block();
 

@@ -130,6 +130,11 @@ public interface TraceService {
 
     Flux<Trace> search(int limit, TraceSearchCriteria searchCriteria);
 
+    /** As {@link #search}, emitting each trace as it is read: for callers that may cancel mid-read. */
+    Flux<Trace> searchUnbuffered(int limit, TraceSearchCriteria searchCriteria);
+
+    Mono<Set<UUID>> getTraceIdsByThreadId(UUID projectId, String threadId);
+
     Mono<Long> countTraces(Set<UUID> projectIds);
 
     Mono<List<TraceThread>> getMinimalThreadInfoByIds(UUID projectId, Set<String> threadId);
@@ -902,6 +907,12 @@ class TraceServiceImpl implements TraceService {
                 .flatMap(project -> deleteTraceThreadsByProjectId(project.id(), traceThreads.threadIds()));
     }
 
+    @Override
+    public Mono<Set<UUID>> getTraceIdsByThreadId(@NonNull UUID projectId, @NonNull String threadId) {
+        return template.nonTransaction(connection -> dao.getTraceIdsByThreadIds(projectId, List.of(threadId),
+                connection));
+    }
+
     private Mono<Void> deleteTraceThreadsByProjectId(@NonNull UUID projectId, @NonNull List<String> threadIds) {
         log.info("Deleting trace threads by project id '{}' and thread ids count '{}'", projectId, threadIds.size());
 
@@ -923,8 +934,17 @@ class TraceServiceImpl implements TraceService {
 
     @Override
     public Flux<Trace> search(int limit, @NonNull TraceSearchCriteria criteria) {
+        return search(criteria, it -> dao.search(limit, it));
+    }
+
+    @Override
+    public Flux<Trace> searchUnbuffered(int limit, @NonNull TraceSearchCriteria criteria) {
+        return search(criteria, it -> dao.searchUnbuffered(limit, it));
+    }
+
+    private Flux<Trace> search(TraceSearchCriteria criteria, Function<TraceSearchCriteria, Flux<Trace>> read) {
         return findProjectAndVerifyVisibility(criteria)
-                .flatMapMany(it -> dao.search(limit, it)
+                .flatMapMany(it -> read.apply(it)
                         .concatMap(trace -> attachmentReinjectorService.reinjectAttachments(trace,
                                 !it.stripAttachments())));
     }
