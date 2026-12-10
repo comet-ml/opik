@@ -19,6 +19,7 @@ import com.comet.opik.api.filter.DatasetItemField;
 import com.comet.opik.api.filter.DatasetItemFilter;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.resources.v1.events.TestSuiteEvaluatorMapper;
+import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.infrastructure.ExperimentExecutionConfig;
 import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.TestSuiteConfig;
@@ -28,6 +29,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.InternalServerErrorException;
@@ -65,6 +67,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -108,6 +111,12 @@ class ExperimentExecutionServiceTest {
     @Mock
     private LockService lockService;
 
+    @Mock
+    private ChatCompletionService chatCompletionService;
+
+    @Mock
+    private ExperimentMessageRenderer messageRenderer;
+
     private final OrganizationResolver organizationResolver = FixedOrganizationResolver.none();
 
     private ExperimentExecutionService service;
@@ -120,7 +129,7 @@ class ExperimentExecutionServiceTest {
                 experimentService, cancellationService, datasetService, datasetItemService,
                 datasetVersionService,
                 itemPublisher, idGenerator, evaluatorMapper, new ExperimentExecutionConfig(), promptService,
-                featureFlags, lockService, organizationResolver);
+                featureFlags, lockService, organizationResolver, chatCompletionService, messageRenderer);
 
         lenient().when(lockService.bestEffortLock(any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> invocation.getArgument(1));
@@ -265,7 +274,7 @@ class ExperimentExecutionServiceTest {
                     experimentService, cancellationService, datasetService, datasetItemService,
                     datasetVersionService, itemPublisher, idGenerator,
                     new TestSuiteEvaluatorMapper(new TestSuiteConfig()), new ExperimentExecutionConfig(),
-                    promptService, featureFlags, lockService, resolver);
+                    promptService, featureFlags, lockService, resolver, chatCompletionService, messageRenderer);
         }
 
         private ExperimentExecutionRequest request() {
@@ -819,7 +828,7 @@ class ExperimentExecutionServiceTest {
                     experimentService, cancellationService, datasetService, datasetItemService,
                     datasetVersionService, itemPublisher, idGenerator,
                     new TestSuiteEvaluatorMapper(new TestSuiteConfig()), config, promptService, featureFlags,
-                    lockService, organizationResolver);
+                    lockService, organizationResolver, chatCompletionService, messageRenderer);
 
             stubDatasetItems(IntStream.range(0, 501)
                     .mapToObj(i -> buildDatasetItem(UUID.randomUUID(), null))
@@ -845,6 +854,26 @@ class ExperimentExecutionServiceTest {
             // than a workspace of FAILED records for a run that never started.
             verify(experimentService, never()).create(any(Experiment.class));
             verify(experimentService, never()).update(any(UUID.class), any());
+        }
+
+        @Test
+        void refuseARunWhosePromptTheProviderRefuses() {
+            stubDatasetItems(List.of(buildDatasetItem(UUID.randomUUID(), null)));
+            var chatRequest = ChatCompletionRequest.builder().model("gemini-2.5-flash").addUserMessage("Hello").build();
+            when(messageRenderer.buildChatCompletionRequest(any(), any())).thenReturn(chatRequest);
+            doThrow(new BadRequestException("refused")).when(chatCompletionService)
+                    .validateRequest(chatRequest, WORKSPACE_ID);
+
+            assertThatThrownBy(() -> executeRequest(ExperimentExecutionRequest.builder()
+                    .datasetName("test-dataset")
+                    .datasetId(UUID.randomUUID())
+                    .prompts(List.of(buildPrompt("gemini-2.5-flash", "Hello")))
+                    .build()))
+                    .isExactlyInstanceOf(BadRequestException.class)
+                    .hasMessage("refused");
+
+            verify(itemPublisher, never()).publish(any(), any(), any());
+            verify(experimentService, never()).create(any(Experiment.class));
         }
 
         @Test
@@ -874,7 +903,7 @@ class ExperimentExecutionServiceTest {
                     experimentService, cancellationService, datasetService, datasetItemService,
                     datasetVersionService, itemPublisher, idGenerator,
                     new TestSuiteEvaluatorMapper(new TestSuiteConfig()), config, promptService, featureFlags,
-                    lockService, organizationResolver);
+                    lockService, organizationResolver, chatCompletionService, messageRenderer);
 
             stubDatasetItems(IntStream.range(0, 400)
                     .mapToObj(i -> buildDatasetItem(UUID.randomUUID(), null))
@@ -911,7 +940,7 @@ class ExperimentExecutionServiceTest {
                     experimentService, cancellationService, datasetService, datasetItemService,
                     datasetVersionService, itemPublisher, idGenerator,
                     new TestSuiteEvaluatorMapper(new TestSuiteConfig()), config, promptService, featureFlags,
-                    lockService, organizationResolver);
+                    lockService, organizationResolver, chatCompletionService, messageRenderer);
 
             stubDatasetItems(IntStream.range(0, 300)
                     .mapToObj(i -> buildDatasetItem(UUID.randomUUID(), null))
@@ -943,7 +972,7 @@ class ExperimentExecutionServiceTest {
                     experimentService, cancellationService, datasetService, datasetItemService,
                     datasetVersionService, itemPublisher, idGenerator,
                     new TestSuiteEvaluatorMapper(new TestSuiteConfig()), config, promptService, featureFlags,
-                    lockService, organizationResolver);
+                    lockService, organizationResolver, chatCompletionService, messageRenderer);
 
             stubDatasetItems(IntStream.range(0, 200)
                     .mapToObj(i -> buildDatasetItem(UUID.randomUUID(), null))

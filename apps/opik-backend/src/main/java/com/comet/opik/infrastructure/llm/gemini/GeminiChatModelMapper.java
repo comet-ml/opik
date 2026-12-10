@@ -1,21 +1,32 @@
 package com.comet.opik.infrastructure.llm.gemini;
 
+import com.comet.opik.infrastructure.llm.GeminiCustomParameters;
 import com.comet.opik.infrastructure.llm.GeminiMaxOutputTokens;
 import dev.langchain4j.http.client.HttpClientBuilder;
+import dev.langchain4j.model.googleai.GeminiHarmBlockThreshold;
+import dev.langchain4j.model.googleai.GeminiHarmCategory;
+import dev.langchain4j.model.googleai.GeminiMediaResolutionLevel;
+import dev.langchain4j.model.googleai.GeminiSafetySetting;
 import dev.langchain4j.model.googleai.GoogleAiGeminiChatModel;
 import dev.langchain4j.model.googleai.GoogleAiGeminiStreamingChatModel;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
+import jakarta.ws.rs.BadRequestException;
 import lombok.NonNull;
+import org.apache.commons.lang3.EnumUtils;
 import org.mapstruct.AfterMapping;
 import org.mapstruct.BeanMapping;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
+import org.mapstruct.Named;
 import org.mapstruct.NullValuePropertyMappingStrategy;
 import org.mapstruct.ReportingPolicy;
 import org.mapstruct.factory.Mappers;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.IntStream;
 
 @Mapper(imports = GeminiMaxOutputTokens.class)
 interface GeminiChatModelMapper {
@@ -53,22 +64,56 @@ interface GeminiChatModelMapper {
     @AfterMapping
     default void applyCustomParameters(ChatCompletionRequest request,
             @MappingTarget GoogleAiGeminiChatModel.GoogleAiGeminiChatModelBuilder builder) {
-        applyCustomParameters(AiStudioCustomParameters.from(request.customParameters()), builder);
+        applyCustomParameters(GeminiCustomParameters.parse(request.customParameters()), builder);
     }
 
     @AfterMapping
     default void applyCustomParameters(ChatCompletionRequest request,
             @MappingTarget GoogleAiGeminiStreamingChatModel.GoogleAiGeminiStreamingChatModelBuilder builder) {
-        applyCustomParameters(AiStudioCustomParameters.from(request.customParameters()), builder);
+        applyCustomParameters(GeminiCustomParameters.parse(request.customParameters()), builder);
     }
 
-    // Generated rather than written out twice: the two builders share their setters through a parent langchain4j
-    // keeps package-private, so no hand-written method can take both. A setting without a setter fails the build.
+    /**
+     * The chat and streaming builders share these setters through a package-private langchain4j parent, so each is
+     * generated. A setting without a setter fails the build.
+     */
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, unmappedTargetPolicy = ReportingPolicy.IGNORE, unmappedSourcePolicy = ReportingPolicy.ERROR)
-    void applyCustomParameters(AiStudioCustomParameters customParameters,
+    @Mapping(target = "mediaResolution", qualifiedByName = "aiStudioMediaResolution")
+    @Mapping(target = "safetySettings", qualifiedByName = "aiStudioSafetySettings")
+    void applyCustomParameters(GeminiCustomParameters customParameters,
             @MappingTarget GoogleAiGeminiChatModel.GoogleAiGeminiChatModelBuilder builder);
 
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, unmappedTargetPolicy = ReportingPolicy.IGNORE, unmappedSourcePolicy = ReportingPolicy.ERROR)
-    void applyCustomParameters(AiStudioCustomParameters customParameters,
+    @Mapping(target = "mediaResolution", qualifiedByName = "aiStudioMediaResolution")
+    @Mapping(target = "safetySettings", qualifiedByName = "aiStudioSafetySettings")
+    void applyCustomParameters(GeminiCustomParameters customParameters,
             @MappingTarget GoogleAiGeminiStreamingChatModel.GoogleAiGeminiStreamingChatModelBuilder builder);
+
+    @Named("aiStudioMediaResolution")
+    default GeminiMediaResolutionLevel toAiStudioMediaResolution(String mediaResolution) {
+        return aiStudioValue(GeminiMediaResolutionLevel.class, "mediaResolution", mediaResolution);
+    }
+
+    @Named("aiStudioSafetySettings")
+    default List<GeminiSafetySetting> toAiStudioSafetySettings(
+            List<GeminiCustomParameters.SafetySetting> safetySettings) {
+        if (safetySettings == null) {
+            return null;
+        }
+        return IntStream.range(0, safetySettings.size())
+                .mapToObj(index -> new GeminiSafetySetting(
+                        aiStudioValue(GeminiHarmCategory.class, "safetySettings[%d].category".formatted(index),
+                                safetySettings.get(index).category()),
+                        aiStudioValue(GeminiHarmBlockThreshold.class, "safetySettings[%d].threshold".formatted(index),
+                                safetySettings.get(index).threshold())))
+                .toList();
+    }
+
+    // langchain4j's enums are narrower than Google's, e.g. no OFF threshold, so a value Vertex AI takes can be refused.
+    private static <E extends Enum<E>> E aiStudioValue(Class<E> type, String key, String value) {
+        return Optional.ofNullable(EnumUtils.getEnum(type, value))
+                .orElseThrow(() -> new BadRequestException(
+                        "Gemini setting value in custom_parameters can't be sent to Google AI Studio, key '%s', value '%s'"
+                                .formatted(key, value)));
+    }
 }

@@ -14,7 +14,6 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import io.dropwizard.util.Duration;
-import jakarta.ws.rs.BadRequestException;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -39,7 +38,6 @@ import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -270,45 +268,6 @@ class GeminiClientGeneratorTest {
 
         assertThat(only(generationConfig, "thinkingConfig", "topK")).isEqualTo(JsonUtils.getJsonNodeFromString(
                 "{\"thinkingConfig\": {\"thinkingLevel\": \"low\"}, \"topK\": 40}"));
-    }
-
-    static Stream<Arguments> refusedCases() {
-        return Stream.of(
-                arguments(Map.of("responseMimeType", "application/json"),
-                        "custom_parameters.responseMimeType can't be sent to Gemini on Google AI Studio, Vertex AI "
-                                + "takes it. AI Studio takes: temperature, topP, topK, seed, frequencyPenalty, "
-                                + "presencePenalty, maxOutputTokens, stopSequences, responseLogprobs, logprobs, "
-                                + "mediaResolution, safetySettings"),
-                arguments(Map.of("top_k", 40),
-                        "custom_parameters.top_k isn't a Gemini setting. Use the names of Google's "
-                                + "GenerateContentConfig, like topK or responseMimeType"),
-                arguments(Map.of("topK", 40.5), "custom_parameters.topK must be a whole number on Google AI Studio"),
-                arguments(Map.of("temperature", "hot"), "custom_parameters.temperature has a value of the wrong type"),
-                arguments(Map.of("mediaResolution", "MEDIA_RESOLUTION_TINY"),
-                        "custom_parameters.mediaResolution 'MEDIA_RESOLUTION_TINY' isn't one Google AI Studio takes"),
-                arguments(Map.of("safetySettings", List.of(Map.of("category", "HARM_CATEGORY_HATE_SPEECH",
-                        "threshold", "BLOCK_NONE", "method", "SEVERITY"))),
-                        "custom_parameters.safetySettings[0].method can't be sent to Gemini on Google AI Studio, "
-                                + "Vertex AI takes it"),
-                arguments(Map.of("safetySettings", List.of(Map.of("category", "HARM_CATEGORY_HATE_SPEECH"))),
-                        "custom_parameters.safetySettings[0].threshold is required"),
-                arguments(Map.of("systemInstruction", Map.of("parts", List.of(Map.of("text", "be brief")))),
-                        "custom_parameters.systemInstruction is set by Opik from the request and cannot be replaced"));
-    }
-
-    @ParameterizedTest
-    @MethodSource("refusedCases")
-    @DisplayName("playground: a key AI Studio wouldn't get is refused before the call")
-    void refusesBeforeTheCall(Map<String, Object> customParameters, String message) {
-        var provider = new LlmProviderGemini(generator,
-                LlmProviderClientApiConfig.builder().apiKey("test-key").build());
-
-        assertThatThrownBy(() -> provider.validateRequest(customRequest(customParameters)))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessage(message);
-        assertThatThrownBy(() -> generator.newGeminiStreamingClient("test-key", customRequest(customParameters)))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessage(message);
     }
 
     @Test

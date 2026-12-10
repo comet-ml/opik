@@ -19,6 +19,7 @@ import com.comet.opik.api.Visibility;
 import com.comet.opik.api.events.ExperimentItemToProcess;
 import com.comet.opik.api.filter.DatasetItemFilter;
 import com.comet.opik.api.resources.v1.events.TestSuiteEvaluatorMapper;
+import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.infrastructure.ExperimentExecutionConfig;
 import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
@@ -75,6 +76,8 @@ public class ExperimentExecutionService {
     private final FeatureFlags featureFlags;
     private final LockService lockService;
     private final OrganizationResolver organizationResolver;
+    private final ChatCompletionService chatCompletionService;
+    private final ExperimentMessageRenderer messageRenderer;
 
     @Inject
     public ExperimentExecutionService(
@@ -90,7 +93,9 @@ public class ExperimentExecutionService {
             @NonNull PromptService promptService,
             @NonNull FeatureFlags featureFlags,
             @NonNull LockService lockService,
-            @NonNull OrganizationResolver organizationResolver) {
+            @NonNull OrganizationResolver organizationResolver,
+            @NonNull ChatCompletionService chatCompletionService,
+            @NonNull ExperimentMessageRenderer messageRenderer) {
         this.experimentService = experimentService;
         this.cancellationService = cancellationService;
         this.datasetService = datasetService;
@@ -104,6 +109,8 @@ public class ExperimentExecutionService {
         this.featureFlags = featureFlags;
         this.lockService = lockService;
         this.organizationResolver = organizationResolver;
+        this.chatCompletionService = chatCompletionService;
+        this.messageRenderer = messageRenderer;
     }
 
     /**
@@ -126,6 +133,7 @@ public class ExperimentExecutionService {
                     : experimentExecutionConfig.getDefaultProjectName();
 
             return requireDatasetItems(request)
+                    .then(validatePrompts(request, workspaceId))
                     .then(Mono.zip(
                             fetchRunSourceReactive(request.datasetId(), request.versionHash()),
                             resolveDataset(request.datasetId())))
@@ -373,6 +381,14 @@ public class ExperimentExecutionService {
                     .fromCallable(() -> datasetService.findById(datasetId, workspaceId, visibility))
                     .subscribeOn(Schedulers.boundedElastic());
         });
+    }
+
+    // Once per prompt, before anything is written: a request the provider refuses would fail every item alike
+    private Mono<Void> validatePrompts(ExperimentExecutionRequest request, String workspaceId) {
+        return Mono.fromRunnable(() -> request.prompts().forEach(prompt -> chatCompletionService.validateRequest(
+                messageRenderer.buildChatCompletionRequest(prompt, prompt.messages()), workspaceId)))
+                .subscribeOn(Schedulers.boundedElastic())
+                .then();
     }
 
     private Mono<Void> requireDatasetItems(ExperimentExecutionRequest request) {

@@ -109,6 +109,7 @@ public class VertexAIClientGenerator implements LlmProviderClientGenerator<ChatM
     // maxRetries null keeps the model's own default; sdkRetries false makes the SDK try each call once.
     private VertexAiChatModel newVertexAIClient(LlmProviderClientApiConfig apiKey, ChatCompletionRequest request,
             @Nullable Integer maxRetries, boolean sdkRetries) {
+        var mergeCustomParameters = GeminiCustomParameters.merger(request.customParameters());
         return buildPerCallModel(apiKey, request, sdkRetries, (client, calls, model) -> {
             var builder = GoogleGenAiChatModel.builder()
                     .client(client)
@@ -124,8 +125,7 @@ public class VertexAIClientGenerator implements LlmProviderClientGenerator<ChatM
             Optional.ofNullable(request.seed()).ifPresent(builder::seed);
 
             applyThinking(builder::thinkingLevel, builder::thinkingBudget, model, request.customParameters());
-            GeminiCustomParameters.merger(request.customParameters())
-                    .ifPresent(builder::generateContentConfigCustomizer);
+            mergeCustomParameters.ifPresent(builder::generateContentConfigCustomizer);
 
             return new VertexAiChatModel(builder.build(), client, remoteMediaInliner);
         });
@@ -133,6 +133,7 @@ public class VertexAIClientGenerator implements LlmProviderClientGenerator<ChatM
 
     VertexAiStreamingChatModel newVertexAIStreamingClient(@NonNull LlmProviderClientApiConfig apiKey,
             @NonNull ChatCompletionRequest request) {
+        var mergeCustomParameters = GeminiCustomParameters.merger(request.customParameters());
         return buildPerCallModel(apiKey, request, true, (client, calls, model) -> {
             var builder = GoogleGenAiStreamingChatModel.builder()
                     .client(client)
@@ -147,8 +148,7 @@ public class VertexAIClientGenerator implements LlmProviderClientGenerator<ChatM
             Optional.ofNullable(request.seed()).ifPresent(builder::seed);
 
             applyThinking(builder::thinkingLevel, builder::thinkingBudget, model, request.customParameters());
-            GeminiCustomParameters.merger(request.customParameters())
-                    .ifPresent(builder::generateContentConfigCustomizer);
+            mergeCustomParameters.ifPresent(builder::generateContentConfigCustomizer);
 
             return new VertexAiStreamingChatModel(builder.build(), client, calls, remoteMediaInliner);
         });
@@ -317,14 +317,14 @@ public class VertexAIClientGenerator implements LlmProviderClientGenerator<ChatM
         // Round-tripped through the request so the generation config is derived in one place for both paths.
         // Only an object converts to a Map: custom_parameters is unvalidated free-form JSON, and Jackson throws
         // IllegalArgumentException on an array or scalar, which would fail the whole run rather than be ignored.
-        // A judge takes only the thinking level from them for now: a rule saved before custom parameters reached
-        // Gemini may hold keys Google doesn't take, and those would now fail every score.
+        // A judge takes only the thinking level: a saved rule may hold keys Google doesn't take, and they would fail
+        // every score.
         Optional.ofNullable(modelParameters.customParameters())
                 .filter(JsonNode::isObject)
                 .map(customParameters -> JsonUtils.getMapper()
                         .convertValue(customParameters, new TypeReference<Map<String, Object>>() {
                         }))
-                .map(GeminiCustomParameters::thinkingOnly)
+                .flatMap(GeminiCustomParameters::thinkingOnly)
                 .ifPresent(requestBuilder::customParameters);
 
         // The SDK's retries sit under the model's, so they would multiply; the judge's retries are the model's alone.

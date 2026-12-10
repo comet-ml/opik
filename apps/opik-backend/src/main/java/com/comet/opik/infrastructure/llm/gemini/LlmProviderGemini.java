@@ -9,6 +9,7 @@ import com.comet.opik.infrastructure.llm.LlmProviderLangChainMapper;
 import com.comet.opik.infrastructure.llm.LoggingChunkedResponseHandler;
 import com.comet.opik.infrastructure.llm.StreamingResponseLogger;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.googleai.GoogleAiGeminiChatModel;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import dev.langchain4j.model.output.FinishReason;
@@ -110,7 +111,8 @@ public class LlmProviderGemini implements LlmProviderService {
 
     @Override
     public void validateRequest(@NonNull ChatCompletionRequest request) {
-        AiStudioCustomParameters.from(request.customParameters());
+        // The builder is dropped: AI Studio's refusals are raised while the custom parameters are mapped onto it.
+        GeminiChatModelMapper.INSTANCE.applyCustomParameters(request, GoogleAiGeminiChatModel.builder());
     }
 
     /// gemini throws RuntimeExceptions with message structure as follows:

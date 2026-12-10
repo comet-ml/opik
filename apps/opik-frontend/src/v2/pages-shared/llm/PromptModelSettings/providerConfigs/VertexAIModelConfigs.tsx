@@ -5,7 +5,6 @@ import {
   GeminiThinkingLevel,
   LLMVertexAIConfigsType,
   PROVIDER_MODEL_TYPE,
-  PROVIDER_TYPE,
 } from "@/types/providers";
 import { DEFAULT_VERTEX_AI_CONFIGS } from "@/constants/llm";
 import PromptModelConfigsTooltipContent from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/PromptModelConfigsTooltipContent";
@@ -167,7 +166,6 @@ const VertexAIModelConfigs = ({
 
       {visible.customParameters && (
         <GeminiExtraBodyParameters
-          provider={PROVIDER_TYPE.VERTEX_AI}
           customParameters={configs.custom_parameters}
           onChange={onChange}
         />

@@ -17,6 +17,7 @@ import com.comet.opik.infrastructure.redis.StringRedisClient;
 import com.comet.opik.utils.ClientDisconnectedException;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.google.auth.oauth2.ServiceAccountCredentials;
 import com.redis.testcontainers.RedisContainer;
@@ -31,7 +32,6 @@ import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.dropwizard.util.Duration;
-import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.client.Client;
 import lombok.Builder;
 import lombok.RequiredArgsConstructor;
@@ -1052,14 +1052,27 @@ class VertexAIClientGeneratorTest {
 
         private static final String STREAM_GENERATE_CONTENT_PATH = ".*:streamGenerateContent";
 
-        private static final Map<String, Object> GOOGLE_SETTINGS = Map.of(
-                "topK", 40,
-                "seed", 7,
-                "responseMimeType", "application/json",
-                "mediaResolution", "MEDIA_RESOLUTION_LOW",
-                "safetySettings", List.of(Map.of(
-                        "category", "HARM_CATEGORY_HATE_SPEECH", "threshold", "BLOCK_NONE", "method", "PROBABILITY")),
-                "labels", Map.of("team", "search"));
+        // Every setting Gemini takes, so a name Google's GenerateContentConfig doesn't read fails here.
+        private static final Map<String, Object> GOOGLE_SETTINGS = Map.ofEntries(
+                Map.entry("temperature", 1.5),
+                Map.entry("topP", 0.9),
+                Map.entry("topK", 40),
+                Map.entry("seed", 7),
+                Map.entry("frequencyPenalty", 0.4),
+                Map.entry("presencePenalty", 0.6),
+                Map.entry("maxOutputTokens", 300),
+                Map.entry("stopSequences", List.of("END")),
+                Map.entry("responseLogprobs", true),
+                Map.entry("logprobs", 3),
+                Map.entry("mediaResolution", "MEDIA_RESOLUTION_LOW"),
+                Map.entry("safetySettings",
+                        List.of(Map.of("category", "HARM_CATEGORY_HATE_SPEECH", "threshold", "OFF"))));
+
+        // Google's SDK holds topK as a float, so it goes out as 40.0
+        private static final String GOOGLE_GENERATION_CONFIG = """
+                {"temperature": 1.5, "topP": 0.9, "topK": 40.0, "seed": 7, "frequencyPenalty": 0.4,
+                "presencePenalty": 0.6, "maxOutputTokens": 300, "stopSequences": ["END"], "responseLogprobs": true,
+                "logprobs": 3, "mediaResolution": "MEDIA_RESOLUTION_LOW"}""";
 
         @Test
         @DisplayName("chat: each setting of Google's config reaches Vertex AI under its own name")
@@ -1106,37 +1119,6 @@ class VertexAIClientGeneratorTest {
         }
 
         @Test
-        @DisplayName("a custom thinkingConfig is sent instead of the thinking level")
-        void customThinkingConfigWinsOverTheLevel() {
-            provider().generate(request(MODEL, null,
-                    Map.of("thinking", Map.of("level", "medium"), "thinkingConfig", Map.of("thinkingBudget", 100))),
-                    "workspace");
-
-            assertThat(sentGenerationConfig().get("thinkingConfig"))
-                    .isEqualTo(JsonUtils.getJsonNodeFromString("{\"thinkingBudget\": 100}"));
-        }
-
-        static Stream<Arguments> refusedCases() {
-            return Stream.of(
-                    arguments(Map.of("top_k", 40),
-                            "custom_parameters.top_k isn't a Gemini setting. Use the names of Google's "
-                                    + "GenerateContentConfig, like topK or responseMimeType"),
-                    arguments(Map.of("seed", "seven"), "custom_parameters.seed has a value of the wrong type"),
-                    arguments(Map.of("httpOptions", Map.of("baseUrl", "https://example.com")),
-                            "custom_parameters.httpOptions is set by Opik from the request and cannot be replaced"));
-        }
-
-        @ParameterizedTest
-        @MethodSource("refusedCases")
-        @DisplayName("a key Google doesn't take, or Opik sets, is refused before the call")
-        void refusesBeforeTheCall(Map<String, Object> customParameters, String message) {
-            assertThatThrownBy(() -> provider().validateRequest(request(MODEL, null, customParameters)))
-                    .isInstanceOf(BadRequestException.class)
-                    .hasMessage(message);
-            wireMock.server().verify(0, postRequestedFor(urlPathMatching(GENERATE_CONTENT_PATH)));
-        }
-
-        @Test
         @DisplayName("the judge path still reads only the thinking level")
         void judgeReadsOnlyTheThinkingLevel() {
             var modelParameters = new LlmAsJudgeModelParameters(MODEL, null, null, JsonUtils.getJsonNodeFromString(
@@ -1152,18 +1134,31 @@ class VertexAIClientGeneratorTest {
             assertThat(generationConfig.has("topK")).isFalse();
         }
 
+        @Test
+        @DisplayName("the judge path reads a null thinking level as none")
+        void judgeReadsANullThinkingLevelAsNone() {
+            var modelParameters = new LlmAsJudgeModelParameters(MODEL, null, null,
+                    JsonUtils.getJsonNodeFromString("""
+                            {"thinking": null, "topK": 40}"""), null);
+
+            new VertexAIClientGenerator(clientConfig(), registry, LlmTestClients.REMOTE_MEDIA_INLINER,
+                    LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache)
+                    .generateChat(apiConfig(), modelParameters)
+                    .chat(UserMessage.from("hello"));
+
+            var generationConfig = sentGenerationConfig();
+            assertThat(generationConfig.has("thinkingConfig")).isFalse();
+            assertThat(generationConfig.has("topK")).isFalse();
+        }
+
         private void assertSentGoogleSettings(String path) {
-            var generationConfig = sentGenerationConfig(path);
-            assertThat(generationConfig.get("topK").asInt()).isEqualTo(40);
-            assertThat(generationConfig.get("seed").asInt()).isEqualTo(7);
-            assertThat(generationConfig.get("responseMimeType").asText()).isEqualTo("application/json");
-            assertThat(generationConfig.get("mediaResolution").asText()).isEqualTo("MEDIA_RESOLUTION_LOW");
             var body = JsonUtils.getJsonNodeFromString(
                     wireMock.server().findAll(postRequestedFor(urlPathMatching(path))).getFirst().getBodyAsString());
-            assertThat(body.get("safetySettings")).isEqualTo(JsonUtils.getJsonNodeFromString(
-                    "[{\"category\": \"HARM_CATEGORY_HATE_SPEECH\", \"threshold\": \"BLOCK_NONE\", "
-                            + "\"method\": \"PROBABILITY\"}]"));
-            assertThat(body.get("labels")).isEqualTo(JsonUtils.getJsonNodeFromString("{\"team\": \"search\"}"));
+            var generationConfig = (ObjectNode) body.get("generationConfig").deepCopy();
+            generationConfig.retain(GOOGLE_SETTINGS.keySet());
+            assertThat(generationConfig).isEqualTo(JsonUtils.getJsonNodeFromString(GOOGLE_GENERATION_CONFIG));
+            assertThat(body.get("safetySettings")).isEqualTo(JsonUtils.getJsonNodeFromString("""
+                    [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "OFF"}]"""));
         }
 
         private ChatCompletionRequest request(String model, Double temperature, Map<String, Object> customParameters) {

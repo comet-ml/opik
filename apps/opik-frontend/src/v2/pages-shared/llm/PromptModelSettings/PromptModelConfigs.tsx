@@ -106,12 +106,9 @@ const PromptModelConfigs = ({
     </GenericModelConfigs>
   );
 
-  const renderGeminiExtraBody = (
-    geminiProvider: PROVIDER_TYPE.GEMINI | PROVIDER_TYPE.VERTEX_AI,
-  ) =>
+  const renderGeminiExtraBody = () =>
     createSupports(unsupportedParams)("customParameters") && (
       <GeminiExtraBodyParameters
-        provider={geminiProvider}
         customParameters={
           (configs as LLMGeminiConfigsType | LLMVertexAIConfigsType)
             .custom_parameters
@@ -173,7 +170,7 @@ const PromptModelConfigs = ({
         return renderCatalogPanel(
           params,
           GEMINI_PANEL,
-          renderGeminiExtraBody(PROVIDER_TYPE.GEMINI),
+          renderGeminiExtraBody(),
         );
       }
       return (
@@ -192,7 +189,7 @@ const PromptModelConfigs = ({
         return renderCatalogPanel(
           params,
           VERTEX_AI_PANEL,
-          renderGeminiExtraBody(PROVIDER_TYPE.VERTEX_AI),
+          renderGeminiExtraBody(),
         );
       }
       return (

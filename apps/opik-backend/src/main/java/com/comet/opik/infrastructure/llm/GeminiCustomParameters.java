@@ -1,93 +1,140 @@
 package com.comet.opik.infrastructure.llm;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonMappingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
-import com.google.genai.JsonSerializable;
 import com.google.genai.types.GenerateContentConfig;
 import jakarta.annotation.Nullable;
 import jakarta.ws.rs.BadRequestException;
-import lombok.experimental.UtilityClass;
+import lombok.Builder;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.StringUtils;
 
-import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.lang.reflect.RecordComponent;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
- * Custom parameters for Gemini on Google AI Studio and Vertex AI, read under the names of Google's
- * {@link GenerateContentConfig}, so the same JSON means the same on both, e.g. {@code {"topK": 40, "seed": 7}}.
+ * The custom parameters Gemini takes on Google AI Studio and Vertex AI: the sampling settings, under the names of
+ * Google's {@link GenerateContentConfig}, so the same JSON means the same on both, e.g. {@code {"topK": 40, "seed": 7}}.
+ * Any other key is refused rather than dropped, so a misspelt one, or one that would change the call or the shape of
+ * the reply, never goes unnoticed.
  */
-@UtilityClass
-public class GeminiCustomParameters {
+@Builder(toBuilder = true)
+@JsonNaming(PropertyNamingStrategies.LowerCamelCaseStrategy.class)
+public record GeminiCustomParameters(
+        Double temperature,
+        Double topP,
+        Integer topK,
+        Integer seed,
+        Double frequencyPenalty,
+        Double presencePenalty,
+        Integer maxOutputTokens,
+        List<String> stopSequences,
+        Boolean responseLogprobs,
+        Integer logprobs,
+        String mediaResolution,
+        List<SafetySetting> safetySettings) {
 
-    public static final String THINKING = "thinking";
+    public static final GeminiCustomParameters NONE = GeminiCustomParameters.builder().build();
 
-    // Each would change where the call goes, which model answers, the messages, or the shape of the reply.
-    private static final List<String> OPIK_MANAGED_KEYS = List.of(
-            "httpOptions", "routingConfig", "modelSelectionConfig", "systemInstruction", "shouldReturnHttpResponse");
+    @Builder(toBuilder = true)
+    @JsonNaming(PropertyNamingStrategies.LowerCamelCaseStrategy.class)
+    public record SafetySetting(String category, String threshold) {
+    }
 
-    // Google's own mapper ignores unknown keys, which would drop a misspelt one without a word.
-    private static final ObjectMapper STRICT_MAPPER = JsonSerializable.objectMapper().copy()
-            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+    /** Throws a 400 naming the first key that isn't one of these settings, or whose value doesn't fit it. */
+    public static GeminiCustomParameters parse(@Nullable Map<String, Object> customParameters) {
+        var forGoogle = forGoogle(customParameters);
+        if (forGoogle.isEmpty()) {
+            return NONE;
+        }
+        GeminiCustomParameters parsed;
+        try {
+            parsed = JsonUtils.readValueStrictly(JsonUtils.valueToTree(forGoogle), GeminiCustomParameters.class);
+        } catch (UncheckedIOException exception) {
+            throw toBadRequest(exception.getCause());
+        }
+        requireCompleteSafetySettings(parsed.safetySettings());
+        return parsed;
+    }
+
+    /**
+     * Sets the custom parameters over a config already built from the request, so a custom key wins. Throws as
+     * {@link #parse} does, when called rather than when the config is built.
+     */
+    public static Optional<Consumer<GenerateContentConfig.Builder>> merger(
+            @Nullable Map<String, Object> customParameters) {
+        var parsed = parse(customParameters);
+        if (NONE.equals(parsed)) {
+            return Optional.empty();
+        }
+        var settings = JsonUtils.valueToTree(parsed);
+        return Optional.of(builder -> JsonUtils.readForUpdatingStrictly(settings, builder));
+    }
+
+    public static Optional<Map<String, Object>> thinkingOnly(@Nullable Map<String, Object> customParameters) {
+        return Optional.ofNullable(customParameters)
+                .map(parameters -> parameters.get(GeminiThinkingParams.THINKING))
+                .map(thinking -> Map.of(GeminiThinkingParams.THINKING, thinking));
+    }
 
     /** All but Opik's own thinking level, which {@link GeminiThinkingParams} reads and never sends as it is. */
-    public Map<String, Object> forGoogle(@Nullable Map<String, Object> customParameters) {
+    private static Map<String, Object> forGoogle(@Nullable Map<String, Object> customParameters) {
         if (MapUtils.isEmpty(customParameters)) {
             return Map.of();
         }
         var forGoogle = new LinkedHashMap<>(customParameters);
-        forGoogle.remove(THINKING);
+        forGoogle.remove(GeminiThinkingParams.THINKING);
         return forGoogle;
     }
 
-    public @Nullable Map<String, Object> thinkingOnly(@Nullable Map<String, Object> customParameters) {
-        if (customParameters == null || customParameters.get(THINKING) == null) {
-            return null;
+    private static BadRequestException toBadRequest(Throwable cause) {
+        if (cause instanceof UnrecognizedPropertyException unrecognized) {
+            var supported = Arrays.stream(unrecognized.getReferringClass().getRecordComponents())
+                    .map(RecordComponent::getName)
+                    .toList();
+            return new BadRequestException("Unsupported Gemini setting in custom_parameters, key '%s', supported '%s'"
+                    .formatted(pathOf(unrecognized), supported));
         }
-        return Map.of(THINKING, customParameters.get(THINKING));
-    }
-
-    /** Throws a 400 naming the first key Google wouldn't take. */
-    public GenerateContentConfig parse(@Nullable Map<String, Object> customParameters) {
-        var builder = GenerateContentConfig.builder();
-        mergeInto(builder, forGoogle(customParameters));
-        return builder.build();
-    }
-
-    /** Sets the custom parameters over a config already built from the request, so a custom key wins. */
-    public Optional<Consumer<GenerateContentConfig.Builder>> merger(@Nullable Map<String, Object> customParameters) {
-        var forGoogle = forGoogle(customParameters);
-        return forGoogle.isEmpty() ? Optional.empty() : Optional.of(builder -> mergeInto(builder, forGoogle));
-    }
-
-    private void mergeInto(GenerateContentConfig.Builder builder, Map<String, Object> forGoogle) {
-        CustomParametersOverrides.rejectOpikManagedKeys(OPIK_MANAGED_KEYS, forGoogle);
-        try {
-            STRICT_MAPPER.readerForUpdating(builder).readValue(STRICT_MAPPER.<JsonNode>valueToTree(forGoogle));
-        } catch (UnrecognizedPropertyException exception) {
-            throw new BadRequestException(("custom_parameters.%s isn't a Gemini setting. Use the names of Google's "
-                    + "GenerateContentConfig, like topK or responseMimeType").formatted(pathOf(exception)));
-        } catch (JsonMappingException exception) {
-            throw new BadRequestException("custom_parameters.%s has a value of the wrong type"
-                    .formatted(pathOf(exception)));
-        } catch (IOException exception) {
-            throw new BadRequestException("custom_parameters can't be read as Gemini settings");
+        if (cause instanceof JsonMappingException mapping) {
+            return new BadRequestException("Gemini setting in custom_parameters has a value of the wrong type, key '%s'"
+                    .formatted(pathOf(mapping)));
         }
+        return new BadRequestException("custom_parameters can't be read as Gemini settings");
     }
 
-    private String pathOf(JsonMappingException exception) {
-        return exception.getPath().stream()
+    private static String pathOf(JsonMappingException exception) {
+        var path = exception.getPath().stream()
                 .map(reference -> reference.getFieldName() != null
                         ? "." + reference.getFieldName()
                         : "[%d]".formatted(reference.getIndex()))
-                .collect(Collectors.joining())
-                .substring(1);
+                .collect(Collectors.joining());
+        return StringUtils.removeStart(path, ".");
+    }
+
+    private static void requireCompleteSafetySettings(@Nullable List<SafetySetting> safetySettings) {
+        if (safetySettings == null) {
+            return;
+        }
+        IntStream.range(0, safetySettings.size())
+                .filter(index -> safetySettings.get(index) == null
+                        || safetySettings.get(index).category() == null
+                        || safetySettings.get(index).threshold() == null)
+                .findFirst()
+                .ifPresent(index -> {
+                    throw new BadRequestException(
+                            "Gemini safety setting in custom_parameters needs a category and a threshold, key 'safetySettings[%d]'"
+                                    .formatted(index));
+                });
     }
 }

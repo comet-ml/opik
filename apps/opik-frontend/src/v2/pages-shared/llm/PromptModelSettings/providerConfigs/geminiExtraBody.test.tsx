@@ -25,11 +25,7 @@ vi.mock("@uiw/react-codemirror", () => ({
 import GeminiExtraBodyParameters from "./GeminiExtraBodyParameters";
 import GeminiModelConfigs from "./GeminiModelConfigs";
 import VertexAIModelConfigs from "./VertexAIModelConfigs";
-import {
-  LLMGeminiConfigsType,
-  PROVIDER_MODEL_TYPE,
-  PROVIDER_TYPE,
-} from "@/types/providers";
+import { LLMGeminiConfigsType, PROVIDER_MODEL_TYPE } from "@/types/providers";
 import { TooltipProvider } from "@/ui/tooltip";
 import {
   BACKEND_RUN_UNSUPPORTED_PARAMS,
@@ -51,7 +47,6 @@ const renderBox = (customParameters: Record<string, unknown> | null) => {
   render(
     <TooltipProvider delayDuration={700}>
       <GeminiExtraBodyParameters
-        provider={PROVIDER_TYPE.GEMINI}
         customParameters={customParameters}
         onChange={onChange}
       />

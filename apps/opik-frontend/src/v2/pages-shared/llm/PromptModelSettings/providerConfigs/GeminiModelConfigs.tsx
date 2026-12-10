@@ -1,11 +1,7 @@
 import React from "react";
 
 import SliderInputControl from "@/shared/SliderInputControl/SliderInputControl";
-import {
-  LLMGeminiConfigsType,
-  PROVIDER_MODEL_TYPE,
-  PROVIDER_TYPE,
-} from "@/types/providers";
+import { LLMGeminiConfigsType, PROVIDER_MODEL_TYPE } from "@/types/providers";
 import { DEFAULT_GEMINI_CONFIGS } from "@/constants/llm";
 import { GeminiThinkingLevel } from "@/types/providers";
 import PromptModelConfigsTooltipContent from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/PromptModelConfigsTooltipContent";
@@ -167,7 +163,6 @@ const GeminiModelConfigs = ({
 
       {visible.customParameters && (
         <GeminiExtraBodyParameters
-          provider={PROVIDER_TYPE.GEMINI}
           customParameters={configs.custom_parameters}
           onChange={onChange}
         />
