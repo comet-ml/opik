@@ -36,6 +36,8 @@ class RemoteOrganizationResolverFallbacksTest {
         when(cache.failedRecently(workspaceId)).thenReturn(Mono.just(false));
         when(cache.retryLater(workspaceId)).thenReturn(Mono.empty());
         when(cache.refreshLater(workspaceId)).thenReturn(Mono.empty());
+        when(cache.startLookup(workspaceId)).thenReturn(Mono.just(true));
+        when(cache.endLookup(workspaceId)).thenReturn(Mono.empty());
         when(client.fetch(any(), any())).thenReturn(Mono.error(new ProcessingException("Comet is down")));
     }
 
@@ -82,6 +84,55 @@ class RemoteOrganizationResolverFallbacksTest {
         when(cache.find(workspaceId)).thenReturn(Mono.just(staleEntry(null)));
 
         StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
+                .verifyComplete();
+    }
+
+    @Test
+    void organizationIdOrErrorWhileAnotherRequestRefreshesServesTheStaleOrganizationWithoutAskingComet() {
+        when(cache.find(workspaceId)).thenReturn(Mono.just(staleEntry(organizationId)));
+        when(cache.startLookup(workspaceId)).thenReturn(Mono.just(false));
+
+        StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
+                .expectNext(organizationId)
+                .verifyComplete();
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void organizationIdOrErrorWhenRedisCannotStartTheRefreshServesTheStaleOrganization() {
+        when(cache.find(workspaceId)).thenReturn(Mono.just(staleEntry(organizationId)));
+        when(cache.startLookup(workspaceId)).thenReturn(Mono.error(new RedisException("Redis is down")));
+
+        StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
+                .expectNext(organizationId)
+                .verifyComplete();
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void organizationIdOrErrorWhenRedisCannotEndTheRefreshStillAnswers() {
+        var movedOrganizationId = UUID.randomUUID().toString();
+        when(cache.find(workspaceId)).thenReturn(Mono.just(staleEntry(organizationId)));
+        when(cache.save(workspaceId, movedOrganizationId)).thenReturn(Mono.empty());
+        when(cache.endLookup(workspaceId)).thenReturn(Mono.error(new RedisException("Redis is down")));
+        when(client.fetch(any(), any())).thenReturn(Mono.just(new WorkspaceOrganizationClient.Found(
+                movedOrganizationId, false)));
+
+        StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
+                .expectNext(movedOrganizationId)
+                .verifyComplete();
+    }
+
+    @Test
+    void organizationIdOrErrorWhenRedisCannotStartTheLookupAsksCometItself() {
+        when(cache.find(workspaceId)).thenReturn(Mono.empty());
+        when(cache.save(workspaceId, organizationId)).thenReturn(Mono.empty());
+        when(cache.startLookup(workspaceId)).thenReturn(Mono.error(new RedisException("Redis is down")));
+        when(client.fetch(any(), any())).thenReturn(Mono.just(new WorkspaceOrganizationClient.Found(
+                organizationId, false)));
+
+        StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
+                .expectNext(organizationId)
                 .verifyComplete();
     }
 
