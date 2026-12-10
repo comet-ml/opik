@@ -179,7 +179,7 @@ public class AttachmentReinjectorService {
                     }
 
                     // Async download and conversion to base64
-                    return Offload.blocking(() -> readAllBytes(attachInfo, workspaceId))
+                    return Offload.blocking(() -> downloadAttachmentBytes(attachInfo, workspaceId))
                             .flatMap(data -> Offload.cpu(() -> Tuples.of(AttachmentUtils.wrapReference(filename),
                                     Base64.getEncoder().encodeToString(data))))
                             .onErrorResume(e -> {
@@ -216,7 +216,7 @@ public class AttachmentReinjectorService {
         }));
     }
 
-    private byte[] readAllBytes(AttachmentInfo attachInfo, String workspaceId) throws IOException {
+    private byte[] downloadAttachmentBytes(AttachmentInfo attachInfo, String workspaceId) throws IOException {
         try (InputStream inputStream = attachmentService.downloadAttachment(attachInfo, workspaceId)) {
             return IOUtils.toByteArray(inputStream);
         }

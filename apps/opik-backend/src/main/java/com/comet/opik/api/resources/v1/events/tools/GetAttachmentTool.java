@@ -174,7 +174,7 @@ public class GetAttachmentTool implements ToolExecutor {
             return Mono.just(ToolArgs.errorJson(("Attachment '%s' cannot be loaded: the total size limit for"
                     + " injected attachments in this evaluation has been reached.").formatted(info.fileName())));
         }
-        return Offload.blocking(() -> readAllBytes(info, ctx.getWorkspaceId()))
+        return Offload.blocking(() -> downloadAttachmentBytes(info, ctx.getWorkspaceId()))
                 .flatMap(bytes -> Offload.cpu(() -> Base64.getEncoder().encodeToString(bytes)))
                 .map(base64 -> {
                     // Stage with the actual base64 length so the accumulator reflects what is injected.
@@ -209,7 +209,7 @@ public class GetAttachmentTool implements ToolExecutor {
 
     // ---------------- Helpers ----------------
 
-    private byte[] readAllBytes(AttachmentInfo info, String workspaceId) throws IOException {
+    private byte[] downloadAttachmentBytes(AttachmentInfo info, String workspaceId) throws IOException {
         try (InputStream inputStream = attachmentService.downloadAttachment(info, workspaceId)) {
             return IOUtils.toByteArray(inputStream);
         }

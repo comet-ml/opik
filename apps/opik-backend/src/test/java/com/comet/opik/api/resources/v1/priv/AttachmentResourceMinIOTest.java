@@ -344,16 +344,25 @@ class AttachmentResourceMinIOTest {
                 content -> content.size() == 1).getFirst();
         attachmentResourceClient.downloadFile(earlier.link(), API_KEY, 200);
 
+        var resentImage = AttachmentPayloadUtilsTest.createLargeJpegBase64();
         var resent = span.toBuilder()
-                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
-                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(resentImage)))
+                .build();
+        // Only the resent image is left; its file name and link are generated, so they are not compared
+        var expected = Attachment.builder()
+                .fileSize(Base64.getDecoder().decode(resentImage).length)
+                .mimeType("image/jpeg")
                 .build();
         spanResourceClient.batchCreateSpans(List.of(resent), API_KEY, TEST_WORKSPACE);
 
         Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).untilAsserted(() -> {
             var actual = attachmentResourceClient.attachmentList(projectId, EntityType.SPAN, span.id(),
                     baseURIEncoded, API_KEY, TEST_WORKSPACE, 200).content();
-            assertThat(actual).extracting(Attachment::fileName).doesNotContain(earlier.fileName());
+            assertThat(actual).singleElement()
+                    .isNotEqualTo(earlier)
+                    .usingRecursiveComparison()
+                    .ignoringFields("fileName", "link")
+                    .isEqualTo(expected);
             attachmentResourceClient.downloadFile(earlier.link(), API_KEY, 404);
         });
     }
