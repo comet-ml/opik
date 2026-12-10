@@ -8,6 +8,7 @@ import TrainingRunStatusPill from "@/v2/pages-shared/guardrails/GuardrailModel/T
 import TrainingRunDataset from "@/v2/pages-shared/guardrails/GuardrailModelPanel/TrainingRunDataset";
 import {
   getAttemptsInTraining,
+  getTrainingRunMessage,
   isTrainingRunInFlight,
 } from "@/lib/guardrail-models";
 import { GuardrailTrainingRun } from "@/types/guardrails";
@@ -77,37 +78,41 @@ const TrainingRunItem: React.FunctionComponent<TrainingRunItemProps> = ({
   run,
   attempts,
   isServing,
-}) => (
-  <li className="rounded-md border border-border px-3 py-2">
-    <div className="flex flex-wrap items-center gap-2">
-      <TrainingRunStatusPill run={run} />
-      {attempts > 1 && (
-        <span className="comet-body-xs text-light-slate">
-          Attempt {run.attempt} of {attempts}
+}) => {
+  const message = getTrainingRunMessage(run);
+
+  return (
+    <li className="rounded-md border border-border px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <TrainingRunStatusPill run={run} />
+        {attempts > 1 && (
+          <span className="comet-body-xs text-light-slate">
+            Attempt {run.attempt} of {attempts}
+          </span>
+        )}
+        {isServing && (
+          <Tag size="sm" variant="green">
+            Serving
+          </Tag>
+        )}
+        <span className="comet-body-xs ml-auto text-light-slate">
+          <span>{formatDate(run.created_at)}</span>
+          {run.finished_at && <span> to {formatDate(run.finished_at)}</span>}
         </span>
+      </div>
+      {message && (
+        <p className="comet-body-xs mt-1 whitespace-pre-wrap break-words text-foreground">
+          {message}
+        </p>
       )}
-      {isServing && (
-        <Tag size="sm" variant="green">
-          Serving
-        </Tag>
+      {run.attempt < attempts && (
+        <p className="comet-body-xs mt-1 text-light-slate">
+          Retried as attempt {run.attempt + 1}.
+        </p>
       )}
-      <span className="comet-body-xs ml-auto text-light-slate">
-        <span>{formatDate(run.created_at)}</span>
-        {run.finished_at && <span> to {formatDate(run.finished_at)}</span>}
-      </span>
-    </div>
-    {run.status_message && (
-      <p className="comet-body-xs mt-1 whitespace-pre-wrap break-words text-foreground">
-        {run.status_message}
-      </p>
-    )}
-    {run.attempt < attempts && (
-      <p className="comet-body-xs mt-1 text-light-slate">
-        Retried as attempt {run.attempt + 1}.
-      </p>
-    )}
-    <TrainingRunDataset run={run} className="mt-1.5" />
-  </li>
-);
+      <TrainingRunDataset run={run} className="mt-1.5" />
+    </li>
+  );
+};
 
 export default TrainingRunsList;

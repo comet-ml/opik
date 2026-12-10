@@ -102,11 +102,6 @@ const TrainingRunProgress: React.FunctionComponent<
                   {dataset}
                 </span>
               )}
-              {step.detail && (
-                <span className="comet-body-xs break-words text-light-slate">
-                  {step.detail}
-                </span>
-              )}
             </div>
           </li>
         ))}

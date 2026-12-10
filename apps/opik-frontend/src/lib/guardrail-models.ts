@@ -6,7 +6,7 @@ import {
   GuardrailTrainingRun,
   GuardrailTypes,
 } from "@/types/guardrails";
-import { capitalizeFirstLetter, formatCount } from "@/lib/utils";
+import { formatCount } from "@/lib/utils";
 import { formatFileSize } from "@/lib/file";
 
 export const isTrainingRunInFlight = (
@@ -100,13 +100,31 @@ export const getAttemptsInTraining = (
   );
 };
 
+const DATA_REASON_PREFIX = "DATA:";
+const CANCELLED_BY_PREFIX = "Cancelled by ";
+
+// A run's own message names the training service's internals; only what the user can act on is shown.
+export const getTrainingRunMessage = (
+  run: GuardrailTrainingRun,
+): string | undefined => {
+  const message = run.status_message?.trim() ?? "";
+  if (run.status === GUARDRAIL_TRAINING_RUN_STATUS.FAILED) {
+    return message.startsWith(DATA_REASON_PREFIX)
+      ? `The training data was refused: ${message.slice(DATA_REASON_PREFIX.length).trim()}`
+      : "Something went wrong while training this model.";
+  }
+  if (run.status === GUARDRAIL_TRAINING_RUN_STATUS.CANCELLED) {
+    return message.startsWith(CANCELLED_BY_PREFIX) ? message : undefined;
+  }
+  return undefined;
+};
+
 export type TrainingRunStepStatus = "done" | "active" | "pending";
 
 export type TrainingRunStep = {
   key: "dataset" | "queue" | "training" | "ready";
   status: TrainingRunStepStatus;
   at?: string;
-  detail?: string;
   submitted?: boolean;
 };
 
@@ -115,9 +133,6 @@ export const getTrainingRunSteps = (
 ): TrainingRunStep[] => {
   const metadata = run.metadata;
   const isRunning = run.status === GUARDRAIL_TRAINING_RUN_STATUS.RUNNING;
-  const detail = metadata?.detail
-    ? capitalizeFirstLetter(metadata.detail)
-    : undefined;
 
   return [
     { key: "dataset", status: "done", at: run.created_at },
@@ -126,13 +141,11 @@ export const getTrainingRunSteps = (
       status: isRunning ? "done" : "active",
       at: metadata?.submitted_at,
       submitted: isRunning || Boolean(metadata?.submitted_at),
-      ...(!isRunning && detail && { detail }),
     },
     {
       key: "training",
       status: isRunning ? "active" : "pending",
       at: metadata?.started_at,
-      ...(isRunning && detail && { detail }),
     },
     { key: "ready", status: "pending" },
   ];
