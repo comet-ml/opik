@@ -180,7 +180,11 @@ public class ModelPriceCatalog {
                 ModelPriceResolver.resolve(row.modelName(), row.provider(), PriceLayers.BUILT_IN_ONLY)
                         .map(PriceMatch::builtIn)
                         .stream(),
-                DEFAULTS_BY_SPELLING.getOrDefault(row.modelName().toLowerCase(Locale.ROOT), List.of()).stream())
+                // The spellings drop a name's first segment, as a row's match key does, so a row picked under a
+                // gateway's or region's name (azure/eu/gpt-4o-mini) finds the dated defaults it takes only by that key.
+                Stream.of(row.modelName().toLowerCase(Locale.ROOT), ModelPriceTable.rowModelName(row.modelName()))
+                        .distinct()
+                        .flatMap(spelling -> DEFAULTS_BY_SPELLING.getOrDefault(spelling, List.of()).stream()))
                 .flatMap(Function.identity())
                 .distinct()
                 .filter(builtIn -> pricesOwnSpansOf(builtIn, row, layers))
