@@ -23,7 +23,6 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -181,7 +180,7 @@ class AlertWebhookSenderTest {
                 .thenReturn(Mono.empty());
         var alert = alert(true, "https://example.com/hook");
 
-        assertThatThrownBy(() -> send(alert, "")).isSameAs(lookupFailure);
+        StepVerifier.create(send(alert, "")).verifyErrorSatisfies(error -> assertThat(error).isSameAs(lookupFailure));
 
         verify(eventBridgePublisher).publish(eq(alert), eq(EVENT_ID), eq(WORKSPACE_ID), isNull(),
                 eq(AlertEventType.TRACE_COST), eq(TRIGGERED_AT), anyMap());

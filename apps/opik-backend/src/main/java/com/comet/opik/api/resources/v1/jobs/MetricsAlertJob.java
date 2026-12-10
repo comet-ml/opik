@@ -20,6 +20,7 @@ import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.utils.AsyncUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.comet.opik.utils.NumberUtils;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import io.dropwizard.jobs.Job;
@@ -280,7 +281,8 @@ public class MetricsAlertJob extends Job implements InterruptableJob {
                             "Alert '{}' (id: '{}') triggered: group_index='{}', trigger='{}', conditions='{}'",
                             alert.name(), alert.id(), group.groupIndex(), trigger.eventType(), results.size());
 
-                    return Mono.fromCallable(() -> buildAndSerializePayload(alert, trigger, group, results))
+                    // Looks the projects up in MySQL
+                    return Offload.blocking(() -> buildAndSerializePayload(alert, trigger, group, results))
                             .flatMap(payload -> alertWebhookSender.createAndSendWebhook(
                                     alert,
                                     alert.workspaceId(),

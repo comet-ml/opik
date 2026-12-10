@@ -6,6 +6,7 @@ import com.comet.opik.api.resources.v1.events.webhooks.slack.AlertPayloadAdapter
 import com.comet.opik.api.resources.v1.events.webhooks.slack.SlackWebhookPayloadMapper;
 import com.comet.opik.infrastructure.AlertsEventBridgeConfig;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -145,7 +146,8 @@ public class AlertEventBridgePublisher {
 
     private Mono<PutEventsResponse> putEvent(PutEventsRequestEntry entry, Alert alert) {
         var request = PutEventsRequest.builder().entries(entry).build();
-        return Mono.fromCallable(() -> client.get().putEvents(request))
+        // Every retry resubscribes on parallel, so the call carries its own hop
+        return Offload.blocking(() -> client.get().putEvents(request))
                 .flatMap(response -> response.failedEntryCount() > 0
                         ? Mono.error(new FailedEntryException(response.entries().getFirst()))
                         : Mono.just(response))
