@@ -184,15 +184,16 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
 
     Stream<Arguments> judgeSeesTheWholeThread() {
         return Stream.of(
-                Arguments.of(3, null, false),
-                Arguments.of(5, THRESHOLD_CONTENT_CHARS - 4, false),
-                Arguments.of(5, THRESHOLD_CONTENT_CHARS, true),
-                Arguments.of(OnlineScoringBaseScorer.TRACE_PAGE_LIMIT + 1, null, false));
+                Arguments.of(3, null, LlmProvider.OPEN_AI, false),
+                Arguments.of(5, THRESHOLD_CONTENT_CHARS - 4, LlmProvider.OPEN_AI, false),
+                Arguments.of(5, THRESHOLD_CONTENT_CHARS, LlmProvider.OPEN_AI, true),
+                Arguments.of(5, THRESHOLD_CONTENT_CHARS, LlmProvider.OLLAMA, false),
+                Arguments.of(OnlineScoringBaseScorer.TRACE_PAGE_LIMIT + 1, null, LlmProvider.OPEN_AI, false));
     }
 
     @ParameterizedTest
     @MethodSource
-    void judgeSeesTheWholeThread(int traceCount, Integer contentChars, boolean toolsPath,
+    void judgeSeesTheWholeThread(int traceCount, Integer contentChars, LlmProvider provider, boolean toolsPath,
             LlmProviderFactory llmProviderFactory) {
         var requests = new ConcurrentLinkedQueue<ChatRequest>();
         answerEveryJudgeCall(llmProviderFactory, invocation -> {
@@ -201,7 +202,7 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
         });
         var strategy = new InstructionStrategy();
         when(llmProviderFactory.getStructuredOutputStrategy(MODEL)).thenReturn(strategy);
-        when(llmProviderFactory.getLlmProvider(MODEL)).thenReturn(LlmProvider.OPEN_AI);
+        when(llmProviderFactory.getLlmProvider(MODEL)).thenReturn(provider);
 
         var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
         var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
