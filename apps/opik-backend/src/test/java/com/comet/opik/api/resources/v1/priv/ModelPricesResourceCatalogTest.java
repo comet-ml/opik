@@ -376,6 +376,18 @@ class ModelPricesResourceCatalogTest {
         assertThat(dated.pricedBy()).isEqualTo(rowRef("gpt-4o", "openai"));
     }
 
+    @Test
+    void rowNamedUnderARegionKeepsTheDatedModelsWhoseSpansItTakesPricedByIt() {
+        replace(List.of(fixed("azure/eu/gpt-4o-mini", "azure", Map.of("input_price", "0.20"))));
+
+        assertThat(catalog().entries())
+                .anySatisfy(entry -> {
+                    assertThat(entry.model()).isEqualTo("azure/eu/gpt-4o-mini-2024-07-18");
+                    assertThat(entry.type()).isEqualTo(CustomModelPriceCatalogType.DEFAULT);
+                    assertThat(entry.pricedBy()).isEqualTo(rowRef("azure/eu/gpt-4o-mini", "azure"));
+                });
+    }
+
     private CustomModelPriceCatalogEntry datedGpt4oDefault() {
         return catalog().entries().stream()
                 .filter(entry -> entry.type() == CustomModelPriceCatalogType.DEFAULT

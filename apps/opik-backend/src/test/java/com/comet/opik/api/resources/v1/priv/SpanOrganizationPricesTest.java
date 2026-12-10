@@ -106,6 +106,7 @@ class SpanOrganizationPricesTest {
                 fixedPrice(selfHostedModel, "openai", "0.10", "0.20"),
                 fixedPrice(freeModel, "openai", "0", "0"),
                 fixedPrice(FREE_BUILT_IN_MODEL, "openai", "0", "0"),
+                fixedPrice("openrouter/openai/gpt-4o-mini", "openrouter", "0.50", "2.00"),
                 fixedPrice(cachedModel, "", "10000", "20000")
                         .put("cache_read_price", "30000")
                         .put("cache_write_price", "40000"));
@@ -295,6 +296,15 @@ class SpanOrganizationPricesTest {
         spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
 
         assertCost(span.id(), "0.30");
+    }
+
+    @Test
+    void gatewaySpanIsPricedByTheRowPickedFromTheBuiltInListUnderTheGatewaysName() {
+        var span = span("openai/gpt-4o-mini", "openrouter.ai", ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+        assertCost(span.id(), "2.50");
     }
 
     @Test
