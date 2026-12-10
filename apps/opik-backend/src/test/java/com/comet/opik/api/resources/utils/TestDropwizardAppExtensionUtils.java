@@ -14,6 +14,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import ru.vyarus.dropwizard.guice.hook.GuiceyConfigurationHook;
 import ru.vyarus.dropwizard.guice.module.installer.bundle.GuiceyBundle;
 import ru.vyarus.dropwizard.guice.module.installer.bundle.GuiceyEnvironment;
+import ru.vyarus.dropwizard.guice.module.lifecycle.GuiceyLifecycle;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
 import java.util.ArrayList;
@@ -57,7 +58,8 @@ public class TestDropwizardAppExtensionUtils {
             List<AbstractModule> modules,
             String minioUrl,
             boolean isMinIO,
-            List<Class<?>> disableExtensions) {
+            List<Class<?>> disableExtensions,
+            List<Class<?>> extensions) {
     }
 
     public static TestDropwizardAppExtension newTestDropwizardAppExtension(String jdbcUrl,
@@ -142,6 +144,20 @@ public class TestDropwizardAppExtensionUtils {
         }
 
         GuiceyConfigurationHook hook = injector -> {
+            // The hook runs before the application scans the classpath, and the scan is over once guicey has
+            // initialised
+            ProductionOnlyScan.hideTestClasses();
+            injector.listen(event -> {
+                if (event.getType() == GuiceyLifecycle.Initialized) {
+                    ProductionOnlyScan.restore();
+                }
+            });
+
+            // Extensions declared in test classes, which the scan does not find
+            Optional.ofNullable(appContextConfig.extensions)
+                    .orElse(List.of())
+                    .forEach(injector::extensions);
+
             Optional.ofNullable(appContextConfig.disableModules)
                     .orElse(List.of())
                     .forEach(injector::disableModules);
@@ -149,7 +165,8 @@ public class TestDropwizardAppExtensionUtils {
             var extensionsToDisable = new ArrayList<>(
                     Optional.ofNullable(appContextConfig.disableExtensions).orElse(List.of()));
 
-            // Always disable TestRedisSubscriber from auto-discovery (it's a test helper, not a real component)
+            // TestRedisSubscriber is a test helper: keep it out when the scan includes the test classes
+            // (-Dopik.test.productionScan=false)
             extensionsToDisable.add(TestRedisSubscriber.class);
 
             extensionsToDisable.forEach(injector::disableExtensions);
