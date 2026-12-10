@@ -23,7 +23,8 @@ import { ToastAction } from "@/ui/toast";
 import ResizableSidePanel from "@/shared/ResizableSidePanel/ResizableSidePanel";
 import ResizableSidePanelTopBar from "@/shared/ResizableSidePanel/ResizableSidePanelTopBar";
 import EvaluationCriteriaSection from "@/shared/EvaluationCriteriaSection/EvaluationCriteriaSection";
-import DatasetCsvDropzone from "@/v2/pages-shared/datasets/DatasetCsvDropzone";
+import FileDropzone from "@/shared/FileDropzone/FileDropzone";
+import { DATASET_UPLOAD_ACCEPTED_TYPES } from "@/lib/file";
 import useDatasetForm from "@/v2/pages-shared/datasets/AddEditDatasetDialog/useDatasetForm";
 import useProjectById from "@/api/projects/useProjectById";
 import { useActiveProjectId } from "@/store/AppStore";
@@ -254,19 +255,32 @@ const CreateDatasetSidebar: React.FunctionComponent<
   const renderUploadMode = () => (
     <>
       <Label className="mb-2 block">File</Label>
-      <DatasetCsvDropzone
-        uploadFile={uploadFile}
-        uploadError={uploadError}
+      <FileDropzone
+        file={uploadFile}
+        errors={uploadError ? [uploadError] : undefined}
+        accept={DATASET_UPLOAD_ACCEPTED_TYPES}
         onFileSelect={handleFileSelect}
-        onUseSdk={() => {
-          // Defensive: never carry upload-only state (file or evaluation
-          // criteria) into the code-only flow.
-          handleFileSelect(undefined);
-          setAssertions([]);
-          setRunsPerItem(1);
-          setPassThreshold(1);
-          setActiveMode("sdk");
-        }}
+        hint={
+          <>
+            CSV or JSON. Prefer to use code instead?{" "}
+            <button
+              type="button"
+              className="underline hover:text-foreground"
+              onClick={(e) => {
+                e.stopPropagation();
+                // Defensive: never carry upload-only state (file or evaluation
+                // criteria) into the code-only flow.
+                handleFileSelect(undefined);
+                setAssertions([]);
+                setRunsPerItem(1);
+                setPassThreshold(1);
+                setActiveMode("sdk");
+              }}
+            >
+              Use SDK
+            </button>
+          </>
+        }
       />
       {hasValidUpload && (
         <div className="mt-4">

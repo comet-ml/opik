@@ -5,8 +5,14 @@ import {
   TopicRuleConfig,
 } from "@/types/guardrails";
 import { GUARDRAIL_RULE_TYPES_ORDER } from "@/constants/guardrails";
+import { GUARDRAIL_MODEL_PROMPT_MAX_LENGTH } from "@/constants/guardrail-models";
 
 export const MAX_TOPIC_LENGTH = 256;
+
+export enum CUSTOM_CLASSIFIER_MODE {
+  PROMPT = "prompt",
+  MODEL = "model",
+}
 /** The backend's limit: a list plus its "none of these" option fills one choice question. */
 export const MAX_TOPICS = 254;
 
@@ -25,10 +31,18 @@ type PromptInjectionRuleState = {
   enabled: boolean;
 };
 
+type CustomClassifierRuleState = {
+  enabled: boolean;
+  mode: CUSTOM_CLASSIFIER_MODE;
+  prompt: string;
+  modelId: string;
+};
+
 export type RulesState = {
   [GuardrailTypes.PII]: PiiRuleState;
   [GuardrailTypes.TOPIC]: TopicRuleState;
   [GuardrailTypes.PROMPT_INJECTION]: PromptInjectionRuleState;
+  [GuardrailTypes.CUSTOM_CLASSIFIER]: CustomClassifierRuleState;
 };
 
 export const DEFAULT_RULES_STATE: RulesState = {
@@ -47,6 +61,12 @@ export const DEFAULT_RULES_STATE: RulesState = {
   [GuardrailTypes.PROMPT_INJECTION]: {
     enabled: false,
   },
+  [GuardrailTypes.CUSTOM_CLASSIFIER]: {
+    enabled: false,
+    mode: CUSTOM_CLASSIFIER_MODE.PROMPT,
+    prompt: "",
+    modelId: "",
+  },
 };
 
 const trimList = (list: string[]) =>
@@ -56,12 +76,18 @@ const trimList = (list: string[]) =>
  * Turns a stored policy back into form state. A rule the policy does not contain stays at its
  * default with the toggle off, so turning it on offers sensible values rather than blanks.
  */
-export const toRulesState = (rules: GuardrailPolicyRule[]): RulesState => {
+export const toRulesState = (
+  rules: GuardrailPolicyRule[],
+  fineTuningEnabled?: boolean,
+): RulesState => {
   const state: RulesState = {
     [GuardrailTypes.PII]: { ...DEFAULT_RULES_STATE[GuardrailTypes.PII] },
     [GuardrailTypes.TOPIC]: { ...DEFAULT_RULES_STATE[GuardrailTypes.TOPIC] },
     [GuardrailTypes.PROMPT_INJECTION]: {
       ...DEFAULT_RULES_STATE[GuardrailTypes.PROMPT_INJECTION],
+    },
+    [GuardrailTypes.CUSTOM_CLASSIFIER]: {
+      ...DEFAULT_RULES_STATE[GuardrailTypes.CUSTOM_CLASSIFIER],
     },
   };
 
@@ -83,6 +109,20 @@ export const toRulesState = (rules: GuardrailPolicyRule[]): RulesState => {
       case GuardrailTypes.PROMPT_INJECTION:
         state[GuardrailTypes.PROMPT_INJECTION] = { enabled: true };
         break;
+      case GuardrailTypes.CUSTOM_CLASSIFIER: {
+        // Without fine-tuning the backend refuses a model rule, so it opens as a prompt to write.
+        const isModelRule =
+          Boolean(rule.config.model_id) && fineTuningEnabled !== false;
+        state[GuardrailTypes.CUSTOM_CLASSIFIER] = {
+          enabled: true,
+          mode: isModelRule
+            ? CUSTOM_CLASSIFIER_MODE.MODEL
+            : CUSTOM_CLASSIFIER_MODE.PROMPT,
+          prompt: rule.config.prompt ?? "",
+          modelId: isModelRule ? (rule.config.model_id ?? "") : "",
+        };
+        break;
+      }
     }
   });
 
@@ -115,6 +155,18 @@ export const toRulesPayload = (state: RulesState): GuardrailPolicyRule[] =>
       case GuardrailTypes.PROMPT_INJECTION:
         acc.push({ type, config: {} });
         break;
+      case GuardrailTypes.CUSTOM_CLASSIFIER: {
+        const { mode, prompt, modelId } = state[type];
+        // Exactly one of the two, as the backend takes the config.
+        acc.push({
+          type,
+          config:
+            mode === CUSTOM_CLASSIFIER_MODE.MODEL
+              ? { model_id: modelId }
+              : { prompt: prompt.trim() },
+        });
+        break;
+      }
     }
 
     return acc;
@@ -123,7 +175,11 @@ export const toRulesPayload = (state: RulesState): GuardrailPolicyRule[] =>
 /**
  * Keyed per field rather than per rule, so a message renders against the control it is about.
  */
-export type RuleFieldKey = "pii.entities" | "topic.topics";
+export type RuleFieldKey =
+  | "pii.entities"
+  | "topic.topics"
+  | "customClassifier.prompt"
+  | "customClassifier.modelId";
 
 export type RuleErrors = Partial<Record<RuleFieldKey, string>>;
 
@@ -175,6 +231,22 @@ export const validateRules = (state: RulesState): RuleErrors => {
       allowed.some((item) => restrictedLowerCase.has(item.toLowerCase()))
     ) {
       errors["topic.topics"] = "A topic cannot be both restricted and allowed";
+    }
+  }
+
+  const custom = state[GuardrailTypes.CUSTOM_CLASSIFIER];
+  if (custom.enabled) {
+    if (custom.mode === CUSTOM_CLASSIFIER_MODE.MODEL) {
+      if (!custom.modelId) {
+        errors["customClassifier.modelId"] = "Select a fine-tuned model";
+      }
+    } else if (custom.prompt.trim() === "") {
+      errors["customClassifier.prompt"] = "Describe what the check should flag";
+    } else if (
+      custom.prompt.trim().length > GUARDRAIL_MODEL_PROMPT_MAX_LENGTH
+    ) {
+      errors["customClassifier.prompt"] =
+        `A prompt can be at most ${GUARDRAIL_MODEL_PROMPT_MAX_LENGTH.toLocaleString()} characters`;
     }
   }
 

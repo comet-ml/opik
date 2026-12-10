@@ -55,7 +55,7 @@ vi.mock("@/shared/CodeHighlighter/CodeHighlighter", () => ({
 vi.mock("@/shared/EvaluationCriteriaSection/EvaluationCriteriaSection", () => ({
   default: () => <div>evaluation-criteria</div>,
 }));
-vi.mock("@/v2/pages-shared/datasets/DatasetCsvDropzone", () => ({
+vi.mock("@/shared/FileDropzone/FileDropzone", () => ({
   default: ({ onFileSelect }: { onFileSelect: (file: File) => void }) => (
     <button onClick={() => onFileSelect(new File(["input\na\n"], "items.csv"))}>
       dropzone
