@@ -14,6 +14,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.inject.OutOfScopeException;
 import com.google.inject.ProvisionException;
 import jakarta.inject.Provider;
+import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -145,14 +146,10 @@ class StreamerTest {
     class WhereRowsAreWritten {
 
         /** Records the thread Jackson serializes it on, which is the thread the row is written on. */
+        @RequiredArgsConstructor
         static final class Row {
             private final int id;
             private final List<Thread> writers;
-
-            Row(int id, List<Thread> writers) {
-                this.id = id;
-                this.writers = writers;
-            }
 
             @JsonProperty
             public int getId() {

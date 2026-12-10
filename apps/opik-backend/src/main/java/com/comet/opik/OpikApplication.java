@@ -203,7 +203,7 @@ public class OpikApplication extends Application<OpikConfiguration> {
                             .formatted(configuration.getServerFactory().getClass().getSimpleName()));
         }
         var offload = configuration.getOffload();
-        Offload.configure(offload.threadCap(serverFactory.getMaxThreads()), offload.getVirtualThreadsQueueSize());
+        Offload.configure(offload.threadCap(serverFactory.getMaxThreads()), offload.virtualThreadsQueueSize());
     }
 
     /**
