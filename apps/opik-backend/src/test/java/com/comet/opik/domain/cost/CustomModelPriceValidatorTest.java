@@ -17,6 +17,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,6 +43,9 @@ class CustomModelPriceValidatorTest {
             Saved as '%s', without the spaces or invisible characters at its ends""";
     private static final String PROVIDER_UNPRICED_MESSAGE = """
             No built-in price is filed under '%s', so only these rows price its spans""";
+    private static final String ALIAS_TARGET_NEEDS_PROVIDER_MESSAGE = """
+            Spans with no provider, or on one that doesn't price '%s', get no price from this alias, as no single \
+            provider prices it under that name. Pick the provider to price it like""";
 
     private static String customName() {
         return "team-" + RandomStringUtils.secure().nextAlphanumeric(32).toLowerCase(Locale.ROOT);
@@ -953,5 +957,53 @@ class CustomModelPriceValidatorTest {
             assertThat(validate(sharedTarget).isValid()).isTrue();
             assertThat(validate(ownTargets).errors()).hasSize(CustomModelPriceValidator.MAX_ROWS);
         });
+    }
+
+    @Test
+    void validateAcceptsAnAnyProviderAliasToAModelOneProviderPricesWithoutAWarning() {
+        String aliasName = customName();
+
+        var result = validate(row("model", aliasName, "kind", "alias", "alias_of", target("gpt-4o", null)));
+
+        assertResult(result, accepted(List.of(valid(alias(aliasName, ANY_PROVIDER, "gpt-4o", SPAN_PROVIDER)))));
+    }
+
+    private static Stream<Arguments> anyProviderAliasTargetsWithoutOneProvider() {
+        String target = customName();
+        return Stream.of(
+                Arguments.of("several providers price the target", target, List.of(
+                        row("model", target, "provider", "vllm", "kind", "fixed", "input_price", "1"),
+                        row("model", target, "provider", "ollama:local", "kind", "fixed", "input_price", "2"))),
+                Arguments.of("only a looser spelling of the target is priced", "gpt-4o-2099-01-01", List.of()));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("anyProviderAliasTargetsWithoutOneProvider")
+    void validateWarnsThatAnAnyProviderAliasPricesNoSpanWithoutAProvider(String description, String target,
+            List<Map<String, Object>> targetRows) {
+        String aliasName = customName();
+        var rows = new ArrayList<Map<String, Object>>();
+        rows.add(row("model", aliasName, "kind", "alias", "alias_of", target(target, null)));
+        rows.addAll(targetRows);
+
+        var result = validate(rows);
+
+        assertThat(result.isValid()).isTrue();
+        assertThat(result.warnings()).contains(problem(0, "alias_of.provider", Code.ALIAS_TARGET_NEEDS_PROVIDER,
+                ALIAS_TARGET_NEEDS_PROVIDER_MESSAGE.formatted(target)));
+    }
+
+    @Test
+    void validateDoesNotWarnAboutAnAliasWhoseTargetNamesItsProvider() {
+        String aliasName = customName();
+        String target = customName();
+
+        var result = validate(
+                row("model", aliasName, "kind", "alias", "alias_of", target(target, "vllm")),
+                row("model", target, "provider", "vllm", "kind", "fixed", "input_price", "1"),
+                row("model", target, "provider", "ollama:local", "kind", "fixed", "input_price", "2"));
+
+        assertThat(result.isValid()).isTrue();
+        assertThat(result.warnings()).extracting(Problem::code).doesNotContain(Code.ALIAS_TARGET_NEEDS_PROVIDER);
     }
 }

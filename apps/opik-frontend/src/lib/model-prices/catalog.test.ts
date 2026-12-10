@@ -11,7 +11,7 @@ import {
   matchingNames,
   organizationListOf,
   providersOf,
-  soleBuiltInProviderOf,
+  soleProviderOf,
   sortCatalog,
 } from "./catalog";
 import {
@@ -1032,24 +1032,26 @@ describe("builtInLookup", () => {
   });
 });
 
-describe("soleBuiltInProviderOf", () => {
-  const builtIns = [
-    { model: "gpt-4o-mini", provider: "openai", input_price: "0.15" },
-    { model: "gemini-2.5-flash", provider: "gemini", input_price: "0.3" },
-    {
-      model: "gemini-2.5-flash",
-      provider: "vertex_ai-language-models",
-      input_price: "0.3",
-    },
+describe("soleProviderOf", () => {
+  const prices = [
+    { model: "gpt-4o-mini", provider: "openai" },
+    { model: "gemini-2.5-flash", provider: "gemini" },
+    { model: "gemini-2.5-flash", provider: "vertex_ai-language-models" },
+    { model: "acme-finetune-v3", provider: "vllm" },
+    { model: "acme-finetune-v3", provider: "" },
   ];
 
-  it("names the one provider that files a built-in price for the model, ignoring case and spaces", () => {
-    expect(soleBuiltInProviderOf(builtIns, " GPT-4o-Mini ")).toBe("openai");
+  it("names the one provider that prices the model, ignoring case and spaces", () => {
+    expect(soleProviderOf(prices, " GPT-4o-Mini ")).toBe("openai");
+  });
+
+  it("leaves out a price without a provider", () => {
+    expect(soleProviderOf(prices, "acme-finetune-v3")).toBe("vllm");
   });
 
   it("names none for a model priced under several providers, or under none", () => {
-    expect(soleBuiltInProviderOf(builtIns, "gemini-2.5-flash")).toBeUndefined();
-    expect(soleBuiltInProviderOf(builtIns, "acme-finetune-v3")).toBeUndefined();
+    expect(soleProviderOf(prices, "gemini-2.5-flash")).toBeUndefined();
+    expect(soleProviderOf(prices, "acme-unlisted")).toBeUndefined();
   });
 });
 

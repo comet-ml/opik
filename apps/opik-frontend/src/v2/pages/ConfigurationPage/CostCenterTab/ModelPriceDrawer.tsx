@@ -61,7 +61,7 @@ import {
   problemsForRow,
   rebaseValues,
   replaceOne,
-  soleBuiltInProviderOf,
+  soleProviderOf,
   describePricedBy,
   looksPerToken,
   validateRow,
@@ -768,7 +768,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                   onPick={(picked) => {
                     const builtInProvider = provider.trim()
                       ? undefined
-                      : soleBuiltInProviderOf(builtIns, picked);
+                      : soleProviderOf(builtIns, picked);
                     if (builtInProvider) setProvider(builtInProvider);
                   }}
                 />
@@ -861,6 +861,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                   onValueChange={(value) => {
                     resetFeedback();
                     setAliasModel(value);
+                  }}
+                  onPick={(picked) => {
+                    const pricingProvider = aliasProvider.trim()
+                      ? undefined
+                      : soleProviderOf(pricedModels, picked);
+                    if (pricingProvider) setAliasProvider(pricingProvider);
                   }}
                 />
               )}
