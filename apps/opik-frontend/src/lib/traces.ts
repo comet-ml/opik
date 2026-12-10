@@ -489,8 +489,11 @@ const prettifyCustomMessagingLogic = (
   if (!isObject(message)) return undefined;
 
   if (config.type === "input") {
-    const prompt = get(message, "prompt") ?? get(message, [OTEL_PROMPT_KEY]);
-    if (isArray(prompt)) {
+    for (const prompt of [
+      get(message, "prompt"),
+      get(message, [OTEL_PROMPT_KEY]),
+    ]) {
+      if (!isArray(prompt)) continue;
       const userMessages = prompt.filter(
         (m) =>
           isObject(m) &&

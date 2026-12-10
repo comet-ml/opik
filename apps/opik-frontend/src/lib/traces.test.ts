@@ -758,6 +758,21 @@ describe("prettifyMessage", () => {
     });
   });
 
+  it("returns the gen_ai.prompt user message when the prompt key holds no user message", () => {
+    const message = {
+      prompt: "Summarize the conversation",
+      "gen_ai.prompt": [
+        { role: "system", content: "You are a bank assistant" },
+        { role: "user", content: "And my last payment?" },
+      ],
+    };
+    const result = prettifyMessage(message, { type: "input" });
+    expect(result).toEqual({
+      message: "And my last payment?",
+      prettified: true,
+    });
+  });
+
   it("handles OpenAI input with only system messages by falling back to generic logic", () => {
     const message = {
       messages: [
