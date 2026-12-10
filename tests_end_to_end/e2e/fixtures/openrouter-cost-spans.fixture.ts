@@ -1,4 +1,4 @@
-import { test as baseTest } from './project-overview-copy.fixture';
+import { test as baseTest } from './project-overview.fixture';
 import { shouldLeaveArtifacts } from '../core/artifacts';
 import { uuid7 } from '../core/backend';
 
@@ -249,4 +249,4 @@ export const test = baseTest.extend<OpenRouterCostSpansFixtures>({
   },
 });
 
-export { expect } from './project-overview-copy.fixture';
+export { expect } from './project-overview.fixture';
