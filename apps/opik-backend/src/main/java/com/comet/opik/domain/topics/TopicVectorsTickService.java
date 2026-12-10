@@ -7,6 +7,7 @@ import com.comet.opik.domain.topics.TopicVectorsMetrics.NotRead;
 import com.comet.opik.infrastructure.AiLabelsConfig;
 import com.comet.opik.infrastructure.TopicsConfig;
 import com.comet.opik.infrastructure.TopicsStage;
+import com.comet.opik.utils.Offload;
 import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -88,12 +89,10 @@ public class TopicVectorsTickService {
      * job counts the tick as failed rather than as one that ran and found nothing.
      */
     public Mono<TickResult> tick(@NonNull Instant start) {
-        return Mono.defer(() -> {
-            var task = registry.find(TopicEmbedding.SUMMARY_TASK).orElseThrow(() -> new IllegalStateException(
-                    "ai-labels has no task '%s'".formatted(TopicEmbedding.SUMMARY_TASK)));
-            var appliesFrom = earliestAppliesFrom(task);
-            return tick(start, appliesFrom);
-        });
+        // The first lookup can load the task files from disk, and the tick lock replies on redisson-netty
+        return Offload.blocking(() -> registry.find(TopicEmbedding.SUMMARY_TASK).orElseThrow(
+                () -> new IllegalStateException("ai-labels has no task '%s'".formatted(TopicEmbedding.SUMMARY_TASK))))
+                .flatMap(task -> tick(start, earliestAppliesFrom(task)));
     }
 
     private Mono<TickResult> tick(Instant start, Instant appliesFrom) {

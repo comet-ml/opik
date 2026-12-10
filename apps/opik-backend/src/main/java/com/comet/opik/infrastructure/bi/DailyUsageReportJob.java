@@ -5,6 +5,7 @@ import com.comet.opik.domain.ExperimentService;
 import com.comet.opik.domain.TraceService;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.lock.LockService;
+import com.comet.opik.utils.Offload;
 import io.dropwizard.jobs.Job;
 import io.dropwizard.jobs.annotations.On;
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -107,9 +108,12 @@ public class DailyUsageReportJob extends Job implements InterruptableJob {
                 .flatMap(results -> Mono.just(mapResults(anonymousId, results)))
                 .flatMap(biEvent -> Mono.fromFuture(() -> statsClient.sendEvent(biEvent))
                         .subscribeOn(Schedulers.boundedElastic()))
+                // The future completes on the common pool; marking the report blocks on MySQL
+                .flatMap(success -> success
+                        ? Offload.blocking(usageReportService::markDailyReportAsSent).thenReturn(true)
+                        : Mono.just(false))
                 .doOnNext(success -> {
                     if (success) {
-                        usageReportService.markDailyReportAsSent();
                         log.info("Daily usage reported successfully");
                     } else {
                         log.warn("Failed to report daily usage");

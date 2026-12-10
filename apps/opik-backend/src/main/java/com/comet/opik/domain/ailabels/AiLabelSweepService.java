@@ -6,6 +6,7 @@ import com.comet.opik.domain.ailabels.AiLabelSweepDAO.WorkspaceHealth;
 import com.comet.opik.infrastructure.AiLabelsConfig;
 import com.comet.opik.infrastructure.db.ClickHouseErrorCodes;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
+import com.comet.opik.utils.Offload;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.hash.Hashing;
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -147,7 +148,7 @@ public class AiLabelSweepService {
             return Flux.empty();
         }
         long start = System.nanoTime();
-        return Mono.fromCallable(() -> template.inTransaction(READ_ONLY,
+        return Offload.blocking(() -> template.inTransaction(READ_ONLY,
                 handle -> handle.attach(AiLabelJobDAO.class).inFlightTraceIds(bucket)))
                 .flatMapMany(inFlight -> sweepDAO.sweep(bucket, tasks, index, inFlight))
                 // On error too, so the slowest queries (those a guard stopped) stay in the distribution.

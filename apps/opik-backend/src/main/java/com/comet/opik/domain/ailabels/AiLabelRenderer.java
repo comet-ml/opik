@@ -7,6 +7,7 @@ import com.comet.opik.domain.ailabels.AiLabelRenderDAO.SpanRow;
 import com.comet.opik.domain.ailabels.AiLabelRenderDAO.ThreadTurnRow;
 import com.comet.opik.domain.ailabels.AiLabelRenderDAO.TraceRow;
 import com.comet.opik.infrastructure.AiLabelsConfig;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -132,7 +133,9 @@ public class AiLabelRenderer {
                         .flatMapMany(histories -> Flux.concat(
                                 renderDAO.findSelectedSpans(workspaceId, traces)
                                         .collectList()
-                                        .flatMapIterable(selected -> readBatches(refs, selected))
+                                        // Grouping the selected spans grows with them
+                                        .flatMap(selected -> Offload.cpu(() -> readBatches(refs, selected)))
+                                        .flatMapIterable(batches -> batches)
                                         // One batch at a time: what bounds the read's memory.
                                         .concatMap(batch -> renderDAO.findSpans(workspaceId, batch.traces(),
                                                 batch.spans()))
@@ -210,12 +213,14 @@ public class AiLabelRenderer {
                 threaded.stream().collect(Collectors.groupingBy(TraceRow::projectId,
                         Collectors.mapping(TraceRow::threadId, Collectors.toSet()))),
                 uuidMapper.toLowerBound(oldest.minus(lookback)), newest)
-                .map(turn -> turn.toBuilder()
-                        .input(capMiddle(turn.input(), history.getMaxFieldBytes()))
-                        .output(capMiddle(turn.output(), history.getMaxFieldBytes()))
-                        .build())
                 .collectList()
-                .map(turns -> selectHistories(threaded, turns, history.getTurns(), lookback))
+                // Capping every turn and selecting the histories grow with the turns
+                .flatMap(turns -> Offload.cpu(() -> selectHistories(threaded, turns.stream()
+                        .map(turn -> turn.toBuilder()
+                                .input(capMiddle(turn.input(), history.getMaxFieldBytes()))
+                                .output(capMiddle(turn.output(), history.getMaxFieldBytes()))
+                                .build())
+                        .toList(), history.getTurns(), lookback)))
                 .doOnError(exception -> historyErrors.add(1));
     }
 
