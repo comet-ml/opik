@@ -670,6 +670,34 @@ export class LogsPage {
   }
 
   /**
+   * The Input or Output preview cell of one row, on the Traces or Spans table.
+   *
+   * Both tables declare these columns as `input` and `output` and render them
+   * with the shared `PrettyCell`, so the cell id the DataTable stamps is
+   * `<rowId>_input` / `<rowId>_output` for a trace row and a span row alike —
+   * hence one method keyed on the row id rather than two.
+   *
+   * What is in the cell is `prettifyMessage()`'s answer, not the payload: a
+   * recognised chat shape previews as one line of its last relevant message,
+   * and a shape no prettifier claims falls back to the whole payload
+   * re-serialised as indented JSON. That fallback is why a spec about the
+   * preview must assert the cell's EXACT text — "the cell contains my marker"
+   * is satisfied by the raw-JSON fallback, which is the regression such a spec
+   * exists to catch.
+   *
+   * Addressed by cell id rather than by column position: the column set and
+   * order are user-configurable and persisted per project (`selected-columns`
+   * in localStorage), so any `nth-child` lookup would be asserting on a
+   * profile. `input` and `output` are both in `DEFAULT_TRACES_COLUMNS` and
+   * `DEFAULT_SPANS_COLUMNS`, so a caller does not have to open the column
+   * picker first — and a caller asserting on a count of 1 gets a loud failure
+   * rather than a silent miss if a stored profile ever hid one.
+   */
+  payloadPreviewCell(rowId: string, field: 'input' | 'output'): Locator {
+    return this.page.locator(`td[data-cell-id="${rowId}_${field}"]`);
+  }
+
+  /**
    * Wait for a trace's own row to be in the table, re-issuing the listing if
    * the table came back without it.
    *

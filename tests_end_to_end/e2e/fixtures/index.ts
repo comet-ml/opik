@@ -1,4 +1,4 @@
-export { test, expect } from './dashboard-ids-filter.fixture';
+export { test, expect } from './genai-parts-thread.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -666,3 +666,27 @@ export {
   IDS_FILTER_DASHBOARD_COUNT,
   IDS_FILTER_VIEW_COUNT,
 } from './dashboard-ids-filter.fixture';
+export type {
+  GenAIPartsTraceRef,
+  GenAIPartsTracesRef,
+  GenAIPartsTracesFixtures,
+} from './genai-parts-traces.fixture';
+export {
+  GENAI_ALL_PARTS,
+  GENAI_ALL_PARTS_INPUT_BLOCKS,
+  GENAI_ALL_PARTS_OUTPUT_BLOCKS,
+  GENAI_LABEL_ONLY,
+  GENAI_PNG_BASE64,
+  GENAI_WAV_BASE64,
+} from './genai-parts-traces.fixture';
+export type {
+  PreviewFallbackRowRef,
+  GenAIPreviewFallbackRef,
+  GenAIPreviewFallbackFixtures,
+} from './genai-preview-fallback-traces.fixture';
+export { UNTYPED_PART_TEXT } from './genai-preview-fallback-traces.fixture';
+export type {
+  GenAIPartsThreadRef,
+  GenAIPartsThreadFixtures,
+} from './genai-parts-thread.fixture';
+export { GENAI_THREAD_MARKERS } from './genai-parts-thread.fixture';
