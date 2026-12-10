@@ -1,4 +1,4 @@
-export { test, expect } from './environment-split-thread.fixture';
+export { test, expect } from './pinned-project-overview.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -640,3 +640,7 @@ export type {
   EnvironmentSplitThreadRef,
   EnvironmentSplitThreadFixtures,
 } from './environment-split-thread.fixture';
+export type {
+  PinnedOverviewProjectRef,
+  PinnedProjectOverviewFixtures,
+} from './pinned-project-overview.fixture';
