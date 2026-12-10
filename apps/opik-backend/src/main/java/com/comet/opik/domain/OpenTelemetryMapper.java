@@ -693,12 +693,20 @@ public class OpenTelemetryMapper {
         return extractStringAttribute(otelSpan.getAttributesList(), key);
     }
 
+    /**
+     * The first non-blank string value of the attribute. A plain loop: it runs several times for every ingested span,
+     * where a stream pipeline per call was the largest allocation of OTel ingestion.
+     */
     private static Optional<String> extractStringAttribute(List<KeyValue> attributes, String key) {
-        return attributes.stream()
-                .filter(attr -> key.equals(attr.getKey()))
-                .map(attr -> attr.getValue().getStringValue())
-                .filter(StringUtils::isNotBlank)
-                .findFirst();
+        for (var attribute : attributes) {
+            if (key.equals(attribute.getKey())) {
+                var value = attribute.getValue().getStringValue();
+                if (StringUtils.isNotBlank(value)) {
+                    return Optional.of(value);
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     private static Optional<UUID> parseUUIDv7(String value, String attributeName) {
