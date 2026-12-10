@@ -10,6 +10,7 @@ import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.WorkspaceUtils;
 import com.google.inject.ImplementedBy;
 import com.google.protobuf.ByteString;
@@ -263,6 +264,17 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
     private Mono<Long> doStoreSpans(List<Span> otelSpans, Map<String, UUID> traceIdMapper, String projectName,
             String integrationName) {
+        // The trace id mapping replies on redisson-netty, and converting the batch grows with it
+        return Offload.cpu(() -> convert(otelSpans, traceIdMapper, projectName, integrationName))
+                .flatMap(converted -> store(converted.dedupedSpans(), converted.rootSpansByTraceId(), projectName));
+    }
+
+    private record ConvertedSpans(List<com.comet.opik.api.Span> dedupedSpans,
+            List<com.comet.opik.api.Span> rootSpansByTraceId) {
+    }
+
+    private ConvertedSpans convert(List<Span> otelSpans, Map<String, UUID> traceIdMapper, String projectName,
+            String integrationName) {
 
         // Track trace IDs that came from opik.trace_id attribute overrides.
         // These spans connect to existing OPIK traces, so we must not create new traces for them.
@@ -316,6 +328,11 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 .filter(span -> !overriddenTraceIds.contains(span.traceId()))
                 .filter(span -> seenTraceIds.add(span.traceId()))
                 .toList();
+        return new ConvertedSpans(dedupedSpans, rootSpansByTraceId);
+    }
+
+    private Mono<Long> store(List<com.comet.opik.api.Span> dedupedSpans,
+            List<com.comet.opik.api.Span> rootSpansByTraceId, String projectName) {
         return Flux.fromStream(rootSpansByTraceId.stream())
                 .flatMap(rootSpan -> {
                     // Extract thread_id from root span metadata if present

@@ -7,6 +7,7 @@ import com.clickhouse.client.api.metrics.ServerMetrics;
 import com.clickhouse.data.ClickHouseFormat;
 import com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils.Segment;
 import com.comet.opik.utils.AsyncUtils;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.StreamWriteConstraints;
@@ -28,6 +29,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
+import java.util.List;
 import java.util.function.Function;
 
 import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils.endSegment;
@@ -126,7 +128,10 @@ public class JsonEachRowBulkInsert {
             return Mono.just(0L);
         }
 
-        return send(table, logComment, body -> write(body, items, rowMapper))
+        // Mapping grows with the batch, so it runs in Offload.cpu; only writing the mapped rows happens on the
+        // client's thread, as it streams the body
+        return Offload.cpu(() -> items.stream().map(rowMapper).toList())
+                .flatMap(rows -> send(table, logComment, body -> write(body, rows)))
                 // The throwable is passed as the cause, not formatted into the message: a failed bulk
                 // insert is diagnosable only from the stack and the cause chain, which say whether it
                 // was serialization, a connection reset or a server-side rejection. Only the table and
@@ -150,8 +155,8 @@ public class JsonEachRowBulkInsert {
 
     /**
      * Sends the body the writer produces. Deferred so the segment opens at subscription, not at assembly. Named for
-     * the table, so spans report custom-reactive-spans / batch_insert. It times the rows' mapping and serialization
-     * with the statement.
+     * the table, so spans report custom-reactive-spans / batch_insert. It times the rows' serialization with the
+     * statement; their mapping runs before it.
      */
     private Mono<Long> send(String table, String logComment, DataStreamWriter body) {
         return Mono.defer(() -> {
@@ -201,12 +206,11 @@ public class JsonEachRowBulkInsert {
     }
 
     /**
-     * Streams the batch into the request body, mapping each item as it goes. The writer is not closed: that would
-     * close the body, which the client owns and closes.
+     * Streams the mapped rows into the request body. The writer is not closed: that would close the body, which the
+     * client owns and closes.
      */
-    private <T> void write(OutputStream body, Collection<T> items, Function<T, ObjectNode> rowMapper)
-            throws IOException {
-        writeRows(new BufferedWriter(new OutputStreamWriter(body, StandardCharsets.UTF_8)), items, rowMapper);
+    private void write(OutputStream body, List<ObjectNode> rows) throws IOException {
+        writeRows(new BufferedWriter(new OutputStreamWriter(body, StandardCharsets.UTF_8)), rows);
     }
 
     /**
@@ -217,8 +221,7 @@ public class JsonEachRowBulkInsert {
      * {@code \r\n} that produces on Windows — JSONEachRow treats the {@code \r} as inter-row
      * whitespace — and the backend runs on Linux, where the two are the same byte.
      */
-    private <T> void writeRows(BufferedWriter writer, Collection<T> items, Function<T, ObjectNode> rowMapper)
-            throws IOException {
+    private void writeRows(BufferedWriter writer, List<ObjectNode> rows) throws IOException {
 
         // A resource so a row that fails to serialize still releases the generator's buffer back to Jackson's
         // recycler on the way out.
@@ -235,10 +238,10 @@ public class JsonEachRowBulkInsert {
             // after the first. The separator that matters is written by newLine() below.
             generator.setRootValueSeparator(EMPTY_ROOT_SEPARATOR);
 
-            for (T item : items) {
+            for (ObjectNode row : rows) {
                 // writeValue flushes the generator into the writer (FLUSH_AFTER_WRITE_VALUE), so the
                 // row is fully written before its terminator goes in after it.
-                rowWriter.writeValue(generator, rowMapper.apply(item));
+                rowWriter.writeValue(generator, row);
                 writer.newLine();
             }
 

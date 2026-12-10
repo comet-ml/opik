@@ -30,6 +30,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import com.comet.opik.utils.BinaryOperatorUtils;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.WorkspaceUtils;
 import com.google.common.base.Preconditions;
 import com.google.common.eventbus.EventBus;
@@ -132,12 +133,11 @@ public class SpanService {
     public Mono<Span> getById(@NonNull UUID id, boolean stripAttachments) {
         return Mono.deferContextual(ctx -> spanDAO.getById(id)
                 .switchIfEmpty(Mono.defer(() -> Mono.error(failWithNotFound("Span", id))))
-                .flatMap(span -> {
-                    Project project = projectService.get(span.projectId(), ctx.get(RequestContext.WORKSPACE_ID));
-                    return Mono.just(span.toBuilder()
-                            .projectName(project.name())
-                            .build());
-                }))
+                .flatMap(span -> Offload.blocking(
+                        () -> projectService.get(span.projectId(), ctx.get(RequestContext.WORKSPACE_ID)))
+                        .map(project -> span.toBuilder()
+                                .projectName(project.name())
+                                .build())))
                 .flatMap(span -> attachmentReinjectorService.reinjectAttachments(span, !stripAttachments));
     }
 

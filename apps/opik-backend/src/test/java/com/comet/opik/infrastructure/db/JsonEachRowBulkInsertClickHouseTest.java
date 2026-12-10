@@ -1,6 +1,5 @@
 package com.comet.opik.infrastructure.db;
 
-import com.clickhouse.client.api.ClickHouseException;
 import com.clickhouse.client.api.Client;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -77,16 +76,15 @@ class JsonEachRowBulkInsertClickHouseTest {
     }
 
     @Test
-    @DisplayName("a row mapper failing mid-body fails the insert with the client's exception and writes no row")
+    @DisplayName("a row mapper failing on any row fails the insert with its own exception and writes no row")
     void mapperFailureMidBodyFailsTheInsertAndWritesNothing() {
         var table = newTable();
         var failure = new IllegalStateException(RandomStringUtils.secure().nextAlphanumeric(32));
 
         var insert = insertFailingOnSecondRow(table, failure);
 
-        // The client wraps what the writer throws, and does not retry it, so callers matching on exception types
-        // see ClickHouseException rather than the mapper's own exception.
-        assertThatThrownBy(insert::block).isInstanceOf(ClickHouseException.class).hasRootCause(failure);
+        // Rows are mapped before the body is sent, so the mapper's exception fails the insert before any request
+        assertThatThrownBy(insert::block).isSameAs(failure);
         assertThat(count(table)).isZero();
     }
 }
