@@ -826,7 +826,7 @@ class OpenTelemetryResourceTest {
             sendProtobufTraces(List.of(otelSpan), "Test Project", workspaceName, okApikey, true, null);
 
             var opikTraceId = opikTraceIdOf(otelSpan);
-            var expectedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null, null).toBuilder()
+            var expectedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null).toBuilder()
                     .usage(Map.of("prompt_tokens", inputTokens, "completion_tokens", outputTokens,
                             "total_tokens", inputTokens + outputTokens))
                     .metadata(JsonUtils.getMapper().valueToTree(expectedMetadata))
@@ -1901,7 +1901,7 @@ class OpenTelemetryResourceTest {
         }
 
         private com.comet.opik.api.Span expectedSpan(Span otelSpan, UUID opikTraceId) {
-            return OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null, null).toBuilder()
+            return OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null).toBuilder()
                     .environment("")
                     .build();
         }
@@ -2023,7 +2023,7 @@ class OpenTelemetryResourceTest {
             expectedMetadata.set("mixed", JsonUtils.createArrayNode().add(number).add(flag).add(ratio).add(text));
             expectedMetadata.put("bytes", Base64.getEncoder().encodeToString(bytes));
             var opikTraceId = opikTraceIdOf(span);
-            var mappedRootSpan = OpenTelemetryMapper.toOpikSpan(rootSpan, opikTraceId, null, null);
+            var mappedRootSpan = OpenTelemetryMapper.toOpikSpan(rootSpan, opikTraceId, null);
             var expectedSpan = mappedRootSpan.toBuilder()
                     .type(SpanType.llm)
                     .input(expectedMessages("user", question))
@@ -2177,7 +2177,7 @@ class OpenTelemetryResourceTest {
 
             cases.forEach((otelSpan, typeCase) -> {
                 var opikTraceId = opikTraceIdOf(otelSpan);
-                var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null, null);
+                var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null);
                 var expectedSpan = mappedSpan.toBuilder()
                         .type(typeCase.getValue())
                         .environment("")
@@ -2384,7 +2384,7 @@ class OpenTelemetryResourceTest {
 
         private com.comet.opik.api.Span expectedFilteredSpan(Span otelSpan, ObjectNode metadata,
                 Instant beforeExport) {
-            var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceIdOf(otelSpan), null, null);
+            var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceIdOf(otelSpan), null);
             return mappedSpan.toBuilder()
                     .metadata(metadata)
                     .environment("")
@@ -2462,7 +2462,7 @@ class OpenTelemetryResourceTest {
                 String projectName, String workspaceName, String environment, ObjectNode resourceMetadata) {
             var expectedSpans = otelSpans.stream()
                     .map(otelSpan -> withResourceMetadata(
-                            OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null, null), resourceMetadata)
+                            OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, null), resourceMetadata)
                             .toBuilder()
                             .environment(environment)
                             .build())
@@ -2511,7 +2511,7 @@ class OpenTelemetryResourceTest {
                     resourceMetadata);
 
             var expectedRoot = withResourceMetadata(
-                    OpenTelemetryMapper.toOpikSpan(otelSpans.getFirst(), opikTraceId, null, null), resourceMetadata);
+                    OpenTelemetryMapper.toOpikSpan(otelSpans.getFirst(), opikTraceId, null), resourceMetadata);
             var expectedTrace = Trace.builder()
                     .id(opikTraceId)
                     .name(expectedRoot.name())

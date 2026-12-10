@@ -169,13 +169,12 @@ class OpenTelemetryServiceUnitTest {
         var opikTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                 Duration.ofNanos(startNanos).toMillis());
         var expectedSpans = Stream.concat(
-                Stream.of(OpenTelemetryMapper.toOpikSpan(smallResourceSpan, opikTraceId, null, null).toBuilder()
+                Stream.of(OpenTelemetryMapper.toOpikSpan(smallResourceSpan, opikTraceId, null).toBuilder()
                         .projectName(projectName)
                         .metadata(JsonUtils.createObjectNode().put("service.name", smallService))
                         .build()),
                 largeResourceSpans.stream()
-                        .map(largeResourceSpan -> OpenTelemetryMapper
-                                .toOpikSpan(largeResourceSpan, opikTraceId, null, null)
+                        .map(largeResourceSpan -> OpenTelemetryMapper.toOpikSpan(largeResourceSpan, opikTraceId, null)
                                 .toBuilder()
                                 .projectName(projectName)
                                 .build()))

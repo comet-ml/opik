@@ -120,7 +120,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
         var ancestorProjects = AncestorProjects.of(traceRequest);
 
-        Map<String, List<ScopedSpan>> spansByProjectName = new HashMap<>();
+        Map<String, List<Span>> spansByProjectName = new HashMap<>();
         Set<String> skippedProjectNames = new LinkedHashSet<>();
         long skippedSpans = 0;
         long skippedEnvironmentSpans = 0;
@@ -133,7 +133,6 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             var resourceAttributes = resourceSpans.getResource().getAttributesList();
             var resourceProjectName = OpenTelemetryMapper.extractOpikProjectName(resourceAttributes);
             for (var scopeSpans : resourceSpans.getScopeSpansList()) {
-                var scopeName = scopeSpans.getScope().getName();
                 var metadataAttributes = OpenTelemetryMapper.toMetadataAttributes(resourceAttributes,
                         scopeSpans.getScope());
                 long copiesBytes = (long) metadataAttributes.stream().mapToInt(KeyValue::getSerializedSize).sum()
@@ -170,7 +169,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                             .or(() -> ancestorProjects.nearestProjectName(span))
                             .orElse(fallbackProjectName);
                     spansByProjectName.computeIfAbsent(WorkspaceUtils.getProjectName(projectName),
-                            name -> new ArrayList<>()).add(new ScopedSpan(span, scopeName));
+                            name -> new ArrayList<>()).add(span);
                 }
             }
         }
@@ -214,8 +213,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    private static Map.Entry<Project, List<ScopedSpan>> mergeSpans(Map.Entry<Project, List<ScopedSpan>> left,
-            Map.Entry<Project, List<ScopedSpan>> right) {
+    private static Map.Entry<Project, List<Span>> mergeSpans(Map.Entry<Project, List<Span>> left,
+            Map.Entry<Project, List<Span>> right) {
         return Map.entry(left.getKey(), Stream.concat(left.getValue().stream(), right.getValue().stream()).toList());
     }
 
@@ -228,9 +227,9 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return hidden > 0 ? described + " and " + hidden + " more" : described;
     }
 
-    private static String describeProjects(Collection<Map.Entry<Project, List<ScopedSpan>>> spansByProject) {
+    private static String describeProjects(Collection<Map.Entry<Project, List<Span>>> spansByProject) {
         var described = spansByProject.stream()
-                .sorted(Map.Entry.comparingByValue(Comparator.comparingInt(List<ScopedSpan>::size).reversed()))
+                .sorted(Map.Entry.comparingByValue(Comparator.comparingInt(List<Span>::size).reversed()))
                 .limit(MAX_LOGGED_PROJECT_NAMES)
                 .map(entry -> spans(entry.getValue().size()) + " to project '" + entry.getKey().name() + "'")
                 .collect(Collectors.joining(", "));
@@ -244,13 +243,12 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return count + (count == 1 ? " span" : " spans");
     }
 
-    private Mono<Long> storeProjectSpans(List<ScopedSpan> otelSpans, Project project, String integrationName) {
+    private Mono<Long> storeProjectSpans(List<Span> otelSpans, Project project, String integrationName) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
 
             // otelTraceId -> minimum timestamp seen with that traceId
             var otelTracesAndMinTimestamp = otelSpans.stream()
-                    .map(ScopedSpan::span)
                     .collect(Collectors.toMap(Span::getTraceId, Span::getStartTimeUnixNano, Math::min));
 
             // get or create a mapping of otel trace id -> opik trace id
@@ -267,7 +265,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return "otelTraceId:" + workspaceId + ":" + projectId + ":" + otelId;
     }
 
-    private Mono<Long> doStoreSpans(List<ScopedSpan> otelSpans, Map<String, UUID> traceIdMapper, String projectName,
+    private Mono<Long> doStoreSpans(List<Span> otelSpans, Map<String, UUID> traceIdMapper, String projectName,
             String integrationName) {
 
         // Track trace IDs that came from opik.trace_id attribute overrides.
@@ -276,8 +274,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
         // converts otel spans into opik spans, using the mapped opik trace id
         var convertedSpans = otelSpans.stream()
-                .map(scopedSpan -> {
-                    var otelSpan = scopedSpan.span();
+                .map(otelSpan -> {
                     var otelTraceIdBase64 = base64OtelId(otelSpan.getTraceId());
 
                     var opikTraceId = traceIdMapper.get(otelTraceIdBase64);
@@ -285,8 +282,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     OpenTelemetryMapper.extractOpikTraceId(otelSpan)
                             .ifPresent(overriddenTraceIds::add);
 
-                    return OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, integrationName,
-                            scopedSpan.scopeName());
+                    return OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, integrationName);
                 })
                 .map(opikSpan -> opikSpan.toBuilder()
                         .projectName(projectName)
@@ -380,15 +376,15 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
      * Parents are resolved before their children by walking up each chain first, so an ancestor's trace reaches
      * every descendant.
      */
-    private static List<com.comet.opik.api.Span> joinParentTraces(List<ScopedSpan> otelSpans,
+    private static List<com.comet.opik.api.Span> joinParentTraces(List<Span> otelSpans,
             List<com.comet.opik.api.Span> opikSpans) {
         Map<SpanKey, Integer> indexBySpanKey = new HashMap<>();
         for (int i = 0; i < otelSpans.size(); i++) {
-            indexBySpanKey.putIfAbsent(SpanKey.of(otelSpans.get(i).span()), i);
+            indexBySpanKey.putIfAbsent(SpanKey.of(otelSpans.get(i)), i);
         }
         var parentIndexes = new Integer[otelSpans.size()];
         for (int i = 0; i < otelSpans.size(); i++) {
-            var otelSpan = otelSpans.get(i).span();
+            var otelSpan = otelSpans.get(i);
             if (OpenTelemetryMapper.extractOpikTraceId(otelSpan).isEmpty()) {
                 parentIndexes[i] = SpanKey.parentOf(otelSpan).map(indexBySpanKey::get).orElse(null);
             }
@@ -416,9 +412,6 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             }
         }
         return joined;
-    }
-
-    private record ScopedSpan(Span span, String scopeName) {
     }
 
     /**
