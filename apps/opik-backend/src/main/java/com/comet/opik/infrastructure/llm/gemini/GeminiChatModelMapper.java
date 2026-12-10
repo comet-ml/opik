@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure.llm.gemini;
 
 import com.comet.opik.infrastructure.llm.GeminiCustomParameters;
+import com.comet.opik.infrastructure.llm.GeminiCustomSafetySetting;
 import com.comet.opik.infrastructure.llm.GeminiMaxOutputTokens;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.model.googleai.GeminiHarmBlockThreshold;
@@ -96,7 +97,7 @@ interface GeminiChatModelMapper {
 
     @Named("aiStudioSafetySettings")
     default List<GeminiSafetySetting> toAiStudioSafetySettings(
-            List<GeminiCustomParameters.SafetySetting> safetySettings) {
+            List<GeminiCustomSafetySetting> safetySettings) {
         if (safetySettings == null) {
             return null;
         }

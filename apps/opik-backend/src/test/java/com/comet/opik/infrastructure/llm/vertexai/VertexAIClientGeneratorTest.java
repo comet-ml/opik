@@ -1114,7 +1114,8 @@ class VertexAIClientGeneratorTest {
 
             var generationConfig = sentGenerationConfig();
             assertThat(generationConfig.get("thinkingConfig"))
-                    .isEqualTo(JsonUtils.getJsonNodeFromString("{\"thinkingLevel\": \"low\"}"));
+                    .isEqualTo(JsonUtils.getJsonNodeFromString("""
+                            {"thinkingLevel": "low"}"""));
             assertThat(generationConfig.get("topK").asInt()).isEqualTo(40);
         }
 
@@ -1122,7 +1123,8 @@ class VertexAIClientGeneratorTest {
         @DisplayName("the judge path still reads only the thinking level")
         void judgeReadsOnlyTheThinkingLevel() {
             var modelParameters = new LlmAsJudgeModelParameters(MODEL, null, null, JsonUtils.getJsonNodeFromString(
-                    "{\"thinking\": {\"level\": \"high\"}, \"topK\": 40, \"reasoning_effort\": \"high\"}"), null);
+                    """
+                            {"thinking": {"level": "high"}, "topK": 40, "reasoning_effort": "high"}"""), null);
 
             new VertexAIClientGenerator(clientConfig(), registry, LlmTestClients.REMOTE_MEDIA_INLINER,
                     LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache)

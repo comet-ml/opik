@@ -43,14 +43,9 @@ public record GeminiCustomParameters(
         Boolean responseLogprobs,
         Integer logprobs,
         String mediaResolution,
-        List<SafetySetting> safetySettings) {
+        List<GeminiCustomSafetySetting> safetySettings) {
 
     public static final GeminiCustomParameters NONE = GeminiCustomParameters.builder().build();
-
-    @Builder(toBuilder = true)
-    @JsonNaming(PropertyNamingStrategies.LowerCamelCaseStrategy.class)
-    public record SafetySetting(String category, String threshold) {
-    }
 
     /** Throws a 400 naming the first key that isn't one of these settings, or whose value doesn't fit it. */
     public static GeminiCustomParameters parse(@Nullable Map<String, Object> customParameters) {
@@ -132,7 +127,7 @@ public record GeminiCustomParameters(
         }
     }
 
-    private static void requireCompleteSafetySettings(@Nullable List<SafetySetting> safetySettings) {
+    private static void requireCompleteSafetySettings(@Nullable List<GeminiCustomSafetySetting> safetySettings) {
         if (safetySettings == null) {
             return;
         }

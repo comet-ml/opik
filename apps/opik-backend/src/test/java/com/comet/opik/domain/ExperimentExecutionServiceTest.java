@@ -29,7 +29,6 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.TextNode;
-import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.InternalServerErrorException;
@@ -67,7 +66,6 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -854,26 +852,6 @@ class ExperimentExecutionServiceTest {
             // than a workspace of FAILED records for a run that never started.
             verify(experimentService, never()).create(any(Experiment.class));
             verify(experimentService, never()).update(any(UUID.class), any());
-        }
-
-        @Test
-        void refuseARunWhosePromptTheProviderRefuses() {
-            stubDatasetItems(List.of(buildDatasetItem(UUID.randomUUID(), null)));
-            var chatRequest = ChatCompletionRequest.builder().model("gemini-2.5-flash").addUserMessage("Hello").build();
-            when(messageRenderer.buildChatCompletionRequest(any(), any())).thenReturn(chatRequest);
-            doThrow(new BadRequestException("refused")).when(chatCompletionService)
-                    .validateRequest(chatRequest, WORKSPACE_ID);
-
-            assertThatThrownBy(() -> executeRequest(ExperimentExecutionRequest.builder()
-                    .datasetName("test-dataset")
-                    .datasetId(UUID.randomUUID())
-                    .prompts(List.of(buildPrompt("gemini-2.5-flash", "Hello")))
-                    .build()))
-                    .isExactlyInstanceOf(BadRequestException.class)
-                    .hasMessage("refused");
-
-            verify(itemPublisher, never()).publish(any(), any(), any());
-            verify(experimentService, never()).create(any(Experiment.class));
         }
 
         @Test

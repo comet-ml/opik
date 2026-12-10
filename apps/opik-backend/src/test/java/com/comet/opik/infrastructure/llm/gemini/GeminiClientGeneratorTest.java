@@ -247,7 +247,8 @@ class GeminiClientGeneratorTest {
         assertThat(only(sendChat(customRequest(AI_STUDIO_SETTINGS)), AI_STUDIO_GENERATION_FIELDS))
                 .isEqualTo(JsonUtils.getJsonNodeFromString(AI_STUDIO_GENERATION_CONFIG));
         assertThat(sentBody(GENERATE_CONTENT_PATH).get("safetySettings")).isEqualTo(JsonUtils.getJsonNodeFromString(
-                "[{\"category\": \"HARM_CATEGORY_HATE_SPEECH\", \"threshold\": \"BLOCK_NONE\"}]"));
+                """
+                        [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE"}]"""));
     }
 
     @Test
@@ -257,7 +258,8 @@ class GeminiClientGeneratorTest {
                 .isEqualTo(JsonUtils.getJsonNodeFromString(AI_STUDIO_GENERATION_CONFIG));
         assertThat(sentBody(STREAM_GENERATE_CONTENT_PATH).get("safetySettings")).isEqualTo(
                 JsonUtils.getJsonNodeFromString(
-                        "[{\"category\": \"HARM_CATEGORY_HATE_SPEECH\", \"threshold\": \"BLOCK_NONE\"}]"));
+                        """
+                                [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE"}]"""));
     }
 
     @Test
@@ -267,7 +269,8 @@ class GeminiClientGeneratorTest {
                 thinkingRequest(GEMINI_3_MODEL, Map.of("thinking", Map.of("level", "low"), "topK", 40)));
 
         assertThat(only(generationConfig, "thinkingConfig", "topK")).isEqualTo(JsonUtils.getJsonNodeFromString(
-                "{\"thinkingConfig\": {\"thinkingLevel\": \"low\"}, \"topK\": 40}"));
+                """
+                        {"thinkingConfig": {"thinkingLevel": "low"}, "topK": 40}"""));
     }
 
     @Test
@@ -275,7 +278,8 @@ class GeminiClientGeneratorTest {
     void judgeReadsOnlyTheThinkingLevel() {
         var modelParameters = new LlmAsJudgeModelParameters(GEMINI_3_MODEL, null, null,
                 JsonUtils.getJsonNodeFromString(
-                        "{\"thinking\": {\"level\": \"high\"}, \"topK\": 40, \"reasoning_effort\": \"high\"}"),
+                        """
+                                {"thinking": {"level": "high"}, "topK": 40, "reasoning_effort": "high"}"""),
                 null);
         var judge = GeminiTestClients.pointedAt(
                 generator.generateChat(LlmProviderClientApiConfig.builder().apiKey("test-key").build(),
@@ -285,7 +289,8 @@ class GeminiClientGeneratorTest {
         judge.chat(UserMessage.from("hello"));
 
         assertThat(only(sentGenerationConfig(GENERATE_CONTENT_PATH), "thinkingConfig", "topK"))
-                .isEqualTo(JsonUtils.getJsonNodeFromString("{\"thinkingConfig\": {\"thinkingLevel\": \"high\"}}"));
+                .isEqualTo(JsonUtils.getJsonNodeFromString("""
+                        {"thinkingConfig": {"thinkingLevel": "high"}}"""));
     }
 
     private static ChatCompletionRequest customRequest(Map<String, Object> customParameters) {

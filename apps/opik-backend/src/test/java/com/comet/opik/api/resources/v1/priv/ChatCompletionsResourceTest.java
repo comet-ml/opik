@@ -1982,8 +1982,9 @@ class ChatCompletionsResourceTest {
 
         private static final String GEMINI_MODEL = GeminiModelName.GEMINI_2_5_FLASH.toString();
         private static final String VERTEX_AI_MODEL = VertexAIModelName.GEMINI_2_5_FLASH.qualifiedName();
-        private static final String SUPPORTED = "[temperature, topP, topK, seed, frequencyPenalty, presencePenalty, "
-                + "maxOutputTokens, stopSequences, responseLogprobs, logprobs, mediaResolution, safetySettings]";
+        private static final String SUPPORTED = """
+                [temperature, topP, topK, seed, frequencyPenalty, presencePenalty, maxOutputTokens, stopSequences, \
+                responseLogprobs, logprobs, mediaResolution, safetySettings]""";
 
         private Stream<Arguments> refusedOnBoth() {
             return Stream.of(
@@ -1997,8 +1998,8 @@ class ChatCompletionsResourceTest {
                                     .formatted(SUPPORTED)),
                     arguments(named("a setting Opik sets", """
                             {"systemInstruction": {"parts": [{"text": "be brief"}]}}"""),
-                            "Unsupported Gemini setting in custom_parameters, key 'systemInstruction', "
-                                    + "supported '%s'".formatted(SUPPORTED)),
+                            "Unsupported Gemini setting in custom_parameters, key 'systemInstruction', supported '%s'"
+                                    .formatted(SUPPORTED)),
                     arguments(named("a value of the wrong type", """
                             {"temperature": "hot"}"""),
                             "Gemini setting in custom_parameters has a value of the wrong type, key 'temperature'"),
@@ -2013,13 +2014,11 @@ class ChatCompletionsResourceTest {
                             "Gemini setting in custom_parameters must be above 0, key 'maxOutputTokens', value '0'"),
                     arguments(named("a safety setting without a category", """
                             {"safetySettings": [{"threshold": "BLOCK_NONE"}]}"""),
-                            "Gemini safety setting in custom_parameters needs a category and a threshold, "
-                                    + "key 'safetySettings[0]'"),
+                            "Gemini safety setting in custom_parameters needs a category and a threshold, key 'safetySettings[0]'"),
                     arguments(named("a safety setting key AI Studio doesn't take", """
                             {"safetySettings": [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE",
                             "method": "SEVERITY"}]}"""),
-                            "Unsupported Gemini setting in custom_parameters, key 'safetySettings[0].method', "
-                                    + "supported '[category, threshold]'"));
+                            "Unsupported Gemini setting in custom_parameters, key 'safetySettings[0].method', supported '[category, threshold]'"));
         }
 
         private Stream<Arguments> refusedCases() {
@@ -2048,16 +2047,13 @@ class ChatCompletionsResourceTest {
             return Stream.of(false, true).flatMap(stream -> Stream.of(
                     arguments(stream, """
                             {"safetySettings": [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "OFF"}]}""",
-                            "Gemini setting value in custom_parameters can't be sent to Google AI Studio, "
-                                    + "key 'safetySettings[0].threshold', value 'OFF'"),
+                            "Gemini setting value in custom_parameters can't be sent to Google AI Studio, key 'safetySettings[0].threshold', value 'OFF'"),
                     arguments(stream, """
                             {"safetySettings": [{"category": "HARM_CATEGORY_JAILBREAK", "threshold": "BLOCK_NONE"}]}""",
-                            "Gemini setting value in custom_parameters can't be sent to Google AI Studio, "
-                                    + "key 'safetySettings[0].category', value 'HARM_CATEGORY_JAILBREAK'"),
+                            "Gemini setting value in custom_parameters can't be sent to Google AI Studio, key 'safetySettings[0].category', value 'HARM_CATEGORY_JAILBREAK'"),
                     arguments(stream, """
                             {"mediaResolution": "MEDIA_RESOLUTION_TINY"}""",
-                            "Gemini setting value in custom_parameters can't be sent to Google AI Studio, "
-                                    + "key 'mediaResolution', value 'MEDIA_RESOLUTION_TINY'")));
+                            "Gemini setting value in custom_parameters can't be sent to Google AI Studio, key 'mediaResolution', value 'MEDIA_RESOLUTION_TINY'")));
         }
 
         @ParameterizedTest(name = "stream {0}: {1}")
