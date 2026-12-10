@@ -49,16 +49,16 @@ import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils
  * <p>This is the only bulk write path. It was introduced behind a toggle alongside the R2DBC
  * implementation it replaced; both the toggle and that implementation are gone.
  *
- * <p><b>The body is streamed</b>: {@link #write} runs as the client's {@code DataStreamWriter}, so each row is mapped
- * and serialized into the body as it is sent, and the batch is never held as a buffer: the client sends the body
- * chunked through its fixed-size compression buffer. The writer runs on the client's {@code chc-operation} pool
- * ({@code useAsyncRequests(true)} in {@code DatabaseAnalyticsFactory}), and the insert holds its pooled connection
- * while the rows are mapped and serialized. The client leases that connection before it calls the writer, so
+ * <p><b>Rows are mapped first, then the body is streamed</b>: {@link #insert} maps the batch's rows in
+ * {@code Offload.cpu}, since mapping grows with the batch and the client's {@code chc-operation} pool
+ * ({@code useAsyncRequests(true)} in {@code DatabaseAnalyticsFactory}) runs only its own I/O. So the mapped rows of
+ * one batch are held at once. {@link #write} then runs as the client's {@code DataStreamWriter} and serializes those
+ * rows into the body as it is sent, never as a buffer of bytes: the client sends the body chunked through its
+ * fixed-size compression buffer. The client leases its pooled connection before it calls the writer, so
  * {@code clientMaxOpenConnections} bounds how many inserts serialize at once.
  *
- * <p>The client calls the writer again on a retry, which maps and serializes the items again. That gives identical
- * bytes as long as the row mapper is a pure function of the item; callers resolve values such as the batch
- * timestamp before calling {@link #insert}.
+ * <p>The client calls the writer again on a retry, which serializes the same mapped rows again, so a retry sends
+ * identical bytes.
  *
  * <p>The body is <b>not</b> compressed here, and must not be: the shared client is built with
  * {@code compressClientRequest(true)} in {@code DatabaseAnalyticsFactory}, which compresses the
