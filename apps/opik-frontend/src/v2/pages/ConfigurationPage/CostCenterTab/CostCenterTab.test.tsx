@@ -1733,6 +1733,68 @@ describe("CostCenterTab", () => {
       ).toBeInTheDocument();
     });
 
+    it("treats a new model with a built-in price as an override of it", async () => {
+      renderTab(ADMIN);
+      const title = () =>
+        screen.getByRole("dialog").querySelector("h2")?.textContent;
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.focus(screen.getByLabelText("Provider"));
+      fireEvent.click(await screen.findByRole("option", { name: "openai" }));
+      typeModelName("gpt-4o-mini");
+
+      expect(title()).toBe("New override");
+      expect(screen.getByText(/Empty = built-in price\./)).toBeVisible();
+      expect(priceLine("Input")).toHaveTextContent(
+        "= 0.00000015 / tok (built-in)",
+      );
+
+      typeModelName("acme-finetune-v3");
+      expect(title()).toBe("New custom model");
+      expect(priceLine("Input")).toHaveTextContent("= no price");
+    });
+
+    it("fills in the provider of a picked model that only one provider prices", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const modelName = screen.getByLabelText("Model name");
+      fireEvent.focus(modelName);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+
+      expect(modelName).toHaveValue("gpt-4o-mini");
+      expect(screen.getByLabelText("Provider")).toHaveValue("openai");
+    });
+
+    it("leaves the provider empty for a picked model that several providers price", async () => {
+      catalogState.current = catalogOf(3, CATALOG.entries.slice(0, 3), [
+        ...DEFAULTS,
+        defaultEntry("gpt-4o-mini", "azure", GPT_4O_MINI_BUILT_IN),
+      ]);
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const modelName = screen.getByLabelText("Model name");
+      fireEvent.focus(modelName);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+
+      expect(modelName).toHaveValue("gpt-4o-mini");
+      expect(screen.getByLabelText("Provider")).toHaveValue("");
+    });
+
+    it("leaves the provider alone when a model name is typed", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      typeModelName("gpt-4o-mini");
+
+      expect(screen.getByLabelText("Provider")).toHaveValue("");
+    });
+
     it("says an unlisted alias target is checked for a price", async () => {
       renderTab(ADMIN);
 

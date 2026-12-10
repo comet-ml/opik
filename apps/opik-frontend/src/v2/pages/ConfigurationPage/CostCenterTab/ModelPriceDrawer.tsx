@@ -61,6 +61,7 @@ import {
   problemsForRow,
   rebaseValues,
   replaceOne,
+  soleBuiltInProviderOf,
   validateRow,
 } from "@/lib/model-prices";
 import { TYPE_TAG_VARIANT } from "@/shared/CostBreakdown/format";
@@ -543,7 +544,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     ? entry.model
     : kind === "alias"
       ? "New alias"
-      : "New custom model";
+      : type === "override"
+        ? "New override"
+        : "New custom model";
   const pinLabel = isPinned ? "Unpin" : "Pin to the top";
   const lastUpdated =
     loaded.row?.last_updated_at ??
@@ -707,6 +710,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                   onValueChange={(value) => {
                     resetFeedback();
                     setModel(value);
+                  }}
+                  onPick={(picked) => {
+                    const builtInProvider = provider.trim()
+                      ? undefined
+                      : soleBuiltInProviderOf(builtIns, picked);
+                    if (builtInProvider) setProvider(builtInProvider);
                   }}
                 />
               )}

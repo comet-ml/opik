@@ -10,6 +10,7 @@ import {
   matchingNames,
   organizationListOf,
   providersOf,
+  soleBuiltInProviderOf,
   sortCatalog,
 } from "./catalog";
 import {
@@ -987,6 +988,27 @@ describe("builtInLookup", () => {
         builtInLookup(aggregatorBuiltIns)({ ...row, provider: "" }),
       ).toBeUndefined();
     });
+  });
+});
+
+describe("soleBuiltInProviderOf", () => {
+  const builtIns = [
+    { model: "gpt-4o-mini", provider: "openai", input_price: "0.15" },
+    { model: "gemini-2.5-flash", provider: "gemini", input_price: "0.3" },
+    {
+      model: "gemini-2.5-flash",
+      provider: "vertex_ai-language-models",
+      input_price: "0.3",
+    },
+  ];
+
+  it("names the one provider that files a built-in price for the model, ignoring case and spaces", () => {
+    expect(soleBuiltInProviderOf(builtIns, " GPT-4o-Mini ")).toBe("openai");
+  });
+
+  it("names none for a model priced under several providers, or under none", () => {
+    expect(soleBuiltInProviderOf(builtIns, "gemini-2.5-flash")).toBeUndefined();
+    expect(soleBuiltInProviderOf(builtIns, "acme-finetune-v3")).toBeUndefined();
   });
 });
 

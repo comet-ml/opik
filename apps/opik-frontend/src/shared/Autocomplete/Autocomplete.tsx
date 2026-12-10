@@ -21,6 +21,7 @@ type Props<T extends string> = {
   "aria-labelledby"?: string;
   value: T;
   onValueChange: (value: T) => void;
+  onPick?: (value: T) => void;
   items: T[];
   hasError?: boolean;
   isLoading?: boolean;
@@ -35,6 +36,7 @@ const AutoComplete = <T extends string>({
   "aria-labelledby": ariaLabelledBy,
   value,
   onValueChange,
+  onPick,
   items,
   hasError,
   isLoading,
@@ -192,8 +194,11 @@ const AutoComplete = <T extends string>({
                       onMouseDown={(e) => e.preventDefault()}
                       onSelect={(inputValue: string) => {
                         const selectedValue = inputValue as T;
+                        // Text typed just before the pick is still waiting to be sent, and would replace the pick.
+                        handleDebouncedValueChange.cancel();
                         setLocalValue(selectedValue);
                         onValueChange(selectedValue);
+                        onPick?.(selectedValue);
                         setOpen(false);
                       }}
                     >
