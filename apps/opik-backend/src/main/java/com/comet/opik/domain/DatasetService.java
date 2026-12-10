@@ -23,6 +23,7 @@ import com.comet.opik.infrastructure.BatchOperationsConfig;
 import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.AsyncUtils;
+import com.comet.opik.utils.Offload;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
 import com.google.common.eventbus.EventBus;
@@ -650,45 +651,53 @@ class DatasetServiceImpl implements DatasetService {
         String tableName = idGenerator.generateId().toString().replace("-", "_");
         int maxExperimentInClauseSize = batchOperationsConfig.getDatasets().getMaxExperimentInClauseSize();
 
-        return Mono.fromCallable(() -> {
-
-            // Create a temporary table to store the dataset ids
-            template.inTransaction(WRITE, handle -> {
-                var repository = handle.attach(DatasetDAO.class);
-                repository.createTempTable(tableName);
-                return null;
-            });
-
-            // Insert the dataset ids into the temporary table
-            Lists.partition(List.copyOf(ids), maxExperimentInClauseSize).forEach(chunk -> {
+        return Offload.blocking(() -> {
+            try {
+                return findUsingTempTable(page, size, criteria, ids, workspaceId, sortingFields, visibility,
+                        filters, filterMapping, tableName, maxExperimentInClauseSize);
+            } finally {
                 template.inTransaction(WRITE, handle -> {
                     var repository = handle.attach(DatasetDAO.class);
-                    return repository.insertTempTable(tableName, chunk);
+                    repository.dropTempTable(tableName);
+                    return null;
                 });
-            });
+            }
+        });
+    }
 
-            return template.inTransaction(READ_ONLY, handle -> {
-                var repository = handle.attach(DatasetDAO.class);
-                long count = repository.findCountByTempTable(workspaceId, tableName, criteria.name(), visibility,
-                        filters, filterMapping);
-                int offset = (page - 1) * size;
-                List<Dataset> datasets = repository.findByTempTable(workspaceId, tableName, criteria.name(), size,
-                        offset, sortingFields, visibility, filters, filterMapping);
-                return new DatasetPage(datasets, page, datasets.size(), count, sortingFactory.getSortableFields());
-            });
-        }).doFinally(signalType -> {
+    private DatasetPage findUsingTempTable(int page, int size, DatasetCriteria criteria, Set<UUID> ids,
+            String workspaceId, String sortingFields, Visibility visibility, String filters,
+            Map<String, Object> filterMapping, String tableName, int maxExperimentInClauseSize) {
+        // Create a temporary table to store the dataset ids
+        template.inTransaction(WRITE, handle -> {
+            var repository = handle.attach(DatasetDAO.class);
+            repository.createTempTable(tableName);
+            return null;
+        });
+
+        // Insert the dataset ids into the temporary table
+        Lists.partition(List.copyOf(ids), maxExperimentInClauseSize).forEach(chunk -> {
             template.inTransaction(WRITE, handle -> {
                 var repository = handle.attach(DatasetDAO.class);
-                repository.dropTempTable(tableName);
-                return null;
+                return repository.insertTempTable(tableName, chunk);
             });
+        });
+
+        return template.inTransaction(READ_ONLY, handle -> {
+            var repository = handle.attach(DatasetDAO.class);
+            long count = repository.findCountByTempTable(workspaceId, tableName, criteria.name(), visibility,
+                    filters, filterMapping);
+            int offset = (page - 1) * size;
+            List<Dataset> datasets = repository.findByTempTable(workspaceId, tableName, criteria.name(), size,
+                    offset, sortingFields, visibility, filters, filterMapping);
+            return new DatasetPage(datasets, page, datasets.size(), count, sortingFactory.getSortableFields());
         });
     }
 
     private Mono<DatasetPage> fetchUsingMemory(int page, int size, DatasetCriteria criteria, Set<UUID> ids,
             String workspaceId, String sortingFields, Visibility visibility, String filters,
             Map<String, Object> filterMapping) {
-        return Mono.fromCallable(() -> template.inTransaction(READ_ONLY, handle -> {
+        return Offload.blocking(() -> template.inTransaction(READ_ONLY, handle -> {
             var repository = handle.attach(DatasetDAO.class);
             long count = repository.findCountByIds(workspaceId, ids, criteria.name(), visibility, filters,
                     filterMapping);
