@@ -1631,7 +1631,7 @@ webhook:
     windowSize: 1s
     # Default: 5s
     # Description: Interval between alert job executions, which check for buckets ready to be sent. From 1s to 1m,
-    # and windowSize plus this interval must be less than bucketTtl
+    # and windowSize plus this interval plus alertJobTimeout must be less than bucketTtl
     # Shorter in tests, so that a webhook test waits less for the next execution
     alertJobInterval: 1s
   metrics:

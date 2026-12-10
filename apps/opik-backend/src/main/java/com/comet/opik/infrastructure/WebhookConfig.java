@@ -154,11 +154,12 @@ public class WebhookConfig implements StreamConfiguration {
         @MaxDuration(value = 500, unit = TimeUnit.MILLISECONDS)
         private Duration alertJobLockWaitTimeout = Duration.milliseconds(100);
 
-        /** The job must run between a bucket becoming ready and its expiry, or the bucket expires unsent. */
+        /** The job must run and finish between a bucket becoming ready and its expiry, or the bucket expires unsent. */
         @JsonIgnore
-        @AssertTrue(message = "webhook.debouncing.windowSize plus alertJobInterval must be less than bucketTtl") public boolean isAlertJobIntervalValid() {
-            return windowSize == null || alertJobInterval == null || bucketTtl == null
-                    || windowSize.toMilliseconds() + alertJobInterval.toMilliseconds() < bucketTtl.toMilliseconds();
+        @AssertTrue(message = "webhook.debouncing.windowSize plus alertJobInterval plus alertJobTimeout must be less than bucketTtl") public boolean isAlertJobIntervalValid() {
+            return windowSize == null || alertJobInterval == null || alertJobTimeout == null || bucketTtl == null
+                    || windowSize.toMilliseconds() + alertJobInterval.toMilliseconds()
+                            + alertJobTimeout.toMilliseconds() < bucketTtl.toMilliseconds();
         }
     }
 

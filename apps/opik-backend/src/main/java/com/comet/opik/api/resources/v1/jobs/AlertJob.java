@@ -63,7 +63,7 @@ public class AlertJob extends Job {
                         .doOnComplete(() -> log.debug("Alert job finished processing all ready buckets"))
                         .then()),
                 Mono.defer(() -> {
-                    log.info("Could not acquire lock for scanning buckets, another job instance is running");
+                    log.debug("Could not acquire lock for scanning buckets, another job instance is running");
                     return Mono.empty();
                 }),
                 webhookConfig.getDebouncing().getAlertJobTimeout().toJavaDuration(),
