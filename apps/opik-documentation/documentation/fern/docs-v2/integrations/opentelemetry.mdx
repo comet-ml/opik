@@ -190,7 +190,9 @@ Some other rules apply:
 <Note>
   Opik puts each attribute that it does not recognize in the **Input** field of the span, with the attribute name as
   the key. If the input of your spans shows only attribute names from your framework, set `input.value` and
-  `output.value` (or the GenAI attributes) on the spans that you want to read in Opik.
+  `output.value` (or the GenAI attributes) on the spans that you want to read in Opik. Spans from
+  [agentgateway](/integrations/agentgateway), whose instrumentation scope is `agentgateway`, are the exception: Opik
+  puts their unrecognized attributes, such as the route and the listener, in the **Metadata** field.
 </Note>
 
 ## Opik-specific span attributes
