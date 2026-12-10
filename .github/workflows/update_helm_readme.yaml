@@ -12,36 +12,65 @@ concurrency:
   cancel-in-progress: true
 jobs:
   update-readme:
+    # Post-merge events (e.g. a bot adding a label) have nothing left to validate or push to
+    if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+      pull-requests: read
+    env:
+      PUSH_MODE: ${{ contains(github.event.pull_request.labels.*.name, 'update readme') }}
     steps:
+    # The head SHA stays fetchable via refs/pull/N/head after the branch is deleted,
+    # so a run that starts after merge can still check out
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
-        ref: ${{ github.event.pull_request.head.ref }}
+        ref: ${{ github.event.pull_request.head.sha }}
 
-    # If the PR has the "update readme" label, generate and commit
-    - name: Generate and commit helm docs
-      if: contains(github.event.pull_request.labels.*.name, 'update readme')
-      uses: losisin/helm-docs-github-action@9e0787c426fdec38be6288bb5c0559dcb388412c # v2
-      with:
-        chart-search-root: deployment/helm_chart/opik
-        git-push: true
-        git-push-user-name: "CometActions"
-        git-push-user-email: "github-actions@comet.com"
-        git-commit-message: "Update Helm documentation"
-
-    # If the PR does NOT have the label, just validate that docs are up-to-date
-    - name: Validate helm docs are up-to-date
-      if: "!contains(github.event.pull_request.labels.*.name, 'update readme')"
+    - name: Generate helm docs
       uses: losisin/helm-docs-github-action@9e0787c426fdec38be6288bb5c0559dcb388412c # v2
       with:
         chart-search-root: deployment/helm_chart/opik
         git-push: false
 
+    # If the PR has the "update readme" label, commit and push the generated docs
+    - name: Commit and push helm docs
+      if: env.PUSH_MODE == 'true'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        if [ -z "$(git status --porcelain)" ]; then
+          echo "Helm docs are up to date."
+          exit 0
+        fi
+        state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .state)
+        if [ "$state" != "open" ]; then
+          echo "::notice::PR is $state; not pushing helm docs."
+          exit 0
+        fi
+        git add deployment/helm_chart/opik
+        git -c user.name="CometActions" -c user.email="github-actions@comet.com" commit -q -m "Update Helm documentation"
+        # The lease makes the push a server-side compare-and-swap: it is rejected if the branch
+        # was deleted or moved since this event, so it can never recreate a deleted branch
+        if git push --force-with-lease="refs/heads/$HEAD_REF:$HEAD_SHA" origin "HEAD:refs/heads/$HEAD_REF"; then
+          exit 0
+        fi
+        # No pipe: the default `bash -e` shell has no pipefail, so a failed lookup must abort here
+        tip=$(git ls-remote origin "refs/heads/$HEAD_REF")
+        tip=${tip%%[[:space:]]*}
+        if [ "$tip" != "$HEAD_SHA" ]; then
+          echo "::notice::Branch '$HEAD_REF' was deleted or moved since this event; skipping. A newer run regenerates docs if needed."
+          exit 0
+        fi
+        exit 1
+
+    # If the PR does NOT have the label, just validate that docs are up-to-date
     - name: Check for uncommitted helm docs changes
-      if: "!contains(github.event.pull_request.labels.*.name, 'update readme')"
+      if: env.PUSH_MODE != 'true'
       run: |
         if [ -n "$(git status --porcelain)" ]; then
           echo "::error::Helm docs are out of date. Please run 'pre-commit run helm-docs --all-files' locally and commit the changes, or add the 'update readme' label to this PR and don't forget to update your local branch afterwards."
