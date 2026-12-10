@@ -6,6 +6,7 @@ import {
   DEFAULT_PROJECT_VIEW_SECTIONS,
   DEFAULT_PROJECT_VIEW_WIDGET_COUNTS,
 } from '@e2e/pom/project-dashboards.page';
+import type { BackendClient } from '@e2e/core/backend';
 
 /**
  * The first read of `GET /v1/private/insights-views/pinned` for a project
@@ -39,6 +40,43 @@ import {
  * editable where the template is read-only, which is the single thing that
  * differs between them.
  */
+/**
+ * The views the project itself OWNS, as `{ id, name }` in listing order.
+ *
+ * `GET /v1/private/insights-views?project_id=X` answers with the project's own
+ * views AND every view that belongs to no project (`project_id: null`), which
+ * is how an unassigned view stays reachable from any project. On a clean local
+ * workspace those are the same set, which is why this spec originally compared
+ * the raw listing; on the shared staging workspace it is not — a
+ * `project_id: null` view left behind by a QA run three weeks earlier is
+ * returned for every fresh project, and nothing cascades to an insights view
+ * (`global-teardown`'s prefix sweep does not know the collection), so it will
+ * be returned for every future one too.
+ *
+ * Narrowing by `projectId` keeps the assertion the spec is making — "this
+ * project holds exactly the one view the server seeded for it" — without it
+ * also asserting that the workspace is empty, which is not this spec's subject
+ * and not something it can control. The scoping itself is still checked, by
+ * `detail.projectId` below and by `InsightsViewsResourceTest` server-side.
+ */
+async function ownViews(
+  backendClient: BackendClient,
+  projectId: string,
+): Promise<Array<{ id: string; name: string }>> {
+  const views = await backendClient.listInsightsViews({ projectId });
+  return views
+    .filter((v) => v.projectId === projectId)
+    .map((v) => ({ id: v.id, name: v.name }));
+}
+
+/** {@link ownViews}, by name only. */
+async function ownViewNames(
+  backendClient: BackendClient,
+  projectId: string,
+): Promise<string[]> {
+  return (await ownViews(backendClient, projectId)).map((v) => v.name);
+}
+
 test.describe(
   'Project overview — the view the server seeds for a project',
   { tag: ['@t2-cuj', '@area:dashboards'] },
@@ -63,8 +101,8 @@ test.describe(
           // already held a "Project overview" view would make everything below
           // it an assertion about that one instead of about the seed.
           expect(
-            (await backendClient.listInsightsViews({ projectId: project.id })).map((v) => v.name),
-            'a fresh project starts with no insights views',
+            await ownViewNames(backendClient, project.id),
+            'a fresh project starts with no insights views of its own',
           ).toEqual([]);
         });
 
@@ -96,10 +134,7 @@ test.describe(
           '…and that default is a real, project-scoped view the server authored',
           async () => {
             expect(
-              (await backendClient.listInsightsViews({ projectId: project.id })).map((v) => ({
-                id: v.id,
-                name: v.name,
-              })),
+              await ownViews(backendClient, project.id),
               'one read created exactly one view',
             ).toEqual([{ id: seededId, name: DEFAULT_PROJECT_VIEW_NAME }]);
 

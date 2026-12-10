@@ -1417,6 +1417,41 @@ export class LogsPage {
   }
 
   /**
+   * Wait until `chipId`'s own popover is the open one, WITHOUT clicking it.
+   *
+   * The counterpart to {@link openFilterChip} for the one route that opens a
+   * chip as a side effect: picking an unpinned chip out of the "All filters"
+   * manager both pins it and opens it (`FilterManagerPopover`'s
+   * `onCloseAutoFocus` -> `onRequestOpenChip`), and for a chip whose value cell
+   * is an autocomplete it also focuses that cell and drops its suggestion list.
+   *
+   * Asking `openFilterChip` for it from there is a fight, not a no-op: the chip
+   * trigger toggles, so a click that lands while the popover is still mounting
+   * closes it, and the recovery path presses Escape into the autocomplete cell,
+   * which consumes the first press itself rather than passing it to the
+   * popover. Observed on staging as a 10s timeout in which the final page state
+   * had the chip open and expanded all along.
+   *
+   * So a caller that has just pinned a chip waits for the state the app is
+   * already producing instead of asking for it a second time.
+   */
+  async waitForFilterChipOpen(chipId: string): Promise<void> {
+    return test.step(`Wait for the "${chipId}" filter chip to be the open one`, async () => {
+      const chip = this.filterChip(chipId);
+      await expect(chip, `exactly one "${chipId}" chip on the bar`).toHaveCount(1);
+      await expect(chip, `the "${chipId}" chip reports itself open`).toHaveAttribute(
+        'aria-expanded',
+        'true',
+        { timeout: 30_000 },
+      );
+      await expect(
+        this.filterChipPopover,
+        `the "${chipId}" chip's popover is mounted`,
+      ).toBeVisible({ timeout: 30_000 });
+    });
+  }
+
+  /**
    * Close the open chip popover and wait for it to detach, so the next click
    * isn't swallowed by the closing animation.
    *
@@ -1479,44 +1514,121 @@ export class LogsPage {
   }
 
   /**
-   * Type `text` into an autocomplete cell the way a user does, then wait until
-   * its suggestion list is offering real options.
+   * Type `text` into one autocomplete cell the way a user does, and return
+   * whatever real suggestions it settles on — `[]` if none arrive in time.
    *
-   * `pressSequentially`, not `fill()`: the whole point of a type-then-pick
-   * spec is to go through the keystroke path — `fill()` sets the value in one
-   * shot, which is how every existing filter spec in the estate applies a
-   * value and precisely why none of them reaches the suggestion list at all.
+   * `pressSequentially`, not `fill()`: the whole point of a type-then-pick spec
+   * is to go through the keystroke path. `fill()` sets the value in one shot,
+   * which is how every existing filter spec in the estate applies a value and
+   * precisely why none of them reaches the suggestion list at all.
    *
-   * The wait is on a real suggestion rather than on "some option", because the
-   * cell renders a single "No match in recent …" option whenever its own
-   * options request has not landed yet. That placeholder is a `CommandItem`
-   * like any other, so a caller waiting for a non-empty list would latch onto
-   * it and then assert against a list that was still loading — the tags cell
-   * does exactly this on a cold open, where its options arrive a beat after
-   * focus.
+   * "Real" excludes the single "No match in recent …" option the cell renders
+   * when its own options list is empty, which is both the still-loading state
+   * and the state a shed options request leaves behind. A caller waiting for
+   * merely a non-empty list would latch onto that placeholder and then assert
+   * against a list that had nothing in it.
    *
-   * Returns the settled suggestions so the caller can assert the whole set.
+   * Re-focuses the cell whenever it finds no list open at all: the list renders
+   * only while the input holds focus, and focus is lost to the popover's own
+   * repositioning and to re-renders while the options request is in flight.
+   * That is a wait on state rather than a retry of the typing — the draft is
+   * already in the cell, so focus alone reopens the list over it.
+   *
+   * Returns rather than asserts, so {@link suggestionsFor} can tell "not yet"
+   * from "not coming" and recover. Not called directly by specs.
    */
-  async typeIntoFilterChipCell(cell: Locator, text: string): Promise<string[]> {
-    return test.step(`Type "${text}" into a filter-chip autocomplete`, async () => {
-      await cell.click();
-      await cell.pressSequentially(text, { delay: 50 });
-      await expect
-        .poll(
-          async () => {
-            const suggestions = await this.readFilterChipSuggestions();
-            return suggestions.filter((s) => !s.startsWith('No match in recent')).length;
-          },
-          {
-            message: `the autocomplete to offer suggestions for "${text}"`,
-            timeout: 30_000,
-            intervals: [250, 500, 1_000],
-          },
-        )
-        .toBeGreaterThan(0);
-      return (await this.readFilterChipSuggestions()).filter(
+  private async typeAndAwaitSuggestions(
+    cell: Locator,
+    text: string,
+    timeoutMs: number,
+  ): Promise<string[]> {
+    const realSuggestions = async () =>
+      (await this.readFilterChipSuggestions()).filter(
         (s) => !s.startsWith('No match in recent'),
       );
+
+    await cell.click();
+    await cell.pressSequentially(text, { delay: 50 });
+
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const found = await realSuggestions();
+      if (found.length > 0) return found;
+      if (Date.now() >= deadline) return [];
+      if ((await this.page.getByRole('listbox').count()) === 0) {
+        await cell.focus().catch(() => {});
+      }
+      await this.page.waitForTimeout(500);
+    }
+  }
+
+  /**
+   * Open `chipId`, type `text` into its key or value autocomplete, and return
+   * the suggestions it offers.
+   *
+   * Recovers from a shed options read. Every one of these lists is built from a
+   * 100-row listing of the project's own rows — `GET /v1/private/traces` with a
+   * `tags is_not_empty` filter for the Tags chip, the error-type listing for
+   * Error type, the metadata paths read for Metadata — and those are rate
+   * limited per workspace. When one is refused, react-query leaves the cell
+   * with an empty options list and `isLoading` false, so the cell settles on its
+   * "No match in recent …" placeholder and no amount of further waiting changes
+   * anything. Observed on staging: the Tags cell holding the typed draft with
+   * that placeholder as its only option, indefinitely.
+   *
+   * So a lookup that produced nothing is re-tried over a reload, after a
+   * stand-off, exactly as {@link waitForReady} recovers a shed table read — and
+   * for the same reason it stands off first: on staging an immediate reload is
+   * shed again inside the same rate-limit window. The recovery is gated on the
+   * read actually having been shed, so an options list that legitimately has no
+   * match fails fast instead of spending three attempts proving it.
+   *
+   * `alreadyOpen` is for the chip that the "All filters" manager has just pinned
+   * and therefore opened: clicking its trigger again is a fight (see
+   * {@link waitForFilterChipOpen}). Only honoured on the first attempt — after
+   * a reload the chip is closed like any other.
+   */
+  async suggestionsFor(
+    chipId: string,
+    cellKind: 'key' | 'value',
+    text: string,
+    opts: { alreadyOpen?: boolean; rowIndex?: number } = {},
+  ): Promise<string[]> {
+    return test.step(`Read the "${chipId}" autocomplete's suggestions for "${text}"`, async () => {
+      const attempts = 3;
+      const standoffMs = [5_000, 15_000];
+      for (let attempt = 1; attempt <= attempts; attempt++) {
+        if (attempt === 1 && opts.alreadyOpen) {
+          await this.waitForFilterChipOpen(chipId);
+        } else {
+          await this.openFilterChip(chipId);
+        }
+
+        const cell =
+          cellKind === 'key'
+            ? this.filterChipKeyInput(opts.rowIndex)
+            : this.filterChipValueInput(opts.rowIndex);
+        const suggestions = await this.typeAndAwaitSuggestions(cell, text, 30_000);
+        if (suggestions.length > 0) return suggestions;
+
+        if (attempt === attempts || !(await this.listReadWasShed())) {
+          throw new Error(
+            `LogsPage.suggestionsFor: the "${chipId}" chip's ${cellKind} autocomplete offered no ` +
+              `suggestion for "${text}" after ${attempt} attempt(s). Its options list is empty, ` +
+              'which is either a project with no such values or an options read this run never ' +
+              'got an answer to — the page requests made since the last load say which.',
+          );
+        }
+
+        await this.page.waitForTimeout(standoffMs[Math.min(attempt - 1, standoffMs.length - 1)]);
+        await this.page.reload();
+        await expect(
+          this.filterChipManagerTrigger,
+          'the chip bar comes back after the reload',
+        ).toBeVisible({ timeout: 60_000 });
+      }
+      // Unreachable: the loop either returns or throws.
+      throw new Error('LogsPage.suggestionsFor: exhausted attempts without a verdict');
     });
   }
 

@@ -69,6 +69,13 @@ test.describe(
   'Logs filter chips — typing into an autocomplete and picking a suggestion',
   { tag: ['@t2-cuj', '@area:traces'] },
   () => {
+    // Three chips, each opened, typed into and picked from, and each waiting on
+    // its own options request. The Error type chip's is a 100-row trace read —
+    // the release exploration's first pass at it read zero suggestions purely
+    // because it had not waited long enough — so on a loaded shared workspace
+    // the sum of these waits can outrun the default per-test budget.
+    test.slow();
+
     test(
       'a picked metadata key, tag and error type each file the picked value rather than the typed fragment',
       { tag: ['@cap:traces.filter-traces'] },
@@ -108,9 +115,7 @@ test.describe(
         });
 
         await test.step('The Metadata chip suggests both keys sharing the typed prefix, and only those', async () => {
-          await logs.openFilterChip('metadata');
-          const keyCell = logs.filterChipKeyInput();
-          const suggestions = await logs.typeIntoFilterChipCell(keyCell, 'cujze');
+          const suggestions = await logs.suggestionsFor('metadata', 'key', 'cujze');
           // Sorted on both sides: the claim is which keys are offered, not the
           // order the paths endpoint happened to return them in. `cujzone` is
           // the discriminator — it is a seeded key that does NOT share the
@@ -176,11 +181,7 @@ test.describe(
         });
 
         await test.step('The Tags chip suggests both tags sharing the typed prefix, and picking one files that tag', async () => {
-          await logs.openFilterChip('tags');
-          const suggestions = await logs.typeIntoFilterChipCell(
-            logs.filterChipValueInput(),
-            'cujtagze',
-          );
+          const suggestions = await logs.suggestionsFor('tags', 'value', 'cujtagze');
           expect(
             [...suggestions].sort(),
             'the tag list narrows to exactly the tags sharing the typed prefix',
@@ -234,11 +235,12 @@ test.describe(
             'pinning the chip records it in the stored pin list',
           ).toContain('error_type');
 
-          await logs.openFilterChip('error_type');
-          const suggestions = await logs.typeIntoFilterChipCell(
-            logs.filterChipValueInput(),
-            'Cuj',
-          );
+          // `alreadyOpen`: pinning from the manager has already opened the chip,
+          // and clicking its trigger again is a fight — see
+          // `waitForFilterChipOpen` for what that looks like when it loses.
+          const suggestions = await logs.suggestionsFor('error_type', 'value', 'Cuj', {
+            alreadyOpen: true,
+          });
           // Both seeded types share this prefix, so the list is not narrowed by
           // it — which is the point: the fragment is a perfectly valid
           // `contains` filter here, and the ONLY thing separating it from the
