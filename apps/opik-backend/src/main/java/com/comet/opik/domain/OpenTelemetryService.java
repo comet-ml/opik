@@ -456,15 +456,15 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             }
             List<SpanKey> walked = new ArrayList<>();
             Optional<String> projectName = Optional.empty();
-            Optional<SpanKey> ancestorKey = Optional.of(SpanKey.of(span));
-            while (ancestorKey.isPresent() && walked.size() <= spansById.size()) {
-                var resolved = resolvedProjects.get(ancestorKey.get());
+            Optional<SpanKey> walkKey = Optional.of(SpanKey.of(span));
+            while (walkKey.isPresent() && walked.size() <= spansById.size()) {
+                var resolved = resolvedProjects.get(walkKey.get());
                 if (resolved != null) {
                     projectName = resolved;
                     break;
                 }
-                walked.add(ancestorKey.get());
-                ancestorKey = Optional.ofNullable(spansById.get(ancestorKey.get())).flatMap(SpanKey::parentOf);
+                walked.add(walkKey.get());
+                walkKey = Optional.ofNullable(spansById.get(walkKey.get())).flatMap(SpanKey::parentOf);
             }
             for (var key : walked) {
                 resolvedProjects.put(key, projectName);
