@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PermissionsProvider } from "@/contexts/PermissionsContext";
 import { TooltipProvider } from "@/ui/tooltip";
@@ -18,9 +18,33 @@ vi.mock("@/api/guardrail-policies/useGuardrailPolicyUpdateMutation", () => ({
   default: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("@/ui/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
-// The toggle is read through a query the panel does not own; here the deployment has no fine-tuning.
+
+const mocks = vi.hoisted(() => ({ fineTuningEnabled: false }));
+const MODEL = {
+  id: "m-1",
+  name: "chat-put-downs",
+  config: { prompt: "Does this message put down another player?" },
+  serving_run: { id: "r-1" },
+};
+
+// The toggle is read through a query the panel does not own.
 vi.mock("@/api/guardrail-policies/useGuardrailsFineTuningEnabled", () => ({
-  default: () => ({ isEnabled: false, isLoaded: true }),
+  default: () => ({ isEnabled: mocks.fineTuningEnabled, isLoaded: true }),
+}));
+vi.mock("@/api/guardrail-models/useGuardrailModelsList", () => ({
+  default: () => ({
+    data: { content: [MODEL] },
+    isPending: false,
+    isError: false,
+    isSuccess: true,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("@/api/guardrail-models/useGuardrailModelById", () => ({
+  default: () => ({ data: undefined, error: null }),
+}));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
 }));
 
 const POLICY: GuardrailPolicy = {
@@ -63,6 +87,10 @@ const pressEscape = () =>
   fireEvent.keyDown(document, { key: "Escape", code: "Escape" });
 
 describe("GuardrailPolicyPanel", () => {
+  beforeEach(() => {
+    mocks.fineTuningEnabled = false;
+  });
+
   it("submits the form of its own panel when another panel is open too", () => {
     render(
       <PermissionsProvider value={DEFAULT_PERMISSIONS}>
@@ -102,6 +130,36 @@ describe("GuardrailPolicyPanel", () => {
     pressEscape();
 
     expect(setOpen).toHaveBeenCalledWith(false);
+  });
+
+  it("with fine-tuning, shows Opik's model and its prompt for a prompt rule", () => {
+    mocks.fineTuningEnabled = true;
+    renderEditPanel({
+      ...POLICY,
+      rules: [
+        { type: GuardrailTypes.CUSTOM_CLASSIFIER, config: { prompt: "Spam?" } },
+      ],
+    });
+
+    expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent(
+      "Opik's model",
+    );
+    expect(screen.getByLabelText("What to flag")).toHaveValue("Spam?");
+  });
+
+  it("with fine-tuning, shows the fine-tuned model and no prompt to write for a model rule", () => {
+    mocks.fineTuningEnabled = true;
+    renderEditPanel({
+      ...POLICY,
+      rules: [
+        { type: GuardrailTypes.CUSTOM_CLASSIFIER, config: { model_id: "m-1" } },
+      ],
+    });
+
+    expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent(
+      "chat-put-downs",
+    );
+    expect(screen.queryByLabelText("What to flag")).toBeNull();
   });
 
   it("stays open on Escape while there are unsaved changes", () => {

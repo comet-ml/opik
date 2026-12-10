@@ -32,13 +32,13 @@ Both are small language models that Opik hosts, so with a short question a custo
   <Step title="Switch on the rule">
     Open a [policy](/guardrails/policies) and switch on **Custom classifier**.
   </Step>
-  <Step title="Choose what judges the text">
-    Under **Judged by**, pick **Opik's model** to ask your question with no training, or **A fine-tuned model** to use one you [fine-tuned](#fine-tune-a-model). The choice appears when fine-tuning is enabled for your deployment.
+  <Step title="Choose the model">
+    Under **Model**, keep **Opik's model** to ask your question with no training, or pick a model you [fine-tuned](#fine-tune-a-model): the list shows the ones that finished training. The choice appears when fine-tuning is enabled for your deployment.
   </Step>
-  <Step title="Write the question, or pick the model">
+  <Step title="Write the question">
     For Opik's model, write **What to flag**: a yes-or-no question about the text, where "yes" fails the check. For example: "Does the text promise a refund or a discount the company does not offer?"
 
-    For a fine-tuned model, pick it from the list. It is asked with its own question, the one it was trained with.
+    A fine-tuned model is asked with its own question, the one it was trained with.
   </Step>
 </Steps>
 

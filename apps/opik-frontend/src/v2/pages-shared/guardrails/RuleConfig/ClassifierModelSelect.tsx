@@ -10,7 +10,9 @@ import { ListAction } from "@/ui/list-action";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectSeparator,
   SelectTrigger,
   SelectValue,
@@ -30,16 +32,17 @@ import {
 } from "@/v2/constants/guardrails";
 
 const MODELS_PAGE_SIZE = 1000;
+// Model ids are UUIDs, so this never names a fine-tuned model; the rule stores it as no model id.
+const OPIK_MODEL_VALUE = "opik";
 
 type ClassifierModelSelectProps = {
   value: string;
-  error?: string;
   onChange: (value: string) => void;
 };
 
 const ClassifierModelSelect: React.FunctionComponent<
   ClassifierModelSelectProps
-> = ({ value, error, onChange }) => {
+> = ({ value, onChange }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
 
   const triggerId = useId();
@@ -87,55 +90,69 @@ const ClassifierModelSelect: React.FunctionComponent<
 
   return (
     <div className="grid w-full gap-1">
-      <Label htmlFor={triggerId}>Fine-tuned model</Label>
+      <Label htmlFor={triggerId}>Model</Label>
       <Select
-        value={value}
-        onValueChange={onChange}
+        value={value || OPIK_MODEL_VALUE}
+        onValueChange={(next) =>
+          onChange(next === OPIK_MODEL_VALUE ? "" : next)
+        }
         onOpenChange={handleOpenChange}
       >
         <SelectTrigger
           id={triggerId}
-          className={cn((error || isUnavailable) && FORM_ERROR_FIELD_CLASS)}
+          className={cn(isUnavailable && FORM_ERROR_FIELD_CLASS)}
         >
-          <SelectValue placeholder="Select a model" />
+          <SelectValue />
         </SelectTrigger>
         <SelectContent className="p-0">
           <div className="flex flex-col">
             <div className="flex-1 overflow-y-auto py-1">
-              {isPending ? (
-                <div className="comet-body-s px-3 py-2 text-muted-slate">
-                  Loading models…
-                </div>
-              ) : isError ? (
-                <div className="comet-body-s px-3 py-2 text-muted-slate">
-                  Models could not be loaded.{" "}
-                  <button
-                    type="button"
-                    className="text-primary hover:underline"
-                    onClick={() => refetch()}
-                  >
-                    Try again
-                  </button>
-                </div>
-              ) : (
-                options.length === 0 && (
-                  <div className="comet-body-s px-3 py-2 text-muted-slate">
-                    No model is ready yet.
+              <SelectItem
+                value={OPIK_MODEL_VALUE}
+                description="Asks the prompt you write, with no training"
+              >
+                Opik&apos;s model
+              </SelectItem>
+              <SelectSeparator />
+              <SelectGroup>
+                <SelectLabel className="comet-body-xs-accented px-3 text-light-slate">
+                  Fine-tuned models
+                </SelectLabel>
+                {isPending ? (
+                  <div className="comet-body-s px-3 py-1.5 text-muted-slate">
+                    Loading models…
                   </div>
-                )
-              )}
-              {options.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  <div className="flex items-center gap-2">
-                    <span className="truncate">{option.label}</span>
-                    {option.unavailable && (
-                      <Tag size="sm" variant="red">
-                        Unavailable
-                      </Tag>
-                    )}
+                ) : isError ? (
+                  <div className="comet-body-s px-3 py-1.5 text-muted-slate">
+                    Models could not be loaded.{" "}
+                    <button
+                      type="button"
+                      className="text-primary hover:underline"
+                      onClick={() => refetch()}
+                    >
+                      Try again
+                    </button>
                   </div>
-                </SelectItem>
-              ))}
+                ) : (
+                  options.length === 0 && (
+                    <div className="comet-body-s px-3 py-1.5 text-muted-slate">
+                      None has finished training yet.
+                    </div>
+                  )
+                )}
+                {options.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    <div className="flex items-center gap-2">
+                      <span className="truncate">{option.label}</span>
+                      {option.unavailable && (
+                        <Tag size="sm" variant="red">
+                          Unavailable
+                        </Tag>
+                      )}
+                    </div>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             </div>
             <SelectSeparator />
             {/* A new browser tab: the policy being edited here is unsaved, and fine-tuning a model
@@ -173,9 +190,7 @@ const ClassifierModelSelect: React.FunctionComponent<
           </Description>
         </div>
       )}
-      {error ? (
-        <FormErrorSkeleton>{error}</FormErrorSkeleton>
-      ) : isUnavailable ? (
+      {isUnavailable && (
         <FormErrorSkeleton>
           {savedModel
             ? "This model has no completed run; pick another one."
@@ -183,10 +198,6 @@ const ClassifierModelSelect: React.FunctionComponent<
               ? "This model was deleted; pick another one."
               : "This model is not available; pick another one."}
         </FormErrorSkeleton>
-      ) : (
-        <Description>
-          Only ready models, with a completed run, are listed.
-        </Description>
       )}
     </div>
   );
