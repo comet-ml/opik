@@ -1891,6 +1891,40 @@ describe("CostCenterTab", () => {
       expect(screen.getByLabelText("Provider")).toHaveValue("");
     });
 
+    it("fills in the target provider of a picked alias target that only one provider prices", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      const pricedLike = screen.getByLabelText("Priced like");
+      fireEvent.focus(pricedLike);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+
+      expect(pricedLike).toHaveValue("gpt-4o-mini");
+      expect(screen.getByLabelText("On provider")).toHaveValue("openai");
+    });
+
+    it("leaves the target provider empty for a picked alias target that several providers price", async () => {
+      catalogState.current = catalogOf(3, CATALOG.entries.slice(0, 3), [
+        ...DEFAULTS,
+        defaultEntry("gpt-4o-mini", "azure", GPT_4O_MINI_BUILT_IN),
+      ]);
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      const pricedLike = screen.getByLabelText("Priced like");
+      fireEvent.focus(pricedLike);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+
+      expect(pricedLike).toHaveValue("gpt-4o-mini");
+      expect(screen.getByLabelText("On provider")).toHaveValue("");
+    });
+
     it("says an unlisted alias target is checked for a price", async () => {
       renderTab(ADMIN);
 
@@ -1995,7 +2029,7 @@ describe("CostCenterTab", () => {
         expect.objectContaining({
           model: "team-gpt",
           kind: "alias",
-          alias_of: { model: "gpt-4o", provider: "" },
+          alias_of: { model: "gpt-4o", provider: "openai" },
         }),
       );
     });
