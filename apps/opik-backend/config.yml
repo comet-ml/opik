@@ -941,7 +941,7 @@ rateLimit:
       # Description: User facing bucket name
       userFacingBucketName: analytics_queries
       # Description: Rate limit error message
-      errorMessage: "You have exceeded the rate limit for analytics queries in this workspace. Please try again later."
+      errorMessage: "You have exceeded the rate limit for analytics queries and saved chart queries in this workspace. Please try again later."
     getSpans:
       # Default: 30
       # Description: how many getSpansByProject queries are allowed per workspace in the specified time bucket

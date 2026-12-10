@@ -7,6 +7,11 @@ import com.comet.opik.infrastructure.DatabaseAnalyticsReadOnlyFreeFormSqlConfig;
 import com.comet.opik.infrastructure.FreeFormSqlPostRunCheckConfig;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.WebApplicationException;
@@ -468,6 +473,31 @@ class FreeFormSqlQueryServiceTest {
                 .satisfies(error -> assertThat(((WebApplicationException) error).getResponse().getEntity())
                         .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.SCALAR_SUBQUERY_MESSAGE
                                 .formatted("spans")))));
+        verify(dao).explainQueryTree(FreeFormSqlAccount.EXTENDED, WORKSPACE, FreeFormSqlQueryDAO.PROJECT_ID_ALL, QUERY);
+    }
+
+    @Test
+    @DisplayName("the duration histogram tags a run as operation=run and a save check as operation=save")
+    void durationTaggedByOperation() {
+        var reader = InMemoryMetricReader.create();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build()).build());
+        try {
+            givenClickHouseReturnsOneRow();
+
+            service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join();
+            service.validate(FreeFormSqlAccount.EXTENDED, WORKSPACE, null, QUERY).join();
+
+            assertThat(reader.collectAllMetrics().stream()
+                    .filter(metric -> metric.getName()
+                            .equals(FreeFormSqlQueryService.METRIC_NAMESPACE + ".duration"))
+                    .flatMap(metric -> metric.getHistogramData().getPoints().stream())
+                    .map(point -> point.getAttributes().get(AttributeKey.stringKey("operation"))))
+                    .containsExactlyInAnyOrder("run", "save");
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
     }
 
     @Test

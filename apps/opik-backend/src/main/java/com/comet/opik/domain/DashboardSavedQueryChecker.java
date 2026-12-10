@@ -24,6 +24,6 @@ public class DashboardSavedQueryChecker {
     @RateLimited(value = "analyticsQueries:{workspaceId}", shouldAffectWorkspaceLimit = false, shouldAffectUserGeneralLimit = false)
     public CompletableFuture<Void> validate(@NonNull String workspaceId, @Nullable UUID projectId,
             @NonNull String sql) {
-        return freeFormSqlQueryService.validate(FreeFormSqlAccount.EXTENDED, workspaceId, projectId, sql);
+        return freeFormSqlQueryService.validate(DashboardWidgetQueryRunner.ACCOUNT, workspaceId, projectId, sql);
     }
 }

@@ -80,7 +80,7 @@ class AnalyticsQueriesPublicResourceTest {
     // Per workspace. Above what workspace A spends across this class, so only the rate-limit test reaches it.
     private static final int RATE_LIMIT = 20;
     private static final String RATE_LIMIT_BUCKET = "analyticsQueries";
-    private static final String RATE_LIMIT_MESSAGE = "You have exceeded the rate limit for analytics queries in this workspace. Please try again later.";
+    static final String RATE_LIMIT_MESSAGE = "You have exceeded the rate limit for analytics queries in this workspace. Please try again later.";
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();

@@ -18,6 +18,7 @@ import com.comet.opik.domain.FreeFormSqlConcurrencyLimiter;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.RateLimitConfig.LimitConfig;
+import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.podam.PodamFactoryUtils;
@@ -27,6 +28,7 @@ import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.client.WebTarget;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
+import org.apache.hc.core5.http.HttpStatus;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -90,7 +92,8 @@ class DashboardSavedQueriesPublicResourceTest {
     // Per workspace, shared by save and run. Above what workspace A spends across this class, so only the rate-limit
     // test reaches it.
     private static final int RATE_LIMIT = 20;
-    private static final String RATE_LIMIT_MESSAGE = "You have exceeded the rate limit for analytics queries in this workspace. Please try again later.";
+    // The analytics-queries bucket is shared with AnalyticsQueriesPublicResourceTest's endpoint.
+    private static final String RATE_LIMIT_MESSAGE = AnalyticsQueriesPublicResourceTest.RATE_LIMIT_MESSAGE;
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
@@ -236,12 +239,13 @@ class DashboardSavedQueriesPublicResourceTest {
     }
 
     @Test
-    @DisplayName("a query that is too long fails request validation with 422")
+    @DisplayName("a query one character over the limit fails request validation with 422 naming sql")
     void saveDashboardQuery__whenTooLong__thenUnprocessable() {
-        var sql = WINDOWED_QUERY + " ".repeat(DashboardSavedQuery.MAX_SQL_LENGTH);
+        var sql = WINDOWED_QUERY + " ".repeat(DashboardSavedQuery.MAX_SQL_LENGTH + 1 - WINDOWED_QUERY.length());
 
         try (var response = callSave(sql, null, API_KEY_A, WORKSPACE_NAME_A)) {
-            assertThat(response.getStatus()).isEqualTo(422);
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+            assertThat(response.readEntity(ErrorMessage.class).errors()).singleElement().asString().contains("sql");
         }
     }
 
@@ -313,6 +317,21 @@ class DashboardSavedQueriesPublicResourceTest {
     }
 
     @Test
+    @DisplayName("a redacted caller is refused reading with 403, since the SQL may be written from unmasked data")
+    void getDashboardQuery__whenCallerRedacted__thenForbidden() {
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspaceWithPermissions(wireMock.server(), apiKey, workspaceName,
+                UUID.randomUUID().toString(), USER, List.of());
+
+        try (var response = callGet(UUID.randomUUID(), apiKey, workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(Response.Status.FORBIDDEN.getStatusCode());
+            assertThat(response.readEntity(String.class))
+                    .contains(WorkspaceUserPermission.ORIGINAL_DATA_VIEW.getValue());
+        }
+    }
+
+    @Test
     @DisplayName("a caller without dashboard view is refused reading with 403")
     void getDashboardQuery__whenDashboardViewDenied__thenForbidden() {
         String apiKey = UUID.randomUUID().toString();
@@ -326,15 +345,17 @@ class DashboardSavedQueriesPublicResourceTest {
     }
 
     @Test
-    @DisplayName("saves spend the run endpoint's per-workspace budget: once saves use it up, a run gets 429")
+    @DisplayName("saves spend the run endpoint's per-workspace budget: once saves use it up, a run gets 429 and a read still works")
     void saveDashboardQuery__whenAnalyticsQueriesBudgetSpent__thenSaveAndRunTooManyRequests() {
         String apiKey = UUID.randomUUID().toString();
         String workspaceName = UUID.randomUUID().toString();
         mockOriginalDataViewer(apiKey, workspaceName, UUID.randomUUID().toString());
 
+        UUID queryId = null;
         for (int i = 0; i < RATE_LIMIT; i++) {
             try (var response = callSave(WINDOWED_QUERY, null, apiKey, workspaceName)) {
                 assertThat(response.getStatus()).isEqualTo(Response.Status.CREATED.getStatusCode());
+                queryId = response.readEntity(DashboardSavedQuery.class).id();
             }
         }
         try (var response = callSave(WINDOWED_QUERY, null, apiKey, workspaceName)) {
@@ -346,10 +367,13 @@ class DashboardSavedQueriesPublicResourceTest {
             assertThat(response.getStatus()).isEqualTo(Response.Status.TOO_MANY_REQUESTS.getStatusCode());
             assertThat(response.readEntity(String.class)).contains(RATE_LIMIT_MESSAGE);
         }
+        try (var response = callGet(queryId, apiKey, workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(Response.Status.OK.getStatusCode());
+        }
     }
 
     @Test
-    @DisplayName("with every workspace slot taken, save returns 429 with Retry-After, and saves once a slot is freed")
+    @DisplayName("with every workspace slot taken, save returns 429 with Retry-After without spending the rate budget, and saves once a slot is freed")
     void saveDashboardQuery__whenWorkspaceSlotsTaken__thenTooManyRequestsUntilOneFrees() {
         var lock = FreeFormSqlConcurrencyLimiter.slotLock(WORKSPACE_ID_C, FreeFormSqlConcurrencyLimiter.Pool.PUBLIC,
                 MAX_CONCURRENT_QUERIES);
@@ -370,6 +394,9 @@ class DashboardSavedQueriesPublicResourceTest {
 
         try (var response = callSave(WINDOWED_QUERY, null, API_KEY_C, WORKSPACE_NAME_C)) {
             assertThat(response.getStatus()).isEqualTo(Response.Status.CREATED.getStatusCode());
+            // Only this save spent the budget: the one refused for want of a slot did not.
+            assertThat(response.getHeaderString(RequestContext.REMAINING_LIMIT.formatted("Analytics-Queries")))
+                    .isEqualTo(String.valueOf(RATE_LIMIT - 1));
         }
         lockService.releaseSlot(lock, permits.getLast()).block();
     }

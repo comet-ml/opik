@@ -85,7 +85,8 @@ public class FreeFormSqlQueryService {
 
     /**
      * The terminal outcome of a query, carrying its {@code (result, reason)} metric tags. The duration histogram is
-     * tagged with these and its per-tag count is the query counter, so no separate counters are needed.
+     * tagged with these and with the operation; its count filtered on {@code operation=run} is the query count, so no
+     * separate counters are needed.
      */
     private enum Outcome {
         SUCCESS("success", "none"),
@@ -219,7 +220,7 @@ public class FreeFormSqlQueryService {
         this.duration = meter
                 .histogramBuilder("%s.duration".formatted(METRIC_NAMESPACE))
                 .setDescription(
-                        "Duration of a single free-form SQL query or save check, tagged by result, reason and operation; its count is also the query counter")
+                        "Duration of a single free-form SQL query or save check, tagged by result, reason and operation; its count filtered on operation=run is the query count")
                 .setUnit("ms")
                 .ofLongs()
                 .build();
@@ -250,10 +251,6 @@ public class FreeFormSqlQueryService {
         SCALAR_READ("scalar_read");
 
         private final String tag;
-    }
-
-    private void count(CheckOutcome outcome, FreeFormSqlAccount account) {
-        count(outcome, account, Operation.RUN);
     }
 
     private void count(CheckOutcome outcome, FreeFormSqlAccount account, Operation operation) {
@@ -425,14 +422,14 @@ public class FreeFormSqlQueryService {
                         if (error != null) {
                             log.warn("Free-form SQL post-run policy check could not run for query '{}'", queryId,
                                     error);
-                            count(CheckOutcome.CHECK_FAILED, account);
+                            count(CheckOutcome.CHECK_FAILED, account, Operation.RUN);
                         } else {
-                            count(outcome, account);
+                            count(outcome, account, Operation.RUN);
                         }
                     });
         } catch (RuntimeException e) {
             log.warn("Free-form SQL post-run policy check could not start for query '{}'", queryId, e);
-            count(CheckOutcome.CHECK_FAILED, account);
+            count(CheckOutcome.CHECK_FAILED, account, Operation.RUN);
         }
     }
 
@@ -441,7 +438,7 @@ public class FreeFormSqlQueryService {
             String query, String queryId, FreeFormSqlSubqueries.SubqueryReads subqueryReads, Call call) {
         return check(account, workspaceId, projectScope, query, queryId, subqueryReads).handle((outcome, error) -> {
             if (error != null) {
-                count(CheckOutcome.CHECK_FAILED, account);
+                count(CheckOutcome.CHECK_FAILED, account, call.operation());
                 // The check's own queries count against the account's concurrency cap, like the query did.
                 if (isTooManySimultaneousQueries(error)) {
                     throw busy(call, error);
@@ -450,7 +447,7 @@ public class FreeFormSqlQueryService {
                 throw fail(Outcome.POLICY_CHECK_FAILED, call, Response.Status.SERVICE_UNAVAILABLE,
                         "Query result withheld: its scope could not be verified");
             }
-            count(outcome, account);
+            count(outcome, account, call.operation());
             if (outcome != CheckOutcome.VERIFIED) {
                 throw fail(Outcome.POLICY_UNVERIFIED, call, Response.Status.INTERNAL_SERVER_ERROR,
                         "Query result withheld: its scope could not be verified; this has been reported");

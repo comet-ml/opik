@@ -89,12 +89,13 @@ class DashboardSavedQueryServiceImpl implements DashboardSavedQueryService {
      * bound. Any bound dates do, as the checks look at the query's shape, not its rows.
      */
     private void validate(String workspaceId, DashboardSavedQuery query, boolean inWorkspaceSlot) {
-        String sql = DashboardWidgetQueryServiceImpl.bindWindow(query.sql(), Instant.EPOCH, Instant.EPOCH);
+        String sql = DashboardWidgetQueryRunner.bindWindow(query.sql(), Instant.EPOCH, Instant.EPOCH);
         try {
             (inWorkspaceSlot
                     ? concurrencyLimiter.run(workspaceId, FreeFormSqlConcurrencyLimiter.Pool.PUBLIC,
                             () -> checker.validate(workspaceId, query.projectId(), sql))
-                    : freeFormSqlQueryService.validate(FreeFormSqlAccount.EXTENDED, workspaceId, query.projectId(),
+                    : freeFormSqlQueryService.validate(DashboardWidgetQueryRunner.ACCOUNT, workspaceId,
+                            query.projectId(),
                             sql))
                     .join();
         } catch (CompletionException e) {
