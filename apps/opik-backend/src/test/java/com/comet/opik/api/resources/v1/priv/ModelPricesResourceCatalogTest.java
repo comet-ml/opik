@@ -5,6 +5,7 @@ import com.comet.opik.api.modelprice.CustomModelPriceCatalogEntry;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalogType;
 import com.comet.opik.api.modelprice.CustomModelPriceList;
 import com.comet.opik.api.modelprice.CustomModelPriceRates;
+import com.comet.opik.api.modelprice.CustomModelPriceRowRef;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
@@ -111,6 +112,10 @@ class ModelPricesResourceCatalogTest {
                 .build();
     }
 
+    private static CustomModelPriceRowRef rowRef(String model, String provider) {
+        return CustomModelPriceRowRef.builder().model(model).provider(provider).build();
+    }
+
     private static ObjectNode fixed(String model, String provider, Map<String, String> prices) {
         var node = JsonUtils.createObjectNode().put("model", model).put("provider", provider).put("kind", "fixed");
         prices.forEach(node::put);
@@ -208,7 +213,7 @@ class ModelPricesResourceCatalogTest {
                         .mode("chat")
                         .builtIn(GPT_4O_RATES)
                         .prices(rates("2", "10", "1.25", null)))))
-                .doesNotContain(GPT_4O_DEFAULT);
+                .noneMatch(ModelPricesResourceCatalogTest::isGpt4oOnOpenaiDefault);
     }
 
     @Test
@@ -272,17 +277,31 @@ class ModelPricesResourceCatalogTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"openai", ""})
-    void aliasNamedLikeABuiltInModelReplacesItsDefaultAndCarriesItsBuiltInPrice(String provider) {
+    void aliasNamedLikeABuiltInModelCarriesItsBuiltInPrice(String provider) {
         replace(List.of(alias("gpt-4o", provider, "gpt-4o-mini", "openai")));
 
-        var catalog = catalog();
+        var aliasEntry = catalog().entries().getFirst();
 
-        var aliasEntry = catalog.entries().getFirst();
         assertThat(aliasEntry.type()).isEqualTo(CustomModelPriceCatalogType.ALIAS);
         assertThat(aliasEntry.builtIn()).isEqualTo(GPT_4O_RATES);
         assertThat(aliasEntry.mode()).isEqualTo("chat");
-        assertThat(catalog.entries()).noneMatch(entry -> entry.type() == CustomModelPriceCatalogType.DEFAULT
-                && "gpt-4o".equals(entry.model()) && "openai".equals(entry.provider()));
+    }
+
+    @Test
+    void aliasNamedLikeABuiltInModelUnderItsProviderReplacesItsDefault() {
+        replace(List.of(alias("gpt-4o", "openai", "gpt-4o-mini", "openai")));
+
+        assertThat(catalog().entries()).noneMatch(ModelPricesResourceCatalogTest::isGpt4oOnOpenaiDefault);
+    }
+
+    @Test
+    void aliasNamedLikeABuiltInModelWithoutAProviderKeepsItsDefaultPricedByTheAlias() {
+        replace(List.of(alias("gpt-4o", "", "gpt-4o-mini", "openai")));
+
+        assertThat(catalog().entries()).contains(GPT_4O_DEFAULT.toBuilder()
+                .prices(rates("0.15", "0.6", "0.075", null))
+                .pricedBy(rowRef("gpt-4o", ""))
+                .build());
     }
 
     @Test
@@ -291,7 +310,28 @@ class ModelPricesResourceCatalogTest {
 
         assertThat(catalog().entries()).contains(GPT_4O_DEFAULT.toBuilder()
                 .prices(rates("2", "10", "1.25", null))
+                .pricedBy(rowRef("gpt-4o", ""))
                 .build());
+    }
+
+    @Test
+    void rowWithoutAProviderSettingEveryRateKeepsTheDefaultsItTakesAndTheirBuiltInPrices() {
+        var everyRate = Map.of("input_price", "1", "output_price", "4", "cache_read_price", "0.5",
+                "cache_write_price", "2");
+        replace(List.of(fixed("gpt-4o", "", everyRate)));
+
+        assertThat(catalog().entries())
+                .contains(GPT_4O_DEFAULT.toBuilder()
+                        .prices(rates("1", "4", "0.5", "2"))
+                        .pricedBy(rowRef("gpt-4o", ""))
+                        .build())
+                .anySatisfy(entry -> {
+                    assertThat(entry.model()).isEqualTo("azure/gpt-4o");
+                    assertThat(entry.provider()).isEqualTo("azure");
+                    assertThat(entry.type()).isEqualTo(CustomModelPriceCatalogType.DEFAULT);
+                    assertThat(entry.builtIn()).isNotNull();
+                    assertThat(entry.pricedBy()).isEqualTo(rowRef("gpt-4o", ""));
+                });
     }
 
     @Test
@@ -304,25 +344,39 @@ class ModelPricesResourceCatalogTest {
                     assertThat(entry.type()).isEqualTo(CustomModelPriceCatalogType.DEFAULT);
                     assertThat(entry.builtIn()).isEqualTo(rates("5", "15", null, null));
                     assertThat(entry.prices()).isEqualTo(rates("2", "15", null, null));
-                })
-                .noneMatch(ModelPricesResourceCatalogTest::isDatedGpt4oDefault);
+                    assertThat(entry.pricedBy()).isEqualTo(rowRef("gpt-4o", "openai"));
+                });
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"fixed", "alias"})
-    void rowNamedLikeABuiltInModelAlsoReplacesTheDatedModelsWhoseSpansItTakes(String kind) {
+    void rowNamedLikeABuiltInModelKeepsTheDatedModelsWhoseSpansItTakesPricedByIt(String kind) {
         replace(List.of());
-        assertThat(catalog().entries()).anyMatch(ModelPricesResourceCatalogTest::isDatedGpt4oDefault);
+        assertThat(datedGpt4oDefault().pricedBy()).isNull();
 
         replace(List.of("fixed".equals(kind)
                 ? fixed("gpt-4o", "openai", Map.of("input_price", "2.00"))
                 : alias("gpt-4o", "openai", "gpt-4o-mini", "openai")));
 
-        assertThat(catalog().entries()).noneMatch(ModelPricesResourceCatalogTest::isDatedGpt4oDefault);
+        var dated = datedGpt4oDefault();
+        assertThat(dated.builtIn()).isEqualTo(GPT_4O_RATES);
+        assertThat(dated.prices()).isEqualTo("fixed".equals(kind)
+                ? rates("2", "10", "1.25", null)
+                : rates("0.15", "0.6", "0.075", null));
+        assertThat(dated.pricedBy()).isEqualTo(rowRef("gpt-4o", "openai"));
     }
 
-    private static boolean isDatedGpt4oDefault(CustomModelPriceCatalogEntry entry) {
-        return entry.type() == CustomModelPriceCatalogType.DEFAULT && "gpt-4o-2024-08-06".equals(entry.model());
+    private CustomModelPriceCatalogEntry datedGpt4oDefault() {
+        return catalog().entries().stream()
+                .filter(entry -> entry.type() == CustomModelPriceCatalogType.DEFAULT
+                        && "gpt-4o-2024-08-06".equals(entry.model()))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static boolean isGpt4oOnOpenaiDefault(CustomModelPriceCatalogEntry entry) {
+        return entry.type() == CustomModelPriceCatalogType.DEFAULT && "gpt-4o".equals(entry.model())
+                && "openai".equals(entry.provider());
     }
 
     @Test
@@ -333,7 +387,7 @@ class ModelPricesResourceCatalogTest {
                 """
                         {"model": "%s", "provider": "openai", "type": "custom", "mode": null, "built_in": null,
                          "prices": {"input_price": "1", "output_price": null, "cache_read_price": null, "cache_write_price": null},
-                         "alias_prices": null}
+                         "alias_prices": null, "priced_by": null}
                         """
                         .formatted(model));
         expected.set("row", getJson("").get("rows").get(0));

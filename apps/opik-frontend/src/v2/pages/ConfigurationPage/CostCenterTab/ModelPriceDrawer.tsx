@@ -62,14 +62,15 @@ import {
   rebaseValues,
   replaceOne,
   soleBuiltInProviderOf,
+  describePricedBy,
   validateRow,
 } from "@/lib/model-prices";
-import { TYPE_TAG_VARIANT } from "@/shared/CostBreakdown/format";
+import { typeTagVariantOf } from "@/shared/CostBreakdown/format";
 import {
   DELETE_MODEL_LABEL,
   RESTORE_DEFAULTS_LABEL,
-  TYPE_DESCRIPTIONS,
   providerIconOf,
+  typeDescriptionOf,
 } from "./format";
 import useSaveModelPrices, {
   SAVE_FAILURE_TITLE,
@@ -297,6 +298,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     : builtIn
       ? "override"
       : "custom";
+  const pricedBy = loaded.row ? undefined : entry?.pricedBy;
   const isOrganizationOnly = type === "custom" || type === "alias";
   const keepsBuiltIn = Boolean(builtIn);
   const isCustomPrice = !keepsBuiltIn && kind === "fixed";
@@ -449,7 +451,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     // the save says a price is missing instead of closing on what was typed.
     return isBuiltInPrice && !(isNew && next.note) ? undefined : next;
   };
-  const isUnchanged = !isNew && isSameSavedRow(rowToSaveOf(false), loaded.row);
+  // A default another row prices opens at the rates its spans pay, not the
+  // built-in ones, so only an edit gives it something to save.
+  const isUnchanged =
+    !isNew &&
+    ((Boolean(pricedBy) && !isDirty) ||
+      isSameSavedRow(rowToSaveOf(false), loaded.row));
 
   const save = async (remove: boolean) => {
     setSaveFailure(undefined);
@@ -605,8 +612,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         {!isNew && (
           <ColoredTag
             label={catalogTypeLabel(type)}
-            variant={TYPE_TAG_VARIANT[type]}
-            tooltip={TYPE_DESCRIPTIONS[type]}
+            variant={typeTagVariantOf(type)}
+            tooltip={typeDescriptionOf({ type, pricedBy })}
             size="default"
           />
         )}
@@ -640,6 +647,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               </TooltipWrapper>
             )}
           </div>
+        )}
+        {pricedBy && (
+          <p
+            className="comet-body-s text-muted-slate"
+            data-testid="model-price-priced-by"
+          >
+            {describePricedBy(pricedBy)}. A price saved here is for{" "}
+            {providerLabel} only, and a rate left empty uses the built-in price.
+          </p>
         )}
         {changedElsewhere && (
           <WarningCallout

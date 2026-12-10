@@ -510,6 +510,49 @@ describe("CostCenterTab", () => {
       expect(mutateAsync).not.toHaveBeenCalled();
     });
 
+    it("says which row prices a default's spans, and starts from what they pay with nothing to save yet", () => {
+      const anyProviderMini = {
+        id: "row-9",
+        model: "gpt-4o-mini",
+        provider: "",
+        kind: "fixed" as const,
+        input_price: "0.1",
+      };
+      const datedMini = defaultEntry(
+        "gpt-4o-mini-2024-07-18",
+        "openai",
+        GPT_4O_MINI_BUILT_IN,
+      );
+      catalogState.current = catalogOf(
+        3,
+        [customEntry(anyProviderMini)],
+        [
+          {
+            ...datedMini,
+            prices: { ...datedMini.prices, input_price: "0.1" },
+            priced_by: { model: "gpt-4o-mini", provider: "" },
+          },
+        ],
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o-mini-2024-07-18");
+
+      expect(screen.getByTestId("model-price-priced-by")).toHaveTextContent(
+        "Priced by your row gpt-4o-mini (Any provider). A price saved here is for openai only",
+      );
+      expect(priceInput("Input")).toHaveValue("0.1");
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+
+      fireEvent.change(priceInput("Output"), { target: { value: "0.5" } });
+
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeEnabled();
+    });
+
     it("shows a vendor-prefixed row on an aggregator over the vendor's built-in price", () => {
       catalogState.current = catalogOf(3, [
         ...CATALOG.entries.slice(0, 3),
@@ -1752,6 +1795,42 @@ describe("CostCenterTab", () => {
       typeModelName("acme-finetune-v3");
       expect(title()).toBe("New custom model");
       expect(priceLine("Input")).toHaveTextContent("= no price");
+    });
+
+    it("treats a new model as an override of a built-in price another row prices", async () => {
+      const anyProviderMini = {
+        id: "row-9",
+        model: "gpt-4o-mini",
+        provider: "",
+        kind: "fixed" as const,
+        input_price: "0.1",
+        output_price: "0.4",
+      };
+      const mini = defaultEntry("gpt-4o-mini", "openai", GPT_4O_MINI_BUILT_IN);
+      catalogState.current = catalogOf(
+        3,
+        [customEntry(anyProviderMini)],
+        [
+          {
+            ...mini,
+            prices: customEntry(anyProviderMini).prices,
+            priced_by: { model: "gpt-4o-mini", provider: "" },
+          },
+        ],
+      );
+      renderTab(ADMIN);
+      const title = () =>
+        screen.getByRole("dialog").querySelector("h2")?.textContent;
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.focus(screen.getByLabelText("Provider"));
+      fireEvent.click(await screen.findByRole("option", { name: "openai" }));
+      typeModelName("gpt-4o-mini");
+
+      expect(title()).toBe("New override");
+      expect(priceLine("Input")).toHaveTextContent(
+        "= 0.00000015 / tok (built-in)",
+      );
     });
 
     it("fills in the provider of a picked model that only one provider prices", async () => {

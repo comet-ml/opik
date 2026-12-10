@@ -123,6 +123,31 @@ describe("toExportRows", () => {
     expect(rowOf("acme-llama").provider).toBe("Any provider");
   });
 
+  it("keeps a default another row prices typed Default, so an import skips it, and names that row in the note", () => {
+    const [row] = toExportRows(
+      catalogEntriesOf([
+        {
+          model: "gpt-4o",
+          provider: "azure",
+          type: "default",
+          mode: "chat",
+          built_in: rates({ input_price: "2.5", output_price: "10" }),
+          prices: rates({ input_price: "1", output_price: "10" }),
+          alias_prices: null,
+          row: null,
+          priced_by: { model: "gpt-4o", provider: "" },
+        },
+      ]),
+    );
+
+    expect(row).toMatchObject({
+      type: "Default",
+      input_price_per_1m: "1",
+      note: "Priced by your row gpt-4o (Any provider)",
+    });
+    expect(parsePriceCsv(toCsv([row])).rows).toEqual([]);
+  });
+
   it("exports only the prices an override sets itself, and its note", () => {
     expect(rowOf("gpt-4o")).toMatchObject({
       type: "Override",

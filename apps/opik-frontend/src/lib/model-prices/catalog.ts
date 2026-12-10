@@ -6,6 +6,7 @@ import type {
   ModelPriceList,
   ModelPriceRates,
   ModelPriceRow,
+  ModelPriceRowRef,
   PriceField,
 } from "./types";
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
@@ -32,7 +33,7 @@ export const CATALOG_TYPE_LABELS: Record<CatalogType, string> = {
   alias: "Alias",
 };
 
-const isCatalogType = (type: string): type is CatalogType =>
+export const isCatalogType = (type: string): type is CatalogType =>
   Object.prototype.hasOwnProperty.call(CATALOG_TYPE_LABELS, type);
 
 // The catalog comes from the backend, which can be newer than this page, so a
@@ -55,6 +56,7 @@ export interface CatalogEntry {
   row?: ModelPriceRow;
   prices: Partial<Record<PriceField, string>>;
   aliasPrices?: Partial<Record<PriceField, string>>;
+  pricedBy?: ModelPriceRowRef;
   shadowsBuiltIn?: boolean;
   lastUpdatedAt?: string;
 }
@@ -164,6 +166,7 @@ export const catalogEntriesOf = (
       row,
       prices: pricesOf(entry.prices),
       ...(entry.alias_prices && { aliasPrices: pricesOf(entry.alias_prices) }),
+      ...(entry.priced_by && { pricedBy: entry.priced_by }),
       lastUpdatedAt: row?.last_updated_at ?? row?.created_at ?? undefined,
     };
   });
@@ -190,6 +193,14 @@ export const extraFields = (entry: CatalogEntry): PriceField[] =>
   CACHE_FIELDS.filter((field) => entry.prices[field]);
 
 export const ANY_PROVIDER_LABEL = "Any provider";
+
+export const describePricedBy = ({ model, provider }: ModelPriceRowRef) =>
+  `Priced by your row ${model} (${provider || ANY_PROVIDER_LABEL})`;
+
+// A default whose spans one of the organization's rows prices counts as not
+// default: it shows the organization's rates.
+const isPlainDefault = (entry: CatalogEntry) =>
+  entry.type === "default" && !entry.pricedBy;
 
 // Typing a placeholder's words means the empty provider; saved as text it
 // would be a provider no span reports.
@@ -290,8 +301,10 @@ const matchesFieldFilters = (
     if (actual === undefined) return true;
     const matches = (filter: CatalogFieldFilter) => {
       const expected = normalizedValue(field, filter.value);
-      return field === "type" && expected === NOT_DEFAULT_TYPE
-        ? actual !== "default"
+      if (field !== "type") return expected === actual;
+      if (expected === NOT_DEFAULT_TYPE) return !isPlainDefault(entry);
+      return expected === "default"
+        ? isPlainDefault(entry)
         : expected === actual;
     };
     const included = group.filter((filter) => filter.operator === "=");

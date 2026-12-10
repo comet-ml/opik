@@ -70,6 +70,12 @@ export interface ModelPriceCatalogEntry {
   prices: ModelPriceRates;
   alias_prices: ModelPriceRates | null;
   row: ModelPriceRow | null;
+  priced_by?: ModelPriceRowRef | null;
+}
+
+export interface ModelPriceRowRef {
+  model: string;
+  provider: string;
 }
 
 export interface ModelPriceCatalog {
