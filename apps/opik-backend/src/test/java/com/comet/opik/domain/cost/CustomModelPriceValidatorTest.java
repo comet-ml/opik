@@ -693,12 +693,13 @@ class CustomModelPriceValidatorTest {
 
     @Test
     void validateCountsATargetPricedByARowNamedUnderTheGatewayAsPriced() {
-        String target = "acme/" + customName();
+        String target = "acme/%s".formatted(customName());
 
         var result = validate(
                 row("model", customName(), "provider", "openrouter", "kind", "alias", "alias_of",
                         target(target, "openrouter")),
-                row("model", "openrouter/" + target, "provider", "openrouter", "kind", "fixed", "input_price",
+                row("model", "openrouter/%s".formatted(target), "provider", "openrouter", "kind", "fixed",
+                        "input_price",
                         BigDecimal.ONE));
 
         assertThat(result.errors()).isEmpty();
@@ -706,12 +707,12 @@ class CustomModelPriceValidatorTest {
 
     @Test
     void validateRejectsATargetThatAnAliasNamedUnderTheGatewayWouldPrice() {
-        String target = "acme/" + customName();
+        String target = "acme/%s".formatted(customName());
 
         var result = validate(
                 row("model", customName(), "provider", "openrouter", "kind", "alias", "alias_of",
                         target(target, "openrouter")),
-                row("model", "openrouter/" + target, "provider", "openrouter", "kind", "alias", "alias_of",
+                row("model", "openrouter/%s".formatted(target), "provider", "openrouter", "kind", "alias", "alias_of",
                         target("gpt-5-mini", "openai")));
 
         assertThat(result.errors()).containsExactly(problem(0, "alias_of", Code.ALIAS_TARGET_IS_ALIAS,

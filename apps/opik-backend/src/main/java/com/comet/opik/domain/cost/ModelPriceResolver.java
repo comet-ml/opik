@@ -117,8 +117,7 @@ class ModelPriceResolver {
             return List.of();
         }
         Map<String, NameForm> spellings = spellings(ModelPriceTable.parseModelName(modelName));
-        Supplier<Map<String, NameForm>> gatewaySpellings = Suppliers
-                .memoize(() -> gatewaySpellings(modelName, spellings));
+        Supplier<Map<String, NameForm>> gatewaySpellings = lazyGatewaySpellings(modelName, spellings);
         return lookupOrders.stream()
                 .map(lookupOrder -> findCustom(layers, lookupOrder, spellings, gatewaySpellings, true))
                 .flatMap(Optional::stream)
@@ -157,8 +156,7 @@ class ModelPriceResolver {
             }
         }
         Map<String, NameForm> spellings = spellings(name);
-        Supplier<Map<String, NameForm>> gatewaySpellings = Suppliers
-                .memoize(() -> gatewaySpellings(modelName, spellings));
+        Supplier<Map<String, NameForm>> gatewaySpellings = lazyGatewaySpellings(modelName, spellings);
         Optional<CustomMatch> custom = findCustom(layers, lookupOrder, spellings, gatewaySpellings, followAliases);
         if (custom.isPresent() && custom.get().row().kind() == CustomModelPrice.Kind.ALIAS) {
             CustomMatch alias = custom.get();
@@ -295,6 +293,10 @@ class ModelPriceResolver {
         add(spellings, stripVersionSuffix(modelName), lowerCased, NameForm.VERSION_STRIPPED);
         spellings.putIfAbsent(stripVersionSuffix(normalized), NameForm.NORMALIZED_VERSION_STRIPPED);
         return spellings;
+    }
+
+    private Supplier<Map<String, NameForm>> lazyGatewaySpellings(String modelName, Map<String, NameForm> spellings) {
+        return Suppliers.memoize(() -> gatewaySpellings(modelName, spellings));
     }
 
     // LiteLLM files a gateway's models as <gateway>/<vendor>/<model>, so a row picked from the built-in list is keyed

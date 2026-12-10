@@ -169,14 +169,14 @@ class ModelPriceResolverTest {
 
     @Test
     void resolveMatchesAGatewayNamedRowOnlyForItsOwnVendorAndGateway() {
-        String model = "aide-" + RandomStringUtils.secure().nextAlphanumeric(16).toLowerCase(Locale.ROOT);
-        var row = fixed("openrouter/acme/" + model, "openrouter", "1.00");
+        String model = "aide-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(16).toLowerCase(Locale.ROOT));
+        var row = fixed("openrouter/acme/%s".formatted(model), "openrouter", "1.00");
 
-        assertThat(ModelPriceResolver.resolve("acme/" + model, "openrouter", layers(row)))
+        assertThat(ModelPriceResolver.resolve("acme/%s".formatted(model), "openrouter", layers(row)))
                 .map(ModelPriceResolver.PriceMatch::customRow).contains(row);
-        assertThat(ModelPriceResolver.resolve("other/" + model, "openrouter", layers(row))).isEmpty();
+        assertThat(ModelPriceResolver.resolve("other/%s".formatted(model), "openrouter", layers(row))).isEmpty();
         assertThat(ModelPriceResolver.resolve(model, "openrouter", layers(row))).isEmpty();
-        assertThat(ModelPriceResolver.resolve("acme/" + model, "together_ai", layers(row))).isEmpty();
+        assertThat(ModelPriceResolver.resolve("acme/%s".formatted(model), "together_ai", layers(row))).isEmpty();
     }
 
     @Test
