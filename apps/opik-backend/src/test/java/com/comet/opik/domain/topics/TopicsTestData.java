@@ -37,6 +37,8 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
@@ -280,25 +282,59 @@ public final class TopicsTestData {
      * What topic on arrival relies on: the bound algorithm's labeller, made from the list the project saved in MySQL
      * (its topics and its known-Other vectors), gives every trace of the window the topic it has in
      * {@code trace_topics}, whichever run wrote it: a labelling pass writes only the topics that change. Call it once
-     * the labels are complete. {@code night} is the end of the run's window.
+     * the labels are complete. {@code from} and {@code night} are the start and end of the run's window: a trace
+     * before it keeps an earlier run's row, which may name a topic the list no longer has, while one vectored after it
+     * up to a day later is labelled as arrival labels it.
      */
     public void assertArrivalEqualsTheLabels(TopicWindowDAO windowDAO, TopicAlgorithm algorithm, String workspaceId,
-            UUID projectId, Instant night) {
+            UUID projectId, Instant from, Instant night) {
         var labels = latestTopics(workspaceId, projectId);
-        // Wider than the test's window: every trace of the project.
-        var window = windowDAO.readWindow(projectId, night.minus(Duration.ofDays(90)), night.plus(Duration.ofDays(1)),
-                100_000, 120)
-                .contextWrite(context(workspaceId))
-                .collectList().block();
+        var window = window(windowDAO, workspaceId, projectId, from, night);
         assertThat(window).isNotEmpty();
         assertThat(labels.keySet()).containsAll(window.stream().map(TopicWindowDAO.WindowRow::traceId).toList());
 
-        var arrived = algorithm.labeller(topics(projectId), topicProject(projectId).otherVectors())
-                .label(window.stream().map(TopicWindowDAO.WindowRow::vector).toList());
+        var arrived = arrivalTopics(algorithm, projectId, window);
         for (int i = 0; i < window.size(); i++) {
             assertThat(arrived[i]).as("trace '%s'", window.get(i).traceId())
                     .isEqualTo(labels.get(window.get(i).traceId()));
         }
+    }
+
+    /**
+     * The project's rows once the nightly update {@code updateRun} over {@code from} to {@code night} saved its labels,
+     * {@code rowsBefore} being its rows before the update: a trace before the window keeps its row, and every trace of
+     * the window, or vectored up to a day after it, has the topic the saved list's labeller gives its stored vector:
+     * its row before when that names the topic, else a run row of the update. A trace with no vector has no row.
+     */
+    public List<TraceTopic> labelsAfterUpdate(TopicWindowDAO windowDAO, TopicAlgorithm algorithm, String workspaceId,
+            UUID projectId, List<TraceTopic> rowsBefore, Instant from, Instant night, UUID updateRun) {
+        var before = rowsBefore.stream().collect(Collectors.toMap(TraceTopic::traceId, row -> row));
+        var window = window(windowDAO, workspaceId, projectId, from, night);
+        var topicIds = arrivalTopics(algorithm, projectId, window);
+        var labelled = IntStream.range(0, window.size()).mapToObj(i -> {
+            var row = before.get(window.get(i).traceId());
+            return row != null && row.topicId().equals(topicIds[i])
+                    ? row
+                    : TraceTopic.builder().workspaceId(workspaceId).projectId(projectId)
+                            .traceId(window.get(i).traceId()).traceCreatedAt(window.get(i).traceCreatedAt())
+                            .topicId(topicIds[i]).source(TraceTopic.Source.RUN).runId(updateRun).build();
+        });
+        return Stream.concat(rowsBefore.stream().filter(row -> row.traceCreatedAt().isBefore(from)), labelled)
+                .toList();
+    }
+
+    /** The project's vectored traces from {@code from} to a day after {@code night}, as the labelling pass reads them. */
+    private List<TopicWindowDAO.WindowRow> window(TopicWindowDAO windowDAO, String workspaceId, UUID projectId,
+            Instant from, Instant night) {
+        return windowDAO.readWindow(projectId, from, night.plus(Duration.ofDays(1)), 100_000, 120)
+                .contextWrite(context(workspaceId))
+                .collectList().block();
+    }
+
+    /** Each window trace's topic by the labeller of the list the project saved: its topics and known-Other vectors. */
+    private UUID[] arrivalTopics(TopicAlgorithm algorithm, UUID projectId, List<TopicWindowDAO.WindowRow> window) {
+        return algorithm.labeller(topics(projectId), topicProject(projectId).otherVectors())
+                .label(window.stream().map(TopicWindowDAO.WindowRow::vector).toList());
     }
 
     /**
