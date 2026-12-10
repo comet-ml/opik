@@ -758,6 +758,19 @@ describe("prettifyMessage", () => {
     });
   });
 
+  it("returns the last assistant message of an OpenTelemetry gen_ai.completion output", () => {
+    const message = {
+      "gen_ai.completion": [
+        { role: "assistant", content: "Your balance is 1,250.00 EUR." },
+      ],
+    };
+    const result = prettifyMessage(message, { type: "output" });
+    expect(result).toEqual({
+      message: "Your balance is 1,250.00 EUR.",
+      prettified: true,
+    });
+  });
+
   it("returns the gen_ai.prompt user message when the prompt key holds no user message", () => {
     const message = {
       prompt: "Summarize the conversation",

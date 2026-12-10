@@ -481,6 +481,7 @@ const prettifyOpenClawMessageLogic = (
 };
 
 const OTEL_PROMPT_KEY = "gen_ai.prompt";
+const OTEL_COMPLETION_KEY = "gen_ai.completion";
 
 const prettifyCustomMessagingLogic = (
   message: object | string | undefined,
@@ -531,6 +532,24 @@ const prettifyCustomMessagingLogic = (
         if (lastTextPart && "text" in lastTextPart) {
           return lastTextPart.text;
         }
+      }
+    }
+
+    const completion = get(message, [OTEL_COMPLETION_KEY]);
+    if (isArray(completion)) {
+      const lastAssistantMessage = findLast(
+        completion,
+        (m) =>
+          isObject(m) &&
+          "role" in m &&
+          m.role === "assistant" &&
+          "content" in m &&
+          isString(m.content) &&
+          m.content !== "",
+      );
+
+      if (lastAssistantMessage && "content" in lastAssistantMessage) {
+        return lastAssistantMessage.content;
       }
     }
 
