@@ -1769,11 +1769,6 @@ llmProviderClient:
   # Default: 60s
   # Description: Write timeout for LLM providers
   writeTimeout: ${LLM_PROVIDER_CLIENT_WRITE_TIMEOUT:-60s}
-  # Default: 1024
-  # Description: Chunks of a streamed chat completion held for a client that reads slower than the provider sends.
-  # (plus the writer's own prefetch of 256). A client that falls this far behind is disconnected and the provider call
-  # stops
-  streamBufferChunks: ${LLM_PROVIDER_CLIENT_STREAM_BUFFER_CHUNKS:-1024}
   # Default: false
   # Description: Whether or not to log requests (HTTP-level logging via langchain4j - can be verbose and may contain credentials)
   logRequests: ${LLM_PROVIDER_CLIENT_LOG_REQUESTS:-false}

@@ -53,12 +53,6 @@ public class LlmProviderClientConfig {
     @MinDuration(value = 1, unit = TimeUnit.MILLISECONDS)
     private Duration writeTimeout;
 
-    /**
-     * Chunks of a streamed chat completion queued for a client that reads slower than the provider sends; a client
-     * that falls this far behind is disconnected.
-     */
-    @NotNull @Min(1) private Integer streamBufferChunks;
-
     private Boolean logRequests;
 
     private Boolean logResponses;

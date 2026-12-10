@@ -3,54 +3,23 @@ package com.comet.opik.utils;
 import org.glassfish.jersey.server.ChunkedOutput;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import reactor.util.concurrent.Queues;
+import reactor.test.StepVerifier;
 
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicBoolean;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ChunkedOutputHandlersTest {
 
-    private static final int BUFFER_CHUNKS = 4;
-
     @Test
-    @DisplayName("a reader a full buffer behind is disconnected, which closes the output and stops the producer")
-    void readerAFullBufferBehindIsDisconnected() {
-        var stuck = new CountDownLatch(1);
-        var closed = new AtomicBoolean();
-        var output = new ChunkedOutput<String>(String.class, "\n\n") {
-            @Override
-            public void write(String chunk) {
-                try {
-                    stuck.await();
-                } catch (InterruptedException exception) {
-                    Thread.currentThread().interrupt();
-                }
-            }
+    @DisplayName("callbacks become ordered chunks that end with the done marker and complete")
+    void callbacksBecomeOrderedChunks() {
+        var handlers = new ChunkedOutputHandlers(new ChunkedOutput<>(String.class, "\n\n"));
 
-            @Override
-            public void close() {
-                closed.set(true);
-                stuck.countDown();
-            }
+        handlers.handleMessage(Map.of("index", 1));
+        handlers.handleMessage(Map.of("index", 2));
+        handlers.handleClose();
 
-            @Override
-            public boolean isClosed() {
-                return closed.get();
-            }
-        };
-        var handlers = new ChunkedOutputHandlers(output, BUFFER_CHUNKS);
-        // The writer holds one chunk and prefetches up to SMALL_BUFFER_SIZE, then the sink holds BUFFER_CHUNKS
-        int bound = 1 + Queues.SMALL_BUFFER_SIZE + BUFFER_CHUNKS;
-
-        assertThatThrownBy(() -> {
-            for (int i = 0; i <= bound; i++) {
-                handlers.handleMessage(Map.of("index", i));
-            }
-        }).isInstanceOf(ClientDisconnectedException.class);
-        assertThat(closed).isTrue();
+        StepVerifier.create(handlers.chunks())
+                .expectNext("data: {\"index\":1}", "data: {\"index\":2}", "data: [DONE]")
+                .verifyComplete();
     }
 }

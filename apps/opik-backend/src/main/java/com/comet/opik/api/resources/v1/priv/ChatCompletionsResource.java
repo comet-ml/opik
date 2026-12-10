@@ -3,9 +3,9 @@ package com.comet.opik.api.resources.v1.priv;
 import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
-import com.comet.opik.infrastructure.LlmProviderClientConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.ChunkedOutputHandlers;
+import com.comet.opik.utils.Offload;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -32,10 +32,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.glassfish.jersey.server.ChunkedOutput;
-import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import static com.comet.opik.infrastructure.http.CorsFactory.OPIK_ACTUAL_MODEL_HEADER;
 import static com.comet.opik.infrastructure.http.CorsFactory.OPIK_PROVIDER_HEADER;
+import static com.comet.opik.utils.AsyncUtils.setRequestContext;
 
 @Path("/v1/private/chat/completions")
 @Produces(MediaType.APPLICATION_JSON)
@@ -49,7 +49,6 @@ public class ChatCompletionsResource {
     private final @NonNull Provider<RequestContext> requestContextProvider;
     private final @NonNull ChatCompletionService chatCompletionService;
     private final @NonNull LlmProviderFactory llmProviderFactory;
-    private final @NonNull @Config LlmProviderClientConfig llmProviderClientConfig;
 
     @POST
     @Produces({MediaType.SERVER_SENT_EVENTS, MediaType.APPLICATION_JSON})
@@ -79,8 +78,18 @@ public class ChatCompletionsResource {
             type = MediaType.SERVER_SENT_EVENTS;
             // Use "\n\n" separator for SSE format (each event ends with double newline)
             var chunkedOutput = new ChunkedOutput<String>(String.class, "\n\n");
-            chatCompletionService.createAndStreamResponse(request, workspaceId,
-                    new ChunkedOutputHandlers(chunkedOutput, llmProviderClientConfig.getStreamBufferChunks()));
+            var handlers = new ChunkedOutputHandlers(chunkedOutput);
+            var requestContext = requestContextProvider.get();
+            // The provider pushes chunks on its own threads; each is written back on the request scheduler
+            handlers.chunks()
+                    .transform(Offload::resumeOriginal)
+                    .transform(Offload::subscribeOnOriginal)
+                    .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                    .subscribe(handlers::write, error -> {
+                        log.error("Failed to stream chat completions, workspaceId '{}'", workspaceId, error);
+                        handlers.close();
+                    }, handlers::close);
+            chatCompletionService.createAndStreamResponse(request, workspaceId, handlers);
             entity = chunkedOutput;
         } else {
             log.info("Creating chat completions, workspaceId '{}', model '{}', actualModel '{}'",

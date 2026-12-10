@@ -852,11 +852,6 @@ llmProviderClient:
   # Default: 60s
   # Description: Call timeout for LLM providers
   callTimeout: 60s
-  # Default: 1024
-  # Description: Chunks of a streamed chat completion held for a client that reads slower than the provider sends.
-  # (plus the writer's own prefetch of 256). A client that falls this far behind is disconnected and the provider call
-  # stops
-  streamBufferChunks: 1024
   # Default: false
   # Description: Whether or not to log requests
   logRequests: false
