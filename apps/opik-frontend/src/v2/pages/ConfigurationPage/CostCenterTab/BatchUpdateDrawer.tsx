@@ -9,6 +9,7 @@ import { useCodemirrorTheme } from "@/hooks/useCodemirrorTheme";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
 import TimelineStep from "@/shared/TimelineStep/TimelineStep";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
+import useNavigationBlocker from "@/hooks/useNavigationBlocker";
 import UploadField from "@/shared/UploadField/UploadField";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import {
@@ -86,6 +87,12 @@ const EDITOR_BASIC_SETUP = {
   highlightSelectionMatches: false,
 };
 
+const DISCARD_TITLE = "Discard this update?";
+const DISCARD_DESCRIPTION =
+  "The prices you pasted or uploaded here aren't saved yet.";
+const DISCARD_CONFIRM = "Discard";
+const DISCARD_CANCEL = "Keep editing";
+
 const INSTALL_OPIK_SKILLS_COMMAND =
   "npx skills add comet-ml/opik-skills -g --all";
 
@@ -126,6 +133,16 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const [isDiscardOpen, setIsDiscardOpen] = useState(false);
   const [tab, setTab] = useState("upload");
   const theme = useCodemirrorTheme({ editable: true });
+
+  const { DialogComponent: navigationBlockerDialog } = useNavigationBlocker({
+    condition: Boolean(text.trim()),
+    title: DISCARD_TITLE,
+    description: DISCARD_DESCRIPTION,
+    confirmText: DISCARD_CONFIRM,
+    cancelText: DISCARD_CANCEL,
+    onLeave: () => setOpen(false),
+    blockBrowserHistory: true,
+  });
 
   const requestClose = () => {
     if (text.trim()) {
@@ -451,12 +468,13 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
         open={isDiscardOpen}
         setOpen={setIsDiscardOpen}
         onConfirm={() => setOpen(false)}
-        title="Discard this update?"
-        description="The prices you pasted or uploaded here aren't saved yet."
-        confirmText="Discard"
-        cancelText="Keep editing"
+        title={DISCARD_TITLE}
+        description={DISCARD_DESCRIPTION}
+        confirmText={DISCARD_CONFIRM}
+        cancelText={DISCARD_CANCEL}
         confirmButtonVariant="destructive"
       />
+      {navigationBlockerDialog}
     </Sheet>
   );
 };

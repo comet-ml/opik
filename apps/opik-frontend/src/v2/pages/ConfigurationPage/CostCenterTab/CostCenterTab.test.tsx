@@ -230,6 +230,26 @@ vi.mock("@/shared/DataTable/useCustomRowClick", () => ({
   default: () => (_event: unknown, onClick: () => void) => onClick(),
 }));
 
+type BlockerOptions = {
+  condition: boolean;
+  title?: string;
+  onLeave?: () => void;
+};
+const { blockerCalls } = vi.hoisted(() => ({
+  blockerCalls: [] as BlockerOptions[],
+}));
+
+// The real hook needs a router; useNavigationBlocker.test.tsx covers it with one.
+vi.mock("@/hooks/useNavigationBlocker", () => ({
+  default: (options: BlockerOptions) => {
+    blockerCalls.push(options);
+    return { DialogComponent: null };
+  },
+}));
+
+const lastBlockerTitled = (title: string) =>
+  blockerCalls.filter((options) => options.title === title).at(-1);
+
 import CostCenterTab from "./CostCenterTab";
 
 const tabTree = (access?: ModelPricesAccess) => (
@@ -3332,6 +3352,58 @@ describe("CostCenterTab", () => {
       expect(sentRows()).toContainEqual(
         expect.objectContaining({ model: "acme-finetune-v3", provider: "" }),
       );
+    });
+  });
+
+  describe("leaving the page with unsaved edits", () => {
+    beforeEach(() => {
+      blockerCalls.length = 0;
+    });
+
+    it("guards the price drawer only once a price is edited, and its Discard closes it", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      expect(lastBlockerTitled("Discard your changes?")?.condition).toBe(false);
+
+      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+      const guard = lastBlockerTitled("Discard your changes?")!;
+      expect(guard.condition).toBe(true);
+
+      act(() => guard.onLeave!());
+
+      expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    });
+
+    it("never guards a drawer its viewer cannot save", () => {
+      renderTab();
+
+      openRow("gpt-4o");
+
+      expect(
+        blockerCalls
+          .filter((options) => options.title === "Discard your changes?")
+          .every((options) => !options.condition),
+      ).toBe(true);
+    });
+
+    it("guards the batch drawer only while it holds text", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      expect(lastBlockerTitled("Discard this update?")?.condition).toBe(false);
+
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: "model,input_price_per_1m\nx,1" },
+      });
+      const guard = lastBlockerTitled("Discard this update?")!;
+      expect(guard.condition).toBe(true);
+
+      act(() => guard.onLeave!());
+
+      expect(
+        screen.queryByRole("button", { name: "Preview changes" }),
+      ).toBeNull();
     });
   });
 
