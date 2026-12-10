@@ -1,14 +1,18 @@
 import dataclasses
 import logging
+from decimal import Decimal
 from typing import Any
 
 import litellm
 
 import opik.exceptions
+from opik.api_objects import opik_client
 from opik.message_processing.emulation import models
 from opik.evaluation.metrics import base_metric, score_result
 
 LOGGER = logging.getLogger(__name__)
+
+RESOLVE_TIMEOUT_SECONDS = 5
 
 
 @dataclasses.dataclass
@@ -52,16 +56,72 @@ def _calculate_llm_call_cost(
         return None
 
 
-def _process_span(span: models.SpanModel, accumulator: _CostAccumulator) -> None:
+def _opik_rest_client() -> Any:
+    return opik_client.get_client_cached().rest_client
+
+
+# Opik prices a span from its full usage with the organization's model prices, so asking it gives
+# the cost the span shows in Opik, cache reads and writes included, without a second calculator.
+class _OpikPrices:
+    def __init__(self) -> None:
+        self._available = True
+        self._unpriced: set[tuple[str, str]] = set()
+        self._costs: dict[tuple[str, str, tuple[tuple[str, int], ...]], float] = {}
+
+    def cost(
+        self, model: str, provider: str | None, usage: dict[str, Any]
+    ) -> float | None:
+        pair = (model, provider or "")
+        if not self._available or pair in self._unpriced:
+            return None
+        counts = tuple(
+            sorted(
+                (name, value)
+                for name, value in usage.items()
+                if isinstance(value, int) and not isinstance(value, bool)
+            )
+        )
+        key = (*pair, counts)
+        if key in self._costs:
+            return self._costs[key]
+        try:
+            resolution = _opik_rest_client().model_prices.resolve_model_price(
+                model=model,
+                provider=provider,
+                usage=dict(counts),
+                request_options={"timeout_in_seconds": RESOLVE_TIMEOUT_SECONDS},
+            )
+        except Exception as error:
+            # An older SDK or Opik, prices turned off, or no connection: one failure turns Opik
+            # pricing off for the run, so the rest of its spans aren't priced a second way.
+            self._available = False
+            LOGGER.warning(
+                "Opik couldn't price span costs (%s); using LiteLLM's public prices instead, "
+                "which don't include your organization's model prices.",
+                error,
+            )
+            return None
+        if resolution.cost_source == "none":
+            self._unpriced.add(pair)
+            return None
+        self._costs[key] = float(Decimal(resolution.cost))
+        return self._costs[key]
+
+
+def _process_span(
+    span: models.SpanModel, accumulator: _CostAccumulator, opik_prices: _OpikPrices
+) -> None:
     """
     Process a single span and update the cost accumulator.
 
     If the span already has a total_cost (e.g., from LLM integrations), use that.
-    Otherwise, calculate the cost using LiteLLM based on usage and model.
+    Otherwise, ask Opik what the span costs, and fall back to LiteLLM's public prices when
+    Opik can't price it.
 
     Args:
         span: The span to process.
         accumulator: The accumulator to update with cost data.
+        opik_prices: Opik's pricing for the span's model and usage.
     """
     # Check if span already has a cost calculated (e.g., from integration tracking)
     if span.total_cost is not None and span.total_cost > 0:
@@ -87,7 +147,11 @@ def _process_span(span: models.SpanModel, accumulator: _CostAccumulator) -> None
     if prompt_tokens == 0 and completion_tokens == 0:
         return
 
-    span_cost = _calculate_llm_call_cost(span.model, prompt_tokens, completion_tokens)
+    span_cost = opik_prices.cost(span.model, span.provider, span.usage)
+    if span_cost is None:
+        span_cost = _calculate_llm_call_cost(
+            span.model, prompt_tokens, completion_tokens
+        )
 
     if span_cost is not None:
         accumulator.total_cost += span_cost
@@ -98,19 +162,22 @@ def _process_span(span: models.SpanModel, accumulator: _CostAccumulator) -> None
         accumulator.failed_span_count += 1
 
 
-def _traverse_span_tree(span: models.SpanModel, accumulator: _CostAccumulator) -> None:
+def _traverse_span_tree(
+    span: models.SpanModel, accumulator: _CostAccumulator, opik_prices: _OpikPrices
+) -> None:
     """
     Recursively traverse the span tree and collect cost data.
 
     Args:
         span: The current span to process.
         accumulator: The accumulator to update with cost data.
+        opik_prices: Opik's pricing for the span's model and usage.
     """
-    _process_span(span, accumulator)
+    _process_span(span, accumulator, opik_prices)
 
     if span.spans:
         for nested_span in span.spans:
-            _traverse_span_tree(nested_span, accumulator)
+            _traverse_span_tree(nested_span, accumulator, opik_prices)
 
 
 def _build_result_metadata(accumulator: _CostAccumulator) -> dict:
@@ -138,8 +205,9 @@ class SpanCost(base_metric.BaseMetric):
 
     This metric recursively traverses the span tree and calculates costs. For spans
     that already have a `total_cost` field (e.g., from LLM integration tracking),
-    it uses that value. Otherwise, it uses LiteLLM's cost calculation based on the
-    span's model, prompt_tokens, and completion_tokens.
+    it uses that value. Otherwise, it asks Opik what the span costs, which uses the
+    organization's model prices set in Opik's Cost center over the built-in ones, and
+    falls back to LiteLLM's public prices when Opik can't price it.
 
     Args:
         name: The name of the metric. Defaults to "span_cost".
@@ -164,8 +232,10 @@ class SpanCost(base_metric.BaseMetric):
 
     Note:
         - Prioritizes existing `total_cost` from spans over calculated costs
-        - Uses LiteLLM's built-in cost calculation for spans without `total_cost`
-        - Supports a wide range of models and providers with up-to-date pricing
+        - Prices spans without `total_cost` the way Opik prices them, including your
+          organization's model prices and cached tokens
+        - Falls back to LiteLLM's public prices when Opik can't price a span (an older
+          Opik, model prices turned off, no connection, or a model Opik has no price for)
         - Spans without usage data or without a recognized model will be skipped
         - Returns a soft-failed score when `task_span` is missing
     """
@@ -193,6 +263,7 @@ class SpanCost(base_metric.BaseMetric):
             None if resolved_target is None else float(resolved_target)
         )
         self.invert = bool(invert)
+        self._opik_prices = _OpikPrices()
 
     def score(
         self, task_span: models.SpanModel | None = None, **_: Any
@@ -223,13 +294,14 @@ class SpanCost(base_metric.BaseMetric):
             )
 
         accumulator = _CostAccumulator()
-        _traverse_span_tree(task_span, accumulator)
+        _traverse_span_tree(task_span, accumulator, self._opik_prices)
 
         # Critical error: spans with usage data exist but all failed cost calculation
         if accumulator.failed_span_count > 0 and accumulator.processed_span_count == 0:
             raise opik.exceptions.MetricComputationError(
                 f"Failed to calculate cost for all {accumulator.failed_span_count} span(s) "
-                f"with usage data. Check that model names are recognized by LiteLLM "
+                f"with usage data. Check that model names are priced in Opik or "
+                f"recognized by LiteLLM "
                 f"and that the litellm package is properly installed. "
                 f"(metric={self.name})"
             )
