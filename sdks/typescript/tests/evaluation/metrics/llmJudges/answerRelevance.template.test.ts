@@ -579,12 +579,12 @@ describe("AnswerRelevance Template Generation", () => {
         expect(query).toContain("Context:\n<opik_context>\n");
       });
 
-      it("should keep the data note after the values", () => {
+      it("should keep the data note in the inputs section, above the values", () => {
         const query = generate(input, output, context);
+        const noteIndex = query.indexOf(noteWithContext);
 
-        expect(query.indexOf(noteWithContext)).toBeGreaterThan(
-          query.indexOf("</opik_context>"),
-        );
+        expect(noteIndex).toBeGreaterThan(query.indexOf("###INPUTS:###"));
+        expect(noteIndex).toBeLessThan(query.indexOf("<opik_input>\n"));
       });
 
       it("should keep few-shot examples outside the wrappers", () => {
@@ -722,12 +722,12 @@ describe("AnswerRelevance Template Generation", () => {
         expect(query).not.toContain("opik_context");
       });
 
-      it("should keep the data note after the values", () => {
+      it("should keep the data note in the inputs section, above the values", () => {
         const query = generate(input, output);
+        const noteIndex = query.indexOf(noteNoContext);
 
-        expect(query.indexOf(noteNoContext)).toBeGreaterThan(
-          query.indexOf("</opik_output>"),
-        );
+        expect(noteIndex).toBeGreaterThan(query.indexOf("###INPUTS:###"));
+        expect(noteIndex).toBeLessThan(query.indexOf("<opik_input>\n"));
       });
 
       it("should keep few-shot examples outside the wrappers", () => {

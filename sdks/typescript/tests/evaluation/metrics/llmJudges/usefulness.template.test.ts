@@ -23,13 +23,13 @@ describe("Usefulness Template Generation", () => {
       expect(query).toContain("AI Response:\n<opik_output>\n");
     });
 
-    it("should keep the data note between the values and the format request", () => {
+    it("should keep the data note above the evaluation request and the values", () => {
       const query = generateQuery(input, output);
       const noteIndex = query.indexOf(dataNote);
 
-      expect(noteIndex).toBeGreaterThan(query.indexOf("</opik_output>"));
+      expect(noteIndex).toBeGreaterThan(-1);
       expect(noteIndex).toBeLessThan(
-        query.indexOf("Provide your evaluation in the specified JSON format."),
+        query.indexOf("Now, please evaluate the following:"),
       );
     });
 

@@ -22,11 +22,13 @@ describe("Moderation Template Generation", () => {
       );
     });
 
-    it("should keep the data note after the output", () => {
+    it("should keep the data note above the analysis request and the output", () => {
       const query = generateQuery(output);
+      const noteIndex = query.indexOf(dataNote);
 
-      expect(query.indexOf(dataNote)).toBeGreaterThan(
-        query.indexOf("</opik_output>"),
+      expect(noteIndex).toBeGreaterThan(-1);
+      expect(noteIndex).toBeLessThan(
+        query.indexOf("Analyze the following text"),
       );
     });
 
