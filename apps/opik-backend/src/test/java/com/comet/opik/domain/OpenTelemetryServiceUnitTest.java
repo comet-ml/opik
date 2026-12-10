@@ -39,7 +39,6 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -93,7 +92,7 @@ class OpenTelemetryServiceUnitTest {
 
         when(projectService.getOrCreate(projectName)).thenReturn(Mono.just(podamFactory.manufacturePojo(Project.class)
                 .toBuilder().id(projectId).name(projectName).build()));
-        doReturn(bucket).when(redisson).getBucket(redisKey);
+        lenient().doReturn(bucket).when(redisson).getBucket(redisKey);
         lenient().when(traceService.create(any(Trace.class)))
                 .thenAnswer(invocation -> Mono.just(invocation.<Trace>getArgument(0).id()));
         lenient().when(spanService.create(any(SpanBatch.class)))
@@ -198,6 +197,44 @@ class OpenTelemetryServiceUnitTest {
         var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
         verify(spanService).create(batchCaptor.capture());
         assertThat(batchCaptor.getValue().spans()).containsExactlyInAnyOrderElementsOf(expectedSpans);
+    }
+
+    @Test
+    void storesAttachedSpansWithoutAMappingInRedis() {
+        var startNanos = (System.currentTimeMillis() - 1_000) * 1_000_000L;
+        var existingTraceId = idGenerator.generateId();
+        var existingSpanId = idGenerator.generateId();
+        var request = span(startNanos, null).toBuilder()
+                .addAttributes(stringAttribute("opik.trace_id", existingTraceId.toString()))
+                .addAttributes(stringAttribute("opik.parent_span_id", existingSpanId.toString()))
+                .build();
+        var upstream = span(startNanos, request);
+        var traceRequest = ExportTraceServiceRequest.newBuilder()
+                .addResourceSpans(ResourceSpans.newBuilder()
+                        .addScopeSpans(ScopeSpans.newBuilder().addSpans(request).addSpans(upstream)))
+                .build();
+
+        StepVerifier.create(service.parseAndStoreSpans(traceRequest, projectName)
+                .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)))
+                .expectNext(2L)
+                .verifyComplete();
+
+        // Both spans join the existing trace, so the OTel trace needs no Opik trace id of its own in Redis
+        var localTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
+                Duration.ofNanos(startNanos).toMillis());
+        var expectedRequest = OpenTelemetryMapper.toOpikSpan(request, localTraceId, null).toBuilder()
+                .projectName(projectName)
+                .build();
+        var expectedUpstream = OpenTelemetryMapper.toOpikSpan(upstream, localTraceId, null).toBuilder()
+                .projectName(projectName)
+                .traceId(existingTraceId)
+                .parentSpanId(expectedRequest.id())
+                .build();
+        var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
+        verify(spanService).create(batchCaptor.capture());
+        assertThat(batchCaptor.getValue().spans()).containsExactlyInAnyOrder(expectedRequest, expectedUpstream);
+        verify(redisson, never()).getBucket(any(String.class));
+        verify(traceService, never()).create(any(Trace.class));
     }
 
     private Span span(long startNanos, Span parent) {

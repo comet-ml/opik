@@ -560,7 +560,7 @@ public class OpenTelemetryMapper {
      */
     public static Optional<UUID> extractOpikTraceId(Span otelSpan) {
         return extractStringAttribute(otelSpan, GeneralMappingRules.OPIK_TRACE_ID_ATTR)
-                .flatMap(value -> parseUUIDv7(value, GeneralMappingRules.OPIK_TRACE_ID_ATTR));
+                .flatMap(OpenTelemetryMapper::parseUUIDv7);
     }
 
     /**
@@ -573,7 +573,7 @@ public class OpenTelemetryMapper {
      */
     public static Optional<UUID> extractOpikParentSpanId(Span otelSpan) {
         return extractStringAttribute(otelSpan, GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR)
-                .flatMap(value -> parseUUIDv7(value, GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR));
+                .flatMap(OpenTelemetryMapper::parseUUIDv7);
     }
 
     /**
@@ -588,7 +588,7 @@ public class OpenTelemetryMapper {
      */
     public static Optional<UUID> extractOpikSpanId(Span otelSpan) {
         return extractStringAttribute(otelSpan, GeneralMappingRules.OPIK_SPAN_ID_ATTR)
-                .flatMap(value -> parseUUIDv7(value, GeneralMappingRules.OPIK_SPAN_ID_ATTR));
+                .flatMap(OpenTelemetryMapper::parseUUIDv7);
     }
 
     public static Optional<String> extractOpikProjectName(List<KeyValue> attributes) {
@@ -709,17 +709,30 @@ public class OpenTelemetryMapper {
         return Optional.empty();
     }
 
-    private static Optional<UUID> parseUUIDv7(String value, String attributeName) {
-        try {
-            var uuid = UUID.fromString(value);
-            if (uuid.version() != 7) {
-                log.warn("Attribute '{}' value '{}' is not a UUIDv7 (version {}), ignoring",
-                        attributeName, value, uuid.version());
-                return Optional.empty();
+    private static final List<String> OPIK_ID_ATTRS = List.of(
+            GeneralMappingRules.OPIK_TRACE_ID_ATTR,
+            GeneralMappingRules.OPIK_SPAN_ID_ATTR,
+            GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR);
+
+    /**
+     * Whether the span sets {@code opik.trace_id}, {@code opik.span_id} or {@code opik.parent_span_id} to a value
+     * that is not a UUIDv7. Opik ignores such a value, so the caller reports it once for the whole batch rather than
+     * once per span.
+     */
+    public static boolean hasInvalidOpikIdOverride(@NonNull Span otelSpan) {
+        for (var attributeName : OPIK_ID_ATTRS) {
+            if (extractStringAttribute(otelSpan, attributeName).filter(value -> parseUUIDv7(value).isEmpty())
+                    .isPresent()) {
+                return true;
             }
-            return Optional.of(uuid);
+        }
+        return false;
+    }
+
+    private static Optional<UUID> parseUUIDv7(String value) {
+        try {
+            return Optional.of(UUID.fromString(value)).filter(uuid -> uuid.version() == 7);
         } catch (IllegalArgumentException e) {
-            log.warn("Attribute '{}' value '{}' is not a valid UUIDv7, ignoring", attributeName, value);
             return Optional.empty();
         }
     }
