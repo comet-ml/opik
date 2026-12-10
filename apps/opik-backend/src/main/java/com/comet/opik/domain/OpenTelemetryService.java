@@ -139,7 +139,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                         * scopeSpans.getSpansCount();
                 if (maxResourceMetadataBytes > 0 && resourceMetadataBytes + copiesBytes > maxResourceMetadataBytes) {
                     skippedResourceMetadataSpans += scopeSpans.getSpansCount();
-                    metadataAttributes = List.of();
+                    // The scope is kept: it is a few bytes per span, and it decides how agentgateway spans map.
+                    metadataAttributes = OpenTelemetryMapper.toMetadataAttributes(List.of(), scopeSpans.getScope());
                 } else {
                     resourceMetadataBytes += copiesBytes;
                 }
@@ -406,7 +407,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 }
                 var parent = joined.get(parentIndex);
                 var span = joined.get(index);
-                if (!parent.traceId().equals(span.traceId())) {
+                if (!parent.traceId().equals(span.traceId()) || !parent.id().equals(span.parentSpanId())) {
                     joined.set(index, span.toBuilder().traceId(parent.traceId()).parentSpanId(parent.id()).build());
                 }
             }
@@ -433,14 +434,18 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                         .forEach(span -> {
                             var key = SpanKey.of(span);
                             spansById.putIfAbsent(key, span);
-                            OpenTelemetryMapper.extractOpikProjectName(span.getAttributesList())
+                            var projectName = OpenTelemetryMapper.extractOpikProjectName(span.getAttributesList())
                                     .filter(OpenTelemetryMapper::isValidProjectName)
-                                    .or(() -> resourceProjectName)
-                                    .ifPresent(projectName -> resolvedProjects.putIfAbsent(key,
-                                            Optional.of(projectName)));
+                                    .or(() -> resourceProjectName);
+                            // A span attached to an existing trace with opik.trace_id and no project of its own
+                            // keeps the header project, as before, and so do its descendants.
+                            if (projectName.isPresent()
+                                    || OpenTelemetryMapper.extractOpikTraceId(span).isPresent()) {
+                                resolvedProjects.putIfAbsent(key, projectName);
+                            }
                         });
             }
-            return resolvedProjects.isEmpty()
+            return resolvedProjects.values().stream().noneMatch(Optional::isPresent)
                     ? new AncestorProjects(Map.of(), Map.of())
                     : new AncestorProjects(spansById, resolvedProjects);
         }
@@ -451,7 +456,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             }
             List<SpanKey> walked = new ArrayList<>();
             Optional<String> projectName = Optional.empty();
-            var ancestorKey = SpanKey.parentOf(span);
+            Optional<SpanKey> ancestorKey = Optional.of(SpanKey.of(span));
             while (ancestorKey.isPresent() && walked.size() <= spansById.size()) {
                 var resolved = resolvedProjects.get(ancestorKey.get());
                 if (resolved != null) {

@@ -1831,6 +1831,67 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
+        @DisplayName("a span attached with opik.trace_id and no project keeps the header project with its descendants, not its ancestor's")
+        void spanAttachedWithOpikTraceIdKeepsTheHeaderProject() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var headerProject = "header-project-" + RandomStringUtils.secure().nextAlphanumeric(20);
+            var existingTraceId = UUID_V7_GENERATOR.generate();
+            traceResourceClient.createTrace(Trace.builder()
+                    .id(existingTraceId)
+                    .name(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .projectName(headerProject)
+                    .startTime(Instant.now().minus(Duration.ofSeconds(5)))
+                    .build(), okApikey, workspaceName);
+            var existingSpanId = UUID_V7_GENERATOR.generate();
+            spanResourceClient.createSpan(com.comet.opik.api.Span.builder()
+                    .id(existingSpanId)
+                    .traceId(existingTraceId)
+                    .name(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .projectName(headerProject)
+                    .startTime(Instant.now().minus(Duration.ofSeconds(4)))
+                    .build(), okApikey, workspaceName);
+
+            var root = Span.newBuilder()
+                    .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                    .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                    .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                    .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .addAttributes(projectNameAttribute(
+                            "root-project-" + RandomStringUtils.secure().nextAlphanumeric(20)))
+                    .build();
+            var attached = childOf(root).toBuilder()
+                    .addAttributes(stringAttribute("opik.trace_id", existingTraceId.toString()))
+                    .addAttributes(stringAttribute("opik.span_id", UUID_V7_GENERATOR.generate().toString()))
+                    .addAttributes(stringAttribute("opik.parent_span_id", existingSpanId.toString()))
+                    .build();
+            var descendant = childOf(attached);
+
+            sendProtobufTraces(List.of(root, attached, descendant), headerProject, workspaceName, okApikey, true,
+                    null);
+
+            // the header project's spans start with the attached span, so their trace id mapping starts there too
+            var mappedTraceId = opikTraceIdOf(attached);
+            var expectedAttached = expectedSpan(attached, mappedTraceId);
+            var expectedDescendant = expectedSpan(descendant, mappedTraceId).toBuilder()
+                    .traceId(existingTraceId)
+                    .parentSpanId(expectedAttached.id())
+                    .build();
+
+            var storedSpans = spanResourceClient.getByTraceIdAndProject(existingTraceId, headerProject,
+                    workspaceName, okApikey).content().stream()
+                    .filter(span -> !span.id().equals(existingSpanId))
+                    .toList();
+            assertThat(storedSpans)
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .ignoringCollectionOrder()
+                    .isEqualTo(List.of(expectedAttached, expectedDescendant));
+        }
+
+        @Test
         @DisplayName("unmapped attributes go to metadata on agentgateway spans and to input on other spans of the same request")
         void unmappedAttributesByScopeOfEachSpan() {
             String workspaceName = UUID.randomUUID().toString();
