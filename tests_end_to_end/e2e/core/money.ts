@@ -57,3 +57,30 @@ export const displayedCost = (cost: number): string => {
   }
   return `$${floorToCents(cost)}`;
 };
+
+/**
+ * What the UI renders for a cost it shows in FULL rather than floored to cents
+ * — a cost-breakdown card's total and each of its per-rate line costs.
+ *
+ * Mirrors `formatExactCost` in `apps/opik-frontend/src/lib/money.ts`: six
+ * significant digits, then the fraction padded out to at least two places.
+ * Both halves matter and neither is what a plain template literal does:
+ *
+ *   0.375   -> "$0.375"    (kept, three places)
+ *   0.0625  -> "$0.0625"   (kept, four places)
+ *   0.1     -> "$0.10"     (PADDED to two — `${0.1}` would give "$0.1")
+ *   0.5375  -> "$0.5375"
+ *
+ * Distinct from {@link displayedCost}, which is the Logs/Threads table column's
+ * floored-to-cents form. The same amount renders differently in the two places
+ * ($0.5375 reads as "$0.53" in the column and "$0.5375" in the card), which is
+ * exactly why a spec that asserts both needs both helpers rather than one.
+ */
+export const exactCost = (cost: number): string => {
+  const [integer, fraction = ''] = new Intl.NumberFormat('en-US', {
+    maximumSignificantDigits: 6,
+  })
+    .format(Math.abs(cost))
+    .split('.');
+  return `${cost < 0 ? '-' : ''}$${integer}.${fraction.padEnd(2, '0')}`;
+};

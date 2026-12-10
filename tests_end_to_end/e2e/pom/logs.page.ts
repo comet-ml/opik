@@ -49,6 +49,17 @@ const EXPLAIN_LABEL: Record<ExplainKind, string> = {
   cost: 'Explain cost',
 };
 
+/**
+ * `value` as a literal inside a `RegExp`, for the anchored exact-text lookups
+ * the filter-chip suggestion helpers build.
+ *
+ * Needed because those values are user data: a metadata path or a tag may hold
+ * a `.`, a `(` or a `+`, which would otherwise be read as regex syntax and
+ * either match the wrong suggestion or throw.
+ */
+const escapeForRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 export class LogsPage {
   private projectId: string | null = null;
 
@@ -231,6 +242,81 @@ export class LogsPage {
       const raw = await this.page.evaluate((k) => window.localStorage.getItem(k), key);
       if (raw === null) return null;
       return JSON.parse(raw) as string[];
+    });
+  }
+
+  /**
+   * The defaults the chip bar has already OFFERED for one table, read from the
+   * store that records them.
+   *
+   * This is the key opik#9941 introduced (`chips:seenDefaultPinned:<tableId>`),
+   * and it is what makes "a default added after the pins were saved is pinned
+   * once" different from "defaults always win": a default listed here is never
+   * re-pinned, so unpinning it sticks.
+   *
+   * Returned as the RAW parsed value rather than narrowed to `string[]`,
+   * because its type is part of what a spec about this key asserts — the hook
+   * guards it with `isArray` and rewrites a malformed value, so "it holds an
+   * array again" is the assertion, and a signature promising an array could not
+   * express it. `null` when the key has never been written.
+   */
+  async readSeenDefaultPinnedChips(type: 'traces' | 'spans'): Promise<unknown> {
+    return test.step(`Read the seen default pins stored for the ${type} table`, async () => {
+      const key = `chips:seenDefaultPinned:logs.${type}`;
+      const raw = await this.page.evaluate((k) => window.localStorage.getItem(k), key);
+      if (raw === null) return null;
+      return JSON.parse(raw) as unknown;
+    });
+  }
+
+  /**
+   * Put one table's chip-pin storage into a chosen state, as a user who has
+   * been using the app for a while already has it.
+   *
+   * There is no UI route to this. The behaviour opik#9941 fixed is invisible to
+   * any session that starts with empty localStorage — which is every CI run and
+   * every fresh Playwright profile — so the saved-pins precondition has to be
+   * written directly. `undefined` leaves a key alone; `null` removes it, which
+   * is the "this user saved pins before the default existed" state and is
+   * distinct from writing an empty array.
+   *
+   * Values are JSON-encoded because that is how `use-local-storage-state`
+   * stores them. `seenDefaultPinned` is typed `unknown` so a spec can write a
+   * deliberately malformed value and assert the hook's guard.
+   *
+   * Requires a document on the app's origin already — call after a `goto`.
+   * Does NOT reload: the hook reads the key on mount, so the caller decides
+   * when the new state takes effect.
+   */
+  async seedChipPinStorage(
+    type: 'traces' | 'spans',
+    state: { pinned?: string[] | null; seenDefaultPinned?: unknown },
+  ): Promise<void> {
+    return test.step(`Seed the ${type} table's chip-pin storage`, async () => {
+      await this.page.evaluate(
+        ({ tableType, pinned, seen, hasPinned, hasSeen }) => {
+          const pinnedKey = `chips:pinnedConfig:logs.${tableType}`;
+          const seenKey = `chips:seenDefaultPinned:logs.${tableType}`;
+          if (hasPinned) {
+            if (pinned === null) window.localStorage.removeItem(pinnedKey);
+            else window.localStorage.setItem(pinnedKey, JSON.stringify(pinned));
+          }
+          if (hasSeen) {
+            if (seen === null) window.localStorage.removeItem(seenKey);
+            else window.localStorage.setItem(seenKey, JSON.stringify(seen));
+          }
+        },
+        {
+          tableType: type,
+          pinned: state.pinned ?? null,
+          seen: state.seenDefaultPinned ?? null,
+          // Passed explicitly: `undefined` ("leave this key alone") does not
+          // survive the serialization boundary into the page, so an absent
+          // option would be indistinguishable from an explicit removal.
+          hasPinned: 'pinned' in state,
+          hasSeen: 'seenDefaultPinned' in state,
+        },
+      );
     });
   }
 
@@ -1062,6 +1148,112 @@ export class LogsPage {
   }
 
   /**
+   * The amount rendered in a row's Estimated cost cell, as its own element.
+   *
+   * `rowId` is a trace id in the Traces view and a span id in the Spans view —
+   * the shared `DataTable` stamps `data-cell-id="<rowId>_<columnId>"` either
+   * way, which is why this takes a row id rather than naming one of the two.
+   *
+   * Scoped to the cell's value element rather than asserted on the whole cell,
+   * because the cell also holds the Ollie "Explain cost" trigger: the cell's
+   * own text reads "$0.53\nExplain", so an exact-text assertion on the cell
+   * would be asserting the presence of an unrelated affordance, and a
+   * substring one would let "$0.53" pass for "$0.537".
+   *
+   * Addressed through `data-cell-wrapper`, the attribute `CellWrapper` stamps
+   * on the element that holds a cell's rendered value. Not a `data-testid`,
+   * because these specs run against a pre-built deployment — a front-end
+   * attribute added beside this POM would not exist in the build under test.
+   */
+  costCellAmount(rowId: string): Locator {
+    return this.estimatedCostCell(rowId).locator('[data-cell-wrapper="true"] span');
+  }
+
+  /**
+   * The cost-breakdown hover card, once open.
+   *
+   * Radix portals the card's content and gives it no role, name or test hook,
+   * so it is addressed by the popper wrapper Radix itself stamps, narrowed to
+   * the one carrying the breakdown table's own column header. The narrowing is
+   * load-bearing: an ordinary tooltip is portalled into an identical wrapper,
+   * and the cost cell renders a plain tooltip instead of this card whenever the
+   * model-prices feature is off or the span resolved no price — so an
+   * unnarrowed lookup would match the fallback tooltip and read its text as a
+   * breakdown.
+   */
+  get costBreakdownCard(): Locator {
+    return this.page
+      .locator('[data-radix-popper-content-wrapper]')
+      .filter({ has: this.page.getByText('Rate / 1M tok', { exact: true }) });
+  }
+
+  /**
+   * Hover a row's Estimated cost amount and wait for its breakdown card.
+   *
+   * Hovers the amount itself, not the cell: `CostBreakdownHoverCard` wraps the
+   * value element as its trigger, and the cell around it is a wider container
+   * whose centre is not over the trigger at all — hovering the cell opens
+   * nothing.
+   *
+   * Waits for the card's rate lines rather than for the card element, because
+   * `SpanCostBreakdown` renders a skeleton first and resolves the rates through
+   * a second request (`POST /v1/private/model-prices/resolve`). Returning on
+   * the wrapper alone would hand back a card whose lines are still blank.
+   */
+  async openCostBreakdown(rowId: string): Promise<Locator> {
+    return test.step(`Hover the Estimated cost amount of row ${rowId}`, async () => {
+      await this.costCellAmount(rowId).hover();
+      await expect(
+        this.costBreakdownCard,
+        'the cost-breakdown hover card opens with its rate table',
+      ).toBeVisible({ timeout: 30_000 });
+      return this.costBreakdownCard;
+    });
+  }
+
+  /** Move the pointer off any hovered cell, closing an open hover card. */
+  async closeCostBreakdown(): Promise<void> {
+    return test.step('Move the pointer off the cost cell', async () => {
+      await this.page.mouse.move(0, 0);
+      await expect(this.costBreakdownCard).toBeHidden({ timeout: 15_000 });
+    });
+  }
+
+  /**
+   * The rate lines of the open cost-breakdown card, in render order.
+   *
+   * `CostLinesTable` is a bare CSS grid of `<span>`s — there is no row element
+   * per line and no test hook — so the four columns are read as a flat list and
+   * regrouped. The first four cells are the column headers and are dropped.
+   *
+   * Throws on a cell count that is not a multiple of four rather than
+   * truncating: a grid that gained or lost a column would otherwise be
+   * regrouped into lines that silently mis-attribute every rate.
+   */
+  async readCostBreakdownLines(): Promise<
+    Array<{ field: string; tokens: string; rate: string; cost: string }>
+  > {
+    return test.step('Read the rate lines of the cost-breakdown card', async () => {
+      const grid = this.costBreakdownCard
+        .locator('div')
+        .filter({ has: this.page.getByText('Rate / 1M tok', { exact: true }) })
+        .last();
+      const cells = (await grid.locator('> span').allInnerTexts()).map((t) => t.trim());
+      if (cells.length % 4 !== 0) {
+        throw new Error(
+          `LogsPage.readCostBreakdownLines: the breakdown grid held ${cells.length} cells, which is not a whole number of 4-column lines — the card's column set has changed: ${JSON.stringify(cells)}`,
+        );
+      }
+      const [, , , , ...body] = cells;
+      const lines: Array<{ field: string; tokens: string; rate: string; cost: string }> = [];
+      for (let i = 0; i < body.length; i += 4) {
+        lines.push({ field: body[i], tokens: body[i + 1], rate: body[i + 2], cost: body[i + 3] });
+      }
+      return lines;
+    });
+  }
+
+  /**
    * Hover a trace's Errors/Duration/Estimated cost cell and click its Ollie
    * "Explain" owl trigger, opening the popover. The trigger only renders once
    * the Ollie assistant bridge handshake (mounted via the page's assistant
@@ -1165,6 +1357,30 @@ export class LogsPage {
   }
 
   /**
+   * The "All filters" manager's trigger — the one control the chip bar always
+   * renders, whatever is pinned.
+   *
+   * Its presence is how a spec says "the chip bar came up at all", which an
+   * assertion about a particular chip being absent cannot: a bar that never
+   * rendered, and a bar that rendered without that chip, both satisfy
+   * `toHaveCount(0)` on the chip.
+   */
+  get filterChipManagerTrigger(): Locator {
+    return this.page.getByTestId('filter-chip-manager-trigger');
+  }
+
+  /**
+   * The app's route-level failure card — what renders in place of the page when
+   * something it depends on throws during render.
+   *
+   * Matched on the heading text because the card carries no `data-testid`, the
+   * same idiom `CompareExperimentsPage` uses for it.
+   */
+  get appFailurePanel(): Locator {
+    return this.page.getByRole('heading', { level: 3, name: 'Something went wrong' });
+  }
+
+  /**
    * Open a chip's popover, leaving *this* chip the open one.
    *
    * Readiness is gated on the requested chip's own aria-expanded, not on "some
@@ -1233,6 +1449,135 @@ export class LogsPage {
    */
   filterChipRow(index = 0): Locator {
     return this.filterChipPopover.getByRole('listitem').nth(index);
+  }
+
+  /**
+   * The key cell of one of the open chip's rows — the left-hand input a keyed
+   * chip (metadata, feedback scores) renders before its operator.
+   */
+  filterChipKeyInput(rowIndex = 0): Locator {
+    return this.filterChipRow(rowIndex).getByTestId('filter-chip-key-input');
+  }
+
+  /** The value cell of one of the open chip's rows. */
+  filterChipValueInput(rowIndex = 0): Locator {
+    return this.filterChipRow(rowIndex).getByTestId('filter-chip-value-input');
+  }
+
+  /**
+   * The suggestions the open autocomplete cell is offering, in render order.
+   *
+   * Addressed by role: `AutocompleteCell` builds its list out of cmdk
+   * `CommandItem`s, which carry `role="option"` inside a single
+   * `role="listbox"`, and the closed list is `aria-hidden` so it is not matched.
+   * Returns `[]` when no list is open.
+   */
+  async readFilterChipSuggestions(): Promise<string[]> {
+    const list = this.page.getByRole('listbox');
+    if ((await list.count()) === 0) return [];
+    return (await list.getByRole('option').allInnerTexts()).map((t) => t.trim());
+  }
+
+  /**
+   * Type `text` into an autocomplete cell the way a user does, then wait until
+   * its suggestion list is offering real options.
+   *
+   * `pressSequentially`, not `fill()`: the whole point of a type-then-pick
+   * spec is to go through the keystroke path — `fill()` sets the value in one
+   * shot, which is how every existing filter spec in the estate applies a
+   * value and precisely why none of them reaches the suggestion list at all.
+   *
+   * The wait is on a real suggestion rather than on "some option", because the
+   * cell renders a single "No match in recent …" option whenever its own
+   * options request has not landed yet. That placeholder is a `CommandItem`
+   * like any other, so a caller waiting for a non-empty list would latch onto
+   * it and then assert against a list that was still loading — the tags cell
+   * does exactly this on a cold open, where its options arrive a beat after
+   * focus.
+   *
+   * Returns the settled suggestions so the caller can assert the whole set.
+   */
+  async typeIntoFilterChipCell(cell: Locator, text: string): Promise<string[]> {
+    return test.step(`Type "${text}" into a filter-chip autocomplete`, async () => {
+      await cell.click();
+      await cell.pressSequentially(text, { delay: 50 });
+      await expect
+        .poll(
+          async () => {
+            const suggestions = await this.readFilterChipSuggestions();
+            return suggestions.filter((s) => !s.startsWith('No match in recent')).length;
+          },
+          {
+            message: `the autocomplete to offer suggestions for "${text}"`,
+            timeout: 30_000,
+            intervals: [250, 500, 1_000],
+          },
+        )
+        .toBeGreaterThan(0);
+      return (await this.readFilterChipSuggestions()).filter(
+        (s) => !s.startsWith('No match in recent'),
+      );
+    });
+  }
+
+  /**
+   * Click one of the open autocomplete's suggestions.
+   *
+   * Matched anchored and exact, never as a substring: the lists this drives
+   * hold values that are prefixes of each other (`cujzebra` beside
+   * `cujzenith`), so a `hasText` filter would resolve to whichever came first.
+   * The count is asserted so an ambiguous match fails loudly instead of
+   * silently picking the wrong suggestion.
+   *
+   * Waits for the list to close afterwards, which is the cell's own signal
+   * that the pick was taken: `pick()` blurs the input, which is what closes
+   * the popover.
+   */
+  async pickFilterChipSuggestion(label: string): Promise<void> {
+    return test.step(`Pick the "${label}" suggestion`, async () => {
+      const option = this.page
+        .getByRole('listbox')
+        .getByRole('option')
+        .filter({ hasText: new RegExp(`^\\s*${escapeForRegExp(label)}\\s*$`) });
+      await expect(option, `exactly one "${label}" suggestion is offered`).toHaveCount(1);
+      await option.click();
+      await expect(
+        this.page.getByRole('listbox'),
+        'the suggestion list closes once the pick is taken',
+      ).toHaveCount(0, { timeout: 15_000 });
+    });
+  }
+
+  /**
+   * Unpin a chip from the "All filters" manager's Pinned section.
+   *
+   * The counterpart of {@link pinFilterChip}. The menu item is addressed by its
+   * `aria-label` rather than by the chip's own label, because the Pinned
+   * section renders the same label text as the Unpinned one — only the label
+   * ("Unpin", or "Unpin and clear filter" once the chip holds a value) says
+   * which section an item is in, and clicking the wrong one would PIN the chip
+   * this is trying to remove.
+   *
+   * The manager is left open by the click (`onSelect` preventDefaults), so it
+   * is dismissed before returning.
+   */
+  async unpinFilterChip(chipLabel: string): Promise<void> {
+    return test.step(`Unpin the "${chipLabel}" filter chip`, async () => {
+      await this.page.getByTestId('filter-chip-manager-trigger').click();
+      const menu = this.page.getByRole('menu');
+      await menu.waitFor({ state: 'visible' });
+      const item = menu
+        .getByRole('menuitem')
+        .filter({ hasText: new RegExp(`^\\s*${escapeForRegExp(chipLabel)}`) })
+        .filter({ has: this.page.locator('svg.lucide-pin, svg.lucide-pin-off') });
+      await expect(
+        item,
+        `exactly one pinned "${chipLabel}" entry in the All filters menu`,
+      ).toHaveCount(1);
+      await item.click();
+      await this.page.keyboard.press('Escape');
+      await expect(menu, 'the All filters menu closes').toHaveCount(0, { timeout: 15_000 });
+    });
   }
 
   /**

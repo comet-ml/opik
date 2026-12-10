@@ -7330,6 +7330,26 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
        * "some string" are different seeds and the caller has to say which.
        */
       environment?: string;
+      /**
+       * The trace's `tags`, written by the CREATE rather than by a follow-up
+       * `updateTraceTags` PATCH.
+       *
+       * Here because the PATCH route is unsafe as a seeding step. An update is
+       * persisted as a partial insert that merges over the stored row, and when
+       * that row is not queryable yet — which it is not, for the first seconds
+       * after its own create — the merge resolves nothing and the insert keeps
+       * only the fields the PATCH carried. `start_time` is not one of them, so
+       * the trace surfaces with a default timestamp: still returned by an
+       * unwindowed `GET /v1/private/traces`, but outside the Logs table's own
+       * time window and so invisible on the page. Observed while seeding this
+       * way against staging — the API reported all six seeded traces and the
+       * table's footer reported four.
+       *
+       * `updateTraceTags` remains the right call for a spec whose SUBJECT is
+       * the update path. For a spec that merely needs tagged traces to exist,
+       * one write is both faster and the only race-free option.
+       */
+      tags?: string[];
     }): Promise<string> {
       await postSeedWrite('/v1/private/traces', `createTraceWithSource '${args.name}'`, {
         id: args.id,
@@ -7352,6 +7372,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         ...(args.input === undefined ? {} : { input: args.input }),
         ...(args.output === undefined ? {} : { output: args.output }),
         ...(args.metadata ? { metadata: args.metadata } : {}),
+        ...(args.tags === undefined ? {} : { tags: args.tags }),
       });
       return args.id;
     },

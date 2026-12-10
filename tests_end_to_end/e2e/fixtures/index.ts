@@ -1,4 +1,4 @@
-export { test, expect } from './pinned-project-overview.fixture';
+export { test, expect } from './autocomplete-filter-traces.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -725,3 +725,23 @@ export type {
   PinnedOverviewProjectRef,
   PinnedProjectOverviewFixtures,
 } from './pinned-project-overview.fixture';
+export type {
+  BlankProviderCostSpanSeed,
+  BlankProviderCostSpansRef,
+  BlankProviderCostSpansFixtures,
+} from './blank-provider-cost-spans.fixture';
+export type {
+  AutocompleteFilterTraceSeed,
+  AutocompleteFilterTracesRef,
+  AutocompleteFilterTracesFixtures,
+} from './autocomplete-filter-traces.fixture';
+export {
+  META_ZENITH,
+  META_ZEBRA,
+  META_ZONE,
+  META_VALUE,
+  TAG_ZENITH,
+  TAG_ZEBRA,
+  ERROR_ALPHA,
+  ERROR_BETA,
+} from './autocomplete-filter-traces.fixture';
