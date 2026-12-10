@@ -637,6 +637,29 @@ areas:
       diagnostics-list:   { covered: false, state: default }
       diagnostics-empty:  { covered: false, state: empty }
 
+  # Gated by the topics_enabled toggle and NOT plugin-gated: with the toggle off
+  # TopicsPage redirects to project home, so this is a flagged surface rather
+  # than a cloud-only one. Nav badge aside, the whole area lives on one route.
+  topics:
+    label: Topics
+    nav_group: Observability
+    routes: ["/projects/$projectId/topics"]
+    specs: []
+    capabilities:
+      topics-map:             { covered: false, note: "TopicsMap treemap over the live topics, cells sized by trace count, with the Other row beneath it for traces on no live topic — topics_enabled flag" }
+      sort-topics:            { covered: false, note: "TopicsSortMenu — Volume / Growth / First seen, held in ?sort" }
+      select-topic:           { covered: false, note: "a cell opens TopicPanel, held in ?topic; under 820px of content width the panel is a drawer (TopicPanelSheet) and nothing is selected by default" }
+      topic-occurrence-chart: { covered: false, note: "TopicOccurrence — the per-day series, today drawn as 'Today, so far' until the project has one full labelled day" }
+      topic-share-change:     { covered: false, note: "TopicChanges — 'Share change: last 7 days vs the 7 days before', and the reasons a topic reports no change" }
+      topic-sample-traces:    { covered: false, note: "TopicSampleTraces" }
+      topic-logs-link:        { covered: false, note: "TopicsLogsLink opens the Logs panel on a locked topic filter (buildTopicFilters) the user can narrow but not remove; reached from the topic panel and from the Other row" }
+      first-run-states:       { covered: false, note: "one key for the seven non-ready states getTopicsPageState returns — collecting, first_run (building / failed / no topics), empty_window, too_large, not_found, load_error — because a user reads them as one page waiting on its first build, not as seven features" }
+      topics-nav-badge:       { covered: false, note: "TopicsNavBadge — 'Ready' on the nav item once the map exists, cleared once the page is opened" }
+
+    visual:
+      topics-map:       { covered: false, state: default }
+      topics-first-run: { covered: false, state: empty }
+
   dashboards:
     label: Dashboards
     nav_group: Observability
@@ -1595,6 +1618,35 @@ areas:
       projects-page: { covered: true,  state: default, spec: "visual-comparison.spec.ts 01" }
       project-home:  { covered: false, state: default }
 
+  # Workspace-level guardrail POLICIES — distinct from traces.set-guardrail /
+  # traces.guardrail-results, which are the per-trace surface and ride the
+  # separate guardrails_enabled flag. This page rides
+  # guardrails_validations_enabled, and the comet plugin's getGuardrailsEnabled
+  # only NARROWS it (useGuardrailsEnabled: "Without the plugin (OSS) the toggle
+  # alone decides"), so the area is flagged, not cloud_only.
+  #
+  # A policy has no route of its own: the panel is addressed by ?policyId.
+  guardrails:
+    label: Guardrails
+    nav_group: Workspace
+    routes: ["/$workspaceName/guardrails"]
+    specs: []
+    capabilities:
+      list-policies:       { covered: false, note: "GuardrailsPage table — Name / Rules / Execution scope / timestamps, sorting off the listing's own sortable_by, columns picker, pagination; guardrails_validations_enabled flag" }
+      search-policies:     { covered: false, note: "SearchInput, held in ?search" }
+      create-policy:       { covered: false, note: "GuardrailPolicyPanel mode=create" }
+      edit-policy:         { covered: false, note: "GuardrailPolicyPanel mode=edit, opened by a row click or the row menu" }
+      duplicate-policy:    { covered: false, note: "GuardrailPolicyPanel mode=duplicate, including the '(copy)' name-collision guard against the names on the page" }
+      delete-policies:     { covered: false, note: "GuardrailPoliciesActionsPanel — batch delete over the row selection, singular/plural confirm" }
+      configure-rules:     { covered: false, note: "RuleConfig inside the panel: PII entities, restricted/allowed topics, prompt injection, plus the execution-scope choice. One key, not one per rule type — a user reads these as the rules of one policy" }
+      policy-deep-link:    { covered: false, note: "?policyId opens a policy, looked up by id when it is not on the loaded page; an id that was deleted or failed to load is dropped from the URL with a toast rather than leaving a panel that never opens" }
+      policy-code-snippet: { covered: false, note: "GuardrailPolicyCodeSection — how to reference the policy by name from the SDK" }
+      access-guard:        { covered: false, note: "GuardrailsPageGuard distinguishes three answers: not enabled for the workspace, enabled but no canViewGuardrailPolicies permission, and the check itself failing with a retry" }
+
+    visual:
+      guardrails-list:  { covered: false, state: default }
+      guardrails-empty: { covered: false, state: empty, note: "'No policies yet'" }
+
   configuration:
     label: Configuration
     nav_group: Workspace
@@ -1602,7 +1654,7 @@ areas:
     specs:
       - ai-providers/token-auth-dialog.spec.ts
       - ai-providers/token-auth-refetch.spec.ts
-    # Split per-tab: the page has 5 distinct tabs (CONFIGURATION_TABS), each with
+    # Split per-tab: the page has 6 distinct tabs (CONFIGURATION_TABS), each with
     # its own CRUD surface, so one capability per tab was too coarse. Capabilities
     # below are read off the tab components on origin/main.
     capabilities:
@@ -1623,6 +1675,18 @@ areas:
       ai-provider-edit:         { covered: true,  tier: t1-smoke }
       ai-provider-delete:       { covered: false, note: "exercised as spec teardown (token-auth-dialog.spec.ts), never asserted" }
       ai-provider-token-refetch: { covered: true,  tier: t1-smoke, note: "OAuth2 token auth (OPIK-7940): gateway-revoked bearer is refetched and the request retried transparently" }
+      # -- Cost center tab --
+      # The inverse of cloud_only, which has no field: ConfigurationPage shows
+      # this tab on model_prices_enabled AND only when the comet plugin is
+      # ABSENT ("Inside Comet, prices are set on EM's admin page, so this tab is
+      # for self-hosted Opik only"). So it stays in the self-hosted denominator
+      # and the gating is recorded here instead.
+      cost-center-list:         { covered: false, note: "PricesTable — search, filter chips, columns picker, pagination over the built-in catalog plus overrides; model_prices_enabled flag, self-hosted only" }
+      cost-center-edit-price:   { covered: false, note: "ModelPriceDrawer, reached from Add model or from a row" }
+      cost-center-batch-update: { covered: false, note: "BatchUpdateDrawer — its skill/upload pair is one drawer's two input modes, not two capabilities" }
+      cost-center-delete-price: { covered: false, note: "PriceRowActionsCell — one action, labelled Delete on a custom row and Restore defaults where it overrides a built-in" }
+      cost-center-price-history: { covered: false, note: "HistorySheet — saves grouped into versions, pages older ones" }
+      cost-center-export-prices: { covered: false, note: "ExportToButton over exportPrices.ts (CSV and JSON)" }
       # -- Workspace preferences tab --
       pref-thread-timeout:      { covered: false, note: "EditThreadTimeoutDialog" }
       pref-truncation-toggle:   { covered: false, note: "EditTruncationToggleDialog" }
