@@ -17,6 +17,7 @@ import com.comet.opik.infrastructure.redis.StringRedisClient;
 import com.comet.opik.utils.ClientDisconnectedException;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.google.auth.oauth2.ServiceAccountCredentials;
 import com.redis.testcontainers.RedisContainer;
@@ -1046,6 +1047,145 @@ class VertexAIClientGeneratorTest {
     }
 
     @Nested
+    @DisplayName("Custom parameters")
+    class CustomParameters {
+
+        private static final String STREAM_GENERATE_CONTENT_PATH = ".*:streamGenerateContent";
+
+        // Every setting Gemini takes, so a name Google's GenerateContentConfig doesn't read fails here.
+        private static final Map<String, Object> GOOGLE_SETTINGS = Map.ofEntries(
+                Map.entry("temperature", 1.5),
+                Map.entry("topP", 0.9),
+                Map.entry("topK", 40),
+                Map.entry("seed", 7),
+                Map.entry("frequencyPenalty", 0.4),
+                Map.entry("presencePenalty", 0.6),
+                Map.entry("maxOutputTokens", 300),
+                Map.entry("stopSequences", List.of("END")),
+                Map.entry("responseLogprobs", true),
+                Map.entry("logprobs", 3),
+                Map.entry("mediaResolution", "MEDIA_RESOLUTION_LOW"),
+                Map.entry("safetySettings",
+                        List.of(Map.of("category", "HARM_CATEGORY_HATE_SPEECH", "threshold", "OFF"))));
+
+        // Google's SDK holds topK as a float, so it goes out as 40.0
+        private static final String GOOGLE_GENERATION_CONFIG = """
+                {"temperature": 1.5, "topP": 0.9, "topK": 40.0, "seed": 7, "frequencyPenalty": 0.4,
+                "presencePenalty": 0.6, "maxOutputTokens": 300, "stopSequences": ["END"], "responseLogprobs": true,
+                "logprobs": 3, "mediaResolution": "MEDIA_RESOLUTION_LOW"}""";
+
+        @Test
+        @DisplayName("chat: each setting of Google's config reaches Vertex AI under its own name")
+        void chatSendsGoogleSettings() {
+            provider().generate(request(MODEL, null, GOOGLE_SETTINGS), "workspace");
+
+            assertSentGoogleSettings(GENERATE_CONTENT_PATH);
+        }
+
+        @Test
+        @DisplayName("streaming: each setting of Google's config reaches Vertex AI under its own name")
+        void streamingSendsGoogleSettings() throws Exception {
+            wireMock.server().stubFor(post(urlPathMatching(STREAM_GENERATE_CONTENT_PATH))
+                    .willReturn(aResponse()
+                            .withHeader("Content-Type", "text/event-stream")
+                            .withBody("data: " + GENERATE_CONTENT_RESPONSE.replace("\n", " ") + "\n\n")));
+            var closed = new CompletableFuture<Void>();
+
+            provider().generateStream(request(MODEL, null, GOOGLE_SETTINGS), "workspace", message -> {
+            }, () -> closed.complete(null), closed::completeExceptionally);
+            closed.get(10, TimeUnit.SECONDS);
+
+            assertSentGoogleSettings(STREAM_GENERATE_CONTENT_PATH);
+        }
+
+        @Test
+        @DisplayName("a custom temperature is sent instead of the panel's")
+        void customValueWinsOverThePanels() {
+            provider().generate(request(MODEL, 0.2, Map.of("temperature", 1.5)), "workspace");
+
+            assertThat(sentGenerationConfig().get("temperature").asDouble()).isEqualTo(1.5);
+        }
+
+        @Test
+        @DisplayName("the thinking level goes out next to the custom settings")
+        void thinkingLevelGoesWithCustomSettings() {
+            provider().generate(request(GEMINI_3_MODEL, null,
+                    Map.of("thinking", Map.of("level", "low"), "topK", 40)), "workspace");
+
+            var generationConfig = sentGenerationConfig();
+            assertThat(generationConfig.get("thinkingConfig"))
+                    .isEqualTo(JsonUtils.getJsonNodeFromString("{\"thinkingLevel\": \"low\"}"));
+            assertThat(generationConfig.get("topK").asInt()).isEqualTo(40);
+        }
+
+        @Test
+        @DisplayName("the judge path still reads only the thinking level")
+        void judgeReadsOnlyTheThinkingLevel() {
+            var modelParameters = new LlmAsJudgeModelParameters(MODEL, null, null, JsonUtils.getJsonNodeFromString(
+                    "{\"thinking\": {\"level\": \"high\"}, \"topK\": 40, \"reasoning_effort\": \"high\"}"), null);
+
+            new VertexAIClientGenerator(clientConfig(), registry, LlmTestClients.REMOTE_MEDIA_INLINER,
+                    LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache)
+                    .generateChat(apiConfig(), modelParameters)
+                    .chat(UserMessage.from("hello"));
+
+            var generationConfig = sentGenerationConfig();
+            assertThat(generationConfig.path("thinkingConfig").path("thinkingBudget").asInt()).isEqualTo(24576);
+            assertThat(generationConfig.has("topK")).isFalse();
+        }
+
+        @Test
+        @DisplayName("the judge path reads a null thinking level as none")
+        void judgeReadsANullThinkingLevelAsNone() {
+            var modelParameters = new LlmAsJudgeModelParameters(MODEL, null, null,
+                    JsonUtils.getJsonNodeFromString("""
+                            {"thinking": null, "topK": 40}"""), null);
+
+            new VertexAIClientGenerator(clientConfig(), registry, LlmTestClients.REMOTE_MEDIA_INLINER,
+                    LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache)
+                    .generateChat(apiConfig(), modelParameters)
+                    .chat(UserMessage.from("hello"));
+
+            var generationConfig = sentGenerationConfig();
+            assertThat(generationConfig.has("thinkingConfig")).isFalse();
+            assertThat(generationConfig.has("topK")).isFalse();
+        }
+
+        private void assertSentGoogleSettings(String path) {
+            var body = JsonUtils.getJsonNodeFromString(
+                    wireMock.server().findAll(postRequestedFor(urlPathMatching(path))).getFirst().getBodyAsString());
+            var generationConfig = (ObjectNode) body.get("generationConfig").deepCopy();
+            generationConfig.retain(GOOGLE_SETTINGS.keySet());
+            assertThat(generationConfig).isEqualTo(JsonUtils.getJsonNodeFromString(GOOGLE_GENERATION_CONFIG));
+            assertThat(body.get("safetySettings")).isEqualTo(JsonUtils.getJsonNodeFromString("""
+                    [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "OFF"}]"""));
+        }
+
+        private ChatCompletionRequest request(String model, Double temperature, Map<String, Object> customParameters) {
+            return ChatCompletionRequest.builder()
+                    .model(model)
+                    .addUserMessage("hello")
+                    .temperature(temperature)
+                    .customParameters(customParameters)
+                    .build();
+        }
+
+        private LlmProviderVertexAI provider() {
+            return new LlmProviderVertexAI(
+                    new VertexAIClientGenerator(clientConfig(), registry, LlmTestClients.REMOTE_MEDIA_INLINER,
+                            LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache),
+                    apiConfig());
+        }
+
+        private LlmProviderClientApiConfig apiConfig() {
+            return LlmProviderClientApiConfig.builder()
+                    .apiKey(serviceAccountJson)
+                    .configuration(Map.of("location", "global"))
+                    .build();
+        }
+    }
+
+    @Nested
     @DisplayName("Max output tokens")
     class MaxOutputTokens {
 
@@ -1148,6 +1288,20 @@ class VertexAIClientGeneratorTest {
             assertThatThrownBy(() -> provider().generate(request, "workspace"))
                     .isInstanceOf(InvalidRequestException.class)
                     .hasMessage(expectedMessage);
+        }
+
+        @Test
+        @DisplayName("a reply cut off before any text names the custom limit, the one Google got")
+        void cutOffBeforeAnyTextNamesTheCustomLimit() {
+            stubGenerate(CUT_OFF_BEFORE_ANY_TEXT);
+            var request = ChatCompletionRequest.builder()
+                    .from(request(GEMINI_3_MODEL, 1024, null))
+                    .customParameters(Map.of("maxOutputTokens", 50))
+                    .build();
+
+            assertThatThrownBy(() -> provider().generate(request, "workspace"))
+                    .isExactlyInstanceOf(LlmProviderVertexAI.CutOffBeforeAnsweringException.class)
+                    .hasMessage(EXPECTED_CUT_OFF_MESSAGE.replace("(1024)", "(50)"));
         }
 
         @Test

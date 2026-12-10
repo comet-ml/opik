@@ -217,6 +217,87 @@ class GeminiClientGeneratorTest {
         assertThat(sentCalls.getFirst().path("thoughtSignature").asText()).isEqualTo(signature);
     }
 
+    private static final Map<String, Object> AI_STUDIO_SETTINGS = Map.ofEntries(
+            Map.entry("temperature", 1.5),
+            Map.entry("topP", 0.9),
+            Map.entry("topK", 40),
+            Map.entry("seed", 7),
+            Map.entry("frequencyPenalty", 0.4),
+            Map.entry("presencePenalty", 0.6),
+            Map.entry("maxOutputTokens", 300),
+            Map.entry("stopSequences", List.of("END")),
+            Map.entry("responseLogprobs", true),
+            Map.entry("logprobs", 3),
+            Map.entry("mediaResolution", "MEDIA_RESOLUTION_LOW"),
+            Map.entry("safetySettings", List.of(
+                    Map.of("category", "HARM_CATEGORY_HATE_SPEECH", "threshold", "BLOCK_NONE"))));
+
+    private static final String AI_STUDIO_GENERATION_CONFIG = """
+            {"temperature": 1.5, "topP": 0.9, "topK": 40, "seed": 7, "frequencyPenalty": 0.4, \
+            "presencePenalty": 0.6, "maxOutputTokens": 300, "stopSequences": ["END"], "responseLogprobs": true, \
+            "logprobs": 3, "mediaResolution": "MEDIA_RESOLUTION_LOW"}""";
+
+    private static final String[] AI_STUDIO_GENERATION_FIELDS = {"temperature", "topP", "topK", "seed",
+            "frequencyPenalty", "presencePenalty", "maxOutputTokens", "stopSequences", "responseLogprobs", "logprobs",
+            "mediaResolution"};
+
+    @Test
+    @DisplayName("playground chat: each custom setting AI Studio takes is sent instead of the panel's value")
+    void chatSendsTheCustomSettings() {
+        assertThat(only(sendChat(customRequest(AI_STUDIO_SETTINGS)), AI_STUDIO_GENERATION_FIELDS))
+                .isEqualTo(JsonUtils.getJsonNodeFromString(AI_STUDIO_GENERATION_CONFIG));
+        assertThat(sentBody(GENERATE_CONTENT_PATH).get("safetySettings")).isEqualTo(JsonUtils.getJsonNodeFromString(
+                "[{\"category\": \"HARM_CATEGORY_HATE_SPEECH\", \"threshold\": \"BLOCK_NONE\"}]"));
+    }
+
+    @Test
+    @DisplayName("playground streaming: each custom setting AI Studio takes is sent instead of the panel's value")
+    void streamingSendsTheCustomSettings() throws Exception {
+        assertThat(only(sendStreaming(customRequest(AI_STUDIO_SETTINGS)), AI_STUDIO_GENERATION_FIELDS))
+                .isEqualTo(JsonUtils.getJsonNodeFromString(AI_STUDIO_GENERATION_CONFIG));
+        assertThat(sentBody(STREAM_GENERATE_CONTENT_PATH).get("safetySettings")).isEqualTo(
+                JsonUtils.getJsonNodeFromString(
+                        "[{\"category\": \"HARM_CATEGORY_HATE_SPEECH\", \"threshold\": \"BLOCK_NONE\"}]"));
+    }
+
+    @Test
+    @DisplayName("playground chat: the thinking level goes out next to the custom settings")
+    void chatSendsTheThinkingLevelWithCustomSettings() {
+        var generationConfig = sendChat(
+                thinkingRequest(GEMINI_3_MODEL, Map.of("thinking", Map.of("level", "low"), "topK", 40)));
+
+        assertThat(only(generationConfig, "thinkingConfig", "topK")).isEqualTo(JsonUtils.getJsonNodeFromString(
+                "{\"thinkingConfig\": {\"thinkingLevel\": \"low\"}, \"topK\": 40}"));
+    }
+
+    @Test
+    @DisplayName("judge: still reads only the thinking level from custom_parameters")
+    void judgeReadsOnlyTheThinkingLevel() {
+        var modelParameters = new LlmAsJudgeModelParameters(GEMINI_3_MODEL, null, null,
+                JsonUtils.getJsonNodeFromString(
+                        "{\"thinking\": {\"level\": \"high\"}, \"topK\": 40, \"reasoning_effort\": \"high\"}"),
+                null);
+        var judge = GeminiTestClients.pointedAt(
+                generator.generateChat(LlmProviderClientApiConfig.builder().apiKey("test-key").build(),
+                        modelParameters),
+                stubBaseUrl());
+
+        judge.chat(UserMessage.from("hello"));
+
+        assertThat(only(sentGenerationConfig(GENERATE_CONTENT_PATH), "thinkingConfig", "topK"))
+                .isEqualTo(JsonUtils.getJsonNodeFromString("{\"thinkingConfig\": {\"thinkingLevel\": \"high\"}}"));
+    }
+
+    private static ChatCompletionRequest customRequest(Map<String, Object> customParameters) {
+        return ChatCompletionRequest.builder()
+                .model(GEMINI_2_5_MODEL)
+                .addUserMessage("hello")
+                .temperature(0.2)
+                .maxCompletionTokens(1000)
+                .customParameters(customParameters)
+                .build();
+    }
+
     private static ChatCompletionRequest samplingRequest(Double temperature, Double topP) {
         return ChatCompletionRequest.builder()
                 .model(GEMINI_2_5_MODEL)
@@ -274,6 +355,12 @@ class GeminiClientGeneratorTest {
 
     private String stubBaseUrl() {
         return wireMock.runtimeInfo().getHttpBaseUrl() + "/v1beta";
+    }
+
+    private JsonNode sentBody(String path) {
+        var requests = wireMock.server().findAll(postRequestedFor(urlPathMatching(path)));
+        assertThat(requests).hasSize(1);
+        return JsonUtils.getJsonNodeFromString(requests.getFirst().getBodyAsString());
     }
 
     private JsonNode sentGenerationConfig(String path) {
