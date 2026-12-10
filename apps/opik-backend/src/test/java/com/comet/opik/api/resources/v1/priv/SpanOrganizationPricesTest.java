@@ -104,7 +104,8 @@ class SpanOrganizationPricesTest {
                 fixedPrice(customProviderModel, CUSTOM_PROVIDER, "0.50", "1.50"),
                 fixedPrice(selfHostedModel, "openai", "0.10", "0.20"),
                 fixedPrice(freeModel, "openai", "0", "0"),
-                fixedPrice(FREE_BUILT_IN_MODEL, "openai", "0", "0"));
+                fixedPrice(FREE_BUILT_IN_MODEL, "openai", "0", "0"),
+                fixedPrice("openrouter/openai/gpt-4o-mini", "openrouter", "0.50", "2.00"));
         try (var response = client.target(pricesUrl).request()
                 .put(Entity.json(Map.of("rows", rows, "expected_version", expectedVersion)))) {
             assertThat(response.getStatus()).isEqualTo(200);
@@ -291,5 +292,14 @@ class SpanOrganizationPricesTest {
         spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
 
         assertCost(span.id(), "0.30");
+    }
+
+    @Test
+    void gatewaySpanIsPricedByTheRowPickedFromTheBuiltInListUnderTheGatewaysName() {
+        var span = span("openai/gpt-4o-mini", "openrouter.ai", ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+        assertCost(span.id(), "2.50");
     }
 }
