@@ -101,6 +101,7 @@ class JsonPathUtilsTest {
                     Arguments.of("0EGy", "$['0EGy']"),
                     Arguments.of("1_000", "$['1_000']"),
                     Arguments.of("12x", "$['12x']"),
+                    Arguments.of("2024", "$['2024']"),
                     Arguments.of("parent.1_000", "$['parent']['1_000']"));
         }
 
