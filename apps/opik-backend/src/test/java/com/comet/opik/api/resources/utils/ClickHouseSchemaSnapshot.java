@@ -6,6 +6,7 @@ import com.google.common.hash.Hasher;
 import com.google.common.hash.Hashing;
 import com.google.common.io.Resources;
 import liquibase.Liquibase;
+import liquibase.ext.clickhouse.database.ClickHouseDatabase;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 import org.testcontainers.clickhouse.ClickHouseContainer;
@@ -102,8 +103,9 @@ public class ClickHouseSchemaSnapshot {
         Hasher hasher = Hashing.sha256().newHasher();
         putText(hasher, FORMAT_VERSION);
         putText(hasher, String.valueOf(new TreeMap<>(ClickHouseContainerUtils.migrationParameters())));
-        // The jar name carries the version of Liquibase, which the ledger rows hold
+        // The jar names carry the versions of Liquibase and of its ClickHouse extension, which write the ledger
         putText(hasher, jarName(Liquibase.class));
+        putText(hasher, jarName(ClickHouseDatabase.class));
         putTree(hasher, changelogDirectory());
         putText(hasher, container.getDockerImageName());
         putText(hasher, String.valueOf(new TreeMap<>(container.getEnvMap())));
