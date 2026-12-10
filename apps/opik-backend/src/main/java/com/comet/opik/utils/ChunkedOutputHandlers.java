@@ -5,39 +5,41 @@ import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.server.ChunkedOutput;
 import reactor.core.publisher.Sinks;
+import reactor.util.concurrent.Queues;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.time.Duration;
+import java.util.function.Supplier;
 
 /**
  * Streams chat chunks to the client. The LLM client calls these handlers on its own threads (OkHttp), so a slow
  * reader would hold one of them and queue every other LLM call: each write is queued here, in order, and done in
- * Offload.blockingEach instead.
+ * Offload.blockingEach instead. The queue is bounded: a reader that falls a full queue behind is disconnected, which
+ * stops the provider call, rather than letting the queue grow with the heap.
  */
 @Slf4j
 public class ChunkedOutputHandlers {
 
-    // The callbacks of one call can come from more than one thread (message, then error), so emits retry briefly
-    // instead of failing when they overlap
-    private static final Sinks.EmitFailureHandler RETRY_OVERLAPPING_EMITS = Sinks.EmitFailureHandler
-            .busyLooping(Duration.ofSeconds(1));
+    // Two callbacks of one call overlap only for an instant (a message, then an error)
+    private static final int MAX_EMIT_ATTEMPTS = 10_000;
 
     private final ChunkedOutput<String> chunkedOutput;
-    private final Sinks.Many<Runnable> writes = Sinks.many().unicast().onBackpressureBuffer();
+    private final Sinks.Many<Runnable> writes;
 
-    public ChunkedOutputHandlers(@NonNull ChunkedOutput<String> chunkedOutput) {
+    public ChunkedOutputHandlers(@NonNull ChunkedOutput<String> chunkedOutput, int bufferChunks) {
         this.chunkedOutput = chunkedOutput;
+        this.writes = Sinks.many().unicast().onBackpressureBuffer(Queues.<Runnable>get(bufferChunks).get());
         Offload.blockingEach(writes.asFlux())
                 .subscribe(Runnable::run, error -> log.error("Chat stream writer failed", error));
     }
 
     /**
      * @throws ClientDisconnectedException when the output is closed, so the producer of the stream can stop; a write
-     *                                     that fails closes it
+     *                                     that fails, or a reader a full queue behind, closes it
      */
     public void handleMessage(@NonNull Object item) {
         if (chunkedOutput.isClosed()) {
+            complete();
             throw new ClientDisconnectedException(new IOException("the output stream is already closed"));
         }
         // Add "data: " prefix for SSE format compatibility with OpenAI SDK and LiteLLM
@@ -50,7 +52,7 @@ public class ChunkedOutputHandlers {
     public void handleClose() {
         // A second close finds the queue completed and does nothing, as closing twice did before
         if (emit(this::close)) {
-            writes.tryEmitComplete();
+            complete();
         }
     }
 
@@ -64,12 +66,32 @@ public class ChunkedOutputHandlers {
     }
 
     private boolean emit(Runnable write) {
-        try {
-            writes.emitNext(write, RETRY_OVERLAPPING_EMITS);
-            return true;
-        } catch (Sinks.EmissionException closed) {
-            return false;
+        var result = tryEmit(() -> writes.tryEmitNext(write));
+        if (result == Sinks.EmitResult.FAIL_OVERFLOW) {
+            log.warn("Chat stream reader fell a full buffer behind, closing the stream");
+            closeQuietly();
+            complete();
         }
+        return result.isSuccess();
+    }
+
+    // Completing releases the writer's worker once the queued writes are done; every way the stream ends goes here
+    private void complete() {
+        tryEmit(writes::tryEmitComplete);
+    }
+
+    /**
+     * Retries only while another callback of the same call is emitting, which is brief, and at most
+     * {@link #MAX_EMIT_ATTEMPTS} times; any other result is returned as it is.
+     */
+    private static Sinks.EmitResult tryEmit(Supplier<Sinks.EmitResult> emit) {
+        var result = emit.get();
+        for (int attempt = 1; result == Sinks.EmitResult.FAIL_NON_SERIALIZED
+                && attempt < MAX_EMIT_ATTEMPTS; attempt++) {
+            Thread.onSpinWait();
+            result = emit.get();
+        }
+        return result;
     }
 
     private void write(String chunk) {
@@ -81,6 +103,7 @@ public class ChunkedOutputHandlers {
         } catch (IOException ioException) {
             log.debug("Failed to write chat chunk, closing the stream", ioException);
             closeQuietly();
+            complete();
         }
     }
 

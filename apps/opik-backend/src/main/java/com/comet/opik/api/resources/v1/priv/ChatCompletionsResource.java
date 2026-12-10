@@ -3,6 +3,7 @@ package com.comet.opik.api.resources.v1.priv;
 import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
+import com.comet.opik.infrastructure.LlmProviderClientConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.ChunkedOutputHandlers;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
@@ -31,6 +32,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.glassfish.jersey.server.ChunkedOutput;
+import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import static com.comet.opik.infrastructure.http.CorsFactory.OPIK_ACTUAL_MODEL_HEADER;
 import static com.comet.opik.infrastructure.http.CorsFactory.OPIK_PROVIDER_HEADER;
@@ -47,6 +49,7 @@ public class ChatCompletionsResource {
     private final @NonNull Provider<RequestContext> requestContextProvider;
     private final @NonNull ChatCompletionService chatCompletionService;
     private final @NonNull LlmProviderFactory llmProviderFactory;
+    private final @NonNull @Config LlmProviderClientConfig llmProviderClientConfig;
 
     @POST
     @Produces({MediaType.SERVER_SENT_EVENTS, MediaType.APPLICATION_JSON})
@@ -77,7 +80,7 @@ public class ChatCompletionsResource {
             // Use "\n\n" separator for SSE format (each event ends with double newline)
             var chunkedOutput = new ChunkedOutput<String>(String.class, "\n\n");
             chatCompletionService.createAndStreamResponse(request, workspaceId,
-                    new ChunkedOutputHandlers(chunkedOutput));
+                    new ChunkedOutputHandlers(chunkedOutput, llmProviderClientConfig.getStreamBufferChunks()));
             entity = chunkedOutput;
         } else {
             log.info("Creating chat completions, workspaceId '{}', model '{}', actualModel '{}'",
