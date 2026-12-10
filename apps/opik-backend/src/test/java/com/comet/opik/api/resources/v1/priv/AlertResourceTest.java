@@ -1149,7 +1149,6 @@ class AlertResourceTest {
         private Stream<Arguments> findAlerts__whenSortingByValidFields__thenReturnAlertsSorted() {
             // Comparators for all sortable fields
             Comparator<Alert> idComparator = Comparator.comparing(Alert::id);
-            // Name and webhook URL are random [A-Za-z0-9_] strings sorted by MySQL's collation, see MySQLTextOrder.
             Comparator<Alert> nameComparator = Comparator.comparing(Alert::name, MySQLTextOrder.TEXT);
             Comparator<Alert> createdAtComparator = Comparator.comparing(Alert::createdAt);
             Comparator<Alert> lastUpdatedAtComparator = Comparator.comparing(Alert::lastUpdatedAt);

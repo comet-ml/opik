@@ -447,7 +447,6 @@ class PromptResourceFindProjectPromptsTest {
     static Stream<Arguments> getPrompts__whenSortingByValidFields__thenReturnTracePromptsSorted() {
         // Comparators for all sortable fields
         Comparator<Prompt> idComparator = Comparator.comparing(Prompt::id);
-        // Name, description and tags are sorted by MySQL's collation, see MySQLTextOrder.
         Comparator<Prompt> nameComparator = Comparator.comparing(Prompt::name, MySQLTextOrder.TEXT);
         Comparator<Prompt> descriptionComparator = Comparator.comparing(
                 prompt -> prompt.description() != null ? prompt.description() : "", MySQLTextOrder.TEXT);

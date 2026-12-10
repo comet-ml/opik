@@ -23,7 +23,8 @@ public class MySQLTextOrder {
     /**
      * Tags are stored as a JSON array in a MEDIUMTEXT column and sorted as that text. The stored array and
      * {@code toString()} list the tags in the same order, and the first tag decides, so comparing the
-     * {@code toString()} forms in {@link #TEXT} order gives the server's order.
+     * {@code toString()} forms in {@link #TEXT} order gives the server's order. Only for non-empty sets: MySQL sorts
+     * {@code []} after {@code ["..."]}, and {@code toString()} puts it first. Podam never generates empty sets.
      */
     public static final Comparator<Collection<String>> TAGS = Comparator.comparing(Object::toString, TEXT);
 }

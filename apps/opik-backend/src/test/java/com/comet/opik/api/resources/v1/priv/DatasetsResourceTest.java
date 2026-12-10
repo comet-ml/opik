@@ -2560,7 +2560,6 @@ class DatasetsResourceTest {
         static Stream<Arguments> getDatasets__whenFetchingAllDatasets__thenReturnDatasetsSortedByByValidFields() {
             // Comparators for all sortable fields
             Comparator<Dataset> idComparator = Comparator.comparing(Dataset::id);
-            // Name, description and tags are sorted by MySQL's collation, see MySQLTextOrder.
             Comparator<Dataset> nameComparator = Comparator.comparing(Dataset::name, MySQLTextOrder.TEXT);
             Comparator<Dataset> descriptionComparator = Comparator.comparing(Dataset::description, MySQLTextOrder.TEXT);
             Comparator<Dataset> tagsComparator = Comparator.comparing(Dataset::tags, MySQLTextOrder.TAGS);
