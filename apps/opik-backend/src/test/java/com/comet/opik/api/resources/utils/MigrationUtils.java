@@ -42,7 +42,16 @@ public class MigrationUtils {
         }
     }
 
+    /**
+     * Applies the ClickHouse changelog. An empty server gets the saved schema first when there is one, see
+     * {@link ClickHouseSchemaSnapshot}.
+     */
     public static void runClickhouseDbMigration(ClickHouseContainer container) {
+        ClickHouseSchemaSnapshot.migrate(container, () -> replayClickhouseDbMigration(container));
+    }
+
+    /** Applies the ClickHouse changelog as it is, with no saved schema. */
+    public static void replayClickhouseDbMigration(ClickHouseContainer container) {
         try (var connection = container.createConnection("")) {
             DatabaseConnection dbConnection = new JdbcConnection(
                     new ClickHouseConnectionImpl(connection.getMetaData().getURL()));
