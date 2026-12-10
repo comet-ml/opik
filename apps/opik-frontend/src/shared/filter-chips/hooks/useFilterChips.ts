@@ -59,6 +59,24 @@ export const getPinnedChipsStorageKey = (tableId: string) =>
 export const getSeenDefaultPinnedChipsStorageKey = (tableId: string) =>
   `chips:seenDefaultPinned:${tableId}`;
 
+// A saved value that is not an array reads as the defaults and is replaced on the next change.
+export const usePinnedChipIds = (tableId: string, defaultPinned: string[]) => {
+  const [saved, setSaved] = useLocalStorageState<string[]>(
+    getPinnedChipsStorageKey(tableId),
+    { defaultValue: defaultPinned },
+  );
+  const pinnedIds = useMemo(
+    () => (isArray(saved) ? saved : defaultPinned),
+    [saved, defaultPinned],
+  );
+  const setPinnedIds = useCallback(
+    (update: (prev: string[]) => string[]) =>
+      setSaved((prev) => update(isArray(prev) ? prev : defaultPinned)),
+    [setSaved, defaultPinned],
+  );
+  return [pinnedIds, setPinnedIds] as const;
+};
+
 const EMPTY_VALUES: ChipValueMap = {};
 const EMPTY_FILTERS: Filter[] = [];
 const NON_PERSISTING_STORAGE_KEY = "filter-chips:unused-persist-key";
@@ -71,18 +89,9 @@ const useFilterChips = ({
   onChange,
   persistKey,
 }: UseFilterChipsArgs): UseFilterChipsResult => {
-  const [savedPinnedIds, setSavedPinnedIds] = useLocalStorageState<string[]>(
-    getPinnedChipsStorageKey(tableId),
-    { defaultValue: defaultPinned },
-  );
-  const storedPinnedIds = useMemo(
-    () => (isArray(savedPinnedIds) ? savedPinnedIds : defaultPinned),
-    [savedPinnedIds, defaultPinned],
-  );
-  const setPinnedIds = useCallback(
-    (update: (prev: string[]) => string[]) =>
-      setSavedPinnedIds((prev) => update(isArray(prev) ? prev : defaultPinned)),
-    [setSavedPinnedIds, defaultPinned],
+  const [storedPinnedIds, setPinnedIds] = usePinnedChipIds(
+    tableId,
+    defaultPinned,
   );
   const [seenDefaultPinned, setSeenDefaultPinned] = useLocalStorageState<
     string[]
