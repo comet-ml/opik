@@ -40,6 +40,7 @@ class InsightsViewsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        insights_view_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -56,6 +57,8 @@ class InsightsViewsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        insights_view_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -80,6 +83,7 @@ class InsightsViewsClient:
             size=size,
             name=name,
             project_id=project_id,
+            insights_view_ids=insights_view_ids,
             sorting=sorting,
             filters=filters,
             request_options=request_options,
@@ -113,6 +117,7 @@ class InsightsViewsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -215,6 +220,7 @@ class InsightsViewsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -350,6 +356,7 @@ class AsyncInsightsViewsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        insights_view_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -366,6 +373,8 @@ class AsyncInsightsViewsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        insights_view_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -393,6 +402,7 @@ class AsyncInsightsViewsClient:
             size=size,
             name=name,
             project_id=project_id,
+            insights_view_ids=insights_view_ids,
             sorting=sorting,
             filters=filters,
             request_options=request_options,
@@ -426,6 +436,7 @@ class AsyncInsightsViewsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -537,6 +548,7 @@ class AsyncInsightsViewsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
