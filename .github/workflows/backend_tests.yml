@@ -76,17 +76,50 @@ jobs:
                 distribution: 'corretto'
                 cache: maven
 
+            # The test servers load the saved ClickHouse schema instead of replaying every migration. The file names hold
+            # the exact key (ClickHouseSchemaSnapshot#key), so a stale file is never loaded; this key only decides when to
+            # save a new cache, and hashes the same inputs: migrations, server config files, container and snapshot code,
+            # and the pom for the Liquibase versions.
+            - name: Restore the ClickHouse schema snapshots
+              id: restore-schema-snapshots
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: ${{ runner.temp }}/clickhouse-schema/*.sql
+                key: clickhouse-schema-${{ runner.os }}-${{ hashFiles('apps/opik-backend/src/main/resources/liquibase/db-app-analytics/**', 'apps/opik-backend/src/test/resources/*.xml', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseContainerUtils.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseSchemaSnapshot.java', 'apps/opik-backend/pom.xml') }}-${{ matrix.name }}
+                restore-keys: |
+                  clickhouse-schema-${{ runner.os }}-${{ hashFiles('apps/opik-backend/src/main/resources/liquibase/db-app-analytics/**', 'apps/opik-backend/src/test/resources/*.xml', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseContainerUtils.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseSchemaSnapshot.java', 'apps/opik-backend/pom.xml') }}-
+
             - name: Run ${{ matrix.name }}
               env:
                 TESTCONTAINERS_REUSE_ENABLE: true
+                SCHEMA_SNAPSHOT_DIR: ${{ runner.temp }}/clickhouse-schema
               run: >-
                 mvn clean test
                 -Dspotless.skip=true
                 -Dresolve.skip=true
+                -Dopik.test.schemaSnapshotDir="$SCHEMA_SNAPSHOT_DIR"
                 -Dtest="${{ matrix.tests }}"
                 -Dmaven.test.failure.ignore=true
                 -Dsurefire.rerunFailingTestsCount=3
                 -Djunit.jupiter.execution.timeout.testable.method.default="${{ matrix.testTimeout }}"
+
+            - name: Check for ClickHouse schema snapshots to save
+              id: schema-snapshots
+              if: ${{ !cancelled() && steps.restore-schema-snapshots.outputs.cache-hit != 'true' }}
+              env:
+                SCHEMA_SNAPSHOT_DIR: ${{ runner.temp }}/clickhouse-schema
+              run: |
+                if compgen -G "$SCHEMA_SNAPSHOT_DIR/*.sql" > /dev/null; then
+                  echo "save=true" >> "$GITHUB_OUTPUT"
+                fi
+
+            - name: Save the ClickHouse schema snapshots
+              if: ${{ !cancelled() && steps.schema-snapshots.outputs.save == 'true' }}
+              continue-on-error: true
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: ${{ runner.temp }}/clickhouse-schema/*.sql
+                key: ${{ steps.restore-schema-snapshots.outputs.cache-primary-key }}
 
             - name: Publish Test Report
               uses: EnricoMi/publish-unit-test-result-action/linux@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2
