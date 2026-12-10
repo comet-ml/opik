@@ -1847,6 +1847,23 @@ describe("CostCenterTab", () => {
       expect(screen.getByLabelText("Provider")).toHaveValue("openai");
     });
 
+    it("keeps the focus in Model name when a pick fills in the provider", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const modelName = screen.getByLabelText("Model name");
+      act(() => modelName.focus());
+      fireEvent.focus(modelName);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+      expect(screen.getByLabelText("Provider")).toHaveValue("openai");
+      expect(modelName).toHaveFocus();
+      expect(screen.queryByRole("option", { name: "openai" })).toBeNull();
+    });
+
     it("leaves the provider empty for a picked model that several providers price", async () => {
       catalogState.current = catalogOf(3, CATALOG.entries.slice(0, 3), [
         ...DEFAULTS,
@@ -2325,6 +2342,34 @@ describe("CostCenterTab", () => {
         });
       });
 
+      it("holds up a price with no built-in one until it is kept, as nothing else checks it", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun),
+        );
+        renderTab(ADMIN);
+
+        fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+        typeModelName("acme-finetune-v3");
+        fireEvent.change(priceInput("Input"), { target: { value: PER_TOKEN } });
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        expect(
+          await screen.findByRole("dialog", { name: "Possibly per token?" }),
+        ).toBeVisible();
+        expect(mutateAsync).not.toHaveBeenCalled();
+
+        fireEvent.click(
+          within(popup()!).getByRole("button", { name: "Keep as is" }),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(sentRows().at(-1)).toMatchObject({
+          model: "acme-finetune-v3",
+          input_price: PER_TOKEN,
+        });
+      });
+
       it("isn't flagged at $0", () => {
         renderTab(ADMIN);
 
@@ -2783,6 +2828,46 @@ describe("CostCenterTab", () => {
         expect(
           screen.getByRole("button", { name: "Save changes" }),
         ).toBeVisible();
+      });
+
+      it("opens only the first warned price by itself, then the next once that one is kept", async () => {
+        const OUTPUT_FAR = "Output is far from the built-in price";
+        await saveWithWarnings([
+          outOfRange(FAR_FROM_BUILT_IN),
+          { ...outOfRange(OUTPUT_FAR), field: "output_price" },
+        ]);
+
+        const first = await warningPopup();
+        expect(first).toHaveTextContent(FAR_FROM_BUILT_IN);
+        expect(
+          screen.getAllByRole("dialog", { name: "Check this price" }),
+        ).toHaveLength(1);
+
+        fireEvent.click(
+          within(first).getByRole("button", { name: "Keep as is" }),
+        );
+
+        await waitFor(() =>
+          expect(
+            screen.getByRole("dialog", { name: "Check this price" }),
+          ).toHaveTextContent(OUTPUT_FAR),
+        );
+      });
+
+      it("doesn't stop a later save on a price already kept", async () => {
+        await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
+        fireEvent.click(
+          within(await warningPopup()).getByRole("button", {
+            name: "Keep as is",
+          }),
+        );
+        fireEvent.change(screen.getByLabelText("Note"), {
+          target: { value: "Agreed with finance" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(3));
+        expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
       });
     });
 

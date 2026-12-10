@@ -63,6 +63,7 @@ import {
   replaceOne,
   soleBuiltInProviderOf,
   describePricedBy,
+  looksPerToken,
   validateRow,
 } from "@/lib/model-prices";
 import { typeTagVariantOf } from "@/shared/CostBreakdown/format";
@@ -77,7 +78,7 @@ import useSaveModelPrices, {
   failureMessageOf,
 } from "./useSaveModelPrices";
 import PriceFormula from "./PriceFormula";
-import PriceInput from "./PriceInput";
+import PriceInput, { KeptCheck } from "./PriceInput";
 import SaveWarnings from "./SaveWarnings";
 import WarningCallout from "./WarningCallout";
 
@@ -274,6 +275,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const [saveFailure, setSaveFailure] = useState<string>();
   const [isDirty, setIsDirty] = useState(false);
   const [confirming, setConfirming] = useState<"discard" | "remove">();
+  // The value each line's "Keep as is" accepted, held here so a save skips a check already answered and stops on
+  // one that wasn't.
+  const [kept, setKept] = useState<
+    Record<number, Partial<Record<KeptCheck, string>>>
+  >({});
+  const [perTokenPrompt, setPerTokenPrompt] = useState<{
+    lineId: number;
+    at: number;
+  }>();
   // Looked up in the latest catalog, not taken from the entry: the row can turn from an alias into a fixed price
   // while the drawer is open.
   const identityBuiltIn = useMemo(
@@ -453,6 +463,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   };
   // A default another row prices opens at the rates its spans pay, not the
   // built-in ones, so only an edit gives it something to save.
+  const isKeptWarning = (warning: ModelPriceProblem) =>
+    lines.some(
+      (line) =>
+        line.field === warning.field && kept[line.id]?.warning === line.value,
+    );
   const isUnchanged =
     !isNew &&
     ((Boolean(pricedBy) && !isDirty) ||
@@ -479,6 +494,20 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         setProblems(found);
         return;
       }
+      // With no built-in rate to compare with, the save's own check can't catch a price typed per token, and the
+      // popover that does opens as the field loses focus: the moment a click on Save lands.
+      const perTokenLine =
+        kind === "fixed" &&
+        lines.find(
+          (line) =>
+            looksPerToken(line.value) &&
+            !canonicalPrice(builtIn?.[line.field]) &&
+            kept[line.id]?.perToken !== line.value,
+        );
+      if (perTokenLine) {
+        setPerTokenPrompt({ lineId: perTokenLine.id, at: Date.now() });
+        return;
+      }
     }
     if (!rowToSave && !loaded.row) {
       setOpen(false);
@@ -497,7 +526,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       }
       const rowWarnings =
         index >= 0 ? problemsForRow(preview.result.warnings, index) : [];
-      const found = blockingWarnings(rowWarnings);
+      const found = blockingWarnings(rowWarnings).filter(
+        (warning) => !isKeptWarning(warning),
+      );
       if (found.length) {
         setWarnings(found);
         setNotes(rowWarnings.filter(isInformational));
@@ -519,6 +550,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     problems.filter((problem) => problem.field === field);
   const fieldWarnings = (field: string) =>
     warnings.filter((warning) => warning.field === field);
+  const firstWarnedLine = lines.find(
+    (line) =>
+      fieldWarnings(line.field).length > 0 &&
+      kept[line.id]?.warning !== line.value,
+  );
   const providerProblems = fieldProblems("provider");
   const isPriceShownByItsField = (field?: string | null) =>
     kind === "fixed" && usedFields.has(field as PriceField);
@@ -908,8 +944,25 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                       readOnly={readOnly}
                       hasError={lineProblems.length > 0}
                       warnings={lineWarnings.map(({ message }) => message)}
+                      opensOnWarnings={line.id === firstWarnedLine?.id}
+                      promptedAt={
+                        perTokenPrompt?.lineId === line.id
+                          ? perTokenPrompt.at
+                          : undefined
+                      }
+                      keptPerToken={kept[line.id]?.perToken}
+                      keptWarning={kept[line.id]?.warning}
                       builtInPrice={builtInValue}
                       onValueChange={(value) => updateLine(line.id, { value })}
+                      onKeep={(check) =>
+                        setKept((current) => ({
+                          ...current,
+                          [line.id]: {
+                            ...current[line.id],
+                            [check]: line.value,
+                          },
+                        }))
+                      }
                       onUseBuiltIn={
                         canReset
                           ? () =>

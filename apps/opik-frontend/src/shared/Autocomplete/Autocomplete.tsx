@@ -141,7 +141,6 @@ const AutoComplete = <T extends string>({
           <PopoverAnchor asChild>
             <CommandPrimitive.Input
               asChild
-              value={displayValue}
               onValueChange={handleValueChange}
               onKeyDown={handleKeyDown}
               onFocus={handleFocus}
@@ -152,6 +151,10 @@ const AutoComplete = <T extends string>({
                 // generates, so a caller's label names the input this way
                 // instead of through an id of its own.
                 {...(ariaLabelledBy && { "aria-labelledby": ariaLabelledBy })}
+                // Given to cmdk, a value set from outside (another field
+                // filling this one) would move the focus here from whichever
+                // cmdk input has it, so cmdk only sees what is typed.
+                value={displayValue}
                 dimension={dimension}
                 className={cn(
                   { "border-destructive": hasError },
