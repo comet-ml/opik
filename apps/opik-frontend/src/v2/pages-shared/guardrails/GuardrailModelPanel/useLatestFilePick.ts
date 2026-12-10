@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   TrainingDatasetValidation,
@@ -11,9 +11,16 @@ import {
 
 export default function useLatestFilePick(
   apply: (pick: TrainingDatasetValidation) => void,
+  open: boolean,
 ) {
   const pickRef = useRef(0);
   const [isValidating, setIsValidating] = useState(false);
+
+  // A pick still being checked when the form closes must not land in it once it reopens.
+  useEffect(() => {
+    pickRef.current += 1;
+    setIsValidating(false);
+  }, [open]);
 
   const handleFileSelect = useCallback(
     async (picked: File | undefined) => {

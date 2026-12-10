@@ -96,7 +96,7 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
     },
     [form, clearErrors],
   );
-  const { handleFileSelect, isValidating } = useLatestFilePick(applyPick);
+  const { handleFileSelect, isValidating } = useLatestFilePick(applyPick, open);
 
   const isDirty = form.formState.isDirty;
   const {

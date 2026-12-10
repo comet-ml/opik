@@ -55,7 +55,7 @@ const RetrainGuardrailModelDialog: React.FunctionComponent<
     },
     [],
   );
-  const { handleFileSelect, isValidating } = useLatestFilePick(applyPick);
+  const { handleFileSelect, isValidating } = useLatestFilePick(applyPick, open);
 
   const handleSubmit = useCallback(() => {
     if (!file) {

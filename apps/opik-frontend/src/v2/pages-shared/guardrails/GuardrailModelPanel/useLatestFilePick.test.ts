@@ -15,7 +15,7 @@ vi.mock("@/lib/guardrail-models", () => ({
 describe("useLatestFilePick", () => {
   it("applies only the latest pick when an earlier one finishes validating after it", async () => {
     const apply = vi.fn();
-    const { result } = renderHook(() => useLatestFilePick(apply));
+    const { result } = renderHook(() => useLatestFilePick(apply, true));
     const first = new File(["a"], "first.jsonl");
     const second = new File(["b"], "second.jsonl");
 
@@ -28,6 +28,25 @@ describe("useLatestFilePick", () => {
 
     expect(apply).toHaveBeenLastCalledWith({ file: second });
     expect(apply).not.toHaveBeenCalledWith({ file: first });
+    expect(result.current.isValidating).toBe(false);
+  });
+
+  it("drops a pick still being checked when the form closes and reopens", async () => {
+    const apply = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ open }) => useLatestFilePick(apply, open),
+      { initialProps: { open: true } },
+    );
+    const picked = new File(["a"], "closed-on.jsonl");
+
+    act(() => {
+      result.current.handleFileSelect(picked);
+    });
+    rerender({ open: false });
+    rerender({ open: true });
+    await act(async () => mocks.pending.at(-1)!({ file: picked }));
+
+    expect(apply).not.toHaveBeenCalledWith({ file: picked });
     expect(result.current.isValidating).toBe(false);
   });
 });
