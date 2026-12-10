@@ -11,9 +11,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import reactor.core.publisher.Mono;
 
-import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -41,6 +39,8 @@ class TopicsArrivalServiceTest {
     private static final int TRACES = 5;
 
     private final InMemoryMetricReader reader = InMemoryMetricReader.create();
+    // The tick budget's clock stands still: what is left of the budget is exact, only the arrival timeout runs.
+    private final TopicsTestClock clock = new TopicsTestClock(TopicsTestClock.randomInstant());
     private final TopicRunStore store = mock(TopicRunStore.class);
     private final TopicAlgorithm algorithm = mock(TopicAlgorithm.class);
     private final String workspaceId = TopicsTestData.newId().toString();
@@ -140,9 +140,9 @@ class TopicsArrivalServiceTest {
     }
 
     @Test
-    @DisplayName("topics.arrival.timeout is each workspace's: a workspace whose steps spent its time labels nothing, "
-            + "while another one's steps start whole")
-    void labelWhenAnotherWorkspaceSpentItsTimeStillLabels() {
+    @DisplayName("topics.arrival.timeout is counted on the steps each call is given: steps that spent it label "
+            + "nothing, while fresh steps on the same service start whole")
+    void labelWhenOtherStepsSpentTheirTimeStillLabels() {
         stubSavedList(labeller);
         when(store.insertTraceTopics(storeWorkspace(), expectedRows())).thenReturn(Mono.empty());
 
@@ -163,7 +163,7 @@ class TopicsArrivalServiceTest {
             + "its traces count as over_budget and get no row")
     void labelWhenLessThanAStepLeftCountsOverBudget() {
         stubSavedList(labeller);
-        var budget = TickBudget.of(Instant.now(), Duration.ofSeconds(50), Clock.systemUTC());
+        var budget = TickBudget.of(clock.instant(), Duration.ofSeconds(50), clock);
 
         var read = arrival.loadLabellers(workspace, List.of(projectId), budget, ArrivalSteps.STARTED).block();
         var steps = arrival.label(workspace, vectors, budget, read.spend(TIMEOUT.minus(MIN_STEP.dividedBy(2))))
@@ -180,7 +180,7 @@ class TopicsArrivalServiceTest {
     @DisplayName("with less than a step left before the tick's deadline, arrival reads and writes nothing and counts "
             + "its traces as over_budget")
     void labelWhenTickBudgetSpentReadsNothing() {
-        var budget = TickBudget.of(Instant.now(), MIN_STEP.dividedBy(2), Clock.systemUTC());
+        var budget = TickBudget.of(clock.instant(), MIN_STEP.dividedBy(2), clock);
 
         var steps = arrival.loadLabellers(workspace, List.of(projectId), budget, ArrivalSteps.STARTED)
                 .flatMap(read -> arrival.label(workspace, vectors, budget, read)).block();
@@ -194,7 +194,7 @@ class TopicsArrivalServiceTest {
 
     /** The lists read, then the labelling and insert, of {@link #vectors}, on a tick budget far from its end. */
     private ArrivalSteps run(ArrivalSteps steps) {
-        var budget = TickBudget.of(Instant.now(), Duration.ofSeconds(50), Clock.systemUTC());
+        var budget = TickBudget.of(clock.instant(), Duration.ofSeconds(50), clock);
         return arrival.loadLabellers(workspace, List.of(projectId), budget, steps)
                 .flatMap(read -> arrival.label(workspace, vectors, budget, read))
                 .block();
@@ -246,8 +246,8 @@ class TopicsArrivalServiceTest {
 
     private static TopicsConfig config() {
         var topics = TestConfigUtils.loadConfigTest().getTopics();
-        topics.getArrival().setTimeout(io.dropwizard.util.Duration.milliseconds(TIMEOUT.toMillis()));
-        topics.getArrival().setMinStepTime(io.dropwizard.util.Duration.milliseconds(MIN_STEP.toMillis()));
+        topics.getArrival().setTimeout(TestConfigUtils.duration("%dms".formatted(TIMEOUT.toMillis())));
+        topics.getArrival().setMinStepTime(TestConfigUtils.duration("%dms".formatted(MIN_STEP.toMillis())));
         return topics;
     }
 }

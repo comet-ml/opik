@@ -65,7 +65,7 @@ public final class TopicVectorsTestSupport {
     private final @NonNull TopicWorkspaceService workspaceService;
 
     /** The long-read retry keys in Redis, as a key pattern. */
-    public static final String LONG_READ_RETRY_KEYS = LongReadRetry.KEY_PREFIX + "*";
+    public static final String LONG_READ_RETRY_KEYS = "%s*".formatted(LongReadRetry.KEY_PREFIX);
 
     /**
      * A tick service as Guice builds it, on the app's beans, with its own {@code workspaces} and a writer that inserts
@@ -333,15 +333,18 @@ public final class TopicVectorsTestSupport {
                 .block();
     }
 
-    /** The arrival row of each trace, with the trace's created time as its vector holds it. */
+    /**
+     * The arrival row of each trace, built from the trace ids alone: the created time is the one the fixtures give its
+     * statuses ({@link TopicVectorsFixtures#traceCreatedAt}), so a missing vector or row fails the comparison.
+     */
     public List<TraceTopic> expectedArrivalRows(String workspaceId, UUID projectId, Map<UUID, UUID> topicOfTrace) {
-        return vectors(workspaceId, List.copyOf(topicOfTrace.keySet())).stream()
-                .map(vector -> TraceTopic.builder()
+        return topicOfTrace.entrySet().stream()
+                .map(entry -> TraceTopic.builder()
                         .workspaceId(workspaceId)
                         .projectId(projectId)
-                        .traceId(vector.traceId())
-                        .traceCreatedAt(vector.traceCreatedAt())
-                        .topicId(topicOfTrace.get(vector.traceId()))
+                        .traceId(entry.getKey())
+                        .traceCreatedAt(TopicVectorsFixtures.traceCreatedAt(entry.getKey()))
+                        .topicId(entry.getValue())
                         .source(TraceTopic.Source.ARRIVAL)
                         .runId(null)
                         .build())

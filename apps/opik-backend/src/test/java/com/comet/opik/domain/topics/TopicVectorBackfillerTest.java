@@ -583,15 +583,18 @@ class TopicVectorBackfillerTest {
     void budgetEndsBeforeTheRead() {
         var setup = new Setup();
         var tick = tickOnMocks(setup);
-        // 2.3s with a 1s embed timeout: the turn starts with more than a read's 2s left; the 0.5s name lookup after
-        // it leaves less, so the read does not start.
-        setup.config.getVectors().setTickBudget(Duration.milliseconds(2_300));
-        doAnswer(invocation -> Mono.delay(java.time.Duration.ofMillis(500))
+        // The tick service reads the system clock, so this runs in real time. 2.8s with a 1s embed timeout: the turn
+        // starts with 0.8s more than a read's 2s; the 0.9s name lookup after it always leaves less than 2s, so the
+        // read does not start.
+        setup.config.getVectors().setTickBudget(Duration.milliseconds(2_800));
+        doAnswer(invocation -> Mono.delay(java.time.Duration.ofMillis(900))
                 .thenReturn(TopicVectorsMetrics.Workspace.unnamed(setup.workspaceId)))
                 .when(setup.metrics).workspace(setup.workspaceId);
 
         tick.tick(Instant.now()).block();
 
+        // The name lookup ran: the turn's own budget check let it start, so the read was cut by the later check.
+        verify(setup.metrics).workspace(setup.workspaceId);
         verify(setup.dao, never()).findUnvectored(argThat(find -> find.projectId() == null));
         verify(setup.workspaces, never()).setVectorsWatermark(any(), any(), any());
 
