@@ -123,11 +123,12 @@ class SpanUsageFactoryTest {
             var usage = usage("prompt_tokens", 1000, "completion_tokens", 100, "cache_read_input_tokens", 200,
                     "cache_creation_input_tokens", 300);
 
-            var nativeUsage = (OpenAiNativeUsage) SpanUsageFactory.create(null, usage).nativeUsage();
+            var spanUsage = SpanUsageFactory.create(null, usage);
 
-            assertThat(nativeUsage.promptTokens()).isEqualTo(1000);
-            assertThat(nativeUsage.cachedTokens()).isEqualTo(200);
-            assertThat(nativeUsage.cacheWriteTokens()).isEqualTo(300);
+            assertThat(spanUsage.nativeUsage()).isEqualTo(OpenAiNativeUsage.builder()
+                    .provider(SpanUsageFactory.NO_PROVIDER).variant("chat_completions")
+                    .promptTokens(1000).cachedTokens(200).cacheWriteTokens(300).completionTokens(100).build());
+            assertThat(spanUsage.warnings()).isEmpty();
         }
 
         @Test
