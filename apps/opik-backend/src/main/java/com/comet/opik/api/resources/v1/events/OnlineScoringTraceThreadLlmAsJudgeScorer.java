@@ -48,7 +48,6 @@ import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
@@ -56,7 +55,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -162,23 +160,10 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
                 UserLog.MARKER, UserLog.AUTOMATION_RULE_EVALUATOR.name(),
                 UserLog.WORKSPACE_ID, message.workspaceId(),
                 UserLog.RULE_ID, message.ruleId().toString());
-        Mono<ThreadTraces> threadTracesMono = onlineScoringConfig.isThreadIdsFirstRead()
-                ? traceService.getTraceIdsByThreadId(message.projectId(), currentThreadId)
-                        .map(ids -> new ThreadTraces(ids, null))
-                : retrieveFullThreadContext(currentThreadId, new AtomicReference<>(null), message.projectId())
-                        .sort(Comparator.comparing(Trace::id))
-                        .collectList()
-                        .map(traces -> new ThreadTraces(
-                                traces.stream().map(Trace::id).collect(Collectors.toSet()), traces));
-        return threadTracesMono
+        return readThread(message, currentThreadId)
                 .flatMap(threadTraces -> {
                     if (threadTraces.ids().isEmpty()) {
-                        try (var logContext = wrapWithMdc(mdc)) {
-                            userFacingLogger.info(
-                                    "No traces found for threadId '{}' in projectId '{}'. Skipping scoring.",
-                                    currentThreadId, message.projectId());
-                        }
-                        return Mono.empty();
+                        return skipEmptyThread(mdc, currentThreadId, message.projectId());
                     }
                     return traceThreadService.getThreadModelId(message.projectId(), currentThreadId)
                             .switchIfEmpty(Mono.defer(() -> {
@@ -322,12 +307,7 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
                     return readForScoring(message, threadTraces, sizingUnavailable ? 0L : spanBytes, hasAttachments)
                             .flatMap(read -> {
                                 if (read.traces().isEmpty()) {
-                                    try (var logContext = wrapWithMdc(mdc)) {
-                                        userFacingLogger.info(
-                                                "No traces found for threadId '{}' in projectId '{}'. Skipping scoring.",
-                                                threadId, message.projectId());
-                                    }
-                                    return Mono.empty();
+                                    return skipEmptyThread(mdc, threadId, message.projectId());
                                 }
                                 return scoreRead(message, read, traceIds, sizingUnavailable, hasAttachments,
                                         threadModelId, threadId, rule, mdc, recorder);
@@ -375,78 +355,113 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
     }
 
     /**
-     * The traces the judge renders and the routing estimate. With the thread already loaded (ids-first read off)
-     * this only measures it. A judge that can't take the tools path renders the whole thread inline, so it reads
-     * every body once. Otherwise the bodies stream until the inline budget is crossed, which is exactly when the
-     * estimate would reach the threshold, so every thread takes the path it would take with the whole thread in
-     * heap; a thread over it loads only the skeleton fields the tools path renders. A trace deleted after the ids
-     * read is simply absent, so the traces read can be fewer than the ids, or none.
+     * A judge that can take the tools path reads the thread's ids first and its bodies later, only as far as routing
+     * needs. One that can't renders the whole thread inline, so it loads the whole thread page by page.
+     */
+    private Mono<ThreadTraces> readThread(TraceThreadToScoreLlmAsJudge message, String threadId) {
+        return Mono.defer(() -> readsIdsFirst(message)
+                ? readThreadIds(message.projectId(), threadId)
+                : loadWholeThread(message.projectId(), threadId));
+    }
+
+    private boolean readsIdsFirst(TraceThreadToScoreLlmAsJudge message) {
+        return onlineScoringConfig.isThreadIdsFirstRead()
+                && toolsEligible(message.code().model().name(), message.code().messages());
+    }
+
+    private Mono<ThreadTraces> readThreadIds(UUID projectId, String threadId) {
+        return traceService.getTraceIdsByThreadId(projectId, threadId)
+                .map(ids -> new ThreadTraces(ids, null));
+    }
+
+    private Mono<ThreadTraces> loadWholeThread(UUID projectId, String threadId) {
+        return retrieveFullThreadContext(threadId, new AtomicReference<>(null), projectId)
+                .sort(Comparator.comparing(Trace::id))
+                .collectList()
+                .map(traces -> new ThreadTraces(traces.stream().map(Trace::id).collect(Collectors.toSet()), traces));
+    }
+
+    private <T> Mono<T> skipEmptyThread(Map<String, String> mdc, String threadId, UUID projectId) {
+        try (var logContext = wrapWithMdc(mdc)) {
+            userFacingLogger.info("No traces found for threadId '{}' in projectId '{}'. Skipping scoring.",
+                    threadId, projectId);
+        }
+        return Mono.empty();
+    }
+
+    /**
+     * The traces the judge renders and the routing estimate. A thread loaded whole is only measured. Otherwise
+     * attachments send it to the tools path, so it reads the skeleton; without them the bodies stream until the
+     * inline budget is crossed, which is exactly when the estimate would reach the threshold, so every thread takes
+     * the path it would take with the whole thread in heap. A trace deleted after the ids read is simply absent, so
+     * the traces read can be fewer than the ids, or none.
      */
     private Mono<ScoringRead> readForScoring(TraceThreadToScoreLlmAsJudge message, ThreadTraces threadTraces,
             long spanChars, boolean hasAttachments) {
         if (threadTraces.loaded() != null) {
-            return Mono.just(new ScoringRead(threadTraces.loaded(),
-                    agenticScoringService.estimateThreadContextTokens(threadTraces.loaded(), spanChars)));
+            return Mono.just(measured(threadTraces.loaded(), spanChars));
         }
-        return Mono.defer(() -> {
-            var projectId = message.projectId();
-            var ids = threadTraces.ids().stream().sorted().toList();
-            if (!toolsEligible(message.code().model().name(), message.code().messages())) {
-                return readTraces(projectId, ids, BODY_EXCLUDE)
-                        .map(traces -> new ScoringRead(traces,
-                                agenticScoringService.estimateThreadContextTokens(traces, spanChars)));
-            }
-            if (hasAttachments) {
-                return readTraces(projectId, ids, SKELETON_EXCLUDE)
-                        .map(traces -> new ScoringRead(traces,
-                                agenticScoringService.estimateThreadContextTokens(List.of(), spanChars)));
-            }
-            var thresholdTokens = onlineScoringConfig.getAgenticToolsThresholdTokens();
-            var budgetChars = (long) thresholdTokens * onlineScoringConfig.getAgenticToolsCharsPerToken()
-                    - spanChars;
-            return readWithinBudget(projectId, ids, budgetChars)
-                    .map(traces -> new ScoringRead(traces,
-                            agenticScoringService.estimateThreadContextTokens(traces, spanChars)))
-                    .switchIfEmpty(Mono.defer(() -> readTraces(projectId, ids, SKELETON_EXCLUDE)
-                            .map(traces -> new ScoringRead(traces, thresholdTokens))));
-        });
+        var ids = threadTraces.ids().stream().sorted().toList();
+        return hasAttachments
+                ? readSkeleton(message.projectId(), ids,
+                        agenticScoringService.estimateThreadContextTokens(List.of(), spanChars))
+                : readBodiesOrSkeleton(message.projectId(), ids, spanChars);
+    }
+
+    /** The bodies when they fit under the routing threshold, otherwise the skeleton, estimated at the threshold. */
+    private Mono<ScoringRead> readBodiesOrSkeleton(UUID projectId, List<UUID> ids, long spanChars) {
+        var thresholdTokens = onlineScoringConfig.getAgenticToolsThresholdTokens();
+        var budgetChars = (long) thresholdTokens * onlineScoringConfig.getAgenticToolsCharsPerToken() - spanChars;
+        return readWithinBudget(projectId, ids, budgetChars)
+                .map(traces -> measured(traces, spanChars))
+                .switchIfEmpty(Mono.defer(() -> readSkeleton(projectId, ids, thresholdTokens)));
+    }
+
+    private Mono<ScoringRead> readSkeleton(UUID projectId, List<UUID> ids, int estimatedTokens) {
+        return readTraces(projectId, ids, SKELETON_EXCLUDE)
+                .map(traces -> new ScoringRead(traces, estimatedTokens));
+    }
+
+    private ScoringRead measured(List<Trace> traces, long spanChars) {
+        return new ScoringRead(traces, agenticScoringService.estimateThreadContextTokens(traces, spanChars));
     }
 
     /** The guards {@link #shouldUseAgenticTools} applies besides size and attachments. */
     private boolean toolsEligible(String modelName, List<LlmAsJudgeMessage> templateMessages) {
-        return providerSupportsTools(modelName) && !OnlineScoringEngine.hasMultimodalTemplate(templateMessages);
+        return providerSupportsTools(modelName) && templateSupportsTools(templateMessages);
+    }
+
+    /** The tools render path substitutes only string content, so a multimodal template stays inline. */
+    private boolean templateSupportsTools(List<LlmAsJudgeMessage> templateMessages) {
+        return !OnlineScoringEngine.hasMultimodalTemplate(templateMessages);
     }
 
     private boolean providerSupportsTools(String modelName) {
         return agenticScoringService.supportsToolCalling(llmProviderFactory.getLlmProvider(modelName));
     }
 
-    /** Empty once the bodies reach {@code budgetChars}: the buffer is dropped and the rest is never read. */
+    /** Empty once the bodies reach {@code budgetChars}; the rest of the thread is never read. */
     private Mono<List<Trace>> readWithinBudget(UUID projectId, List<UUID> ids, long budgetChars) {
         if (budgetChars <= 0) {
             return Mono.empty();
         }
-        return Mono.defer(() -> {
-            var traces = new ArrayList<Trace>();
-            var chars = new AtomicLong();
-            return searchByIds(projectId, ids, onlineScoringConfig.getThreadIdsFirstReadChunkSize(), BODY_EXCLUDE, true)
-                    .concatMap(trace -> Offload.cpu(() -> JsonUtils.getSerializedLength(trace.input())
-                            + JsonUtils.getSerializedLength(trace.output()))
-                            .map(length -> {
-                                traces.add(trace);
-                                return chars.addAndGet(length) >= budgetChars;
-                            }))
-                    .takeUntil(overBudget -> overBudget)
-                    .last(false)
-                    .flatMap(overBudget -> {
-                        if (overBudget) {
-                            traces.clear();
-                            return Mono.empty();
-                        }
-                        traces.sort(Comparator.comparing(Trace::id));
-                        return Mono.just(List.copyOf(traces));
-                    });
-        });
+        return searchByIds(projectId, ids, onlineScoringConfig.getThreadIdsFirstReadChunkSize(), BODY_EXCLUDE, true)
+                .concatMap(this::measureBody)
+                .scan((previous, next) -> next.after(previous))
+                .takeUntil(read -> read.chars() >= budgetChars)
+                .collectList()
+                .filter(reads -> reads.isEmpty() || reads.getLast().chars() < budgetChars)
+                .map(OnlineScoringTraceThreadLlmAsJudgeScorer::sortedTraces);
+    }
+
+    private Mono<ReadTrace> measureBody(Trace trace) {
+        return Offload.cpu(() -> JsonUtils.getSerializedLength(trace.input())
+                + JsonUtils.getSerializedLength(trace.output()))
+                .map(length -> new ReadTrace(trace, length));
+    }
+
+    private static List<Trace> sortedTraces(List<ReadTrace> reads) {
+        return reads.stream().map(ReadTrace::trace).sorted(Comparator.comparing(Trace::id)).toList();
     }
 
     private Mono<List<Trace>> readTraces(UUID projectId, List<UUID> ids, Set<Trace.TraceField> exclude) {
@@ -459,16 +474,17 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
     private Flux<Trace> searchByIds(UUID projectId, List<UUID> ids, int chunkSize, Set<Trace.TraceField> exclude,
             boolean unbuffered) {
         return Flux.fromIterable(Lists.partition(ids, chunkSize))
-                .concatMap(chunk -> {
-                    var criteria = TraceSearchCriteria.builder()
-                            .projectId(projectId)
-                            .traceIds(Set.copyOf(chunk))
-                            .exclude(exclude)
-                            .build();
-                    return unbuffered
-                            ? traceService.searchUnbuffered(chunk.size(), criteria)
-                            : traceService.search(chunk.size(), criteria);
-                });
+                .concatMap(chunk -> unbuffered
+                        ? traceService.searchUnbuffered(chunk.size(), byIds(projectId, chunk, exclude))
+                        : traceService.search(chunk.size(), byIds(projectId, chunk, exclude)));
+    }
+
+    private static TraceSearchCriteria byIds(UUID projectId, List<UUID> ids, Set<Trace.TraceField> exclude) {
+        return TraceSearchCriteria.builder()
+                .projectId(projectId)
+                .traceIds(Set.copyOf(ids))
+                .exclude(exclude)
+                .build();
     }
 
     /** {@code loaded} is the whole thread when the ids-first read is off, otherwise null. */
@@ -476,6 +492,13 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
     }
 
     private record ScoringRead(List<Trace> traces, int estimatedTokens) {
+    }
+
+    /** A trace with the serialized body chars of the thread up to and including it. */
+    private record ReadTrace(Trace trace, long chars) {
+        ReadTrace after(ReadTrace previous) {
+            return new ReadTrace(trace, previous.chars() + chars);
+        }
     }
 
     /**
@@ -653,7 +676,7 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
         // The thread agentic-tools render path only substitutes string content; multimodal
         // templates (image / audio / video parts alongside text) would otherwise hit the
         // safety throw in renderThreadMessagesWithReplacement and fail the evaluation.
-        if (OnlineScoringEngine.hasMultimodalTemplate(templateMessages)) {
+        if (!templateSupportsTools(templateMessages)) {
             userFacingLogger.warn(
                     "Thread has attachments or context exceeds '{}' tokens but evaluator template has"
                             + " multimodal content; falling back to inline path for threadId '{}'"
