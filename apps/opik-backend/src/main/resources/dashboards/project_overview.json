@@ -1,0 +1,299 @@
+{
+  "name": "Project overview",
+  "description": "At-a-glance health check: traces, errors, latency, cost, and quality trends.",
+  "config": {
+    "version": 4,
+    "sections": [
+      {
+        "id": "overview-glance",
+        "title": "At a glance",
+        "widgets": [
+          {
+            "id": "overview-glance-1",
+            "title": "Traces",
+            "type": "project_stats_card",
+            "config": {
+              "source": "traces",
+              "projectId": "",
+              "metric": "trace_count",
+              "traceFilters": []
+            }
+          },
+          {
+            "id": "overview-glance-2",
+            "title": "Errors",
+            "type": "project_stats_card",
+            "config": {
+              "source": "traces",
+              "projectId": "",
+              "metric": "error_count",
+              "traceFilters": []
+            }
+          },
+          {
+            "id": "overview-glance-3",
+            "title": "Latency (p50)",
+            "type": "project_stats_card",
+            "config": {
+              "source": "traces",
+              "projectId": "",
+              "metric": "duration.p50",
+              "traceFilters": []
+            }
+          },
+          {
+            "id": "overview-glance-4",
+            "title": "Latency (p99)",
+            "type": "project_stats_card",
+            "config": {
+              "source": "traces",
+              "projectId": "",
+              "metric": "duration.p99",
+              "traceFilters": []
+            }
+          },
+          {
+            "id": "overview-glance-5",
+            "title": "Cost",
+            "type": "project_stats_card",
+            "config": {
+              "source": "traces",
+              "projectId": "",
+              "metric": "total_estimated_cost_sum",
+              "traceFilters": []
+            }
+          }
+        ],
+        "layout": [
+          {
+            "i": "overview-glance-1",
+            "x": 0,
+            "y": 0,
+            "w": 1,
+            "h": 2,
+            "minW": 1,
+            "maxW": 6,
+            "minH": 2,
+            "maxH": 12
+          },
+          {
+            "i": "overview-glance-2",
+            "x": 1,
+            "y": 0,
+            "w": 1,
+            "h": 2,
+            "minW": 1,
+            "maxW": 6,
+            "minH": 2,
+            "maxH": 12
+          },
+          {
+            "i": "overview-glance-3",
+            "x": 2,
+            "y": 0,
+            "w": 1,
+            "h": 2,
+            "minW": 1,
+            "maxW": 6,
+            "minH": 2,
+            "maxH": 12
+          },
+          {
+            "i": "overview-glance-4",
+            "x": 3,
+            "y": 0,
+            "w": 1,
+            "h": 2,
+            "minW": 1,
+            "maxW": 6,
+            "minH": 2,
+            "maxH": 12
+          },
+          {
+            "i": "overview-glance-5",
+            "x": 4,
+            "y": 0,
+            "w": 2,
+            "h": 2,
+            "minW": 1,
+            "maxW": 6,
+            "minH": 2,
+            "maxH": 12
+          }
+        ]
+      },
+      {
+        "id": "overview-volume",
+        "title": "Volume, latency & cost",
+        "widgets": [
+          {
+            "id": "overview-volume-1",
+            "title": "Trace volume",
+            "type": "project_metrics",
+            "config": {
+              "metricType": "TRACE_COUNT",
+              "chartType": "bar",
+              "traceFilters": [],
+              "breakdown": {
+                "field": "name"
+              }
+            }
+          },
+          {
+            "id": "overview-volume-2",
+            "title": "Trace duration",
+            "type": "project_metrics",
+            "config": {
+              "metricType": "DURATION",
+              "chartType": "line",
+              "traceFilters": [],
+              "breakdown": {
+                "field": "name"
+              }
+            }
+          },
+          {
+            "id": "overview-volume-3",
+            "title": "Estimated cost",
+            "type": "project_metrics",
+            "config": {
+              "metricType": "COST",
+              "chartType": "line",
+              "traceFilters": []
+            }
+          }
+        ],
+        "layout": [
+          {
+            "i": "overview-volume-1",
+            "x": 0,
+            "y": 0,
+            "w": 3,
+            "h": 4,
+            "minW": 2,
+            "maxW": 6,
+            "minH": 4,
+            "maxH": 12
+          },
+          {
+            "i": "overview-volume-2",
+            "x": 3,
+            "y": 0,
+            "w": 3,
+            "h": 4,
+            "minW": 2,
+            "maxW": 6,
+            "minH": 4,
+            "maxH": 12
+          },
+          {
+            "i": "overview-volume-3",
+            "x": 0,
+            "y": 4,
+            "w": 6,
+            "h": 4,
+            "minW": 2,
+            "maxW": 6,
+            "minH": 4,
+            "maxH": 12
+          }
+        ]
+      },
+      {
+        "id": "overview-quality",
+        "title": "Quality & conversations",
+        "widgets": [
+          {
+            "id": "overview-quality-1",
+            "title": "Trace feedback scores",
+            "type": "project_metrics",
+            "config": {
+              "metricType": "FEEDBACK_SCORES",
+              "chartType": "line",
+              "traceFilters": [],
+              "feedbackScores": []
+            }
+          },
+          {
+            "id": "overview-quality-2",
+            "title": "Thread volume",
+            "type": "project_metrics",
+            "config": {
+              "metricType": "THREAD_COUNT",
+              "chartType": "bar",
+              "threadFilters": []
+            }
+          },
+          {
+            "id": "overview-quality-3",
+            "title": "Thread duration",
+            "type": "project_metrics",
+            "config": {
+              "metricType": "THREAD_DURATION",
+              "chartType": "line",
+              "threadFilters": []
+            }
+          },
+          {
+            "id": "overview-quality-4",
+            "title": "Thread feedback scores",
+            "type": "project_metrics",
+            "config": {
+              "metricType": "THREAD_FEEDBACK_SCORES",
+              "chartType": "line",
+              "threadFilters": [],
+              "feedbackScores": []
+            }
+          }
+        ],
+        "layout": [
+          {
+            "i": "overview-quality-1",
+            "x": 0,
+            "y": 0,
+            "w": 3,
+            "h": 4,
+            "minW": 2,
+            "maxW": 6,
+            "minH": 4,
+            "maxH": 12
+          },
+          {
+            "i": "overview-quality-2",
+            "x": 3,
+            "y": 0,
+            "w": 3,
+            "h": 4,
+            "minW": 2,
+            "maxW": 6,
+            "minH": 4,
+            "maxH": 12
+          },
+          {
+            "i": "overview-quality-3",
+            "x": 0,
+            "y": 4,
+            "w": 3,
+            "h": 4,
+            "minW": 2,
+            "maxW": 6,
+            "minH": 4,
+            "maxH": 12
+          },
+          {
+            "i": "overview-quality-4",
+            "x": 3,
+            "y": 4,
+            "w": 3,
+            "h": 4,
+            "minW": 2,
+            "maxW": 6,
+            "minH": 4,
+            "maxH": 12
+          }
+        ]
+      }
+    ],
+    "lastModified": 0
+  }
+}
