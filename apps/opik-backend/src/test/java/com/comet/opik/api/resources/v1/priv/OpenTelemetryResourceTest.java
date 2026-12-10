@@ -12,6 +12,7 @@ import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.DurationUtils;
+import com.comet.opik.api.resources.utils.ExpectContinueUpload;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.QuotaLimitTestUtils;
@@ -53,7 +54,6 @@ import io.opentelemetry.proto.resource.v1.Resource;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
 import io.opentelemetry.proto.trace.v1.ScopeSpans;
 import io.opentelemetry.proto.trace.v1.Span;
-import jakarta.ws.rs.client.ClientBuilder;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
@@ -63,10 +63,6 @@ import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpStatus;
-import org.glassfish.jersey.client.ClientConfig;
-import org.glassfish.jersey.client.ClientProperties;
-import org.glassfish.jersey.client.RequestEntityProcessing;
-import org.glassfish.jersey.grizzly.connector.GrizzlyConnectorProvider;
 import org.junit.experimental.runners.Enclosed;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -89,6 +85,7 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
 import java.math.BigDecimal;
+import java.net.URI;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
@@ -334,24 +331,19 @@ class OpenTelemetryResourceTest {
                     .setMessage("Request body exceeds the maximum allowed size of 52428800 bytes")
                     .build();
 
-            // The default client streams chunked, with no Content-Length, which bypasses RequestSizeLimitFilter. A
-            // buffered client sends Content-Length, and Expect: 100-continue lets the server reject before the body.
-            var config = new ClientConfig();
-            config.connectorProvider(new GrizzlyConnectorProvider());
-            config.property(ClientProperties.REQUEST_ENTITY_PROCESSING, RequestEntityProcessing.BUFFERED);
-            config.property(ClientProperties.EXPECT_100_CONTINUE, true);
+            // The default client streams chunked, with no Content-Length, which bypasses RequestSizeLimitFilter.
+            var actualResponse = ExpectContinueUpload.post(
+                    URI.create(URL_TEMPLATE.formatted(baseURI)),
+                    Map.of(HttpHeaders.CONTENT_TYPE, "application/x-protobuf",
+                            HttpHeaders.ACCEPT, "application/x-protobuf",
+                            HttpHeaders.AUTHORIZATION, okApikey,
+                            WORKSPACE_HEADER, workspaceName),
+                    oversizedPayload);
 
-            try (var bufferedClient = ClientBuilder.newClient(config);
-                    var actualResponse = bufferedClient.target(URL_TEMPLATE.formatted(baseURI))
-                            .request("application/x-protobuf")
-                            .header(HttpHeaders.AUTHORIZATION, okApikey)
-                            .header(WORKSPACE_HEADER, workspaceName)
-                            .post(Entity.entity(oversizedPayload, "application/x-protobuf"))) {
-
-                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_REQUEST_TOO_LONG);
-                assertThat(actualResponse.getMediaType().toString()).isEqualTo("application/x-protobuf");
-                assertThat(parseStatus(actualResponse)).isEqualTo(expectedError);
-            }
+            assertThat(actualResponse.statusCode()).isEqualTo(HttpStatus.SC_REQUEST_TOO_LONG);
+            assertThat(actualResponse.headers().firstValue(HttpHeaders.CONTENT_TYPE).map(MediaType::valueOf)
+                    .map(MediaType::toString)).hasValue("application/x-protobuf");
+            assertThat(parseStatus(actualResponse.body())).isEqualTo(expectedError);
         }
     }
 
