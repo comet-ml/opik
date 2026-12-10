@@ -71,9 +71,19 @@ const useFilterChips = ({
   onChange,
   persistKey,
 }: UseFilterChipsArgs): UseFilterChipsResult => {
-  const [storedPinnedIds = defaultPinned, setPinnedIds] = useLocalStorageState<
-    string[]
-  >(getPinnedChipsStorageKey(tableId), { defaultValue: defaultPinned });
+  const [savedPinnedIds, setSavedPinnedIds] = useLocalStorageState<string[]>(
+    getPinnedChipsStorageKey(tableId),
+    { defaultValue: defaultPinned },
+  );
+  const storedPinnedIds = useMemo(
+    () => (isArray(savedPinnedIds) ? savedPinnedIds : defaultPinned),
+    [savedPinnedIds, defaultPinned],
+  );
+  const setPinnedIds = useCallback(
+    (update: (prev: string[]) => string[]) =>
+      setSavedPinnedIds((prev) => update(isArray(prev) ? prev : defaultPinned)),
+    [setSavedPinnedIds, defaultPinned],
+  );
   const [seenDefaultPinned, setSeenDefaultPinned] = useLocalStorageState<
     string[]
   >(getSeenDefaultPinnedChipsStorageKey(tableId));
@@ -97,9 +107,7 @@ const useFilterChips = ({
 
   useEffect(() => {
     if (newDefaultPinned.length > 0) {
-      setPinnedIds((prev = defaultPinned) =>
-        uniq([...prev, ...newDefaultPinned]),
-      );
+      setPinnedIds((prev) => uniq([...prev, ...newDefaultPinned]));
     }
     // A union, so a default that drops out for a while (a permission still
     // loading) is not treated as new when it comes back.
@@ -266,11 +274,9 @@ const useFilterChips = ({
         (prev) => (isEqual(prev[id], value) ? prev : { ...prev, [id]: value }),
         { kind: "apply", id, value },
       );
-      setPinnedIds((prev = defaultPinned) =>
-        prev.includes(id) ? prev : [...prev, id],
-      );
+      setPinnedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     },
-    [writeValues, setPinnedIds, defaultPinned],
+    [writeValues, setPinnedIds],
   );
 
   const clearValue = useCallback(
@@ -291,24 +297,22 @@ const useFilterChips = ({
   const pinChip = useCallback(
     (id: string) => {
       analytics.trackPinned(id);
-      setPinnedIds((prev = defaultPinned) =>
-        prev.includes(id) ? prev : [...prev, id],
-      );
+      setPinnedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     },
-    [setPinnedIds, defaultPinned, analytics],
+    [setPinnedIds, analytics],
   );
 
   const unpinChip = useCallback(
     (id: string) => {
       analytics.trackUnpinned(id);
-      setPinnedIds((prev = defaultPinned) => without(prev, id));
+      setPinnedIds((prev) => without(prev, id));
       writeValues((prev) => (id in prev ? omit(prev, id) : prev), {
         kind: "remove",
         id,
         source: "unpin",
       });
     },
-    [setPinnedIds, writeValues, defaultPinned, analytics],
+    [setPinnedIds, writeValues, analytics],
   );
 
   const setManagerOpen = useCallback(
