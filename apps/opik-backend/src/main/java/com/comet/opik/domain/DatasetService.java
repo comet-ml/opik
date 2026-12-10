@@ -656,13 +656,22 @@ class DatasetServiceImpl implements DatasetService {
                 return findUsingTempTable(page, size, criteria, ids, workspaceId, sortingFields, visibility,
                         filters, filterMapping, tableName, maxExperimentInClauseSize);
             } finally {
-                template.inTransaction(WRITE, handle -> {
-                    var repository = handle.attach(DatasetDAO.class);
-                    repository.dropTempTable(tableName);
-                    return null;
-                });
+                dropTempTable(tableName);
             }
         });
+    }
+
+    // A failed drop is logged, not thrown: it must not replace the page that was read, or the query's own error
+    private void dropTempTable(String tableName) {
+        try {
+            template.inTransaction(WRITE, handle -> {
+                var repository = handle.attach(DatasetDAO.class);
+                repository.dropTempTable(tableName);
+                return null;
+            });
+        } catch (RuntimeException exception) {
+            log.warn("Failed to drop temporary dataset ids table '{}'", tableName, exception);
+        }
     }
 
     private DatasetPage findUsingTempTable(int page, int size, DatasetCriteria criteria, Set<UUID> ids,
