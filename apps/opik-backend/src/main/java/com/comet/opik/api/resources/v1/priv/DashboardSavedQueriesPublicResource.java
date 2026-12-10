@@ -35,7 +35,6 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import lombok.NonNull;
-import lombok.extern.slf4j.Slf4j;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.util.UUID;
@@ -57,7 +56,6 @@ import java.util.UUID;
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 @Timed
-@Slf4j
 @Tag(name = "Dashboard saved queries", description = "Saved queries Ollie chart and view widgets run")
 public class DashboardSavedQueriesPublicResource {
 
@@ -87,7 +85,7 @@ public class DashboardSavedQueriesPublicResource {
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "422", description = "Unprocessable Content", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "429", description = "Too many analytics queries, or too many running in the workspace; retry after the Retry-After delay", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "429", description = "Too many analytics queries, retry after the RateLimit-Reset delay; or too many running in the workspace, retry after the Retry-After delay", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "501", description = "Custom Charts or its public endpoints are not enabled"),
             @ApiResponse(responseCode = "503", description = "The query could not be checked", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
     @RequiredPermissions({WorkspaceUserPermission.DASHBOARD_CREATE, WorkspaceUserPermission.DASHBOARD_EDIT,
@@ -106,16 +104,18 @@ public class DashboardSavedQueriesPublicResource {
      * Public so an MCP client or API user can read back what a chart runs, to explain it or to save a changed copy:
      * saved queries are never edited in place. It returns the stored SQL, placeholders included, and runs nothing,
      * so it needs no SQL checks and stays off the analytics-queries rate limit; a widget run re-checks the query
-     * every time. Callers who see masked data are refused, as the SQL may have been written from unmasked data.
+     * every time. It is gated like a run, as the SQL may have been written from the data: project data view, and
+     * callers who see masked data are refused.
      */
     @GET
     @Path("/{id}")
     @Operation(operationId = "getDashboardQuery", summary = "Get a chart query", description = "Gets a saved chart query of the caller's workspace by id, its SQL as saved, placeholders included. Returns 501 when Custom Charts or its public endpoints are not enabled.", responses = {
             @ApiResponse(responseCode = "200", description = "Dashboard saved query", content = @Content(schema = @Schema(implementation = DashboardSavedQuery.class))),
             @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "404", description = "Not found"),
+            @ApiResponse(responseCode = "404", description = "Not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "429", description = "Too many requests; retry after the RateLimit-Reset delay", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "501", description = "Custom Charts or its public endpoints are not enabled")})
-    @RequiredPermissions(WorkspaceUserPermission.DASHBOARD_VIEW)
+    @RequiredPermissions({WorkspaceUserPermission.DASHBOARD_VIEW, WorkspaceUserPermission.PROJECT_DATA_VIEW})
     @RateLimited
     public DashboardSavedQuery get(@PathParam("id") UUID id) {
         requireEnabled();

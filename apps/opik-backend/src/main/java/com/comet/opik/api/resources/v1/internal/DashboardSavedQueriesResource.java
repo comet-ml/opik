@@ -36,7 +36,8 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import java.util.UUID;
 
 /**
- * Ollie's save of a query pinned to a chart, which {@code ollie_chart} dashboard widgets reference by id. When Custom
+ * Ollie's save of a query pinned to a chart, which {@code ollie_chart} dashboard widgets and view inputs reference by
+ * id. When Custom
  * Charts' public endpoints are on, members save the same queries through
  * {@link com.comet.opik.api.resources.v1.priv.DashboardSavedQueriesPublicResource}, so who
  * authored a query is not a safety boundary: every widget run re-checks it under the viewer's own permissions. Gated
@@ -47,7 +48,7 @@ import java.util.UUID;
 @Consumes(MediaType.APPLICATION_JSON)
 @Timed
 @Slf4j
-@Tag(name = "Dashboard saved queries", description = "Internal endpoints for the queries Ollie chart widgets run")
+@Tag(name = "System dashboard saved queries", description = "Internal endpoints for the queries Ollie chart and view widgets run")
 public class DashboardSavedQueriesResource {
 
     private final DashboardSavedQueryService dashboardSavedQueryService;

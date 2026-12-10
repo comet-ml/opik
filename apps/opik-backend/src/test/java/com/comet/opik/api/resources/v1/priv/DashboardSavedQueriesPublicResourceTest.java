@@ -44,6 +44,7 @@ import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
+import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.time.Duration;
@@ -51,6 +52,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -61,6 +63,7 @@ import static com.comet.opik.domain.FreeFormSqlQueryService.ACCESS_DENIED_MESSAG
 import static com.comet.opik.domain.FreeFormSqlQueryService.PARSE_ERROR_MESSAGE;
 import static com.comet.opik.domain.FreeFormSqlQueryService.SETTINGS_CLAUSE_MESSAGE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
+import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -78,11 +81,6 @@ class DashboardSavedQueriesPublicResourceTest {
     private static final String API_KEY_B = UUID.randomUUID().toString();
     private static final String WORKSPACE_NAME_B = UUID.randomUUID().toString();
     private static final String WORKSPACE_ID_B = UUID.randomUUID().toString();
-
-    // Only the concurrency test uses this workspace, so the slots it takes block no other test.
-    private static final String API_KEY_C = UUID.randomUUID().toString();
-    private static final String WORKSPACE_NAME_C = UUID.randomUUID().toString();
-    private static final String WORKSPACE_ID_C = UUID.randomUUID().toString();
 
     private static final int MAX_CONCURRENT_QUERIES = 2;
 
@@ -147,13 +145,15 @@ class DashboardSavedQueriesPublicResourceTest {
     private String baseURI;
     private AnalyticsQueriesClient analyticsQueriesClient;
     private LockService lockService;
+    private TransactionTemplate template;
 
     private UUID projectIdA;
 
     @BeforeAll
-    void setUpAll(ClientSupport client, LockService lockService) {
+    void setUpAll(ClientSupport client, LockService lockService, TransactionTemplate template) {
         this.client = client;
         this.lockService = lockService;
+        this.template = template;
         baseURI = TestUtils.getBaseUrl(client);
 
         ClientSupportUtils.config(client);
@@ -161,7 +161,6 @@ class DashboardSavedQueriesPublicResourceTest {
 
         mockOriginalDataViewer(API_KEY_A, WORKSPACE_NAME_A, WORKSPACE_ID_A);
         mockOriginalDataViewer(API_KEY_B, WORKSPACE_NAME_B, WORKSPACE_ID_B);
-        mockOriginalDataViewer(API_KEY_C, WORKSPACE_NAME_C, WORKSPACE_ID_C);
 
         projectIdA = new ProjectResourceClient(client, baseURI, factory)
                 .createProject(UUID.randomUUID().toString(), API_KEY_A, WORKSPACE_NAME_A);
@@ -224,6 +223,7 @@ class DashboardSavedQueriesPublicResourceTest {
             assertThat(response.getStatus()).isEqualTo(Response.Status.BAD_REQUEST.getStatusCode());
             assertThat(response.readEntity(ErrorMessage.class).errors()).containsExactly(message);
         }
+        assertThat(savedCount(WORKSPACE_ID_A, sql)).isZero();
     }
 
     @Test
@@ -332,6 +332,19 @@ class DashboardSavedQueriesPublicResourceTest {
     }
 
     @Test
+    @DisplayName("a caller without project data view is refused reading with 403, as a widget run would refuse it")
+    void getDashboardQuery__whenProjectDataViewDenied__thenForbidden() {
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
+
+        try (var response = callGet(UUID.randomUUID(), apiKey, workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(Response.Status.FORBIDDEN.getStatusCode());
+        }
+    }
+
+    @Test
     @DisplayName("a caller without dashboard view is refused reading with 403")
     void getDashboardQuery__whenDashboardViewDenied__thenForbidden() {
         String apiKey = UUID.randomUUID().toString();
@@ -375,30 +388,38 @@ class DashboardSavedQueriesPublicResourceTest {
     @Test
     @DisplayName("with every workspace slot taken, save returns 429 with Retry-After without spending the rate budget, and saves once a slot is freed")
     void saveDashboardQuery__whenWorkspaceSlotsTaken__thenTooManyRequestsUntilOneFrees() {
-        var lock = FreeFormSqlConcurrencyLimiter.slotLock(WORKSPACE_ID_C, FreeFormSqlConcurrencyLimiter.Pool.PUBLIC,
+        // A workspace of its own per attempt, so a retried attempt neither inherits taken slots nor a spent budget.
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceName = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        mockOriginalDataViewer(apiKey, workspaceName, workspaceId);
+        var lock = FreeFormSqlConcurrencyLimiter.slotLock(workspaceId, FreeFormSqlConcurrencyLimiter.Pool.PUBLIC,
                 MAX_CONCURRENT_QUERIES);
         // Longer than the test can run, so only the release below can free a slot.
         var permits = IntStream.range(0, MAX_CONCURRENT_QUERIES)
                 .mapToObj(i -> lockService.tryAcquireSlot(lock, MAX_CONCURRENT_QUERIES, Duration.ofMinutes(10)).block())
                 .toList();
-        assertThat(permits).doesNotContainNull();
+        try {
+            assertThat(permits).doesNotContainNull();
 
-        try (var response = callSave(WINDOWED_QUERY, null, API_KEY_C, WORKSPACE_NAME_C)) {
-            assertThat(response.getStatus()).isEqualTo(Response.Status.TOO_MANY_REQUESTS.getStatusCode());
-            assertThat(response.getHeaderString(HttpHeaders.RETRY_AFTER)).isEqualTo("1");
-            assertThat(response.readEntity(ErrorMessage.class))
-                    .isEqualTo(new ErrorMessage(List.of(FreeFormSqlConcurrencyLimiter.TOO_MANY_QUERIES_MESSAGE)));
+            try (var response = callSave(WINDOWED_QUERY, null, apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(Response.Status.TOO_MANY_REQUESTS.getStatusCode());
+                assertThat(response.getHeaderString(HttpHeaders.RETRY_AFTER)).isEqualTo("1");
+                assertThat(response.readEntity(ErrorMessage.class))
+                        .isEqualTo(new ErrorMessage(List.of(FreeFormSqlConcurrencyLimiter.TOO_MANY_QUERIES_MESSAGE)));
+            }
+
+            lockService.releaseSlot(lock, permits.getFirst()).block();
+
+            try (var response = callSave(WINDOWED_QUERY, null, apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(Response.Status.CREATED.getStatusCode());
+                // Only this save spent the budget: the one refused for want of a slot did not.
+                assertThat(response.getHeaderString(RequestContext.REMAINING_LIMIT.formatted("Analytics-Queries")))
+                        .isEqualTo(String.valueOf(RATE_LIMIT - 1));
+            }
+        } finally {
+            permits.stream().filter(Objects::nonNull).forEach(permit -> lockService.releaseSlot(lock, permit).block());
         }
-
-        lockService.releaseSlot(lock, permits.getFirst()).block();
-
-        try (var response = callSave(WINDOWED_QUERY, null, API_KEY_C, WORKSPACE_NAME_C)) {
-            assertThat(response.getStatus()).isEqualTo(Response.Status.CREATED.getStatusCode());
-            // Only this save spent the budget: the one refused for want of a slot did not.
-            assertThat(response.getHeaderString(RequestContext.REMAINING_LIMIT.formatted("Analytics-Queries")))
-                    .isEqualTo(String.valueOf(RATE_LIMIT - 1));
-        }
-        lockService.releaseSlot(lock, permits.getLast()).block();
     }
 
     private Response callSave(String sql, @Nullable UUID projectId, String apiKey, String workspaceName) {
@@ -413,6 +434,13 @@ class DashboardSavedQueriesPublicResourceTest {
                 .header(HttpHeaders.AUTHORIZATION, apiKey)
                 .header(WORKSPACE_HEADER, workspaceName)
                 .get();
+    }
+
+    private long savedCount(String workspaceId, String sql) {
+        return template.inTransaction(READ_ONLY, handle -> handle
+                .createQuery("SELECT count(*) FROM dashboard_saved_queries WHERE workspace_id = :workspaceId"
+                        + " AND `sql` = :sql")
+                .bind("workspaceId", workspaceId).bind("sql", sql).mapTo(Long.class).one());
     }
 
     private WebTarget savedQueries() {

@@ -477,26 +477,35 @@ class FreeFormSqlQueryServiceTest {
     }
 
     @Test
-    @DisplayName("the duration histogram tags a run as operation=run and a save check as operation=save")
+    @DisplayName("the duration histogram tags runs as operation=run and save checks, accepted or rejected, as operation=save")
     void durationTaggedByOperation() {
         var reader = InMemoryMetricReader.create();
+        var meterProvider = SdkMeterProvider.builder().registerMetricReader(reader).build();
         GlobalOpenTelemetry.resetForTest();
-        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder()
-                .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build()).build());
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder().setMeterProvider(meterProvider).build());
         try {
             givenClickHouseReturnsOneRow();
+            // The instruments bind to the global meter when the service is built, so build it after the swap.
+            inMode(FreeFormSqlPostRunCheckConfig.Mode.ENFORCE);
 
             service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join();
             service.validate(FreeFormSqlAccount.EXTENDED, WORKSPACE, null, QUERY).join();
+            givenScalarReadOfSpans();
+            assertThatThrownBy(() -> service.validate(FreeFormSqlAccount.EXTENDED, WORKSPACE, null, QUERY).join())
+                    .cause().isExactlyInstanceOf(BadRequestException.class);
 
             assertThat(reader.collectAllMetrics().stream()
                     .filter(metric -> metric.getName()
                             .equals(FreeFormSqlQueryService.METRIC_NAMESPACE + ".duration"))
                     .flatMap(metric -> metric.getHistogramData().getPoints().stream())
-                    .map(point -> point.getAttributes().get(AttributeKey.stringKey("operation"))))
-                    .containsExactlyInAnyOrder("run", "save");
+                    .map(point -> List.of(point.getAttributes().get(AttributeKey.stringKey("operation")),
+                            point.getAttributes().get(AttributeKey.stringKey("result")),
+                            String.valueOf(point.getCount()))))
+                    .containsExactlyInAnyOrder(List.of("run", "success", "1"), List.of("save", "success", "1"),
+                            List.of("save", "rejected", "1"));
         } finally {
             GlobalOpenTelemetry.resetForTest();
+            meterProvider.close();
         }
     }
 
