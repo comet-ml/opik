@@ -72,7 +72,18 @@ for (const [groupLabel, group, providerKey] of [
     () => {
       test(
         'the streaming run surfaces the named refusal, the same one the blocking endpoint gives',
-        { tag: ['@cap:playground.model-parameter-gate'] },
+        {
+          tag: [
+            '@cap:playground.model-parameter-gate',
+            // The gate is the subject, but the last two steps assert what a
+            // FAILED RUN SAYS on screen — the `Run failed: <message>` tag, the
+            // absence of a model answer beside it, and the tooltip carrying the
+            // whole message. That is `run-error-info`'s own surface, asserted
+            // here on the streaming path; without the tag the work is invisible
+            // to the coverage map.
+            '@cap:playground.run-error-info',
+          ],
+        },
         async ({ modelRegistryProviders, backendClient, project, page }) => {
           expect(
             modelRegistryProviders.providers,
