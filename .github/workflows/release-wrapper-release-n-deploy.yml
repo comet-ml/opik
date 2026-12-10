@@ -127,7 +127,7 @@ jobs:
             }')
 
           # Header values go through a file descriptor so the tokens never reach a command line.
-          OIDC_TOKEN=$(curl -sSf -H @<(printf 'Authorization: Bearer %s' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
+          OIDC_TOKEN=$(curl -sSf --max-time 30 --retry 3 -H @<(printf 'Authorization: Bearer %s' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=release-n-deploy-agent" | jq -r .value)
 
           curl -sS --fail-with-body -X POST \
