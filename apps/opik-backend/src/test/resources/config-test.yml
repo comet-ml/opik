@@ -105,17 +105,7 @@ databaseAnalytics:
   #  Default: 1s
   #  Description: Timeout for the ClickHouse health check query (e.g. 1s, 500ms, 2 minutes)
   healthCheckTimeout: 1s
-  #  Default: false
-  #  Description: How span and trace input/output are written to ClickHouse. true writes each payload and its slim copy
-  #   from the parsed JSON without reparsing it, embeds them in JSONEachRow rows as raw JSON, and writes bulk insert rows
-  #   straight into the request body while it is sent, so the batch is never buffered (each insert then holds its
-  #   pooled connection while its rows are serialized). false is the string path: payloads serialized to strings, slim
-  #   copies reparsed from them, and bulk insert bodies buffered before the connection is taken.
-  #   Turn it on together with a larger clientMaxOpenConnections (20 was tested), sized to ClickHouse's headroom: at
-  #   the default 10, large batches can wait past the pool's lease timeout. Watch opik.clickhouse.client.pool.pending
-  #   to see inserts waiting for a connection; turning it off again restores the string path.
-  streamPayloads: false
-  clientMaxOpenConnections: 10
+  clientMaxOpenConnections: 20
 
 # Description: Cutover toggles migrating the trace analytics columns to non-nullable, sentinel-defaulted form.
 databaseAnalyticsDataModel:
@@ -471,9 +461,9 @@ authentication:
   requestRetryMaxBackoff: 1s
   # Default: 10m
   # Description: How long a workspace's organization, as Comet reported it, is reused before Comet is asked again.
-  #   Used for organization settings such as custom model prices. After this time, requests still get the old
-  #   answer at once while Comet is asked again in the background, so a workspace moved to another organization
-  #   picks up the new one shortly after this time. Between 1m and 60m.
+  #   Used for organization settings such as custom model prices. After this time, one request asks Comet again
+  #   while the others still get the old answer at once, so a workspace moved to another organization picks up the
+  #   new one shortly after this time. Between 1m and 60m.
   organizationCacheTTL: 10m
   # Default: 60m
   # Description: How long the last known organization of a workspace is kept, for when Comet can't be reached and
@@ -485,8 +475,14 @@ authentication:
   #   When Comet itself fails (a 5xx, or no answer in time), a workspace with no known organization gets none for
   #   this time, without asking Comet. Each attempt already retries per requestMaxRetries with backoff, so this is
   #   the pause between those rounds: shorter notices recovery sooner but sends more calls to a failing Comet.
+  #   If the request asking Comet for a workspace's organization never finishes, another may ask after this time.
   #   Between 1s and 5m; a value above organizationCacheStaleTTL is capped at it.
   organizationCacheRetryAfterFailure: 30s
+  # Default: 50ms
+  # Description: While one request asks Comet for a workspace's organization and nothing is cached yet, how often the
+  #   other requests of that workspace check Redis for its answer. Shorter answers them sooner but reads Redis more.
+  #   Between 10ms and 1s.
+  organizationLookupPollInterval: 50ms
 
 sharedHttpClientHealthCheck:
   timeout: 1s
@@ -1169,7 +1165,6 @@ topics:
       maxThreads: 2
       priority: 100
       maxBlockSize: 1024
-      countSlice: 1d
   discovery:
     backfillMaxWait: 72h
     timedOutShare: 0.99
@@ -1802,17 +1797,18 @@ guardrails:
   customClassifierThreshold: 0.5
 
 # Training data of the guardrail models a workspace trains (the guardrail models API): the limits a member's JSONL upload
-# is held to. The trainer on opik-inference applies the same rules and reads the same variables.
+# is held to. The trainer on opik-inference applies the same rules with caps of its own (20,000 rows and 32 MiB by
+# default) and fails a dataset over them as bad data: keep maxRows and maxFileSizeMb at or under the trainer's.
 guardrailsTrainingDataset:
-  # Default: 50
+  # Default: 10
   # Description: Largest training data file, in MB
-  maxFileSizeMb: 50
+  maxFileSizeMb: 10
   # Default: 20
   # Description: Fewest valid rows a file can train on
   minRows: 20
-  # Default: 50000
+  # Default: 5000
   # Description: Most valid rows a file can hold
-  maxRows: 50000
+  maxRows: 5000
   # Default: 5
   # Description: Fewest rows of each label, yes and no
   minRowsPerLabel: 5
@@ -1822,11 +1818,16 @@ guardrailsTrainingDataset:
 
 # How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsFineTuningEnabled
 guardrailsTraining:
+  # Default: s3Config's bucket
+  # Description: The bucket a training run's dataset lives in, when it is not s3Config's: the one this deployment's
+  #   opik-inference admits through its training_s3_prefixes. Same region and credentials as s3Config. Fixed for the
+  #   deployment's lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing
+  #   either leaves the datasets of existing runs behind
+  bucket: ''
   # Default: guardrails/
-  # Description: The key prefix, in s3Config's bucket, of a training run's dataset, which this side writes at
-  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit. opik-inference admits it through this
-  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>; the adapter it trains is written where
-  #   opik-inference chooses
+  # Description: The key prefix, in that bucket, of a training run's dataset, which this side writes at
+  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit; opik-inference reads it through this
+  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>. The adapter a run trains is opik-inference's own
   storagePrefix: guardrails/
   # Default: 30s
   # Description: How often the runs in flight are polled on opik-inference, one replica at a time

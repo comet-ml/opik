@@ -319,9 +319,9 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     @Override
     public void deleteFiles(@NonNull Collection<GuardrailTrainingRun> runs) {
         for (var run : runs) {
-            if (!run.status().isFinal()) {
-                cancelOnInference(run.id(), run.workspaceId());
-            }
+            // The adapter is opik-inference's: one call removes it, and cancels the run first if it still trains.
+            deleteAdapterOnInference(run.id(), run.workspaceId());
+            // Whatever became of the adapter: the dataset is this side's own file.
             try {
                 storage.deleteDataset(run.workspaceId(), run.id());
             } catch (RuntimeException exception) {
@@ -410,7 +410,8 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
                 .orgId(run.workspaceId())
                 .runId(run.id())
                 .datasetUri(storage.datasetUri(run.workspaceId(), datasetRunId(run, metadata)))
-                .config(JsonUtils.valueToTree(config))
+                // The prompt as the checks ask it, so the adapter learns the question it will be asked.
+                .question(GuardrailQuestions.custom(config.prompt()))
                 .build();
         TrainingRunView view;
         try {
@@ -620,6 +621,20 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
             // The row is cancelled and stays so whatever the view says later; opik-inference trains on for nothing.
             log.warn("Cancelling guardrail training run on opik-inference failed, runId '{}', workspaceId '{}', "
                     + "code '{}'", runId, workspaceId, exception.getCode(), exception);
+        }
+    }
+
+    /** Tells opik-inference to remove the run's adapter, best effort: a folder left behind is storage, not state. */
+    private void deleteAdapterOnInference(UUID runId, String workspaceId) {
+        try {
+            var deleted = inferenceClient.deleteTrainingRunAdapter(runId, deadline()).block();
+            if (deleted != null && deleted.files() > 0) {
+                log.info("Deleted the adapter of guardrail training run on opik-inference, runId '{}', "
+                        + "workspaceId '{}', files '{}'", runId, workspaceId, deleted.files());
+            }
+        } catch (InferenceException exception) {
+            log.warn("Deleting the adapter of guardrail training run on opik-inference failed, runId '{}', "
+                    + "workspaceId '{}', code '{}'", runId, workspaceId, exception.getCode(), exception);
         }
     }
 

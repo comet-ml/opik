@@ -9,68 +9,88 @@ og:title: Optimization Studio - Opik
 
 Optimization Studio helps you improve prompts without writing code. You bring a prompt, define what “good” looks like, and Opik tests variations to find a better version you can ship with confidence. Teams like it because it shortens the loop from idea to evidence: you see scores and examples, not just a hunch. If you prefer a programmatic workflow, use the [Optimize prompts](/development/optimization-runs/optimization/optimize_prompts) guide.
 
-<video
-  src="/img/agent_optimization/optimization_studio_walkthrough.mp4"
-  width="854"
-  height="480"
-  autoPlay
-  muted
-  loop
-  playsInline
-  preload="auto"
-/>
-
 ## Start an optimization
 
 An optimization run is a structured way to improve a prompt. Opik takes your current prompt, tries small variations, and scores each one so you can pick the best-performing version with evidence instead of guesswork.
 
+To start one, open **Optimization runs** in the sidebar and pick one of the cards at the top of the page:
+
+- **Run a demo example** fills in a ready-made optimization for a support chatbot.
+- **Use the Optimization studio** starts a run for your own prompt.
+- **Optimize via SDK** shows starter code to run the optimization from your code instead.
+
 <Frame>
-  <img src="/img/agent_optimization/optimization_studio_create_form.png" alt="Optimization Studio form showing name, prompt, algorithm, dataset, and metric configuration" />
+  <img src="/img/agent_optimization/optimization_studio_start_cards.png" alt="The three cards at the top of the Optimization runs page: Run a demo example, Use the Optimization studio and Optimize via SDK" />
+</Frame>
+
+The first two open the new-run panel. Fill it in as described below, then click **Optimize prompt**.
+
+<Frame>
+  <img src="/img/agent_optimization/optimization_studio_create_form.png" alt="The new optimization run panel with the name, prompt, algorithm, item source and metric" />
 </Frame>
 
 ## Configure the run
 
 ### Name the run
 
-Give the run a descriptive name so you can find it later. A good pattern is `goal + dataset + date`, for example “Support intent v1 - Jan 2026”.
+Give the run a descriptive name so you can find it later. A good pattern is `goal + dataset + date`, for example “Support intent v1 - Jan 2026”. If you leave **Name** blank, Opik generates one.
 
 ### Configure the prompt
 
-Choose the model that will generate responses, then set the message roles (System, User, and so on). If your dataset has fields like `question` or `answer`, insert them with `{{variable}}` placeholders so each example flows into the prompt correctly. Start with the prompt you already use in production so improvements are easy to compare.
+Choose the model that will generate responses, then set the message roles (System, User, and so on). If your dataset has fields like `question` or `answer`, insert them with `{{variable}}` placeholders so each example flows into the prompt correctly. Start with the prompt you already use in production so improvements are easy to compare. If it is a chat prompt in the [Prompt Library](/development/prompt-library/overview), click **Load prompt** to use it, and **Save as chat prompt** to save your changes back.
 
 ### Pick an algorithm
 
-Choose how Opik should search for better prompts. GEPA works well for single-turn prompts and quick improvements, while HRPO is better when you need deeper analysis of why a prompt fails. If you are new, start with GEPA to get a quick baseline, then switch to HRPO if you need deeper insight. For technical details, see [Optimization algorithms](/development/optimization-runs/algorithms/overview).
+Choose how Opik should search for better prompts. **GEPA optimizer** works well for single-turn prompts and quick improvements, while **Hierarchical Reflective** (HRPO) is better when you need deeper analysis of why a prompt fails. If you are new, start with GEPA to get a quick baseline, then switch to Hierarchical Reflective if you need deeper insight. For technical details, see [Optimization algorithms](/development/optimization-runs/algorithms/overview).
+
+The settings icon next to the algorithm opens its settings. **Algorithm model** is the model the optimizer uses for its own reasoning, such as analyzing failures and writing new prompts. It defaults to the prompt model. You can pick a more capable model here and keep the prompt on the model you use in production. You can also set a **Seed** to make runs reproducible.
 
 ### Choose a dataset
 
-Pick an existing dataset to supply examples. Aim for diverse, real-world cases rather than edge cases only, and keep the first run small so you can iterate quickly. If you need to create or upload data first, see [Manage datasets](/evaluation/advanced/manage_datasets).
+In **Item source**, pick an existing dataset to supply examples. Expand **Sample payload** to see one of its items, with the field names you can use in the prompt and the metric. Aim for diverse, real-world cases rather than edge cases only, and keep the first run small so you can iterate quickly. If you need to create or upload data first, see [Manage datasets](/evaluation/advanced/manage_datasets).
+
 ### Define a metric
 
-Pick how Opik should score each prompt. Use Equals if the output should match exactly, or G-Eval if you want a model to grade quality. When using G-Eval, make sure the grading prompt reflects what “good” means for your task.
+Pick how Opik should score each prompt, then fill in its **Metric settings**. Most metrics compare the output with a field of your dataset, set in **Reference key**: a field name such as `answer`, or a JSONPath expression.
 
 - **Equals**: Use when you have a single correct answer and want a strict match.
-- **G-Eval**: Use when answers can vary and you want a model to score quality.
+- **JSON Schema Validator**: Use when the output must be JSON with a given structure. The reference key names the dataset field that holds the schema.
+- **Custom (G-Eval)**: Use when answers can vary and you want a model to score quality. Describe the task in **Task introduction** and what “good” means in **Evaluation criteria**.
+- **Levenshtein**: Use when the output should be close to the expected text, but small differences are acceptable.
+- **Numerical Similarity**: Use when the output is a number. The closer it is to the reference value, the higher the score.
+- **Custom code**: Use for any other check. Write a Python class that extends `BaseMetric`, with a `score` method that takes `output` and the dataset fields and returns a `ScoreResult`.
 
 ## Monitor progress
 
-Once the run starts, Optimization Studio shows the best score so far and a progress chart for each trial.
+Once the run starts, its page opens on the **Overview** tab:
+
+- The header shows the run's dataset, model, algorithm and metric. Hover over the metric to see its settings.
+- The cards show the score, latency, runtime cost and optimization cost, from the baseline to the best trial so far. Optimization cost includes the optimizer's own LLM calls.
+- The progress chart plots the score of each trial and highlights the best one. Trials the optimizer didn't keep are marked as discarded.
+- **Best trial prompt** shows the best prompt so far. Click **Diff vs baseline** to see what changed from your original prompt.
+
+If the run fails, an **Optimization failed** panel shows the error. Click **View logs** to read the full logs.
 
 <Frame>
-  <img src="/img/agent_optimization/optimization_studio_results.png" alt="Optimization results page with progress chart and best prompt indicator" />
+  <img src="/img/agent_optimization/optimization_studio_results.png" alt="The Overview tab of an optimization run, with the KPI cards, the progress chart and the best trial prompt" />
 </Frame>
 
 ## Analyze results
 
-The Trials tab is where you compare prompt variations and scores, by clicking on a specific trial you can view the individual trial items that were evaluated.
+The **Trials** tab of the run page lists every prompt variation and its score. Click a trial to open it in a side panel:
+
+- **Results** shows the trial's scores and every item that was evaluated.
+- **Prompt** shows the trial's prompt. Click **Show diff** to compare it with the baseline or the parent trial, chosen under **Compare against**.
+
+To see how the prompt handled each item, click **Logs** at the top of the panel. It opens the traces of the trial's evaluation.
 
 <Frame>
-  <img src="/img/agent_optimization/optimization_studio_trials.png" alt="Trials table showing prompts and scores for each optimization trial" />
+  <img src="/img/agent_optimization/optimization_studio_trials.png" alt="The Trials tab with a trial's side panel open, showing its scores and each evaluated item" />
 </Frame>
 
 ## Actions
 
-You can rerun the same setup, cancel a run to change inputs, or select multiple runs to compare outcomes.
+To run the same setup again, click **Duplicate run** at the top of a finished run. The new-run panel opens with the run's settings, and you can change them before you start. To stop a run that is in progress, click **Stop Execution**. To compare runs, use the columns of the **Optimization runs** list, such as best score, cost and latency.
 
 ## Reuse results outside the UI
 

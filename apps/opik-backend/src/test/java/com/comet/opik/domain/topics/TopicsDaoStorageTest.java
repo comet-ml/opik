@@ -1,7 +1,6 @@
 package com.comet.opik.domain.topics;
 
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
@@ -30,7 +29,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
-import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
@@ -98,9 +96,7 @@ class TopicsDaoStorageTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redis, mysql, zookeeper, clickHouse).join();
-        MigrationUtils.runMysqlDbMigration(mysql);
-        PostCutoverTraces.migrate(clickHouse);
+        TopicsTestContainers.startAndMigrate(redis, mysql, clickHouse, PostCutoverTraces::migrate);
 
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
                 .jdbcUrl(mysql.getJdbcUrl())
@@ -751,6 +747,77 @@ class TopicsDaoStorageTest {
     }
 
     @Test
+    @DisplayName("a run by hand whose publish failed is dropped only while no pod ever claimed it: a claim, kept "
+            + "through a requeue, keeps the run and reads as claimed; a run cancelled while queued is neither dropped "
+            + "nor claimed")
+    void publishFailureMovesAreCompareAndSet() {
+        var workspaceId = newId().toString();
+        var unclaimed = newId();
+        var requeued = newId();
+        var cancelled = newId();
+        var unclaimedRun = newId();
+        var requeuedRun = newId();
+        var cancelledRun = newId();
+        var claimedAt = NIGHT.plusSeconds(10);
+        var droppedAt = NIGHT.plusSeconds(60);
+
+        var moves = template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            for (var project : Map.of(unclaimed, unclaimedRun, requeued, requeuedRun, cancelled, cancelledRun)
+                    .entrySet()) {
+                dao.ensureRow(workspaceId, project.getKey());
+                dao.queue(workspaceId, project.getKey(), project.getValue(), TopicProject.RunMode.DISCOVERY, NIGHT);
+            }
+            dao.claim(workspaceId, requeued, requeuedRun, claimedAt, claimedAt.plus(Duration.ofMinutes(30)));
+            dao.requeue(workspaceId, requeued, requeuedRun, claimedAt.plusSeconds(10));
+            dao.dropQueued(workspaceId, cancelled, cancelledRun, TopicProject.CancelReason.PROJECT_DELETED,
+                    claimedAt);
+            return List.of(
+                    dao.dropUnclaimed(workspaceId, unclaimed, unclaimedRun, droppedAt),
+                    dao.dropUnclaimed(workspaceId, requeued, requeuedRun, droppedAt),
+                    dao.dropUnclaimed(workspaceId, cancelled, cancelledRun, droppedAt),
+                    dao.isClaimed(workspaceId, requeued, requeuedRun) ? 1 : 0,
+                    dao.isClaimed(workspaceId, cancelled, cancelledRun) ? 1 : 0);
+        });
+
+        assertThat(moves).containsExactly(1, 0, 0, 1, 0);
+        // A requeue keeps run_started_at, which is what tells a claimed run; it moves run_queued_at, not compared.
+        assertThat(List.of(unclaimed, requeued, cancelled)).map(data::topicProject)
+                .usingRecursiveFieldByFieldElementComparatorIgnoringFields("runQueuedAt")
+                .containsExactly(
+                        queuedRun(workspaceId, unclaimed, unclaimedRun).runStatus(TopicProject.RunStatus.FAILED)
+                                .runErrorCode(TopicProject.RunError.CANCELLED).runFinishedAt(droppedAt).build(),
+                        queuedRun(workspaceId, requeued, requeuedRun).runStatus(TopicProject.RunStatus.QUEUED)
+                                .runStartedAt(claimedAt).build(),
+                        queuedRun(workspaceId, cancelled, cancelledRun).runStatus(TopicProject.RunStatus.FAILED)
+                                .runErrorCode(TopicProject.RunError.CANCELLED).runFinishedAt(claimedAt)
+                                .cancelReason(TopicProject.CancelReason.PROJECT_DELETED).build());
+    }
+
+    @Test
+    @DisplayName("a heartbeat keeps a run going after the run saved its row, so the trace_topics insert and the "
+            + "labels run after the save are not cut off; a cancelled run's heartbeat, or another run's, stops it")
+    void heartbeatAfterTheSave(@Jit TopicRunStore store) {
+        var workspaceId = newId().toString();
+        var saved = newId();
+        var cancelled = newId();
+        var savedRun = newId();
+        var cancelledRun = newId();
+        var now = Instant.now();
+        template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(TopicProjectDAO.class);
+            TopicsTestData.startRun(dao, workspaceId, saved, savedRun, TopicProject.RunMode.DISCOVERY, now);
+            TopicsTestData.startRun(dao, workspaceId, cancelled, cancelledRun, TopicProject.RunMode.DISCOVERY, now);
+            dao.cancel(workspaceId, cancelled, cancelledRun, TopicProject.CancelReason.PROJECT_DELETED);
+            return dao.markSaved(workspaceId, saved, savedRun, now);
+        });
+
+        assertThat(Stream.of(runMessage(workspaceId, saved, savedRun), runMessage(workspaceId, cancelled, cancelledRun),
+                runMessage(workspaceId, saved, newId())).map(message -> store.heartbeat(message).block()).toList())
+                .containsExactly(true, false, false);
+    }
+
+    @Test
     @DisplayName("a project delete or an opt-out cancels without counting: a queued run fails at once, a running "
             + "one goes to cancelling and its pod ends it as cancelled")
     void cancelsThatAreNotTheRunsFaultDoNotCount() {
@@ -877,6 +944,16 @@ class TopicsDaoStorageTest {
     }
 
     /** A discovery run of the project started at {@code at} and saved its list a second later. */
+    private static TopicProject.TopicProjectBuilder queuedRun(String workspaceId, UUID projectId, UUID runId) {
+        return TopicProject.builder().workspaceId(workspaceId).projectId(projectId).runId(runId)
+                .runMode(TopicProject.RunMode.DISCOVERY);
+    }
+
+    private static TopicsRunMessage runMessage(String workspaceId, UUID projectId, UUID runId) {
+        return TopicsRunMessage.builder().runId(runId).workspaceId(workspaceId).projectId(projectId)
+                .mode(TopicProject.RunMode.DISCOVERY).build();
+    }
+
     private static void saveDiscovery(TopicProjectDAO dao, String workspaceId, UUID projectId, UUID runId, Instant at) {
         TopicsTestData.startRun(dao, workspaceId, projectId, runId, TopicProject.RunMode.DISCOVERY, at);
         dao.saveList(workspaceId, projectId, null, runId, at.plusSeconds(1), NIGHT,

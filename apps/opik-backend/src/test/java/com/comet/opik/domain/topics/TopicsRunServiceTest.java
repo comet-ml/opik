@@ -1,7 +1,7 @@
 package com.comet.opik.domain.topics;
 
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
@@ -27,6 +27,7 @@ import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -36,7 +37,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
-import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
@@ -102,10 +102,8 @@ class TopicsRunServiceTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redis, mysql, zookeeper, clickHouse).join();
         wireMock = WireMockUtils.startWireMock();
-        MigrationUtils.runMysqlDbMigration(mysql);
-        PostCutoverTraces.migrate(clickHouse);
+        TopicsTestContainers.startAndMigrate(redis, mysql, clickHouse, PostCutoverTraces::migrate);
 
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
                 .jdbcUrl(mysql.getJdbcUrl())
@@ -124,6 +122,7 @@ class TopicsRunServiceTest {
     private IdGenerator idGenerator;
     private TopicsTestData data;
     private TopicsConfig config;
+    private final ConfigOverrides overrides = new ConfigOverrides();
     private TraceTopicsDAO traceTopicsDAO;
     private ProjectService projectService;
     private TopicWindowDAO windowDAO;
@@ -175,13 +174,18 @@ class TopicsRunServiceTest {
         service = serviceWith(FIXTURE_ALGORITHM);
         workspaceId = idGenerator.generateId().toString();
         projectId = idGenerator.generateId();
-        data.seed(workspaceId, projectId, 0, FIXTURE.size());
+    }
+
+    @AfterEach
+    void tearDown() {
+        overrides.restoreAll();
     }
 
     @Test
     @DisplayName("a saved run writes the named topics, the project's saved row and one trace_topics row per trace, "
             + "and counts the run, its rows and its Other share")
     void savedRun() {
+        data.seed(workspaceId, projectId, 0, FIXTURE.size());
         stubAnswer(FIXTURE.discoveryAnswer);
         var runId = start();
 
@@ -218,29 +222,26 @@ class TopicsRunServiceTest {
     @DisplayName("a window read that trips the ClickHouse row guard fails the run with window_read, before the LLM "
             + "call and the save")
     void windowReadGuardHit() {
+        data.seed(workspaceId, projectId, 0, FIXTURE.size());
         var read = config.getRun().getRead();
-        long maxRows = read.getMaxRowsToRead();
-        read.setMaxRowsToRead(1);
-        try {
-            var runId = start();
+        overrides.set(read::getMaxRowsToRead, read::setMaxRowsToRead, 1L);
+        var runId = start();
 
-            var outcome = service.discover(runId, projectId, NIGHT, FIXTURE.size())
-                    .contextWrite(TopicsTestData.context(workspace())).block();
+        var outcome = service.discover(runId, projectId, NIGHT, FIXTURE.size())
+                .contextWrite(TopicsTestData.context(workspace())).block();
 
-            assertThat(outcome.errorCode()).isEqualTo("window_read");
-            assertFailedWithNothingSaved(runId, TopicProject.RunError.WINDOW_READ);
-            wireMock.server().verify(0, postRequestedFor(urlEqualTo(GENERATE_PATH)));
-            assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "window_read"))
-                    .isEqualTo(1);
-        } finally {
-            read.setMaxRowsToRead(maxRows);
-        }
+        assertThat(outcome.errorCode()).isEqualTo("window_read");
+        assertFailedWithNothingSaved(runId, TopicProject.RunError.WINDOW_READ);
+        wireMock.server().verify(0, postRequestedFor(urlEqualTo(GENERATE_PATH)));
+        assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "window_read"))
+                .isEqualTo(1);
     }
 
     @Test
     @DisplayName("a run whose project was deleted after its last heartbeat and before its commit keeps no topics and "
             + "inserts no trace_topics")
     void projectDeletedBeforeTheCommit() {
+        data.seed(workspaceId, projectId, 0, FIXTURE.size());
         stubAnswer(FIXTURE.discoveryAnswer);
         var runId = start();
         // Through the API the heartbeat stops the run first: only a delete between the last beat and the commit
@@ -273,6 +274,7 @@ class TopicsRunServiceTest {
     @DisplayName("a saved nightly update records the Other share it logged in its stats, and its live topics and churn, "
             + "with the workspace")
     void nightlyUpdateIsCounted() {
+        data.seed(workspaceId, projectId, 0, FIXTURE.size());
         var workspace = new TopicsMetrics.Workspace(workspaceId, RandomStringUtils.secure().nextAlphanumeric(10));
         discovered(workspace);
         double discoveryShare = sum(metricReader, "topics.run.other_share");
@@ -325,6 +327,7 @@ class TopicsRunServiceTest {
     @DisplayName("a nightly update that merges its topics keeps the larger one's id and birth with the rename call's "
             + "name, deletes the others as merged, and counts every non-Other trace of the window for the kept one")
     void nightMerges() {
+        data.seed(workspaceId, projectId, 0, FIXTURE.size());
         var workspace = new TopicsMetrics.Workspace(workspaceId, RandomStringUtils.secure().nextAlphanumeric(10));
         discovered(workspace);
         var before = data.topics(projectId);
@@ -354,6 +357,7 @@ class TopicsRunServiceTest {
     @DisplayName("a discovery run that merges its topics saves one topic with the rename call's name and gives it "
             + "every trace that is not Other")
     void discoveryMerges() {
+        data.seed(workspaceId, projectId, 0, FIXTURE.size());
         stubAnswer(FIXTURE.discoveryAnswer);
         stubRename(renamed());
         var runId = start();
@@ -379,6 +383,7 @@ class TopicsRunServiceTest {
     @Test
     @DisplayName("a rename call that fails does not fail the run: the merged topic keeps the larger topic's name")
     void failedRenameKeepsTheName() {
+        data.seed(workspaceId, projectId, 0, FIXTURE.size());
         stubAnswer(FIXTURE.discoveryAnswer);
         wireMock.server().stubFor(post(urlEqualTo(GENERATE_PATH)).atPriority(1)
                 .withRequestBody(RENAME_CALL)
