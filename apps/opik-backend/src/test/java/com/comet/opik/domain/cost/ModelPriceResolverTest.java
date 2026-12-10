@@ -190,6 +190,31 @@ class ModelPriceResolverTest {
     }
 
     @Test
+    void resolveTakesTheRatesAGatewayNamedRowLeavesBlankFromTheGatewaysOwnEntry() {
+        var row = fixed("openrouter/openai/gpt-4.1-nano", "openrouter", "0.50");
+        var gatewayEntry = ModelPriceTable.get("openai/gpt-4.1-nano", "openrouter");
+
+        var match = ModelPriceResolver.resolve("openai/gpt-4.1-nano", "openrouter", layers(row)).orElseThrow();
+
+        assertThat(match.customRow()).isEqualTo(row);
+        assertThat(match.builtIn()).isEqualTo(gatewayEntry);
+        assertThat(match.price().inputPrice()).isEqualByComparingTo("0.0000005");
+        assertThat(match.price().cacheReadInputTokenPrice())
+                .isEqualByComparingTo(gatewayEntry.price().cacheReadInputTokenPrice());
+    }
+
+    @Test
+    void resolveTriesEverySpellingWithoutTheVendorFirstSoARowThatAlreadyPricedASpanKeepsIt() {
+        var undated = fixed("gpt-4o-mini", "openrouter", "0.50");
+        var gatewayNamedDated = fixed("openrouter/openai/gpt-4o-mini-2024-07-18", "openrouter", "0.70");
+
+        var match = ModelPriceResolver.resolve("openai/gpt-4o-mini-2024-07-18", "openrouter",
+                layers(gatewayNamedDated, undated));
+
+        assertThat(match).map(ModelPriceResolver.PriceMatch::customRow).contains(undated);
+    }
+
+    @Test
     void resolvePrefersAGatewayNamedRowOverAnAnyProviderRow() {
         var gatewayNamed = fixed("openrouter/openai/gpt-4o-mini", "openrouter", "0.50");
         var anyProvider = fixed("gpt-4o-mini", CustomModelPrice.ANY_PROVIDER, "9.00");
