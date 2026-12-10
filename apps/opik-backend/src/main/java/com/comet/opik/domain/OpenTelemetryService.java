@@ -272,7 +272,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         // Track trace IDs that came from opik.trace_id attribute overrides.
         // These spans connect to existing OPIK traces, so we must not create new traces for them.
         Set<UUID> overriddenTraceIds = new HashSet<>();
-        var ownTraceIds = new boolean[otelSpans.size()];
+        var hasTraceIdOverride = new boolean[otelSpans.size()];
         boolean spanIdOverridden = false;
 
         // converts otel spans into opik spans, using the mapped opik trace id
@@ -282,7 +282,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             var opikTraceId = traceIdMapper.get(base64OtelId(otelSpan.getTraceId()));
             var opikTraceIdOverride = OpenTelemetryMapper.extractOpikTraceId(otelSpan);
             opikTraceIdOverride.ifPresent(overriddenTraceIds::add);
-            ownTraceIds[i] = opikTraceIdOverride.isPresent();
+            hasTraceIdOverride[i] = opikTraceIdOverride.isPresent();
             spanIdOverridden |= OpenTelemetryMapper.extractOpikSpanId(otelSpan).isPresent();
             convertedSpans.add(OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, integrationName).toBuilder()
                     .projectName(projectName)
@@ -292,7 +292,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         // batch moved to another trace or took its id from opik.span_id.
         var opikSpans = overriddenTraceIds.isEmpty() && !spanIdOverridden
                 ? convertedSpans
-                : joinParentTraces(otelSpans, ownTraceIds, convertedSpans);
+                : joinParentTraces(otelSpans, hasTraceIdOverride, convertedSpans);
 
         // Some integrations (e.g. PydanticAI/Logfire) put cumulative usage tokens on parent/agent spans
         // that already represent the sum of all child LLM call spans. Including both the parent and children
@@ -380,7 +380,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
      * Parents are resolved before their children by walking up each chain first, so an ancestor's trace reaches
      * every descendant.
      */
-    private static List<com.comet.opik.api.Span> joinParentTraces(List<Span> otelSpans, boolean[] ownTraceIds,
+    private static List<com.comet.opik.api.Span> joinParentTraces(List<Span> otelSpans, boolean[] hasTraceIdOverride,
             List<com.comet.opik.api.Span> opikSpans) {
         Map<SpanKey, Integer> indexBySpanKey = new HashMap<>();
         for (int i = 0; i < otelSpans.size(); i++) {
@@ -388,7 +388,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         }
         var parentIndexes = new Integer[otelSpans.size()];
         for (int i = 0; i < otelSpans.size(); i++) {
-            if (!ownTraceIds[i]) {
+            if (!hasTraceIdOverride[i]) {
                 parentIndexes[i] = SpanKey.parentOf(otelSpans.get(i)).map(indexBySpanKey::get).orElse(null);
             }
         }
