@@ -66,14 +66,13 @@ def provider_sdks_not_loaded(monkeypatch):
         monkeypatch.delitem(sys.modules, name)
 
 
-def test_is_llm_provider_rate_limit_error__openai_rate_limit_error__true():
-    error = _openai_rate_limit_error()
-
-    assert exception_analyzer.is_llm_provider_rate_limit_error(error) is True
-
-
-def test_is_llm_provider_rate_limit_error__litellm_rate_limit_error__true():
-    error = _litellm_rate_limit_error()
+@pytest.mark.parametrize(
+    "make_error",
+    [_openai_rate_limit_error, _litellm_rate_limit_error],
+    ids=["openai", "litellm"],
+)
+def test_is_llm_provider_rate_limit_error__known_type__true(make_error):
+    error = make_error()
 
     assert exception_analyzer.is_llm_provider_rate_limit_error(error) is True
 
@@ -118,16 +117,16 @@ def test_is_llm_provider_rate_limit_error__another_error__false(error):
 
 
 @pytest.mark.parametrize(
-    "make_error",
+    "make_error,expected",
     [
-        lambda: ValueError("judge is unreachable"),
-        lambda: ErrorWithStatusCode(429),
-        _openai_rate_limit_error,
+        (lambda: ValueError("judge is unreachable"), False),
+        (lambda: ErrorWithStatusCode(429), True),
+        (_openai_rate_limit_error, True),
     ],
     ids=["another-error", "status-code-429", "openai-rate-limit-error"],
 )
 def test_is_llm_provider_rate_limit_error__any_error__imports_no_provider_sdk(
-    monkeypatch, make_error
+    monkeypatch, make_error, expected
 ):
     error = make_error()
     imported: List[str] = []
@@ -139,8 +138,9 @@ def test_is_llm_provider_rate_limit_error__any_error__imports_no_provider_sdk(
 
     with monkeypatch.context() as patched:
         patched.setattr(builtins, "__import__", recording_import)
-        exception_analyzer.is_llm_provider_rate_limit_error(error)
+        is_rate_limit_error = exception_analyzer.is_llm_provider_rate_limit_error(error)
 
+    assert is_rate_limit_error is expected
     assert [name for name in imported if name.startswith(("openai", "litellm"))] == []
 
 
