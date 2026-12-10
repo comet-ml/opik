@@ -1126,9 +1126,7 @@ class VertexAIClientGeneratorTest {
                     """
                             {"thinking": {"level": "high"}, "topK": 40, "reasoning_effort": "high"}"""), null);
 
-            new VertexAIClientGenerator(clientConfig(), registry, LlmTestClients.REMOTE_MEDIA_INLINER,
-                    LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache)
-                    .generateChat(apiConfig(), modelParameters)
+            generator().generateChat(apiConfig(), modelParameters)
                     .chat(UserMessage.from("hello"));
 
             var generationConfig = sentGenerationConfig();
@@ -1143,9 +1141,7 @@ class VertexAIClientGeneratorTest {
                     JsonUtils.getJsonNodeFromString("""
                             {"thinking": null, "topK": 40}"""), null);
 
-            new VertexAIClientGenerator(clientConfig(), registry, LlmTestClients.REMOTE_MEDIA_INLINER,
-                    LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache)
-                    .generateChat(apiConfig(), modelParameters)
+            generator().generateChat(apiConfig(), modelParameters)
                     .chat(UserMessage.from("hello"));
 
             var generationConfig = sentGenerationConfig();
@@ -1173,10 +1169,12 @@ class VertexAIClientGeneratorTest {
         }
 
         private LlmProviderVertexAI provider() {
-            return new LlmProviderVertexAI(
-                    new VertexAIClientGenerator(clientConfig(), registry, LlmTestClients.REMOTE_MEDIA_INLINER,
-                            LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache),
-                    apiConfig());
+            return new LlmProviderVertexAI(generator(), apiConfig());
+        }
+
+        private VertexAIClientGenerator generator() {
+            return new VertexAIClientGenerator(clientConfig(), registry, LlmTestClients.REMOTE_MEDIA_INLINER,
+                    LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache);
         }
 
         private LlmProviderClientApiConfig apiConfig() {
