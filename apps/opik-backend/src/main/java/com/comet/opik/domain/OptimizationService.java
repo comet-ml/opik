@@ -605,8 +605,8 @@ class OptimizationServiceImpl implements OptimizationService {
                 workspaceName = workspaceNameService.getWorkspaceName(workspaceId,
                         config.getAuthentication().getReactService().url());
             } catch (Exception e) {
-                log.warn("Failed to get workspace name for workspaceId '{}', using workspaceId as name: {}",
-                        workspaceId, e.getMessage());
+                log.warn("Failed to get workspace name, using the workspace id as name, workspaceId '{}'",
+                        workspaceId, e);
                 workspaceName = workspaceId;
             }
         }
