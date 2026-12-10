@@ -32,7 +32,6 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.MATRIX_PARAMETERS_RESPONSE;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DisplayName("Is Alive Resource Test")
@@ -95,8 +94,6 @@ class IsAliveE2ETest {
 
     @Test
     void appInstallsNoExtensionFromTheTestClasses(GuiceyConfigurationInfo info) {
-        assumeTrue(ProductionOnlyScan.isEnabled(), "the scan includes the test classes");
-
         var testRoot = getClass().getProtectionDomain().getCodeSource().getLocation();
         assertThat(info.getExtensions())
                 .noneMatch(extension -> extension.getProtectionDomain().getCodeSource().getLocation().equals(testRoot));

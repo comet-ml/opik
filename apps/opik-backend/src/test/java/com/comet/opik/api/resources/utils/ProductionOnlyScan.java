@@ -17,14 +17,10 @@ import java.util.Enumeration;
  * shows the scan only the root that holds {@link OpikApplication}, and delegates everything else.
  * <p>
  * So the scan does not find extensions declared in test classes: a test registers them with
- * {@code AppContextConfig.extensions(...)}. Run with {@code -Dopik.test.productionScan=false} to scan the test classes
- * too.
+ * {@code AppContextConfig.extensions(...)}.
  */
 @UtilityClass
 public class ProductionOnlyScan {
-
-    private static final boolean ENABLED = Boolean
-            .parseBoolean(System.getProperty("opik.test.productionScan", "true"));
 
     private static final String SCANNED_PATH = OpikApplication.class.getPackageName().replace('.', '/');
 
@@ -32,10 +28,6 @@ public class ProductionOnlyScan {
             .getLocation().toString();
 
     private static final ThreadLocal<ClassLoader> PREVIOUS = new ThreadLocal<>();
-
-    public static boolean isEnabled() {
-        return ENABLED;
-    }
 
     public static boolean isHidingTestClasses(ClassLoader loader) {
         return loader instanceof ProductionRootLoader;
@@ -45,7 +37,7 @@ public class ProductionOnlyScan {
      * Must run before the application scans, on the thread that starts it. Pair it with {@link #restore()}.
      */
     public static void hideTestClasses() {
-        if (!ENABLED || PREVIOUS.get() != null) {
+        if (PREVIOUS.get() != null) {
             return;
         }
         var thread = Thread.currentThread();

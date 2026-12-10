@@ -1,7 +1,6 @@
 package com.comet.opik.api.resources.utils;
 
 import com.comet.opik.OpikApplication;
-import com.comet.opik.api.resources.v1.events.TestRedisSubscriber;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
 import com.comet.opik.infrastructure.events.EventModule;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
@@ -162,14 +161,9 @@ public class TestDropwizardAppExtensionUtils {
                     .orElse(List.of())
                     .forEach(injector::disableModules);
 
-            var extensionsToDisable = new ArrayList<>(
-                    Optional.ofNullable(appContextConfig.disableExtensions).orElse(List.of()));
-
-            // TestRedisSubscriber is a test helper: keep it out when the scan includes the test classes
-            // (-Dopik.test.productionScan=false)
-            extensionsToDisable.add(TestRedisSubscriber.class);
-
-            extensionsToDisable.forEach(injector::disableExtensions);
+            Optional.ofNullable(appContextConfig.disableExtensions)
+                    .orElse(List.of())
+                    .forEach(injector::disableExtensions);
 
             if (appContextConfig.mockEventBus() != null) {
                 injector.modulesOverride(new EventModule() {

@@ -8,7 +8,6 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
@@ -21,8 +20,6 @@ class DropwizardAppExtensionProviderTest {
 
     @Test
     void beforeAllWhenTheAppFailsBeforeTheScanEndsRestoresTheContextClassLoader() throws Exception {
-        assumeTrue(ProductionOnlyScan.isEnabled(), "the scan includes the test classes");
-
         var expectedLoader = Thread.currentThread().getContextClassLoader();
         var failure = new IllegalStateException(RandomStringUtils.secure().nextAlphanumeric(32));
         doAnswer(invocation -> {
