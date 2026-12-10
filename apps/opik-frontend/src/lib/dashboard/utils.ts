@@ -5,14 +5,12 @@ import get from "lodash/get";
 import isEmpty from "lodash/isEmpty";
 import isString from "lodash/isString";
 import {
-  DASHBOARD_TYPE,
   DashboardSection,
   DashboardSections,
   DashboardState,
   DashboardWidget,
   WIDGET_TYPE,
   WidgetResolver,
-  TEMPLATE_TYPE,
 } from "@/types/dashboard";
 import { areLayoutsEqual } from "@/lib/dashboard/layout";
 import { isLooseEqual } from "@/lib/utils";
@@ -26,10 +24,6 @@ const DEFAULT_SECTION_NAME = "New section";
 
 const TEMPLATE_ID_PREFIX = "template:";
 
-export const createTemplateId = (templateId: TEMPLATE_TYPE): string => {
-  return `${TEMPLATE_ID_PREFIX}${templateId}`;
-};
-
 export const isTemplateId = (id: string | null): boolean => {
   return id?.startsWith(TEMPLATE_ID_PREFIX) ?? false;
 };
@@ -38,6 +32,8 @@ export const WIDGET_TYPES = WIDGET_TYPE;
 
 // Window event (detail: { id }) for a dashboard changed outside the page, e.g. by Ollie; the open page reloads it.
 export const DASHBOARD_EXTERNAL_UPDATE_EVENT = "opik:dashboard-external-update";
+export const DASHBOARDS_PIN_ENTITY_TYPE = "dashboards";
+export const MAX_DASHBOARD_PINS = 50;
 
 export const generateEmptySection = (
   title = DEFAULT_SECTION_NAME,
@@ -250,37 +246,21 @@ export const isValidIntegerInRange = (
   );
 };
 
-const MULTI_PROJECT_WIDGET_TYPES = [
-  WIDGET_TYPES.PROJECT_METRICS,
-  WIDGET_TYPES.PROJECT_STATS_CARD,
-  WIDGET_TYPES.TEXT_MARKDOWN,
-];
+export const getDashboardsListPath = (isProject: boolean) =>
+  isProject
+    ? ("/$workspaceName/projects/$projectId/dashboards" as const)
+    : ("/$workspaceName/dashboards" as const);
 
-const EXPERIMENTS_WIDGET_TYPES = [
-  WIDGET_TYPES.EXPERIMENTS_FEEDBACK_SCORES,
-  WIDGET_TYPES.EXPERIMENT_LEADERBOARD,
-  WIDGET_TYPES.TEXT_MARKDOWN,
-];
+export const getDashboardPath = (isProject: boolean) =>
+  isProject
+    ? ("/$workspaceName/projects/$projectId/dashboards/$dashboardId" as const)
+    : ("/$workspaceName/dashboards/$dashboardId" as const);
 
-export const getAllWidgetTypes = (): string[] => {
-  return [
-    WIDGET_TYPES.PROJECT_METRICS,
-    WIDGET_TYPES.PROJECT_STATS_CARD,
-    WIDGET_TYPES.EXPERIMENTS_FEEDBACK_SCORES,
-    WIDGET_TYPES.EXPERIMENT_LEADERBOARD,
-    WIDGET_TYPES.TEXT_MARKDOWN,
-  ];
-};
-
-export const getWidgetTypesForDashboard = (
-  dashboardType?: DASHBOARD_TYPE,
-): string[] => {
-  switch (dashboardType) {
-    case DASHBOARD_TYPE.MULTI_PROJECT:
-      return MULTI_PROJECT_WIDGET_TYPES;
-    case DASHBOARD_TYPE.EXPERIMENTS:
-      return EXPERIMENTS_WIDGET_TYPES;
-    default:
-      return getAllWidgetTypes();
-  }
-};
+export const getDashboardLink = (
+  workspaceName: string,
+  dashboardId: string,
+  projectId?: string,
+) => ({
+  to: getDashboardPath(Boolean(projectId)),
+  params: { workspaceName, dashboardId, ...(projectId && { projectId }) },
+});

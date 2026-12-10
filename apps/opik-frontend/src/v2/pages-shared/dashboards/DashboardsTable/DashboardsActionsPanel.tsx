@@ -3,28 +3,28 @@ import { Trash } from "lucide-react";
 
 import { Button } from "@/ui/button";
 import { Dashboard } from "@/types/dashboard";
-import useDashboardBatchDeleteMutation from "@/api/dashboards/useDashboardBatchDeleteMutation";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
+import useDeleteDashboards from "@/v2/pages-shared/dashboards/hooks/useDeleteDashboards";
 
 type DashboardsActionsPanelsProps = {
   dashboards: Dashboard[];
+  projectId?: string;
 };
 
 const DashboardsActionsPanel: React.FunctionComponent<
   DashboardsActionsPanelsProps
-> = ({ dashboards }) => {
+> = ({ dashboards, projectId }) => {
   const resetKeyRef = useRef(0);
   const [open, setOpen] = useState<boolean>(false);
   const disabled = !dashboards?.length;
 
-  const { mutate } = useDashboardBatchDeleteMutation();
+  const deleteDashboards = useDeleteDashboards(projectId);
 
-  const deleteDashboardsHandler = useCallback(() => {
-    mutate({
-      ids: dashboards.map((d) => d.id),
-    });
-  }, [dashboards, mutate]);
+  const deleteDashboardsHandler = useCallback(
+    () => deleteDashboards(dashboards.map((d) => d.id)),
+    [dashboards, deleteDashboards],
+  );
 
   return (
     <div className="flex items-center gap-2">

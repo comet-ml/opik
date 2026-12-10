@@ -7,6 +7,7 @@ import { useActiveWorkspaceName, useActiveProjectId } from "@/store/AppStore";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import PinnedMenuSubItems from "@/v2/layout/SideBar/MenuItem/PinnedMenuSubItems";
+import PinnedItemsLoader from "@/v2/layout/SideBar/MenuItem/PinnedItemsLoader";
 import SidebarActionButton from "@/v2/layout/SideBar/MenuItem/SidebarActionButton";
 import CollapsedMenuPopover from "@/v2/layout/SideBar/MenuItem/CollapsedMenuPopover";
 import useRouteSidebar from "@/v2/layout/SideBar/MenuItem/useRouteSidebar";
@@ -182,6 +183,7 @@ const SidebarMenuItem: React.FunctionComponent<SidebarMenuItemProps> = ({
         >
           {itemElement}
         </CollapsedMenuPopover>
+        {pinned && <PinnedItemsLoader pinned={pinned} projectId={projectId} />}
         {dialog}
       </>
     );

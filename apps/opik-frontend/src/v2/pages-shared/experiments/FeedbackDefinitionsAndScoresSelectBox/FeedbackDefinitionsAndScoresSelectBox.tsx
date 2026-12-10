@@ -26,6 +26,7 @@ interface BaseFeedbackDefinitionsAndScoresSelectBoxProps {
   disabled?: boolean;
   scoreSource: ScoreSourceType;
   entityIds?: string[];
+  experimentsProjectId?: string;
   placeholder?: string;
 }
 
@@ -49,7 +50,14 @@ export type FeedbackDefinitionsAndScoresSelectBoxProps =
 const FeedbackDefinitionsAndScoresSelectBox: React.FC<
   FeedbackDefinitionsAndScoresSelectBoxProps
 > = (props) => {
-  const { className, disabled, scoreSource, entityIds, placeholder } = props;
+  const {
+    className,
+    disabled,
+    scoreSource,
+    entityIds,
+    experimentsProjectId,
+    placeholder,
+  } = props;
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   const [isLoadedMore, setIsLoadedMore] = useState(false);
 
@@ -90,7 +98,7 @@ const FeedbackDefinitionsAndScoresSelectBox: React.FC<
 
   const { data: experimentScoresData, isLoading: isLoadingExperimentScores } =
     useExperimentsFeedbackScoresNames(
-      { experimentsIds },
+      { experimentsIds, projectId: experimentsProjectId },
       {
         enabled: scoreSource === ScoreSource.EXPERIMENTS,
         placeholderData: keepPreviousData,
