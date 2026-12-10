@@ -126,11 +126,22 @@ jobs:
               sender: { login: $login }
             }')
 
+          # The completion call goes over HTTPS only.
+          case "$RESUME_URL" in
+            https://*) ;;
+            *) echo "::error::resumeUrl must be an https URL"; exit 1 ;;
+          esac
+
           # Header values go through a file descriptor so the tokens never reach a command line.
           OIDC_TOKEN=$(curl -sSf --max-time 30 --retry 3 -H @<(printf 'Authorization: Bearer %s' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=release-n-deploy-agent" | jq -r .value)
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=release-n-deploy-agent" | jq -r '.value // empty')
+          if [ -z "$OIDC_TOKEN" ]; then
+            echo "::error::No OIDC token was issued for the completion call"
+            exit 1
+          fi
+          echo "::add-mask::${OIDC_TOKEN}"
 
-          curl -sS --fail-with-body -X POST \
+          curl -sS --fail-with-body --proto '=https' -X POST \
             -H "Content-Type: application/json" \
             -H @<(printf 'Authorization: Bearer %s' "$OIDC_TOKEN") \
             --data-binary "$PAYLOAD" \
