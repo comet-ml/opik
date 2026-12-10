@@ -689,8 +689,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             className="comet-body-s text-muted-slate"
             data-testid="model-price-priced-by"
           >
-            {describePricedBy(pricedBy)}. A price saved here is for{" "}
-            {providerLabel} only, and a rate left empty uses the built-in price.
+            <span>{describePricedBy(pricedBy)}</span>. A price saved here is for{" "}
+            <span>{providerLabel}</span> only, and a rate left empty uses the
+            built-in price.
           </p>
         )}
         {changedElsewhere && (
