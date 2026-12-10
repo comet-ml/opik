@@ -722,6 +722,12 @@ onlineScoring:
   # Default: 4
   # Description: Characters-per-token ratio used to estimate trace size from serialized JSON length.
   agenticToolsCharsPerToken: 4
+  # Default: false
+  # Description: Thread LLM-as-judge reads trace ids first and loads bodies only up to the threshold.
+  threadIdsFirstRead: false
+  # Default: 100
+  # Description: Trace ids per search while streaming a thread's bodies under the threshold.
+  threadIdsFirstReadChunkSize: 100
   agenticToolsMaxInjectedBytes: 52428800
   # Default: 32
   # Description: Hard heap cap (in MB) on the trace-thread span preload used to size the

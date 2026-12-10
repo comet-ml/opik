@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.comet.opik.api.FeedbackScore;
+import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorTraceThreadLlmAsJudge;
@@ -12,27 +13,38 @@ import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
+import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.AutomationRuleEvaluatorResourceClient;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
+import com.comet.opik.api.resources.v1.events.OnlineScoringBaseScorer;
+import com.comet.opik.api.resources.v1.events.OnlineScoringEngine;
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.llm.LlmProviderFactory;
+import com.comet.opik.domain.llm.structuredoutput.InstructionStrategy;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.llm.LlmModule;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
+import com.google.common.collect.Lists;
 import com.google.inject.AbstractModule;
 import com.redis.testcontainers.RedisContainer;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mockito;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
@@ -44,9 +56,13 @@ import uk.co.jemos.podam.api.PodamFactory;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
 import static com.comet.opik.api.resources.utils.AutomationRuleEvaluatorTestUtils.answerEveryJudgeCall;
@@ -54,6 +70,7 @@ import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABA
 import static java.util.stream.Collectors.toMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.when;
 
 /**
  * Black-box coverage for the trace-thread LLM-as-judge online scorer's agentic-tools path — the
@@ -71,6 +88,8 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
     private static final String WORKSPACE_NAME = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
     private static final String WORKSPACE_ID = UUID.randomUUID().toString();
     private static final String USER = "user-" + RandomStringUtils.secure().nextAlphanumeric(32);
+    private static final String MODEL = "gpt-4o";
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
     // Real evaluator code so the scorer renders against a valid schema; response matches the schema so
     // toFeedbackScores parses it and the scorer completes.
@@ -103,7 +122,7 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
     private final WireMockUtils.WireMockRuntime wireMock;
 
     @RegisterApp
-    private final TestDropwizardAppExtension app;
+    final TestDropwizardAppExtension app;
 
     {
         Startables.deepStart(redis, clickhouse, mysql, zookeeper).join();
@@ -121,6 +140,7 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(redis.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
+                        .customConfigs(customConfigs())
                         .disableModules(List.of(LlmModule.class))
                         .modules(List.of(new AbstractModule() {
                             @Override
@@ -133,6 +153,11 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
     }
 
     private final PodamFactory factory = PodamFactoryUtils.newPodamFactory();
+
+    /** Called from the instance initializer, so overrides must not read subclass fields. */
+    List<CustomConfig> customConfigs() {
+        return List.of();
+    }
 
     private ProjectResourceClient projectResourceClient;
     private TraceResourceClient traceResourceClient;
@@ -148,6 +173,110 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
         traceResourceClient = new TraceResourceClient(client, baseURI);
         spanResourceClient = new SpanResourceClient(client, baseURI);
         evaluatorsResourceClient = new AutomationRuleEvaluatorResourceClient(client, baseURI);
+    }
+
+    // config-test.yml: agenticToolsThresholdTokens 50000 x agenticToolsCharsPerToken 4.
+    private static final int THRESHOLD_CONTENT_CHARS = 200_000;
+
+    Stream<Arguments> judgeSeesTheWholeThread() {
+        return Stream.of(
+                Arguments.of(3, null, false),
+                Arguments.of(5, THRESHOLD_CONTENT_CHARS - 4, false),
+                Arguments.of(5, THRESHOLD_CONTENT_CHARS, true),
+                Arguments.of(OnlineScoringBaseScorer.TRACE_PAGE_LIMIT + 1, null, false));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void judgeSeesTheWholeThread(int traceCount, Integer contentChars, boolean toolsPath,
+            LlmProviderFactory llmProviderFactory) {
+        var requests = new ConcurrentLinkedQueue<ChatRequest>();
+        answerEveryJudgeCall(llmProviderFactory, invocation -> {
+            requests.add(invocation.getArgument(0));
+            return ChatResponse.builder().aiMessage(AiMessage.from(LLM_RESPONSE)).build();
+        });
+        var strategy = new InstructionStrategy();
+        when(llmProviderFactory.getStructuredOutputStrategy(MODEL)).thenReturn(strategy);
+        when(llmProviderFactory.getLlmProvider(MODEL)).thenReturn(LlmProvider.OPEN_AI);
+
+        var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+        var code = JsonUtils.readValue(EVALUATOR_CODE, TraceThreadLlmAsJudgeCode.class);
+        var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorTraceThreadLlmAsJudge.class).toBuilder()
+                .code(code)
+                .samplingRate(1f)
+                .enabled(true)
+                .filters(List.of())
+                .projectIds(Set.of(projectId))
+                .build();
+        var ruleId = evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+
+        var threadId = "thread-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        traceResourceClient.openTraceThread(threadId, null, projectName, API_KEY, WORKSPACE_NAME);
+
+        var traces = newThreadTraces(projectId, projectName, threadId, traceCount, contentChars);
+        Lists.partition(traces, 1000)
+                .forEach(batch -> traceResourceClient.batchCreateTraces(batch, API_KEY, WORKSPACE_NAME));
+
+        await().atMost(60, TimeUnit.SECONDS).pollInterval(500, TimeUnit.MILLISECONDS).untilAsserted(() -> {
+            var logPage = evaluatorsResourceClient.getLogs(ruleId, WORKSPACE_NAME, API_KEY);
+            assertThat(logPage.content()).anyMatch(log -> log.message().contains("will be sampled"));
+        });
+        traceResourceClient.closeTraceThread(threadId, null, projectName, API_KEY, WORKSPACE_NAME);
+
+        var actual = await().atMost(120, TimeUnit.SECONDS).pollInterval(500, TimeUnit.MILLISECONDS)
+                .until(() -> requests.stream()
+                        .filter(request -> request.messages().toString().contains(threadId))
+                        .findFirst(), Optional::isPresent)
+                .orElseThrow();
+
+        var expected = toolsPath
+                ? OnlineScoringEngine.prepareThreadLlmRequestWithTools(code, traces.stream()
+                        .map(trace -> traceResourceClient.getById(trace.id(), WORKSPACE_NAME, API_KEY))
+                        .toList(), strategy)
+                : OnlineScoringEngine.prepareThreadLlmRequest(code, traces, strategy, List.of());
+        assertThat(actual.messages()).isEqualTo(expected.messages());
+    }
+
+    /**
+     * Ids ascend with the list, the order the judge renders. Every input carries the thread id so a captured
+     * request can be matched to its thread and a dropped trace shows as a diff; {@code contentChars}, when set, pads the outputs so the serialized
+     * input + output chars of the whole thread equal it exactly.
+     */
+    private List<Trace> newThreadTraces(UUID projectId, String projectName, String threadId, int count,
+            Integer contentChars) {
+        var traces = IntStream.range(0, count)
+                .mapToObj(i -> factory.manufacturePojo(Trace.class).toBuilder()
+                        .id(ID_GENERATOR.generateId())
+                        .projectId(projectId)
+                        .projectName(projectName)
+                        .source(null)
+                        .threadId(threadId)
+                        .name(threadId)
+                        .input(JsonUtils.getJsonNodeFromString("{\"q\":\"%s-%d\"}".formatted(threadId, i)))
+                        .output(JsonUtils.getJsonNodeFromString("{\"a\":\"\"}"))
+                        .feedbackScores(null)
+                        .usage(null)
+                        .build())
+                .toList();
+        if (contentChars == null) {
+            return traces;
+        }
+        var unpadded = traces.stream()
+                .mapToLong(trace -> JsonUtils.getSerializedLength(trace.input())
+                        + JsonUtils.getSerializedLength(trace.output()))
+                .sum();
+        var padding = contentChars - unpadded;
+        return IntStream.range(0, count)
+                .mapToObj(i -> {
+                    var chars = padding / count + (i == count - 1 ? padding % count : 0);
+                    return traces.get(i).toBuilder()
+                            .output(JsonUtils.getJsonNodeFromString(
+                                    "{\"a\":\"%s\"}".formatted(RandomStringUtils.secure().nextAlphanumeric(
+                                            (int) chars))))
+                            .build();
+                })
+                .toList();
     }
 
     @Test
