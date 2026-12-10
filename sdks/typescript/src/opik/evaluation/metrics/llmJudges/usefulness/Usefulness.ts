@@ -54,7 +54,7 @@ const responseSchema = z.object({
  *
  * // Using custom model with temperature and seed
  * const customMetric = new Usefulness({
- *   model: 'gpt-5',
+ *   model: 'gpt-6.2-sol',
  *   temperature: 0.7,
  *   seed: 42
  * });
