@@ -8,12 +8,6 @@ import {
   GUARDRAILS_TABS,
 } from "@/v2/constants/guardrails";
 
-/**
- * Opens a tab's create panel when the URL asks for it, and clears the ask so a reload does not
- * reopen the panel. The tab is checked, not assumed: a link that changes the tab and asks for the
- * panel in one navigation leaves the outgoing tab mounted for a frame, long enough for it to answer
- * an ask meant for the tab arriving.
- */
 const useCreateActionOnArrival = (
   tab: GUARDRAILS_TABS,
   onCreate: () => void,

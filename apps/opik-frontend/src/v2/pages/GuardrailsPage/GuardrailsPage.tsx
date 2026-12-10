@@ -10,11 +10,6 @@ import {
 import PoliciesTab from "@/v2/pages/GuardrailsPage/PoliciesTab/PoliciesTab";
 import ModelsTab from "@/v2/pages/GuardrailsPage/ModelsTab/ModelsTab";
 
-/**
- * Policies, and the models their rules can run, in one place. The active tab lives in a query
- * parameter, as the Configuration page keeps its own, so it survives a reload and is linkable.
- * Without fine-tuning on the deployment there is nothing but policies, and no tabs.
- */
 const GuardrailsPage: React.FunctionComponent = () => {
   const { isEnabled: isFineTuningEnabled, isLoaded } =
     useGuardrailsFineTuningEnabled();

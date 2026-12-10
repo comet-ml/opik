@@ -17,7 +17,6 @@ export type UseGuardrailTrainingRunsListResponse = {
   total: number;
 };
 
-/** A model's runs, newest first, as the API orders them. */
 const getGuardrailTrainingRunsList = async (
   { signal }: QueryFunctionContext,
   { modelId, page, size }: UseGuardrailTrainingRunsListParams,

@@ -9,7 +9,6 @@ type ModelActiveTagProps = {
   size?: TagProps["size"];
 };
 
-/** Whether a rule can use the model: it has a serving run. A model has no status of its own. */
 const ModelActiveTag: React.FC<ModelActiveTagProps> = ({
   model,
   size = "sm",

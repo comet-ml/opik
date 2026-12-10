@@ -75,10 +75,6 @@ const COLUMNS_ORDER_KEY = "guardrail-models-columns-order";
 const COLUMNS_SORT_KEY = "guardrail-models-columns-sort";
 const PAGINATION_SIZE_KEY = "guardrail-models-pagination-size";
 
-/**
- * Policies are fetched in one page so "which rules use this model" is the whole answer rather than
- * the answer for the first page; a workspace holds few policies.
- */
 const POLICY_LOOKUP_PAGE_SIZE = 1000;
 
 const ANY_STATUS = "any";
@@ -101,7 +97,6 @@ const DEFAULT_COLUMNS_ORDER: string[] = [
 
 const RUN_STATUSES = Object.values(GUARDRAIL_TRAINING_RUN_STATUS);
 
-/** The Models tab: the workspace's fine-tuned models, and the panels they are created and read in. */
 const ModelsTab: React.FunctionComponent = () => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   const { toast } = useToast();
@@ -111,7 +106,6 @@ const ModelsTab: React.FunctionComponent = () => {
 
   const [openCreatePanel, setOpenCreatePanel] = useState(false);
 
-  // Which model is open, in the URL: a model has no route of its own.
   const [openedModelId, setOpenedModelId] = useQueryParam(
     GUARDRAILS_MODEL_PARAM,
     StringParam,
@@ -154,7 +148,6 @@ const ModelsTab: React.FunctionComponent = () => {
   });
 
   const handleCreateClick = useCallback(() => setOpenCreatePanel(true), []);
-  // How the rule editor's "Fine-tune a model" link asks for the panel: through the URL.
   useCreateActionOnArrival(GUARDRAILS_TABS.MODELS, handleCreateClick);
 
   const latestRunStatus = RUN_STATUSES.find((status) => status === runStatus);
@@ -172,7 +165,6 @@ const ModelsTab: React.FunctionComponent = () => {
       },
       {
         placeholderData: keepPreviousData,
-        // Asked after again while a run is in flight, so the chips advance without a reload.
         refetchInterval: (query) =>
           query.state.data?.content.some(isModelTraining)
             ? GUARDRAIL_MODEL_POLL_INTERVAL

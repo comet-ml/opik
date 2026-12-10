@@ -15,11 +15,6 @@ type TrainingRunStatusPillProps = {
   className?: string;
 };
 
-/**
- * A run's status as the dot pill the optimization tables use, with a spinner and how long it has
- * been going while it is in flight. Indeterminate on purpose: opik-inference reports a stage, not
- * a fraction, and a bar drawn from an assumed duration would be an invented number.
- */
 const TrainingRunStatusPill: React.FunctionComponent<
   TrainingRunStatusPillProps
 > = ({ run, className }) => {

@@ -1,11 +1,10 @@
-import React, { useCallback } from "react";
+import React from "react";
 import dayjs from "dayjs";
-import { Circle, CircleCheck, Download, Loader2 } from "lucide-react";
+import { Circle, CircleCheck, Loader2 } from "lucide-react";
 
-import { Button } from "@/ui/button";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/date";
-import useGuardrailTrainingRunDatasetDownload from "@/api/guardrail-models/useGuardrailTrainingRunDatasetDownload";
+import DownloadTrainingRunDatasetButton from "@/v2/pages-shared/guardrails/GuardrailModelPanel/DownloadTrainingRunDatasetButton";
 import {
   TrainingRunStep,
   TrainingRunStepStatus,
@@ -20,7 +19,6 @@ const STEP_ICONS: Record<TrainingRunStepStatus, React.ReactNode> = {
   pending: <Circle className="size-4 shrink-0 text-light-slate" />,
 };
 
-/** Today's times without the date, which the panel's other dates already carry. */
 const formatStepTime = (value: string): string =>
   dayjs(value).isSame(dayjs(), "day")
     ? formatDate(value, { format: "h:mm A" })
@@ -44,27 +42,13 @@ const getStepTitle = (step: TrainingRunStep, isRetrain: boolean): string => {
 
 type TrainingRunProgressProps = {
   run: GuardrailTrainingRun;
-  /** The model already serves a completed run, which this one replaces when it completes. */
   isRetrain: boolean;
   className?: string;
 };
 
-/**
- * The run in flight, as the stages it moves through, each from what the backend recorded: the
- * upload, opik-inference accepting it, a machine starting on it. The live line is the one
- * opik-inference reported last, under the stage it describes. No fraction and no estimate: the
- * service reports a stage, so a bar or an ETA would be an invented number.
- */
 const TrainingRunProgress: React.FunctionComponent<
   TrainingRunProgressProps
 > = ({ run, isRetrain, className }) => {
-  const { mutate: download, isPending } =
-    useGuardrailTrainingRunDatasetDownload();
-  const handleDownload = useCallback(
-    () => download({ modelId: run.model_id, runId: run.id }),
-    [download, run.model_id, run.id],
-  );
-
   const steps = getTrainingRunSteps(run);
   const dataset = formatTrainingDataset(run.metadata?.dataset);
 
@@ -130,16 +114,7 @@ const TrainingRunProgress: React.FunctionComponent<
             ? "The model keeps serving its last completed run until then. Training continues if you close this panel."
             : "Training continues if you close this panel."}
         </span>
-        <Button
-          variant="outline"
-          size="2xs"
-          className="ml-auto"
-          onClick={handleDownload}
-          disabled={isPending}
-        >
-          <Download className="mr-1 size-3" />
-          Download dataset
-        </Button>
+        <DownloadTrainingRunDatasetButton run={run} className="ml-auto" />
       </div>
     </div>
   );

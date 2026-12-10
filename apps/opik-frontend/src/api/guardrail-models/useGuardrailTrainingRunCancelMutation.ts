@@ -11,7 +11,6 @@ type UseGuardrailTrainingRunCancelMutationParams = {
   runId: string;
 };
 
-/** Ends a run that has not ended yet; a 409 once it has is shown by the caller. */
 const useGuardrailTrainingRunCancelMutation = () => {
   const queryClient = useQueryClient();
 

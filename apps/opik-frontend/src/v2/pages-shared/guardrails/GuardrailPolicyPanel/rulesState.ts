@@ -8,10 +8,8 @@ import { GUARDRAIL_RULE_TYPES_ORDER } from "@/constants/guardrails";
 import { GUARDRAIL_MODEL_PROMPT_MAX_LENGTH } from "@/constants/guardrail-models";
 
 export const MAX_TOPIC_LENGTH = 256;
-/** The backend's limit on a prompt, a rule's or a model's. */
 export const MAX_PROMPT_LENGTH = GUARDRAIL_MODEL_PROMPT_MAX_LENGTH;
 
-/** How a custom classifier rule is judged: by Opik's model from the prompt, or by a fine-tuned model. */
 export enum CUSTOM_CLASSIFIER_MODE {
   PROMPT = "prompt",
   MODEL = "model",
@@ -34,10 +32,6 @@ type PromptInjectionRuleState = {
   enabled: boolean;
 };
 
-/**
- * Both the prompt and the model are kept while the rule is edited, whichever mode is on, so
- * switching between them loses nothing typed; only the active mode's field is sent.
- */
 type CustomClassifierRuleState = {
   enabled: boolean;
   mode: CUSTOM_CLASSIFIER_MODE;

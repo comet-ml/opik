@@ -29,10 +29,6 @@ type RetrainGuardrailModelDialogProps = {
   setOpen: (open: boolean) => void;
 };
 
-/**
- * A new training of the model on a new dataset, with the model's current prompt. The run that is
- * serving keeps serving until the new one completes; a retrain while a run is in flight is a 409.
- */
 const RetrainGuardrailModelDialog: React.FunctionComponent<
   RetrainGuardrailModelDialogProps
 > = ({ model, open, setOpen }) => {
@@ -78,7 +74,6 @@ const RetrainGuardrailModelDialog: React.FunctionComponent<
         },
         onError: (error) => {
           const status = get(error, ["response", "status"]);
-          // The rows the server refused, line by line, against the file they are about.
           if (status === HttpStatusCode.BadRequest) {
             setFileErrors(
               getApiErrorMessage(error, "The file was refused").split("\n"),

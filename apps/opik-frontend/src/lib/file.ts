@@ -11,10 +11,6 @@ interface CsvValidationResult {
 
 const FILE_SIZE_UNITS = ["B", "KB", "MB", "GB"];
 
-/**
- * A byte count as people read it: "512 B", "1.5 KB", "32 KB", "50 MB". Binary units, the ones
- * the upload limits are set in.
- */
 export const formatFileSize = (bytes: number): string => {
   let value = Math.max(0, bytes);
   let unit = 0;
@@ -214,7 +210,6 @@ export const validateDatasetUploadFile = (
 };
 
 export const TRAINING_DATASET_ACCEPTED_TYPES = ".jsonl";
-/** The rows checked before the upload: enough to catch the wrong file, not the whole file. */
 export const TRAINING_DATASET_HEAD_BYTES = 64 * 1024;
 const MAX_REPORTED_ROW_ERRORS = 5;
 const TRAINING_DATASET_LABELS = ["yes", "no"];
@@ -255,8 +250,7 @@ const validateTrainingRow = (
   if ([...text].length > maxTextLength) {
     return `Line ${lineNumber}: "text" is longer than ${maxTextLength.toLocaleString()} characters.`;
   }
-  // Yes means the text violates: a file labelled the other way round trains a classifier that is
-  // confidently backwards and passes every smoke test, so the wording says which way is which.
+  // Says which way round the labels go: a file labelled backwards trains a confidently wrong model.
   if (typeof label !== "string" || !TRAINING_DATASET_LABELS.includes(label)) {
     return `Line ${lineNumber}: "label" must be "yes" or "no", where yes means the text violates the rule.`;
   }
@@ -264,12 +258,6 @@ const validateTrainingRow = (
   return undefined;
 };
 
-/**
- * Checks a training dataset before anything is uploaded: its size, its extension, and the rows in
- * the first {@link TRAINING_DATASET_HEAD_BYTES}. Deliberately partial: the row counts per label and
- * everything else that needs the whole file stay on the server, which reports them line by line
- * against the same field. Line numbers count from the start of the file, as the server's do.
- */
 export const validateTrainingDatasetFile = async (
   file: File | undefined,
   { maxSizeMB, maxTextLength }: { maxSizeMB: number; maxTextLength: number },

@@ -201,10 +201,6 @@ type CustomClassifierProps = {
   modelId: string;
   promptError?: string;
   modelError?: string;
-  /**
-   * Whether the deployment fine-tunes models; undefined while the toggles have not answered. Off, the
-   * rule is a prompt and nothing else, and a stored model rule is edited as a prompt rule.
-   */
   fineTuningEnabled: boolean | undefined;
   onModeChange: (mode: CUSTOM_CLASSIFIER_MODE) => void;
   onPromptChange: (prompt: string) => void;
@@ -230,11 +226,6 @@ const JUDGES: {
   },
 ];
 
-/**
- * The custom classifier rule: what the check should flag, and which model judges it. The rule
- * holds exactly one of a prompt and a model id, so the fields swap with the choice, but what was
- * typed for the other is kept until the policy is saved.
- */
 const CustomClassifier: React.FC<CustomClassifierProps> = ({
   mode,
   prompt,
@@ -246,8 +237,7 @@ const CustomClassifier: React.FC<CustomClassifierProps> = ({
   onPromptChange,
   onModelChange,
 }) => {
-  // What the form sends follows the mode, so the mode follows what the member can see: with
-  // fine-tuning off, a model rule becomes a prompt rule they have to fill in.
+  // With fine-tuning off a model rule turns into a prompt rule: the form sends what is shown.
   useEffect(() => {
     if (fineTuningEnabled === false && mode === CUSTOM_CLASSIFIER_MODE.MODEL) {
       onModeChange(CUSTOM_CLASSIFIER_MODE.PROMPT);

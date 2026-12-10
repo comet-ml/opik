@@ -4,7 +4,6 @@ import { formatDuration } from "@/lib/date";
 
 const TICK_INTERVAL = 1000;
 
-/** Whole seconds, floored at zero: a clock behind the server's must not show a negative duration. */
 const elapsedSince = (startedAt: string): string | null => {
   const started = new Date(startedAt).getTime();
   if (isNaN(started)) return null;
@@ -18,11 +17,6 @@ type TrainingElapsedProps = {
   className?: string;
 };
 
-/**
- * How long a run has been going, ticking on its own. The tick writes into the node rather than
- * through state: a per-tick re-render of a text node is what makes React throw under Google
- * Translate, which re-parents text nodes, and a duration has nothing to translate anyway.
- */
 const TrainingElapsed: React.FunctionComponent<TrainingElapsedProps> = ({
   startedAt,
   className,

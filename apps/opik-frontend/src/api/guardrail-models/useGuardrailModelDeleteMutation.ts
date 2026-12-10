@@ -9,10 +9,6 @@ type UseGuardrailModelDeleteMutationParams = {
   modelId: string;
 };
 
-/**
- * No default error handler: a 409, the model is used by a policy rule, is shown by the caller where
- * the delete was asked for.
- */
 const useGuardrailModelDeleteMutation = () => {
   const queryClient = useQueryClient();
 

@@ -10,7 +10,7 @@ import {
 const mutate = vi.fn();
 
 vi.mock(
-  "@/api/guardrail-models/useGuardrailTrainingRunDatasetDownload",
+  "@/api/guardrail-models/useGuardrailTrainingRunDatasetDownloadMutation",
   () => ({
     default: () => ({ mutate, isPending: false }),
   }),

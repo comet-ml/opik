@@ -12,12 +12,10 @@ import { Sorting } from "@/types/sorting";
 import { processSorting } from "@/lib/sorting";
 
 type UseGuardrailModelsListParams = {
-  // Not sent: the workspace travels in the request headers. It is part of the params so that
-  // switching workspace produces a different query key.
+  // Only for the query key: the workspace goes in a header, and switching it must refetch.
   workspaceName: string;
   sorting?: Sorting;
   search?: string;
-  /** Only the models with a serving run, the ones a rule can use. */
   usableOnly?: boolean;
   latestRunStatus?: GUARDRAIL_TRAINING_RUN_STATUS;
   page: number;

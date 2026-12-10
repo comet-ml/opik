@@ -8,7 +8,6 @@ type WarningCalloutProps = {
   children: React.ReactNode;
 };
 
-/** The warning box the guardrails panels put beside a field: an icon and a short reason. */
 const WarningCallout: React.FC<WarningCalloutProps> = ({
   className,
   children,

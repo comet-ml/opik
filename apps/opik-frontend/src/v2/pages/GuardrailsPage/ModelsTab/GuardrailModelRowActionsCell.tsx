@@ -21,18 +21,11 @@ import {
 } from "@/constants/guardrail-models";
 import { GuardrailModel, GuardrailPolicy } from "@/types/guardrails";
 
-/** Passed as the actions column's `customMeta`, the channel the other cells use for extras. */
 export type GuardrailModelRowActionsMeta = {
-  /** The workspace's policies, so a delete a rule would refuse is disabled before the click. */
   policies: GuardrailPolicy[];
   onOpen: (model: GuardrailModel) => void;
 };
 
-/**
- * Open, retrain and delete. Cancel lives in the panel beside the run it ends. A retrain while a run
- * is in flight and a delete while a rule names the model are refused by the backend, so both are
- * disabled here with the reason, since a disabled item explains nothing by itself.
- */
 const GuardrailModelRowActionsCell: React.FunctionComponent<
   CellContext<GuardrailModel, unknown>
 > = (context) => {

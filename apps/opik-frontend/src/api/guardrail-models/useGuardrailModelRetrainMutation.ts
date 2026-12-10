@@ -9,14 +9,9 @@ import { extractIdFromLocation } from "@/lib/utils";
 
 type UseGuardrailModelRetrainMutationParams = {
   modelId: string;
-  /** The labelled JSON Lines the new training runs on. */
   file: File;
 };
 
-/**
- * A new training of the model, on a new dataset. No default error handler: a bad file goes on the
- * file field, and a 409 while a run is in flight is shown where the retrain was asked for.
- */
 const useGuardrailModelRetrainMutation = () => {
   const queryClient = useQueryClient();
 

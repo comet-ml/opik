@@ -9,11 +9,6 @@ import {
   GUARDRAIL_MODEL_DATASET_MAX_TEXT_LENGTH,
 } from "@/constants/guardrail-models";
 
-/**
- * A training dataset as it is picked: checked, then kept through `apply`. Each pick is numbered,
- * so the check of a file picked earlier cannot land on a later one, and `apply` first clears the
- * pick, so a submit during the check has nothing to send.
- */
 export default function useLatestFilePick(
   apply: (pick: TrainingDatasetValidation) => void,
 ) {

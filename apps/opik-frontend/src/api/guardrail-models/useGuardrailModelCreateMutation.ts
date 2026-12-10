@@ -9,7 +9,6 @@ export type GuardrailModelCreatePayload = {
   name: string;
   description?: string;
   prompt: string;
-  /** The labelled JSON Lines the first training runs on. */
   file: File;
 };
 
@@ -17,11 +16,6 @@ type UseGuardrailModelCreateMutationParams = {
   model: GuardrailModelCreatePayload;
 };
 
-/**
- * One multipart request creates the model and starts its first training. No default error
- * handler: a taken name goes on the name field and a bad file on the file field, so the caller
- * presents errors.
- */
 const useGuardrailModelCreateMutation = () => {
   const queryClient = useQueryClient();
 
@@ -32,7 +26,6 @@ const useGuardrailModelCreateMutation = () => {
       if (model.description) {
         formData.append("description", model.description);
       }
-      // A JSON part: the backend reads it as JSON whatever its Content-Type.
       formData.append(
         "config",
         new Blob([JSON.stringify({ prompt: model.prompt })], {

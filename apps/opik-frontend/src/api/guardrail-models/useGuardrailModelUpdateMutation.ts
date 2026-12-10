@@ -6,9 +6,7 @@ import api, {
 } from "@/api/api";
 
 export type GuardrailModelUpdatePayload = {
-  /** A blank one removes the note. */
   description?: string;
-  /** Replaces the prompt; applies from the next check, with no retrain. */
   prompt?: string;
 };
 
@@ -17,7 +15,6 @@ type UseGuardrailModelUpdateMutationParams = {
   update: GuardrailModelUpdatePayload;
 };
 
-/** No default error handler: the caller presents errors against the field they are about. */
 const useGuardrailModelUpdateMutation = () => {
   const queryClient = useQueryClient();
 

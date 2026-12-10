@@ -16,7 +16,7 @@ vi.mock("file-saver", () => ({
 }));
 vi.mock("@/ui/use-toast", () => ({ useToast: () => ({ toast }) }));
 
-import useGuardrailTrainingRunDatasetDownload from "./useGuardrailTrainingRunDatasetDownload";
+import useGuardrailTrainingRunDatasetDownloadMutation from "./useGuardrailTrainingRunDatasetDownloadMutation";
 
 const wrapper = ({ children }: { children: React.ReactNode }) => (
   <QueryClientProvider client={new QueryClient()}>
@@ -26,7 +26,7 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
 
 const PARAMS = { modelId: "model-1", runId: "run-1" };
 
-describe("useGuardrailTrainingRunDatasetDownload", () => {
+describe("useGuardrailTrainingRunDatasetDownloadMutation", () => {
   beforeEach(() => {
     get.mockReset();
     saveAs.mockReset();
@@ -40,7 +40,7 @@ describe("useGuardrailTrainingRunDatasetDownload", () => {
     get.mockResolvedValueOnce({ data: blob });
 
     const { result } = renderHook(
-      () => useGuardrailTrainingRunDatasetDownload(),
+      () => useGuardrailTrainingRunDatasetDownloadMutation(),
       { wrapper },
     );
     result.current.mutate(PARAMS);
@@ -58,7 +58,7 @@ describe("useGuardrailTrainingRunDatasetDownload", () => {
     get.mockRejectedValueOnce({ response: { status: 404 } });
 
     const { result } = renderHook(
-      () => useGuardrailTrainingRunDatasetDownload(),
+      () => useGuardrailTrainingRunDatasetDownloadMutation(),
       { wrapper },
     );
     result.current.mutate(PARAMS);
@@ -80,7 +80,7 @@ describe("useGuardrailTrainingRunDatasetDownload", () => {
     });
 
     const { result } = renderHook(
-      () => useGuardrailTrainingRunDatasetDownload(),
+      () => useGuardrailTrainingRunDatasetDownloadMutation(),
       { wrapper },
     );
     result.current.mutate(PARAMS);

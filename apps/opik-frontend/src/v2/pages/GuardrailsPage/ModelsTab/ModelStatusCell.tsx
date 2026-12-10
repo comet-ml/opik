@@ -6,10 +6,6 @@ import TrainingRunStatusPill from "@/v2/pages-shared/guardrails/GuardrailModel/T
 import ModelActiveTag from "@/v2/pages-shared/guardrails/GuardrailModel/ModelActiveTag";
 import { GuardrailModel } from "@/types/guardrails";
 
-/**
- * Two facts side by side, because a model has no status of its own: whether a rule can use it, and
- * what its latest run is doing. "Active, training" is a model being retrained while it serves.
- */
 const ModelStatusCell = (context: CellContext<GuardrailModel, unknown>) => {
   const model = context.row.original;
 

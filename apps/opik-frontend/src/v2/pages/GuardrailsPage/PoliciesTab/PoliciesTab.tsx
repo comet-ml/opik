@@ -95,7 +95,6 @@ const getRuleTypes = (policy: GuardrailPolicy): GuardrailPolicyRuleType[] =>
     policy.rules.some((rule) => rule.type === type),
   );
 
-/** The Policies tab of the Guardrails page: the list, and the panels a policy is created and edited in. */
 const PoliciesTab: React.FunctionComponent = () => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   const { toast } = useToast();

@@ -13,22 +13,16 @@ import {
 
 type TrainingDatasetDropzoneProps = {
   file: File | undefined;
-  /**
-   * Everything wrong with the file, whether this browser found it or the server did. The server's
-   * problems arrive one per line and are rendered as they are, newlines and all.
-   */
   errors?: string[];
   onFileSelect: (file: File | undefined) => void;
   disabled?: boolean;
 };
 
-/** Drag and drop or browse, then a chip that can be cleared, as the dataset import does it. */
 const TrainingDatasetDropzone: React.FunctionComponent<
   TrainingDatasetDropzoneProps
 > = ({ file, errors, onFileSelect, disabled = false }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
-  // The rejected file's name, so the chip still shows what was picked when validation refused it.
   const [attemptedName, setAttemptedName] = useState<string | undefined>(
     undefined,
   );

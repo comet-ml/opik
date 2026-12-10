@@ -13,11 +13,6 @@ type DeleteGuardrailModelDialogProps = {
   onDeleted?: () => void;
 };
 
-/**
- * One confirmation, from the row menu or from the model's panel. The backend refuses the delete
- * while a policy rule names the model, so the dialog promises nothing about those: a 409 is shown
- * as the backend words it.
- */
 const DeleteGuardrailModelDialog: React.FunctionComponent<
   DeleteGuardrailModelDialogProps
 > = ({ model, open, setOpen, onDeleted }) => {

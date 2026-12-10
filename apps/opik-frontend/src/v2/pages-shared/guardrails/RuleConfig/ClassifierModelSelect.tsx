@@ -26,22 +26,14 @@ import {
   GUARDRAILS_TABS,
 } from "@/v2/constants/guardrails";
 
-/** Every usable model of a workspace fits one page: models are few, and the picker is not paged. */
 const MODELS_PAGE_SIZE = 1000;
 
 type ClassifierModelSelectProps = {
-  /** The model id stored on the rule. Empty means none is chosen yet. */
   value: string;
   error?: string;
   onChange: (value: string) => void;
 };
 
-/**
- * Which fine-tuned model a custom classifier rule runs: only the models with a completed training,
- * since saving a rule that names any other is refused. A model the rule already names that is not
- * among them stays in the list, marked, rather than being dropped: falling back silently would
- * overwrite the reference on the first save.
- */
 const ClassifierModelSelect: React.FunctionComponent<
   ClassifierModelSelectProps
 > = ({ value, error, onChange }) => {
@@ -55,8 +47,7 @@ const ClassifierModelSelect: React.FunctionComponent<
   });
   const models = useMemo(() => data?.content ?? [], [data?.content]);
 
-  // Opening the list is when its freshness matters: it is the moment a member returns to after
-  // fine-tuning a model in the tab this field sent them to.
+  // Refetched on open: members come back here after fine-tuning a model in another tab.
   const handleOpenChange = useCallback(
     (isOpen: boolean) => {
       if (isOpen) refetch();
@@ -70,7 +61,6 @@ const ClassifierModelSelect: React.FunctionComponent<
     () => buildModelOptions(models, value, isSuccess),
     [models, value, isSuccess],
   );
-  // The prompt the check will ask, shown so a policy can be configured without opening the model.
   const selectedModel = models.find((model) => model.id === value);
   const isUnavailable = Boolean(
     options.find((option) => option.value === value)?.unavailable,

@@ -78,19 +78,12 @@ import {
 const DOCS_URL = buildDocsUrl("/guardrails/guardrails");
 
 type GuardrailModelPanelProps = {
-  /** The row as the list has it; the panel reads the model by id while open, to follow its runs. */
   model: GuardrailModel;
-  /** The workspace's policies, so the panel can name the ones whose rules use this model. */
   policies: GuardrailPolicy[];
   open: boolean;
   setOpen: (open: boolean) => void;
 };
 
-/**
- * A model: what it serves with, its training history and the policies that use it, with the
- * actions a model takes. The prompt and the description are edited in place; a new prompt applies
- * from the next check, with no retrain, and the panel says so.
- */
 const GuardrailModelPanel: React.FunctionComponent<
   GuardrailModelPanelProps
 > = ({ model: listedModel, policies, open, setOpen }) => {
@@ -105,8 +98,6 @@ const GuardrailModelPanel: React.FunctionComponent<
   const [openCancel, setOpenCancel] = useState(false);
   const [openDelete, setOpenDelete] = useState(false);
 
-  // Read by id while open, and asked after again while a run is in flight, so the status chip and
-  // the serving run follow the training without a reload.
   const { data: fetchedModel } = useGuardrailModelById(
     { modelId: listedModel.id },
     {
@@ -121,7 +112,6 @@ const GuardrailModelPanel: React.FunctionComponent<
 
   const isTraining = isModelTraining(model);
   const isUsable = isModelUsable(model);
-  // Trained, or training, on the prompt as it is: a model that has never been submitted has nothing to lose.
   const isTrainedOnPrompt = Boolean(model.latest_run);
   const usedBy = useMemo(
     () =>
@@ -162,8 +152,7 @@ const GuardrailModelPanel: React.FunctionComponent<
     });
   }, [reset]);
 
-  // The panel is reused for whichever model the member opens next, so a draft never carries over
-  // to another model.
+  // The panel is reused across models, so a draft must not carry over to the next one.
   useEffect(() => {
     setIsEditing(false);
     resetToModel();
@@ -269,7 +258,6 @@ const GuardrailModelPanel: React.FunctionComponent<
             )}
           </div>
           {isTraining && model.latest_run ? (
-            // The run in flight, stage by stage, first: it is what the model is waiting on.
             <TrainingRunProgress
               run={model.latest_run}
               isRetrain={isUsable}
@@ -420,7 +408,6 @@ const GuardrailModelPanel: React.FunctionComponent<
             <>
               <h2 className="comet-title-xs">Serving run</h2>
               {model.serving_run ? (
-                // The data it trained on, and the file itself; the run's dates are in the list below.
                 <TrainingRunDataset run={model.serving_run} className="mt-2" />
               ) : (
                 <Description className="mt-1 block">
@@ -450,8 +437,7 @@ const GuardrailModelPanel: React.FunctionComponent<
           ) : (
             <div className="mt-2 flex flex-wrap gap-1">
               {usedBy.map((policy) => (
-                // Policies open in a panel rather than at a route of their own, so the link names
-                // the policy in the URL and the Policies tab opens it on arrival.
+                // Policies have no route: the Policies tab opens the one named in the URL.
                 <Link
                   key={policy.id}
                   to="/$workspaceName/guardrails"

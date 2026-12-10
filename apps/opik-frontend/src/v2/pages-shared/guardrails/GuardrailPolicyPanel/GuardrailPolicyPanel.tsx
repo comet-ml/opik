@@ -94,7 +94,6 @@ const GuardrailPolicyPanel: React.FunctionComponent<
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
   // One per panel: a closed panel stays in the page, and a shared id would let Save submit its form.
   const formId = useId();
-  // Without fine-tuning on the deployment a custom classifier rule is a prompt and nothing else.
   const { isEnabled: isFineTuningEnabled, isLoaded: isFineTuningKnown } =
     useGuardrailsFineTuningEnabled();
 

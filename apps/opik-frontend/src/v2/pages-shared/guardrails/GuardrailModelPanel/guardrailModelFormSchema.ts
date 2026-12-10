@@ -10,10 +10,6 @@ export const PROMPT_REQUIRED_MESSAGE =
   "Describe what the model should flag: this is the question it is trained and judges with";
 export const FILE_REQUIRED_MESSAGE = "A labelled .jsonl file is required";
 
-/**
- * The backend's own limits, copied rather than invented, so the form refuses exactly what the API
- * refuses. The file's contents are checked when it is picked, not here: reading it is asynchronous.
- */
 export const guardrailModelFormSchema = z.object({
   name: z
     .string()
@@ -23,7 +19,6 @@ export const guardrailModelFormSchema = z.object({
       GUARDRAIL_MODEL_NAME_MAX_LENGTH,
       `Name cannot exceed ${GUARDRAIL_MODEL_NAME_MAX_LENGTH} characters`,
     ),
-  // A note for people that the classifier never sees.
   description: z
     .string()
     .trim()
@@ -44,7 +39,6 @@ export const guardrailModelFormSchema = z.object({
 
 export type GuardrailModelFormValues = z.infer<typeof guardrailModelFormSchema>;
 
-/** The editable part of an existing model: the prompt applies from the next check, with no retrain. */
 export const guardrailModelEditSchema = guardrailModelFormSchema.pick({
   description: true,
   prompt: true,

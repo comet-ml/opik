@@ -16,7 +16,6 @@ import {
   GuardrailTrainingRun,
 } from "@/types/guardrails";
 
-/** Enough history for a few retrains and their attempts; the API pages the rest. */
 const RUNS_PAGE_SIZE = 25;
 
 type TrainingRunsListProps = {
@@ -24,11 +23,6 @@ type TrainingRunsListProps = {
   servingRunId?: string;
 };
 
-/**
- * The model's runs, newest first. The attempts of one training read as a chain, "attempt 2 of 3",
- * off the runs that trained on the same dataset; a run in flight shows the stage opik-inference
- * reported, and the list refetches while one is, so the chain advances without a reload.
- */
 const TrainingRunsList: React.FunctionComponent<TrainingRunsListProps> = ({
   modelId,
   servingRunId,

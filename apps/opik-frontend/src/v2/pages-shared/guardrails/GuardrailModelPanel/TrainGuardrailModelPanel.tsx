@@ -49,12 +49,6 @@ type TrainGuardrailModelPanelProps = {
   setOpen: (open: boolean) => void;
 };
 
-/**
- * Creating a model: its name, a note for people, the prompt it judges with and the labelled file
- * its first training runs on, in one request. The file is checked twice, unequally: here its size,
- * its extension and its first rows, enough to catch the wrong file; everything that needs the whole
- * file stays on the server and comes back line-numbered against the same field.
- */
 const TrainGuardrailModelPanel: React.FunctionComponent<
   TrainGuardrailModelPanelProps
 > = ({ open, setOpen }) => {
@@ -63,8 +57,6 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
 
   const form = useForm<GuardrailModelFormValues>({
     resolver: zodResolver(guardrailModelFormSchema),
-    // Corrected as they type, once they have left the field, so a long name is refused before the
-    // file is attached rather than after Start training.
     mode: "onTouched",
     defaultValues: { name: "", description: "", prompt: "", file: undefined },
   });
@@ -110,13 +102,11 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
         return;
       }
       if (status === HttpStatusCode.BadRequest) {
-        // The rows the server refused, line by line, against the file they are about.
         setError("file", {
           message: getApiErrorMessage(error, "The file was refused"),
         });
         return;
       }
-      // A 422 or anything else has no single field: shown at the foot of the panel.
       setError("root", {
         message: getApiErrorMessage(error, "Failed to create the model"),
       });
