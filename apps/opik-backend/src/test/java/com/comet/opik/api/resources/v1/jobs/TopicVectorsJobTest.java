@@ -195,6 +195,10 @@ class TopicVectorsJobTest {
                 .modules(List.of(TopicsMetricsReader.module(metricReader)))
                 .customConfigs(List.of(
                         new CustomConfig("databaseAnalyticsDataModel.traceColumnsNonNullable", "true"),
+                        // A short async-insert busy window: each small insert would otherwise wait out the buffer window from
+                        // config-test.yml. The inserts stay async and waited-for.
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMaxMs", "5"),
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMinMs", "1"),
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true"),
                         new CustomConfig("aiLabels.enabled", "true"),
                         new CustomConfig("inference.url", wireMock.baseUrl()),
@@ -609,10 +613,10 @@ class TopicVectorsJobTest {
     @DisplayName("an embed timeout writes nothing and escapes nothing: its traces are embed_failed")
     void doJobWhenEmbedTimesOutSkipsAsEmbedFailed() {
         var vectors = support.config();
-        overrides.set(vectors::getEmbedTimeout, vectors::setEmbedTimeout, TestConfigUtils.duration("300ms"));
+        overrides.set(vectors::getEmbedTimeout, vectors::setEmbedTimeout, TestConfigUtils.duration("100ms"));
         var caller = support.enabledWorkspace();
         support.labelTraces(caller, 4, 1);
-        embedStub.delay(Duration.ofMillis(600));
+        embedStub.delay(Duration.ofMillis(200));
 
         assertThat(fire(caller)).isEqualTo(skipped(SkipReason.EMBED_FAILED, 4));
         assertThat(support.countRows(caller.workspaceId())).isZero();
