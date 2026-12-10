@@ -65,6 +65,7 @@ public record GeminiCustomParameters(
             throw toBadRequest(exception.getCause());
         }
         requireCompleteSafetySettings(parsed.safetySettings());
+        requirePositiveMaxOutputTokens(parsed.maxOutputTokens());
         return parsed;
     }
 
@@ -120,6 +121,15 @@ public record GeminiCustomParameters(
                         : "[%d]".formatted(reference.getIndex()))
                 .collect(Collectors.joining());
         return StringUtils.removeStart(path, ".");
+    }
+
+    // A cap of 0 or less could only ever produce an empty answer, as with the typed limit, which is never sent then.
+    private static void requirePositiveMaxOutputTokens(@Nullable Integer maxOutputTokens) {
+        if (maxOutputTokens != null && maxOutputTokens <= 0) {
+            throw new BadRequestException(
+                    "Gemini setting in custom_parameters must be above 0, key 'maxOutputTokens', value '%s'"
+                            .formatted(maxOutputTokens));
+        }
     }
 
     private static void requireCompleteSafetySettings(@Nullable List<SafetySetting> safetySettings) {

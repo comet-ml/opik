@@ -2008,6 +2008,9 @@ class ChatCompletionsResourceTest {
                     arguments(named("a whole number past an int", """
                             {"topK": 10000000000}"""),
                             "Gemini setting in custom_parameters has a value of the wrong type, key 'topK'"),
+                    arguments(named("a max output tokens of 0", """
+                            {"maxOutputTokens": 0}"""),
+                            "Gemini setting in custom_parameters must be above 0, key 'maxOutputTokens', value '0'"),
                     arguments(named("a safety setting without a category", """
                             {"safetySettings": [{"threshold": "BLOCK_NONE"}]}"""),
                             "Gemini safety setting in custom_parameters needs a category and a threshold, "
