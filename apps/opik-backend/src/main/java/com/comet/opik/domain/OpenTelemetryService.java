@@ -248,13 +248,41 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
 
+            var links = SpanLinks.of(otelSpans);
+            if (links.invalidOverrideSpans() > 0) {
+                log.warn(
+                        "Ignored '{}', '{}' or '{}' values that are not UUIDv7, spans '{}', projectName '{}', workspaceId '{}'",
+                        GeneralMappingRules.OPIK_TRACE_ID_ATTR, GeneralMappingRules.OPIK_SPAN_ID_ATTR,
+                        GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR, links.invalidOverrideSpans(), project.name(),
+                        workspaceId);
+            }
+
             // otelTraceId -> minimum timestamp seen with that traceId
             var otelTracesAndMinTimestamp = otelSpans.stream()
                     .collect(Collectors.toMap(Span::getTraceId, Span::getStartTimeUnixNano, Math::min));
 
+            // An OTel trace whose every span joins an existing Opik trace never becomes an Opik trace of its own, so
+            // it needs no mapping in Redis: its spans only take their ids from a fresh trace id.
+            var attachedTraces = links.attachedOtelTraceIds(otelSpans);
+            Map<ByteString, Long> mappedTraces = new HashMap<>();
+            Map<String, UUID> attachedTraceIds = new HashMap<>();
+            otelTracesAndMinTimestamp.forEach((otelTraceId, minTimestamp) -> {
+                if (attachedTraces.contains(otelTraceId)) {
+                    attachedTraceIds.put(base64OtelId(otelTraceId), OpenTelemetryMapper.convertOtelIdToUUIDv7(
+                            otelTraceId.toByteArray(), Duration.ofNanos(minTimestamp).toMillis()));
+                } else {
+                    mappedTraces.put(otelTraceId, minTimestamp);
+                }
+            });
+
             // get or create a mapping of otel trace id -> opik trace id
-            return otelToOpikTraceIdMapper(otelTracesAndMinTimestamp, project.id(), workspaceId)
-                    .flatMap(traceMapper -> doStoreSpans(otelSpans, traceMapper, project.name(), integrationName));
+            return otelToOpikTraceIdMapper(mappedTraces, project.id(), workspaceId)
+                    .map(traceMapper -> {
+                        var traceIds = new HashMap<>(traceMapper);
+                        traceIds.putAll(attachedTraceIds);
+                        return traceIds;
+                    })
+                    .flatMap(traceIds -> doStoreSpans(otelSpans, links, traceIds, project.name(), integrationName));
         });
     }
 
@@ -266,33 +294,22 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return "otelTraceId:" + workspaceId + ":" + projectId + ":" + otelId;
     }
 
-    private Mono<Long> doStoreSpans(List<Span> otelSpans, Map<String, UUID> traceIdMapper, String projectName,
-            String integrationName) {
+    private Mono<Long> doStoreSpans(List<Span> otelSpans, SpanLinks links, Map<String, UUID> traceIdMapper,
+            String projectName, String integrationName) {
 
         // Track trace IDs that came from opik.trace_id attribute overrides.
         // These spans connect to existing OPIK traces, so we must not create new traces for them.
-        Set<UUID> overriddenTraceIds = new HashSet<>();
-        var hasTraceIdOverride = new boolean[otelSpans.size()];
-        boolean spanIdOverridden = false;
+        Set<UUID> overriddenTraceIds = links.overriddenTraceIds();
 
         // converts otel spans into opik spans, using the mapped opik trace id
-        List<com.comet.opik.api.Span> convertedSpans = new ArrayList<>(otelSpans.size());
-        for (int i = 0; i < otelSpans.size(); i++) {
-            var otelSpan = otelSpans.get(i);
-            var opikTraceId = traceIdMapper.get(base64OtelId(otelSpan.getTraceId()));
-            var opikTraceIdOverride = OpenTelemetryMapper.extractOpikTraceId(otelSpan);
-            opikTraceIdOverride.ifPresent(overriddenTraceIds::add);
-            hasTraceIdOverride[i] = opikTraceIdOverride.isPresent();
-            spanIdOverridden |= OpenTelemetryMapper.extractOpikSpanId(otelSpan).isPresent();
-            convertedSpans.add(OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, integrationName).toBuilder()
-                    .projectName(projectName)
-                    .build());
-        }
-        // Children only derive their parent's id from the OTel span id, so they need relinking when a span in the
-        // batch moved to another trace or took its id from opik.span_id.
-        var opikSpans = overriddenTraceIds.isEmpty() && !spanIdOverridden
-                ? convertedSpans
-                : joinParentTraces(otelSpans, hasTraceIdOverride, convertedSpans);
+        var convertedSpans = otelSpans.stream()
+                .map(otelSpan -> OpenTelemetryMapper
+                        .toOpikSpan(otelSpan, traceIdMapper.get(base64OtelId(otelSpan.getTraceId())), integrationName)
+                        .toBuilder()
+                        .projectName(projectName)
+                        .build())
+                .toList();
+        var opikSpans = links.isEmpty() ? convertedSpans : joinParentTraces(links, convertedSpans);
 
         // Some integrations (e.g. PydanticAI/Logfire) put cumulative usage tokens on parent/agent spans
         // that already represent the sum of all child LLM call spans. Including both the parent and children
@@ -363,7 +380,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                                 return Mono.empty();
                             });
                 })
-                .doOnNext(traceId -> log.info("TraceId '{}' created", traceId))
+                .doOnNext(traceId -> log.debug("TraceId '{}' created", traceId))
                 .then(Mono.defer(() -> {
                     var spanBatch = SpanBatch.builder().spans(dedupedSpans).build();
 
@@ -380,19 +397,9 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
      * Parents are resolved before their children by walking up each chain first, so an ancestor's trace reaches
      * every descendant.
      */
-    private static List<com.comet.opik.api.Span> joinParentTraces(List<Span> otelSpans, boolean[] hasTraceIdOverride,
+    private static List<com.comet.opik.api.Span> joinParentTraces(SpanLinks links,
             List<com.comet.opik.api.Span> opikSpans) {
-        Map<SpanKey, Integer> indexBySpanKey = new HashMap<>();
-        for (int i = 0; i < otelSpans.size(); i++) {
-            indexBySpanKey.putIfAbsent(SpanKey.of(otelSpans.get(i)), i);
-        }
-        var parentIndexes = new Integer[otelSpans.size()];
-        for (int i = 0; i < otelSpans.size(); i++) {
-            if (!hasTraceIdOverride[i]) {
-                parentIndexes[i] = SpanKey.parentOf(otelSpans.get(i)).map(indexBySpanKey::get).orElse(null);
-            }
-        }
-
+        var parentIndexes = links.parentIndexes();
         var joined = new ArrayList<>(opikSpans);
         var resolved = new boolean[joined.size()];
         var chain = new ArrayDeque<Integer>();
@@ -415,6 +422,89 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             }
         }
         return joined;
+    }
+
+    /**
+     * How the spans of one project's batch link to each other, computed once when a span sets {@code opik.trace_id}
+     * or {@code opik.span_id}: such a span moves to another trace or takes another id, so its children in the batch
+     * must follow it. Empty, at no cost, when no span sets either.
+     *
+     * @param overriddenTraceIds   the valid {@code opik.trace_id} values of the batch
+     * @param hasTraceIdOverride   for each span, whether it sets a valid {@code opik.trace_id}
+     * @param parentIndexes        for each span without its own {@code opik.trace_id}, the index of its parent in
+     *                             the batch, or null; null when the links are empty
+     * @param invalidOverrideSpans the spans that set an Opik id attribute to a value that is not a UUIDv7
+     */
+    private record SpanLinks(Set<UUID> overriddenTraceIds, boolean[] hasTraceIdOverride, Integer[] parentIndexes,
+            long invalidOverrideSpans) {
+
+        static SpanLinks of(List<Span> otelSpans) {
+            Set<UUID> overriddenTraceIds = new HashSet<>();
+            var hasTraceIdOverride = new boolean[otelSpans.size()];
+            boolean spanIdOverridden = false;
+            long invalidOverrideSpans = 0;
+            for (int i = 0; i < otelSpans.size(); i++) {
+                var otelSpan = otelSpans.get(i);
+                var opikTraceId = OpenTelemetryMapper.extractOpikTraceId(otelSpan);
+                opikTraceId.ifPresent(overriddenTraceIds::add);
+                hasTraceIdOverride[i] = opikTraceId.isPresent();
+                spanIdOverridden |= OpenTelemetryMapper.extractOpikSpanId(otelSpan).isPresent();
+                if (OpenTelemetryMapper.hasInvalidOpikIdOverride(otelSpan)) {
+                    invalidOverrideSpans++;
+                }
+            }
+            if (overriddenTraceIds.isEmpty() && !spanIdOverridden) {
+                return new SpanLinks(Set.of(), hasTraceIdOverride, null, invalidOverrideSpans);
+            }
+            Map<SpanKey, Integer> indexBySpanKey = new HashMap<>();
+            for (int i = 0; i < otelSpans.size(); i++) {
+                indexBySpanKey.putIfAbsent(SpanKey.of(otelSpans.get(i)), i);
+            }
+            var parentIndexes = new Integer[otelSpans.size()];
+            for (int i = 0; i < otelSpans.size(); i++) {
+                if (!hasTraceIdOverride[i]) {
+                    parentIndexes[i] = SpanKey.parentOf(otelSpans.get(i)).map(indexBySpanKey::get).orElse(null);
+                }
+            }
+            return new SpanLinks(overriddenTraceIds, hasTraceIdOverride, parentIndexes, invalidOverrideSpans);
+        }
+
+        boolean isEmpty() {
+            return parentIndexes == null;
+        }
+
+        /**
+         * The OTel traces whose every span joins an existing Opik trace, by its own {@code opik.trace_id} or by an
+         * ancestor's in the batch. Ancestors are resolved before their descendants, so the batch stays linear.
+         */
+        Set<ByteString> attachedOtelTraceIds(List<Span> otelSpans) {
+            if (overriddenTraceIds.isEmpty()) {
+                return Set.of();
+            }
+            var attached = new boolean[otelSpans.size()];
+            var resolved = new boolean[otelSpans.size()];
+            var chain = new ArrayDeque<Integer>();
+            Map<ByteString, Boolean> attachedByTrace = new HashMap<>();
+            for (int i = 0; i < otelSpans.size(); i++) {
+                for (Integer index = i; index != null && !resolved[index]; index = parentIndexes[index]) {
+                    resolved[index] = true;
+                    chain.push(index);
+                }
+                while (!chain.isEmpty()) {
+                    int index = chain.pop();
+                    var parentIndex = parentIndexes[index];
+                    attached[index] = hasTraceIdOverride[index] || (parentIndex != null && attached[parentIndex]);
+                }
+                attachedByTrace.merge(otelSpans.get(i).getTraceId(), attached[i], Boolean::logicalAnd);
+            }
+            Set<ByteString> attachedTraces = new HashSet<>();
+            attachedByTrace.forEach((otelTraceId, allAttached) -> {
+                if (allAttached) {
+                    attachedTraces.add(otelTraceId);
+                }
+            });
+            return attachedTraces;
+        }
     }
 
     /**
@@ -538,7 +628,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                             error -> onRedisError("lookup", otelTraceIdRedisKey, error).then(freshOpikTraceId));
 
             return cachedOpikTraceId.switchIfEmpty(Mono.defer(() -> freshOpikTraceId.flatMap(opikTraceId -> {
-                log.info("Creating mapping in Redis for otel trace id '{}' -> opik trace id '{}'", otelTraceIdRedisKey,
+                log.debug("Creating mapping in Redis for otel trace id '{}' -> opik trace id '{}'", otelTraceIdRedisKey,
                         opikTraceId);
                 return redisson.getBucket(otelTraceIdRedisKey)
                         .set(opikTraceId, ttl)
