@@ -12,8 +12,8 @@ type CostCardProps = {
 const CostCard: React.FC<CostCardProps> = ({ total, children }) => (
   <div className="flex min-h-0 flex-col">
     <div className="flex items-center gap-2 border-b px-4 py-3">
-      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--tag-lime-bg)]">
-        <Coins className="size-3.5 text-[var(--tag-lime-text)]" />
+      <span className="flex size-4 shrink-0 items-center justify-center rounded bg-[var(--tag-lime-bg)]">
+        <Coins className="size-2.5 text-[var(--tag-lime-text)]" />
       </span>
       <span className="comet-body-s-accented flex-1">Estimated cost</span>
       <span className="comet-body-s-accented tabular-nums">

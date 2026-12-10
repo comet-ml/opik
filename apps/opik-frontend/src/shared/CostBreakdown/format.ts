@@ -1,9 +1,4 @@
-import {
-  CatalogType,
-  canonicalPrice,
-  isCatalogType,
-  isDecimal,
-} from "@/lib/model-prices";
+import { CatalogType, isCatalogType } from "@/lib/model-prices";
 import { TagProps } from "@/ui/tag";
 
 export const PRICE_UNIT_SUFFIX = "/1M tok";
@@ -24,16 +19,6 @@ export const formatPrice = (perMillion?: string) => {
     })}`;
   }
   return `$${value.toLocaleString("en-US", { maximumSignificantDigits: 2 })}`;
-};
-
-// The rate as given, so a "tokens × rate" line multiplies out by hand.
-export const formatExactPrice = (perMillion: string) => {
-  const rate = canonicalPrice(perMillion);
-  if (!isDecimal(rate)) return formatPrice(perMillion) ?? "$0";
-  const [integer, fraction] = rate.split(".");
-  return `$${Number(integer).toLocaleString("en-US")}${
-    fraction ? `.${fraction}` : ""
-  }`;
 };
 
 export const TYPE_TAG_VARIANT: Record<CatalogType, TagProps["variant"]> = {
