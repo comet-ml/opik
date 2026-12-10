@@ -32,6 +32,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.MySQLTextOrder;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -1148,7 +1149,8 @@ class AlertResourceTest {
         private Stream<Arguments> findAlerts__whenSortingByValidFields__thenReturnAlertsSorted() {
             // Comparators for all sortable fields
             Comparator<Alert> idComparator = Comparator.comparing(Alert::id);
-            Comparator<Alert> nameComparator = Comparator.comparing(Alert::name, String.CASE_INSENSITIVE_ORDER);
+            // Name and webhook URL are random [A-Za-z0-9_] strings sorted by MySQL's collation, see MySQLTextOrder.
+            Comparator<Alert> nameComparator = Comparator.comparing(Alert::name, MySQLTextOrder.TEXT);
             Comparator<Alert> createdAtComparator = Comparator.comparing(Alert::createdAt);
             Comparator<Alert> lastUpdatedAtComparator = Comparator.comparing(Alert::lastUpdatedAt);
             Comparator<Alert> createdByComparator = Comparator.comparing(Alert::createdBy,
@@ -1156,7 +1158,7 @@ class AlertResourceTest {
             Comparator<Alert> lastUpdatedByComparator = Comparator.comparing(Alert::lastUpdatedBy,
                     String.CASE_INSENSITIVE_ORDER);
             Comparator<Alert> webhookUrlComparator = Comparator
-                    .comparing(alert -> alert.webhook().url(), String.CASE_INSENSITIVE_ORDER);
+                    .comparing(alert -> alert.webhook().url(), MySQLTextOrder.TEXT);
             Comparator<Alert> webhookSecretTokenComparator = Comparator
                     .comparing(alert -> alert.webhook().secretToken(), String.CASE_INSENSITIVE_ORDER);
 

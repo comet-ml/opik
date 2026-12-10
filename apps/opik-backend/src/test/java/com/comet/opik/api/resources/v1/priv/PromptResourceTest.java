@@ -26,6 +26,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.MySQLTextOrder;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -1663,17 +1664,17 @@ class PromptResourceTest {
         private Stream<Arguments> getPrompts__whenSortingByValidFields__thenReturnTracePromptsSorted() {
             // Comparators for all sortable fields
             Comparator<Prompt> idComparator = Comparator.comparing(Prompt::id);
-            Comparator<Prompt> nameComparator = Comparator.comparing(Prompt::name, String.CASE_INSENSITIVE_ORDER);
+            // Name, description and tags are sorted by MySQL's collation, see MySQLTextOrder.
+            Comparator<Prompt> nameComparator = Comparator.comparing(Prompt::name, MySQLTextOrder.TEXT);
             Comparator<Prompt> descriptionComparator = Comparator.comparing(
-                    prompt -> prompt.description() != null ? prompt.description().toLowerCase() : "",
-                    String.CASE_INSENSITIVE_ORDER);
+                    prompt -> prompt.description() != null ? prompt.description() : "", MySQLTextOrder.TEXT);
             Comparator<Prompt> createdAtComparator = Comparator.comparing(Prompt::createdAt);
             Comparator<Prompt> lastUpdatedAtComparator = Comparator.comparing(Prompt::lastUpdatedAt);
             Comparator<Prompt> createdByComparator = Comparator.comparing(Prompt::createdBy,
                     String.CASE_INSENSITIVE_ORDER);
             Comparator<Prompt> lastUpdatedByComparator = Comparator.comparing(Prompt::lastUpdatedBy,
                     String.CASE_INSENSITIVE_ORDER);
-            Comparator<Prompt> tagsComparator = Comparator.comparing(prompt -> prompt.tags().toString().toLowerCase());
+            Comparator<Prompt> tagsComparator = Comparator.comparing(Prompt::tags, MySQLTextOrder.TAGS);
             Comparator<Prompt> versionCountComparator = Comparator.comparing(Prompt::versionCount);
 
             Comparator<Prompt> idComparatorReversed = Comparator.comparing(Prompt::id).reversed();
@@ -4588,7 +4589,7 @@ class PromptResourceTest {
                     .comparing((PromptVersion v) -> v.type().ordinal(), Comparator.reverseOrder())
                     .thenComparing(PromptVersion::id, Comparator.reverseOrder());
             var tagsComparator = Comparator
-                    .comparing((PromptVersion v) -> v.tags().toString(), String.CASE_INSENSITIVE_ORDER)
+                    .comparing(PromptVersion::tags, MySQLTextOrder.TAGS)
                     .thenComparing(PromptVersion::id, Comparator.reverseOrder());
             var createdAtComparator = Comparator.comparing(PromptVersion::createdAt)
                     .thenComparing(PromptVersion::id, Comparator.reverseOrder());
