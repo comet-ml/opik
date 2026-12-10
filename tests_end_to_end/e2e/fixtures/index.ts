@@ -1,4 +1,4 @@
-export { test, expect } from './autocomplete-filter-traces.fixture';
+export { test, expect } from './gemini-chat-stub.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -745,3 +745,16 @@ export {
   ERROR_ALPHA,
   ERROR_BETA,
 } from './autocomplete-filter-traces.fixture';
+export type {
+  GeminiChatOperation,
+  GeminiChatStubRequest,
+  GeminiChatStubRef,
+  GeminiChatStubFixtures,
+} from './gemini-chat-stub.fixture';
+export {
+  GEMINI_CHAT_MODEL,
+  GEMINI_CHAT_USAGE,
+  GEMINI_CHAT_REPLY,
+  GEMINI_CHAT_STREAM_CHUNKS,
+  GEMINI_CHAT_STREAMED_REPLY,
+} from './gemini-chat-stub.fixture';
