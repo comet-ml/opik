@@ -3,6 +3,7 @@ import {
   builtInsOf,
   catalogEntriesOf,
   catalogTypeLabel,
+  describePricedBy,
   effectivePrices,
   extraFields,
   filterCatalog,
@@ -10,6 +11,7 @@ import {
   matchingNames,
   organizationListOf,
   providersOf,
+  soleBuiltInProviderOf,
   sortCatalog,
 } from "./catalog";
 import {
@@ -282,6 +284,29 @@ describe("catalogEntriesOf", () => {
     expect(after.key).toBe(before.key);
   });
 
+  it("names the organization's row that prices a default's spans", () => {
+    const [entry] = catalogEntriesOf([
+      {
+        ...defaultOf("gpt-4o", "azure", "2.5"),
+        prices: rates({ input_price: "1" }),
+        priced_by: { model: "gpt-4o", provider: "" },
+      },
+    ]);
+
+    expect(entry).toMatchObject({
+      type: "default",
+      prices: { input_price: "1" },
+      builtIn: { input_price: "2.5" },
+      pricedBy: { model: "gpt-4o", provider: "" },
+    });
+    expect(describePricedBy(entry.pricedBy!)).toBe(
+      "Priced by your row gpt-4o (Any provider)",
+    );
+    expect(
+      catalogEntriesOf([defaultOf("gpt-4o", "azure")])[0],
+    ).not.toHaveProperty("pricedBy");
+  });
+
   it("gives an alias its own key next to a model of the same name", () => {
     const keys = catalogEntriesOf([
       defaultOf("gpt-5", "openai"),
@@ -444,6 +469,23 @@ describe("filtering and sorting the catalog", () => {
       filterCatalog(catalog, { filters: [is("type", "Not default")] }),
     ).toHaveLength(3);
     expect(sortCatalog(catalog, "desc")[0].model).toBe("GPT-5");
+  });
+
+  it("counts a default one of the organization's rows prices as not default", () => {
+    const priced = catalogEntriesOf([
+      {
+        ...defaultOf("gpt-4o", "azure"),
+        priced_by: { model: "gpt-4o", provider: "" },
+      },
+      defaultOf("gpt-4o-mini", "azure"),
+    ]);
+
+    expect(
+      models(filterCatalog(priced, { filters: [is("type", "Not default")] })),
+    ).toEqual(["gpt-4o"]);
+    expect(
+      models(filterCatalog(priced, { filters: [is("type", "Default")] })),
+    ).toEqual(["gpt-4o-mini"]);
   });
 
   it("treats two values of one filter as either, and different filters as both", () => {
@@ -987,6 +1029,27 @@ describe("builtInLookup", () => {
         builtInLookup(aggregatorBuiltIns)({ ...row, provider: "" }),
       ).toBeUndefined();
     });
+  });
+});
+
+describe("soleBuiltInProviderOf", () => {
+  const builtIns = [
+    { model: "gpt-4o-mini", provider: "openai", input_price: "0.15" },
+    { model: "gemini-2.5-flash", provider: "gemini", input_price: "0.3" },
+    {
+      model: "gemini-2.5-flash",
+      provider: "vertex_ai-language-models",
+      input_price: "0.3",
+    },
+  ];
+
+  it("names the one provider that files a built-in price for the model, ignoring case and spaces", () => {
+    expect(soleBuiltInProviderOf(builtIns, " GPT-4o-Mini ")).toBe("openai");
+  });
+
+  it("names none for a model priced under several providers, or under none", () => {
+    expect(soleBuiltInProviderOf(builtIns, "gemini-2.5-flash")).toBeUndefined();
+    expect(soleBuiltInProviderOf(builtIns, "acme-finetune-v3")).toBeUndefined();
   });
 });
 

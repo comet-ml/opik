@@ -38,25 +38,25 @@ import {
 } from "@/lib/model-prices";
 import {
   PRICE_UNIT_SUFFIX,
-  TYPE_TAG_VARIANT,
   formatPrice,
+  typeTagVariantOf,
 } from "@/shared/CostBreakdown/format";
-import { TYPE_DESCRIPTIONS } from "./format";
+import { typeDescriptionOf } from "./format";
 
 const NO_VALUE = "-";
 const ICON_COLUMN_SIZE = 32;
 
 const TypeCell = (context: CellContext<CatalogEntry, unknown>) => {
-  const { type } = context.row.original;
+  const entry = context.row.original;
   return (
     <CellWrapper
       metadata={context.column.columnDef.meta}
       tableMetadata={context.table.options.meta}
     >
       <ColoredTag
-        label={catalogTypeLabel(type)}
-        variant={TYPE_TAG_VARIANT[type]}
-        tooltip={TYPE_DESCRIPTIONS[type]}
+        label={catalogTypeLabel(entry.type)}
+        variant={typeTagVariantOf(entry.type)}
+        tooltip={typeDescriptionOf(entry)}
         size={getCellTagSize(context, TAG_SIZE_MAP)}
       />
     </CellWrapper>

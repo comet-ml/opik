@@ -72,10 +72,45 @@ class OffloadTest {
         assertThat(actual).isEqualTo(List.of(expected));
     }
 
+    Stream<Arguments> subscribeOnOriginal() {
+        UnaryOperator<Context> withWorkers = context -> Offload.originalOn(context, workers);
+        UnaryOperator<Context> unset = UnaryOperator.identity();
+        Supplier<Flux<String>> flux = () -> Flux.defer(() -> Flux.just(pool())).transform(Offload::subscribeOnOriginal);
+        Supplier<Flux<String>> mono = () -> Mono.fromCallable(OffloadTest::pool)
+                .transform(Offload::subscribeOnOriginal)
+                .flux();
+        return Stream.of(
+                Arguments.of("Mono with a pool set", mono, withWorkers, WORKERS),
+                Arguments.of("Flux with a pool set", flux, withWorkers, WORKERS),
+                Arguments.of("Mono with no pool set", mono, unset, CLIENT),
+                Arguments.of("Flux with no pool set", flux, unset, CLIENT));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    void subscribeOnOriginal(String name, Supplier<Flux<String>> source, UnaryOperator<Context> context,
+            String expected) {
+        // Subscribed from the client thread, as a resource subscribes from its Jetty thread
+        var actual = Mono.defer(() -> source.get().contextWrite(context::apply).collectList())
+                .subscribeOn(client)
+                .block();
+
+        assertThat(actual).isEqualTo(List.of(expected));
+    }
+
     @Test
-    void virtualThreadsRunAtMostTheCapAtOnceAndQueueTheRest() {
-        var cap = Schedulers.DEFAULT_BOUNDED_ELASTIC_SIZE;
+    void virtualThreadsRunAtMostTheConfiguredCapAtOnceAndQueueTheRest() {
+        var cap = 3;
         var tasks = cap + 10;
+        Offload.configure(cap, Schedulers.DEFAULT_BOUNDED_ELASTIC_QUEUESIZE);
+        try {
+            assertCapHolds(cap, tasks);
+        } finally {
+            Offload.configure(Schedulers.DEFAULT_BOUNDED_ELASTIC_SIZE, Schedulers.DEFAULT_BOUNDED_ELASTIC_QUEUESIZE);
+        }
+    }
+
+    private void assertCapHolds(int cap, int tasks) {
         var running = new AtomicInteger();
         var maxRunning = new AtomicInteger();
         var release = new CountDownLatch(1);

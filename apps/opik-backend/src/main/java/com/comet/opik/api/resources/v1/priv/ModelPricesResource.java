@@ -20,6 +20,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -79,6 +80,7 @@ public class ModelPricesResource {
                     .flatMap(modelPriceService::findRows)
                     .map(ModelPriceMapper.INSTANCE::toList)
                     .defaultIfEmpty(CustomModelPriceList.EMPTY)
+                    .transform(Offload::subscribeOnOriginal)
                     .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                     .block();
             log.info("Found model prices, workspace '{}', version '{}'", workspaceId, list.version());
@@ -114,6 +116,7 @@ public class ModelPricesResource {
                                 ? modelPriceService.previewReplaceAll(organizationId, request)
                                 : modelPriceService.replaceAll(organizationId, request, userName))
                         .map(ModelPriceMapper.INSTANCE::toReplaceResult)
+                        .transform(Offload::subscribeOnOriginal)
                         .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                         .block();
                 log.info("Finished replacing model prices, workspace '{}', dry run '{}', version '{}', saved '{}'",
@@ -147,6 +150,7 @@ public class ModelPricesResource {
                     .flatMap(organizationId -> modelPriceService.findHistory(organizationId, page, size))
                     .map(ModelPriceMapper.INSTANCE::toHistoryPage)
                     .defaultIfEmpty(CustomModelPriceHistoryPage.empty(page, size))
+                    .transform(Offload::subscribeOnOriginal)
                     .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                     .block();
             log.info("Found model price history, workspace '{}', total '{}'", workspaceId, history.total());
@@ -166,6 +170,7 @@ public class ModelPricesResource {
             var catalog = organizationResolver.fetchOrganizationId()
                     .flatMap(modelPriceService::findCatalog)
                     .defaultIfEmpty(ModelPriceCatalog.withoutOrganization())
+                    .transform(Offload::subscribeOnOriginal)
                     .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                     .block();
             log.info("Found model price catalog, workspace '{}', version '{}', entries '{}'", workspaceId,
@@ -186,6 +191,7 @@ public class ModelPricesResource {
             log.info("Resolving model price, workspace '{}', model '{}', provider '{}'", workspaceId,
                     request.model(), request.provider());
             var resolution = modelPriceService.resolve(request)
+                    .transform(Offload::subscribeOnOriginal)
                     .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                     .block();
             log.info("Resolved model price, workspace '{}', model '{}', source '{}'", workspaceId, request.model(),

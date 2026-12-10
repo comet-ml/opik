@@ -4,6 +4,7 @@ import com.comet.opik.api.modelprice.CustomModelPriceCatalog;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalogEntry;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalogType;
 import com.comet.opik.api.modelprice.CustomModelPriceRates;
+import com.comet.opik.api.modelprice.CustomModelPriceRowRef;
 import com.comet.opik.domain.cost.ModelPriceResolver.PriceMatch;
 import lombok.Builder;
 import lombok.NonNull;
@@ -15,6 +16,7 @@ import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -31,9 +33,15 @@ public class ModelPriceCatalog {
             .thenComparing(BuiltInModelPrice::modelName, String.CASE_INSENSITIVE_ORDER)
             .thenComparing(BuiltInModelPrice::modelName);
 
+    // LiteLLM files a few models twice under names that differ only in case (together_ai/thinkingmachines/Inkling and
+    // .../inkling). An organization's row matches a name in any case, and the pages key a model by its name in lower
+    // case, so the first of them stands for both.
     private static final List<Default> DEFAULTS = ModelPriceTable.builtInPrices().stream()
             .filter(builtIn -> isPricedPerToken(builtIn.price()))
             .sorted(BY_PROVIDER_THEN_MODEL)
+            .collect(Collectors.toMap(ModelPriceCatalog::caseInsensitiveName, Function.identity(),
+                    (first, second) -> first, LinkedHashMap::new))
+            .values().stream()
             .map(builtIn -> Default.builder().builtIn(builtIn).entry(defaultEntry(builtIn)).build())
             .toList();
 
@@ -59,6 +67,10 @@ public class ModelPriceCatalog {
     private record RowEntry(@NonNull CustomModelPriceCatalogEntry entry, @NonNull List<BuiltInModelPrice> replaces) {
     }
 
+    private List<String> caseInsensitiveName(BuiltInModelPrice builtIn) {
+        return List.of(builtIn.provider().toLowerCase(Locale.ROOT), builtIn.modelName().toLowerCase(Locale.ROOT));
+    }
+
     public CustomModelPriceCatalog withoutOrganization() {
         return WITHOUT_ORGANIZATION;
     }
@@ -70,36 +82,46 @@ public class ModelPriceCatalog {
         PriceLayers layers = PriceLayers.of(organizationId, rows.version(),
                 rows.rows().stream().map(ModelPriceRow::price).toList());
         List<RowEntry> rowEntries = rows.rows().stream().map(row -> rowEntry(row, layers)).toList();
-        Map<BuiltInModelPrice, CustomModelPriceRates> shownByTakingRow = new HashMap<>();
+        Map<BuiltInModelPrice, CustomModelPriceCatalogEntry> takingRows = new HashMap<>();
         rowEntries.forEach(rowEntry -> rowEntry.replaces()
-                .forEach(builtIn -> shownByTakingRow.putIfAbsent(builtIn, shownPrices(rowEntry.entry()))));
+                .forEach(builtIn -> takingRows.putIfAbsent(builtIn, rowEntry.entry())));
         return CustomModelPriceCatalog.builder()
                 .version(rows.version())
                 .entries(Stream.concat(
                         rowEntries.stream().map(RowEntry::entry),
-                        DEFAULTS.stream().flatMap(defaultEntry -> listed(defaultEntry, shownByTakingRow, layers)))
+                        DEFAULTS.stream().flatMap(defaultEntry -> listed(defaultEntry,
+                                takingRows.get(defaultEntry.builtIn()), layers)))
                         .toList())
                 .build();
     }
 
-    // A default whose spans a row takes goes only when the row's entry shows what those spans pay. Otherwise it stays,
-    // priced as its spans now are: a dated model keeps its own output rate under a row that only sets input.
+    // A default goes only when a row of its own model and provider takes its spans. Under a row of another name or
+    // provider it stays, priced as its spans now are and naming that row: a dated model keeps its own output rate under
+    // a row that only sets input, and the pages still find the built-in price under the default's own name.
     private Stream<CustomModelPriceCatalogEntry> listed(Default defaultEntry,
-            Map<BuiltInModelPrice, CustomModelPriceRates> shownByTakingRow, PriceLayers layers) {
+            @Nullable CustomModelPriceCatalogEntry takingRow, PriceLayers layers) {
         BuiltInModelPrice builtIn = defaultEntry.builtIn();
-        if (!shownByTakingRow.containsKey(builtIn)) {
+        if (takingRow == null) {
             return Stream.of(defaultEntry.entry());
+        }
+        if (isNamedLike(takingRow, builtIn)) {
+            return Stream.empty();
         }
         CustomModelPriceRates paid = ModelPriceResolver.resolve(builtIn.modelName(), builtIn.provider(), layers)
                 .map(ModelPriceCatalog::pricesOf)
                 .orElse(CustomModelPriceRates.NONE);
-        return paid.equals(shownByTakingRow.get(builtIn))
-                ? Stream.empty()
-                : Stream.of(defaultEntry.entry().toBuilder().prices(paid).build());
+        return Stream.of(defaultEntry.entry().toBuilder()
+                .prices(paid)
+                .pricedBy(CustomModelPriceRowRef.builder()
+                        .model(takingRow.model())
+                        .provider(takingRow.provider())
+                        .build())
+                .build());
     }
 
-    private @Nullable CustomModelPriceRates shownPrices(CustomModelPriceCatalogEntry entry) {
-        return entry.type() == CustomModelPriceCatalogType.ALIAS ? entry.aliasPrices() : entry.prices();
+    private boolean isNamedLike(CustomModelPriceCatalogEntry row, BuiltInModelPrice builtIn) {
+        return row.provider().equalsIgnoreCase(builtIn.provider())
+                && ModelPriceTable.rowModelName(row.model()).equals(ModelPriceTable.rowModelName(builtIn.modelName()));
     }
 
     private RowEntry rowEntry(ModelPriceRow row, PriceLayers layers) {

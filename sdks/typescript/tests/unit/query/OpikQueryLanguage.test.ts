@@ -91,6 +91,19 @@ describe("OpikQueryLanguage", () => {
       });
     });
 
+    it("should parse negative decimal numbers", () => {
+      const oql = new OpikQueryLanguage("duration > -0.25 and duration < 10");
+      const parsed = oql.getFilterExpressions();
+
+      expect(parsed).toHaveLength(2);
+      expect(parsed![0]).toMatchObject({
+        field: "duration",
+        operator: ">",
+        value: "-0.25",
+      });
+      expect(parsed![1]).toMatchObject({ value: "10" });
+    });
+
     it("should parse not_contains operator", () => {
       const oql = new OpikQueryLanguage('output not_contains "error"');
       const parsed = oql.getFilterExpressions();
@@ -337,6 +350,27 @@ describe("OpikQueryLanguage", () => {
         new OpikQueryLanguage('name = "test" invalid');
       }).toThrow(/trailing characters/);
     });
+
+    it.each([
+      "duration > -",
+      "duration > --5",
+      "duration > - 5",
+      "duration > -.5",
+      "usage.total_tokens > -",
+    ])("should throw error for a '-' with no number after it: %s", (query) => {
+      expect(() => {
+        new OpikQueryLanguage(query);
+      }).toThrow("Expected a number after '-' in filter value");
+    });
+
+    it.each(["duration > 5.", "duration > -5.", "metadata.version = 1."])(
+      "should throw error for a decimal point with no digits after it: %s",
+      (query) => {
+        expect(() => {
+          new OpikQueryLanguage(query);
+        }).toThrow("Expected digits after decimal point in filter value");
+      }
+    );
 
     it("should throw error for missing closing quote in value", () => {
       expect(() => {

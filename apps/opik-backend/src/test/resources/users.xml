@@ -18,6 +18,11 @@
              so fresh installs need this enabled to replay the migration chain. -->
         <default>
             <enable_time_time64_type>1</enable_time_time64_type>
+            <!-- The server image defaults async_insert to 1 with a 50-200 ms buffer window, so every insert from a
+                 connection that doesn't set it waits for a flush: Liquibase writes its 188 ledger rows one at a time,
+                 about 11 s per container start. The backend sets async_insert itself (databaseAnalytics.queryParameters
+                 in config-test.yml), so its inserts stay async. -->
+            <async_insert>0</async_insert>
             <!-- Distributed-layer settings the Hyperscale slices (OPIK-6874) depend on. All three
                  are no-ops on the current single-shard schema, but tests must run with them active
                  so the Slice 2 Distributed/_local table shape is exercised under the same profile

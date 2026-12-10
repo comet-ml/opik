@@ -7,6 +7,7 @@ import {
   PriceField,
   canonicalPrice,
   describeAliasTarget,
+  describePricedBy,
   escapeCsvFormula,
 } from "@/lib/model-prices";
 
@@ -37,7 +38,9 @@ export const toExportRows = (entries: CatalogEntry[]) =>
     PRICE_FIELDS.forEach((field) => {
       row[`${field}_per_1m`] = prices?.[field] ?? "";
     });
-    row.note = entry.row?.note?.trim() ?? "";
+    row.note =
+      entry.row?.note?.trim() ??
+      (entry.pricedBy ? describePricedBy(entry.pricedBy) : "");
     row.last_updated_at = entry.lastUpdatedAt ?? "";
     return row;
   });

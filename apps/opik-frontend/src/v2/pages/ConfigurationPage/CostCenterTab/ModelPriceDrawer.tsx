@@ -61,21 +61,24 @@ import {
   problemsForRow,
   rebaseValues,
   replaceOne,
+  soleBuiltInProviderOf,
+  describePricedBy,
+  looksPerToken,
   validateRow,
 } from "@/lib/model-prices";
-import { TYPE_TAG_VARIANT } from "@/shared/CostBreakdown/format";
+import { typeTagVariantOf } from "@/shared/CostBreakdown/format";
 import {
   DELETE_MODEL_LABEL,
   RESTORE_DEFAULTS_LABEL,
-  TYPE_DESCRIPTIONS,
   providerIconOf,
+  typeDescriptionOf,
 } from "./format";
 import useSaveModelPrices, {
   SAVE_FAILURE_TITLE,
   failureMessageOf,
 } from "./useSaveModelPrices";
 import PriceFormula from "./PriceFormula";
-import PriceInput from "./PriceInput";
+import PriceInput, { KeptCheck } from "./PriceInput";
 import SaveWarnings from "./SaveWarnings";
 import WarningCallout from "./WarningCallout";
 
@@ -272,6 +275,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const [saveFailure, setSaveFailure] = useState<string>();
   const [isDirty, setIsDirty] = useState(false);
   const [confirming, setConfirming] = useState<"discard" | "remove">();
+  // The value each line's "Keep as is" accepted, held here so a save skips a check already answered and stops on
+  // one that wasn't.
+  const [kept, setKept] = useState<
+    Record<number, Partial<Record<KeptCheck, string>>>
+  >({});
+  const [perTokenPrompt, setPerTokenPrompt] = useState<{
+    lineId: number;
+    at: number;
+  }>();
   // Looked up in the latest catalog, not taken from the entry: the row can turn from an alias into a fixed price
   // while the drawer is open.
   const identityBuiltIn = useMemo(
@@ -296,6 +308,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     : builtIn
       ? "override"
       : "custom";
+  const pricedBy = loaded.row ? undefined : entry?.pricedBy;
   const isOrganizationOnly = type === "custom" || type === "alias";
   const keepsBuiltIn = Boolean(builtIn);
   const isCustomPrice = !keepsBuiltIn && kind === "fixed";
@@ -448,7 +461,17 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     // the save says a price is missing instead of closing on what was typed.
     return isBuiltInPrice && !(isNew && next.note) ? undefined : next;
   };
-  const isUnchanged = !isNew && isSameSavedRow(rowToSaveOf(false), loaded.row);
+  // A default another row prices opens at the rates its spans pay, not the
+  // built-in ones, so only an edit gives it something to save.
+  const isKeptWarning = (warning: ModelPriceProblem) =>
+    lines.some(
+      (line) =>
+        line.field === warning.field && kept[line.id]?.warning === line.value,
+    );
+  const isUnchanged =
+    !isNew &&
+    ((Boolean(pricedBy) && !isDirty) ||
+      isSameSavedRow(rowToSaveOf(false), loaded.row));
 
   const save = async (remove: boolean) => {
     setSaveFailure(undefined);
@@ -471,6 +494,20 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         setProblems(found);
         return;
       }
+      // With no built-in rate to compare with, the save's own check can't catch a price typed per token, and the
+      // popover that does opens as the field loses focus: the moment a click on Save lands.
+      const perTokenLine =
+        kind === "fixed" &&
+        lines.find(
+          (line) =>
+            looksPerToken(line.value) &&
+            !canonicalPrice(builtIn?.[line.field]) &&
+            kept[line.id]?.perToken !== line.value,
+        );
+      if (perTokenLine) {
+        setPerTokenPrompt({ lineId: perTokenLine.id, at: Date.now() });
+        return;
+      }
     }
     if (!rowToSave && !loaded.row) {
       setOpen(false);
@@ -489,7 +526,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       }
       const rowWarnings =
         index >= 0 ? problemsForRow(preview.result.warnings, index) : [];
-      const found = blockingWarnings(rowWarnings);
+      const found = blockingWarnings(rowWarnings).filter(
+        (warning) => !isKeptWarning(warning),
+      );
       if (found.length) {
         setWarnings(found);
         setNotes(rowWarnings.filter(isInformational));
@@ -511,6 +550,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     problems.filter((problem) => problem.field === field);
   const fieldWarnings = (field: string) =>
     warnings.filter((warning) => warning.field === field);
+  const firstWarnedLine = lines.find(
+    (line) =>
+      fieldWarnings(line.field).length > 0 &&
+      kept[line.id]?.warning !== line.value,
+  );
   const providerProblems = fieldProblems("provider");
   const isPriceShownByItsField = (field?: string | null) =>
     kind === "fixed" && usedFields.has(field as PriceField);
@@ -543,7 +587,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     ? entry.model
     : kind === "alias"
       ? "New alias"
-      : "New custom model";
+      : type === "override"
+        ? "New override"
+        : "New custom model";
   const pinLabel = isPinned ? "Unpin" : "Pin to the top";
   const lastUpdated =
     loaded.row?.last_updated_at ??
@@ -602,8 +648,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         {!isNew && (
           <ColoredTag
             label={catalogTypeLabel(type)}
-            variant={TYPE_TAG_VARIANT[type]}
-            tooltip={TYPE_DESCRIPTIONS[type]}
+            variant={typeTagVariantOf(type)}
+            tooltip={typeDescriptionOf({ type, pricedBy })}
             size="default"
           />
         )}
@@ -637,6 +683,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               </TooltipWrapper>
             )}
           </div>
+        )}
+        {pricedBy && (
+          <p
+            className="comet-body-s text-muted-slate"
+            data-testid="model-price-priced-by"
+          >
+            {describePricedBy(pricedBy)}. A price saved here is for{" "}
+            {providerLabel} only, and a rate left empty uses the built-in price.
+          </p>
         )}
         {changedElsewhere && (
           <WarningCallout
@@ -707,6 +762,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                   onValueChange={(value) => {
                     resetFeedback();
                     setModel(value);
+                  }}
+                  onPick={(picked) => {
+                    const builtInProvider = provider.trim()
+                      ? undefined
+                      : soleBuiltInProviderOf(builtIns, picked);
+                    if (builtInProvider) setProvider(builtInProvider);
                   }}
                 />
               )}
@@ -883,8 +944,25 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                       readOnly={readOnly}
                       hasError={lineProblems.length > 0}
                       warnings={lineWarnings.map(({ message }) => message)}
+                      opensOnWarnings={line.id === firstWarnedLine?.id}
+                      promptedAt={
+                        perTokenPrompt?.lineId === line.id
+                          ? perTokenPrompt.at
+                          : undefined
+                      }
+                      keptPerToken={kept[line.id]?.perToken}
+                      keptWarning={kept[line.id]?.warning}
                       builtInPrice={builtInValue}
                       onValueChange={(value) => updateLine(line.id, { value })}
+                      onKeep={(check) =>
+                        setKept((current) => ({
+                          ...current,
+                          [line.id]: {
+                            ...current[line.id],
+                            [check]: line.value,
+                          },
+                        }))
+                      }
                       onUseBuiltIn={
                         canReset
                           ? () =>

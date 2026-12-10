@@ -15,6 +15,8 @@ import { PRICE_UNIT_SUFFIX, formatPrice } from "@/shared/CostBreakdown/format";
 const PER_TOKEN_TITLE = "Possibly per token?";
 const WARNING_TITLE = "Check this price";
 
+export type KeptCheck = "perToken" | "warning";
+
 type PriceInputProps = {
   label: string;
   value: string;
@@ -22,9 +24,14 @@ type PriceInputProps = {
   readOnly: boolean;
   hasError: boolean;
   warnings?: string[];
+  opensOnWarnings?: boolean;
+  promptedAt?: number;
+  keptPerToken?: string;
+  keptWarning?: string;
   builtInPrice?: string;
   className?: string;
   onValueChange: (value: string) => void;
+  onKeep: (check: KeptCheck) => void;
   onUseBuiltIn?: () => void;
 };
 
@@ -37,19 +44,22 @@ const PriceInput: React.FC<PriceInputProps> = ({
   readOnly,
   hasError,
   warnings = NO_WARNINGS,
+  opensOnWarnings = false,
+  promptedAt,
+  keptPerToken,
+  keptWarning,
   builtInPrice,
   className,
   onValueChange,
+  onKeep,
   onUseBuiltIn,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isPopupOpen, setIsPopupOpen] = useState(false);
-  const [keptValue, setKeptValue] = useState<string>();
-  const [warningKeptValue, setWarningKeptValue] = useState<string>();
   const isSuspicious =
-    !readOnly && !hasError && looksPerToken(value) && keptValue !== value;
+    !readOnly && !hasError && looksPerToken(value) && keptPerToken !== value;
   const isWarned =
-    !readOnly && !hasError && warnings.length > 0 && warningKeptValue !== value;
+    !readOnly && !hasError && warnings.length > 0 && keptWarning !== value;
   const hasAlert = isSuspicious || isWarned;
   const converted = perTokenToPerMillion(Number(canonicalPrice(value)));
   // A price far from the built-in one is often that price typed per token, but
@@ -61,8 +71,12 @@ const PriceInput: React.FC<PriceInputProps> = ({
   // These come from the save's check, so the popover opens by itself to say why the save stopped. Keyed on the
   // text: the drawer hands a new array on every render, which would reopen a popover just closed.
   useEffect(() => {
-    if (warningsText) setIsPopupOpen(true);
-  }, [warningsText]);
+    if (warningsText && opensOnWarnings) setIsPopupOpen(true);
+  }, [warningsText, opensOnWarnings]);
+
+  useEffect(() => {
+    if (promptedAt) setIsPopupOpen(true);
+  }, [promptedAt]);
 
   const closePopup = () => {
     setIsPopupOpen(false);
@@ -150,7 +164,7 @@ const PriceInput: React.FC<PriceInputProps> = ({
                 size="sm"
                 variant="ghost"
                 onClick={() => {
-                  setKeptValue(value);
+                  onKeep("perToken");
                   closePopup();
                 }}
               >
@@ -184,7 +198,7 @@ const PriceInput: React.FC<PriceInputProps> = ({
                 size="sm"
                 variant="ghost"
                 onClick={() => {
-                  setWarningKeptValue(value);
+                  onKeep("warning");
                   closePopup();
                 }}
               >

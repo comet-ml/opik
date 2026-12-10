@@ -510,6 +510,49 @@ describe("CostCenterTab", () => {
       expect(mutateAsync).not.toHaveBeenCalled();
     });
 
+    it("says which row prices a default's spans, and starts from what they pay with nothing to save yet", () => {
+      const anyProviderMini = {
+        id: "row-9",
+        model: "gpt-4o-mini",
+        provider: "",
+        kind: "fixed" as const,
+        input_price: "0.1",
+      };
+      const datedMini = defaultEntry(
+        "gpt-4o-mini-2024-07-18",
+        "openai",
+        GPT_4O_MINI_BUILT_IN,
+      );
+      catalogState.current = catalogOf(
+        3,
+        [customEntry(anyProviderMini)],
+        [
+          {
+            ...datedMini,
+            prices: { ...datedMini.prices, input_price: "0.1" },
+            priced_by: { model: "gpt-4o-mini", provider: "" },
+          },
+        ],
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o-mini-2024-07-18");
+
+      expect(screen.getByTestId("model-price-priced-by")).toHaveTextContent(
+        "Priced by your row gpt-4o-mini (Any provider). A price saved here is for openai only",
+      );
+      expect(priceInput("Input")).toHaveValue("0.1");
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+
+      fireEvent.change(priceInput("Output"), { target: { value: "0.5" } });
+
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeEnabled();
+    });
+
     it("shows a vendor-prefixed row on an aggregator over the vendor's built-in price", () => {
       catalogState.current = catalogOf(3, [
         ...CATALOG.entries.slice(0, 3),
@@ -1733,6 +1776,121 @@ describe("CostCenterTab", () => {
       ).toBeInTheDocument();
     });
 
+    it("treats a new model with a built-in price as an override of it", async () => {
+      renderTab(ADMIN);
+      const title = () =>
+        screen.getByRole("dialog").querySelector("h2")?.textContent;
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.focus(screen.getByLabelText("Provider"));
+      fireEvent.click(await screen.findByRole("option", { name: "openai" }));
+      typeModelName("gpt-4o-mini");
+
+      expect(title()).toBe("New override");
+      expect(screen.getByText(/Empty = built-in price\./)).toBeVisible();
+      expect(priceLine("Input")).toHaveTextContent(
+        "= 0.00000015 / tok (built-in)",
+      );
+
+      typeModelName("acme-finetune-v3");
+      expect(title()).toBe("New custom model");
+      expect(priceLine("Input")).toHaveTextContent("= no price");
+    });
+
+    it("treats a new model as an override of a built-in price another row prices", async () => {
+      const anyProviderMini = {
+        id: "row-9",
+        model: "gpt-4o-mini",
+        provider: "",
+        kind: "fixed" as const,
+        input_price: "0.1",
+        output_price: "0.4",
+      };
+      const mini = defaultEntry("gpt-4o-mini", "openai", GPT_4O_MINI_BUILT_IN);
+      catalogState.current = catalogOf(
+        3,
+        [customEntry(anyProviderMini)],
+        [
+          {
+            ...mini,
+            prices: customEntry(anyProviderMini).prices,
+            priced_by: { model: "gpt-4o-mini", provider: "" },
+          },
+        ],
+      );
+      renderTab(ADMIN);
+      const title = () =>
+        screen.getByRole("dialog").querySelector("h2")?.textContent;
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.focus(screen.getByLabelText("Provider"));
+      fireEvent.click(await screen.findByRole("option", { name: "openai" }));
+      typeModelName("gpt-4o-mini");
+
+      expect(title()).toBe("New override");
+      expect(priceLine("Input")).toHaveTextContent(
+        "= 0.00000015 / tok (built-in)",
+      );
+    });
+
+    it("fills in the provider of a picked model that only one provider prices", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const modelName = screen.getByLabelText("Model name");
+      fireEvent.focus(modelName);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+
+      expect(modelName).toHaveValue("gpt-4o-mini");
+      expect(screen.getByLabelText("Provider")).toHaveValue("openai");
+    });
+
+    it("keeps the focus in Model name when a pick fills in the provider", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const modelName = screen.getByLabelText("Model name");
+      act(() => modelName.focus());
+      fireEvent.focus(modelName);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+      expect(screen.getByLabelText("Provider")).toHaveValue("openai");
+      expect(modelName).toHaveFocus();
+      expect(screen.queryByRole("option", { name: "openai" })).toBeNull();
+    });
+
+    it("leaves the provider empty for a picked model that several providers price", async () => {
+      catalogState.current = catalogOf(3, CATALOG.entries.slice(0, 3), [
+        ...DEFAULTS,
+        defaultEntry("gpt-4o-mini", "azure", GPT_4O_MINI_BUILT_IN),
+      ]);
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const modelName = screen.getByLabelText("Model name");
+      fireEvent.focus(modelName);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+
+      expect(modelName).toHaveValue("gpt-4o-mini");
+      expect(screen.getByLabelText("Provider")).toHaveValue("");
+    });
+
+    it("leaves the provider alone when a model name is typed", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      typeModelName("gpt-4o-mini");
+
+      expect(screen.getByLabelText("Provider")).toHaveValue("");
+    });
+
     it("says an unlisted alias target is checked for a price", async () => {
       renderTab(ADMIN);
 
@@ -2180,6 +2338,34 @@ describe("CostCenterTab", () => {
         await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
         expect(sentRows().at(-1)).toMatchObject({
           model: "gpt-4o-mini",
+          input_price: PER_TOKEN,
+        });
+      });
+
+      it("holds up a price with no built-in one until it is kept, as nothing else checks it", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun),
+        );
+        renderTab(ADMIN);
+
+        fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+        typeModelName("acme-finetune-v3");
+        fireEvent.change(priceInput("Input"), { target: { value: PER_TOKEN } });
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        expect(
+          await screen.findByRole("dialog", { name: "Possibly per token?" }),
+        ).toBeVisible();
+        expect(mutateAsync).not.toHaveBeenCalled();
+
+        fireEvent.click(
+          within(popup()!).getByRole("button", { name: "Keep as is" }),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(sentRows().at(-1)).toMatchObject({
+          model: "acme-finetune-v3",
           input_price: PER_TOKEN,
         });
       });
@@ -2642,6 +2828,46 @@ describe("CostCenterTab", () => {
         expect(
           screen.getByRole("button", { name: "Save changes" }),
         ).toBeVisible();
+      });
+
+      it("opens only the first warned price by itself, then the next once that one is kept", async () => {
+        const OUTPUT_FAR = "Output is far from the built-in price";
+        await saveWithWarnings([
+          outOfRange(FAR_FROM_BUILT_IN),
+          { ...outOfRange(OUTPUT_FAR), field: "output_price" },
+        ]);
+
+        const first = await warningPopup();
+        expect(first).toHaveTextContent(FAR_FROM_BUILT_IN);
+        expect(
+          screen.getAllByRole("dialog", { name: "Check this price" }),
+        ).toHaveLength(1);
+
+        fireEvent.click(
+          within(first).getByRole("button", { name: "Keep as is" }),
+        );
+
+        await waitFor(() =>
+          expect(
+            screen.getByRole("dialog", { name: "Check this price" }),
+          ).toHaveTextContent(OUTPUT_FAR),
+        );
+      });
+
+      it("doesn't stop a later save on a price already kept", async () => {
+        await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
+        fireEvent.click(
+          within(await warningPopup()).getByRole("button", {
+            name: "Keep as is",
+          }),
+        );
+        fireEvent.change(screen.getByLabelText("Note"), {
+          target: { value: "Agreed with finance" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(3));
+        expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
       });
     });
 
