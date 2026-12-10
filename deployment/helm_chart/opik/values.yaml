@@ -128,7 +128,7 @@ component:
       image:
         registry: docker.io
         repository: curlimages/curl
-        tag: 8.23.0
+        tag: 8.24.0
       # Resource requests/limits for the `wait-for-clickhouse-service` init container.
       # Empty ({}) by default — no resources set.
       resources: {}
@@ -1252,7 +1252,7 @@ clickhouse:
       # Backups written by the SQL-based CronJob above cannot be restored by it.
       backupName: ""
       # Override with any image that has bash and curl — the job needs nothing else.
-      image: "amazon/aws-cli:2.43.2"
+      image: "amazon/aws-cli:2.43.7"
       # Hard cap on the job runtime (seconds) so a stuck restore whose status
       # never resolves cannot run forever. Default: 24h.
       activeDeadlineSeconds: 86400
