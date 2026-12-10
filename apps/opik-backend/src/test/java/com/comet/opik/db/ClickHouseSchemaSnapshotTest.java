@@ -120,20 +120,24 @@ class ClickHouseSchemaSnapshotTest {
     @Test
     void keyFollowsTheImageTheEnvironmentAndTheContentOfEachConfigFile(@TempDir Path directory) throws Exception {
         Path config = Files.writeString(directory.resolve("config.xml"), "<clickhouse/>");
-        Path otherConfig = Files.writeString(directory.resolve("other-config.xml"),
-                "<clickhouse><timezone>UTC</timezone></clickhouse>");
         String key = ClickHouseSchemaSnapshot.key(withConfig(ClickHouseContainerUtils.newClickHouseContainer(false),
                 config));
 
         assertThat(ClickHouseSchemaSnapshot.key(withConfig(ClickHouseContainerUtils.newClickHouseContainer(false),
                 config))).isEqualTo(key);
+        // Same file, new content: the real servers copy fixed paths, so only the content can tell them apart
+        Files.writeString(config, "<clickhouse><timezone>UTC</timezone></clickhouse>");
+        String editedConfigKey = ClickHouseSchemaSnapshot.key(
+                withConfig(ClickHouseContainerUtils.newClickHouseContainer(false), config));
+        Files.writeString(config, "<clickhouse/>");
         assertThat(List.of(
-                ClickHouseSchemaSnapshot.key(withConfig(ClickHouseContainerUtils.newClickHouseContainer(false),
-                        otherConfig)),
+                editedConfigKey,
                 ClickHouseSchemaSnapshot.key(withConfig(ClickHouseContainerUtils.newClickHouseContainer(false),
                         config).withEnv("TZ", "UTC")),
+                // No pull: the key only needs the image name
                 ClickHouseSchemaSnapshot.key(withConfig(new ClickHouseContainer(
-                        DockerImageName.parse("clickhouse/clickhouse-server:26.3.62.3")), config))))
+                        DockerImageName.parse("clickhouse/clickhouse-server:26.3.62.3"))
+                        .withImagePullPolicy(name -> false), config))))
                 .doesNotContain(key)
                 .doesNotHaveDuplicates();
     }
