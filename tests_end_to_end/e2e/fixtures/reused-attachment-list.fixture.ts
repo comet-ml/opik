@@ -189,13 +189,6 @@ export const test = baseTest.extend<ReusedAttachmentListFixtures>({
       },
     ];
 
-    // ---- premises ----
-
-    expect(
-      new Set([driven.trace_id, driven.span_a_id, driven.span_b_id]).size,
-      'the bridge reported three distinct ids — one trace and two spans',
-    ).toBe(3);
-
     const readAll = async (): Promise<string[][]> =>
       Promise.all(
         planned.map(async (observation) => {
@@ -208,53 +201,66 @@ export const test = baseTest.extend<ReusedAttachmentListFixtures>({
         }),
       );
 
-    // Every entity carries something, and the same something a quiet period
-    // later. Two reads `QUIET_MS` apart agreeing is the settling condition: a
-    // single read that happened to match would also match on a build where a
-    // leaked row was still in flight, and "the row never arrived" is exactly
-    // what the tests below conclude from an absent file name.
-    //
-    // Deliberately not a count — the counts are the subject.
-    let previous: string | null = null;
-    let settled: string[][] = [];
-    await expect
-      .poll(
-        async () => {
-          settled = await readAll();
-          const current = JSON.stringify(settled);
-          const stable =
-            previous === current && settled.every((names) => names.length > 0);
-          previous = current;
-          return stable;
-        },
-        {
-          message:
-            'the trace and both spans each list at least one attachment, and the same set ' +
-            `after ${QUIET_MS}ms — so a row still in flight is not read as a row that never existed`,
-          timeout: VISIBLE_TIMEOUT_MS,
-          intervals: [QUIET_MS],
-        },
-      )
-      .toBe(true);
-
-    const ref: ReusedAttachmentListRef = {
-      projectId: project.id,
-      projectName: project.name,
-      traceId: driven.trace_id,
-      observations: planned.map((observation, index) => ({
-        ...observation,
-        storedFileNames: settled[index],
-      })),
-      callerSharedFileNames: driven.shared_file_names,
-      callerExtraFileNames: driven.extra_file_names,
-    };
-
-    await testInfo.attach('opik.reusedAttachmentList', {
-      body: JSON.stringify(ref, null, 2),
-      contentType: 'application/json',
-    });
-
     try {
+      // ---- premises ----
+      //
+      // Inside the try, not before it: the bridge above has already written the
+      // trace, both spans and three attachment uploads by the time it answers,
+      // and nothing cascades to them — `deleteProject` does not reach traces and
+      // `global-teardown`'s prefix sweep knows nothing about them either. A
+      // premise that failed, or a settle poll that timed out, would otherwise
+      // leave all of it in the workspace for good.
+      expect(
+        new Set([driven.trace_id, driven.span_a_id, driven.span_b_id]).size,
+        'the bridge reported three distinct ids — one trace and two spans',
+      ).toBe(3);
+
+      // Every entity carries something, and the same something a quiet period
+      // later. Two reads `QUIET_MS` apart agreeing is the settling condition: a
+      // single read that happened to match would also match on a build where a
+      // leaked row was still in flight, and "the row never arrived" is exactly
+      // what the tests below conclude from an absent file name.
+      //
+      // Deliberately not a count — the counts are the subject.
+      let previous: string | null = null;
+      let settled: string[][] = [];
+      await expect
+        .poll(
+          async () => {
+            settled = await readAll();
+            const current = JSON.stringify(settled);
+            const stable =
+              previous === current && settled.every((names) => names.length > 0);
+            previous = current;
+            return stable;
+          },
+          {
+            message:
+              'the trace and both spans each list at least one attachment, and the same set ' +
+              `after ${QUIET_MS}ms — so a row still in flight is not read as a row that never existed`,
+            timeout: VISIBLE_TIMEOUT_MS,
+            intervals: [QUIET_MS],
+          },
+        )
+        .toBe(true);
+
+      const ref: ReusedAttachmentListRef = {
+        projectId: project.id,
+        projectName: project.name,
+        traceId: driven.trace_id,
+        observations: planned.map((observation, index) => ({
+          ...observation,
+          storedFileNames: settled[index],
+        })),
+        callerSharedFileNames: driven.shared_file_names,
+        callerExtraFileNames: driven.extra_file_names,
+      };
+
+      await testInfo.attach('opik.reusedAttachmentList', {
+        body: JSON.stringify(ref, null, 2),
+        contentType: 'application/json',
+      });
+
       await use(ref);
     } finally {
       if (!shouldLeaveArtifacts(testInfo)) {
@@ -265,8 +271,11 @@ export const test = baseTest.extend<ReusedAttachmentListFixtures>({
         // `project` fixture runs next does not reach traces at all. Names, not a
         // sweep: a build that leaked gamma onto the trace must still have it
         // cleaned up, so every name the seed could have produced is asked for.
+        //
+        // Driven off `planned` rather than the ref built inside the try, so the
+        // cleanup still runs when a premise or the settle poll was what failed.
         const everyName = [...SHARED_FILES.map((f) => f.fileName), SPAN_A_ONLY_FILE.fileName];
-        for (const observation of ref.observations) {
+        for (const observation of planned) {
           try {
             await backendClient.deleteAttachments({
               projectId: project.id,
@@ -283,10 +292,10 @@ export const test = baseTest.extend<ReusedAttachmentListFixtures>({
           }
         }
         try {
-          await backendClient.deleteTraces([ref.traceId]);
+          await backendClient.deleteTraces([driven.trace_id]);
         } catch (err) {
           console.warn(
-            `[reusedAttachmentList fixture] trace delete warning for ${ref.traceId}:`,
+            `[reusedAttachmentList fixture] trace delete warning for ${driven.trace_id}:`,
             err,
           );
         }
