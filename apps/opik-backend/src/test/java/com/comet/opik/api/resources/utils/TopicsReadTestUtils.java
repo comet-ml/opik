@@ -23,6 +23,7 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.jdbi.v3.core.Handle;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -49,7 +50,7 @@ public class TopicsReadTestUtils {
 
     public static final String RESOURCE_PATH = "%s/v1/private/topics";
 
-    private static final String USER = "user-" + UUID.randomUUID();
+    private static final String USER = RandomStringUtils.secure().nextAlphanumeric(20);
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
     private static final PodamFactory PODAM = PodamFactoryUtils.newPodamFactory();
 
@@ -64,15 +65,16 @@ public class TopicsReadTestUtils {
     }
 
     public Caller caller() {
-        var caller = new Caller(UUID.randomUUID().toString(), "ws-" + UUID.randomUUID(),
-                UUID.randomUUID().toString());
+        var caller = new Caller(RandomStringUtils.secure().nextAlphanumeric(32),
+                RandomStringUtils.secure().nextAlphanumeric(20), ID_GENERATOR.generateId().toString());
         AuthTestUtils.mockTargetWorkspace(wireMock, caller.apiKey(), caller.workspaceName(), caller.workspaceId(),
                 USER);
         return caller;
     }
 
     public UUID project(Caller caller) {
-        return projectClient.createProject("topics-" + UUID.randomUUID(), caller.apiKey(), caller.workspaceName());
+        return projectClient.createProject(RandomStringUtils.secure().nextAlphanumeric(20), caller.apiKey(),
+                caller.workspaceName());
     }
 
     /**
@@ -97,9 +99,11 @@ public class TopicsReadTestUtils {
                 .toList();
         traceClient.batchCreateTraces(traces, caller.apiKey(), caller.workspaceName());
         // After the cut-over the API writes through the Distributed traces table, which ships rows in the background
-        // (prefer_localhost_replica = 0 in users.xml): wait until each trace reads back.
+        // (prefer_localhost_replica = 0 in users.xml): wait until each trace reads back. Read at once, as the batch
+        // ships together: once the first trace reads back, the others mostly do too.
         return traces.stream()
-                .map(trace -> Awaitility.await().atMost(10, TimeUnit.SECONDS).pollInterval(100, TimeUnit.MILLISECONDS)
+                .map(trace -> Awaitility.await().atMost(10, TimeUnit.SECONDS).pollDelay(Duration.ZERO)
+                        .pollInterval(100, TimeUnit.MILLISECONDS)
                         .ignoreExceptions()
                         .until(() -> traceClient.getById(trace.id(), caller.workspaceName(), caller.apiKey()),
                                 read -> read.createdAt() != null))
@@ -152,7 +156,7 @@ public class TopicsReadTestUtils {
         var runDAO = handle.attach(TopicProjectDAO.class);
         startRun(handle, workspaceId, projectId, runId, savedAt.minus(Duration.ofMinutes(5)));
         runDAO.saveList(workspaceId, projectId, null, runId, savedAt,
-                LocalDate.now(ZoneOffset.UTC).atStartOfDay().toInstant(ZoneOffset.UTC), null, TopicEmbedding.MODEL);
+                LocalDate.now(ZoneOffset.UTC).atStartOfDay().toInstant(ZoneOffset.UTC), null);
         runDAO.markSaved(workspaceId, projectId, runId, savedAt);
     }
 
@@ -178,13 +182,12 @@ public class TopicsReadTestUtils {
     }
 
     public static Topic topic(String workspaceId, UUID projectId, LocalDate born) {
-        var id = UUID.randomUUID();
         return Topic.builder()
-                .id(id)
+                .id(ID_GENERATOR.generateId())
                 .workspaceId(workspaceId)
                 .projectId(projectId)
-                .name("Topic " + id)
-                .definition("Definition of " + id)
+                .name(RandomStringUtils.secure().nextAlphanumeric(10))
+                .definition(RandomStringUtils.secure().nextAlphanumeric(30))
                 .born(born)
                 .vectors(new PrototypeVectors(List.of(unit())))
                 .build();

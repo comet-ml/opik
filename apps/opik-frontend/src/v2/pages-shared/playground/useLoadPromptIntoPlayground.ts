@@ -16,8 +16,7 @@ type PromptShape = Pick<
  * extraction.
  */
 function useLoadPromptIntoPlayground() {
-  const { loadPlayground, isPlaygroundEmpty, isPendingProviderKeys } =
-    useLoadPlayground();
+  const { loadPlayground, isPlaygroundEmpty, isPending } = useLoadPlayground();
 
   const loadPrompt = useCallback(
     ({
@@ -38,7 +37,7 @@ function useLoadPromptIntoPlayground() {
     [loadPlayground],
   );
 
-  return { loadPrompt, isPlaygroundEmpty, isPendingProviderKeys };
+  return { loadPrompt, isPlaygroundEmpty, isPending };
 }
 
 export default useLoadPromptIntoPlayground;

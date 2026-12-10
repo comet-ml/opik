@@ -32,6 +32,8 @@ export class InsightsViewsClient {
      * @param {OpikApi.FindInsightsViewsRequest} request
      * @param {InsightsViewsClient.RequestOptions} requestOptions - Request-specific configuration.
      *
+     * @throws {@link OpikApi.BadRequestError}
+     *
      * @example
      *     await client.insightsViews.findInsightsViews()
      */
@@ -46,12 +48,13 @@ export class InsightsViewsClient {
         request: OpikApi.FindInsightsViewsRequest = {},
         requestOptions?: InsightsViewsClient.RequestOptions,
     ): Promise<core.WithRawResponse<OpikApi.DashboardPagePublic>> {
-        const { page, size, name, projectId, sorting, filters } = request;
+        const { page, size, name, projectId, insightsViewIds, sorting, filters } = request;
         const _queryParams: Record<string, unknown> = {
             page,
             size,
             name,
             project_id: projectId,
+            insights_view_ids: insightsViewIds,
             sorting,
             filters,
         };
@@ -93,11 +96,16 @@ export class InsightsViewsClient {
         }
 
         if (_response.error.reason === "status-code") {
-            throw new errors.OpikApiError({
-                statusCode: _response.error.statusCode,
-                body: _response.error.body,
-                rawResponse: _response.rawResponse,
-            });
+            switch (_response.error.statusCode) {
+                case 400:
+                    throw new OpikApi.BadRequestError(_response.error.body, _response.rawResponse);
+                default:
+                    throw new errors.OpikApiError({
+                        statusCode: _response.error.statusCode,
+                        body: _response.error.body,
+                        rawResponse: _response.rawResponse,
+                    });
+            }
         }
 
         return handleNonStatusCodeError(_response.error, _response.rawResponse, "GET", "/v1/private/insights-views");
@@ -499,7 +507,7 @@ export class InsightsViewsClient {
     }
 
     /**
-     * Runs the query saved on an Ollie chart widget of this insights view over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
+     * Runs the query saved on an Ollie chart widget of this insights view, or the query of the given input of the view version a view widget pins, over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
      *
      * @param {string} insightsViewId
      * @param {string} widgetId

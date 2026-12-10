@@ -1,4 +1,5 @@
 import React, { lazy } from "react";
+import * as Sentry from "@sentry/react";
 import {
   createRootRoute,
   createRoute,
@@ -27,11 +28,13 @@ import ProjectPage from "@/v2/pages/ProjectPage/ProjectPage";
 import ProjectsPage from "@/v2/pages/ProjectsPage/ProjectsPage";
 import LogsPage from "@/v2/pages/LogsPage/LogsPage";
 import SignalsPage from "@/v2/pages/SignalsPage/SignalsPage";
+import TopicsPage from "@/v2/pages/TopicsPage/TopicsPage";
 import RedirectProjects from "@/v2/redirect/RedirectProjects";
 import RedirectDatasets from "@/v2/redirect/RedirectDatasets";
 import { createV1RedirectRoutes } from "@/v2/redirect/v1RedirectConfig";
 import usePluginsStore from "@/store/PluginsStore";
 import RouteErrorFallback from "@/v2/layout/RouteErrorFallback/RouteErrorFallback";
+import useChunkReloadStore from "@/store/ChunkReloadStore";
 const PlaygroundPage = lazy(
   () => import("@/v2/pages/PlaygroundPage/PlaygroundPage"),
 );
@@ -270,6 +273,16 @@ const diagnosticsResolvedRoute = createRoute({
   component: () => <SignalsPage showClosed />,
   staticData: {
     title: "Closed issues",
+  },
+});
+
+// ----------- topics (project-scoped)
+const topicsRoute = createRoute({
+  path: "/topics",
+  getParentRoute: () => projectScopedRoute,
+  component: TopicsPage,
+  staticData: {
+    title: "Topics",
   },
 });
 
@@ -684,6 +697,7 @@ const routeTree = rootRoute.addChildren([
           logsRoute,
           diagnosticsRoute,
           diagnosticsResolvedRoute,
+          topicsRoute,
           projectDashboardsRoute.addChildren([projectDashboardsIndexRoute]),
           tracesRedirectRoute,
           experimentsRoute.addChildren([
@@ -739,6 +753,13 @@ export const router = createRouter({
   basepath: import.meta.env.VITE_BASE_URL || "/",
   routeTree,
   defaultErrorComponent: RouteErrorFallback,
+  defaultOnCatch: (error, errorInfo) => {
+    // chunk-load-recovery reports chunk errors itself
+    if (useChunkReloadStore.getState().reloadPending) return;
+    Sentry.captureException(error, {
+      contexts: { react: { componentStack: errorInfo.componentStack } },
+    });
+  },
 });
 
 export type AppRouter = typeof router;

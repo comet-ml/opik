@@ -228,6 +228,88 @@ export class GuardrailPoliciesClient {
     }
 
     /**
+     * Delete guardrail policies by id, with their rules. Ids the workspace does not have are skipped
+     *
+     * @param {OpikApi.BatchDelete} request
+     * @param {GuardrailPoliciesClient.RequestOptions} requestOptions - Request-specific configuration.
+     *
+     * @throws {@link OpikApi.ForbiddenError}
+     * @throws {@link OpikApi.ServiceUnavailableError}
+     *
+     * @example
+     *     await client.guardrailPolicies.deleteGuardrailPolicies({
+     *         ids: ["ids"]
+     *     })
+     */
+    public deleteGuardrailPolicies(
+        request: OpikApi.BatchDelete,
+        requestOptions?: GuardrailPoliciesClient.RequestOptions,
+    ): core.HttpResponsePromise<void> {
+        return core.HttpResponsePromise.fromPromise(this.__deleteGuardrailPolicies(request, requestOptions));
+    }
+
+    private async __deleteGuardrailPolicies(
+        request: OpikApi.BatchDelete,
+        requestOptions?: GuardrailPoliciesClient.RequestOptions,
+    ): Promise<core.WithRawResponse<void>> {
+        const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
+            this._options?.headers,
+            mergeOnlyDefinedHeaders({
+                "Comet-Workspace": requestOptions?.workspaceName ?? this._options?.workspaceName,
+            }),
+            requestOptions?.headers,
+        );
+        const _response = await core.fetcher({
+            url: core.url.join(
+                (await core.Supplier.get(this._options.baseUrl)) ??
+                    (await core.Supplier.get(this._options.environment)) ??
+                    environments.OpikApiEnvironment.Default,
+                "v1/private/guardrails/policies/delete",
+            ),
+            method: "POST",
+            headers: _headers,
+            contentType: "application/json",
+            queryParameters: requestOptions?.queryParams,
+            requestType: "json",
+            body: serializers.BatchDelete.jsonOrThrow(request, {
+                unrecognizedObjectKeys: "strip",
+                omitUndefined: true,
+            }),
+            timeoutMs: (requestOptions?.timeoutInSeconds ?? this._options?.timeoutInSeconds ?? 60) * 1000,
+            maxRetries: requestOptions?.maxRetries ?? this._options?.maxRetries,
+            withCredentials: true,
+            abortSignal: requestOptions?.abortSignal,
+            fetchFn: this._options?.fetch,
+            logging: this._options.logging,
+        });
+        if (_response.ok) {
+            return { data: undefined, rawResponse: _response.rawResponse };
+        }
+
+        if (_response.error.reason === "status-code") {
+            switch (_response.error.statusCode) {
+                case 403:
+                    throw new OpikApi.ForbiddenError(_response.error.body, _response.rawResponse);
+                case 503:
+                    throw new OpikApi.ServiceUnavailableError(_response.error.body, _response.rawResponse);
+                default:
+                    throw new errors.OpikApiError({
+                        statusCode: _response.error.statusCode,
+                        body: _response.error.body,
+                        rawResponse: _response.rawResponse,
+                    });
+            }
+        }
+
+        return handleNonStatusCodeError(
+            _response.error,
+            _response.rawResponse,
+            "POST",
+            "/v1/private/guardrails/policies/delete",
+        );
+    }
+
+    /**
      * Get guardrail policy by id
      *
      * @param {string} id

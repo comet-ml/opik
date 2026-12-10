@@ -1017,6 +1017,15 @@ class PromptResourceTest {
                 });
     }
 
+    private void assertEventSentAs(String eventType, String property, String value, String identity) {
+        var event = AnalyticsService.EVENT_PREFIX + eventType;
+        Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted(
+                () -> wireMock.server().verify(postRequestedFor(urlPathEqualTo("/v1/notify/event"))
+                        .withRequestBody(matchingJsonPath("$.event_type", equalTo(event))
+                                .and(matchingJsonPath("$.event_properties." + property, equalTo(value)))
+                                .and(matchingJsonPath("$.anonymous_id", equalTo(identity))))));
+    }
+
     private CreatePromptVersion createPromptVersionRequest(String name, PromptVersion version,
             TemplateStructure templateStructure) {
         return CreatePromptVersion.builder()
@@ -5434,6 +5443,24 @@ class PromptResourceTest {
 
             getPromptVersionAndAssert(saved.id(), saved, API_KEY, TEST_WORKSPACE);
             assertWorkspaceContainsEnvironment(env);
+        }
+
+        @Test
+        void createVersionWithEnvironmentAndNewProjectSendsEventsAsUser() {
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var env = uniqueEnvName("identity");
+            var version = factory.manufacturePojo(PromptVersion.class).toBuilder()
+                    .createdBy(USER).versionType(PromptVersionType.PROMPT_VERSION).environments(Set.of(env)).build();
+            var request = CreatePromptVersion.builder()
+                    .name("prompt-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                    .projectName(projectName)
+                    .version(version)
+                    .build();
+
+            createPromptVersion(request, API_KEY, TEST_WORKSPACE);
+
+            assertEventSentAs("environment_created", "environment_name", env, USER);
+            assertEventSentAs("project_created", "project_name", projectName, USER);
         }
 
         @Test

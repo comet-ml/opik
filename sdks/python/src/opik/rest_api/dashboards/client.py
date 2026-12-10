@@ -40,6 +40,7 @@ class DashboardsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        dashboard_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -56,6 +57,8 @@ class DashboardsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        dashboard_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -80,6 +83,7 @@ class DashboardsClient:
             size=size,
             name=name,
             project_id=project_id,
+            dashboard_ids=dashboard_ids,
             sorting=sorting,
             filters=filters,
             request_options=request_options,
@@ -113,6 +117,7 @@ class DashboardsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -213,6 +218,7 @@ class DashboardsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -270,10 +276,12 @@ class DashboardsClient:
         *,
         interval_start: typing.Optional[dt.datetime] = OMIT,
         interval_end: typing.Optional[dt.datetime] = OMIT,
+        input: typing.Optional[str] = OMIT,
+        version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AnalyticsQueryResponse:
         """
-        Runs the query saved on an Ollie chart widget of this dashboard over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
+        Runs the query saved on an Ollie chart widget of this dashboard, or the query of the given input of the view version a view widget pins, over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
 
         Parameters
         ----------
@@ -286,6 +294,12 @@ class DashboardsClient:
 
         interval_end : typing.Optional[dt.datetime]
             End of the date range, bound to {{window_end}} in the dashboard saved query. Omit for now.
+
+        input : typing.Optional[str]
+            For a view widget: the name of the view input whose saved query to run.
+
+        version : typing.Optional[int]
+            For a view widget: the version of the widget's view to read the input from. Omit for the version the saved widget pins.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -306,6 +320,8 @@ class DashboardsClient:
             widget_id,
             interval_start=interval_start,
             interval_end=interval_end,
+            input=input,
+            version=version,
             request_options=request_options,
         )
         return _response.data
@@ -333,6 +349,7 @@ class AsyncDashboardsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        dashboard_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -349,6 +366,8 @@ class AsyncDashboardsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        dashboard_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -376,6 +395,7 @@ class AsyncDashboardsClient:
             size=size,
             name=name,
             project_id=project_id,
+            dashboard_ids=dashboard_ids,
             sorting=sorting,
             filters=filters,
             request_options=request_options,
@@ -409,6 +429,7 @@ class AsyncDashboardsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -520,6 +541,7 @@ class AsyncDashboardsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -583,10 +605,12 @@ class AsyncDashboardsClient:
         *,
         interval_start: typing.Optional[dt.datetime] = OMIT,
         interval_end: typing.Optional[dt.datetime] = OMIT,
+        input: typing.Optional[str] = OMIT,
+        version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AnalyticsQueryResponse:
         """
-        Runs the query saved on an Ollie chart widget of this dashboard over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
+        Runs the query saved on an Ollie chart widget of this dashboard, or the query of the given input of the view version a view widget pins, over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
 
         Parameters
         ----------
@@ -599,6 +623,12 @@ class AsyncDashboardsClient:
 
         interval_end : typing.Optional[dt.datetime]
             End of the date range, bound to {{window_end}} in the dashboard saved query. Omit for now.
+
+        input : typing.Optional[str]
+            For a view widget: the name of the view input whose saved query to run.
+
+        version : typing.Optional[int]
+            For a view widget: the version of the widget's view to read the input from. Omit for the version the saved widget pins.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -622,6 +652,8 @@ class AsyncDashboardsClient:
             widget_id,
             interval_start=interval_start,
             interval_end=interval_end,
+            input=input,
+            version=version,
             request_options=request_options,
         )
         return _response.data

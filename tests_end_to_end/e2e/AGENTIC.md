@@ -4,7 +4,7 @@ This suite is built to be extended by a coding agent. You describe the feature y
 
 ## Two ways to start
 
-1. **Type the command:** `/comet:add-e2e-test` — then describe the flow you want covered.
+1. **Type the command:** `/add-e2e-test` — then describe the flow you want covered.
 2. **Just ask in plain English:** tell Claude Code "add an e2e test for the experiments comparison page" (or "…for the feature I just built", or "…for this branch"). It routes to the same procedure.
 
 Both land in the `writing-e2e-tests` skill, which carries the full procedure and the suite's conventions.

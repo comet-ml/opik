@@ -734,36 +734,12 @@ pytest tests/
 
 ## IDE Configuration
 
-Opik provides AI coding rules and configurations for editors like Cursor, Codex, and Claude Code. These are stored in `.agents/` and can be synced to your editor of choice using Makefile.
+Opik works with Claude Code, Cursor, Codex and other coding agents with no setup step: every agent reads the same committed files, in every clone and git worktree.
 
-### Setup
-
-```bash wordWrap
-# For Cursor users - creates .cursor symlink to .agents/
-make cursor
-
-# For Codex users - creates .codex symlink and generates Codex-compatible AGENTS files
-make codex
-
-# For Claude Code users - syncs rules to .claude/ and generates .mcp.json
-make claude
-```
-
-`make codex` keeps `.codex` linked to `.agents` and generates `AGENTS.override.md` plus `.agents/generated/codex/rules/*.md` so Codex can consume rule content derived from `.mdc` files.
-
-### Directory Structure
-
-```
-.agents/
-├── rules/                    # AI coding rules (.mdc files)
-│   ├── *.mdc                 # Root-level rules (git, clean-code, etc.)
-│   ├── apps/                 # App-specific rules
-│   │   ├── opik-backend/     # Java backend rules
-│   │   └── opik-frontend/    # React frontend rules
-│   └── sdks/                 # SDK-specific rules
-├── commands/                 # Slash commands
-└── mcp.json                  # MCP server configuration
-```
+- `AGENTS.md` at the repository root, and one in each module, holds the guidance. `CLAUDE.md` beside each is a symlink to it.
+- `.agents/skills/` holds the skills, including workflows you run by name such as `/create-pr`. Codex, Cursor and Copilot read it directly; `.claude/skills` links to it for Claude Code.
+- `.claude/agents/` holds subagents, read by Claude Code and Cursor.
+- `.mcp.json` lists the MCP servers; `.cursor/mcp.json` links to it. Jira, Sentry and Notion sign in with OAuth (`/mcp` in Claude Code). Slack is connected in your agent (Claude Code: the Slack plugin).
 
 ### Git Hooks
 

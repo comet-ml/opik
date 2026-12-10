@@ -498,14 +498,15 @@ class RemoteAuthService implements AuthService {
         var credentials = validateApiKeyAndGetCredentials(workspaceName, apiKey, path, requiredPermissions);
         if (credentials.shouldCache()) {
             log.debug("Caching user and workspace id for API key");
-            cacheService.cache(apiKey, workspaceName, requiredPermissions, credentials.toAuthCredentials());
+            cacheService.cache(CredentialType.API_KEY, apiKey, workspaceName, requiredPermissions,
+                    credentials.toAuthCredentials());
         }
         setCredentialIntoContext(credentials, workspaceName, apiKey, CometCredentials.apiKey(apiKey));
     }
 
     private ValidatedAuthCredentials validateApiKeyAndGetCredentials(String workspaceName, String apiKey, String path,
             List<String> requiredPermissions) {
-        var credentials = cacheService.resolveApiKeyUserAndWorkspaceIdFromCache(apiKey, workspaceName,
+        var credentials = cacheService.resolve(CredentialType.API_KEY, apiKey, workspaceName,
                 requiredPermissions);
         if (credentials.isEmpty()) {
             log.debug("User and workspace id not found in cache for API key");

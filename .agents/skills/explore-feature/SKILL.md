@@ -1,6 +1,6 @@
 ---
 name: explore-feature
-description: Use when a developer wants an e2e test covering a change they just made — e.g. "explore this feature", "add a test for my PR", "cover the feature in PR #7303", "test my branch". Reads a ticket + changed code to work out the one flow worth covering, then delegates authoring to writing-e2e-tests, which writes a normal tiered spec under tests/<area>/.
+description: Plans an e2e test for a change a developer just made. Use when a developer wants an e2e test covering a change they just made — e.g. "explore this feature", "add a test for my PR", "cover the feature in PR #7303", "test my branch". Reads a ticket + changed code to work out the one flow worth covering, then delegates authoring to writing-e2e-tests, which writes a normal tiered spec under `tests/<area>/`.
 ---
 
 # Explore Feature
@@ -49,7 +49,7 @@ Normalize whatever the dev pointed at into one **ScopeSpec** before authoring an
 | Mode | Trigger | Resolve |
 |---|---|---|
 | Local diff | no arg / dirty tree / "my branch" / "my changes" | see **Local-diff mode** below — this is the default when no PR is named, incl. "I haven't opened a PR yet" |
-| A PR | `#<n>` or a PR URL | PR diff + linked ticket via `gh pr view <n> --json …` (or the GitHub MCP) |
+| A PR | `#<n>` or a PR URL | PR diff + linked ticket via `gh pr view <n> --json …` |
 | Multi-PR / multi-ticket | a list | union of the diffs |
 
 **Local-diff mode** — a dev running this on their branch before (or without) a PR. Capture the
@@ -149,8 +149,8 @@ Before authoring can be verified, confirm the dev has a local stack **with their
 2. **Gate the dev:** confirm the running stack actually contains their changes. A stale prebuilt
    `opik.sh` stack won't show new `data-testid`s — if the feature adds testids, the dev must be on
    FE-from-source `:5174` (`dev-runner --restart`). **Verify the change is actually in the served
-   build, not just that a FE answers**: for a FE-only PR merged to main, `curl
-   http://localhost:5174/src/<changed-file>` and grep for a symbol the PR added (Vite serves
+   build, not just that a FE answers**: for a FE-only PR merged to main, run
+   `curl http://localhost:5174/src/<changed-file>` and grep for a symbol the PR added (Vite serves
    source), and/or check `git merge-base --is-ancestor <merge-sha> HEAD`. "The dev server is up" is
    not "the fix is present."
 3. If nothing is running / it's the wrong stack: offer to spin it (`local-dev` / `dev-runner`) or
@@ -166,8 +166,14 @@ Before authoring can be verified, confirm the dev has a local stack **with their
    - The `opik.sh` backend container usually publishes only its internal port to a random host
      port (`docker port opik-<proj>-backend-1`), not `:8080`. Vite's `/api` proxy strips `/api` and
      needs a bare backend, so bridge the container's app port to host `:8080` on the compose
-     network, e.g. `docker run -d --name opik-be-8080 --network <compose_net> -p 8080:8080
-     alpine/socat tcp-listen:8080,fork,reuseaddr tcp-connect:opik-<proj>-backend-1:8080`.
+     network, e.g.:
+
+     ```bash
+     docker run -d --name opik-be-8080 --network "$COMPOSE_NET" -p 8080:8080 \
+       alpine/socat tcp-listen:8080,fork,reuseaddr "tcp-connect:opik-${PROJ}-backend-1:8080"
+     ```
+
+     `COMPOSE_NET` is the compose network and `PROJ` the compose project name.
    - Then `cd apps/opik-frontend && npm ci && VITE_DEV_PORT=5174 VITE_BACKEND_PORT=8080 npm run start`.
    - Point the suite at it: `OPIK_BASE_URL=http://localhost:5174 OPIK_DEPLOYMENT=oss`. OSS needs no
      auth. Tear down the socat container when done.
@@ -209,5 +215,4 @@ SDK-only seeding, fixture-owned teardown, and the taxonomy update. Don't restate
 ## Ownership
 
 QA owns this skill. When a generated test misses something, the fix lands in this skill's files —
-this is the feedback loop. Edit in `.agents/skills/explore-feature/`, then `make claude` to mirror
-for local testing.
+this is the feedback loop. Edit in `.agents/skills/explore-feature/`; every tool reads it from there, so there is nothing to sync.

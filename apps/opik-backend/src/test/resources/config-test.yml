@@ -105,17 +105,7 @@ databaseAnalytics:
   #  Default: 1s
   #  Description: Timeout for the ClickHouse health check query (e.g. 1s, 500ms, 2 minutes)
   healthCheckTimeout: 1s
-  #  Default: false
-  #  Description: How span and trace input/output are written to ClickHouse. true writes each payload and its slim copy
-  #   from the parsed JSON without reparsing it, embeds them in JSONEachRow rows as raw JSON, and writes bulk insert rows
-  #   straight into the request body while it is sent, so the batch is never buffered (each insert then holds its
-  #   pooled connection while its rows are serialized). false is the string path: payloads serialized to strings, slim
-  #   copies reparsed from them, and bulk insert bodies buffered before the connection is taken.
-  #   Turn it on together with a larger clientMaxOpenConnections (20 was tested), sized to ClickHouse's headroom: at
-  #   the default 10, large batches can wait past the pool's lease timeout. Watch opik.clickhouse.client.pool.pending
-  #   to see inserts waiting for a connection; turning it off again restores the string path.
-  streamPayloads: false
-  clientMaxOpenConnections: 10
+  clientMaxOpenConnections: 20
 
 # Description: Cutover toggles migrating the trace analytics columns to non-nullable, sentinel-defaulted form.
 databaseAnalyticsDataModel:
@@ -471,9 +461,9 @@ authentication:
   requestRetryMaxBackoff: 1s
   # Default: 10m
   # Description: How long a workspace's organization, as Comet reported it, is reused before Comet is asked again.
-  #   Used for organization settings such as custom model prices. After this time, requests still get the old
-  #   answer at once while Comet is asked again in the background, so a workspace moved to another organization
-  #   picks up the new one shortly after this time. Between 1m and 60m.
+  #   Used for organization settings such as custom model prices. After this time, one request asks Comet again
+  #   while the others still get the old answer at once, so a workspace moved to another organization picks up the
+  #   new one shortly after this time. Between 1m and 60m.
   organizationCacheTTL: 10m
   # Default: 60m
   # Description: How long the last known organization of a workspace is kept, for when Comet can't be reached and
@@ -485,11 +475,25 @@ authentication:
   #   When Comet itself fails (a 5xx, or no answer in time), a workspace with no known organization gets none for
   #   this time, without asking Comet. Each attempt already retries per requestMaxRetries with backoff, so this is
   #   the pause between those rounds: shorter notices recovery sooner but sends more calls to a failing Comet.
+  #   If the request asking Comet for a workspace's organization never finishes, another may ask after this time.
   #   Between 1s and 5m; a value above organizationCacheStaleTTL is capped at it.
   organizationCacheRetryAfterFailure: 30s
+  # Default: 50ms
+  # Description: While one request asks Comet for a workspace's organization and nothing is cached yet, how often the
+  #   other requests of that workspace check Redis for its answer. Shorter answers them sooner but reads Redis more.
+  #   Between 10ms and 1s.
+  organizationLookupPollInterval: 50ms
 
 sharedHttpClientHealthCheck:
   timeout: 1s
+
+modelPrices:
+  # Default: 2s
+  # Description: How long a span write, or an LLM-as-judge spend limit, waits for the workspace's organization and its
+  #   custom model prices. After that the spans are priced with built-in prices and stamped 1.1;fb, so they can be
+  #   found later. It sits on the span write path, so it also bounds how much a slow Comet or MySQL can add to a span
+  #   batch. Between 100ms and 30s.
+  loadTimeout: 2s
 
 # OAuth 2.1 Authorization Server for hosted/local Opik MCP
 mcpOAuth:
@@ -720,6 +724,11 @@ onlineScoring:
   # pending the pre-evaluation dispatch delay (OPIK-7224).
   attachmentFetchMaxRetries: 5
   attachmentFetchRetryDelay: 300ms
+  # Default: 1d
+  # Description: How long the UI can read why a rule has not scored an experiment trace yet; after it the rule's
+  #   logs remain the record. Every status written renews it. 1h-1d, and at least twice every stream's
+  #   pendingMessageDuration, so a retrying status outlasts the wait for the next delivery.
+  scoringStatusTtl: 1d
   ## scorer: options from AutomationRuleEvaluatorType
   ## streamName: the name of the stream in redis
   ## codec: 'json' when there are non-java consumers, 'java' for java consumers only
@@ -1086,6 +1095,7 @@ inference:
     maxGenerateBatchDeadline: 300s
     maxBatchItems: 10000
     maxStatusJobIds: 1000
+    maxStatusRunIds: 1000
   retry:
     maxRetries: 2
     baseBackoff: 100ms
@@ -1093,6 +1103,13 @@ inference:
   realtime:
     decideDeadline: 5s
     decideMargin: 1s
+
+aiLabels:
+  # Same values as config.yml's aiLabels block; see it for what each key means. Only the keys without a Java default.
+  #  Default: 8589934592 (8 GiB)
+  #  Description: Each render query's max_memory_usage on ClickHouse, in bytes. One row's read reads its whole
+  #  granule, so this must cover the largest granule's input column
+  renderMaxMemoryUsage: 8589934592
 
 topics:
   # Same values as config.yml's topics block; see it for what each key means.
@@ -1148,7 +1165,6 @@ topics:
       maxThreads: 2
       priority: 100
       maxBlockSize: 1024
-      countSlice: 1d
   discovery:
     backfillMaxWait: 72h
     timedOutShare: 0.99
@@ -1309,8 +1325,9 @@ serviceToggles:
   # Description: Whether or not the backend runs guardrails itself
   guardrailsValidationsEnabled: "false"
   # Default: false
-  # Description: Whether or not workspaces can train their own guardrail models
-  guardrailsTrainingEnabled: "false"
+  # Description: Whether or not workspaces fine-tune their own guardrail models: the guardrail models API, their training runs on opik-inference, and the policy rules and checks that name a model. Needs guardrailsValidationsEnabled
+  # Off, as config.yml defaults it; a test that needs it on sets serviceToggles.guardrailsFineTuningEnabled in its config
+  guardrailsFineTuningEnabled: "false"
   # Default: false
   # Description: Whether or not to enable the trace thread Python evaluator
   traceThreadPythonEvaluatorEnabled: "false"
@@ -1646,6 +1663,18 @@ optimizationStalledReaper:
 environment:
   # Low ceiling for tests so cap-related scenarios don't need to insert many environments.
   maxPerWorkspace: 5
+  # Default: 10
+  # Description: Trace batches one pod auto-creates environments for at once. A batch over the cap skips auto-create
+  #   and logs a warning; the next batch with the same name creates it.
+  autoCreateConcurrency: 10
+  # Default: 2s
+  # Description: How long auto-create waits for the workspace's create lock before it skips the batch. Between 100ms
+  #   and 1m.
+  autoCreateLockWait: 2s
+  # Default: 10s
+  # Description: How long auto-create holds the workspace's create lock at most. Between 100ms and 5m. One insert of
+  #   the new names takes milliseconds.
+  autoCreateLockLease: 10s
 
 annotationQueueRouting:
   # Mechanics only. Whether the feature runs at all is serviceToggles.annotationQueueAutomationEnabled.
@@ -1690,6 +1719,9 @@ annotationQueueRouting:
   # Description: Maximum number of buffer members read per page when flushing, and therefore the most entities one
   #   stream message can carry (100-5000)
   jobBatchSize: 1000
+  # Default: 4
+  # Description: Automation filter searches one routing message runs at once (1-16)
+  searchConcurrency: 4
   # Default: 1s
   # Description: How often to poll Redis for new routing work. Together with consumerBatchSize and
   #   claimIntervalRatio this sets the throughput ceiling: new messages per second per replica is about
@@ -1718,9 +1750,112 @@ annotationQueueRouting:
   # Description: Number of entries trimmed at a time when the stream exceeds streamMaxLen
   streamTrimLimit: 1000
 
+# Guardrail checks the backend runs on opik-inference (url and credential: inference). Thresholds are
+# server-side only; the validations endpoint rejects a threshold sent by the caller.
+guardrails:
+  # Default: 0.5
+  # Description: The threshold of a PII class missing from piiClassThresholds
+  piiThreshold: 0.5
+  # Description: Each PII class's threshold, evaluated with its question. A PII check fails when a selected class
+  # scores at or above its own, or when a pattern finds its value without asking. Tuned with the questions and
+  # patterns on public datasets: see GuardrailQuestions.PII_QUESTIONS
+  piiClassThresholds:
+    # Default: 0.65
+    PERSON: 0.65
+    # Default: 0.8
+    EMAIL_ADDRESS: 0.8
+    # Default: 0.49
+    PHONE_NUMBER: 0.49
+    # Default: 0.34
+    LOCATION: 0.34
+    # Default: 0.59
+    CREDIT_CARD: 0.59
+    # Default: 0.8
+    IP_ADDRESS: 0.8
+    # Default: 0.8
+    URL: 0.8
+    # Default: 0.34
+    MEDICAL_LICENSE: 0.34
+    # Default: 0.4
+    BANK_ACCOUNT: 0.4
+    # Default: 0.8
+    IBAN_CODE: 0.8
+    # Default: 0.3
+    GOVERNMENT_ID: 0.3
+    # Default: 0.65
+    CRYPTO: 0.65
+    # Default: 0.7
+    NRP: 0.7
+  # Default: 0.3
+  # Description: A topic counts as matched when its probability is at or above this
+  topicThreshold: 0.3
+  # Default: 0.4
+  # Description: A prompt injection check fails when the probability is at or above this
+  promptInjectionThreshold: 0.4
+  # Default: 0.5
+  # Description: A custom classifier check fails at this probability of a yes and above, as a PII check does
+  customClassifierThreshold: 0.5
+
+# Training data of the guardrail models a workspace trains (the guardrail models API): the limits a member's JSONL upload
+# is held to. The trainer on opik-inference applies the same rules with caps of its own (20,000 rows and 32 MiB by
+# default) and fails a dataset over them as bad data: keep maxRows and maxFileSizeMb at or under the trainer's.
 guardrailsTrainingDataset:
-  maxFileSizeMb: 50
+  # Default: 10
+  # Description: Largest training data file, in MB
+  maxFileSizeMb: 10
+  # Default: 20
+  # Description: Fewest valid rows a file can train on
   minRows: 20
-  maxRows: 50000
+  # Default: 5000
+  # Description: Most valid rows a file can hold
+  maxRows: 5000
+  # Default: 5
+  # Description: Fewest rows of each label, yes and no
   minRowsPerLabel: 5
+  # Default: 12000
+  # Description: Longest text of a row, in characters (Unicode code points, as Python's len() counts them); at most 100000
   maxTextLength: 12000
+
+# How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsFineTuningEnabled
+guardrailsTraining:
+  # Default: s3Config's bucket
+  # Description: The bucket a training run's dataset lives in, when it is not s3Config's: the one this deployment's
+  #   opik-inference admits through its training_s3_prefixes. Same region and credentials as s3Config. Fixed for the
+  #   deployment's lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing
+  #   either leaves the datasets of existing runs behind
+  bucket: ''
+  # Default: guardrails/
+  # Description: The key prefix, in that bucket, of a training run's dataset, which this side writes at
+  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit; opik-inference reads it through this
+  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>. The adapter a run trains is opik-inference's own
+  storagePrefix: guardrails/
+  # Default: 30s
+  # Description: How often the runs in flight are polled on opik-inference, one replica at a time
+  pollInterval: 30s
+  # Default: 30s
+  # Description: How long after startup the first poll runs
+  # Tests poll through the service, which waits for nothing: 0s, unlike config.yml's 30s.
+  startupDelay: 0s
+  # Default: 25s
+  # Description: How long the poll holds its lock; below pollInterval, so the next poll is never skipped
+  lockDuration: 25s
+  # Default: 2m
+  # Description: How long a run opik-inference does not report is left alone, counted from the row's last write, before
+  #   a QUEUED one is submitted again and a RUNNING one is failed as lost; at least three pollIntervals
+  lostGracePeriod: 2m
+  # Default: 3d
+  # Description: How long a QUEUED run opik-inference has not accepted (every submit refused, or unanswered in time) is
+  #   submitted again, counted from the run's creation, before it is failed as not accepted; at least lostGracePeriod.
+  #   A run opik-inference accepted and holds in its own queue is not subject to it
+  acceptDeadline: 3d
+  # Default: 20s
+  # Description: The deadline of each call to opik-inference about a run (submit, status, cancel), retries included
+  callDeadline: 20s
+  # Default: 2
+  # Description: How many attempts one training gets: a run that fails with retryable true is trained again as a new
+  #   attempt, on the same dataset, until this many were made
+  maxAttempts: 2
+  # Default: true
+  # Description: The poll job's kill switch; runs are still submitted on create and retrain
+  # Tests poll through the service; the job is not scheduled: false, unlike config.yml's true.
+  pollEnabled: false

@@ -2,7 +2,28 @@ import logging
 
 import sentry_sdk.integrations.logging
 
+from . import sentry_scope
+
 LOGGER = logging.getLogger(__name__)
+
+
+class _OpikScopeHandlerMixin(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        with sentry_scope.reporting_scope() as can_report:
+            if can_report:
+                super().emit(record)
+
+
+class _EventHandler(
+    _OpikScopeHandlerMixin, sentry_sdk.integrations.logging.EventHandler
+):
+    pass
+
+
+class _BreadcrumbHandler(
+    _OpikScopeHandlerMixin, sentry_sdk.integrations.logging.BreadcrumbHandler
+):
+    pass
 
 
 def setup_sentry_error_handlers(logger: logging.Logger) -> None:
@@ -11,12 +32,10 @@ def setup_sentry_error_handlers(logger: logging.Logger) -> None:
     for error tracking. This is safe to call even if Sentry is not setup.
     """
     # This handler sends log messages as errors to Sentry
-    error_handler = sentry_sdk.integrations.logging.EventHandler(logging.WARNING)
+    error_handler = _EventHandler(logging.WARNING)
 
     # This handler track info log message which are sent as breadcrumbs when an error happens
-    breadcrumbs_handler = sentry_sdk.integrations.logging.BreadcrumbHandler(
-        logging.INFO
-    )
+    breadcrumbs_handler = _BreadcrumbHandler(logging.INFO)
 
     _add_singleton_logging_handler(logger, error_handler)
     _add_singleton_logging_handler(logger, breadcrumbs_handler)

@@ -1,5 +1,6 @@
 package com.comet.opik.domain.ailabels;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.InstantToUUIDMapper;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
@@ -84,7 +85,7 @@ class AiLabelRendererClickHouseTest {
 
     private final Random random = new Random(20261015);
     private final AiLabelRenderFixtures fixtures = new AiLabelRenderFixtures(20261015, true);
-    private final AiLabelsConfig config = new AiLabelsConfig();
+    private final AiLabelsConfig config = TestConfigUtils.loadConfigTest().getAiLabels();
 
     private TransactionTemplateAsync template;
     private final Map<UUID, TraceRow> expectedTraces = new LinkedHashMap<>();
@@ -406,6 +407,7 @@ class AiLabelRendererClickHouseTest {
             case RenderOutcome.Rendered rendered -> rendered.compactionLevel() + "\n" + rendered.bytes() + "\n"
                     + AiLabelRenderer.canonicalJson(rendered.state());
             case RenderOutcome.OverBudget overBudget -> "over_budget\n" + overBudget.bytes();
+            case RenderOutcome.Skipped skipped -> "skipped\n" + skipped.reason().getValue();
         };
     }
 
@@ -425,7 +427,7 @@ class AiLabelRendererClickHouseTest {
                 .collectList())
                 .block();
 
-        assertThat(settings).containsExactly(List.of("2", "100", "2147483648", "20"));
+        assertThat(settings).containsExactly(List.of("2", "100", "8589934592", "20"));
     }
 
     /** Into the successor before the traces cutover ({@code traces_local_v2}), into its shard after. */

@@ -10,9 +10,11 @@ import {
   AGENT_ONBOARDING_KEY,
   AGENT_ONBOARDING_STEPS,
   AgentOnboardingState,
+} from "@/v2/pages/GetStartedPage/AgentOnboarding/AgentOnboardingContext";
+import {
   AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY,
   DEFAULT_ONBOARDING_FLOW,
-} from "@/v2/pages/GetStartedPage/AgentOnboarding/AgentOnboardingContext";
+} from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 
 export type DemoProjectVerdict = {
   isDemoProject: boolean;

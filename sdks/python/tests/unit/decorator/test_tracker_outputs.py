@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import dataclasses
 import functools
 import gc
@@ -3108,6 +3109,135 @@ def test_track__generator_still_alive_at_exit__closed_by_exit_hook(fake_backend)
     tracker.flush_tracker()
     assert len(fake_backend.trace_trees) == 1
     assert_equal(_expected_generator_trace("yielded-1"), fake_backend.trace_trees[0])
+
+
+def test_track__generator_used_as_context_manager__body_raises__error_propagated_and_recorded_on_span(
+    fake_backend,
+):
+    # `contextlib.contextmanager` delivers an error raised in the `with` body
+    # through `generator.throw()`, so the wrapper must offer it, as a generator
+    # does. Without it the user's error was replaced by an AttributeError, their
+    # cleanup only ran when the wrapper was garbage-collected, and the span was
+    # reported as a success.
+    cleaned_up = []
+
+    @contextlib.contextmanager
+    @tracker.track
+    def f(x):
+        try:
+            yield "yielded-1"
+        finally:
+            cleaned_up.append("closed")
+
+    with pytest.raises(ValueError, match="with-body failed"):
+        with f("generator-input"):
+            raise ValueError("with-body failed")
+
+    assert cleaned_up == ["closed"]
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.error_info["exception_type"] == "ValueError"
+    assert trace_tree.error_info["message"] == "with-body failed"
+    assert trace_tree.spans[0].error_info["exception_type"] == "ValueError"
+
+
+@pytest.mark.asyncio
+async def test_track__async_generator_used_as_context_manager__body_raises__error_propagated_and_recorded_on_span(
+    fake_backend,
+):
+    # The async half: `contextlib.asynccontextmanager` uses `athrow()`.
+    cleaned_up = []
+
+    @contextlib.asynccontextmanager
+    @tracker.track
+    async def f(x):
+        try:
+            yield "yielded-1"
+        finally:
+            cleaned_up.append("closed")
+
+    with pytest.raises(ValueError, match="with-body failed"):
+        async with f("generator-input"):
+            raise ValueError("with-body failed")
+
+    assert cleaned_up == ["closed"]
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.error_info["exception_type"] == "ValueError"
+    assert trace_tree.error_info["message"] == "with-body failed"
+    assert trace_tree.spans[0].error_info["exception_type"] == "ValueError"
+
+
+def test_track__generator_used_as_context_manager__generator_handles_body_error__error_suppressed_and_span_succeeds(
+    fake_backend,
+):
+    # A context manager that handles the error suppresses it, as it would untracked.
+    @contextlib.contextmanager
+    @tracker.track
+    def f(x):
+        try:
+            yield "yielded-1"
+        except ValueError:
+            pass
+
+    with f("generator-input"):
+        raise ValueError("with-body failed")
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(_expected_generator_trace("yielded-1"), fake_backend.trace_trees[0])
+
+
+def test_track__generator_send__value_delivered_to_generator_and_yields_recorded(
+    fake_backend,
+):
+    @tracker.track
+    def f(x):
+        received = yield "yielded-1"
+        yield f" {received}"
+
+    generator = f("generator-input")
+    assert next(generator) == "yielded-1"
+    assert generator.send("yielded-2") == " yielded-2"
+    with pytest.raises(StopIteration):
+        next(generator)
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace("yielded-1 yielded-2"), fake_backend.trace_trees[0]
+    )
+
+
+@pytest.mark.asyncio
+async def test_track__async_generator_asend__value_delivered_to_generator_and_yields_recorded(
+    fake_backend,
+):
+    @tracker.track
+    async def f(x):
+        received = yield "yielded-1"
+        yield f" {received}"
+
+    generator = f("generator-input")
+    assert await generator.__anext__() == "yielded-1"
+    assert await generator.asend("yielded-2") == " yielded-2"
+    with pytest.raises(StopAsyncIteration):
+        await generator.__anext__()
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace("yielded-1 yielded-2"), fake_backend.trace_trees[0]
+    )
 
 
 def test_track__slots_dataclass_input_and_output__encoded_as_dicts(fake_backend):
