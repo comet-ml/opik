@@ -72,6 +72,7 @@ import OlliePage from "@/v2/pages/OlliePage/OlliePage";
 import ProjectHomePage from "@/v2/pages/ProjectHomePage/ProjectHomePage";
 import TracesTabRedirect from "@/v2/redirect/TracesTabRedirect";
 import ProjectDashboardsPage from "@/v2/pages/ProjectDashboardsPage/ProjectDashboardsPage";
+import { installBrowserBackGuard } from "@/lib/browserBackGuard";
 
 const TanStackRouterDevtools =
   process.env.NODE_ENV === "production"
@@ -748,6 +749,8 @@ const routeTree = rootRoute.addChildren([
     ]),
   ]),
 ]);
+
+installBrowserBackGuard();
 
 export const router = createRouter({
   basepath: import.meta.env.VITE_BASE_URL || "/",

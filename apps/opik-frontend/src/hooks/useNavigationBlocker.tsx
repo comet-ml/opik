@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type JSX } from "react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { useBlocker } from "@tanstack/react-router";
 import isFunction from "lodash/isFunction";
 import {
@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/ui/dialog";
 import { Button } from "@/ui/button";
+import { holdBrowserBack, releaseBrowserBack } from "@/lib/browserBackGuard";
 
 export interface UseNavigationBlockerOptions {
   condition: boolean;
@@ -19,6 +20,8 @@ export interface UseNavigationBlockerOptions {
   cancelText?: string;
   onSaveAndLeave?: (proceed: () => void, cancel: () => void) => void;
   saveAndLeaveText?: string;
+  onLeave?: () => void;
+  blockBrowserHistory?: boolean;
 }
 
 export interface UseNavigationBlockerResult {
@@ -33,8 +36,11 @@ const useNavigationBlocker = ({
   cancelText = "Stay",
   onSaveAndLeave,
   saveAndLeaveText = "Save and leave",
+  onLeave,
+  blockBrowserHistory = false,
 }: UseNavigationBlockerOptions): UseNavigationBlockerResult => {
   const [showDialog, setShowDialog] = useState(false);
+  const isBrowserPopHeld = useRef(false);
 
   const { proceed, reset, status } = useBlocker({
     condition,
@@ -61,17 +67,38 @@ const useNavigationBlocker = ({
     };
   }, [condition]);
 
+  useEffect(() => {
+    if (!condition || !blockBrowserHistory) return;
+
+    const href = window.location.href;
+    const state = window.history.state;
+    return holdBrowserBack(() => {
+      // The router never saw this Back, so the entry goes back through
+      // History.prototype: the router's patched window.history.pushState would
+      // start a load inside popstate, which React renders eagerly.
+      History.prototype.pushState.call(window.history, state, "", href);
+      isBrowserPopHeld.current = true;
+      setShowDialog(true);
+    });
+  }, [condition, blockBrowserHistory]);
+
   const handleConfirmNavigation = useCallback(() => {
     setShowDialog(false);
+    onLeave?.();
     if (status === "blocked") {
       proceed();
     }
-  }, [status, proceed]);
+    if (isBrowserPopHeld.current) {
+      isBrowserPopHeld.current = false;
+      releaseBrowserBack();
+    }
+  }, [status, proceed, onLeave]);
 
   const handleCancelNavigation = useCallback(() => {
     if (status === "blocked") {
       reset();
     }
+    isBrowserPopHeld.current = false;
     setShowDialog(false);
   }, [status, reset]);
 

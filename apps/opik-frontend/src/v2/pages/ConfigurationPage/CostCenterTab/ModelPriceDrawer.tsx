@@ -20,6 +20,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import SelectBox from "@/shared/SelectBox/SelectBox";
 import Autocomplete from "@/shared/Autocomplete/Autocomplete";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
+import useNavigationBlocker from "@/hooks/useNavigationBlocker";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import ColoredTag from "@/shared/ColoredTag/ColoredTag";
 import ExplainerIcon from "@/shared/ExplainerIcon/ExplainerIcon";
@@ -118,6 +119,12 @@ const ALIAS_TARGET_EMPTY_MESSAGE =
   "Not in the list. Saving checks that this model has a price.";
 const SPANS_OWN_PROVIDER_LABEL = "The span's own provider";
 const MAX_MODEL_SUGGESTIONS = 50;
+
+const DISCARD_TITLE = "Discard your changes?";
+const DISCARD_DESCRIPTION =
+  "The prices and note you changed here aren't saved yet.";
+const DISCARD_CONFIRM = "Discard";
+const DISCARD_CANCEL = "Keep editing";
 
 const PROVIDER_LABEL_ID = "model-price-provider";
 const MODEL_LABEL_ID = "model-price-model";
@@ -404,6 +411,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const requestClose = () => leave(() => setOpen(false));
   useEffect(() => {
     closeRef.current = requestClose;
+  });
+  const { DialogComponent: navigationBlockerDialog } = useNavigationBlocker({
+    condition: isDirty && canEdit,
+    title: DISCARD_TITLE,
+    description: DISCARD_DESCRIPTION,
+    confirmText: DISCARD_CONFIRM,
+    cancelText: DISCARD_CANCEL,
+    onLeave: () => setOpen(false),
+    blockBrowserHistory: true,
   });
 
   const updateLine = (id: number, changes: Partial<Line>) => {
@@ -1186,12 +1202,13 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         open={confirming === "discard"}
         setOpen={(next) => !next && setConfirming(undefined)}
         onConfirm={() => afterDiscard.current()}
-        title="Discard your changes?"
-        description="The prices and note you changed here aren't saved yet."
-        confirmText="Discard"
-        cancelText="Keep editing"
+        title={DISCARD_TITLE}
+        description={DISCARD_DESCRIPTION}
+        confirmText={DISCARD_CONFIRM}
+        cancelText={DISCARD_CANCEL}
         confirmButtonVariant="destructive"
       />
+      {navigationBlockerDialog}
       <ConfirmDialog
         open={confirming === "remove"}
         setOpen={(next) => !next && setConfirming(undefined)}
