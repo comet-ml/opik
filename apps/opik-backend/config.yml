@@ -2464,7 +2464,8 @@ webhook:
     # Description: Time-to-live for debouncing buckets in Redis
     bucketTtl: ${WEBHOOK_DEBOUNCING_BUCKET_TTL:-3m}
     # Default: 5s
-    # Description: Interval between alert job executions, which check for buckets ready to be sent
+    # Description: Interval between alert job executions, which check for buckets ready to be sent. From 1s to 1m,
+    # and windowSize plus this interval must be less than bucketTtl
     alertJobInterval: ${WEBHOOK_DEBOUNCING_ALERT_JOB_INTERVAL:-5s}
     # Default: 4s
     # Description: Timeout for alert job execution

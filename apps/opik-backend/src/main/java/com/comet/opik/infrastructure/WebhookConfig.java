@@ -12,6 +12,7 @@ import io.dropwizard.validation.MaxDuration;
 import io.dropwizard.validation.MinDataSize;
 import io.dropwizard.validation.MinDuration;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -97,7 +98,7 @@ public class WebhookConfig implements StreamConfiguration {
 
     // Debouncing configuration
     @Valid @JsonProperty
-    private DebouncingConfig debouncing = new DebouncingConfig();
+    @NotNull private DebouncingConfig debouncing = new DebouncingConfig();
 
     // Metrics alert job configuration
     @Valid @JsonProperty
@@ -152,6 +153,13 @@ public class WebhookConfig implements StreamConfiguration {
         @Valid @JsonProperty
         @MaxDuration(value = 500, unit = TimeUnit.MILLISECONDS)
         private Duration alertJobLockWaitTimeout = Duration.milliseconds(100);
+
+        /** The job must run between a bucket becoming ready and its expiry, or the bucket expires unsent. */
+        @JsonIgnore
+        @AssertTrue(message = "webhook.debouncing.windowSize plus alertJobInterval must be less than bucketTtl") public boolean isAlertJobIntervalValid() {
+            return windowSize == null || alertJobInterval == null || bucketTtl == null
+                    || windowSize.toMilliseconds() + alertJobInterval.toMilliseconds() < bucketTtl.toMilliseconds();
+        }
     }
 
     /**

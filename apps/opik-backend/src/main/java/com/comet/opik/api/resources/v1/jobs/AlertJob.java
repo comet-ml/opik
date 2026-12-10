@@ -27,7 +27,8 @@ import static com.comet.opik.infrastructure.lock.LockService.Lock;
  * Scheduled job responsible for managing alert buckets and triggering webhooks.
  *
  * This job:
- * 1. Checks alert buckets in Redis at the interval set in {@code webhook.debouncing.alertJobInterval}
+ * 1. Checks alert buckets in Redis at the interval set in {@code webhook.debouncing.alertJobInterval}; it is
+ *    scheduled programmatically in OpikGuiceyLifecycleEventListener
  * 2. For buckets that have passed the debouncing window:
  *    - Retrieves alert configuration
  *    - Creates consolidated webhook event
