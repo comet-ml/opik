@@ -60,12 +60,9 @@ public class OpenTelemetryMapper {
      * @param otelSpan        an OpenTelemetry Span
      * @param opikTraceId     the Opik UUID to be used for this span
      * @param integrationName the detected (if any) integration name
-     * @param scopeName       the instrumentation scope name of the span (may be null), which decides scope-specific
-     *                        mapping (e.g. agentgateway's unmapped attributes go to metadata)
      * @return a converted Opik Span
      */
-    public static com.comet.opik.api.Span toOpikSpan(Span otelSpan, UUID opikTraceId, String integrationName,
-            String scopeName) {
+    public static com.comet.opik.api.Span toOpikSpan(Span otelSpan, UUID opikTraceId, String integrationName) {
         var traceTimestamp = extractTimestampFromUUIDv7(opikTraceId);
 
         var startTimeMs = Duration.ofNanos(otelSpan.getStartTimeUnixNano()).toMillis();
@@ -123,7 +120,7 @@ public class OpenTelemetryMapper {
 
         List<Span.Event> events = otelSpan.getEventsList();
         enrichSpanWithAttributes(spanBuilder, otelSpan.getAttributesList(), integrationName, events,
-                otelSpan.getName(), scopeName);
+                otelSpan.getName());
 
         extractErrorInfo(otelSpan).ifPresent(spanBuilder::errorInfo);
 
@@ -140,7 +137,7 @@ public class OpenTelemetryMapper {
      */
     public static void enrichSpanWithAttributes(SpanBuilder spanBuilder, List<KeyValue> attributes,
             String integrationName, List<Span.Event> events) {
-        enrichSpanWithAttributes(spanBuilder, attributes, integrationName, events, null, null);
+        enrichSpanWithAttributes(spanBuilder, attributes, integrationName, events, null);
     }
 
     private static final String CLAUDE_CODE_LLM_SPAN = "claude_code.llm_request";
@@ -174,14 +171,13 @@ public class OpenTelemetryMapper {
 
     /**
      * Same as {@link #enrichSpanWithAttributes(SpanBuilder, List, String, List)} but with the OTEL
-     * span name and instrumentation scope, used for per-span routing (e.g. Claude Code's {@code new_context} maps to
-     * input only on {@code claude_code.llm_request} spans, and agentgateway's unmapped attributes go to metadata).
+     * span name, used for span-name-aware routing (e.g. Claude Code's {@code new_context} maps to
+     * input only on {@code claude_code.llm_request} spans).
      *
-     * @param spanName  the OTEL span name (may be null)
-     * @param scopeName the instrumentation scope name of the span (may be null)
+     * @param spanName the OTEL span name (may be null)
      */
     public static void enrichSpanWithAttributes(SpanBuilder spanBuilder, List<KeyValue> attributes,
-            String integrationName, List<Span.Event> events, String spanName, String scopeName) {
+            String integrationName, List<Span.Event> events, String spanName) {
         Map<String, Integer> usage = new HashMap<>();
         ObjectNode input = JsonUtils.createObjectNode();
         ObjectNode output = JsonUtils.createObjectNode();
@@ -196,7 +192,10 @@ public class OpenTelemetryMapper {
         boolean isClaudeCode = OpenTelemetryMappingRuleFactory.isClaudeCodeSpan(spanName);
         // agentgateway adds its routing and HTTP attributes (gateway, route, http.*, url.*) to every span; they
         // describe the proxy, not the LLM call, so the input holds only the explicitly mapped prompt attributes.
-        boolean isAgentgateway = OpenTelemetryMappingRuleFactory.isAgentgatewayScope(scopeName);
+        // The scope comes from the opik.metadata.otel.scope.name attribute that the service puts on every span.
+        boolean isAgentgateway = extractStringAttribute(attributes, OPIK_METADATA_PREFIX + OTEL_SCOPE_NAME_ATTR)
+                .filter(OpenTelemetryMappingRuleFactory::isAgentgatewayScope)
+                .isPresent();
         ObjectNode defaultBucket = isClaudeCode || isAgentgateway ? metadata : input;
 
         // Hold model and provider until the attribute loop completes so we can apply
