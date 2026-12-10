@@ -9,15 +9,12 @@ import com.comet.opik.infrastructure.db.HasValue;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import com.comet.opik.infrastructure.redis.RedisErrors;
 import com.comet.opik.utils.RetryUtils;
-import com.google.inject.OutOfScopeException;
-import com.google.inject.ProvisionException;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
 import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.Meter;
-import jakarta.inject.Provider;
 import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.ProcessingException;
 import jakarta.ws.rs.ServiceUnavailableException;
@@ -81,7 +78,6 @@ class RemoteOrganizationResolver implements OrganizationResolver {
             @NonNull CometCredentials credentials) {
     }
 
-    private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull WorkspaceOrganizationClient client;
     private final @NonNull WorkspaceOrganizationCache cache;
     private final boolean organizationIdLookupEnabled;
@@ -152,20 +148,20 @@ class RemoteOrganizationResolver implements OrganizationResolver {
 
     @Override
     public Mono<String> requireOrganizationAdmin() {
-        return Mono.defer(() -> {
-            var caller = currentRequest()
-                    .filter(context -> context.getCometCredentials() != null)
-                    .filter(context -> StringUtils.isNoneBlank(context.getWorkspaceId(), context.getWorkspaceName()));
-            if (caller.isEmpty()) {
+        return Mono.deferContextual(ctx -> {
+            String workspaceId = ctx.getOrDefault(RequestContext.WORKSPACE_ID, null);
+            String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, null);
+            Optional<CometCredentials> credentials = ctx.getOrEmpty(RequestContext.COMET_CREDENTIALS);
+            if (credentials.isEmpty() || !StringUtils.isNoneBlank(workspaceId, workspaceName)) {
+                log.warn("Organization admin check without a caller in the context, so there is no caller to check");
                 return Mono.error(() -> new ForbiddenException(UNKNOWN_ORGANIZATION));
             }
-            var context = caller.get();
-            return client.fetch(context.getCometCredentials(), context.getWorkspaceName())
+            return client.fetch(credentials.get(), workspaceName)
                     .onErrorMap(error -> {
-                        logCometFailed(ADMIN_CHECK, context.getWorkspaceId(), error);
+                        logCometFailed(ADMIN_CHECK, workspaceId, error);
                         return new ServiceUnavailableException(ADMIN_CHECK_FAILED);
                     })
-                    .flatMap(lookup -> remember(context.getWorkspaceId(), lookup).thenReturn(lookup))
+                    .flatMap(lookup -> remember(workspaceId, lookup).thenReturn(lookup))
                     .flatMap(lookup -> switch (lookup) {
                         case Found found when found.isOrganizationAdmin() -> Mono.just(found.organizationId());
                         case Found found -> Mono.error(new ForbiddenException(NOT_ORGANIZATION_ADMIN));
@@ -375,14 +371,5 @@ class RemoteOrganizationResolver implements OrganizationResolver {
             case Denied denied -> Mono.<Void>empty();
         };
         return orOnRedisError(save, null, "save organization", workspaceId);
-    }
-
-    private Optional<RequestContext> currentRequest() {
-        try {
-            return Optional.of(requestContext.get());
-        } catch (OutOfScopeException | ProvisionException notInARequest) {
-            log.warn("Organization admin check outside a request, so there is no caller to check", notInARequest);
-            return Optional.empty();
-        }
     }
 }

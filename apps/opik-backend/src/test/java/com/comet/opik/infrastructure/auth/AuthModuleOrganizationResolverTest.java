@@ -43,8 +43,8 @@ class AuthModuleOrganizationResolverTest {
     @MethodSource("authentication")
     void organizationResolverFollowsAuthentication(String name, AuthenticationConfig config,
             Class<? extends OrganizationResolver> expectedType, List<String> expectedOrganizationIds) {
-        var resolver = authModule.organizationResolver(config, featureFlags(true), RequestContext::new,
-                retriableHttpClient, redissonClient);
+        var resolver = authModule.organizationResolver(config, featureFlags(true), retriableHttpClient,
+                redissonClient);
 
         assertThat(resolver).isExactlyInstanceOf(expectedType);
         StepVerifier.create(resolver.organizationId())
@@ -62,7 +62,7 @@ class AuthModuleOrganizationResolverTest {
                 .cometCredentials(CometCredentials.apiKey(UUID.randomUUID().toString()))
                 .build();
 
-        var resolver = authModule.organizationResolver(enabledAuthentication(), featureFlags(false), () -> request,
+        var resolver = authModule.organizationResolver(enabledAuthentication(), featureFlags(false),
                 retriableHttpClient, redissonClient);
 
         StepVerifier.create(resolver.organizationId()
