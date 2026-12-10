@@ -305,4 +305,42 @@ class CostServicePriceTest {
         assertThat(priced.cost()).isEqualByComparingTo("0");
         assertThat(priced.source()).isEqualTo(CostSource.NONE);
     }
+
+    private static Stream<Arguments> cacheUsageWithoutAProvider() {
+        return Stream.of(
+                Arguments.of("OpenAI cached tokens", null,
+                        Map.of("prompt_tokens", 1000, "prompt_tokens_details.cached_tokens", 400,
+                                "completion_tokens", 100),
+                        "20"),
+                Arguments.of("Anthropic-style cache read and write", null,
+                        Map.of("prompt_tokens", 1000, "cache_read_input_tokens", 200,
+                                "cache_creation_input_tokens", 300, "completion_tokens", 100),
+                        "25"),
+                Arguments.of("OpenRouter's cache read and write in the prompt details", "",
+                        Map.of("prompt_tokens", 1000, "prompt_tokens_details.cached_tokens", 200,
+                                "prompt_tokens_details.cache_write_tokens", 300, "completion_tokens", 100),
+                        "25"),
+                Arguments.of("no cache", null, Map.of("prompt_tokens", 1000, "completion_tokens", 100), "12"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("cacheUsageWithoutAProvider")
+    void priceOfASpanWithoutAProviderBillsItsCacheAtTheRowsCacheRates(String description, String provider,
+            Map<String, Integer> usage, String expectedCost) {
+        String model = customName();
+        var row = CustomModelPrice.builder()
+                .modelName(model)
+                .provider(CustomModelPrice.ANY_PROVIDER)
+                .kind(CustomModelPrice.Kind.FIXED)
+                .inputPerMillion(new BigDecimal("10000"))
+                .outputPerMillion(new BigDecimal("20000"))
+                .cacheReadPerMillion(new BigDecimal("30000"))
+                .cacheWritePerMillion(new BigDecimal("40000"))
+                .build();
+
+        var priced = CostService.price(model, provider, usage, null, layers(row));
+
+        assertThat(priced.cost()).isEqualByComparingTo(expectedCost);
+        assertThat(priced.source()).isEqualTo(CostSource.ORGANIZATION);
+    }
 }
