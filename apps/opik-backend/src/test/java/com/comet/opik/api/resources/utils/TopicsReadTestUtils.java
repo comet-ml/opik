@@ -99,9 +99,11 @@ public class TopicsReadTestUtils {
                 .toList();
         traceClient.batchCreateTraces(traces, caller.apiKey(), caller.workspaceName());
         // After the cut-over the API writes through the Distributed traces table, which ships rows in the background
-        // (prefer_localhost_replica = 0 in users.xml): wait until each trace reads back.
+        // (prefer_localhost_replica = 0 in users.xml): wait until each trace reads back. Read at once, as the batch
+        // ships together: once the first trace reads back, the others mostly do too.
         return traces.stream()
-                .map(trace -> Awaitility.await().atMost(10, TimeUnit.SECONDS).pollInterval(100, TimeUnit.MILLISECONDS)
+                .map(trace -> Awaitility.await().atMost(10, TimeUnit.SECONDS).pollDelay(Duration.ZERO)
+                        .pollInterval(100, TimeUnit.MILLISECONDS)
                         .ignoreExceptions()
                         .until(() -> traceClient.getById(trace.id(), caller.workspaceName(), caller.apiKey()),
                                 read -> read.createdAt() != null))
