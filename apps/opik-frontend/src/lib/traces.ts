@@ -480,6 +480,8 @@ const prettifyOpenClawMessageLogic = (
   return undefined;
 };
 
+const OTEL_PROMPT_KEY = "gen_ai.prompt";
+
 const prettifyCustomMessagingLogic = (
   message: object | string | undefined,
   config: PrettifyMessageConfig,
@@ -487,8 +489,12 @@ const prettifyCustomMessagingLogic = (
   if (!isObject(message)) return undefined;
 
   if (config.type === "input") {
-    if ("prompt" in message && isArray(message.prompt)) {
-      const userMessages = message.prompt.filter(
+    for (const prompt of [
+      get(message, "prompt"),
+      get(message, [OTEL_PROMPT_KEY]),
+    ]) {
+      if (!isArray(prompt)) continue;
+      const userMessages = prompt.filter(
         (m) =>
           isObject(m) &&
           "role" in m &&
