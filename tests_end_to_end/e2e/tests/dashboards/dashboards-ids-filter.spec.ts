@@ -55,12 +55,16 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: JSON.stringify(requested.map((d) => d.id)),
         });
 
-        expect(res.status).toBe(200);
+        expect(res.status, `the ids filter is accepted: ${res.message}`).toBe(200);
         // Workspace-wide read, deliberately unscoped by name: `total` is the
         // field that moves if the filter was dropped, and the three seeded
         // dashboards the filter did not name are the rows that would show up.
-        expect(res.total).toBe(requested.length);
-        expect([...res.ids].sort()).toEqual(requestedIds);
+        expect(
+          res.total,
+          'the envelope counts only the named dashboards — a total above this is the filter ' +
+            'having been accepted and then not applied',
+        ).toBe(requested.length);
+        expect([...res.ids].sort(), 'and the rows are exactly the ones named').toEqual(requestedIds);
       });
 
       await test.step('An empty ids array returns nothing, not the whole workspace', async () => {
@@ -69,9 +73,15 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: '[]',
         });
 
-        expect(res.status).toBe(200);
-        expect(res.total).toBe(0);
-        expect(res.ids).toEqual([]);
+        expect(res.status, `an empty array is a filter, not a syntax error: ${res.message}`).toBe(
+          200,
+        );
+        expect(
+          res.total,
+          'an empty ids array names no dashboard, so it must answer none — falling back to the ' +
+            'unfiltered workspace is the shape this whole spec exists to catch',
+        ).toBe(0);
+        expect(res.ids, 'and no rows come back with it').toEqual([]);
       });
 
       await test.step('Without the parameter the same read still sees all five', async () => {
@@ -83,9 +93,15 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           name: testNamespace,
         });
 
-        expect(res.status).toBe(200);
-        expect(res.total).toBe(IDS_FILTER_DASHBOARD_COUNT);
-        expect([...res.ids].sort()).toEqual([...all.map((d) => d.id)].sort());
+        expect(res.status, `the name-scoped read is accepted: ${res.message}`).toBe(200);
+        expect(
+          res.total,
+          'all five seeded dashboards are still there — without this the empty-array answer ' +
+            'above would also be satisfied by a collection that had nothing in it',
+        ).toBe(IDS_FILTER_DASHBOARD_COUNT);
+        expect([...res.ids].sort(), 'and they are this run’s own five').toEqual(
+          [...all.map((d) => d.id)].sort(),
+        );
       });
     },
   );
@@ -105,9 +121,13 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           name: excluded.name,
         });
 
-        expect(res.status).toBe(200);
-        expect(res.total).toBe(1);
-        expect(res.ids).toEqual([excluded.id]);
+        expect(res.status, `the name filter is accepted: ${res.message}`).toBe(200);
+        expect(res.total, 'the name picks out one dashboard').toBe(1);
+        expect(
+          res.ids,
+          'and it is the excluded one — the name operand has to discriminate on its own, or ' +
+            'the two zeroes below prove nothing about the AND',
+        ).toEqual([excluded.id]);
       });
 
       await test.step('ids AND a name belonging to another dashboard returns nothing', async () => {
@@ -117,10 +137,13 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           name: excluded.name,
         });
 
-        expect(res.status).toBe(200);
+        expect(res.status, `the combined read is accepted: ${res.message}`).toBe(200);
         // ORed, this would answer 3: the two ids plus the name match.
-        expect(res.total).toBe(0);
-        expect(res.ids).toEqual([]);
+        expect(
+          res.total,
+          'the two operands intersect to nothing — an answer of 3 would mean they were ORed',
+        ).toBe(0);
+        expect(res.ids, 'and no rows come back').toEqual([]);
       });
 
       await test.step('The description filter alone matches exactly the excluded dashboard', async () => {
@@ -129,9 +152,13 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           filters: descriptionContains(excluded.description),
         });
 
-        expect(res.status).toBe(200);
-        expect(res.total).toBe(1);
-        expect(res.ids).toEqual([excluded.id]);
+        expect(res.status, `the description filter is accepted: ${res.message}`).toBe(200);
+        expect(res.total, 'the description picks out one dashboard').toBe(1);
+        expect(
+          res.ids,
+          'and it is the excluded one — the same discriminating control, for the description ' +
+            'operand this time',
+        ).toEqual([excluded.id]);
       });
 
       await test.step('ids AND a description belonging to another dashboard returns nothing', async () => {
@@ -141,9 +168,12 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           filters: descriptionContains(excluded.description),
         });
 
-        expect(res.status).toBe(200);
-        expect(res.total).toBe(0);
-        expect(res.ids).toEqual([]);
+        expect(res.status, `the combined read is accepted: ${res.message}`).toBe(200);
+        expect(
+          res.total,
+          'ids AND description intersect to nothing — an answer of 3 would mean they were ORed',
+        ).toBe(0);
+        expect(res.ids, 'and no rows come back').toEqual([]);
       });
     },
   );
@@ -160,9 +190,17 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: JSON.stringify([...realIds, ...syntheticIds(IDS_CAP + 1 - realIds.length)]),
         });
 
-        expect(res.status).toBe(400);
-        expect(res.message).toMatch(new RegExp(`at most '?${IDS_CAP}'?`));
-        expect(res.message).toContain(String(IDS_CAP + 1));
+        expect(
+          res.status,
+          `one id over the cap must be refused rather than silently truncated or ignored ` +
+            `(answer: ${res.message})`,
+        ).toBe(400);
+        expect(res.message, 'the refusal names the cap a caller has to stay under').toMatch(
+          new RegExp(`at most '?${IDS_CAP}'?`),
+        );
+        expect(res.message, 'and how many were sent, so the caller can see the overshoot').toContain(
+          String(IDS_CAP + 1),
+        );
       });
 
       await test.step(`Exactly ${IDS_CAP} ids are served, so the cap is a maximum and not an exclusive bound`, async () => {
@@ -171,11 +209,17 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: JSON.stringify([...realIds, ...syntheticIds(IDS_CAP - realIds.length)]),
         });
 
-        expect(res.status).toBe(200);
+        expect(res.status, `the boundary itself is served: ${res.message}`).toBe(200);
         // The 97 synthetic ids name nothing, so a full page would mean the
         // filter was discarded once the list got long.
-        expect(res.total).toBe(realIds.length);
-        expect([...res.ids].sort()).toEqual([...realIds].sort());
+        expect(
+          res.total,
+          'only the three real ids resolve — a full page here would mean the filter was ' +
+            'discarded once the list got long',
+        ).toBe(realIds.length);
+        expect([...res.ids].sort(), 'and they are the three that exist').toEqual(
+          [...realIds].sort(),
+        );
       });
 
       await test.step('A value that is not JSON is refused, not treated as no filter', async () => {
@@ -184,8 +228,14 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: 'not-json',
         });
 
-        expect(res.status).toBe(400);
-        expect(res.message).toMatch(/invalid query param/i);
+        expect(
+          res.status,
+          `an unparseable ids value must be refused — a 200 here would list the whole ` +
+            `workspace to a caller who asked for a subset (answer: ${res.message})`,
+        ).toBe(400);
+        expect(res.message, 'and say the parameter is what was wrong').toMatch(
+          /invalid query param/i,
+        );
       });
 
       await test.step('A JSON array of non-ids is refused, not treated as no filter', async () => {
@@ -194,8 +244,14 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: '["nope"]',
         });
 
-        expect(res.status).toBe(400);
-        expect(res.message).toMatch(/invalid query param/i);
+        expect(
+          res.status,
+          `well-formed JSON holding something that is not an id must be refused too, for the ` +
+            `same reason (answer: ${res.message})`,
+        ).toBe(400);
+        expect(res.message, 'and say the parameter is what was wrong').toMatch(
+          /invalid query param/i,
+        );
       });
     },
   );
@@ -212,9 +268,15 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: JSON.stringify(requested.map((v) => v.id)),
         });
 
-        expect(res.status).toBe(200);
-        expect(res.total).toBe(requested.length);
-        expect([...res.ids].sort()).toEqual([...requested.map((v) => v.id)].sort());
+        expect(res.status, `the ids filter is accepted: ${res.message}`).toBe(200);
+        expect(
+          res.total,
+          'the envelope counts only the named views — a total above this is the filter having ' +
+            'been accepted and then not applied',
+        ).toBe(requested.length);
+        expect([...res.ids].sort(), 'and the rows are exactly the ones named').toEqual(
+          [...requested.map((v) => v.id)].sort(),
+        );
       });
 
       await test.step('An empty ids array returns nothing, not the whole collection', async () => {
@@ -223,9 +285,15 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: '[]',
         });
 
-        expect(res.status).toBe(200);
-        expect(res.total).toBe(0);
-        expect(res.ids).toEqual([]);
+        expect(res.status, `an empty array is a filter, not a syntax error: ${res.message}`).toBe(
+          200,
+        );
+        expect(
+          res.total,
+          'an empty ids array names no view, so it must answer none rather than falling back ' +
+            'to the unfiltered collection',
+        ).toBe(0);
+        expect(res.ids, 'and no rows come back with it').toEqual([]);
       });
 
       await test.step('Without the parameter the same read still sees all three', async () => {
@@ -238,9 +306,15 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           name: testNamespace,
         });
 
-        expect(res.status).toBe(200);
-        expect(res.total).toBe(IDS_FILTER_VIEW_COUNT);
-        expect([...res.ids].sort()).toEqual([...all.map((v) => v.id)].sort());
+        expect(res.status, `the name-scoped read is accepted: ${res.message}`).toBe(200);
+        expect(
+          res.total,
+          'all three seeded views are still there — without this the empty-array answer above ' +
+            'would also be satisfied by a collection that had nothing in it',
+        ).toBe(IDS_FILTER_VIEW_COUNT);
+        expect([...res.ids].sort(), 'and they are this run’s own three').toEqual(
+          [...all.map((v) => v.id)].sort(),
+        );
       });
     },
   );
@@ -257,9 +331,17 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: JSON.stringify([...realIds, ...syntheticIds(IDS_CAP + 1 - realIds.length)]),
         });
 
-        expect(res.status).toBe(400);
-        expect(res.message).toMatch(new RegExp(`at most '?${IDS_CAP}'?`));
-        expect(res.message).toContain(String(IDS_CAP + 1));
+        expect(
+          res.status,
+          `one id over the cap must be refused rather than silently truncated or ignored ` +
+            `(answer: ${res.message})`,
+        ).toBe(400);
+        expect(res.message, 'the refusal names the cap a caller has to stay under').toMatch(
+          new RegExp(`at most '?${IDS_CAP}'?`),
+        );
+        expect(res.message, 'and how many were sent, so the caller can see the overshoot').toContain(
+          String(IDS_CAP + 1),
+        );
       });
 
       await test.step(`Exactly ${IDS_CAP} ids are served`, async () => {
@@ -268,9 +350,15 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: JSON.stringify([...realIds, ...syntheticIds(IDS_CAP - realIds.length)]),
         });
 
-        expect(res.status).toBe(200);
-        expect(res.total).toBe(realIds.length);
-        expect([...res.ids].sort()).toEqual([...realIds].sort());
+        expect(res.status, `the boundary itself is served: ${res.message}`).toBe(200);
+        expect(
+          res.total,
+          'only the real ids resolve — a full page here would mean the filter was discarded ' +
+            'once the list got long',
+        ).toBe(realIds.length);
+        expect([...res.ids].sort(), 'and they are the ones that exist').toEqual(
+          [...realIds].sort(),
+        );
       });
 
       await test.step('A value that is not JSON is refused, not treated as no filter', async () => {
@@ -279,8 +367,14 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: 'not-json',
         });
 
-        expect(res.status).toBe(400);
-        expect(res.message).toMatch(/invalid query param/i);
+        expect(
+          res.status,
+          `an unparseable ids value must be refused — a 200 here would list the whole ` +
+            `collection to a caller who asked for a subset (answer: ${res.message})`,
+        ).toBe(400);
+        expect(res.message, 'and say the parameter is what was wrong').toMatch(
+          /invalid query param/i,
+        );
       });
 
       await test.step('A JSON array of non-ids is refused, not treated as no filter', async () => {
@@ -289,8 +383,14 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           idsParam: '["nope"]',
         });
 
-        expect(res.status).toBe(400);
-        expect(res.message).toMatch(/invalid query param/i);
+        expect(
+          res.status,
+          `well-formed JSON holding something that is not an id must be refused too, for the ` +
+            `same reason (answer: ${res.message})`,
+        ).toBe(400);
+        expect(res.message, 'and say the parameter is what was wrong').toMatch(
+          /invalid query param/i,
+        );
       });
     },
   );
@@ -311,17 +411,25 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           collection: 'dashboards',
           idsParam: JSON.stringify([dashboard.id]),
         });
-        expect(own.status).toBe(200);
-        expect(own.total).toBe(1);
-        expect(own.ids).toEqual([dashboard.id]);
+        expect(own.status, `the dashboards read is accepted: ${own.message}`).toBe(200);
+        expect(
+          own.total,
+          'the positive control: this id does resolve somewhere, so the zero below cannot be ' +
+            'an id that simply names nothing',
+        ).toBe(1);
+        expect(own.ids, 'and it resolves to itself').toEqual([dashboard.id]);
 
         const crossed = await backendClient.findDashboardFamilyByIds({
           collection: 'insights-views',
           idsParam: JSON.stringify([dashboard.id]),
         });
-        expect(crossed.status).toBe(200);
-        expect(crossed.total).toBe(0);
-        expect(crossed.ids).toEqual([]);
+        expect(crossed.status, `the crossed read is accepted: ${crossed.message}`).toBe(200);
+        expect(
+          crossed.total,
+          'a dashboard id must not resolve in insights-views — the two collections share one ' +
+            'query path, which is what makes a leak between them possible at all',
+        ).toBe(0);
+        expect(crossed.ids, 'and no view comes back for it').toEqual([]);
       });
 
       await test.step('An insights-view id resolves on /insights-views and nowhere in dashboards', async () => {
@@ -329,17 +437,23 @@ test.describe('Dashboards list — ids filter', { tag: ['@t2-cuj', '@area:dashbo
           collection: 'insights-views',
           idsParam: JSON.stringify([view.id]),
         });
-        expect(own.status).toBe(200);
-        expect(own.total).toBe(1);
-        expect(own.ids).toEqual([view.id]);
+        expect(own.status, `the insights-views read is accepted: ${own.message}`).toBe(200);
+        expect(
+          own.total,
+          'the positive control for the other direction: this id does resolve somewhere',
+        ).toBe(1);
+        expect(own.ids, 'and it resolves to itself').toEqual([view.id]);
 
         const crossed = await backendClient.findDashboardFamilyByIds({
           collection: 'dashboards',
           idsParam: JSON.stringify([view.id]),
         });
-        expect(crossed.status).toBe(200);
-        expect(crossed.total).toBe(0);
-        expect(crossed.ids).toEqual([]);
+        expect(crossed.status, `the crossed read is accepted: ${crossed.message}`).toBe(200);
+        expect(
+          crossed.total,
+          'and an insights-view id must not resolve in the workspace dashboards list either',
+        ).toBe(0);
+        expect(crossed.ids, 'and no dashboard comes back for it').toEqual([]);
       });
     },
   );
