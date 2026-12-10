@@ -60,6 +60,7 @@ import com.comet.opik.domain.alerts.AlertBucketService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -113,7 +114,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -228,14 +228,14 @@ class AlertResourceTest {
 
     @Test
     @DisplayName("the alert job is scheduled once, at the interval set in the config")
-    void alertJobIsScheduledAtTheConfiguredInterval() throws SchedulerException {
+    void alertJobIsScheduledAtTheConfiguredInterval(OpikConfiguration config) throws SchedulerException {
         var scheduler = jobManager.getScheduler();
+        var interval = config.getWebhook().getDebouncing().getAlertJobInterval().toMilliseconds();
 
-        // config-test.yml sets webhook.debouncing.alertJobInterval to 1s
         assertThat(scheduler.getTriggersOfJob(alertJobKey(scheduler)))
                 .singleElement()
-                .isInstanceOfSatisfying(SimpleTrigger.class, trigger -> assertThat(trigger.getRepeatInterval())
-                        .isEqualTo(TimeUnit.SECONDS.toMillis(1)));
+                .isInstanceOfSatisfying(SimpleTrigger.class,
+                        trigger -> assertThat(trigger.getRepeatInterval()).isEqualTo(interval));
     }
 
     private JobKey alertJobKey(Scheduler scheduler) throws SchedulerException {
@@ -250,8 +250,8 @@ class AlertResourceTest {
     }
 
     /**
-     * Sends the events with the alert job paused, and resumes it once all of them are in the alert's bucket. The job
-     * then sends them in one webhook, however long the sending took.
+     * Sends the events with the alert job paused, and resumes it once all of them are in the alert's bucket and the
+     * bucket is ready to process. The job then sends them in one webhook, however long the sending took.
      */
     private void sendInOneBucket(UUID alertId, int eventCount, Runnable sendEvents) throws SchedulerException {
         var scheduler = jobManager.getScheduler();
@@ -259,13 +259,13 @@ class AlertResourceTest {
         scheduler.pauseJob(alertJobKey);
         try {
             sendEvents.run();
-            Awaitility.await().untilAsserted(() -> assertThat(eventsInBucket(alertId)).isEqualTo(eventCount));
+            Awaitility.await().untilAsserted(() -> assertThat(eventsReadyToProcess(alertId)).isEqualTo(eventCount));
         } finally {
             scheduler.resumeJob(alertJobKey);
         }
     }
 
-    private int eventsInBucket(UUID alertId) {
+    private int eventsReadyToProcess(UUID alertId) {
         return bucketService.getBucketsReadyToProcess()
                 .filter(bucketKey -> bucketService.parseBucketKey(bucketKey)[0].equals(alertId.toString()))
                 .flatMap(bucketService::getBucketData)
