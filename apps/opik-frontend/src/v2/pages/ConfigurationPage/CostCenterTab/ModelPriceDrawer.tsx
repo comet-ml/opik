@@ -664,7 +664,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         )}
       </SheetTopBar>
       <SheetDescription className="sr-only">
-        {catalogTypeLabel(type)} price for {providerLabel}
+        <span>{catalogTypeLabel(type)}</span> price for{" "}
+        <span>{providerLabel}</span>
       </SheetDescription>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-6">
         {!isNew && (

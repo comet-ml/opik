@@ -160,7 +160,7 @@ public class ModelPricesResource {
 
     @GET
     @Path("/catalog")
-    @Operation(operationId = "findModelPriceCatalog", summary = "Find the model price catalog", description = "Every model the organization can price with: its rows in their saved order, then the built-in prices no row replaces, by provider and model, each with its type and the rates a new span pays. Only the built-in prices, at version 0, when the workspace has no organization", responses = {
+    @Operation(operationId = "findModelPriceCatalog", summary = "Find the model price catalog", description = "Every model the organization can price with: its rows by model and provider, then the built-in prices no row replaces, by provider and model, each with its type and the rates a new span pays. Only the built-in prices, at version 0, when the workspace has no organization", responses = {
             @ApiResponse(responseCode = "200", description = "Model price catalog", content = @Content(schema = @Schema(implementation = CustomModelPriceCatalog.class))),
             @ApiResponse(responseCode = "503", description = "Custom model prices are disabled, or the organization could not be looked up", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
     public Response findCatalog() {
