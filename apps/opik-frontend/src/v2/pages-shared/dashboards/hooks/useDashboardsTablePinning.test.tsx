@@ -32,13 +32,12 @@ const renderPinning = (
   rows: Dashboard[],
   fetchByIds: (ids: string[]) => Promise<Dashboard[]>,
 ) => {
-  vi.spyOn(api, "get").mockImplementation(async (_url, config) => ({
-    data: {
-      content: await fetchByIds(
-        JSON.parse((config?.params as { dashboard_ids: string }).dashboard_ids),
-      ),
-    },
-  }));
+  vi.spyOn(api, "get").mockImplementation(async (_url, config) => {
+    const params = config!.params as { dashboard_ids: string };
+    return {
+      data: { content: await fetchByIds(JSON.parse(params.dashboard_ids)) },
+    };
+  });
   return renderHook(
     () => {
       const pinning = useDashboardsTablePinning({ rows });
