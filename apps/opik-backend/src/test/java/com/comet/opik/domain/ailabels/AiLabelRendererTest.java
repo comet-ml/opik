@@ -1,6 +1,7 @@
 package com.comet.opik.domain.ailabels;
 
 import com.comet.opik.api.InstantToUUIDMapper;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.ailabels.AiLabelRenderDAO.SelectedSpan;
 import com.comet.opik.domain.ailabels.AiLabelRenderDAO.SpanRow;
 import com.comet.opik.domain.ailabels.AiLabelRenderDAO.ThreadTurnRow;
@@ -9,6 +10,7 @@ import com.comet.opik.infrastructure.AiLabelsConfig;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.codec.digest.DigestUtils;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -54,7 +56,8 @@ class AiLabelRendererTest {
      */
     private static final Map<Integer, String> GOLDEN_FINGERPRINTS = Map.of(
             1, "2e107dc51185d3a04a30a48cd8b1b308ab3054b8ecb19a4dfa9dd86dc3dc788b",
-            2, "f59cbdb34166d15a1bb6705cac62f6a3c99d888533ea9030950826232928c336");
+            2, "f59cbdb34166d15a1bb6705cac62f6a3c99d888533ea9030950826232928c336",
+            3, "f59cbdb34166d15a1bb6705cac62f6a3c99d888533ea9030950826232928c336");
 
     private static final String GOLDEN_DIR = "src/test/resources/ai-labels/renderer/v%d"
             .formatted(AiLabelRenderer.RENDERER_VERSION);
@@ -254,6 +257,33 @@ class AiLabelRendererTest {
 
         assertThat(AiLabelRenderer.canonicalJson(state.get("spans"))).isEqualTo(
                 "[{\"name\":\"agent\",\"spans\":[{\"name\":\"llm\",\"output\":\"draft\"}]}]");
+    }
+
+    /** A trace with no input keeps its request when none of its spans fit, and is left as is when they do. */
+    @Test
+    void traceWithoutInputTakesItsFirstSpansInputOnlyWhenNoSpanFits() {
+        var ids = TestIdGeneratorFactory.create();
+        var trace = TraceRow.builder().id(ids.generateId()).projectId(ids.generateId())
+                .output("{\"role\":\"assistant\",\"content\":\"\"}").build();
+        var request = RandomStringUtils.secure().nextAlphanumeric(32);
+        var callback = span(trace, "callback", null,
+                "{\"messages\":[{\"role\":\"user\",\"content\":\"%s\"}]}".formatted(request), null);
+        var agent = span(trace, "agent", null, null, "\"" + "x".repeat(10_000) + "\"");
+
+        var outcome = (RenderOutcome.Rendered) AiLabelRenderer.render(AiLabelRenderFixtures.refOf(trace), trace,
+                List.of(callback, agent), null, 1_000);
+
+        assertThat(outcome.compactionLevel()).isEqualTo("spans_summarized");
+        assertThat(AiLabelRenderer.canonicalJson(outcome.state())).isEqualTo(
+                "{\"input\":{\"messages\":[{\"content\":\"%s\",\"role\":\"user\"}]},".formatted(request)
+                        + "\"output\":{\"content\":\"\",\"role\":\"assistant\"},"
+                        + "\"spans_summary\":{\"other_spans\":2}}");
+
+        var fitting = (RenderOutcome.Rendered) AiLabelRenderer.render(AiLabelRenderFixtures.refOf(trace), trace,
+                List.of(callback), null, 1_000);
+
+        assertThat(fitting.state().has("input")).isFalse();
+        assertThat(fitting.state().has("spans")).isTrue();
     }
 
     /**

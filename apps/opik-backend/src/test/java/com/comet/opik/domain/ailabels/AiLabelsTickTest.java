@@ -880,7 +880,7 @@ class AiLabelsTickTest {
                             .traceId(traceId)
                             .traceCreatedAt(Instant.now().minusSeconds(60))
                             .taskVersion(registry.get(task).version())
-                            .rendererVersion(AiLabelRenderer.RENDERER_VERSION - 1)
+                            .rendererVersion(AiLabelSweepDAO.RENDER_OVER_BUDGET_FIXED_IN - 1)
                             .status(AiLabelStatus.Status.FAILED)
                             .retryable(false)
                             .attempt(1)
