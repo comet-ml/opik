@@ -10,6 +10,7 @@ import com.comet.opik.domain.OptimizationService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.swagger.v3.oas.annotations.Operation;
@@ -83,6 +84,7 @@ public class ProjectOptimizationsResource {
 
         log.info("Finding optimizations by project '{}', page '{}', size '{}'", projectId, page, size);
         var optimizations = optimizationService.find(page, size, searchCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found optimizations by project '{}', count '{}', page '{}', size '{}'",

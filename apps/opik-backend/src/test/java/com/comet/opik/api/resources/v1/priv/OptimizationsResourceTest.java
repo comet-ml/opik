@@ -631,7 +631,8 @@ class OptimizationsResourceTest {
             linkItemWithTrace(unfinishedTrialId, Instant.now(), null);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, 200);
 
@@ -686,7 +687,8 @@ class OptimizationsResourceTest {
             trialIds.forEach(trialId -> linkItemWithTrace(trialId, traceStart, traceStart.plusMillis(1_000)));
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         // The run must still be reachable — that is the whole point of the guard.
                         var actual = optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, 200);
@@ -888,7 +890,8 @@ class OptimizationsResourceTest {
 
             // Wait for ClickHouse data to be queryable and verify aggregation fields
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actualOptimization = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -997,7 +1000,8 @@ class OptimizationsResourceTest {
             // Without this the query's experiment-item exclusion would be trivially
             // satisfied and this test could not detect the trial cost being counted twice.
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         Trace storedTrial = traceResourceClient.getById(
                                 trialTraces.getFirst().id(), workspaceName, apiKey);
@@ -1021,7 +1025,8 @@ class OptimizationsResourceTest {
             // the tagged branch reads, and a single query sees one snapshot of both. So there is
             // no window where the total is momentarily right for the wrong reason.
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var trialOnly = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -1069,7 +1074,8 @@ class OptimizationsResourceTest {
             var expectedTotalCost = expectedTrialCost.add(reflectionCost);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actualOptimization = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -1148,7 +1154,8 @@ class OptimizationsResourceTest {
             var expectedTrialCost = trialCostPerSpan.multiply(BigDecimal.valueOf(items.size()));
 
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var trialOnly = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -1186,7 +1193,8 @@ class OptimizationsResourceTest {
                     .build()), apiKey, workspaceName);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
 
@@ -1273,7 +1281,8 @@ class OptimizationsResourceTest {
                     apiKey, workspaceName);
 
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var y = optimizationResourceClient.get(optimizationYId, apiKey, workspaceName, 200);
 
@@ -1291,7 +1300,8 @@ class OptimizationsResourceTest {
                     apiKey, workspaceName);
 
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var x = optimizationResourceClient.get(optimizationXId, apiKey, workspaceName, 200);
                         assertThat(x.totalOptimizationCost()).isEqualByComparingTo(costPerSpan);
@@ -1378,7 +1388,8 @@ class OptimizationsResourceTest {
             spanResourceClient.batchCreateSpans(List.of(span), apiKey, workspaceName);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
                         assertThat(actual.totalOptimizationCost()).isEqualByComparingTo(cost);
@@ -1387,7 +1398,8 @@ class OptimizationsResourceTest {
             // Same number from the list, which reaches this optimization through the
             // no-experiments fast path rather than through FIND.
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var page = optimizationResourceClient.find(
                                 apiKey, workspaceName, 1, 10, datasetId, null, null, 200);
@@ -1406,7 +1418,8 @@ class OptimizationsResourceTest {
             traceResourceClient.batchCreateTraces(List.of(untaggedVersion), apiKey, workspaceName);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
                         assertThat(actual.totalOptimizationCost()).isEqualByComparingTo(BigDecimal.ZERO);
@@ -1500,7 +1513,8 @@ class OptimizationsResourceTest {
             spanResourceClient.batchCreateSpans(List.of(span), apiKey, workspaceName);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var pageWithBoth = optimizationResourceClient.find(
                                 apiKey, workspaceName, 1, 10, datasetId, null, null, 200);
@@ -1582,7 +1596,8 @@ class OptimizationsResourceTest {
                     .build();
 
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actualOptimization = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -1661,7 +1676,8 @@ class OptimizationsResourceTest {
                     .build();
 
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actualOptimization = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -1754,7 +1770,8 @@ class OptimizationsResourceTest {
             spanResourceClient.batchCreateSpans(List.of(original), apiKey, workspaceName);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
                         assertThat(actual.totalOptimizationCost()).isEqualByComparingTo(staleCost);
@@ -1782,7 +1799,8 @@ class OptimizationsResourceTest {
 
             var expected = rewriteCost.add(companionCost);
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
                         assertThat(actual.totalOptimizationCost()).isEqualByComparingTo(expected);
@@ -1876,7 +1894,8 @@ class OptimizationsResourceTest {
                     Instant.now().minusSeconds(30), Instant.now().minusSeconds(1), laterCost);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
 
@@ -1962,7 +1981,8 @@ class OptimizationsResourceTest {
                     BigDecimal.valueOf(0.8));
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
 
@@ -2037,7 +2057,8 @@ class OptimizationsResourceTest {
                     objectiveName, BigDecimal.valueOf(0.5));
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
 

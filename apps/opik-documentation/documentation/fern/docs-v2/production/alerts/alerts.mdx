@@ -905,7 +905,7 @@ To prevent overwhelming your webhook endpoint, Opik aggregates multiple events o
    ↓
 5. Matching events added to AlertBucketService (Redis)
    ↓
-6. AlertJob (runs every 5 seconds) processes ready buckets
+6. AlertJob (runs every 5 seconds by default) processes ready buckets
    ↓
 7. WebhookPublisher publishes to Redis stream
    ↓

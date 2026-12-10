@@ -32,6 +32,8 @@ export class DashboardsClient {
      * @param {OpikApi.FindDashboardsRequest} request
      * @param {DashboardsClient.RequestOptions} requestOptions - Request-specific configuration.
      *
+     * @throws {@link OpikApi.BadRequestError}
+     *
      * @example
      *     await client.dashboards.findDashboards()
      */
@@ -46,12 +48,13 @@ export class DashboardsClient {
         request: OpikApi.FindDashboardsRequest = {},
         requestOptions?: DashboardsClient.RequestOptions,
     ): Promise<core.WithRawResponse<OpikApi.DashboardPagePublic>> {
-        const { page, size, name, projectId, sorting, filters } = request;
+        const { page, size, name, projectId, dashboardIds, sorting, filters } = request;
         const _queryParams: Record<string, unknown> = {
             page,
             size,
             name,
             project_id: projectId,
+            dashboard_ids: dashboardIds,
             sorting,
             filters,
         };
@@ -93,11 +96,16 @@ export class DashboardsClient {
         }
 
         if (_response.error.reason === "status-code") {
-            throw new errors.OpikApiError({
-                statusCode: _response.error.statusCode,
-                body: _response.error.body,
-                rawResponse: _response.rawResponse,
-            });
+            switch (_response.error.statusCode) {
+                case 400:
+                    throw new OpikApi.BadRequestError(_response.error.body, _response.rawResponse);
+                default:
+                    throw new errors.OpikApiError({
+                        statusCode: _response.error.statusCode,
+                        body: _response.error.body,
+                        rawResponse: _response.rawResponse,
+                    });
+            }
         }
 
         return handleNonStatusCodeError(_response.error, _response.rawResponse, "GET", "/v1/private/dashboards");

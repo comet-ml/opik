@@ -5,6 +5,9 @@ import com.comet.opik.api.Source;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.api.error.InvalidUUIDException.Reason;
+import com.comet.opik.api.filter.Operator;
+import com.comet.opik.api.filter.SpanField;
+import com.comet.opik.api.filter.SpanFilter;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -92,6 +95,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -845,6 +849,93 @@ class OpenTelemetryResourceTest {
                     .ignoringFields(SpanAssertions.IGNORED_FIELDS)
                     .isEqualTo(expectedSpan);
             assertThat(persistedSpan.totalEstimatedCost()).isEqualByComparingTo(reportedCost);
+        }
+
+        Stream<Arguments> semconvCacheAndReasoningTokensArePricedOnce() {
+            // Prices per token from the built-in price file. Each counts the cache inside the input tokens and the
+            // reasoning inside the output tokens, as the semantic conventions define them.
+            var sonnetInput = new BigDecimal("3e-6");
+            var sonnetCacheRead = new BigDecimal("3e-7");
+            var sonnetCacheWrite = new BigDecimal("3.75e-6");
+            var sonnetOutput = new BigDecimal("1.5e-5");
+            CostFormula sonnetCost = (input, cacheRead, cacheWrite, output, reasoning) -> sonnetInput
+                    .multiply(BigDecimal.valueOf(input - cacheRead - cacheWrite))
+                    .add(sonnetCacheRead.multiply(BigDecimal.valueOf(cacheRead)))
+                    .add(sonnetCacheWrite.multiply(BigDecimal.valueOf(cacheWrite)))
+                    .add(sonnetOutput.multiply(BigDecimal.valueOf(output)));
+            return Stream.of(
+                    arguments("anthropic", "claude-sonnet-4-5", "anthropic", true,
+                            sonnetCost),
+                    arguments("aws.bedrock", "anthropic.claude-3-5-sonnet-20241022-v2:0", "bedrock", true,
+                            sonnetCost),
+                    // No cache-write or reasoning price: written tokens bill as input, reasoning as output.
+                    arguments("openai", "gpt-4o", "openai", true,
+                            (CostFormula) (input, cacheRead, cacheWrite, output, reasoning) -> new BigDecimal("2.5e-6")
+                                    .multiply(BigDecimal.valueOf(input - cacheRead))
+                                    .add(new BigDecimal("1.25e-6").multiply(BigDecimal.valueOf(cacheRead)))
+                                    .add(new BigDecimal("1e-5").multiply(BigDecimal.valueOf(output)))),
+                    // Reasoning has a price of its own, below the output one.
+                    arguments("perplexity", "perplexity/sonar-deep-research", "perplexity", false,
+                            (CostFormula) (input, cacheRead, cacheWrite, output, reasoning) -> new BigDecimal("2e-6")
+                                    .multiply(BigDecimal.valueOf(input))
+                                    .add(new BigDecimal("8e-6").multiply(BigDecimal.valueOf(output - reasoning)))
+                                    .add(new BigDecimal("3e-6").multiply(BigDecimal.valueOf(reasoning)))));
+        }
+
+        @FunctionalInterface
+        interface CostFormula {
+            BigDecimal cost(int input, int cacheRead, int cacheWrite, int output, int reasoning);
+        }
+
+        @ParameterizedTest(name = "{0} {1}")
+        @MethodSource
+        @DisplayName("semconv cache and reasoning tokens, counted inside the input and output tokens, are priced once")
+        void semconvCacheAndReasoningTokensArePricedOnce(String reportedProvider, String model,
+                String expectedProvider, boolean withCache, CostFormula expectedCost) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var cacheRead = withCache ? RandomUtils.secure().randomInt(1_000, 5_000) : 0;
+            var cacheWrite = withCache ? RandomUtils.secure().randomInt(1_000, 5_000) : 0;
+            var input = cacheRead + cacheWrite + RandomUtils.secure().randomInt(1_000, 5_000);
+            var reasoning = RandomUtils.secure().randomInt(100, 1_000);
+            var output = reasoning + RandomUtils.secure().randomInt(100, 1_000);
+
+            var attributes = new ArrayList<>(List.of(
+                    stringAttribute("gen_ai.system", reportedProvider),
+                    stringAttribute("gen_ai.request.model", model),
+                    intAttribute("gen_ai.usage.input_tokens", input),
+                    intAttribute("gen_ai.usage.output_tokens", output),
+                    intAttribute("gen_ai.usage.reasoning.output_tokens", reasoning)));
+            var expectedUsage = new HashMap<>(Map.of("prompt_tokens", input, "completion_tokens", output,
+                    "total_tokens", input + output, "reasoning.output_tokens", reasoning));
+            if (withCache) {
+                attributes.add(intAttribute("gen_ai.usage.cache_read.input_tokens", cacheRead));
+                attributes.add(intAttribute("gen_ai.usage.cache_creation.input_tokens", cacheWrite));
+                expectedUsage.put("cache_read.input_tokens", cacheRead);
+                expectedUsage.put("cache_creation.input_tokens", cacheWrite);
+            }
+            var otelSpan = topLevelSpan(attributes);
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .type(SpanType.llm)
+                    .model(model)
+                    .provider(expectedProvider)
+                    .usage(expectedUsage)
+                    .metadata(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+            assertThat(actualSpans.getFirst().totalEstimatedCost())
+                    .isEqualByComparingTo(expectedCost.cost(input, cacheRead, cacheWrite, output, reasoning));
         }
 
         private KeyValue stringAttribute(String key, String value) {
@@ -1909,6 +2000,218 @@ class OpenTelemetryResourceTest {
                         workspaceName, okApikey).content();
                 SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
             });
+        }
+
+        Stream<Arguments> genAiOperationNameSetsSpanType() {
+            var toolName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var instructions = RandomStringUtils.secure().nextAlphanumeric(20);
+            var model = RandomStringUtils.secure().nextAlphanumeric(10);
+            var customOperation = RandomStringUtils.secure().nextAlphanumeric(10);
+            return Stream.of(
+                    arguments("chat", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    arguments("text_completion", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    arguments("generate_content", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    arguments("embeddings", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    // Content capture off: only the tool name, which alone used to leave the span general.
+                    arguments("execute_tool", List.of(attribute("gen_ai.tool.name", toolName)), SpanType.tool,
+                            Map.of("name", toolName), Map.of(), null),
+                    // The system instructions would type the span llm.
+                    arguments("invoke_agent", List.of(attribute("gen_ai.system_instructions", instructions)),
+                            SpanType.general, Map.of(), Map.of("gen_ai.system_instructions", instructions), null),
+                    arguments("create_agent", List.of(), SpanType.general, Map.of(), Map.of(), null),
+                    arguments("invoke_workflow", List.of(), SpanType.general, Map.of(), Map.of(), null),
+                    arguments("retrieval", List.of(), SpanType.general, Map.of(), Map.of(), null),
+                    arguments("Chat", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    arguments("EXECUTE_TOOL", List.of(), SpanType.tool, Map.of(), Map.of(), null),
+                    arguments(customOperation, List.of(attribute("gen_ai.request.model", model)), SpanType.llm,
+                            Map.of(), Map.of(), model),
+                    arguments(customOperation, List.of(), SpanType.general, Map.of(), Map.of(), null),
+                    arguments("execute_tool", List.of(attribute("opik.span_type", "guardrail")), SpanType.guardrail,
+                            Map.of(), Map.of(), null));
+        }
+
+        @ParameterizedTest(name = "gen_ai.operation.name {0} types the span")
+        @MethodSource
+        @DisplayName("a well-known gen_ai.operation.name sets the span type, a custom one keeps the inferred type, opik.span_type wins")
+        void genAiOperationNameSetsSpanType(String operationName, List<KeyValue> attributes, SpanType expectedType,
+                Map<String, String> expectedMetadata, Map<String, String> expectedInput, String expectedModel) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var otelSpan = topLevelSpan(Stream.concat(
+                    Stream.of(attribute("gen_ai.operation.name", operationName)), attributes.stream()).toList());
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var metadata = new HashMap<>(expectedMetadata);
+            metadata.put("gen_ai.operation.name", operationName);
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .type(expectedType)
+                    .model(expectedModel)
+                    .metadata(JsonUtils.getMapper().valueToTree(metadata))
+                    .input(expectedInput.isEmpty() ? null : JsonUtils.getMapper().valueToTree(expectedInput))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        Stream<Arguments> timeToFirstChunkSetsTtft() {
+            var millis = RandomUtils.secure().randomInt(1, 10_000);
+            var seconds = RandomUtils.secure().randomInt(1, 60);
+            return Stream.of(
+                    arguments("seconds as a double", AnyValue.newBuilder().setDoubleValue(millis / 1_000.0).build(),
+                            millis / 1_000.0 * 1_000),
+                    arguments("seconds as an int", AnyValue.newBuilder().setIntValue(seconds).build(),
+                            seconds * 1_000.0),
+                    arguments("negative", AnyValue.newBuilder().setDoubleValue(-millis / 1_000.0).build(), null),
+                    arguments("NaN", AnyValue.newBuilder().setDoubleValue(Double.NaN).build(), null),
+                    arguments("infinite", AnyValue.newBuilder().setDoubleValue(Double.POSITIVE_INFINITY).build(),
+                            null),
+                    arguments("overflowing once in milliseconds",
+                            AnyValue.newBuilder().setDoubleValue(Double.MAX_VALUE).build(), null),
+                    arguments("not a number", AnyValue.newBuilder()
+                            .setStringValue(RandomStringUtils.secure().nextAlphanumeric(10)).build(), null));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        @DisplayName("gen_ai.response.time_to_first_chunk, in seconds, sets the span ttft in milliseconds and isn't kept in the output")
+        void timeToFirstChunkSetsTtft(String description, AnyValue timeToFirstChunk, Double expectedTtft) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var otelSpan = topLevelSpan(List.of(KeyValue.newBuilder()
+                    .setKey("gen_ai.response.time_to_first_chunk")
+                    .setValue(timeToFirstChunk)
+                    .build()));
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .ttft(expectedTtft)
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        private Span topLevelSpan(List<KeyValue> attributes) {
+            return topLevelSpan(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()),
+                    System.currentTimeMillis() - 1_000).toBuilder()
+                    .addAllAttributes(attributes)
+                    .build();
+        }
+
+        private com.comet.opik.api.Span expectedTopLevelSpan(Span otelSpan, UUID opikTraceId) {
+            var startTime = Instant.ofEpochMilli(Duration.ofNanos(otelSpan.getStartTimeUnixNano()).toMillis());
+            return com.comet.opik.api.Span.builder()
+                    .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(otelSpan.getSpanId().toByteArray(),
+                            startTime.toEpochMilli()))
+                    .traceId(opikTraceId)
+                    .name(otelSpan.getName())
+                    .type(SpanType.general)
+                    .source(Source.SDK)
+                    .startTime(startTime)
+                    .endTime(Instant.ofEpochMilli(Duration.ofNanos(otelSpan.getEndTimeUnixNano()).toMillis()))
+                    .environment("")
+                    .build();
+        }
+
+        @Test
+        @DisplayName("a nested metadata object is filtered with the dotted key")
+        void nestedMetadataIsFilteredWithDottedKey() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var serviceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var matching = rootAndChild(nestedServiceAttribute(serviceName)).getFirst();
+            var other = rootAndChild(nestedServiceAttribute(RandomStringUtils.secure().nextAlphanumeric(10)))
+                    .getFirst();
+
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(matching, other)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedMetadata = JsonUtils.createObjectNode();
+            expectedMetadata.set("service", JsonUtils.createObjectNode().put("name", serviceName));
+            var actualSpans = spanResourceClient.findSpans(workspaceName, okApikey, projectName, null, 1, 10, null,
+                    null, List.of(metadataFilter("service.name", serviceName)), null, null).content();
+
+            SpanAssertions.assertSpan(actualSpans,
+                    List.of(expectedFilteredSpan(matching, expectedMetadata, beforeExport)), USER);
+        }
+
+        @Test
+        @DisplayName("a resource attribute key containing a dot is stored as it is and filtered with the bracket key")
+        void dottedResourceAttributeIsFilteredWithBracketKey() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var serviceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var matching = rootAndChild().getFirst();
+            var other = rootAndChild().getFirst();
+            var request = ExportTraceServiceRequest.newBuilder()
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(Resource.newBuilder().addAttributes(attribute("service.name", serviceName)))
+                            .addScopeSpans(ScopeSpans.newBuilder().addSpans(matching)))
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(Resource.newBuilder().addAttributes(
+                                    attribute("service.name", RandomStringUtils.secure().nextAlphanumeric(10))))
+                            .addScopeSpans(ScopeSpans.newBuilder().addSpans(other)))
+                    .build();
+
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(request.toByteArray(), "application/x-protobuf"), "application/x-protobuf",
+                    projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedMetadata = JsonUtils.createObjectNode().put("service.name", serviceName);
+            var actualSpans = spanResourceClient.findSpans(workspaceName, okApikey, projectName, null, 1, 10, null,
+                    null, List.of(metadataFilter("['service.name']", serviceName)), null, null).content();
+
+            SpanAssertions.assertSpan(actualSpans,
+                    List.of(expectedFilteredSpan(matching, expectedMetadata, beforeExport)), USER);
+        }
+
+        private KeyValue nestedServiceAttribute(String serviceName) {
+            return KeyValue.newBuilder()
+                    .setKey("opik.metadata.service")
+                    .setValue(AnyValue.newBuilder().setKvlistValue(KeyValueList.newBuilder()
+                            .addValues(attribute("name", serviceName))))
+                    .build();
+        }
+
+        private com.comet.opik.api.Span expectedFilteredSpan(Span otelSpan, ObjectNode metadata,
+                Instant beforeExport) {
+            var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceIdOf(otelSpan), null);
+            return mappedSpan.toBuilder()
+                    .metadata(metadata)
+                    .environment("")
+                    .createdAt(beforeExport)
+                    .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(mappedSpan.startTime(),
+                            mappedSpan.endTime()))
+                    .build();
+        }
+
+        private SpanFilter metadataFilter(String key, String value) {
+            return SpanFilter.builder()
+                    .field(SpanField.METADATA)
+                    .operator(Operator.EQUAL)
+                    .key(key)
+                    .value(value)
+                    .build();
         }
 
         private ExportTraceServiceRequest exportRequest(List<Span> spans) {

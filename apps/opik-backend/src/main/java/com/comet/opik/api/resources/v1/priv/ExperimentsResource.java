@@ -47,6 +47,7 @@ import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.infrastructure.usagelimit.UsageLimited;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.jackson.annotation.JsonView;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -141,6 +142,8 @@ public class ExperimentsResource {
 
         var metadata = workspaceMetadataService.getExperimentMetadata(
                 requestContext.get().getWorkspaceId(), datasetId)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
         if (!forceSorting && !sortingFields.isEmpty() && metadata.cannotUseDynamicSorting()) {
             sortingFields = List.of();
@@ -180,6 +183,7 @@ public class ExperimentsResource {
                     }
                     return experimentPage;
                 })
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found experiments by '{}', count '{}', page '{}', size '{}'",
@@ -224,6 +228,7 @@ public class ExperimentsResource {
 
         log.info("Finding experiment groups by criteria '{}'", experimentGroupCriteria);
         var groupResponse = experimentService.findGroups(experimentGroupCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found experiment groups, total top-level groups: {}", groupResponse.content().size());
@@ -267,6 +272,7 @@ public class ExperimentsResource {
 
         log.info("Finding experiment groups aggregations by criteria '{}'", experimentGroupCriteria);
         var groupAggregationsResponse = experimentService.findGroupsAggregations(experimentGroupCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found experiment groups aggregations, total top-level groups: {}",
@@ -286,6 +292,7 @@ public class ExperimentsResource {
 
         log.info("Getting experiment by id '{}'", id);
         var experiment = experimentService.getById(id)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Got experiment by id '{}', datasetId '{}'", experiment.id(), experiment.datasetId());
@@ -305,6 +312,7 @@ public class ExperimentsResource {
         log.info("Creating experiment with id '{}', name '{}', datasetName '{}', workspaceId '{}'",
                 experiment.id(), experiment.name(), experiment.datasetName(), workspaceId);
         var id = experimentService.create(experiment)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         var uri = uriInfo.getAbsolutePathBuilder().path("/%s".formatted(id)).build();
@@ -327,6 +335,7 @@ public class ExperimentsResource {
         var workspaceId = requestContext.get().getWorkspaceId();
         log.info("Updating experiment with id '{}', workspaceId '{}'", id, workspaceId);
         experimentService.update(id, experimentUpdate)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Updated experiment with id '{}', workspaceId '{}'", id, workspaceId);
@@ -348,6 +357,7 @@ public class ExperimentsResource {
         log.info("Batch updating '{}' experiments on workspaceId '{}'", batchUpdate.ids().size(), workspaceId);
 
         experimentService.batchUpdate(batchUpdate)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -366,6 +376,7 @@ public class ExperimentsResource {
 
         log.info("Deleting experiments, count '{}'", request.ids());
         experimentService.delete(request.ids())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Deleted experiments, count '{}'", request.ids());
@@ -385,6 +396,7 @@ public class ExperimentsResource {
 
         log.info("Finishing experiments, count '{}'", request.ids().size());
         experimentService.finishExperiments(request.ids())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Finished experiments, count '{}'", request.ids().size());
@@ -409,8 +421,11 @@ public class ExperimentsResource {
         var userName = requestContext.get().getUserName();
         log.info("Streaming experiments by '{}', workspaceId '{}', userName '{}'", request, workspaceId, userName);
         var experiments = experimentService.get(request)
-                .contextWrite(ctx -> ctx.put(RequestContext.USER_NAME, userName)
-                        .put(RequestContext.WORKSPACE_ID, workspaceId));
+                .transform(Offload::resumeOriginal)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(
+                        ctx -> Offload.originalOn(ctx, Offload.virtualThreads()).put(RequestContext.USER_NAME, userName)
+                                .put(RequestContext.WORKSPACE_ID, workspaceId));
         var stream = streamer.getOutputStream(experiments);
         log.info("Streamed experiments by '{}', workspaceId '{}', userName '{}'", request, workspaceId, userName);
         return stream;
@@ -429,6 +444,7 @@ public class ExperimentsResource {
 
         log.info("Getting experiment item by id '{}'", id);
         var experimentItem = experimentItemService.get(id)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -463,8 +479,11 @@ public class ExperimentsResource {
                 .projectName(request.projectName())
                 .build();
         var items = experimentItemService.getExperimentItems(criteria)
-                .contextWrite(ctx -> ctx.put(RequestContext.USER_NAME, userName)
-                        .put(RequestContext.WORKSPACE_ID, workspaceId));
+                .transform(Offload::resumeOriginal)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(
+                        ctx -> Offload.originalOn(ctx, Offload.virtualThreads()).put(RequestContext.USER_NAME, userName)
+                                .put(RequestContext.WORKSPACE_ID, workspaceId));
         var stream = streamer.getOutputStream(items);
         log.info("Streamed experiment items by '{}', workspaceId '{}'", request, workspaceId);
         return stream;
@@ -492,6 +511,7 @@ public class ExperimentsResource {
 
         log.info("Creating experiment items, count '{}'", newRequest.size());
         experimentItemService.create(newRequest)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();
@@ -510,6 +530,7 @@ public class ExperimentsResource {
 
         log.info("Deleting experiment items, count '{}'", request.ids().size());
         experimentItemService.delete(request.ids())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Deleted experiment items, count '{}'", request.ids().size());
@@ -555,6 +576,7 @@ public class ExperimentsResource {
         // or dataset, else the default project) and reports which deprecated fallback (if any) it used.
         ExperimentItemBulkIngestionService.ProjectFallback fallback = experimentItemBulkIngestionService
                 .ingest(experiment, request.projectName(), items)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();
@@ -605,6 +627,7 @@ public class ExperimentsResource {
                 experimentIds, projectId, workspaceId);
         FeedbackScoreNames feedbackScoreNames = feedbackScoreService
                 .getExperimentsFeedbackScoreNames(experimentIds, projectId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found feedback score names '{}' by experiment_ids '{}', project_id '{}', on workspaceId '{}'",
@@ -630,6 +653,7 @@ public class ExperimentsResource {
         log.info("Cancelling experiments '{}', workspaceId '{}'", idsHolder.ids(), workspaceId);
 
         experimentExecutionService.cancel(idsHolder.ids())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -662,6 +686,7 @@ public class ExperimentsResource {
                 request.datasetName(), workspaceId, request.prompts().size(), datasetItemFilters.size());
 
         var response = experimentExecutionService.createAndExecute(request, datasetItemFilters)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 

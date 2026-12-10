@@ -692,6 +692,34 @@ class CustomModelPriceValidatorTest {
     }
 
     @Test
+    void validateCountsATargetPricedByARowNamedUnderTheGatewayAsPriced() {
+        String target = "acme/%s".formatted(customName());
+
+        var result = validate(
+                row("model", customName(), "provider", "openrouter", "kind", "alias", "alias_of",
+                        target(target, "openrouter")),
+                row("model", "openrouter/%s".formatted(target), "provider", "openrouter", "kind", "fixed",
+                        "input_price",
+                        BigDecimal.ONE));
+
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void validateRejectsATargetThatAnAliasNamedUnderTheGatewayWouldPrice() {
+        String target = "acme/%s".formatted(customName());
+
+        var result = validate(
+                row("model", customName(), "provider", "openrouter", "kind", "alias", "alias_of",
+                        target(target, "openrouter")),
+                row("model", "openrouter/%s".formatted(target), "provider", "openrouter", "kind", "alias", "alias_of",
+                        target("gpt-5-mini", "openai")));
+
+        assertThat(result.errors()).containsExactly(problem(0, "alias_of", Code.ALIAS_TARGET_IS_ALIAS,
+                "'openrouter/%s' is an alias too: point this row at a model with a price".formatted(target)));
+    }
+
+    @Test
     void validateReportsOnlyTheTargetsOwnErrorWhenAnAliasPointsAtAnInvalidRow() {
         String aliasName = customName();
         String targetName = customName();

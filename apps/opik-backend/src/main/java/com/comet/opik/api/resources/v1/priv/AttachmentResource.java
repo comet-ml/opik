@@ -14,6 +14,7 @@ import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.redaction.RedactionGuard;
+import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -168,6 +169,7 @@ public class AttachmentResource {
         log.info("Attachment list for workspace_id '{}', by '{}'", workspaceId, searchCriteria);
 
         var attachmentPage = attachmentService.list(page, size, searchCriteria, path)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -233,6 +235,7 @@ public class AttachmentResource {
         log.info("Delete attachments on workspace_id '{}' with request '{}'", workspaceId, request);
 
         attachmentService.delete(request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 

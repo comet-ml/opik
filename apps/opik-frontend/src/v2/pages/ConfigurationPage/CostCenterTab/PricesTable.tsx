@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
 import { COLUMN_PIN_ID, COLUMN_TYPE, ColumnData } from "@/types/shared";
 import {
   ANY_PROVIDER_LABEL,
-  CATALOG_TYPE_LABELS,
+  catalogTypeLabel,
   CatalogEntry,
   PRICE_FIELDS,
   PRICE_LABELS,
@@ -38,25 +38,25 @@ import {
 } from "@/lib/model-prices";
 import {
   PRICE_UNIT_SUFFIX,
-  TYPE_TAG_VARIANT,
   formatPrice,
+  typeTagVariantOf,
 } from "@/shared/CostBreakdown/format";
-import { TYPE_DESCRIPTIONS } from "./format";
+import { typeDescriptionOf } from "./format";
 
 const NO_VALUE = "-";
 const ICON_COLUMN_SIZE = 32;
 
 const TypeCell = (context: CellContext<CatalogEntry, unknown>) => {
-  const { type } = context.row.original;
+  const entry = context.row.original;
   return (
     <CellWrapper
       metadata={context.column.columnDef.meta}
       tableMetadata={context.table.options.meta}
     >
       <ColoredTag
-        label={CATALOG_TYPE_LABELS[type]}
-        variant={TYPE_TAG_VARIANT[type]}
-        tooltip={TYPE_DESCRIPTIONS[type]}
+        label={catalogTypeLabel(entry.type)}
+        variant={typeTagVariantOf(entry.type)}
+        tooltip={typeDescriptionOf(entry)}
         size={getCellTagSize(context, TAG_SIZE_MAP)}
       />
     </CellWrapper>
@@ -99,6 +99,20 @@ const PriceCell = (context: CellContext<CatalogEntry, unknown>) => {
   );
 };
 
+const NoteCell = (context: CellContext<CatalogEntry, unknown>) => {
+  const note = context.getValue<string | undefined>();
+  return (
+    <CellWrapper
+      metadata={context.column.columnDef.meta}
+      tableMetadata={context.table.options.meta}
+    >
+      <TooltipWrapper content={note}>
+        <span className="truncate">{note || NO_VALUE}</span>
+      </TooltipWrapper>
+    </CellWrapper>
+  );
+};
+
 const MODEL_COLUMN: ColumnData<CatalogEntry> = {
   id: "model",
   label: "Model",
@@ -120,7 +134,7 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
     id: "type",
     label: "Type",
     type: COLUMN_TYPE.category,
-    accessorFn: (entry) => CATALOG_TYPE_LABELS[entry.type],
+    accessorFn: (entry) => catalogTypeLabel(entry.type),
     cell: TypeCell as never,
     size: 100,
   },
@@ -138,6 +152,14 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
     accessorFn: (entry) => entry.lastUpdatedAt,
     cell: TimeCell as never,
     size: 130,
+  },
+  {
+    id: "note",
+    label: "Note",
+    type: COLUMN_TYPE.string,
+    accessorFn: (entry) => entry.row?.note ?? undefined,
+    cell: NoteCell as never,
+    size: 200,
   },
 ];
 
