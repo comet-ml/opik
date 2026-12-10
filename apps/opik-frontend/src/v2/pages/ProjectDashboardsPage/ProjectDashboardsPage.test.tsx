@@ -10,6 +10,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import ProjectDashboardsPage from "./ProjectDashboardsPage";
+import { redirectLegacyDashboardLink } from "./projectDashboardRedirects";
 
 vi.mock("@/store/AppStore", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -23,6 +24,7 @@ const renderAt = (url: string) => {
     getParentRoute: () => rootRoute,
     path: "/$workspaceName/projects/$projectId/dashboards",
     component: ProjectDashboardsPage,
+    beforeLoad: redirectLegacyDashboardLink,
   });
   const dashboardRoute = createRoute({
     getParentRoute: () => rootRoute,

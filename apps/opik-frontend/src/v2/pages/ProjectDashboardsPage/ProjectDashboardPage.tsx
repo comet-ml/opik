@@ -19,7 +19,6 @@ import {
 import useBreadcrumbsStore from "@/store/BreadcrumbsStore";
 import PageBodyScrollContainer from "@/v2/layout/PageBodyScrollContainer/PageBodyScrollContainer";
 import PageBodyStickyContainer from "@/shared/PageBodyStickyContainer/PageBodyStickyContainer";
-import { isTemplateId } from "@/lib/dashboard/utils";
 import { useActiveProjectId, useActiveWorkspaceName } from "@/store/AppStore";
 import { usePermissions } from "@/contexts/PermissionsContext";
 
@@ -50,15 +49,8 @@ const ProjectDashboardContent: React.FunctionComponent<
     [navigate, workspaceName, projectId],
   );
 
-  const isOldTemplateLink = isTemplateId(dashboardId);
-
-  useEffect(() => {
-    if (isOldTemplateLink) openDashboards();
-  }, [isOldTemplateLink, openDashboards]);
-
   const { dashboard, isPending, saveStatus } = useDashboardLifecycle({
-    dashboardId: isOldTemplateLink ? null : dashboardId,
-    enabled: !isOldTemplateLink,
+    dashboardId,
     scope: DASHBOARD_SCOPE.INSIGHTS,
     readOnly: !canEditDashboards,
   });
@@ -100,7 +92,7 @@ const ProjectDashboardContent: React.FunctionComponent<
     };
   }, [projectId, dateRangeValue, projectDashboard?.id, setRuntimeConfig]);
 
-  if (!isPending && !isOldTemplateLink && !dashboard) {
+  if (!isPending && !dashboard) {
     return (
       <div className="flex h-full items-center justify-center">
         <p className="text-muted-foreground">Dashboard not found</p>

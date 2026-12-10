@@ -11,6 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { Dashboard } from "@/types/dashboard";
 import ProjectDashboardPage from "./ProjectDashboardPage";
+import { redirectOldTemplateLink } from "./projectDashboardRedirects";
 
 const renderedNames: (string | undefined)[] = [];
 const renderedContent = vi.fn();
@@ -70,6 +71,7 @@ const renderAt = (dashboardId: string) => {
     getParentRoute: () => rootRoute,
     path: "/$workspaceName/projects/$projectId/dashboards/$dashboardId",
     component: ProjectDashboardPage,
+    beforeLoad: redirectOldTemplateLink,
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([listRoute, dashboardRoute]),
@@ -121,10 +123,12 @@ describe("ProjectDashboardPage", () => {
     expect(renderedContent).not.toHaveBeenCalled();
   });
 
-  it("sends an old template link back to the list", async () => {
+  it("sends an old template link to the list before the dashboard page renders", async () => {
     const router = renderAt("template:project-overview");
 
-    await waitFor(() => expect(router.state.location.pathname).toBe(LIST_PATH));
+    expect(await screen.findByText("Dashboards list")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(LIST_PATH);
+    expect(renderedNames).toEqual([]);
   });
 
   it("says a missing dashboard is not found", async () => {

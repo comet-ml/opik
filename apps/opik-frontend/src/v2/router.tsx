@@ -77,6 +77,10 @@ import ProjectHomePage from "@/v2/pages/ProjectHomePage/ProjectHomePage";
 import TracesTabRedirect from "@/v2/redirect/TracesTabRedirect";
 import ProjectDashboardsPage from "@/v2/pages/ProjectDashboardsPage/ProjectDashboardsPage";
 import ProjectDashboardPage from "@/v2/pages/ProjectDashboardsPage/ProjectDashboardPage";
+import {
+  redirectLegacyDashboardLink,
+  redirectOldTemplateLink,
+} from "@/v2/pages/ProjectDashboardsPage/projectDashboardRedirects";
 
 const TanStackRouterDevtools =
   process.env.NODE_ENV === "production"
@@ -306,12 +310,14 @@ const projectDashboardsIndexRoute = createRoute({
   path: "/",
   getParentRoute: () => projectDashboardsRoute,
   component: ProjectDashboardsPage,
+  beforeLoad: redirectLegacyDashboardLink,
 });
 
 const projectDashboardDetailRoute = createRoute({
   path: "/$dashboardId",
   getParentRoute: () => projectDashboardsRoute,
   component: ProjectDashboardPage,
+  beforeLoad: redirectOldTemplateLink,
   staticData: {
     param: "dashboardId",
   },
