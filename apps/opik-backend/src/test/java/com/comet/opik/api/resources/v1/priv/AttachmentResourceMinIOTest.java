@@ -27,7 +27,9 @@ import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.comet.opik.utils.AttachmentPayloadUtilsTest;
 import com.comet.opik.utils.AttachmentUtilsTest;
+import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.redis.testcontainers.RedisContainer;
@@ -322,6 +324,38 @@ class AttachmentResourceMinIOTest {
                 startUploadRequest.entityId());
 
         return Pair.of(startUploadRequest, fileData);
+    }
+
+    @Test
+    @DisplayName("Re-sending a span deletes its earlier auto-stripped attachment files from storage")
+    void resendSpanDeletesEarlierAutoStrippedAttachmentFiles() throws IOException {
+        var span = factory.manufacturePojo(Span.class).toBuilder()
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .output(JsonUtils.readTree("{}"))
+                .metadata(JsonUtils.readTree("{}"))
+                .build();
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, TEST_WORKSPACE);
+        var projectId = projectService.findByNames(WORKSPACE_ID, List.of(span.projectName())).getFirst().id();
+
+        var earlier = Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).until(
+                () -> attachmentResourceClient.attachmentList(projectId, EntityType.SPAN, span.id(), baseURIEncoded,
+                        API_KEY, TEST_WORKSPACE, 200).content(),
+                content -> content.size() == 1).getFirst();
+        attachmentResourceClient.downloadFile(earlier.link(), API_KEY, 200);
+
+        var resent = span.toBuilder()
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .build();
+        spanResourceClient.batchCreateSpans(List.of(resent), API_KEY, TEST_WORKSPACE);
+
+        Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).untilAsserted(() -> {
+            var actual = attachmentResourceClient.attachmentList(projectId, EntityType.SPAN, span.id(),
+                    baseURIEncoded, API_KEY, TEST_WORKSPACE, 200).content();
+            assertThat(actual).extracting(Attachment::fileName).doesNotContain(earlier.fileName());
+            attachmentResourceClient.downloadFile(earlier.link(), API_KEY, 404);
+        });
     }
 
     private StartMultipartUploadRequest prepareStartUploadRequest(String baseURIEncoded) {
