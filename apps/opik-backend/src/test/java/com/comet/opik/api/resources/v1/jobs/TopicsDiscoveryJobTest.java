@@ -1001,7 +1001,7 @@ class TopicsDiscoveryJobTest {
      * Holds the answers of the stubs that name it until the test releases them. WireMock builds an answer on its own
      * thread before it journals the call, so {@link #arrived()}, not the journal, tells that the call came.
      */
-    static final class HeldAnswer implements ResponseTransformerV2 {
+    private static final class HeldAnswer implements ResponseTransformerV2 {
 
         static final String NAME = "held-answer";
 
