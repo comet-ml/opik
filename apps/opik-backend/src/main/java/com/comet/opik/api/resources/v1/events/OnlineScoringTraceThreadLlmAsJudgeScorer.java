@@ -359,14 +359,9 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
      * needs. One that can't renders the whole thread inline, so it loads the whole thread page by page.
      */
     private Mono<ThreadTraces> readThread(TraceThreadToScoreLlmAsJudge message, String threadId) {
-        return Mono.defer(() -> readsIdsFirst(message)
+        return Mono.defer(() -> toolsEligible(message.code().model().name(), message.code().messages())
                 ? readThreadIds(message.projectId(), threadId)
                 : loadWholeThread(message.projectId(), threadId));
-    }
-
-    private boolean readsIdsFirst(TraceThreadToScoreLlmAsJudge message) {
-        return onlineScoringConfig.isThreadIdsFirstRead()
-                && toolsEligible(message.code().model().name(), message.code().messages());
     }
 
     private Mono<ThreadTraces> readThreadIds(UUID projectId, String threadId) {
@@ -487,7 +482,7 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
                 .build();
     }
 
-    /** {@code loaded} is the whole thread when the ids-first read is off, otherwise null. */
+    /** {@code loaded} is the whole thread for a judge that can't take the tools path, otherwise null. */
     private record ThreadTraces(Set<UUID> ids, List<Trace> loaded) {
     }
 

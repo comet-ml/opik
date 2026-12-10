@@ -14,7 +14,6 @@ import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
-import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.AutomationRuleEvaluatorResourceClient;
@@ -124,7 +123,7 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
     private final WireMockUtils.WireMockRuntime wireMock;
 
     @RegisterApp
-    final TestDropwizardAppExtension app;
+    private final TestDropwizardAppExtension app;
 
     {
         Startables.deepStart(redis, clickhouse, mysql, zookeeper).join();
@@ -142,7 +141,6 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(redis.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
-                        .customConfigs(customConfigs())
                         .disableModules(List.of(LlmModule.class))
                         .modules(List.of(new AbstractModule() {
                             @Override
@@ -155,11 +153,6 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
     }
 
     private final PodamFactory factory = PodamFactoryUtils.newPodamFactory();
-
-    /** Called from the instance initializer, so overrides must not read subclass fields. */
-    List<CustomConfig> customConfigs() {
-        return List.of();
-    }
 
     private ProjectResourceClient projectResourceClient;
     private TraceResourceClient traceResourceClient;

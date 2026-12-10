@@ -1179,13 +1179,10 @@ onlineScoring:
   #   length. 4 ≈ natural-language English. Lower for code/JSON-heavy workloads (≈ 2) — yields a more
   #   pessimistic estimate so the agentic-tools path engages earlier.
   agenticToolsCharsPerToken: ${ONLINE_SCORING_AGENTIC_TOOLS_CHARS_PER_TOKEN:-4}
-  # Default: false
-  # Description: Thread LLM-as-judge reads the thread's trace ids first and loads trace bodies only up to the
-  #   agentic-tools threshold; larger threads load only the skeleton fields. Off reads the whole thread.
-  threadIdsFirstRead: ${ONLINE_SCORING_THREAD_IDS_FIRST_READ:-false}
   # Default: 100
-  # Description: Trace ids per search while streaming a thread's bodies under the agentic-tools threshold (1-2000).
-  #   A thread that crosses the threshold holds at most one chunk beyond it in heap.
+  # Description: Trace ids per search while thread LLM-as-judge streams a thread's bodies under the agentic-tools
+  #   threshold (1-2000), for a judge that can take the tools path. A thread that crosses the threshold holds at
+  #   most one chunk beyond it in heap.
   threadIdsFirstReadChunkSize: ${ONLINE_SCORING_THREAD_IDS_FIRST_READ_CHUNK_SIZE:-100}
   # Default: 52428800 (50 MB)
   # Description: Maximum total bytes of attachment data injected as multimodal content per judge invocation.

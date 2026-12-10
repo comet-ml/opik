@@ -119,15 +119,9 @@ public class OnlineScoringConfig {
     @Min(1) @Max(512) private int agenticToolsMaxPreloadMb;
 
     /**
-     * Thread LLM-as-judge reads the thread's trace ids first, then streams the trace bodies only until the routing
-     * threshold is crossed; a thread that crosses it loads just the skeleton fields the tools path renders.
-     */
-    @JsonProperty
-    private boolean threadIdsFirstRead;
-
-    /**
-     * Trace ids per search while streaming thread bodies under the routing budget. A read that crosses the budget
-     * holds at most one chunk beyond it, so smaller bounds the heap tighter at the cost of more searches.
+     * Trace ids per search while thread LLM-as-judge, for a judge that can take the tools path, streams the thread's
+     * bodies under the routing budget. A read that crosses the budget holds at most one chunk beyond it, so smaller
+     * bounds the heap tighter at the cost of more searches.
      */
     @JsonProperty
     @Min(1) @Max(2000) private int threadIdsFirstReadChunkSize;
