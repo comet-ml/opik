@@ -170,6 +170,7 @@ public class ModelPricesResource {
             var catalog = organizationResolver.fetchOrganizationId()
                     .flatMap(modelPriceService::findCatalog)
                     .defaultIfEmpty(ModelPriceCatalog.withoutOrganization())
+                    .transform(Offload::subscribeOnOriginal)
                     .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                     .block();
             log.info("Found model price catalog, workspace '{}', version '{}', entries '{}'", workspaceId,
