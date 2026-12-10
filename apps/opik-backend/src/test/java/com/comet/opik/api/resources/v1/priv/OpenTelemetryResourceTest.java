@@ -2392,7 +2392,7 @@ class OpenTelemetryResourceTest {
 
         private com.comet.opik.api.Span expectedFilteredSpan(Span otelSpan, ObjectNode metadata,
                 Instant beforeExport) {
-            var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceIdOf(otelSpan), null);
+            var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceIdOf(otelSpan), null, null);
             return mappedSpan.toBuilder()
                     .metadata(metadata)
                     .environment("")
