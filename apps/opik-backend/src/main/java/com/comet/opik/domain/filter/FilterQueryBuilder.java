@@ -1444,8 +1444,8 @@ public class FilterQueryBuilder {
      * Resolves the key bound as {@code :filterKey} for a filter.
      * <p>
      * The analytics DB path is delegated to {@link JsonPathUtils#toAnalyticsDbJsonPath(String)} so that
-     * a key holding characters unquoted dot notation cannot express resolves normally instead of
-     * aborting the query. The state DB path is unchanged.
+     * a key that unquoted dot notation cannot express, such as one with a hyphen or one starting with a
+     * digit, resolves normally instead of aborting the query. The state DB path is unchanged.
      */
     private static String getKey(Filter filter) {
 

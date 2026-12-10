@@ -8,6 +8,7 @@ import {
 } from "@/types/guardrails";
 import { GUARDRAIL_RULE_TYPES_ORDER } from "@/constants/guardrails";
 import {
+  CUSTOM_CLASSIFIER_MODE,
   DEFAULT_RULES_STATE,
   toRulesPayload,
   toRulesState,
@@ -36,6 +37,12 @@ const RulesStateSchema = z.object({
   }),
   PROMPT_INJECTION: z.object({
     enabled: z.boolean(),
+  }),
+  CUSTOM_CLASSIFIER: z.object({
+    enabled: z.boolean(),
+    mode: z.nativeEnum(CUSTOM_CLASSIFIER_MODE),
+    prompt: z.string(),
+    modelId: z.string(),
   }),
 });
 
@@ -76,6 +83,20 @@ export const GuardrailPolicyFormSchema = z
         path: ["rules", GuardrailTypes.TOPIC, "restrictedTopics"],
       });
     }
+    if (errors["customClassifier.prompt"]) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: errors["customClassifier.prompt"],
+        path: ["rules", GuardrailTypes.CUSTOM_CLASSIFIER, "prompt"],
+      });
+    }
+    if (errors["customClassifier.modelId"]) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: errors["customClassifier.modelId"],
+        path: ["rules", GuardrailTypes.CUSTOM_CLASSIFIER, "modelId"],
+      });
+    }
   });
 
 export type GuardrailPolicyFormValues = z.infer<
@@ -85,12 +106,15 @@ export type GuardrailPolicyFormValues = z.infer<
 export const toFormValues = (
   policy: GuardrailPolicy | undefined,
   name: string,
+  fineTuningEnabled?: boolean,
 ): GuardrailPolicyFormValues => ({
   name,
   description: policy?.description ?? "",
   executionScope:
     policy?.execution_scope ?? GUARDRAIL_EXECUTION_SCOPE.ON_REQUEST,
-  rules: policy ? toRulesState(policy.rules) : DEFAULT_RULES_STATE,
+  rules: policy
+    ? toRulesState(policy.rules, fineTuningEnabled)
+    : DEFAULT_RULES_STATE,
 });
 
 export const toPolicyPayload = (

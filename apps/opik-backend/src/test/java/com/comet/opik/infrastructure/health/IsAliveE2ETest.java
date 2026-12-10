@@ -10,6 +10,8 @@ import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
+import jakarta.ws.rs.client.Entity;
+import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpStatus;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -97,6 +99,20 @@ class IsAliveE2ETest {
                 .get()) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
             assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(MATRIX_PARAMETERS_RESPONSE);
+        }
+    }
+
+    @Test
+    @DisplayName("The test client asks the server to close the connection after a request with a body")
+    void testClientClosesTheConnectionAfterABody() {
+        var target = client.target("%s/is-alive/ping".formatted(baseURI));
+        try (var withBody = target.request().post(Entity.json("{}"));
+                var withoutBody = target.request().get();
+                var withOwnHeader = target.request().header(HttpHeaders.CONNECTION, "keep-alive")
+                        .post(Entity.json("{}"))) {
+            assertThat(withBody.getHeaderString(HttpHeaders.CONNECTION)).isEqualTo("close");
+            assertThat(withoutBody.getHeaderString(HttpHeaders.CONNECTION)).isNotEqualTo("close");
+            assertThat(withOwnHeader.getHeaderString(HttpHeaders.CONNECTION)).isNotEqualTo("close");
         }
     }
 

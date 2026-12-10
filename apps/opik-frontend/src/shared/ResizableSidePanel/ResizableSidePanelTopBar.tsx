@@ -13,17 +13,31 @@ type ResizableSidePanelTopBarProps = {
   leftIcon?: React.ReactNode;
   children?: React.ReactNode;
   onClose: () => void;
+  closeDisabled?: boolean;
 };
 
 const ResizableSidePanelTopBar: React.FunctionComponent<
   ResizableSidePanelTopBarProps
-> = ({ variant = "info", title, titleSuffix, leftIcon, children, onClose }) => {
+> = ({
+  variant = "info",
+  title,
+  titleSuffix,
+  leftIcon,
+  children,
+  onClose,
+  closeDisabled = false,
+}) => {
   const CloseIcon = variant === "form" ? X : ChevronsRight;
   return (
     <div className="flex flex-auto items-center justify-between">
       <div className="flex items-center gap-1 overflow-hidden">
         <TooltipWrapper content="Close panel">
-          <Button variant="ghost" size="icon-2xs" onClick={onClose}>
+          <Button
+            variant="ghost"
+            size="icon-2xs"
+            onClick={onClose}
+            disabled={closeDisabled}
+          >
             <CloseIcon />
             <span className="sr-only">Close</span>
           </Button>

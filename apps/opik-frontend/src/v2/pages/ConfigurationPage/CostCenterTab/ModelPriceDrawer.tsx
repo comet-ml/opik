@@ -80,7 +80,7 @@ import useSaveModelPrices, {
 import PriceFormula from "./PriceFormula";
 import PriceInput, { KeptCheck } from "./PriceInput";
 import SaveWarnings from "./SaveWarnings";
-import WarningCallout from "./WarningCallout";
+import WarningCallout from "@/shared/WarningCallout/WarningCallout";
 
 export type DrawerTarget = {
   entry?: CatalogEntry;

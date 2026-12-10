@@ -18,6 +18,10 @@ vi.mock("@/api/guardrail-policies/useGuardrailPolicyUpdateMutation", () => ({
   default: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("@/ui/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
+// The toggle is read through a query the panel does not own; here the deployment has no fine-tuning.
+vi.mock("@/api/guardrail-policies/useGuardrailsFineTuningEnabled", () => ({
+  default: () => ({ isEnabled: false, isLoaded: true }),
+}));
 
 const POLICY: GuardrailPolicy = {
   id: "0195b8e0-0000-7000-8000-000000000001",
@@ -38,14 +42,14 @@ const submittedName = (buttonName: string) => {
     ?.value;
 };
 
-const renderEditPanel = () => {
+const renderEditPanel = (policy: GuardrailPolicy = POLICY) => {
   const setOpen = vi.fn();
   render(
     <PermissionsProvider value={DEFAULT_PERMISSIONS}>
       <TooltipProvider>
         <GuardrailPolicyPanel
           mode="edit"
-          policy={POLICY}
+          policy={policy}
           open
           setOpen={setOpen}
         />
@@ -81,6 +85,20 @@ describe("GuardrailPolicyPanel", () => {
   it("closes on Escape while nothing is changed", () => {
     const setOpen = renderEditPanel();
 
+    pressEscape();
+
+    expect(setOpen).toHaveBeenCalledWith(false);
+  });
+
+  it("opens a model rule as a blank prompt without fine-tuning, and still closes on Escape", () => {
+    const setOpen = renderEditPanel({
+      ...POLICY,
+      rules: [
+        { type: GuardrailTypes.CUSTOM_CLASSIFIER, config: { model_id: "m-1" } },
+      ],
+    });
+
+    expect(screen.getByLabelText("What to flag")).toHaveValue("");
     pressEscape();
 
     expect(setOpen).toHaveBeenCalledWith(false);
