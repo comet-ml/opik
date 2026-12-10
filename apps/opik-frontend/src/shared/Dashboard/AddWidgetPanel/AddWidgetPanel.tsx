@@ -53,7 +53,6 @@ const AddWidgetPanel: React.FunctionComponent<AddWidgetPanelProps> = ({
   const getWidgetById = useDashboardStore((state) => state.getWidgetById);
   const previewWidget = useDashboardStore((state) => state.previewWidget);
   const setPreviewWidget = useDashboardStore(selectSetPreviewWidget);
-  const runtimeConfig = useDashboardStore(selectRuntimeConfig);
   const { permissions } = usePermissions();
   const { isOllieAvailable, askOllie } = useAskOllieForWidget();
 
@@ -110,6 +109,7 @@ const AddWidgetPanel: React.FunctionComponent<AddWidgetPanelProps> = ({
     if (isValid) {
       onSave(previewWidget);
       if (!isEditMode) {
+        const runtimeConfig = selectRuntimeConfig(useDashboardStore.getState());
         trackEvent(OpikEvent.DASHBOARD_WIDGET_ADDED, {
           widget_type: previewWidget.type,
           chart_type: (previewWidget.config as { chartType?: string })

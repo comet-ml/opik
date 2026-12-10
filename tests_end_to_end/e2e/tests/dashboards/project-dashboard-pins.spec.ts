@@ -142,14 +142,22 @@ test.describe(
           name: `${testNamespace}-delete`,
           projectId: project.id,
         });
+        const bystander = await backendClient.createInsightsView({
+          name: `${testNamespace}-keep`,
+          projectId: project.id,
+        });
         const dash = new ProjectDashboardsPage(page, project.id);
         const sidebar = new SidebarNav(page);
         const { workspace } = loadEnvConfig();
 
         await dash.gotoAndAwaitSeed();
         await dash.toggleRowPin(view.name, true);
+        await dash.toggleRowPin(bystander.name, true);
         await expect(sidebar.link(view.name)).toBeVisible();
-        expect(await dash.storedPins(workspace)).toContain(view.id);
+        await expect(sidebar.link(bystander.name)).toBeVisible();
+        expect(await dash.storedPins(workspace)).toEqual(
+          expect.arrayContaining([view.id, bystander.id]),
+        );
 
         await dash.deleteFromList(view.name);
 
@@ -159,6 +167,10 @@ test.describe(
           .poll(() => dash.storedPins(workspace), { message: 'the pin is forgotten' })
           .not.toContain(view.id);
         expect(await backendClient.getInsightsView(view.id), 'deleted on the backend').toBeNull();
+
+        await expect(dash.row(bystander.name), 'the other pinned dashboard is still listed').toHaveCount(1);
+        await expect(sidebar.link(bystander.name), 'and still in the sidebar').toBeVisible();
+        expect(await dash.storedPins(workspace), 'and still pinned').toContain(bystander.id);
       },
     );
 
