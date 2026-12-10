@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useParams, useRouter, useRouterState } from "@tanstack/react-router";
+import { useParams, useRouter } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AssistantSurfaceVariant,
@@ -35,10 +35,7 @@ import {
   INSIGHTS_VIEW_KEY,
   INSIGHTS_VIEWS_KEY,
 } from "@/api/api";
-import {
-  DASHBOARD_EXTERNAL_UPDATE_EVENT,
-  isTemplateId,
-} from "@/lib/dashboard/utils";
+import { DASHBOARD_EXTERNAL_UPDATE_EVENT } from "@/lib/dashboard/utils";
 import AssistantErrorState from "@/plugins/comet/AssistantErrorState";
 import OllieLoader from "@/plugins/comet/OllieLoader";
 import { IS_ASSISTANT_DEV } from "@/plugins/comet/constants/assistant";
@@ -136,23 +133,10 @@ function useBridgeContext(
     projectId?: string;
     dashboardId?: string;
   };
-  // A project's Dashboards tab keeps the open view in ?dashboardId=; the workspace page has it in the path.
-  const searchDashboardId = useRouterState({
-    select: (s) =>
-      s.location.pathname.endsWith("/dashboards")
-        ? (s.location.search as Record<string, unknown>).dashboardId
-        : undefined,
-  });
   const dashboard = useMemo<BridgeDashboard | null>(() => {
-    if (dashboardId) return { id: dashboardId, kind: "dashboard" };
-    if (
-      typeof searchDashboardId === "string" &&
-      !isTemplateId(searchDashboardId)
-    ) {
-      return { id: searchDashboardId, kind: "insights_view" };
-    }
-    return null;
-  }, [dashboardId, searchDashboardId]);
+    if (!dashboardId) return null;
+    return { id: dashboardId, kind: projectId ? "insights_view" : "dashboard" };
+  }, [dashboardId, projectId]);
   const { data: project } = useProjectById(
     { projectId: projectId! },
     { enabled: !!projectId },

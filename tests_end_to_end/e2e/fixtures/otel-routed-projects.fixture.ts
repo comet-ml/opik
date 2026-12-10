@@ -44,7 +44,7 @@ export const test = baseTest.extend<OtelRoutedProjectsFixtures>({
         // pair share a stem), and deleting by prefix would take a project a
         // later assertion in another worker still needs.
         for (const project of await backendClient.listProjectsWithPrefix(name)) {
-          if (project.name === name) await backendClient.deleteProject(project.id);
+          if (project.name === name) await backendClient.deleteProjectWithInsightsViews(project.id);
         }
       } catch (err) {
         console.warn(`[registerProjectCleanup] delete warning for project ${name}:`, err);

@@ -86,10 +86,8 @@ export class DashboardsPage {
    */
   async addWorkspaceSpanTokenUsageWidget(): Promise<void> {
     await test.step('Add a workspace-scoped Span token usage widget', async () => {
-      // `.first()` because the dialog's own submit button carries the same name;
-      // only the header control exists before it opens. Whether that control is
-      // a plain button or a dropdown trigger depends on whether Ollie is
-      // available on the target, so the branch lives in one shared helper.
+      // `.first()` because the panel's own submit button carries the same name;
+      // only the header control exists before it opens.
       const dialog = await openWidgetConfigDialog(
         this.page,
         this.page.getByRole('button', { name: 'Add widget' }).first(),
@@ -129,7 +127,7 @@ export class DashboardsPage {
    */
   async addProjectSpanTokenUsageWidget(projectName: string): Promise<void> {
     await test.step(`Add a Span token usage widget scoped to "${projectName}"`, async () => {
-      // See `addWorkspaceSpanTokenUsageWidget` on the `.first()` and the helper.
+      // See `addWorkspaceSpanTokenUsageWidget` on the `.first()`.
       const dialog = await openWidgetConfigDialog(
         this.page,
         this.page.getByRole('button', { name: 'Add widget' }).first(),
