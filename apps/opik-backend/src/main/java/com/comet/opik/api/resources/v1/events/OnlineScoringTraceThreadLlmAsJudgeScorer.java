@@ -36,6 +36,7 @@ import com.google.common.collect.Lists;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.NotFoundException;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
@@ -359,9 +360,25 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
      * needs. One that can't renders the whole thread inline, so it loads the whole thread page by page.
      */
     private Mono<ThreadTraces> readThread(TraceThreadToScoreLlmAsJudge message, String threadId) {
-        return Mono.defer(() -> toolsEligible(message.code().model().name(), message.code().messages())
+        return Mono.defer(() -> readsIdsFirst(message)
                 ? readThreadIds(message.projectId(), threadId)
                 : loadWholeThread(message.projectId(), threadId));
+    }
+
+    /**
+     * Runs before the rule and the thread model are checked, so a model that resolves to no provider must not fail
+     * here: it can't take the tools path, and scoring reports it later, as for any thread.
+     */
+    private boolean readsIdsFirst(TraceThreadToScoreLlmAsJudge message) {
+        var model = message.code().model();
+        if (model == null) {
+            return false;
+        }
+        try {
+            return toolsEligible(model.name(), message.code().messages());
+        } catch (BadRequestException exception) {
+            return false;
+        }
     }
 
     private Mono<ThreadTraces> readThreadIds(UUID projectId, String threadId) {

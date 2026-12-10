@@ -159,6 +159,7 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
         Mockito.lenient().when(onlineScoringConfig.getAgenticToolsCharsPerToken()).thenReturn(4);
         Mockito.lenient().when(onlineScoringConfig.getAgenticToolsThresholdTokens()).thenReturn(50_000);
         Mockito.lenient().when(onlineScoringConfig.getAgenticToolsMaxPreloadMb()).thenReturn(64);
+        Mockito.lenient().when(onlineScoringConfig.getThreadIdsFirstReadChunkSize()).thenReturn(100);
 
         Mockito.lenient().when(onlineEvaluationRecorder.begin(
                 any(EvaluatedSubject.class), any(), any(), any(), any(), any()))
@@ -544,7 +545,14 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
         // path that reaches scoring (inline, toggle on or off), so strict stubbing stays satisfied.
         private void stubThreadScoringHappyPath(Trace trace, Project project,
                 AutomationRuleEvaluatorTraceThreadLlmAsJudge rule, TraceThreadLlmAsJudgeCode code) {
-            when(traceService.search(anyInt(), any(TraceSearchCriteria.class)))
+            // A tool-calling judge reads the thread's ids, then searches by id; tests that set a provider without
+            // tool calls load the whole thread through search instead.
+            Mockito.lenient().when(llmProviderFactory.getLlmProvider("gpt-4o")).thenReturn(LlmProvider.OPEN_AI);
+            Mockito.lenient().when(traceService.getTraceIdsByThreadId(projectId, threadId))
+                    .thenReturn(Mono.just(Set.of(trace.id())));
+            Mockito.lenient().when(traceService.searchUnbuffered(anyInt(), any(TraceSearchCriteria.class)))
+                    .thenReturn(Flux.just(trace));
+            Mockito.lenient().when(traceService.search(anyInt(), any(TraceSearchCriteria.class)))
                     .thenReturn(Flux.just(trace), Flux.empty());
             when(traceThreadService.getThreadModelId(projectId, threadId)).thenReturn(Mono.just(threadModelId));
             when(automationRuleEvaluatorService.findById(ruleId, Set.of(projectId), workspaceId)).thenReturn(rule);
