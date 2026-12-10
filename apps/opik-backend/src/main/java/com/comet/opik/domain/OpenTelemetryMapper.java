@@ -190,7 +190,13 @@ public class OpenTelemetryMapper {
         // batch can mix scopes from more than one integration, so gating this on the batch-wide
         // value could misroute a non-Claude span or skip routing for a real Claude Code span.
         boolean isClaudeCode = OpenTelemetryMappingRuleFactory.isClaudeCodeSpan(spanName);
-        ObjectNode defaultBucket = isClaudeCode ? metadata : input;
+        // agentgateway adds its routing and HTTP attributes (gateway, route, http.*, url.*) to every span; they
+        // describe the proxy, not the LLM call, so the input holds only the explicitly mapped prompt attributes.
+        // The scope comes from the opik.metadata.otel.scope.name attribute that the service puts on every span.
+        boolean isAgentgateway = extractStringAttribute(attributes, OPIK_METADATA_PREFIX + OTEL_SCOPE_NAME_ATTR)
+                .filter(OpenTelemetryMappingRuleFactory::isAgentgatewayScope)
+                .isPresent();
+        ObjectNode defaultBucket = isClaudeCode || isAgentgateway ? metadata : input;
 
         // Hold model and provider until the attribute loop completes so we can apply
         // post-processing (e.g. Elastic Inference Service routing) that needs both values.
@@ -687,12 +693,20 @@ public class OpenTelemetryMapper {
         return extractStringAttribute(otelSpan.getAttributesList(), key);
     }
 
+    /**
+     * The first non-blank string value of the attribute. A plain loop: it runs several times for every ingested span,
+     * where a stream pipeline per call was the largest allocation of OTel ingestion.
+     */
     private static Optional<String> extractStringAttribute(List<KeyValue> attributes, String key) {
-        return attributes.stream()
-                .filter(attr -> key.equals(attr.getKey()))
-                .map(attr -> attr.getValue().getStringValue())
-                .filter(StringUtils::isNotBlank)
-                .findFirst();
+        for (var attribute : attributes) {
+            if (key.equals(attribute.getKey())) {
+                var value = attribute.getValue().getStringValue();
+                if (StringUtils.isNotBlank(value)) {
+                    return Optional.of(value);
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     private static Optional<UUID> parseUUIDv7(String value, String attributeName) {

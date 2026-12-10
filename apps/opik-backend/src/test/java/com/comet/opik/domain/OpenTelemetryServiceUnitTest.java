@@ -11,6 +11,7 @@ import com.comet.opik.utils.JsonUtils;
 import com.google.protobuf.ByteString;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.common.v1.AnyValue;
+import io.opentelemetry.proto.common.v1.InstrumentationScope;
 import io.opentelemetry.proto.common.v1.KeyValue;
 import io.opentelemetry.proto.resource.v1.Resource;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
@@ -146,7 +147,10 @@ class OpenTelemetryServiceUnitTest {
         var commandLine = RandomStringUtils.randomAlphanumeric((int) (MAX_DOCUMENT_LENGTH / 3));
 
         var smallResourceSpan = span(startNanos, null);
-        var largeResourceRoot = span(startNanos, null);
+        var route = RandomStringUtils.randomAlphanumeric(10);
+        var largeResourceRoot = span(startNanos, null).toBuilder()
+                .addAttributes(stringAttribute("route", route))
+                .build();
         var largeResourceSpans = List.of(largeResourceRoot, span(startNanos, largeResourceRoot),
                 span(startNanos, largeResourceRoot), span(startNanos, largeResourceRoot));
         var request = ExportTraceServiceRequest.newBuilder()
@@ -157,7 +161,9 @@ class OpenTelemetryServiceUnitTest {
                         .setResource(Resource.newBuilder()
                                 .addAttributes(stringAttribute("service.name", largeService))
                                 .addAttributes(stringAttribute("process.command_line", commandLine)))
-                        .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(largeResourceSpans)))
+                        .addScopeSpans(ScopeSpans.newBuilder()
+                                .setScope(InstrumentationScope.newBuilder().setName("agentgateway"))
+                                .addAllSpans(largeResourceSpans)))
                 .build();
 
         StepVerifier.create(service.parseAndStoreSpans(request, projectName)
@@ -165,7 +171,8 @@ class OpenTelemetryServiceUnitTest {
                 .expectNext(5L)
                 .verifyComplete();
 
-        // The small resource's attribute is kept; the large resource's spans are stored as if it sent none
+        // The small resource's attribute is kept; the large resource's spans keep only their scope, which still
+        // sends the unmapped attributes of agentgateway spans to metadata
         var opikTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                 Duration.ofNanos(startNanos).toMillis());
         var expectedSpans = Stream.concat(
@@ -174,10 +181,18 @@ class OpenTelemetryServiceUnitTest {
                         .metadata(JsonUtils.createObjectNode().put("service.name", smallService))
                         .build()),
                 largeResourceSpans.stream()
-                        .map(largeResourceSpan -> OpenTelemetryMapper.toOpikSpan(largeResourceSpan, opikTraceId, null)
-                                .toBuilder()
-                                .projectName(projectName)
-                                .build()))
+                        .map(largeResourceSpan -> {
+                            var expectedMetadata = JsonUtils.createObjectNode().put("otel.scope.name", "agentgateway");
+                            if (largeResourceSpan == largeResourceRoot) {
+                                expectedMetadata.put("route", route);
+                            }
+                            return OpenTelemetryMapper.toOpikSpan(largeResourceSpan, opikTraceId, null)
+                                    .toBuilder()
+                                    .projectName(projectName)
+                                    .input(null)
+                                    .metadata(expectedMetadata)
+                                    .build();
+                        }))
                 .toList();
 
         var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
