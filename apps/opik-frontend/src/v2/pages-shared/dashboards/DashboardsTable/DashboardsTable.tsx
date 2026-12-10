@@ -19,10 +19,7 @@ import DataTable from "@/shared/DataTable/DataTable";
 import DataTableNoMatchingData from "@/shared/DataTableNoData/DataTableNoMatchingData";
 import DataTablePagination from "@/shared/DataTablePagination/DataTablePagination";
 import useDashboardsList from "@/api/dashboards/useDashboardsList";
-import { getDashboardsByIds } from "@/api/dashboards/useDashboardsByIds";
 import useInsightsViewsList from "@/api/insights-views/useInsightsViewsList";
-import { getInsightsViewsByIds } from "@/api/insights-views/useInsightsViewsByIds";
-import { DASHBOARDS_KEY, INSIGHTS_VIEWS_KEY } from "@/api/api";
 import useDashboardsTablePinning from "@/v2/pages-shared/dashboards/hooks/useDashboardsTablePinning";
 import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStorageState";
 import { Dashboard } from "@/types/dashboard";
@@ -158,8 +155,6 @@ const DashboardsTable: React.FunctionComponent<DashboardsTableProps> = ({
   const { dashboards, pinningConfig } = useDashboardsTablePinning({
     projectId,
     rows: loadedDashboards,
-    queryKey: projectId ? INSIGHTS_VIEWS_KEY : DASHBOARDS_KEY,
-    fetchByIds: projectId ? getInsightsViewsByIds : getDashboardsByIds,
   });
   const sortableBy: string[] = useMemo(
     () => data?.sortable_by ?? [],
