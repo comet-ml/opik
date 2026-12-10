@@ -80,6 +80,9 @@ const ExperimentsLeaderboardWidgetEditor = forwardRef<WidgetEditorHandle>(
 
     const hasRuntimeExperiments =
       (runtimeConfig?.experimentIds?.length ?? 0) > 0;
+    const experimentsProjectId = hasRuntimeExperiments
+      ? undefined
+      : (runtimeProjectId ?? undefined);
 
     const { experimentIds: filterExperimentIds, remainingFilters } = useMemo(
       () => extractExperimentIdsFilter(widgetFilters),
@@ -140,6 +143,7 @@ const ExperimentsLeaderboardWidgetEditor = forwardRef<WidgetEditorHandle>(
     const { dynamicScoresColumns } = useExperimentsFeedbackScores({
       experimentIds:
         computedExperimentIds.length > 0 ? computedExperimentIds : undefined,
+      projectId: experimentsProjectId,
       refetchInterval: 0,
     });
 
@@ -150,6 +154,7 @@ const ExperimentsLeaderboardWidgetEditor = forwardRef<WidgetEditorHandle>(
 
     const { data: experimentsData } = useExperimentsList({
       workspaceName,
+      projectId: experimentsProjectId,
       experimentIds: experimentListParams.experimentIds,
       filters: experimentListParams.filters,
       page: 1,
