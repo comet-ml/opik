@@ -42,6 +42,7 @@ You can also manage environments from code:
 
   client.create_environment(name="staging", description="Pre-release checks")
   environments = client.get_environments()
+  client.update_environment("staging", description="Pre-release checks and load tests")
   client.delete_environment("staging")
   ```
 
@@ -52,9 +53,13 @@ You can also manage environments from code:
 
   await client.createEnvironment("staging", { description: "Pre-release checks" });
   const environments = await client.getEnvironments();
+  await client.updateEnvironment("staging", { description: "Pre-release checks and load tests" });
   await client.deleteEnvironment("staging");
   ```
 </CodeBlocks>
+
+`update_environment` / `updateEnvironment` changes the description or color of an environment, except
+the color of the three built-in environments. Deleting an environment that doesn't exist does nothing.
 
 ## Deploying a version
 
@@ -145,9 +150,9 @@ Pass `environment` to get the version that the environment points to:
 `get_chat_prompt` and `getChatPrompt` accept `environment` too. You can't combine `environment` with `version`. If no version of the prompt holds the environment, the SDK returns `None` in Python and `null` in TypeScript.
 
 <Note>
-  The SDKs cache fetched prompts for 300 seconds, so a running agent can take up to five minutes to pick up a new
-  deployment. Set `OPIK_PROMPT_CACHE_TTL_SECONDS` to change the cache duration, or pass `no_cache=True` to
-  `get_prompt` in Python to skip the cache.
+  The SDKs cache fetched prompts and refresh them in the background every `OPIK_PROMPT_CACHE_TTL_SECONDS`
+  (default 300), so a running agent can take up to about twice that to pick up a new deployment. In Python, pass
+  `no_cache=True` to `get_prompt` to skip the cache.
 </Note>
 
 ## Promoting a version
