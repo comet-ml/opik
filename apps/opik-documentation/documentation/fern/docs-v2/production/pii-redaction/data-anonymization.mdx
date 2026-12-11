@@ -12,17 +12,17 @@ title: Data Anonymization
   your Comet account team to enable it for your deployment.
 </Note>
 
-Data anonymization masks sensitive values, such as email addresses, phone numbers, or your own customer IDs, when Opik returns data to a user. Opik stores traces exactly as they are logged. Each time data is read, the Opik server checks the reader's permissions: users with the **Original data view** permission see the original values, and all other users see a token such as `[EMAIL]` instead. Masking happens on the server, so it applies in the Opik UI, the REST API, and the SDKs.
+Data anonymization masks sensitive values, such as email addresses, phone numbers, or your own customer IDs, when Opik returns data to a user. Opik stores traces exactly as they are logged. Each time data is read, the Opik server checks the reader's permissions: users with the **View unanonymized data** permission see the original values, and all other users see a token such as `[EMAIL]` instead. Masking happens on the server, so it applies in the Opik UI, the REST API, and the SDKs.
 
 Use it to give analysts, annotators, or external reviewers access to production traces without exposing the personal data inside them.
 
 <Frame caption="Opik checks the reader's permissions every time trace data is read.">
-  <img src="/img/administration/data_anonymization_flow.svg" alt="Data flow: your application logs a trace, Opik stores the original data, and on read a workspace admin sees the email address while a reviewer without the Original data view permission sees [EMAIL]" />
+  <img src="/img/administration/data_anonymization_flow.svg" alt="Data flow: your application logs a trace, Opik stores the original data, and on read a workspace admin sees the email address while a reviewer without the View unanonymized data permission sees [EMAIL]" />
 </Frame>
 
 <Warning>
   All default workspace roles (Manage, Write, Annotate, and Read) include the
-  **Original data view** permission. When anonymization is enabled, no data is
+  **View unanonymized data** permission. When anonymization is enabled, no data is
   masked until you assign a [custom role](#set-up-data-anonymization)
   that excludes this permission. Organization admins see original data.
 </Warning>
@@ -55,20 +55,20 @@ Some values are never masked:
   deployment.
 </Note>
 
-Give the users who should see masked data a custom role that excludes **Original data view**.
+Give the users who should see masked data a custom role that excludes **View unanonymized data**.
 
 ### 1. Create a custom role
 
-1. Click your avatar in the top-right corner and select **Admin Dashboard**.
+1. Click your avatar in the top-right corner and select **Admin dashboard**.
 2. Under **Organization**, select **Roles & permissions**, then click **Create custom role**.
 3. Enter a **Role name**, for example `redacted-viewer`, and an optional description.
 4. Under **Base role**, select **Read** or **Annotate**.
-5. Under **Customize permissions**, expand **Opik Traces**.
-6. Clear the **Original data view** checkbox. The [permissions table](/administration/roles_and_permissions#permissions-by-role) lists this permission as **View unanonymized data**. The label changes to **Original data view (excluded)**, and **Original data view** appears next to **Excluded:** below the list.
+5. Under **Customize permissions**, expand **Opik Observability**.
+6. Clear the **View unanonymized data** checkbox. The label changes to **View unanonymized data (excluded)**, and **View unanonymized data** appears next to **Excluded:** below the list.
 7. Click **Create role**.
 
-<Frame caption="Create a custom role based on Read, with the Original data view permission excluded.">
-  <img src="/img/administration/data_anonymization_create_role.gif" alt="The Create custom role form: a role name and description are entered, Read is selected as the base role, and Original data view is cleared under Opik Traces" />
+<Frame caption="Create a custom role based on Read, with the View unanonymized data permission excluded.">
+  <img src="/img/administration/data_anonymization_create_role.gif" alt="The Create custom role form: a role name and description are entered, Read is selected as the base role, and the permission to view unanonymized data is cleared" />
 </Frame>
 
 <Warning>
@@ -82,7 +82,7 @@ Give the users who should see masked data a custom role that excludes **Original
 
 You can assign the role from the Admin Dashboard or from the workspace:
 
-- **Admin Dashboard**: go to **Workspaces**, click the menu (**⋮**) of the workspace, and select **Manage users**. In the **Workspace role** column, select the custom role for each user. The change is saved right away.
+- **Admin Dashboard**: go to **Workspaces**, click the menu (**⋮**) of the workspace, and select **Manage users**. In the **Workspace Role** column, select the custom role for each user. The change is saved right away.
 - **Workspace**: users with the **Manage** role can go to **Configuration** > **[Members](/administration/workspace-settings/workspace_members)** and change the **Workspace role** of each user.
 
 <Frame caption="Select the custom role in the Workspace role list.">
