@@ -2815,7 +2815,8 @@ aiLabels:
   #  Description: The most traces one submit turn renders
   chunkTraces: ${AI_LABELS_CHUNK_TRACES:-1000}
   #  Default: 4
-  #  Description: Finished jobs whose results are read in parallel
+  #  Description: Calls to opik-inference a tick makes at once: finished jobs whose results are read in parallel, then
+  #  the jobs its submit turns filled, sent in parallel (one workspace's jobs one after another)
   loadConcurrency: ${AI_LABELS_LOAD_CONCURRENCY:-4}
   #  Default: 200000
   #  Description: A tick stops starting job loads once it holds this many label and status rows
@@ -2836,6 +2837,10 @@ aiLabels:
   #  Default: 4
   #  Description: Traces rendered in parallel by a submit turn
   renderThreads: ${AI_LABELS_RENDER_THREADS:-4}
+  #  Default: 4
+  #  Description: Submit turns whose chunks render at once, the current turn's and the next ones'. Bounds the tick's
+  #  concurrent render reads on ClickHouse, and the chunks rendered but not admitted when the turns stop
+  renderConcurrency: ${AI_LABELS_RENDER_CONCURRENCY:-4}
   #  Default: 200
   #  Description: A trace's spans are read in start order up to this many; 200 keeps every span of 99.8% of traces
   maxSpansPerTrace: ${AI_LABELS_MAX_SPANS_PER_TRACE:-200}

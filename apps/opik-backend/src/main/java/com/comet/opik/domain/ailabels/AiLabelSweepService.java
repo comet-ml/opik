@@ -23,12 +23,12 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
@@ -58,8 +58,9 @@ public class AiLabelSweepService {
     private final LongCounter guardTrips;
     private final LongCounter errors;
     private final LongCounter enabledWorkspaceReads;
-    // Null until a refresh completes: the gauges report nothing rather than a backlog of 0 that was never measured.
-    private final AtomicReference<HealthSnapshot> health = new AtomicReference<>();
+    // Null until a refresh completes: the gauges report nothing rather than a backlog of 0 that was never measured. Only
+    // exported while fresh, so a pod that lost the leader lock stops reporting the backlog it last measured.
+    private final FreshSnapshot<HealthSnapshot> health;
 
     record HealthSnapshot(List<WorkspaceHealth> workspaces, long neverEnded) {
         static final HealthSnapshot EMPTY = new HealthSnapshot(List.of(), 0);
@@ -68,16 +69,17 @@ public class AiLabelSweepService {
     @Inject
     public AiLabelSweepService(@NonNull AiLabelSweepDAO sweepDAO, @NonNull TransactionTemplate template,
             @NonNull @Config("aiLabels") AiLabelsConfig config) {
-        this(sweepDAO, template, config, GlobalOpenTelemetry.get().getMeter("opik.ai_labels"));
+        this(sweepDAO, template, config, GlobalOpenTelemetry.get().getMeter("opik.ai_labels"), Clock.systemUTC());
     }
 
     // No Meter binding exists to override in tests.
     @VisibleForTesting
     AiLabelSweepService(@NonNull AiLabelSweepDAO sweepDAO, @NonNull TransactionTemplate template,
-            @NonNull AiLabelsConfig config, @NonNull Meter meter) {
+            @NonNull AiLabelsConfig config, @NonNull Meter meter, @NonNull Clock clock) {
         this.sweepDAO = sweepDAO;
         this.template = template;
         this.config = config;
+        this.health = new FreshSnapshot<>(clock, () -> config.getHealthInterval().toJavaDuration());
 
         this.duration = meter.histogramBuilder("ai_labels.sweep.duration_seconds")
                 .setDescription("Duration of one bucket's sweep query")
@@ -158,8 +160,8 @@ public class AiLabelSweepService {
 
     /**
      * Runs the headline query and the never-ended count over every bucket and publishes them as gauges, then returns
-     * what the gauges show. If any bucket's query fails, the gauges keep the last complete snapshot, or report nothing
-     * before the first: a partial one would read as a smaller backlog during an outage.
+     * the last complete snapshot. If any bucket's query fails, the gauges keep the last complete snapshot until it is
+     * stale, or report nothing before the first: a partial one would read as a smaller backlog during an outage.
      */
     public Mono<HealthSnapshot> refreshHealth(@NonNull List<List<String>> buckets, @NonNull List<SweepTask> tasks) {
         return Mono.defer(() -> {
@@ -186,13 +188,13 @@ public class AiLabelSweepService {
                         if (complete.get()) {
                             health.set(snapshot);
                         }
-                        return Mono.justOrEmpty(health.get());
+                        return Mono.justOrEmpty(health.latest());
                     });
         });
     }
 
     private Optional<HealthSnapshot> measured() {
-        return Optional.ofNullable(health.get());
+        return health.fresh();
     }
 
     private <T> Flux<T> skipBucket(String query, int bucket, Throwable error) {

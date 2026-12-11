@@ -132,7 +132,7 @@ class TopicVectorsStorageTest {
         this.vectorsDAO = vectorsDAO;
         this.statusDAO = statusDAO;
         this.labelsDAO = labelsDAO;
-        this.tables = new TopicVectorsTables(template, templateAsync);
+        this.tables = new TopicVectorsTables(templateAsync);
         var baseUrl = TestUtils.getBaseUrl(client);
         this.readUtils = new TopicsReadTestUtils(wireMock.server(), client, baseUrl,
                 new ProjectResourceClient(client, baseUrl, PodamFactoryUtils.newPodamFactory()), template, opikConfig);

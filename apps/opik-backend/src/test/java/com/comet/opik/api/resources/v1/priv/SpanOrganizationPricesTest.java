@@ -41,6 +41,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -109,6 +111,7 @@ class SpanOrganizationPricesTest {
     private final String cachedModel = randomModelName();
     private final String moonshotModel = randomModelName();
     private final String watsonxModel = randomModelName();
+    private final String anyProviderAlias = randomModelName();
 
     private SpanResourceClient spanResourceClient;
     private OpenTelemetryResourceClient otelResourceClient;
@@ -137,7 +140,12 @@ class SpanOrganizationPricesTest {
                 fixedPrice(watsonxModel, "ibm.watsonx.ai", "1.00", "10.00"),
                 fixedPrice(cachedModel, "", "10000", "20000")
                         .put("cache_read_price", "30000")
-                        .put("cache_write_price", "40000"));
+                        .put("cache_write_price", "40000"),
+                JsonUtils.createObjectNode()
+                        .put("model", anyProviderAlias)
+                        .put("provider", "")
+                        .put("kind", "alias")
+                        .set("alias_of", JsonUtils.createObjectNode().put("model", "gpt-4o")));
         try (var response = client.target(pricesUrl).request()
                 .put(Entity.json(Map.of("rows", rows, "expected_version", expectedVersion)))) {
             assertThat(response.getStatus()).isEqualTo(200);
@@ -344,6 +352,18 @@ class SpanOrganizationPricesTest {
 
         // 500 input at 10000, 200 cache reads at 30000, 300 cache writes at 40000 and 100 output at 20000, per 1M
         assertCost(span.id(), "25");
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {CUSTOM_PROVIDER, "openai"})
+    void spanOfAnAnyProviderAliasIsPricedLikeItsTargetWhateverItsProvider(String provider) {
+        var span = span(anyProviderAlias, provider, ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+        // gpt-4o's built-in 2.50 input and 10.00 output per 1M, under openai, the only provider filing that name
+        assertCost(span.id(), "12.5");
     }
 
     Stream<Arguments> otelSpanOfARenamedProviderIsPricedByARowSavedUnderItsSemconvName() {
