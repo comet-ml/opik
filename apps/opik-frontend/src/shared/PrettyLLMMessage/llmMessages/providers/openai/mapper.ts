@@ -695,8 +695,8 @@ const withSystemInstructions = (data: OpenAIInputData): OpenAIMessage[] => {
     data.messages.some(
       (message) =>
         message?.role === "system" &&
-      systemMessageText(message) === instructionsText,
-  );
+        systemMessageText(message) === instructionsText,
+    );
   return duplicated
     ? data.messages
     : [{ role: "system", parts }, ...data.messages];
