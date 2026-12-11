@@ -406,12 +406,6 @@ public class TopicsConfig {
         /** Rows per block of the run's reads: the count's per-trace arrays and the reads' vectors grow with it. */
         @JsonProperty
         @Min(1024) @Max(1_048_576) private int maxBlockSize;
-
-        /** The topic counts read the window in slices of this much creation time, one query each. */
-        @NotNull @JsonProperty
-        @MinDuration(value = 1, unit = TimeUnit.HOURS)
-        @MaxDuration(value = 7, unit = TimeUnit.DAYS)
-        private Duration countSlice;
     }
 
     /** The ClickHouse guards a topics read binds: the run's and the read API's are two sets of them. */

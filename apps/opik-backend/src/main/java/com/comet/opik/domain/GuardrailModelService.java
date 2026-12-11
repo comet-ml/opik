@@ -29,10 +29,12 @@ import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.sql.SQLIntegrityConstraintViolationException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -53,7 +55,7 @@ public interface GuardrailModelService {
      * the run submitted to opik-inference. 409 for a name the workspace has, ignoring case; 503, with nothing created,
      * when the dataset could not be stored.
      */
-    UUID create(String name, String description, GuardrailModelConfig config, byte[] dataset);
+    UUID create(String name, String description, GuardrailModelConfig config, GuardrailTrainingDataset.Content dataset);
 
     GuardrailModel get(UUID id);
 
@@ -67,10 +69,16 @@ public interface GuardrailModelService {
     GuardrailTrainingRunPage findRuns(UUID id, int page, int size);
 
     /** A new training of the model on the dataset, its run's id. 409 while a run of the model is in flight. */
-    UUID retrain(UUID id, byte[] dataset);
+    UUID retrain(UUID id, GuardrailTrainingDataset.Content dataset);
 
     /** 409 while a policy rule references the model. Deletes its runs with it. */
     void delete(UUID id);
+
+    /**
+     * As {@link #delete(UUID)}, for several: all of them or none, with a 409 naming each model a policy rule
+     * references. Ids the workspace does not have are skipped.
+     */
+    void delete(Set<UUID> ids);
 
     /**
      * What a check with the model reads: its current prompt and its serving run, cached under
@@ -101,14 +109,14 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
 
     @Override
     public UUID create(@NonNull String name, String description, @NonNull GuardrailModelConfig config,
-            byte @NonNull [] dataset) {
+            @NonNull GuardrailTrainingDataset.Content dataset) {
         var id = idGenerator.generateId();
         var runId = idGenerator.generateId();
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
         // The dataset first, under the run's key: the submit names it, and a row is never left without its file.
-        trainingService.storeDataset(runId, dataset);
+        trainingService.storeDataset(runId, dataset.bytes());
         try {
             template.inTransaction(WRITE, handle -> {
                 try {
@@ -120,7 +128,7 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
                     }
                     throw exception;
                 }
-                trainingService.create(id, runId);
+                trainingService.create(id, runId, dataset.stats());
                 return null;
             });
         } catch (RuntimeException exception) {
@@ -205,12 +213,12 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
     }
 
     @Override
-    public UUID retrain(@NonNull UUID id, byte @NonNull [] dataset) {
+    public UUID retrain(@NonNull UUID id, @NonNull GuardrailTrainingDataset.Content dataset) {
         var runId = idGenerator.generateId();
         String workspaceId = requestContext.get().getWorkspaceId();
 
         // The dataset first, under the run's key, as on create.
-        trainingService.storeDataset(runId, dataset);
+        trainingService.storeDataset(runId, dataset.bytes());
         GuardrailModelConfig config;
         try {
             // One run in flight per model is the in-flight check below. The model row's lock only keeps two retrains
@@ -227,7 +235,7 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
                             .entity(new ErrorMessage(List.of("Guardrail model has a training run in flight")))
                             .build());
                 }
-                trainingService.create(id, runId);
+                trainingService.create(id, runId, dataset.stats());
                 return dao.findById(id, workspaceId).orElseThrow().config();
             });
         } catch (RuntimeException exception) {
@@ -241,29 +249,44 @@ class GuardrailModelServiceImpl implements GuardrailModelService {
 
     @Override
     public void delete(@NonNull UUID id) {
+        delete(Set.of(id));
+    }
+
+    @Override
+    public void delete(@NonNull Set<UUID> ids) {
         String workspaceId = requestContext.get().getWorkspaceId();
 
-        // Under the model row's lock, so no retrain starts a run between the runs' delete and the model's, and no
-        // policy rule that names the model is committed between the check below and the delete: the policies
-        // service takes the same lock before it writes such a rule.
-        var runs = template.inTransaction(WRITE, handle -> {
+        // Under the model rows' locks, so no retrain starts a run between the runs' delete and the model's, and no
+        // policy rule that names a model is committed between the guard below and the delete: the policies service
+        // takes the same lock before it writes such a rule. The guard runs over all of them at once, so no used model
+        // is passed over.
+        var deleted = template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(GuardrailModelDAO.class);
-            if (dao.lock(id, workspaceId).isEmpty()) {
-                return List.<GuardrailTrainingRun>of();
+            var found = dao.lockAll(ids, workspaceId);
+            if (found.isEmpty()) {
+                return new Deleted(List.of(), List.of());
             }
-            if (dao.isUsedByCustomClassifierRule(id, workspaceId)) {
+            var used = dao.usedByCustomClassifierRule(found, workspaceId);
+            if (!used.isEmpty()) {
                 throw new ClientErrorException(Response.status(Response.Status.CONFLICT)
-                        .entity(new ErrorMessage(List.of("Guardrail model is used by a policy rule")))
+                        .entity(new ErrorMessage(used.stream().sorted()
+                                .map("Guardrail model is used by a policy rule, id '%s'"::formatted)
+                                .toList()))
                         .build());
             }
-            var deleted = trainingService.deleteByModel(id);
-            dao.delete(id, workspaceId);
-            return deleted;
+            var runs = new ArrayList<GuardrailTrainingRun>();
+            found.forEach(id -> runs.addAll(trainingService.deleteByModel(id)));
+            dao.deleteAll(found, workspaceId);
+            return new Deleted(found, runs);
         });
-        evictCheck(workspaceId, id);
+        // Every id asked for, found or not: a delete retried after one whose eviction failed must still evict.
+        ids.forEach(id -> evictCheck(workspaceId, id));
         // After the rows, best effort: a file left behind is storage to clean, not state.
-        trainingService.deleteFiles(runs);
-        log.info("Deleted guardrail model, id '{}', workspaceId '{}'", id, workspaceId);
+        trainingService.deleteFiles(deleted.runs());
+        log.info("Deleted guardrail models, ids '{}', workspaceId '{}'", deleted.ids(), workspaceId);
+    }
+
+    private record Deleted(List<UUID> ids, List<GuardrailTrainingRun> runs) {
     }
 
     @Override

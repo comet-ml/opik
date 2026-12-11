@@ -57,6 +57,32 @@ export interface ModelPriceList {
   rows: ModelPriceRow[];
 }
 
+export type CatalogType = "default" | "override" | "custom" | "alias";
+
+export type ModelPriceRates = Record<PriceField, string | null>;
+
+export interface ModelPriceCatalogEntry {
+  model: string;
+  provider: string;
+  type: CatalogType;
+  mode: string | null;
+  built_in: ModelPriceRates | null;
+  prices: ModelPriceRates;
+  alias_prices: ModelPriceRates | null;
+  row: ModelPriceRow | null;
+  priced_by?: ModelPriceRowRef | null;
+}
+
+export interface ModelPriceRowRef {
+  model: string;
+  provider: string;
+}
+
+export interface ModelPriceCatalog {
+  version: number;
+  entries: ModelPriceCatalogEntry[];
+}
+
 export interface ModelPriceReplace {
   rows: ModelPriceRow[];
   expected_version: number;
@@ -108,11 +134,11 @@ export interface ModelPriceHistoryPage {
   content: ModelPriceHistoryEntry[];
 }
 
-export interface ModelPriceResolveRequest {
+export type ModelPriceResolveRequest = {
   model: string;
   provider?: string | null;
   usage?: Record<string, number>;
-}
+};
 
 export interface ModelPriceResolutionLine {
   name: string;

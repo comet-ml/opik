@@ -166,6 +166,8 @@ class LlmProviderGeminiTest {
                 Arguments.of("empty under a max_tokens limit", null, 20, null, empty, FinishReason.LENGTH),
                 Arguments.of("empty under max_tokens when max_completion_tokens is 0", 0, 20, null, empty,
                         FinishReason.LENGTH),
+                Arguments.of("empty under a custom maxOutputTokens alone", null, null,
+                        Map.of("maxOutputTokens", 50), empty, FinishReason.LENGTH),
                 Arguments.of("empty without a limit", null, null, null, empty, null),
                 Arguments.of("empty with a limit of 0", 0, null, null, empty, null),
                 Arguments.of("empty with both limits 0", 0, 0, null, empty, null),

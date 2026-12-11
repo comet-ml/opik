@@ -1,7 +1,9 @@
 import React from "react";
 import { Span } from "@/types/traces";
 import ModelCostBreakdown from "./ModelCostBreakdown";
-import useTraceCostSpans, { COSTED_SPANS_LIMIT } from "./useTraceCostSpans";
+import useTraceCostSpans from "./useTraceCostSpans";
+import { COSTED_SPANS_LIMIT } from "./helpers";
+import { formatTokens } from "./format";
 
 type TraceCostBreakdownProps = {
   projectId: string;
@@ -27,8 +29,8 @@ const TraceCostBreakdown: React.FC<TraceCostBreakdownProps> = ({
       isError={result.isError}
       scopeNote={
         result.isTruncated
-          ? `Based on the first ${COSTED_SPANS_LIMIT.toLocaleString(
-              "en-US",
+          ? `Based on the first ${formatTokens(
+              COSTED_SPANS_LIMIT,
             )} spans with a cost.`
           : undefined
       }

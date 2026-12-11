@@ -16,17 +16,101 @@ import {
   ModelPricesAccess,
   ModelPricesAccessProvider,
 } from "@/contexts/ModelPricesAccessContext";
+import type {
+  ModelPriceCatalogEntry,
+  ModelPriceRow,
+  PriceField,
+} from "@/lib/model-prices";
 
 const {
   LIST,
   HISTORY,
-  BUILT_INS,
+  CATALOG,
+  DEFAULTS,
+  GPT_4O_BUILT_IN,
+  GPT_4O_MINI_BUILT_IN,
+  catalogOf,
+  defaultEntry,
+  overrideEntry,
+  customEntry,
+  aliasEntry,
   mutateAsync,
   refetch,
-  listState,
+  catalogState,
   historyState,
   fetchNextPage,
 } = vi.hoisted(() => {
+  type Prices = Partial<Record<PriceField, string | null>>;
+  type Row = ModelPriceRow;
+  type Entry = ModelPriceCatalogEntry;
+  const rates = (prices: Prices = {}) => ({
+    input_price: prices.input_price ?? null,
+    output_price: prices.output_price ?? null,
+    cache_read_price: prices.cache_read_price ?? null,
+    cache_write_price: prices.cache_write_price ?? null,
+  });
+  const defaultEntry = (
+    model: string,
+    provider: string,
+    builtIn: Prices,
+  ): Entry => ({
+    model,
+    provider,
+    type: "default",
+    mode: "chat",
+    built_in: rates(builtIn),
+    prices: rates(builtIn),
+    alias_prices: null,
+    row: null,
+  });
+  const overrideEntry = (row: Row, builtIn: Prices, prices: Prices): Entry => ({
+    model: row.model,
+    provider: row.provider ?? "",
+    type: "override",
+    mode: "chat",
+    built_in: rates(builtIn),
+    prices: rates(prices),
+    alias_prices: null,
+    row,
+  });
+  const customEntry = (row: Row): Entry => ({
+    model: row.model,
+    provider: row.provider ?? "",
+    type: "custom",
+    mode: null,
+    built_in: null,
+    prices: rates(row),
+    alias_prices: null,
+    row,
+  });
+  const aliasEntry = (row: Row, aliasPrices?: Prices): Entry => ({
+    model: row.model,
+    provider: row.provider ?? "",
+    type: "alias",
+    mode: null,
+    built_in: null,
+    prices: rates(),
+    alias_prices: aliasPrices ? rates(aliasPrices) : null,
+    row,
+  });
+  const GPT_4O_BUILT_IN = {
+    input_price: "2.5",
+    output_price: "10",
+    cache_read_price: "1.25",
+  };
+  const GPT_4O_MINI_BUILT_IN = { input_price: "0.15", output_price: "0.6" };
+  const DEFAULTS = [
+    defaultEntry("gpt-4o-mini", "openai", GPT_4O_MINI_BUILT_IN),
+    defaultEntry("claude-sonnet-4-5", "anthropic", {
+      input_price: "3",
+      output_price: "15",
+    }),
+  ];
+  const catalogOf = (
+    version: number,
+    rowEntries: Entry[],
+    defaults: Entry[] = DEFAULTS,
+  ) => ({ version, entries: [...rowEntries, ...defaults] });
   const gpt4o = {
     id: "row-1",
     model: "gpt-4o",
@@ -35,28 +119,23 @@ const {
     input_price: "2",
     note: "Contract rate",
   };
+  const acme = {
+    id: "row-2",
+    model: "acme-llama-70b",
+    provider: "",
+    kind: "fixed" as const,
+    input_price: "0.6",
+    output_price: "0.6",
+  };
+  const teamModel = {
+    id: "row-3",
+    model: "team-model",
+    provider: "gateway",
+    kind: "alias" as const,
+    alias_of: { model: "claude-sonnet-4-5", provider: "anthropic" },
+  };
   return {
-    LIST: {
-      version: 3,
-      rows: [
-        gpt4o,
-        {
-          id: "row-2",
-          model: "acme-llama-70b",
-          provider: "",
-          kind: "fixed" as const,
-          input_price: "0.6",
-          output_price: "0.6",
-        },
-        {
-          id: "row-3",
-          model: "team-model",
-          provider: "gateway",
-          kind: "alias" as const,
-          alias_of: { model: "claude-sonnet-4-5", provider: "anthropic" },
-        },
-      ],
-    },
+    LIST: { version: 3, rows: [gpt4o, acme, teamModel] },
     HISTORY: {
       page: 1,
       size: 100,
@@ -72,33 +151,25 @@ const {
         },
       ],
     },
-    BUILT_INS: [
-      {
-        model: "gpt-4o",
-        provider: "openai",
-        mode: "chat",
-        input_price: "2.5",
-        output_price: "10",
-        cache_read_price: "1.25",
-      },
-      {
-        model: "gpt-4o-mini",
-        provider: "openai",
-        mode: "chat",
-        input_price: "0.15",
-        output_price: "0.6",
-      },
-      {
-        model: "claude-sonnet-4-5",
-        provider: "anthropic",
-        mode: "chat",
-        input_price: "3",
-        output_price: "15",
-      },
-    ],
+    CATALOG: catalogOf(3, [
+      overrideEntry(gpt4o, GPT_4O_BUILT_IN, {
+        ...GPT_4O_BUILT_IN,
+        input_price: "2",
+      }),
+      customEntry(acme),
+      aliasEntry(teamModel, { input_price: "3", output_price: "15" }),
+    ]),
+    DEFAULTS,
+    GPT_4O_BUILT_IN,
+    GPT_4O_MINI_BUILT_IN,
+    catalogOf,
+    defaultEntry,
+    overrideEntry,
+    customEntry,
+    aliasEntry,
     mutateAsync: vi.fn(),
     refetch: vi.fn(),
-    listState: { current: undefined as unknown },
+    catalogState: { current: undefined as unknown },
     historyState: { current: undefined as unknown },
     fetchNextPage: vi.fn(),
   };
@@ -131,9 +202,9 @@ vi.mock("@uiw/react-codemirror", () => ({
   ),
 }));
 
-vi.mock("@/api/model-prices/useModelPrices", () => ({
+vi.mock("@/api/model-prices/useModelPriceCatalog", () => ({
   default: () => ({
-    data: listState.current ?? LIST,
+    data: catalogState.current ?? CATALOG,
     isPending: false,
     isError: false,
     refetch,
@@ -152,10 +223,6 @@ vi.mock("@/api/model-prices/useModelPriceHistory", () => ({
 
 vi.mock("@/api/model-prices/useModelPricesReplaceMutation", () => ({
   default: () => ({ mutateAsync, isPending: false }),
-}));
-
-vi.mock("@/api/model-prices/useBuiltInPrices", () => ({
-  default: () => ({ data: BUILT_INS, isPending: false }),
 }));
 
 // DataTable waits 200 ms before a row click counts, so text can be selected.
@@ -220,6 +287,9 @@ const openRow = (model: string) => fireEvent.click(rowOf(model));
 const priceInput = (label: string) =>
   screen.getByRole("textbox", { name: `${label} price per 1M tokens` });
 
+const priceLine = (label: string) =>
+  priceInput(label).closest<HTMLElement>('[data-testid="model-price-line"]')!;
+
 const replaceResult = (dryRun: boolean, warnings: unknown[] = []) => ({
   version: dryRun ? 3 : 4,
   saved: !dryRun,
@@ -231,6 +301,17 @@ const replaceResult = (dryRun: boolean, warnings: unknown[] = []) => ({
 });
 
 const sentRows = () => mutateAsync.mock.lastCall![0].request.rows;
+
+const [GPT_4O_ENTRY, ACME_ENTRY, TEAM_MODEL_ENTRY] = CATALOG.entries;
+
+const CATALOG_WITH_ALIAS_OF_ACME = catalogOf(3, [
+  GPT_4O_ENTRY,
+  ACME_ENTRY,
+  aliasEntry({
+    ...LIST.rows[2],
+    alias_of: { model: "acme-llama-70b", provider: "" },
+  }),
+]);
 
 // The picker hands typed text on after a short pause, or at once when the
 // field loses focus, as it does when someone clicks Save.
@@ -257,7 +338,7 @@ describe("CostCenterTab", () => {
     window.history.replaceState({}, "", "/");
     window.localStorage.clear();
     window.localStorage.setItem("cost-center:type-default-applied", "true");
-    listState.current = undefined;
+    catalogState.current = undefined;
     historyState.current = undefined;
     fetchNextPage.mockReset();
   });
@@ -396,11 +477,86 @@ describe("CostCenterTab", () => {
   });
 
   describe("catalog", () => {
+    it("leaves an alias named like a default alone when the default is saved", async () => {
+      const aliasLikeMini = {
+        id: "row-9",
+        model: "gpt-4o-mini",
+        provider: "openai",
+        kind: "alias" as const,
+        alias_of: { model: "gpt-4o", provider: "openai" },
+      };
+      catalogState.current = catalogOf(3, [
+        ...CATALOG.entries.slice(0, 3),
+        aliasEntry(aliasLikeMini, GPT_4O_BUILT_IN),
+      ]);
+      renderTab(ADMIN);
+
+      const defaultRow = tableRows().find(
+        (row) =>
+          within(row).queryByText("gpt-4o-mini", { exact: true }) &&
+          within(row).queryByText("Default"),
+      )!;
+      fireEvent.click(defaultRow);
+
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+      fireEvent.change(priceInput("Output"), { target: { value: "0.5" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        await screen.findByText(/This model already has an organization price/),
+      ).toBeInTheDocument();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("says which row prices a default's spans, and starts from what they pay with nothing to save yet", () => {
+      const anyProviderMini = {
+        id: "row-9",
+        model: "gpt-4o-mini",
+        provider: "",
+        kind: "fixed" as const,
+        input_price: "0.1",
+      };
+      const datedMini = defaultEntry(
+        "gpt-4o-mini-2024-07-18",
+        "openai",
+        GPT_4O_MINI_BUILT_IN,
+      );
+      catalogState.current = catalogOf(
+        3,
+        [customEntry(anyProviderMini)],
+        [
+          {
+            ...datedMini,
+            prices: { ...datedMini.prices, input_price: "0.1" },
+            priced_by: { model: "gpt-4o-mini", provider: "" },
+          },
+        ],
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o-mini-2024-07-18");
+
+      expect(screen.getByTestId("model-price-priced-by")).toHaveTextContent(
+        "Priced by your row gpt-4o-mini (Any provider). A price saved here is for openai only",
+      );
+      expect(priceInput("Input")).toHaveValue("0.1");
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+
+      fireEvent.change(priceInput("Output"), { target: { value: "0.5" } });
+
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeEnabled();
+    });
+
     it("shows a vendor-prefixed row on an aggregator over the vendor's built-in price", () => {
-      listState.current = {
-        ...LIST,
-        rows: [
-          ...LIST.rows,
+      catalogState.current = catalogOf(3, [
+        ...CATALOG.entries.slice(0, 3),
+        overrideEntry(
           {
             id: "row-4",
             model: "openai/gpt-4o-mini",
@@ -408,8 +564,10 @@ describe("CostCenterTab", () => {
             kind: "fixed",
             output_price: "0.5",
           },
-        ],
-      };
+          GPT_4O_MINI_BUILT_IN,
+          { input_price: "0.15", output_price: "0.5" },
+        ),
+      ]);
       renderTab(ADMIN);
 
       const row = rowOf("openai/gpt-4o-mini");
@@ -418,15 +576,81 @@ describe("CostCenterTab", () => {
       expect(within(row).getByText("$0.500")).toBeVisible();
     });
 
-    it("merges built-in prices with the organization's rows", () => {
+    it("shows each model exactly as the catalog returns it", () => {
+      const gpt4oPrices = {
+        input_price: "2.5",
+        output_price: "8",
+        cache_read_price: "1.25",
+      };
+      catalogState.current = catalogOf(
+        5,
+        [
+          overrideEntry(
+            {
+              id: "row-1",
+              model: "gpt-4o",
+              provider: "openai",
+              kind: "fixed",
+              output_price: "8",
+            },
+            GPT_4O_BUILT_IN,
+            gpt4oPrices,
+          ),
+          ACME_ENTRY,
+          aliasEntry(
+            {
+              id: "row-3",
+              model: "gpt-4o-mini",
+              provider: "openai",
+              kind: "alias",
+              alias_of: { model: "gpt-4o", provider: "openai" },
+            },
+            gpt4oPrices,
+          ),
+        ],
+        [
+          defaultEntry("o9-preview", "openai", {
+            input_price: "30",
+            output_price: "120",
+          }),
+        ],
+      );
       renderTab(ADMIN);
 
       expect(shownModels()).toEqual([
         "acme-llama-70b",
-        "claude-sonnet-4-5",
         "gpt-4o",
         "gpt-4o-mini",
+        "o9-preview",
+      ]);
+      expect(screen.getByText(/^Showing 1-4 of 4/)).toBeInTheDocument();
+      const shown = (model: string) =>
+        Array.from(rowOf(model).querySelectorAll("td")).map(
+          (cell) => cell.textContent,
+        );
+      expect(shown("gpt-4o")).toEqual(
+        expect.arrayContaining(["Override", "$2.50", "$8.00"]),
+      );
+      expect(shown("gpt-4o-mini")).toEqual(
+        expect.arrayContaining(["Alias", "$2.50", "$8.00"]),
+      );
+      expect(shown("o9-preview")).toEqual(
+        expect.arrayContaining(["Default", "$30.00", "$120.00"]),
+      );
+      expect(shown("acme-llama-70b")).toEqual(
+        expect.arrayContaining(["Custom", "$0.600"]),
+      );
+    });
+
+    it("shows the organization's rows and the built-in prices from the catalog", () => {
+      renderTab(ADMIN);
+
+      expect(shownModels()).toEqual([
+        "acme-llama-70b",
+        "gpt-4o",
         "team-model",
+        "claude-sonnet-4-5",
+        "gpt-4o-mini",
       ]);
       expect(within(rowOf("gpt-4o")).getByText("Override")).toBeVisible();
       expect(within(rowOf("gpt-4o")).getByText("$2.00")).toBeVisible();
@@ -501,28 +725,24 @@ describe("CostCenterTab", () => {
     });
 
     it("goes back to the first page when the sort changes", () => {
-      BUILT_INS.push(
-        ...Array.from({ length: 30 }, (_, i) => ({
-          model: `zz-model-${String(i).padStart(2, "0")}`,
-          provider: "openai",
-          mode: "chat",
-          input_price: "1",
-          output_price: "2",
-        })),
+      catalogState.current = catalogOf(3, CATALOG.entries.slice(0, 3), [
+        ...DEFAULTS,
+        ...Array.from({ length: 30 }, (_, i) =>
+          defaultEntry(`zz-model-${String(i).padStart(2, "0")}`, "openai", {
+            input_price: "1",
+            output_price: "2",
+          }),
+        ),
+      ]);
+      renderTab(ADMIN);
+      fireEvent.click(
+        document.querySelector(".lucide-chevron-right")!.closest("button")!,
       );
-      try {
-        renderTab(ADMIN);
-        fireEvent.click(
-          document.querySelector(".lucide-chevron-right")!.closest("button")!,
-        );
-        expect(screen.getByText(/^Showing 26-/)).toBeInTheDocument();
+      expect(screen.getByText(/^Showing 26-/)).toBeInTheDocument();
 
-        sortByModel();
+      sortByModel();
 
-        expect(screen.getByText(/^Showing 1-25/)).toBeInTheDocument();
-      } finally {
-        BUILT_INS.splice(3);
-      }
+      expect(screen.getByText(/^Showing 1-25/)).toBeInTheDocument();
     });
 
     it.each([
@@ -531,7 +751,7 @@ describe("CostCenterTab", () => {
       [
         "the model an alias points to",
         "sonnet",
-        ["claude-sonnet-4-5", "team-model"],
+        ["team-model", "claude-sonnet-4-5"],
       ],
     ])("finds rows by %s", async (_, needle, expected) => {
       renderTab(ADMIN);
@@ -618,7 +838,11 @@ describe("CostCenterTab", () => {
 
     it("shows every price when the organization has none of its own", () => {
       window.localStorage.removeItem("cost-center:type-default-applied");
-      listState.current = { version: 0, rows: [] };
+      catalogState.current = catalogOf(
+        0,
+        [],
+        [defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN), ...DEFAULTS],
+      );
       renderTab(ADMIN);
 
       expect(shownModels()).toEqual([
@@ -686,6 +910,215 @@ describe("CostCenterTab", () => {
         expect(shownModels()).toEqual(["gpt-4o", "gpt-4o-mini"]),
       );
     });
+
+    it.each([
+      ["model", "acme-finetune-llama-3-70b-instruct-v3"],
+      ["provider", "acme-internal-gateway-eu-west"],
+    ])("shows a long %s name in full in a tooltip", async (_, name) => {
+      catalogState.current = catalogOf(3, [
+        ...CATALOG.entries.slice(0, 3),
+        customEntry({
+          model: "acme-finetune-llama-3-70b-instruct-v3",
+          provider: "acme-internal-gateway-eu-west",
+          kind: "fixed",
+          input_price: "1",
+        }),
+      ]);
+      renderTab(ADMIN);
+
+      const cell = within(
+        rowOf("acme-finetune-llama-3-70b-instruct-v3"),
+      ).getByText(name);
+      expect(cell).toHaveClass("truncate");
+
+      fireEvent.mouseEnter(cell);
+
+      await waitFor(() => expect(screen.getAllByText(name)).toHaveLength(2));
+    });
+  });
+
+  describe("note column", () => {
+    const LONG_NOTE =
+      "Negotiated with the vendor in Q3. Renews every January, so check the invoice before then.";
+
+    const openColumnsMenu = () =>
+      fireEvent.pointerDown(
+        screen.getByTestId("columns-button"),
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+
+    const noteMenuItem = () => screen.findByRole("button", { name: /^Note/ });
+
+    const columnNames = () =>
+      screen
+        .getAllByRole("columnheader")
+        .map((header) => header.textContent)
+        .filter(Boolean);
+
+    const noteCellOf = (model: string) => {
+      const index = screen
+        .getAllByRole("columnheader")
+        .findIndex((header) => header.textContent === "Note");
+      return rowOf(model).querySelectorAll("td")[index];
+    };
+
+    const showNoteColumn = () =>
+      window.localStorage.setItem(
+        "cost-center:selected-columns",
+        JSON.stringify(["provider", "note"]),
+      );
+
+    it("is hidden by default but listed in the Columns menu", async () => {
+      renderTab(ADMIN);
+
+      expect(screen.queryByRole("columnheader", { name: /Note/ })).toBeNull();
+
+      openColumnsMenu();
+
+      expect(
+        within(await noteMenuItem()).getByRole("checkbox"),
+      ).not.toBeChecked();
+    });
+
+    it("can be switched on from the Columns menu and sits after Last updated", async () => {
+      renderTab(ADMIN);
+
+      openColumnsMenu();
+      fireEvent.click(await noteMenuItem());
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+      expect(
+        await screen.findByRole("columnheader", { name: /Note/ }),
+      ).toBeVisible();
+      expect(columnNames().slice(-2)).toEqual(["Last updated", "Note"]);
+      expect(noteCellOf("gpt-4o")).toHaveTextContent("Contract rate");
+    });
+
+    it("shows the note on one line with the full text in a tooltip", async () => {
+      catalogState.current = catalogOf(3, [
+        { ...GPT_4O_ENTRY, row: { ...LIST.rows[0], note: LONG_NOTE } },
+        ACME_ENTRY,
+        TEAM_MODEL_ENTRY,
+      ]);
+      showNoteColumn();
+      renderTab(ADMIN);
+
+      const note = within(noteCellOf("gpt-4o")).getByText(LONG_NOTE);
+      expect(note).toHaveClass("truncate");
+
+      fireEvent.pointerMove(note, { pointerType: "mouse" });
+
+      expect(
+        await screen.findByRole("tooltip", {}, { timeout: 2000 }),
+      ).toHaveTextContent(LONG_NOTE);
+    });
+
+    it("shows a dash for a row without a note", () => {
+      showNoteColumn();
+      renderTab(ADMIN);
+
+      expect(noteCellOf("acme-llama-70b")).toHaveTextContent(/^-$/);
+      expect(noteCellOf("gpt-4o-mini")).toHaveTextContent(/^-$/);
+      expect(noteCellOf("team-model")).toHaveTextContent(/^-$/);
+    });
+
+    it("can be switched on when the column order saved in this browser predates it", async () => {
+      window.localStorage.setItem(
+        "cost-center:columns-order",
+        JSON.stringify([
+          "last_updated_at",
+          "provider",
+          "type",
+          "input_price",
+          "output_price",
+          "cache_read_price",
+          "cache_write_price",
+        ]),
+      );
+      renderTab(ADMIN);
+
+      openColumnsMenu();
+      fireEvent.click(await noteMenuItem());
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+      expect(
+        await screen.findByRole("columnheader", { name: /Note/ }),
+      ).toBeVisible();
+      expect(columnNames()).toEqual([
+        "Model",
+        "Last updated",
+        "Provider",
+        "Type",
+        "Input /1M tok",
+        "Output /1M tok",
+        "Note",
+      ]);
+      expect(noteCellOf("gpt-4o")).toHaveTextContent("Contract rate");
+    });
+  });
+
+  describe("hidden price columns", () => {
+    const openColumnsMenu = () =>
+      fireEvent.pointerDown(
+        screen.getByTestId("columns-button"),
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+
+    const hiddenCount = () => screen.queryByTestId("hidden-price-columns");
+
+    const columnsTooltip = () => {
+      fireEvent.pointerMove(screen.getByTestId("columns-button"), {
+        pointerType: "mouse",
+      });
+      return screen.findByRole("tooltip", {}, { timeout: 2000 });
+    };
+
+    it("shows no count when every price column is shown", async () => {
+      window.localStorage.setItem(
+        "cost-center:selected-columns",
+        JSON.stringify([
+          "provider",
+          "input_price",
+          "output_price",
+          "cache_read_price",
+          "cache_write_price",
+        ]),
+      );
+      renderTab(ADMIN);
+
+      expect(hiddenCount()).toBeNull();
+      expect(await columnsTooltip()).toHaveTextContent(/^Columns$/);
+    });
+
+    it("counts the hidden price columns and names them in the tooltip", async () => {
+      renderTab(ADMIN);
+
+      expect(hiddenCount()).toHaveTextContent(/^\+2$/);
+      expect(await columnsTooltip()).toHaveTextContent(
+        /^Columns · 2 price fields hidden: Cache read, Cache write$/,
+      );
+    });
+
+    it("updates as price columns are switched on and off", async () => {
+      renderTab(ADMIN);
+
+      openColumnsMenu();
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^Cache read/ }),
+      );
+      expect(hiddenCount()).toHaveTextContent(/^\+1$/);
+
+      fireEvent.click(screen.getByRole("button", { name: /^Cache write/ }));
+      expect(hiddenCount()).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: /^Input/ }));
+      expect(hiddenCount()).toHaveTextContent(/^\+1$/);
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+      expect(await columnsTooltip()).toHaveTextContent(
+        /^Columns · 1 price field hidden: Input$/,
+      );
+    });
   });
 
   describe("pinning", () => {
@@ -705,10 +1138,10 @@ describe("CostCenterTab", () => {
       fireEvent.click(pinButton("gpt-4o-mini"));
       expect(shownModels()).toEqual([
         "acme-llama-70b",
-        "claude-sonnet-4-5",
         "gpt-4o",
-        "gpt-4o-mini",
         "team-model",
+        "claude-sonnet-4-5",
+        "gpt-4o-mini",
       ]);
     });
 
@@ -733,7 +1166,7 @@ describe("CostCenterTab", () => {
       );
 
       await waitFor(() =>
-        expect(shownModels()).toEqual(["claude-sonnet-4-5", "team-model"]),
+        expect(shownModels()).toEqual(["team-model", "claude-sonnet-4-5"]),
       );
     });
 
@@ -777,6 +1210,70 @@ describe("CostCenterTab", () => {
       expect(screen.queryByLabelText("Model name")).toBeNull();
     });
 
+    it("says deleting an alias named like a built-in model brings the built-in price back", async () => {
+      const shadowing = {
+        id: "row-9",
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "alias" as const,
+        alias_of: { model: "gpt-4o-mini", provider: "openai" },
+      };
+      catalogState.current = catalogOf(3, [
+        {
+          ...aliasEntry(shadowing),
+          mode: "chat",
+          built_in: defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN).built_in,
+        },
+      ]);
+      renderTab(ADMIN);
+
+      fireEvent.click(rowAction("gpt-4o", /^Delete/)!);
+
+      expect(
+        await screen.findByText(/use Opik's built-in price for this model/),
+      ).toBeVisible();
+      expect(screen.queryByText(/won't have a price/)).toBeNull();
+    });
+
+    it("names the alias that blocks deleting a model from its row", async () => {
+      mutateAsync.mockRejectedValue({
+        response: {
+          status: 422,
+          data: {
+            errors: [
+              {
+                row: 1,
+                field: "alias_of",
+                code: "alias_target_unpriced",
+                message:
+                  "Neither the built-in prices nor these rows price 'acme-llama-70b' on any provider",
+              },
+            ],
+            warnings: [],
+          },
+        },
+      });
+      catalogState.current = CATALOG_WITH_ALIAS_OF_ACME;
+      renderTab(ADMIN);
+
+      fireEvent.click(rowAction("acme-llama-70b", /^Delete/)!);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Delete model" }),
+      );
+
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: "Prices not saved",
+            description:
+              "team-model on gateway is priced like acme-llama-70b. Delete or change that alias first.",
+          }),
+        ),
+      );
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      expect(mutateAsync.mock.lastCall![0].dryRun).toBe(true);
+    });
+
     it("restores the defaults of an override from its row", async () => {
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),
@@ -793,42 +1290,32 @@ describe("CostCenterTab", () => {
     });
 
     it("shows an override of a prefixed built-in as one row that goes back to the built-in price", async () => {
-      BUILT_INS.push({
-        model: "azure/gpt-4.1-mini",
-        provider: "azure",
-        mode: "chat",
-        input_price: "0.4",
-        output_price: "1.6",
-      });
-      listState.current = {
-        ...LIST,
-        rows: [
-          ...LIST.rows,
+      catalogState.current = catalogOf(3, [
+        ...CATALOG.entries.slice(0, 3),
+        overrideEntry(
           {
             id: "row-4",
             model: "gpt-4.1-mini",
             provider: "azure",
-            kind: "fixed" as const,
+            kind: "fixed",
             input_price: "0.3",
           },
-        ],
-      };
-      try {
-        renderTab(ADMIN);
+          { input_price: "0.4", output_price: "1.6" },
+          { input_price: "0.3", output_price: "1.6" },
+        ),
+      ]);
+      renderTab(ADMIN);
 
-        expect(screen.queryByText("azure/gpt-4.1-mini")).toBeNull();
-        expect(rowOf("gpt-4.1-mini")).toHaveTextContent("Override");
-        expect(rowOf("gpt-4.1-mini")).toHaveTextContent("$1.60");
+      expect(screen.queryByText("azure/gpt-4.1-mini")).toBeNull();
+      expect(rowOf("gpt-4.1-mini")).toHaveTextContent("Override");
+      expect(rowOf("gpt-4.1-mini")).toHaveTextContent("$1.60");
 
-        fireEvent.click(rowAction("gpt-4.1-mini", /^Restore all defaults/)!);
+      fireEvent.click(rowAction("gpt-4.1-mini", /^Restore all defaults/)!);
 
-        expect(
-          await screen.findByText(/use Opik's built-in price for this model/),
-        ).toBeVisible();
-        expect(screen.queryByText(/won't have a price/)).toBeNull();
-      } finally {
-        BUILT_INS.splice(3);
-      }
+      expect(
+        await screen.findByText(/use Opik's built-in price for this model/),
+      ).toBeVisible();
+      expect(screen.queryByText(/won't have a price/)).toBeNull();
     });
 
     it("offers no row action for built-in prices or to read-only users", () => {
@@ -853,7 +1340,7 @@ describe("CostCenterTab", () => {
       openRow("gpt-4o");
       fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
 
-      expect(drawerTitle()).toBe("gpt-4o-mini");
+      expect(drawerTitle()).toBe("team-model");
 
       fireEvent.click(screen.getByRole("button", { name: /^Previous/ }));
 
@@ -891,7 +1378,7 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
 
-      await waitFor(() => expect(drawerTitle()).toBe("gpt-4o-mini"));
+      await waitFor(() => expect(drawerTitle()).toBe("team-model"));
     });
 
     it("steps to the next model with the K key", () => {
@@ -900,7 +1387,7 @@ describe("CostCenterTab", () => {
       openRow("gpt-4o");
       fireEvent.keyDown(document.body, { key: "k", code: "KeyK" });
 
-      expect(drawerTitle()).toBe("gpt-4o-mini");
+      expect(drawerTitle()).toBe("team-model");
     });
   });
 
@@ -917,6 +1404,21 @@ describe("CostCenterTab", () => {
 
       expect(screen.getByRole("radio", { name: "Own price" })).toBeChecked();
       expect(screen.getByRole("radio", { name: "Alias" })).toBeInTheDocument();
+    });
+
+    it("titles a new model by what is being added", () => {
+      renderTab(ADMIN);
+      const title = () =>
+        screen.getByRole("dialog").querySelector("h2")?.textContent;
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      expect(title()).toBe("New custom model");
+
+      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      expect(title()).toBe("New alias");
+
+      fireEvent.click(screen.getByRole("radio", { name: "Own price" }));
+      expect(title()).toBe("New custom model");
     });
 
     it("names the provider, with its logo when the app has one", () => {
@@ -976,13 +1478,15 @@ describe("CostCenterTab", () => {
     });
 
     it("shows a free row's unset cache price as $0 and doesn't save it", async () => {
-      listState.current = {
-        ...LIST,
-        rows: [
+      catalogState.current = catalogOf(3, [
+        overrideEntry(
           { ...LIST.rows[0], input_price: "0", output_price: "0" },
-          ...LIST.rows.slice(1),
-        ],
-      };
+          GPT_4O_BUILT_IN,
+          { input_price: "0", output_price: "0", cache_read_price: "0" },
+        ),
+        ACME_ENTRY,
+        TEAM_MODEL_ENTRY,
+      ]);
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),
       );
@@ -1014,18 +1518,20 @@ describe("CostCenterTab", () => {
     });
 
     it("keeps a free row's saved cache price when only the note changes", async () => {
-      listState.current = {
-        ...LIST,
-        rows: [
+      catalogState.current = catalogOf(3, [
+        overrideEntry(
           {
             ...LIST.rows[0],
             input_price: "0",
             output_price: "0",
             cache_read_price: "1.25",
           },
-          ...LIST.rows.slice(1),
-        ],
-      };
+          GPT_4O_BUILT_IN,
+          { input_price: "0", output_price: "0", cache_read_price: "1.25" },
+        ),
+        ACME_ENTRY,
+        TEAM_MODEL_ENTRY,
+      ]);
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),
       );
@@ -1046,14 +1552,77 @@ describe("CostCenterTab", () => {
       });
     });
 
+    it("saves a note on a free row whose cache prices were saved as 0", async () => {
+      catalogState.current = catalogOf(3, [
+        overrideEntry(
+          {
+            ...LIST.rows[0],
+            input_price: "0",
+            output_price: "0",
+            cache_read_price: "0",
+            cache_write_price: "0",
+          },
+          GPT_4O_BUILT_IN,
+          {
+            input_price: "0",
+            output_price: "0",
+            cache_read_price: "0",
+            cache_write_price: "0",
+          },
+        ),
+        ACME_ENTRY,
+        TEAM_MODEL_ENTRY,
+      ]);
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Free for the pilot" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(screen.queryByText(/Must be above 0/)).toBeNull();
+      expect(sentRows()[0]).toEqual({
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "0",
+        output_price: "0",
+        cache_read_price: "0",
+        cache_write_price: "0",
+        note: "Free for the pilot",
+      });
+    });
+
+    it("still refuses a cache price of 0 on a row whose input isn't free", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(priceInput("Cache read"), { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        screen.getByText(
+          "Must be above 0. Leave it empty to use the built-in cache price",
+        ),
+      ).toBeVisible();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
     it("can give a free row the built-in cache price back", () => {
-      listState.current = {
-        ...LIST,
-        rows: [
+      catalogState.current = catalogOf(3, [
+        overrideEntry(
           { ...LIST.rows[0], input_price: "0", output_price: "0" },
-          ...LIST.rows.slice(1),
-        ],
-      };
+          GPT_4O_BUILT_IN,
+          { input_price: "0", output_price: "0", cache_read_price: "0" },
+        ),
+        ACME_ENTRY,
+        TEAM_MODEL_ENTRY,
+      ]);
       renderTab(ADMIN);
 
       openRow("gpt-4o");
@@ -1076,10 +1645,11 @@ describe("CostCenterTab", () => {
     });
 
     it("makes a built-in model free without saving the cache price its box was filled with", async () => {
-      listState.current = {
-        ...LIST,
-        rows: LIST.rows.filter((row) => row.model !== "gpt-4o"),
-      };
+      catalogState.current = catalogOf(
+        3,
+        [ACME_ENTRY, TEAM_MODEL_ENTRY],
+        [defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN), ...DEFAULTS],
+      );
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),
       );
@@ -1137,6 +1707,26 @@ describe("CostCenterTab", () => {
       ).toBeVisible();
     });
 
+    it("turns down a cache price of 0, saying what an empty one means", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(priceInput("Cache read"), { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      expect(priceLine("Cache read")).toHaveTextContent(
+        "Must be above 0. Leave it empty to use the built-in cache price",
+      );
+
+      openRow("acme-llama-70b");
+      fireEvent.click(screen.getByRole("button", { name: /Add price/ }));
+      fireEvent.change(priceInput("Cache read"), { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      expect(priceLine("Cache read")).toHaveTextContent(
+        "Must be above 0. Leave it empty for no cache price",
+      );
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
     it("explains an empty provider instead of listing it", async () => {
       renderTab(ADMIN);
 
@@ -1186,6 +1776,121 @@ describe("CostCenterTab", () => {
       ).toBeInTheDocument();
     });
 
+    it("treats a new model with a built-in price as an override of it", async () => {
+      renderTab(ADMIN);
+      const title = () =>
+        screen.getByRole("dialog").querySelector("h2")?.textContent;
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.focus(screen.getByLabelText("Provider"));
+      fireEvent.click(await screen.findByRole("option", { name: "openai" }));
+      typeModelName("gpt-4o-mini");
+
+      expect(title()).toBe("New override");
+      expect(screen.getByText(/Empty = built-in price\./)).toBeVisible();
+      expect(priceLine("Input")).toHaveTextContent(
+        "= 0.00000015 / tok (built-in)",
+      );
+
+      typeModelName("acme-finetune-v3");
+      expect(title()).toBe("New custom model");
+      expect(priceLine("Input")).toHaveTextContent("= no price");
+    });
+
+    it("treats a new model as an override of a built-in price another row prices", async () => {
+      const anyProviderMini = {
+        id: "row-9",
+        model: "gpt-4o-mini",
+        provider: "",
+        kind: "fixed" as const,
+        input_price: "0.1",
+        output_price: "0.4",
+      };
+      const mini = defaultEntry("gpt-4o-mini", "openai", GPT_4O_MINI_BUILT_IN);
+      catalogState.current = catalogOf(
+        3,
+        [customEntry(anyProviderMini)],
+        [
+          {
+            ...mini,
+            prices: customEntry(anyProviderMini).prices,
+            priced_by: { model: "gpt-4o-mini", provider: "" },
+          },
+        ],
+      );
+      renderTab(ADMIN);
+      const title = () =>
+        screen.getByRole("dialog").querySelector("h2")?.textContent;
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.focus(screen.getByLabelText("Provider"));
+      fireEvent.click(await screen.findByRole("option", { name: "openai" }));
+      typeModelName("gpt-4o-mini");
+
+      expect(title()).toBe("New override");
+      expect(priceLine("Input")).toHaveTextContent(
+        "= 0.00000015 / tok (built-in)",
+      );
+    });
+
+    it("fills in the provider of a picked model that only one provider prices", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const modelName = screen.getByLabelText("Model name");
+      fireEvent.focus(modelName);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+
+      expect(modelName).toHaveValue("gpt-4o-mini");
+      expect(screen.getByLabelText("Provider")).toHaveValue("openai");
+    });
+
+    it("keeps the focus in Model name when a pick fills in the provider", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const modelName = screen.getByLabelText("Model name");
+      act(() => modelName.focus());
+      fireEvent.focus(modelName);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+      expect(screen.getByLabelText("Provider")).toHaveValue("openai");
+      expect(modelName).toHaveFocus();
+      expect(screen.queryByRole("option", { name: "openai" })).toBeNull();
+    });
+
+    it("leaves the provider empty for a picked model that several providers price", async () => {
+      catalogState.current = catalogOf(3, CATALOG.entries.slice(0, 3), [
+        ...DEFAULTS,
+        defaultEntry("gpt-4o-mini", "azure", GPT_4O_MINI_BUILT_IN),
+      ]);
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const modelName = screen.getByLabelText("Model name");
+      fireEvent.focus(modelName);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+
+      expect(modelName).toHaveValue("gpt-4o-mini");
+      expect(screen.getByLabelText("Provider")).toHaveValue("");
+    });
+
+    it("leaves the provider alone when a model name is typed", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      typeModelName("gpt-4o-mini");
+
+      expect(screen.getByLabelText("Provider")).toHaveValue("");
+    });
+
     it("says an unlisted alias target is checked for a price", async () => {
       renderTab(ADMIN);
 
@@ -1229,6 +1934,72 @@ describe("CostCenterTab", () => {
       ).toBeInTheDocument();
     });
 
+    it("suggests no names for a new alias's own name, only for the model it is priced like", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      const modelName = screen.getByLabelText("Model name");
+      fireEvent.focus(modelName);
+      fireEvent.change(modelName, { target: { value: "gpt" } });
+
+      expect(modelName).toHaveValue("gpt");
+      expect(screen.queryAllByRole("option")).toHaveLength(0);
+      expect(
+        screen.queryByText("Not in the list. Will be saved as a custom model."),
+      ).toBeNull();
+
+      const pricedLike = screen.getByLabelText("Priced like");
+      fireEvent.focus(pricedLike);
+      expect(
+        await screen.findByRole("option", { name: "gpt-4o" }),
+      ).toBeInTheDocument();
+    });
+
+    it("suggests names again after switching back to Own price", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.change(screen.getByLabelText("Model name"), {
+        target: { value: "gpt-4o" },
+      });
+      fireEvent.click(screen.getByRole("radio", { name: "Own price" }));
+
+      const modelName = screen.getByLabelText("Model name");
+      expect(modelName).toHaveValue("gpt-4o");
+      fireEvent.focus(modelName);
+      expect(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      ).toBeInTheDocument();
+    });
+
+    it("saves a new alias under the name typed for it", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.change(screen.getByLabelText("Model name"), {
+        target: { value: "team-gpt" },
+      });
+      const pricedLike = screen.getByLabelText("Priced like");
+      fireEvent.focus(pricedLike);
+      fireEvent.click(await screen.findByRole("option", { name: "gpt-4o" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(sentRows()).toContainEqual(
+        expect.objectContaining({
+          model: "team-gpt",
+          kind: "alias",
+          alias_of: { model: "gpt-4o", provider: "" },
+        }),
+      );
+    });
+
     it("suggests known providers and keeps a typed custom one", async () => {
       renderTab(ADMIN);
 
@@ -1256,8 +2027,11 @@ describe("CostCenterTab", () => {
       });
 
       const drawer = screen.getByRole("dialog");
-      expect(within(drawer).queryByText("Custom")).toBeNull();
-      expect(within(drawer).queryByText("acme", { exact: true })).toBeNull();
+      const visible = { ignore: "script, style, .sr-only *" };
+      expect(within(drawer).queryByText("Custom", visible)).toBeNull();
+      expect(
+        within(drawer).queryByText("acme", { exact: true, ...visible }),
+      ).toBeNull();
     });
 
     it("closes on the first Escape from the first focused control", async () => {
@@ -1448,6 +2222,171 @@ describe("CostCenterTab", () => {
       expect(saveButton).toBeEnabled();
     });
 
+    it("removes an override, note and all, once every price is back on the built-in one", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Reset Input to the built-in price",
+        }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
+      expect(sentRows().map((row: { model: string }) => row.model)).toEqual([
+        "acme-llama-70b",
+        "team-model",
+      ]);
+    });
+
+    it("can't save only a note on a built-in model", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o-mini");
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Checked with the vendor" },
+      });
+
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+    });
+
+    it("asks for a price when a new model of a built-in price has only a note", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const provider = screen.getByLabelText("Provider");
+      fireEvent.focus(provider);
+      fireEvent.change(provider, { target: { value: "openai" } });
+      fireEvent.blur(provider);
+      typeModelName("gpt-4o-mini");
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Checked with the vendor" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+      expect(screen.getByText("Set at least one price")).toBeVisible();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
+    describe("a price that looks per token", () => {
+      const PER_TOKEN = "0.0000025";
+      const popup = () =>
+        screen.queryByRole("dialog", { name: "Possibly per token?" });
+
+      it("is flagged once the field loses focus and converts to per 1M on request", async () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o-mini");
+        fireEvent.change(priceInput("Input"), { target: { value: PER_TOKEN } });
+        expect(
+          screen.getByRole("button", { name: "Input: possibly per token" }),
+        ).toBeVisible();
+        expect(popup()).toBeNull();
+
+        fireEvent.blur(priceInput("Input"));
+
+        expect(await screen.findByText("$2.50 / 1M tok")).toBeVisible();
+        fireEvent.click(
+          within(popup()!).getByRole("button", { name: "Convert" }),
+        );
+
+        expect(priceInput("Input")).toHaveValue("2.5");
+        expect(popup()).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: "Input: possibly per token" }),
+        ).toBeNull();
+      });
+
+      it("can be kept as typed, and the flag stays off for that value", async () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o-mini");
+        fireEvent.change(priceInput("Input"), { target: { value: PER_TOKEN } });
+        fireEvent.click(
+          screen.getByRole("button", { name: "Input: possibly per token" }),
+        );
+        fireEvent.click(
+          within(
+            await screen.findByRole("dialog", { name: "Possibly per token?" }),
+          ).getByRole("button", { name: "Keep as is" }),
+        );
+
+        expect(priceInput("Input")).toHaveValue(PER_TOKEN);
+        expect(popup()).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: "Input: possibly per token" }),
+        ).toBeNull();
+        fireEvent.blur(priceInput("Input"));
+        expect(popup()).toBeNull();
+      });
+
+      it("doesn't hold up the save", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun),
+        );
+        renderTab(ADMIN);
+
+        openRow("gpt-4o-mini");
+        fireEvent.change(priceInput("Input"), { target: { value: PER_TOKEN } });
+        fireEvent.blur(priceInput("Input"));
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(sentRows().at(-1)).toMatchObject({
+          model: "gpt-4o-mini",
+          input_price: PER_TOKEN,
+        });
+      });
+
+      it("holds up a price with no built-in one until it is kept, as nothing else checks it", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun),
+        );
+        renderTab(ADMIN);
+
+        fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+        typeModelName("acme-finetune-v3");
+        fireEvent.change(priceInput("Input"), { target: { value: PER_TOKEN } });
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        expect(
+          await screen.findByRole("dialog", { name: "Possibly per token?" }),
+        ).toBeVisible();
+        expect(mutateAsync).not.toHaveBeenCalled();
+
+        fireEvent.click(
+          within(popup()!).getByRole("button", { name: "Keep as is" }),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(sentRows().at(-1)).toMatchObject({
+          model: "acme-finetune-v3",
+          input_price: PER_TOKEN,
+        });
+      });
+
+      it("isn't flagged at $0", () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o-mini");
+        fireEvent.change(priceInput("Input"), { target: { value: "0" } });
+        fireEvent.blur(priceInput("Input"));
+
+        expect(
+          screen.queryByRole("button", { name: "Input: possibly per token" }),
+        ).toBeNull();
+        expect(popup()).toBeNull();
+      });
+    });
+
     describe("a name_normalized warning", () => {
       const NAME_NOTES = [
         [
@@ -1483,6 +2422,12 @@ describe("CostCenterTab", () => {
           expect(
             screen.queryByRole("button", { name: "Save anyway" }),
           ).toBeNull();
+          await waitFor(() =>
+            expect(toast).toHaveBeenCalledWith({
+              description: "A new version is saved.",
+            }),
+          );
+          expect(toast).toHaveBeenCalledTimes(1);
         },
       );
 
@@ -1504,15 +2449,25 @@ describe("CostCenterTab", () => {
         fireEvent.change(priceInput("Input"), { target: { value: "0.5" } });
         fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-        const warnings = await screen.findByTestId("model-price-warnings");
-        expect(warnings).toHaveTextContent("Input changes by more than 50%");
-        expect(warnings).not.toHaveTextContent("Matches spans");
+        expect(
+          await screen.findByRole("dialog", { name: "Check this price" }),
+        ).toHaveTextContent("Input changes by more than 50%");
+        expect(priceLine("Input")).not.toHaveTextContent("Matches spans");
         expect(screen.getByTestId("model-price-notes")).toHaveTextContent(
           NAME_NOTES[1][1],
         );
         expect(
           screen.getByRole("button", { name: "Save anyway" }),
         ).toBeVisible();
+
+        fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
+
+        await waitFor(() =>
+          expect(toast).toHaveBeenCalledWith({
+            description: "A new version is saved.",
+          }),
+        );
+        expect(toast).toHaveBeenCalledTimes(1);
       });
     });
 
@@ -1539,15 +2494,384 @@ describe("CostCenterTab", () => {
       fireEvent.change(priceInput("Input"), { target: { value: "0.5" } });
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-      const warnings = await screen.findByTestId("model-price-warnings");
-      expect(warnings).toHaveTextContent("Input changes by more than 50%");
-      expect(warnings).not.toHaveTextContent("gateway");
+      expect(
+        await screen.findByText("Input changes by more than 50%"),
+      ).toBeVisible();
+      expect(
+        screen.queryByText("No built-in price is filed under 'gateway'"),
+      ).toBeNull();
       expect(mutateAsync).toHaveBeenCalledTimes(1);
 
       fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
 
       await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
       expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
+    });
+
+    describe("the per-token line under each price", () => {
+      it("marks a price that comes from the built-in one", () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o-mini");
+
+        expect(priceLine("Input")).toHaveTextContent(
+          "= 0.00000015 / tok (built-in)",
+        );
+      });
+
+      it("marks the built-in price of an override's emptied field", () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Output"), { target: { value: "" } });
+
+        expect(priceLine("Output")).toHaveTextContent(
+          "= 0.00001 / tok (built-in)",
+        );
+      });
+
+      it("shows a typed price per token with no label", () => {
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+
+        expect(priceLine("Input")).toHaveTextContent("= 0.0000019 / tok");
+        expect(priceLine("Input")).not.toHaveTextContent("(built-in)");
+      });
+
+      it("says when a field of a custom model has no price", () => {
+        renderTab(ADMIN);
+
+        fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+
+        expect(priceLine("Input")).toHaveTextContent("= no price");
+      });
+
+      it("gives its place to the field's error", async () => {
+        mutateAsync.mockRejectedValue({
+          response: {
+            status: 422,
+            data: {
+              errors: [
+                {
+                  row: 0,
+                  field: "input_price",
+                  code: "price_too_high",
+                  message: "input_price is over 100000 per 1M tokens",
+                },
+              ],
+              warnings: [],
+            },
+          },
+        });
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        expect(
+          await within(priceLine("Input")).findByText(
+            "input_price is over 100000 per 1M tokens",
+          ),
+        ).toBeVisible();
+        expect(priceLine("Input")).not.toHaveTextContent("/ tok");
+        expect(priceLine("Output")).toHaveTextContent("/ tok");
+      });
+
+      it("stays under the field while the field's warning opens next to it", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun, [
+            {
+              row: 0,
+              field: "input_price",
+              code: "price_out_of_range",
+              message: "Input is far from the built-in price",
+            },
+          ]),
+        );
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "0.5" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        expect(
+          await screen.findByRole("dialog", { name: "Check this price" }),
+        ).toHaveTextContent("Input is far from the built-in price");
+        expect(priceLine("Input")).not.toHaveTextContent(
+          "Input is far from the built-in price",
+        );
+        expect(priceLine("Input")).toHaveTextContent("/ tok");
+      });
+    });
+
+    describe("a warning about one price", () => {
+      const outOfRange = (message: string) => ({
+        row: 0,
+        field: "input_price",
+        code: "price_out_of_range",
+        message,
+      });
+      const FAR_FROM_BUILT_IN =
+        "0.5 per 1M tokens is far from the built-in 2.5: prices are per 1M tokens, not per token";
+      const ANOTHER = "Input is lower than the cache read price";
+
+      const saveWithWarnings = async (warnings: object[]) => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun, warnings),
+        );
+        renderTab(ADMIN);
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "0.5" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+        await screen.findByRole("button", { name: "Save anyway" });
+      };
+
+      const warningPopup = () =>
+        screen.findByRole("dialog", { name: "Check this price" });
+
+      it("opens next to its field with every one of them, not under it and not in the list to check", async () => {
+        await saveWithWarnings([
+          outOfRange(FAR_FROM_BUILT_IN),
+          outOfRange(ANOTHER),
+        ]);
+
+        expect(await warningPopup()).toHaveTextContent(FAR_FROM_BUILT_IN);
+        expect(await warningPopup()).toHaveTextContent(ANOTHER);
+        expect(
+          within(priceLine("Input")).getByRole("button", {
+            name: "Input: check this price",
+          }),
+        ).toBeVisible();
+        expect(within(priceLine("Input")).queryByText(ANOTHER)).toBeNull();
+        expect(screen.queryByTestId("model-price-warnings")).toBeNull();
+        expect(screen.queryByText("Check these before saving")).toBeNull();
+      });
+
+      it("puts the built-in price back with Use built-in", async () => {
+        await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
+
+        fireEvent.click(
+          within(await warningPopup()).getByRole("button", {
+            name: "Use built-in",
+          }),
+        );
+
+        expect(priceInput("Input")).toHaveValue("2.5");
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("dialog", { name: "Check this price" }),
+          ).toBeNull(),
+        );
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeVisible();
+      });
+
+      it("offers Use built-in on a default being priced for the first time too", async () => {
+        const afterTheSavedRows = { ...outOfRange(FAR_FROM_BUILT_IN), row: 3 };
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun, [afterTheSavedRows]),
+        );
+        renderTab(ADMIN);
+        openRow("claude-sonnet-4-5");
+        fireEvent.change(priceInput("Input"), { target: { value: "30" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        fireEvent.click(
+          within(await warningPopup()).getByRole("button", {
+            name: "Use built-in",
+          }),
+        );
+
+        expect(priceInput("Input")).toHaveValue("3");
+      });
+
+      it("offers Convert, not Use built-in, for the built-in price typed per token", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun, [
+            outOfRange(
+              "0.0000025 per 1M tokens is far from the built-in 2.5: prices are per 1M tokens, not per token",
+            ),
+          ]),
+        );
+        renderTab(ADMIN);
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), {
+          target: { value: "0.0000025" },
+        });
+        fireEvent.click(
+          screen.getByRole("button", { name: "Input: possibly per token" }),
+        );
+        fireEvent.click(
+          within(
+            await screen.findByRole("dialog", { name: "Possibly per token?" }),
+          ).getByRole("button", { name: "Keep as is" }),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        const popup = await warningPopup();
+        expect(
+          within(popup).queryByRole("button", { name: "Use built-in" }),
+        ).toBeNull();
+        expect(
+          within(popup).getByRole("button", { name: "Keep as is" }),
+        ).toBeVisible();
+        fireEvent.click(within(popup).getByRole("button", { name: "Convert" }));
+
+        expect(priceInput("Input")).toHaveValue("2.5");
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("dialog", { name: "Check this price" }),
+          ).toBeNull(),
+        );
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeVisible();
+      });
+
+      it("offers Use built-in, not Convert, for a price far above the built-in one", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun, [
+            outOfRange(
+              "30 per 1M tokens is far from the built-in 2.5: prices are per 1M tokens, not per token",
+            ),
+          ]),
+        );
+        renderTab(ADMIN);
+        openRow("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "30" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        const popup = await warningPopup();
+        expect(
+          within(popup).queryByRole("button", { name: "Convert" }),
+        ).toBeNull();
+        expect(
+          within(popup).getByRole("button", { name: "Keep as is" }),
+        ).toBeVisible();
+        fireEvent.click(
+          within(popup).getByRole("button", { name: "Use built-in" }),
+        );
+
+        expect(priceInput("Input")).toHaveValue("2.5");
+      });
+
+      it("hides the warning with Keep as is, and still needs Save anyway", async () => {
+        await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
+
+        fireEvent.click(
+          within(await warningPopup()).getByRole("button", {
+            name: "Keep as is",
+          }),
+        );
+
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("dialog", { name: "Check this price" }),
+          ).toBeNull(),
+        );
+        expect(
+          screen.queryByRole("button", { name: "Input: check this price" }),
+        ).toBeNull();
+        expect(priceInput("Input")).toHaveValue("0.5");
+        expect(
+          screen.getByRole("button", { name: "Save anyway" }),
+        ).toBeVisible();
+      });
+
+      it("still needs Save anyway before it saves", async () => {
+        await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
+
+        expect(mutateAsync).toHaveBeenCalledTimes(1);
+        expect(mutateAsync.mock.lastCall![0].dryRun).toBe(true);
+
+        fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
+      });
+
+      it("keeps a warning with no shown price field in the list to check", async () => {
+        await saveWithWarnings([
+          outOfRange(FAR_FROM_BUILT_IN),
+          {
+            row: 0,
+            field: null,
+            code: "big_change",
+            message: "Prices change by more than 50%",
+          },
+          {
+            row: 0,
+            field: "cache_write_price",
+            code: "price_out_of_range",
+            message: "Cache write is far from the built-in price",
+          },
+        ]);
+
+        const listed = screen.getByTestId("model-price-warnings");
+        expect(listed).toHaveTextContent("Check these before saving");
+        expect(within(listed).getAllByRole("listitem")).toHaveLength(2);
+        expect(listed).toHaveTextContent("Prices change by more than 50%");
+        expect(listed).toHaveTextContent(
+          "Cache write is far from the built-in price",
+        );
+        expect(listed).not.toHaveTextContent(FAR_FROM_BUILT_IN);
+        expect(await warningPopup()).toHaveTextContent(FAR_FROM_BUILT_IN);
+      });
+
+      it("goes once its field is edited", async () => {
+        await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
+
+        fireEvent.change(priceInput("Input"), { target: { value: "2.4" } });
+
+        expect(screen.queryByText(FAR_FROM_BUILT_IN)).toBeNull();
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeVisible();
+      });
+
+      it("opens only the first warned price by itself, then the next once that one is kept", async () => {
+        const OUTPUT_FAR = "Output is far from the built-in price";
+        await saveWithWarnings([
+          outOfRange(FAR_FROM_BUILT_IN),
+          { ...outOfRange(OUTPUT_FAR), field: "output_price" },
+        ]);
+
+        const first = await warningPopup();
+        expect(first).toHaveTextContent(FAR_FROM_BUILT_IN);
+        expect(
+          screen.getAllByRole("dialog", { name: "Check this price" }),
+        ).toHaveLength(1);
+
+        fireEvent.click(
+          within(first).getByRole("button", { name: "Keep as is" }),
+        );
+
+        await waitFor(() =>
+          expect(
+            screen.getByRole("dialog", { name: "Check this price" }),
+          ).toHaveTextContent(OUTPUT_FAR),
+        );
+      });
+
+      it("doesn't stop a later save on a price already kept", async () => {
+        await saveWithWarnings([outOfRange(FAR_FROM_BUILT_IN)]);
+        fireEvent.click(
+          within(await warningPopup()).getByRole("button", {
+            name: "Keep as is",
+          }),
+        );
+        fireEvent.change(screen.getByLabelText("Note"), {
+          target: { value: "Agreed with finance" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(3));
+        expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
+      });
     });
 
     it("shows the backend's 422 problems for this model under its field", async () => {
@@ -1582,7 +2906,47 @@ describe("CostCenterTab", () => {
       expect(
         await screen.findByText("input_price is over 100000 per 1M tokens"),
       ).toBeVisible();
-      expect(screen.queryByText("someone else's row")).toBeNull();
+      expect(
+        screen.getByText("acme-llama-70b on any provider: someone else's row"),
+      ).toBeVisible();
+    });
+
+    it("says why deleting a model failed when an alias still prices like it", async () => {
+      mutateAsync.mockRejectedValue({
+        response: {
+          status: 422,
+          data: {
+            errors: [
+              {
+                row: 1,
+                field: "alias_of",
+                code: "alias_target_unpriced",
+                message:
+                  "Neither the built-in prices nor these rows price 'acme-llama-70b' on any provider",
+              },
+            ],
+            warnings: [],
+          },
+        },
+      });
+      catalogState.current = CATALOG_WITH_ALIAS_OF_ACME;
+      renderTab(ADMIN);
+
+      openRow("acme-llama-70b");
+      fireEvent.click(screen.getByRole("button", { name: /Delete model/ }));
+      fireEvent.click(
+        within(
+          screen.getByRole("dialog", { name: "Delete acme-llama-70b" }),
+        ).getByRole("button", { name: "Delete model" }),
+      );
+
+      expect(
+        await screen.findByText(
+          "team-model on gateway is priced like acme-llama-70b. Delete or change that alias first.",
+        ),
+      ).toBeVisible();
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      expect(mutateAsync.mock.lastCall![0].dryRun).toBe(true);
     });
 
     it("says in the drawer, not in a toast over its buttons, why a save failed", async () => {
@@ -1610,7 +2974,7 @@ describe("CostCenterTab", () => {
 
     it("reloads the list and keeps the edit when someone else saved first", async () => {
       mutateAsync.mockRejectedValue({ response: { status: 409 } });
-      refetch.mockResolvedValue({ isSuccess: true, data: LIST });
+      refetch.mockResolvedValue({ isSuccess: true, data: CATALOG });
       renderTab(ADMIN);
 
       openRow("gpt-4o");
@@ -1625,12 +2989,12 @@ describe("CostCenterTab", () => {
     });
 
     describe("when someone else changes the open model", () => {
-      const withAcme = (version: number, changes: object) => ({
-        version,
-        rows: LIST.rows.map((row) =>
-          row.model === "acme-llama-70b" ? { ...row, ...changes } : row,
-        ),
-      });
+      const withAcme = (version: number, changes: object) =>
+        catalogOf(version, [
+          GPT_4O_ENTRY,
+          customEntry({ ...LIST.rows[1], ...changes }),
+          TEAM_MODEL_ENTRY,
+        ]);
       const sentAcme = () =>
         sentRows().find(
           (row: { model: string }) => row.model === "acme-llama-70b",
@@ -1641,7 +3005,7 @@ describe("CostCenterTab", () => {
 
         openRow("acme-llama-70b");
         fireEvent.change(priceInput("Output"), { target: { value: "5" } });
-        listState.current = withAcme(4, {
+        catalogState.current = withAcme(4, {
           input_price: "2",
           last_updated_at: "2026-11-29T20:08:00Z",
         });
@@ -1662,7 +3026,7 @@ describe("CostCenterTab", () => {
 
         openRow("acme-llama-70b");
         fireEvent.change(priceInput("Output"), { target: { value: "5" } });
-        listState.current = withAcme(4, { input_price: "2" });
+        catalogState.current = withAcme(4, { input_price: "2" });
         view.rerender(tabTree(ADMIN));
 
         expect(priceInput("Input")).toHaveValue("2");
@@ -1695,7 +3059,7 @@ describe("CostCenterTab", () => {
         });
         fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
         await waitFor(() => expect(refetch).toHaveBeenCalled());
-        listState.current = withAcme(4, { output_price: "6" });
+        catalogState.current = withAcme(4, { output_price: "6" });
         view.rerender(tabTree(ADMIN));
 
         expect(priceInput("Output")).toHaveValue("6");
@@ -1722,10 +3086,7 @@ describe("CostCenterTab", () => {
         const view = renderTab(ADMIN);
 
         openRow("acme-llama-70b");
-        listState.current = {
-          version: 4,
-          rows: LIST.rows.filter((row) => row.model !== "acme-llama-70b"),
-        };
+        catalogState.current = catalogOf(4, [GPT_4O_ENTRY, TEAM_MODEL_ENTRY]);
         view.rerender(tabTree(ADMIN));
 
         expect(
@@ -1737,34 +3098,44 @@ describe("CostCenterTab", () => {
       });
 
       it("shows built-in prices and override actions when an alias becomes its own price", () => {
-        listState.current = {
-          version: 3,
-          rows: [
-            ...LIST.rows,
-            {
-              id: "row-4",
-              model: "gpt-4o-mini",
-              provider: "openai",
-              kind: "alias" as const,
-              alias_of: { model: "gpt-4o", provider: "openai" },
-            },
+        const [, claudeDefault] = DEFAULTS;
+        catalogState.current = catalogOf(
+          3,
+          [
+            ...CATALOG.entries.slice(0, 3),
+            aliasEntry(
+              {
+                id: "row-4",
+                model: "gpt-4o-mini",
+                provider: "openai",
+                kind: "alias",
+                alias_of: { model: "gpt-4o", provider: "openai" },
+              },
+              { ...GPT_4O_BUILT_IN, input_price: "2" },
+            ),
           ],
-        };
+          [claudeDefault],
+        );
         const view = renderTab(ADMIN);
         openRow("gpt-4o-mini");
-        listState.current = {
-          version: 4,
-          rows: [
-            ...LIST.rows,
-            {
-              id: "row-4",
-              model: "gpt-4o-mini",
-              provider: "openai",
-              kind: "fixed" as const,
-              input_price: "0.1",
-            },
+        catalogState.current = catalogOf(
+          4,
+          [
+            ...CATALOG.entries.slice(0, 3),
+            overrideEntry(
+              {
+                id: "row-4",
+                model: "gpt-4o-mini",
+                provider: "openai",
+                kind: "fixed",
+                input_price: "0.1",
+              },
+              GPT_4O_MINI_BUILT_IN,
+              { input_price: "0.1", output_price: "0.6" },
+            ),
           ],
-        };
+          [claudeDefault],
+        );
         view.rerender(tabTree(ADMIN));
 
         expect(priceInput("Input")).toHaveValue("0.1");
@@ -1780,20 +3151,17 @@ describe("CostCenterTab", () => {
       it("offers to remove, not restore, when an override becomes an alias", () => {
         const view = renderTab(ADMIN);
         openRow("gpt-4o");
-        listState.current = {
-          version: 4,
-          rows: LIST.rows.map((row) =>
-            row.model === "gpt-4o"
-              ? {
-                  id: "row-1",
-                  model: "gpt-4o",
-                  provider: "openai",
-                  kind: "alias" as const,
-                  alias_of: { model: "gpt-4.1", provider: "openai" },
-                }
-              : row,
-          ),
-        };
+        catalogState.current = catalogOf(4, [
+          aliasEntry({
+            id: "row-1",
+            model: "gpt-4o",
+            provider: "openai",
+            kind: "alias",
+            alias_of: { model: "gpt-4.1", provider: "openai" },
+          }),
+          ACME_ENTRY,
+          TEAM_MODEL_ENTRY,
+        ]);
         view.rerender(tabTree(ADMIN));
 
         expect(screen.getByLabelText("Priced like")).toHaveValue("gpt-4.1");
@@ -1810,12 +3178,18 @@ describe("CostCenterTab", () => {
 
         openRow("acme-llama-70b");
         fireEvent.change(priceInput("Output"), { target: { value: "5" } });
-        listState.current = {
-          version: 4,
-          rows: LIST.rows.map((row) =>
-            row.model === "gpt-4o" ? { ...row, input_price: "3" } : row,
+        catalogState.current = catalogOf(4, [
+          overrideEntry(
+            { ...LIST.rows[0], input_price: "3" },
+            GPT_4O_BUILT_IN,
+            {
+              ...GPT_4O_BUILT_IN,
+              input_price: "3",
+            },
           ),
-        };
+          ACME_ENTRY,
+          TEAM_MODEL_ENTRY,
+        ]);
         view.rerender(tabTree(ADMIN));
 
         expect(priceInput("Input")).toHaveValue("0.6");
@@ -1892,6 +3266,56 @@ describe("CostCenterTab", () => {
       expect(screen.queryByTestId("model-price-warnings")).toBeNull();
     });
 
+    it("saves an alias on a custom provider without asking about it", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun, [
+          {
+            row: 2,
+            field: "provider",
+            code: "provider_unpriced",
+            message: "No built-in price is filed under 'gateway'",
+          },
+          {
+            row: 2,
+            field: "model",
+            code: "no_base",
+            message: "No built-in price for 'team-model' on gateway",
+          },
+        ]),
+      );
+      renderTab(ADMIN);
+
+      openRow("team-model");
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Our gateway's name for Sonnet" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
+      expect(screen.queryByRole("button", { name: "Save anyway" })).toBeNull();
+    });
+
+    it("shows a provider problem under the Provider field, not in a banner", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      typeModelName("acme-finetune-v3");
+      const provider = screen.getByLabelText("Provider");
+      fireEvent.focus(provider);
+      fireEvent.change(provider, { target: { value: "p".repeat(256) } });
+      fireEvent.blur(provider);
+      fireEvent.change(priceInput("Input"), { target: { value: "2" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+      const problem = screen.getByText("At most 255 characters");
+      expect(problem.parentElement).toContainElement(provider);
+      expect(problem.closest("[role=alert]")).toBeNull();
+      expect(provider).toHaveClass("border-destructive");
+      expect(screen.queryByText("Empty = any provider")).toBeNull();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
     it("treats a typed Any provider as the empty provider", async () => {
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),
@@ -1957,6 +3381,50 @@ describe("CostCenterTab", () => {
       await waitFor(() =>
         expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false),
       );
+    });
+
+    it("lists the keys of each file format and four short tips", () => {
+      renderTab(ADMIN);
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.click(screen.getByRole("button", { name: "File format" }));
+
+      const format = screen.getByTestId("batch-update-format");
+      expect(format).toHaveTextContent(
+        "JSON: LiteLLM format, keyed by model name, prices per token",
+      );
+      expect(format).toHaveTextContent(
+        "CSV: one row per model, prices per 1M tokens",
+      );
+      expect(
+        Array.from(format.querySelectorAll("p > code")).map(
+          (key) => key.textContent,
+        ),
+      ).toEqual([
+        "litellm_provider",
+        "input_cost_per_token",
+        "output_cost_per_token",
+        "cache_read_input_token_cost",
+        "cache_creation_input_token_cost",
+        "note",
+        "model",
+        "provider",
+        "input_price_per_1m",
+        "output_price_per_1m",
+        "cache_read_price_per_1m",
+        "cache_write_price_per_1m",
+        "priced_like",
+        "note",
+      ]);
+      expect(
+        within(format)
+          .getAllByRole("listitem")
+          .map((tip) => tip.textContent),
+      ).toEqual([
+        "Files from Export (CSV or JSON) work as they are.",
+        "Leave the provider out for any provider.",
+        "For an alias, set priced_like, e.g. gpt-4o on openai.",
+        "In a CSV, an empty cell clears that value and a missing column keeps it. Default rows are skipped.",
+      ]);
     });
 
     it("counts the uploaded models that stay the same", async () => {
@@ -2125,7 +3593,7 @@ describe("CostCenterTab", () => {
 
     it("says in the drawer, not in a toast over its buttons, why a preview failed", async () => {
       mutateAsync.mockRejectedValue({ response: { status: 409 } });
-      refetch.mockResolvedValue({ isSuccess: true, data: LIST });
+      refetch.mockResolvedValue({ isSuccess: true, data: CATALOG });
       renderTab(ADMIN);
 
       pasteAndPreview("model,provider,input_price_per_1m\nfresh,acme,1");

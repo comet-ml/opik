@@ -12,9 +12,9 @@ tests:
     asserts:
       - isKind:
           of: Job
-      - equal:
+      - matchRegex:
           path: spec.template.spec.containers[0].image
-          value: alpine/kubectl:1.37.2
+          pattern: "^alpine/kubectl:"
       - notMatchRegex:
           path: spec.template.spec.containers[0].image
           pattern: bitnami

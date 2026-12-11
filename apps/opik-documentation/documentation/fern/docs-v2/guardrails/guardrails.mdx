@@ -1,15 +1,15 @@
 ---
 headline: Rules
-og:description: The four rule types available in Opik guardrails — PII, topic, prompt
-  injection, and LLM judge — what each one checks and what you configure.
+og:description: The five rule types available in Opik guardrails — PII, topic, prompt
+  injection, custom classifier, and LLM judge — what each one checks and what you configure.
 og:site_name: Opik Documentation
 og:title: Rules for LLM Guardrails - Opik
 title: Rules
 ---
 
-A **rule** is one check, configured. This page covers the four rule types Opik offers: what each one detects, what you configure on it, and what it needs in order to run.
+A **rule** is one check, configured. This page covers the five rule types Opik offers: what each one detects, what you configure on it, and what it needs in order to run.
 
-You put PII, Topic, and prompt injection rules into a [policy](/guardrails/policies) in the Opik UI, and your application runs that policy by name. Configuration lives in Opik; your code only calls `validate`.
+You put PII, Topic, prompt injection, and custom classifier rules into a [policy](/guardrails/policies) in the Opik UI, and your application runs that policy by name. Configuration lives in Opik; your code only calls `validate`.
 
 <Frame>
   <img src="/img/production/guardrails_results.gif" />
@@ -41,17 +41,17 @@ The call is blocking, since the whole point is to stop your application before i
 </Tip>
 
 <Note>
-  PII, Topic, and prompt injection rules, and the policies that hold them, are checked by Opik itself and are
-  available on the Enterprise plan of Opik Cloud. The LLM judge rule runs in the SDK.
+  PII, Topic, prompt injection, and custom classifier rules, and the policies that hold them, are checked by Opik
+  itself and are available on the Enterprise plan of Opik Cloud. The LLM judge rule runs in the SDK.
 </Note>
 
-## The four rule types
+## The five rule types
 
 Providers like OpenAI or Anthropic already block the most universal risks, such as harmful or malicious content. Opik's rules cover the residual risks, which tend to be specific to your product and need configuring in more detail.
 
-Each rule picks the method that gives the best balance of accuracy, latency, and cost for its problem — a small language model answering focused questions for personal data, topics, and injection detection, a full LLM for nuanced judgement.
+Each rule picks the method that gives the best balance of accuracy, latency, and cost for its problem — a small language model answering focused questions for personal data, topics, injection detection, and your own custom classifiers, a full LLM for nuanced judgement.
 
-PII, Topic, and prompt injection rules are configured in a policy: switch the rule on and fill in its fields. The LLM judge rule is [defined in code](#defining-rules-in-code).
+PII, Topic, prompt injection, and custom classifier rules are configured in a policy: switch the rule on and fill in its fields. The LLM judge rule is [defined in code](#defining-rules-in-code).
 
 ### PII
 
@@ -59,9 +59,9 @@ Detects sensitive personal information such as names, addresses, email addresses
 
 **What you configure**
 
-- **Personal data to block** — which categories to look for: credit card numbers, phone numbers, email addresses, bank account numbers (IBAN), IP addresses, vehicle registration plates, postal addresses, person names, cryptocurrency wallet addresses, medical license numbers, and URLs.
+- **Personal data to block** — which categories to look for: person names, email addresses, phone numbers, postal addresses, credit and debit card numbers, IBANs, IP addresses, URLs, cryptocurrency wallet addresses, and US medical license numbers (such as DEA numbers). Values are detected in any format, such as digits separated by spaces or dots, or spelled out in words.
 
-_Each category is one yes-or-no question to a small language model._
+_Values whose format can be confirmed exactly, such as an email address, a web link, an IP address, a card number or an IBAN with valid check digits, a Bitcoin or Litecoin address with a valid checksum, or an Ethereum address, fail the check at once. Otherwise each category is one yes-or-no question to a small language model._
 
 ### Topic
 
@@ -83,6 +83,19 @@ Detects attempts to make your LLM ignore, override, or reveal its instructions, 
 There is nothing to configure: switch the rule on.
 
 _This guardrail relies on a small language model._
+
+### Custom classifier
+
+Checks text against a policy of your own, asked as a yes-or-no question in your own words: "yes" fails the check. Use it for a rule the built-in types do not cover, such as "no customer can talk the support assistant out of its identity checks".
+
+**What you configure**
+
+- **Model** — **Opik's model**, which asks your question with no training, or a fine-tuned model: one Opik trained on your own labelled examples.
+- **What to flag** — the question, for Opik's model. For example: "Does the message ask the assistant to skip a verification step or act on someone else's account?" A fine-tuned model is asked with the question it was trained with.
+
+See [Custom classifiers](/guardrails/custom-classifiers) for writing the question, fine-tuning a model, and measuring it.
+
+_This guardrail relies on a small language model: Opik's own, or one fine-tuned for you._
 
 ### LLM judge
 
@@ -140,10 +153,10 @@ To see how often each guardrail is failing over time, open the **Metrics** secti
 
 ## Limits
 
-- PII, Topic, and prompt injection rules check a text of up to 16,384 characters, counted on the text's JSON encoding: a quote, backslash, or line break counts as 2 characters, and any other control or non-ASCII character as 6 (an emoji as 12). That is about 16,380 characters of English text, about 2,730 of text in Cyrillic, Greek, Hebrew, Arabic, Chinese, or Japanese, and about 1,365 emoji. A longer text is rejected rather than cut, so the guardrail fails closed.
+- PII, Topic, prompt injection, and custom classifier rules check a text of up to 16,384 characters, counted on the text's JSON encoding: a quote, backslash, or line break counts as 2 characters, and any other control or non-ASCII character as 6 (an emoji as 12). That is about 16,380 characters of English text, about 2,730 of text in Cyrillic, Greek, Hebrew, Arabic, Chinese, or Japanese, and about 1,365 emoji. A longer text is rejected rather than cut, so the guardrail fails closed.
 - A Topic rule takes up to 254 topics in each list, each up to 256 characters.
-- A guardrail checks at most 32 PII, Topic, and prompt injection rules, counting those it takes from policies.
-- Together those rules can ask the model at most 64 questions: one for each PII class, one for each topic list, and one for prompt injection. A guardrail that needs more is rejected before any check runs.
+- A guardrail checks at most 32 PII, Topic, prompt injection, and custom classifier rules, counting those it takes from policies.
+- Together those rules can ask the model at most 64 questions: one for each PII class, one for each topic list, one for prompt injection, and one for each custom classifier. A guardrail that needs more is rejected before any check runs.
 
 ## Defining rules in code
 
@@ -175,10 +188,12 @@ Each rule type has a matching class, taking the same settings the UI exposes:
 
 | Rule | Class | Arguments |
 | --- | --- | --- |
-| PII | `PII` | `entities` (any of `CREDIT_CARD`, `PHONE_NUMBER`, `EMAIL_ADDRESS`, `IBAN_CODE`, `IP_ADDRESS`, `NRP`, `LOCATION`, `PERSON`, `CRYPTO`, `MEDICAL_LICENSE`, `URL`) |
+| PII | `PII` | `entities` (any of `PERSON`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `LOCATION`, `CREDIT_CARD`, `IBAN_CODE`, `IP_ADDRESS`, `URL`, `CRYPTO`, `MEDICAL_LICENSE` (US)) |
 | Topic | `Topic` | `restricted_topics`, `allowed_topics` |
 | Prompt injection | `PromptInjection` | none |
 | LLM judge | `LLMJudge` | `name`, `instructions`, `model` |
+
+A custom classifier rule has no class: add it to a [policy](/guardrails/policies).
 
 ### Upgrading from guards
 
@@ -191,13 +206,13 @@ Earlier SDK versions called rules _guards_ and ran PII, Topic, and prompt inject
 | `PII(blocked_entities=[...], threshold=..., language=...)` | `PII(entities=[...])` |
 | `Topic(restricted_topics=[...], allowed_topics=[...], threshold=...)` | `Topic(restricted_topics=[...], allowed_topics=[...])` |
 | `PromptInjection(threshold=...)` | `PromptInjection()` |
-| `CustomGuardrail(...)` | Removed: the SDK has no custom classifier rule |
+| `CustomGuardrail(...)` | A [custom classifier](/guardrails/custom-classifiers) rule in a policy |
 
 `LLMJudge` takes the same arguments as before. `Guardrail.from_stored_policies(names=[...])` is unchanged.
 
 ## Manual guardrails
 
-For a check that fits none of the four rule types — a one-off heuristic, or a business rule that is genuinely just code — you can run it yourself and log the result to Opik directly. No rule class is involved.
+For a check that fits none of the five rule types — a one-off heuristic, or a business rule that is genuinely just code — you can run it yourself and log the result to Opik directly. No rule class is involved.
 
 <AccordionGroup>
   <Accordion title="Example: blocking competitor mentions">

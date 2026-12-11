@@ -212,15 +212,7 @@ function wrapAsyncIterable<T>(
     unknown
   > {
     const chunks: unknown[] = [];
-    let usage: Record<string, number> | undefined;
-    let streamedFunctionCalls: GeminiFunctionCall[] = [];
-    let aggregatedOutput: Record<string, unknown> = {};
-    let modelMetadata:
-      | {
-          model: string | undefined;
-          metadata: Record<string, unknown> | undefined;
-        }
-      | undefined;
+    let finished = false;
 
     try {
       // Iterate through stream
@@ -231,81 +223,126 @@ function wrapAsyncIterable<T>(
         yield rawChunk;
       }
 
-      // After stream completes:
-      // Parse usage and metadata from final chunk (Gemini includes usage_metadata in final response)
-      const finalChunk = chunks[chunks.length - 1];
-
-      if (finalChunk) {
-        // The usage-only chunk may come after the chunk that carries the
-        // finish reason, so read both from every chunk, not just the last.
-        for (const chunk of chunks) {
-          usage = parseUsage(chunk) ?? usage;
-          const parsed = parseModelDataFromResponse(chunk);
-          modelMetadata = {
-            model: parsed.model ?? modelMetadata?.model,
-            metadata: {
-              ...modelMetadata?.metadata,
-              ...Object.fromEntries(
-                Object.entries(parsed.metadata ?? {}).filter(
-                  ([, value]) => value !== undefined
-                )
-              ),
-            },
-          };
-        }
-
-        const aggregated = aggregateStreamCandidates(chunks);
-        streamedFunctionCalls = aggregated.functionCalls;
-
-        if (aggregated.candidates) {
-          aggregatedOutput = {
-            candidates: structuredClone(aggregated.candidates),
-          };
-        }
-      }
-
-      // 2. Create main span with aggregated data
-      const mainSpan = rootTracer.span({
-        ...initialObservationData,
-        output: aggregatedOutput,
-        endTime: new Date(),
-        usage,
-        model: modelMetadata?.model || initialObservationData.model,
-        type: OpikSpanType.Llm,
-        metadata: {
-          ...initialObservationData.metadata,
-          ...modelMetadata?.metadata,
-          usage,
-        },
-      });
-
-      // 3. Create child spans for the function calls of the whole stream
-      streamedFunctionCalls.forEach((functionCall: GeminiFunctionCall) => {
-        mainSpan.span({
-          name: `function_call: ${functionCall.name}`,
-          startTime: new Date(),
-          endTime: new Date(),
-          input: { arguments: functionCall.args },
-          output: { function_name: functionCall.name },
-          type: OpikSpanType.Tool,
-          metadata: {
-            function_name: functionCall.name,
-            function_arguments: functionCall.args,
-          },
-        });
-      });
-
-      // 4. Update trace output (will be overwritten by next call if multiple calls)
-      if (!hasUserProvidedParent) {
-        rootTracer.update({ output: aggregatedOutput, endTime: new Date() });
-      }
+      finished = true;
+      logStreamedSpan(
+        chunks,
+        rootTracer,
+        hasUserProvidedParent,
+        initialObservationData
+      );
     } catch (error) {
+      finished = true;
       handleError(error as Error, rootTracer, initialObservationData);
       throw error;
+    } finally {
+      // The caller stopped reading early (`break`, or an error thrown in its
+      // loop body): log the span with what was streamed so far. A failure here
+      // is recorded but not thrown, so it does not replace the caller's own
+      // `break` or error.
+      if (!finished) {
+        try {
+          logStreamedSpan(
+            chunks,
+            rootTracer,
+            hasUserProvidedParent,
+            initialObservationData
+          );
+        } catch (error) {
+          handleError(error as Error, rootTracer, initialObservationData);
+        }
+      }
     }
   }
 
   return tracedOutputGenerator() as AsyncIterable<T>;
+}
+
+/**
+ * Create the LLM span for the chunks a stream produced
+ */
+function logStreamedSpan(
+  chunks: unknown[],
+  rootTracer: OpikParent,
+  hasUserProvidedParent: boolean,
+  initialObservationData: ObservationData
+): void {
+  let usage: Record<string, number> | undefined;
+  let streamedFunctionCalls: GeminiFunctionCall[] = [];
+  let aggregatedOutput: Record<string, unknown> = {};
+  let modelMetadata:
+    | {
+        model: string | undefined;
+        metadata: Record<string, unknown> | undefined;
+      }
+    | undefined;
+
+  // Parse usage and metadata from final chunk (Gemini includes usage_metadata in final response)
+  const finalChunk = chunks[chunks.length - 1];
+
+  if (finalChunk) {
+    // The usage-only chunk may come after the chunk that carries the
+    // finish reason, so read both from every chunk, not just the last.
+    for (const chunk of chunks) {
+      usage = parseUsage(chunk) ?? usage;
+      const parsed = parseModelDataFromResponse(chunk);
+      modelMetadata = {
+        model: parsed.model ?? modelMetadata?.model,
+        metadata: {
+          ...modelMetadata?.metadata,
+          ...Object.fromEntries(
+            Object.entries(parsed.metadata ?? {}).filter(
+              ([, value]) => value !== undefined
+            )
+          ),
+        },
+      };
+    }
+
+    const aggregated = aggregateStreamCandidates(chunks);
+    streamedFunctionCalls = aggregated.functionCalls;
+
+    if (aggregated.candidates) {
+      aggregatedOutput = {
+        candidates: structuredClone(aggregated.candidates),
+      };
+    }
+  }
+
+  // Create main span with aggregated data
+  const mainSpan = rootTracer.span({
+    ...initialObservationData,
+    output: aggregatedOutput,
+    endTime: new Date(),
+    usage,
+    model: modelMetadata?.model || initialObservationData.model,
+    type: OpikSpanType.Llm,
+    metadata: {
+      ...initialObservationData.metadata,
+      ...modelMetadata?.metadata,
+      usage,
+    },
+  });
+
+  // Create child spans for the function calls of the whole stream
+  streamedFunctionCalls.forEach((functionCall: GeminiFunctionCall) => {
+    mainSpan.span({
+      name: `function_call: ${functionCall.name}`,
+      startTime: new Date(),
+      endTime: new Date(),
+      input: { arguments: functionCall.args },
+      output: { function_name: functionCall.name },
+      type: OpikSpanType.Tool,
+      metadata: {
+        function_name: functionCall.name,
+        function_arguments: functionCall.args,
+      },
+    });
+  });
+
+  // Update trace output (will be overwritten by next call if multiple calls)
+  if (!hasUserProvidedParent) {
+    rootTracer.update({ output: aggregatedOutput, endTime: new Date() });
+  }
 }
 
 /**

@@ -103,6 +103,11 @@ public class AuthenticationConfig {
     @MaxDuration(value = 5, unit = TimeUnit.MINUTES)
     private Duration organizationCacheRetryAfterFailure;
 
+    @Valid @NotNull @JsonProperty
+    @MinDuration(value = 10, unit = TimeUnit.MILLISECONDS)
+    @MaxDuration(value = 1, unit = TimeUnit.SECONDS)
+    private Duration organizationLookupPollInterval;
+
     /**
      * Cross-field constraint: a backoff whose minimum exceeds its maximum is contradictory, and
      * Reactor's {@code Retry.backoff} would clamp it silently rather than fail. Validate it at

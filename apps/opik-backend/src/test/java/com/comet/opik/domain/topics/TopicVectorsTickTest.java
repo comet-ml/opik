@@ -1041,8 +1041,10 @@ class TopicVectorsTickTest {
                                 vector(workspaceId, otherProjectId, deleted, 1))));
         assertVectors(tables.vectors(otherWorkspaceId, List.of(deleted)),
                 List.of(vector(otherWorkspaceId, projectId, deleted, 1)));
-        // Scoped to the trace's partition, so the mutation does not visit every part.
-        assertThat(partitionScopedDeletes(workspaceId)).isPositive();
+        // Scoped to the trace's partition, so the mutation does not visit every part. The rows are gone as soon as
+        // the delete's mask is written, which is a moment before the server logs the query as finished.
+        Awaitility.await().atMost(10, TimeUnit.SECONDS).pollInterval(Duration.ofMillis(300))
+                .untilAsserted(() -> assertThat(partitionScopedDeletes(workspaceId)).isPositive());
     }
 
     @Test
@@ -1964,7 +1966,7 @@ class TopicVectorsTickTest {
             var runDAO = handle.attach(TopicProjectDAO.class);
             var topicDAO = handle.attach(TopicDAO.class);
             TopicsTestData.startRun(runDAO, workspaceId, projectId, runId, TopicProject.RunMode.DISCOVERY, savedAt);
-            runDAO.saveList(workspaceId, projectId, null, runId, savedAt, savedAt, otherVectors, TopicEmbedding.MODEL);
+            runDAO.saveList(workspaceId, projectId, null, runId, savedAt, savedAt, otherVectors);
             if (!topics.isEmpty()) {
                 topicDAO.insertTopics(topics);
             }

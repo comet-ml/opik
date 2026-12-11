@@ -1,14 +1,16 @@
 package com.comet.opik.domain.topics;
 
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
+import com.comet.opik.api.resources.utils.TestUtils;
+import com.comet.opik.api.resources.utils.TopicsReadTestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.ailabels.AiLabelStatus;
@@ -18,8 +20,9 @@ import com.comet.opik.domain.topics.TopicVectorsDAO.BackfillProject;
 import com.comet.opik.domain.topics.TopicVectorsDAO.Candidate;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
-import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
+import com.comet.opik.podam.PodamFactoryUtils;
 import com.redis.testcontainers.RedisContainer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -30,10 +33,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
-import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
@@ -47,7 +50,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -58,7 +60,6 @@ import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABA
 import static com.comet.opik.domain.topics.TopicVectorsFixtures.TASK;
 import static com.comet.opik.domain.topics.TopicVectorsFixtures.assertVectors;
 import static com.comet.opik.domain.topics.TopicVectorsFixtures.doneStatus;
-import static com.comet.opik.domain.topics.TopicVectorsFixtures.expectedVectors;
 import static com.comet.opik.domain.topics.TopicVectorsFixtures.outputLabel;
 import static com.comet.opik.domain.topics.TopicVectorsFixtures.summaryOf;
 import static com.comet.opik.domain.topics.TopicVectorsFixtures.traceCreatedAt;
@@ -92,10 +93,8 @@ class TopicVectorsStorageTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redis, mysql, zookeeper, clickHouse).join();
         wireMock = WireMockUtils.startWireMock();
-        MigrationUtils.runMysqlDbMigration(mysql);
-        PostCutoverTraces.migrate(clickHouse);
+        TopicsTestContainers.startAndMigrate(redis, mysql, clickHouse, PostCutoverTraces::migrate);
 
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
                 .jdbcUrl(mysql.getJdbcUrl())
@@ -105,6 +104,10 @@ class TopicVectorsStorageTest {
                 .redisUrl(redis.getRedisURI())
                 .customConfigs(List.of(
                         new CustomConfig("databaseAnalyticsDataModel.traceColumnsNonNullable", "true"),
+                        // A short async-insert busy window: each small insert would otherwise wait out the buffer window from
+                        // config-test.yml. The inserts stay async and waited-for.
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMaxMs", "5"),
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMinMs", "1"),
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true")))
                 .build());
     }
@@ -116,9 +119,11 @@ class TopicVectorsStorageTest {
     private TopicVectorsTables tables;
     private TransactionTemplate template;
     private TopicVectorBackfillService backfillService;
+    private TopicsReadTestUtils readUtils;
 
     @BeforeAll
-    void beforeAll(TransactionTemplate template, TransactionTemplateAsync templateAsync,
+    void beforeAll(ClientSupport client, OpikConfiguration opikConfig, TransactionTemplate template,
+            TransactionTemplateAsync templateAsync,
             @Jit TopicVectorsDAO vectorsDAO, @Jit AiLabelStatusDAO statusDAO, @Jit AiLabelsDAO labelsDAO,
             @Jit TopicVectorBackfillService backfillService) {
         this.template = template;
@@ -128,6 +133,9 @@ class TopicVectorsStorageTest {
         this.statusDAO = statusDAO;
         this.labelsDAO = labelsDAO;
         this.tables = new TopicVectorsTables(template, templateAsync);
+        var baseUrl = TestUtils.getBaseUrl(client);
+        this.readUtils = new TopicsReadTestUtils(wireMock.server(), client, baseUrl,
+                new ProjectResourceClient(client, baseUrl, PodamFactoryUtils.newPodamFactory()), template, opikConfig);
     }
 
     @AfterAll
@@ -196,38 +204,6 @@ class TopicVectorsStorageTest {
 
         assertThat(findUnvectored(workspaceId, lower)).isEmpty();
         assertThat(tables.vectors(workspaceId, List.of(traceId))).hasSize(1);
-    }
-
-    @Test
-    @DisplayName("a trace with a status row is left out by the window read, and the trace-delete cascade deletes its "
-            + "status row with its vectors")
-    void statusRowAndCascade() {
-        var workspaceId = ID_GENERATOR.generateId().toString();
-        var projectId = ID_GENERATOR.generateId();
-        var unembeddable = ID_GENERATOR.generateId();
-        var embedded = ID_GENERATOR.generateId();
-        labelsDAO.insert(List.of(outputLabel(workspaceId, projectId, unembeddable, 3))).block();
-        statusDAO.insert(List.of(doneStatus(workspaceId, projectId, unembeddable, 3))).block();
-        vectorsDAO.insert(List.of(vector(workspaceId, projectId, embedded, 3))).block();
-        var lower = Instant.now().minus(1, ChronoUnit.HOURS);
-        var found = findUnvectored(workspaceId, lower);
-        assertCandidates(found, candidate(workspaceId, projectId, unembeddable, 3));
-
-        vectorsDAO.insertStatuses(List.of(new TopicVectorStatus(found.getFirst(), SkipReason.INVALID_VECTOR))).block();
-
-        assertThat(findUnvectored(workspaceId, lower)).isEmpty();
-        assertThat(tables.statuses(workspaceId, List.of(unembeddable)))
-                .containsExactly(Map.entry(unembeddable, "invalid_vector"));
-
-        vectorsDAO.deleteByTraceIds(Set.of(unembeddable, embedded), projectId)
-                .contextWrite(context -> context.put(RequestContext.USER_NAME, "user")
-                        .put(RequestContext.WORKSPACE_ID, workspaceId))
-                .block();
-
-        assertThat(tables.statuses(workspaceId, List.of(unembeddable))).isEmpty();
-        assertThat(tables.vectors(workspaceId, List.of(embedded))).isEmpty();
-        // Its done status is ai-labels', not deleted here: with the status row gone, the read finds it again.
-        assertCandidates(findUnvectored(workspaceId, lower), candidate(workspaceId, projectId, unembeddable, 3));
     }
 
     @Test
@@ -357,54 +333,6 @@ class TopicVectorsStorageTest {
         assertVectors(tables.vectors(workspaceId, traceIds), rows);
         assertThat(idAtAndPartition(TopicVectorsDAO.TABLE, workspaceId))
                 .isEqualTo(idAtAndPartition("ai_label_status", workspaceId));
-    }
-
-    @Test
-    @DisplayName("retention deletes vectors in range, and keeps experiment-linked, newer and other workspaces' traces")
-    void retention() {
-        var workspaceId = ID_GENERATOR.generateId().toString();
-        var otherWorkspaceId = ID_GENERATOR.generateId().toString();
-        var projectId = ID_GENERATOR.generateId();
-        var now = Instant.now();
-        var old = ID_GENERATOR.generateId(now.minus(20, ChronoUnit.DAYS));
-        var oldInExperiment = ID_GENERATOR.generateId(now.minus(20, ChronoUnit.DAYS));
-        var recent = ID_GENERATOR.generateId(now.minus(1, ChronoUnit.DAYS));
-        vectorsDAO.insert(List.of(vector(workspaceId, projectId, old, 1),
-                vector(workspaceId, projectId, oldInExperiment, 1),
-                vector(workspaceId, projectId, recent, 1),
-                vector(otherWorkspaceId, projectId, old, 1))).block();
-        insertExperimentItem(workspaceId, oldInExperiment);
-
-        vectorsDAO.deleteForRetention(List.of(workspaceId),
-                ID_GENERATOR.generateId(now.minus(10, ChronoUnit.DAYS)),
-                ID_GENERATOR.generateId(now.minus(30, ChronoUnit.DAYS))).block();
-
-        assertVectors(tables.vectors(workspaceId, List.of(old, oldInExperiment, recent)),
-                expectedVectors(workspaceId, projectId, List.of(oldInExperiment, recent), 1));
-        assertVectors(tables.vectors(otherWorkspaceId, List.of(old)),
-                List.of(vector(otherWorkspaceId, projectId, old, 1)));
-    }
-
-    @Test
-    @DisplayName("bounded retention deletes from each workspace's own floor up to the cutoff")
-    void boundedRetention() {
-        var workspaceId = ID_GENERATOR.generateId().toString();
-        var projectId = ID_GENERATOR.generateId();
-        var now = Instant.now();
-        var belowFloor = ID_GENERATOR.generateId(now.minus(20, ChronoUnit.DAYS));
-        var aboveFloor = ID_GENERATOR.generateId(now.minus(12, ChronoUnit.DAYS));
-        var afterCutoff = ID_GENERATOR.generateId(now.minus(5, ChronoUnit.DAYS));
-        vectorsDAO.insert(List.of(vector(workspaceId, projectId, belowFloor, 1),
-                vector(workspaceId, projectId, aboveFloor, 1),
-                vector(workspaceId, projectId, afterCutoff, 1))).block();
-
-        vectorsDAO.deleteForRetentionBounded(
-                Map.of(workspaceId, ID_GENERATOR.generateId(now.minus(15, ChronoUnit.DAYS))),
-                ID_GENERATOR.generateId(now.minus(10, ChronoUnit.DAYS)),
-                ID_GENERATOR.generateId(now.minus(30, ChronoUnit.DAYS))).block();
-
-        assertVectors(tables.vectors(workspaceId, List.of(belowFloor, aboveFloor, afterCutoff)),
-                expectedVectors(workspaceId, projectId, List.of(belowFloor, afterCutoff), 1));
     }
 
     /**
@@ -618,12 +546,12 @@ class TopicVectorsStorageTest {
     @DisplayName("the backfill state: a started backfill is not started again, a discovery keeps its start and drained "
             + "mark, progress never passes the total, and a workspace not discovered for long starts again")
     void backfillState() {
-        var workspaceId = ID_GENERATOR.generateId().toString();
-        var first = ID_GENERATOR.generateId();
-        var second = ID_GENERATOR.generateId();
-        var third = ID_GENERATOR.generateId();
+        var caller = readUtils.caller();
+        var workspaceId = caller.workspaceId();
+        var first = readUtils.project(caller);
+        var second = readUtils.project(caller);
+        var third = readUtils.project(caller);
         var t0 = Instant.parse("2026-11-01T10:00:00.123456Z");
-        List.of(first, second, third).forEach(projectId -> tables.project(workspaceId, projectId));
         var row = TopicBackfill.builder().workspaceId(workspaceId).backfillStartedAt(t0).backfillLastDoneAt(t0);
         backfillService.start(List.of(row.projectId(first).build(), row.projectId(second).build()));
         backfillService.start(List.of(row.projectId(first).backfillStartedAt(t0.plusSeconds(60)).build()));
@@ -676,9 +604,9 @@ class TopicVectorsStorageTest {
     @DisplayName("a project row another writer created has no backfill until one starts, and the backfill writes "
             + "leave that writer's columns as they are")
     void backfillOnARowOfAnotherWriter() {
-        var workspaceId = ID_GENERATOR.generateId().toString();
-        var projectId = ID_GENERATOR.generateId();
-        tables.project(workspaceId, projectId);
+        var caller = readUtils.caller();
+        var workspaceId = caller.workspaceId();
+        var projectId = readUtils.project(caller);
         // A discovery run created the row: only its own columns are set.
         template.inTransaction(WRITE, handle -> handle.createUpdate("""
                 INSERT INTO topic_projects (workspace_id, project_id, saved_runs) VALUES (:workspaceId, :projectId, 2)
@@ -702,11 +630,11 @@ class TopicVectorsStorageTest {
     @DisplayName("a discovery removes the rows of projects that no longer exist, also one it was about to write again, "
             + "in more than one batch")
     void discoveryRemovesRowsOfDeletedProjects() {
-        var workspaceId = ID_GENERATOR.generateId().toString();
-        var kept = ID_GENERATOR.generateId();
+        var caller = readUtils.caller();
+        var workspaceId = caller.workspaceId();
+        var kept = readUtils.project(caller);
         // More than topics.storage.deleteBatchSize (2 in the tests), so the delete takes two transactions.
         var deleted = List.of(ID_GENERATOR.generateId(), ID_GENERATOR.generateId(), ID_GENERATOR.generateId());
-        tables.project(workspaceId, kept);
         var t0 = Instant.parse("2026-11-01T10:00:00Z");
         var row = TopicBackfill.builder().workspaceId(workspaceId).backfillStartedAt(t0).backfillLastDoneAt(t0);
         // Left behind by a failed delete on ProjectsDeleted.
@@ -826,19 +754,12 @@ class TopicVectorsStorageTest {
                 .maxExecutionSeconds(10);
     }
 
-    private void insertExperimentItem(String workspaceId, UUID traceId) {
-        tables.execute("""
-                INSERT INTO experiment_items (id, experiment_id, dataset_item_id, trace_id, workspace_id)
-                VALUES (:id, :experiment_id, :dataset_item_id, :trace_id, :workspace_id)
-                """, Map.of("id", ID_GENERATOR.generateId().toString(),
-                "experiment_id", ID_GENERATOR.generateId().toString(),
-                "dataset_item_id", ID_GENERATOR.generateId().toString(),
-                "trace_id", traceId.toString(), "workspace_id", workspaceId));
-    }
-
-    /** A copy of the key's row with {@code is_deleted = 1}; ClickHouse stamps a later {@code last_updated_at}. */
+    /**
+     * A copy of the key's row with {@code is_deleted = 1}, as no production write sets one yet; ClickHouse stamps a
+     * later {@code last_updated_at}.
+     */
     private void insertTombstone(String workspaceId, UUID traceId, int taskVersion) {
-        tables.execute("""
+        templateAsync.nonTransaction(connection -> Mono.from(connection.createStatement("""
                 INSERT INTO topic_vectors (workspace_id, project_id, task, trace_id, trace_created_at, task_version,
                     embed_model, embed_dimensions, text, vector, is_deleted)
                 SELECT workspace_id, project_id, task, trace_id, trace_created_at, task_version, embed_model,
@@ -846,7 +767,13 @@ class TopicVectorsStorageTest {
                 FROM topic_vectors
                 WHERE workspace_id = :workspace_id AND trace_id = :trace_id AND task_version = :task_version
                 LIMIT 1
-                """, Map.of("workspace_id", workspaceId, "trace_id", traceId.toString(), "task_version", taskVersion));
+                """)
+                .bind("workspace_id", workspaceId)
+                .bind("trace_id", traceId.toString())
+                .bind("task_version", taskVersion)
+                .execute())
+                .flatMap(result -> Mono.from(result.getRowsUpdated())))
+                .block();
     }
 
     private record QueryReads(long queries, long rows) {

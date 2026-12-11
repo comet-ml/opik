@@ -4,6 +4,7 @@ import type * as OpikApi from "../index.js";
 
 export interface DashboardUpdatePublic {
     name?: string;
+    /** Deprecated: the dashboard type will be removed and dashboards will accept any widget type */
     type?: OpikApi.DashboardUpdatePublicType;
     description?: string;
     config?: OpikApi.JsonNodePublic;

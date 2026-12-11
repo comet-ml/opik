@@ -245,21 +245,47 @@ export const overrideFields = (
   return fields;
 };
 
+const isForRow = (problem: ModelPriceProblem, index: number) =>
+  problem.row === index || problem.row === null || problem.row === undefined;
+
 export const problemsForRow = (
   problems: ModelPriceProblem[],
   index: number,
 ): ModelPriceProblem[] =>
-  problems.filter(
-    (problem) =>
-      problem.row === index ||
-      problem.row === null ||
-      problem.row === undefined,
-  );
+  problems.filter((problem) => isForRow(problem, index));
 
-const NOT_BLOCKING_FOR_CUSTOM_PRICES = new Set([
-  "provider_unpriced",
-  "no_base",
-]);
+const describeOtherRowError = (
+  error: ModelPriceProblem,
+  row: ModelPriceRow,
+): string => {
+  const target = row.alias_of?.model?.trim();
+  return error.code === "alias_target_unpriced" && target
+    ? `${rowLabel(row)} is priced like ${target}. Delete or change that alias first.`
+    : `${rowLabel(row)}: ${error.message}`;
+};
+
+// Changing one row can break another, like deleting the model an alias prices like, and the backend reports
+// that on the other row. Such an error still blocks the save, so it is kept, named after its row.
+export const errorsForRow = (
+  errors: ModelPriceProblem[],
+  index: number,
+  rows: ModelPriceRow[],
+): ModelPriceProblem[] =>
+  errors.map((error) => {
+    if (isForRow(error, index)) return error;
+    const row = typeof error.row === "number" ? rows[error.row] : undefined;
+    return {
+      ...error,
+      row: null,
+      field: null,
+      message: row ? describeOtherRowError(error, row) : error.message,
+    };
+  });
+
+// A model or provider with no built-in price is what a custom model or a
+// custom provider is, so asking to confirm it would come on every save of one,
+// own price or alias alike.
+const NOT_BLOCKING = new Set(["provider_unpriced", "no_base"]);
 
 // Says which spans a row prices ("saved as X" on older backends). It comes on
 // every save of a name with a "/", so asking to confirm it would never stop.
@@ -270,12 +296,9 @@ export const isInformational = (warning: ModelPriceProblem) =>
 
 export const blockingWarnings = (
   warnings: ModelPriceProblem[],
-  isCustomPrice: boolean,
 ): ModelPriceProblem[] =>
   warnings.filter(
-    (warning) =>
-      !isInformational(warning) &&
-      !(isCustomPrice && NOT_BLOCKING_FOR_CUSTOM_PRICES.has(warning.code)),
+    (warning) => !isInformational(warning) && !NOT_BLOCKING.has(warning.code),
   );
 
 const OUT_OF_RANGE = /^(\S+) per 1M tokens is far from the built-in ([^:\s]+)/;

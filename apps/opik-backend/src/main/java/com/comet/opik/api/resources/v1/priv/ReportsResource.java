@@ -8,6 +8,7 @@ import com.comet.opik.domain.ReportService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
+import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -61,6 +62,7 @@ public class ReportsResource {
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response generateReport(@PathParam("projectId") UUID projectId) {
         UUID reportId = reportService.generateReport(projectId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -88,6 +90,7 @@ public class ReportsResource {
 
         reportService.updateReport(projectId, reportId, request.status(), request.content(),
                 request.sessionId(), request.recommendedActions(), request.failureReason())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -105,6 +108,7 @@ public class ReportsResource {
             @QueryParam("size") @Min(1) @Max(100) @DefaultValue("10") int size) {
 
         var reports = reportService.getReports(projectId, page, size)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -119,6 +123,7 @@ public class ReportsResource {
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response getPreference(@PathParam("projectId") UUID projectId) {
         var preference = reportService.getPreference(projectId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -136,6 +141,7 @@ public class ReportsResource {
             @Valid ReportPreference preference) {
 
         var updated = reportService.updatePreference(projectId, preference)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 

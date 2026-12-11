@@ -313,6 +313,43 @@ describe("OpikCallbackHandler", () => {
     });
   });
 
+  describe("handleChatModelStart", () => {
+    it("should merge handler metadata into the root chat model trace", async () => {
+      handler = new OpikCallbackHandler({
+        client: mockOpikClient,
+        metadata: { environment: "test", shared: "handler" },
+        threadId: "thread-123",
+      });
+      const llm = {
+        lc: 1 as const,
+        type: "not_implemented" as const,
+        id: ["langchain", "chat_models", "TestChatModel"],
+      };
+
+      await handler.handleChatModelStart(
+        llm,
+        [[new HumanMessage("Hi")]],
+        "root-chat-model",
+        undefined,
+        undefined,
+        undefined,
+        { shared: "run", runOnly: true }
+      );
+
+      expect(mockOpikClient.trace).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "thread-123",
+          metadata: expect.objectContaining({
+            environment: "test",
+            shared: "handler",
+            runOnly: true,
+            threadId: "thread-123",
+          }),
+        })
+      );
+    });
+  });
+
   describe("handleLLMEnd", () => {
     const llm = {
       lc: 1 as const,

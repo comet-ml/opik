@@ -76,12 +76,20 @@ export class ValueParser {
     }
 
     // Parse integer part
-    value += this.parseDigits(tokenizer);
+    const integerDigits = this.parseDigits(tokenizer);
+    if (!integerDigits) {
+      throw new Error("Expected a number after '-' in filter value");
+    }
+    value += integerDigits;
 
     // Parse decimal part if present
     if (tokenizer.peekChar() === ".") {
-      value += tokenizer.consumeChar();
-      value += this.parseDigits(tokenizer);
+      tokenizer.advance();
+      const fractionDigits = this.parseDigits(tokenizer);
+      if (!fractionDigits) {
+        throw new Error("Expected digits after decimal point in filter value");
+      }
+      value += "." + fractionDigits;
     }
 
     return { value };

@@ -9,6 +9,19 @@ interface CsvValidationResult {
   error?: string;
 }
 
+const FILE_SIZE_UNITS = ["B", "KB", "MB", "GB"];
+
+export const formatFileSize = (bytes: number): string => {
+  let value = Math.max(0, bytes);
+  let unit = 0;
+  while (value >= 1024 && unit < FILE_SIZE_UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const rounded = unit === 0 ? Math.round(value) : Number(value.toFixed(1));
+  return `${rounded} ${FILE_SIZE_UNITS[unit]}`;
+};
+
 export const convertFileToBase64 = (file: File): Promise<string> => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

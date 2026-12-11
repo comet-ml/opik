@@ -4,6 +4,7 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -119,6 +120,38 @@ public class ChatCompletionsClient {
                 .header(HttpHeaders.AUTHORIZATION, apiKey)
                 .header(RequestContext.WORKSPACE_HEADER, workspaceName)
                 .post(Entity.json(request))) {
+
+            return getStreamedError(response);
+        }
+    }
+
+    /** Posts {@code body} as the frontend sends it, for fields such as {@code custom_parameters}. */
+    public ErrorMessage create(String apiKey, String workspaceName, JsonNode body, int expectedStatusCode) {
+        assertThat(body.path("stream").asBoolean()).isFalse();
+
+        try (var response = clientSupport.target(getCreateUrl())
+                .request()
+                .accept(MediaType.APPLICATION_JSON_TYPE)
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(RequestContext.WORKSPACE_HEADER, workspaceName)
+                .post(Entity.json(body))) {
+
+            assertThat(response.getStatusInfo().getStatusCode()).isEqualTo(expectedStatusCode);
+
+            return response.readEntity(ErrorMessage.class);
+        }
+    }
+
+    /** Posts {@code body} as the frontend sends it, for fields such as {@code custom_parameters}. */
+    public List<ErrorMessage> createAndGetStreamedError(String apiKey, String workspaceName, JsonNode body) {
+        assertThat(body.path("stream").asBoolean()).isTrue();
+
+        try (var response = clientSupport.target(getCreateUrl())
+                .request()
+                .accept(MediaType.SERVER_SENT_EVENTS)
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(RequestContext.WORKSPACE_HEADER, workspaceName)
+                .post(Entity.json(body))) {
 
             return getStreamedError(response);
         }

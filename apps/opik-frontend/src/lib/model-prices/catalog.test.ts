@@ -1,10 +1,17 @@
 import {
-  buildCatalog,
   builtInLookup,
+  builtInsOf,
+  catalogEntriesOf,
+  catalogTypeLabel,
+  describePricedBy,
+  effectivePrices,
   extraFields,
   filterCatalog,
   findBuiltIn,
+  matchingNames,
+  organizationListOf,
   providersOf,
+  soleBuiltInProviderOf,
   sortCatalog,
 } from "./catalog";
 import {
@@ -12,6 +19,7 @@ import {
   describeBatchProblem,
   describePerToken,
   describeRowLimit,
+  errorsForRow,
   followInheritedCache,
   overrideFields,
   problemsForRow,
@@ -19,7 +27,11 @@ import {
   replaceOne,
   upsertMany,
 } from "./single";
-import type { PriceField } from "./types";
+import type {
+  ModelPriceCatalogEntry,
+  ModelPriceRates,
+  PriceField,
+} from "./types";
 
 const builtIns = [
   {
@@ -62,315 +74,364 @@ const rows = [
   },
 ];
 
-describe("buildCatalog", () => {
-  describe("a row named with a vendor prefix on an aggregator", () => {
-    const aggregatorBuiltIns = [
-      {
-        model: "gpt-4o-mini",
+const rates = (
+  prices: Partial<Record<PriceField, string>> = {},
+): ModelPriceRates => ({
+  input_price: null,
+  output_price: null,
+  cache_read_price: null,
+  cache_write_price: null,
+  ...prices,
+});
+
+const apiEntry = (
+  entry: Pick<ModelPriceCatalogEntry, "model" | "provider" | "type"> &
+    Partial<ModelPriceCatalogEntry>,
+): ModelPriceCatalogEntry => ({
+  mode: null,
+  built_in: null,
+  prices: rates(),
+  alias_prices: null,
+  row: null,
+  ...entry,
+});
+
+const defaultOf = (model: string, provider: string, input = "1") =>
+  apiEntry({
+    model,
+    provider,
+    type: "default",
+    built_in: rates({ input_price: input }),
+    prices: rates({ input_price: input }),
+  });
+
+const GPT_5_PRICES = {
+  input_price: "1",
+  output_price: "10",
+  cache_read_price: "0.125",
+};
+
+const API_ENTRIES = [
+  apiEntry({
+    model: "GPT-5",
+    provider: "openai",
+    type: "override",
+    mode: "chat",
+    built_in: rates({
+      input_price: "1.25",
+      output_price: "10",
+      cache_read_price: "0.125",
+    }),
+    prices: rates(GPT_5_PRICES),
+    row: rows[0],
+  }),
+  apiEntry({
+    model: "acme-llama",
+    provider: "",
+    type: "custom",
+    prices: rates({ input_price: "0.6", output_price: "0.6" }),
+    row: rows[1],
+  }),
+  apiEntry({
+    model: "gpt-5",
+    provider: "bifrost",
+    type: "alias",
+    alias_prices: rates(GPT_5_PRICES),
+    row: rows[2],
+  }),
+  apiEntry({
+    model: "claude-haiku-4-5",
+    provider: "anthropic",
+    type: "default",
+    built_in: rates({ input_price: "1" }),
+    prices: rates({ input_price: "1" }),
+  }),
+];
+
+describe("catalogTypeLabel", () => {
+  it("names the four types, and a type a newer backend adds by its own name", () => {
+    expect(
+      ["default", "override", "custom", "alias"].map(catalogTypeLabel),
+    ).toEqual(["Default", "Override", "Custom", "Alias"]);
+    expect(catalogTypeLabel("shared")).toBe("Shared");
+  });
+});
+
+describe("catalogEntriesOf", () => {
+  const catalog = catalogEntriesOf(API_ENTRIES);
+  const byModel = (model: string, provider: string) =>
+    catalog.find(
+      (entry) => entry.model === model && entry.provider === provider,
+    )!;
+
+  it("takes each entry's type, prices, row and mode as the backend sends them, in its order", () => {
+    expect(catalog.map((entry) => [entry.model, entry.type])).toEqual([
+      ["GPT-5", "override"],
+      ["acme-llama", "custom"],
+      ["gpt-5", "alias"],
+      ["claude-haiku-4-5", "default"],
+    ]);
+    expect(byModel("GPT-5", "openai")).toEqual({
+      key: "gpt-5|openai",
+      model: "GPT-5",
+      provider: "openai",
+      type: "override",
+      mode: "chat",
+      builtIn: {
+        model: "GPT-5",
         provider: "openai",
-        input_price: "0.15",
-        output_price: "0.6",
+        mode: "chat",
+        input_price: "1.25",
+        output_price: "10",
+        cache_read_price: "0.125",
       },
-      {
-        model: "openrouter/openai/gpt-4o-mini",
-        provider: "openrouter",
-        input_price: "0.15",
-        output_price: "0.6",
-      },
-    ];
-    const row = {
-      model: "openai/gpt-4o-mini",
-      provider: "openrouter",
-      kind: "fixed" as const,
-      output_price: "0.5",
-    };
-
-    it("overrides the vendor's built-in price, as the backend prices its spans", () => {
-      const entries = buildCatalog(aggregatorBuiltIns, [row]);
-
-      expect(entries[0]).toMatchObject({
-        type: "override",
-        builtIn: aggregatorBuiltIns[0],
-        prices: { input_price: "0.15", output_price: "0.5" },
-      });
-      expect(
-        entries.slice(1).map((entry) => [entry.model, entry.type]),
-      ).toEqual([
-        ["gpt-4o-mini", "default"],
-        ["openrouter/openai/gpt-4o-mini", "default"],
-      ]);
-      expect(findBuiltIn(aggregatorBuiltIns, row.model, row.provider)).toBe(
-        aggregatorBuiltIns[0],
-      );
-      expect(builtInLookup(aggregatorBuiltIns)(row)).toBe(
-        aggregatorBuiltIns[0],
-      );
-    });
-
-    it("looks under the vendor only for a row with a provider", () => {
-      expect(
-        findBuiltIn(aggregatorBuiltIns, "openai/gpt-4o-mini", ""),
-      ).toBeUndefined();
+      row: rows[0],
+      prices: GPT_5_PRICES,
+      lastUpdatedAt: "2026-11-01T10:00:00Z",
     });
   });
 
-  it("prices a free row's unset cache rates at 0, as the backend charges them", () => {
-    const [free, ownCache] = buildCatalog(builtIns, [
-      {
+  it("gives custom and alias entries no built-in price, and an alias the prices it follows", () => {
+    expect(byModel("acme-llama", "").builtIn).toBeUndefined();
+    expect(byModel("acme-llama", "").prices).toEqual({
+      input_price: "0.6",
+      output_price: "0.6",
+    });
+    expect(byModel("gpt-5", "bifrost")).toMatchObject({
+      builtIn: undefined,
+      prices: {},
+      aliasPrices: GPT_5_PRICES,
+    });
+  });
+
+  it("shows no alias price when the backend sends none", () => {
+    const [alias] = catalogEntriesOf([
+      apiEntry({
+        model: "x",
+        provider: "",
+        type: "alias",
+        row: {
+          model: "x",
+          provider: "",
+          kind: "alias",
+          alias_of: { model: "gpt-5" },
+        },
+      }),
+    ]);
+    expect(alias.aliasPrices).toBeUndefined();
+  });
+
+  it("keeps a free price of 0 and leaves out the rates the backend sends as null", () => {
+    const [free] = catalogEntriesOf([
+      apiEntry({
         model: "gpt-5",
         provider: "openai",
-        kind: "fixed",
-        input_price: "0",
-        output_price: "0",
-      },
-      {
-        model: "gpt-5",
-        provider: "azure",
-        kind: "fixed",
-        input_price: "0",
-        cache_read_price: "0.1",
-      },
+        type: "override",
+        built_in: rates({ input_price: "1.25", cache_read_price: "0.125" }),
+        prices: rates({
+          input_price: "0",
+          output_price: "0",
+          cache_read_price: "0",
+        }),
+      }),
     ]);
     expect(free.prices).toEqual({
       input_price: "0",
       output_price: "0",
       cache_read_price: "0",
     });
-    expect(ownCache.prices.cache_read_price).toBe("0.1");
   });
 
-  const catalog = buildCatalog(builtIns, rows);
+  it("dates an entry by its row's last update, or its creation", () => {
+    const [created] = catalogEntriesOf([
+      apiEntry({
+        model: "m",
+        provider: "",
+        type: "custom",
+        row: {
+          model: "m",
+          provider: "",
+          kind: "fixed",
+          created_at: "2026-10-01T10:00:00Z",
+        },
+      }),
+    ]);
+    expect(created.lastUpdatedAt).toBe("2026-10-01T10:00:00Z");
+    expect(byModel("claude-haiku-4-5", "anthropic").lastUpdatedAt).toBe(
+      undefined,
+    );
+  });
+
+  it("keeps the key of a model when its default price gets overridden", () => {
+    const [before] = catalogEntriesOf([
+      defaultOf("claude-haiku-4-5", "anthropic"),
+    ]);
+    const [after] = catalogEntriesOf([
+      apiEntry({
+        model: "Claude-Haiku-4-5",
+        provider: "anthropic",
+        type: "override",
+        built_in: rates({ input_price: "1" }),
+        prices: rates({ input_price: "2" }),
+        row: {
+          model: "Claude-Haiku-4-5",
+          provider: "anthropic",
+          kind: "fixed",
+          input_price: "2",
+        },
+      }),
+    ]);
+    expect(after.key).toBe(before.key);
+  });
+
+  it("names the organization's row that prices a default's spans", () => {
+    const [entry] = catalogEntriesOf([
+      {
+        ...defaultOf("gpt-4o", "azure", "2.5"),
+        prices: rates({ input_price: "1" }),
+        priced_by: { model: "gpt-4o", provider: "" },
+      },
+    ]);
+
+    expect(entry).toMatchObject({
+      type: "default",
+      prices: { input_price: "1" },
+      builtIn: { input_price: "2.5" },
+      pricedBy: { model: "gpt-4o", provider: "" },
+    });
+    expect(describePricedBy(entry.pricedBy!)).toBe(
+      "Priced by your row gpt-4o (Any provider)",
+    );
+    expect(
+      catalogEntriesOf([defaultOf("gpt-4o", "azure")])[0],
+    ).not.toHaveProperty("pricedBy");
+  });
+
+  it("gives an alias its own key next to a model of the same name", () => {
+    const keys = catalogEntriesOf([
+      defaultOf("gpt-5", "openai"),
+      apiEntry({
+        model: "gpt-5",
+        provider: "openai",
+        type: "alias",
+        row: {
+          model: "gpt-5",
+          provider: "openai",
+          kind: "alias",
+          alias_of: { model: "claude-haiku-4-5", provider: "anthropic" },
+        },
+      }),
+    ]).map((entry) => entry.key);
+    expect(keys).toEqual(["gpt-5|openai", "alias:gpt-5|openai"]);
+  });
+
+  it("marks an alias whose spans fall back to a built-in price in the catalog", () => {
+    const aliasOf = (model: string, provider: string) =>
+      apiEntry({
+        model,
+        provider,
+        type: "alias",
+        row: {
+          model,
+          provider,
+          kind: "alias",
+          alias_of: { model: "gpt-5", provider: "openai" },
+        },
+      });
+    const aliases = catalogEntriesOf([
+      aliasOf("openai/gpt-4o-mini", "openrouter"),
+      aliasOf("team-mini", "gateway"),
+      defaultOf("gpt-4o-mini", "openai"),
+    ]).filter((entry) => entry.type === "alias");
+
+    expect(aliases.map((entry) => entry.shadowsBuiltIn)).toEqual([
+      true,
+      undefined,
+    ]);
+  });
+});
+
+describe("organizationListOf", () => {
+  it("takes the version and the rows in the catalog's order", () => {
+    expect(organizationListOf({ version: 7, entries: API_ENTRIES })).toEqual({
+      version: 7,
+      rows,
+    });
+  });
+
+  it("has no rows when the catalog lists only built-in prices", () => {
+    expect(
+      organizationListOf({
+        version: 0,
+        entries: [defaultOf("gpt-5", "openai")],
+      }),
+    ).toEqual({ version: 0, rows: [] });
+  });
+});
+
+describe("builtInsOf", () => {
+  it("lists the built-in base of every entry that has one, under the entry's name", () => {
+    expect(
+      builtInsOf(catalogEntriesOf(API_ENTRIES)).map((price) => [
+        price.model,
+        price.input_price,
+      ]),
+    ).toEqual([
+      ["GPT-5", "1.25"],
+      ["claude-haiku-4-5", "1"],
+    ]);
+  });
+
+  it("finds a row's built-in base from the catalog, as the history and the preview do", () => {
+    const builtInOf = builtInLookup(builtInsOf(catalogEntriesOf(API_ENTRIES)));
+
+    expect(
+      builtInOf({ model: "gpt-5", provider: "openai", kind: "fixed" }),
+    ).toMatchObject({ input_price: "1.25", output_price: "10" });
+    expect(
+      builtInOf({ model: "acme-llama", provider: "", kind: "fixed" }),
+    ).toBeUndefined();
+  });
+});
+
+describe("effectivePrices", () => {
+  it("prices a free row's unset cache rates at 0, as the backend charges them", () => {
+    const [builtIn] = builtIns;
+    expect(
+      effectivePrices(builtIn, {
+        model: "gpt-5",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "0",
+        output_price: "0",
+      }),
+    ).toEqual({
+      input_price: "0",
+      output_price: "0",
+      cache_read_price: "0",
+    });
+    expect(
+      effectivePrices(builtIn, {
+        model: "gpt-5",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "0",
+        cache_read_price: "0.1",
+      }).cache_read_price,
+    ).toBe("0.1");
+  });
+
+  it("gives an alias no prices of its own", () => {
+    expect(effectivePrices(builtIns[0], rows[2])).toEqual({});
+  });
+});
+
+describe("filtering and sorting the catalog", () => {
+  const catalog = catalogEntriesOf(API_ENTRIES);
   const byModel = (model: string, provider: string) =>
     catalog.find(
       (entry) => entry.model === model && entry.provider === provider,
     )!;
-
-  it("marks an organization row over a built-in model as an override, matching names case-insensitively", () => {
-    const entry = byModel("GPT-5", "openai");
-    expect(entry.type).toBe("override");
-    expect(entry.prices).toEqual({
-      input_price: "1",
-      output_price: "10",
-      cache_read_price: "0.125",
-    });
-    expect(entry.lastUpdatedAt).toBe("2026-11-01T10:00:00Z");
-    expect(
-      catalog.filter(
-        (item) => item.model === "gpt-5" && item.provider === "openai",
-      ),
-    ).toEqual([]);
-  });
-
-  it("marks rows without a built-in price as custom, and aliases as alias", () => {
-    expect(byModel("acme-llama", "").type).toBe("custom");
-    expect(byModel("gpt-5", "bifrost").type).toBe("alias");
-    expect(byModel("gpt-5", "bifrost").prices).toEqual({});
-    expect(byModel("gpt-5", "bifrost").aliasPrices).toEqual(
-      byModel("GPT-5", "openai").prices,
-    );
-  });
-
-  it("shows no alias price when the alias follows each span's provider", () => {
-    const [alias] = buildCatalog(
-      [],
-      [
-        {
-          model: "x",
-          provider: "",
-          kind: "alias",
-          alias_of: { model: "gpt-5" },
-        },
-      ],
-    );
-    expect(alias.aliasPrices).toBeUndefined();
-  });
-
-  it("lists built-in models nobody changed as defaults", () => {
-    expect(byModel("claude-haiku-4-5", "anthropic").type).toBe("default");
-    expect(catalog).toHaveLength(4);
-  });
-
-  it("keeps the key of a model when its default price gets overridden", () => {
-    const before = buildCatalog(builtIns, []).find(
-      (entry) => entry.model === "claude-haiku-4-5",
-    )!;
-    const after = buildCatalog(builtIns, [
-      {
-        model: "claude-haiku-4-5",
-        provider: "anthropic",
-        kind: "fixed" as const,
-        input_price: "2",
-      },
-    ]).find((entry) => entry.model === "claude-haiku-4-5")!;
-    expect(before.type).toBe("default");
-    expect(after.type).toBe("override");
-    expect(after.key).toBe(before.key);
-  });
-
-  it("gives an alias its own key next to the built-in of the same name", () => {
-    const keys = buildCatalog(builtIns, [
-      {
-        model: "gpt-5",
-        provider: "openai",
-        kind: "alias" as const,
-        alias_of: { model: "claude-haiku-4-5", provider: "anthropic" },
-      },
-    ]).map((entry) => entry.key);
-    expect(new Set(keys).size).toBe(keys.length);
-  });
-
-  describe("a built-in whose name has a provider prefix", () => {
-    const azure = [
-      {
-        model: "azure/gpt-4.1-mini",
-        provider: "azure",
-        input_price: "0.4",
-        output_price: "1.6",
-      },
-      {
-        model: "gpt-4.1-mini",
-        provider: "openai",
-        input_price: "0.4",
-        output_price: "1.6",
-      },
-    ];
-    const defaultKey = buildCatalog(azure, []).find(
-      (entry) => entry.provider === "azure",
-    )!.key;
-
-    it.each([
-      ["the lookup key, as the backend saves it today", "gpt-4.1-mini"],
-      ["the name as typed", "azure/gpt-4.1-mini"],
-      ["another prefix", "my-gateway/GPT-4.1-mini"],
-    ])("shows one override row when the row is saved under %s", (_, model) => {
-      const catalog = buildCatalog(azure, [
-        { model, provider: "azure", kind: "fixed", input_price: "0.3" },
-      ]);
-      const onAzure = catalog.filter((entry) => entry.provider === "azure");
-
-      expect(onAzure).toHaveLength(1);
-      expect(onAzure[0]).toMatchObject({
-        key: defaultKey,
-        type: "override",
-        prices: { input_price: "0.3", output_price: "1.6" },
-      });
-      expect(catalog.find((entry) => entry.provider === "openai")?.type).toBe(
-        "default",
-      );
-    });
-
-    it("still finds the override by the built-in's name", () => {
-      const catalog = buildCatalog(azure, [
-        {
-          model: "gpt-4.1-mini",
-          provider: "azure",
-          kind: "fixed",
-          input_price: "0.3",
-        },
-      ]);
-
-      expect(
-        filterCatalog(catalog, { search: "azure/gpt-4.1-mini" }).map(
-          (entry) => [entry.model, entry.type],
-        ),
-      ).toEqual([["gpt-4.1-mini", "override"]]);
-    });
-
-    it("ranks an override found by the built-in's exact name above longer names", () => {
-      const catalog = buildCatalog(
-        [
-          ...azure,
-          {
-            model: "azure/gpt-4.1-mini-2025-04-14",
-            provider: "azure",
-            input_price: "0.4",
-          },
-        ],
-        [
-          {
-            model: "gpt-4.1-mini",
-            provider: "azure",
-            kind: "fixed",
-            input_price: "0.3",
-          },
-        ],
-      );
-      const search = "azure/gpt-4.1-mini";
-
-      expect(
-        sortCatalog(filterCatalog(catalog, { search }), "asc", search).map(
-          (entry) => [entry.model, entry.type],
-        ),
-      ).toEqual([
-        ["gpt-4.1-mini", "override"],
-        ["azure/gpt-4.1-mini-2025-04-14", "default"],
-      ]);
-    });
-
-    it("replaces every built-in that prices the same spans", () => {
-      const catalog = buildCatalog(
-        [
-          { model: "deepseek-chat", provider: "deepseek", input_price: "0.28" },
-          {
-            model: "deepseek/deepseek-chat",
-            provider: "deepseek",
-            input_price: "0.28",
-          },
-        ],
-        [
-          {
-            model: "deepseek-chat",
-            provider: "deepseek",
-            kind: "fixed",
-            input_price: "0.2",
-          },
-        ],
-      );
-
-      expect(catalog.map((entry) => [entry.model, entry.type])).toEqual([
-        ["deepseek-chat", "override"],
-      ]);
-    });
-
-    it("shows the prices an alias follows when its target is saved without the prefix", () => {
-      const alias = buildCatalog(azure, [
-        {
-          model: "team-mini",
-          provider: "gateway",
-          kind: "alias",
-          alias_of: { model: "gpt-4.1-mini", provider: "azure" },
-        },
-      ]).find((entry) => entry.type === "alias")!;
-
-      expect(alias.aliasPrices).toEqual({
-        input_price: "0.4",
-        output_price: "1.6",
-      });
-    });
-
-    it("marks an alias that takes the place of a built-in", () => {
-      const catalog = buildCatalog(azure, [
-        {
-          model: "gpt-4.1-mini",
-          provider: "azure",
-          kind: "alias",
-          alias_of: { model: "gpt-4.1-mini", provider: "openai" },
-        },
-        {
-          model: "team-mini",
-          provider: "gateway",
-          kind: "alias",
-          alias_of: { model: "gpt-4.1-mini", provider: "openai" },
-        },
-      ]);
-      const aliases = catalog.filter((entry) => entry.type === "alias");
-
-      expect(aliases.map((entry) => entry.shadowsBuiltIn)).toEqual([
-        true,
-        undefined,
-      ]);
-    });
-  });
 
   it("counts the extra price fields beyond input and output", () => {
     expect(extraFields(byModel("GPT-5", "openai"))).toEqual([
@@ -408,6 +469,23 @@ describe("buildCatalog", () => {
       filterCatalog(catalog, { filters: [is("type", "Not default")] }),
     ).toHaveLength(3);
     expect(sortCatalog(catalog, "desc")[0].model).toBe("GPT-5");
+  });
+
+  it("counts a default one of the organization's rows prices as not default", () => {
+    const priced = catalogEntriesOf([
+      {
+        ...defaultOf("gpt-4o", "azure"),
+        priced_by: { model: "gpt-4o", provider: "" },
+      },
+      defaultOf("gpt-4o-mini", "azure"),
+    ]);
+
+    expect(
+      models(filterCatalog(priced, { filters: [is("type", "Not default")] })),
+    ).toEqual(["gpt-4o"]);
+    expect(
+      models(filterCatalog(priced, { filters: [is("type", "Default")] })),
+    ).toEqual(["gpt-4o-mini"]);
   });
 
   it("treats two values of one filter as either, and different filters as both", () => {
@@ -460,16 +538,37 @@ describe("buildCatalog", () => {
     ).toEqual(["GPT-5"]);
   });
 
+  it("lists the organization's own prices before the defaults, in both directions", () => {
+    const mixed = catalogEntriesOf([
+      defaultOf("aaa-default", "openai"),
+      ...API_ENTRIES,
+      defaultOf("zzz-default", "openai"),
+    ]);
+    expect(models(sortCatalog(mixed, "asc"))).toEqual([
+      "acme-llama",
+      "gpt-5",
+      "GPT-5",
+      "aaa-default",
+      "claude-haiku-4-5",
+      "zzz-default",
+    ]);
+    expect(models(sortCatalog(mixed, "desc"))).toEqual([
+      "GPT-5",
+      "gpt-5",
+      "acme-llama",
+      "zzz-default",
+      "claude-haiku-4-5",
+      "aaa-default",
+    ]);
+  });
+
   it("ranks the exact name, then the same name behind a prefix, then names that start with the search", () => {
-    const searchable = buildCatalog(
-      [
-        { model: "azure/gpt-5", provider: "azure", input_price: "1" },
-        { model: "gpt-5-mini", provider: "openai", input_price: "1" },
-        { model: "gpt-5", provider: "openai", input_price: "1" },
-        { model: "my-gpt-5", provider: "x", input_price: "1" },
-      ],
-      [],
-    );
+    const searchable = catalogEntriesOf([
+      defaultOf("azure/gpt-5", "azure"),
+      defaultOf("gpt-5-mini", "openai"),
+      defaultOf("gpt-5", "openai"),
+      defaultOf("my-gpt-5", "x"),
+    ]);
     const found = filterCatalog(searchable, { search: "gpt-5" });
     expect(models(sortCatalog(found, "asc", "gpt-5"))).toEqual([
       "gpt-5",
@@ -732,10 +831,10 @@ describe("saving one model", () => {
     expect(describePerToken("abc", undefined)).toBe("");
   });
 
-  it("lets a custom price save without asking about unpriced providers", () => {
+  it("never asks to confirm an unpriced provider or a missing built-in price", () => {
     const warnings = [
       { row: 0, field: "provider", code: "provider_unpriced", message: "a" },
-      { row: 0, field: null, code: "no_base", message: "b" },
+      { row: 0, field: "model", code: "no_base", message: "b" },
       {
         row: 0,
         field: "input_price",
@@ -744,11 +843,10 @@ describe("saving one model", () => {
       },
       { row: 0, field: "model", code: "shadows_builtin", message: "d" },
     ];
-    expect(blockingWarnings(warnings, true).map((w) => w.code)).toEqual([
+    expect(blockingWarnings(warnings).map((w) => w.code)).toEqual([
       "price_out_of_range",
       "shadows_builtin",
     ]);
-    expect(blockingWarnings(warnings, false)).toHaveLength(4);
   });
 
   it("never asks to confirm a name_normalized note", () => {
@@ -756,10 +854,7 @@ describe("saving one model", () => {
       { row: 0, field: "model", code: "name_normalized", message: "a" },
       { row: 0, field: "model", code: "shadows_builtin", message: "b" },
     ];
-    expect(blockingWarnings(warnings, false).map((w) => w.code)).toEqual([
-      "shadows_builtin",
-    ]);
-    expect(blockingWarnings(warnings, true).map((w) => w.code)).toEqual([
+    expect(blockingWarnings(warnings).map((w) => w.code)).toEqual([
       "shadows_builtin",
     ]);
   });
@@ -821,6 +916,47 @@ describe("saving one model", () => {
       "list",
     ]);
   });
+
+  it("keeps the errors of other rows too, named after the row they are on", () => {
+    const rows = [
+      { model: "gpt-5", provider: "openai", kind: "fixed" as const },
+      {
+        model: "team-model",
+        provider: "gateway",
+        kind: "alias" as const,
+        alias_of: { model: "acme" },
+      },
+    ];
+    const errors = [
+      {
+        row: 1,
+        field: "alias_of",
+        code: "alias_target_unpriced",
+        message: "Neither the built-in prices nor these rows price 'acme'",
+      },
+      { row: 0, field: "input_price", code: "a", message: "mine" },
+      { row: 7, field: null, code: "b", message: "no such row" },
+    ];
+
+    expect(errorsForRow(errors, 0, rows)).toEqual([
+      {
+        row: null,
+        field: null,
+        code: "alias_target_unpriced",
+        message:
+          "team-model on gateway is priced like acme. Delete or change that alias first.",
+      },
+      errors[1],
+      { row: null, field: null, code: "b", message: "no such row" },
+    ]);
+    expect(
+      errorsForRow(errors, -1, rows).map((error) => error.message),
+    ).toEqual([
+      "team-model on gateway is priced like acme. Delete or change that alias first.",
+      "gpt-5 on openai: mine",
+      "no such row",
+    ]);
+  });
 });
 
 describe("builtInLookup", () => {
@@ -852,5 +988,104 @@ describe("builtInLookup", () => {
       }),
     ).toBe(azure);
     expect(findBuiltIn([azure], "gpt-4o", "azure")).toBe(azure);
+  });
+
+  describe("a row named with a vendor prefix on an aggregator", () => {
+    const aggregatorBuiltIns = [
+      {
+        model: "gpt-4o-mini",
+        provider: "openai",
+        input_price: "0.15",
+        output_price: "0.6",
+      },
+      {
+        model: "openrouter/openai/gpt-4o-mini",
+        provider: "openrouter",
+        input_price: "0.15",
+        output_price: "0.6",
+      },
+    ];
+    const row = {
+      model: "openai/gpt-4o-mini",
+      provider: "openrouter",
+      kind: "fixed" as const,
+      output_price: "0.5",
+    };
+
+    it("finds the vendor's built-in price, as the backend prices its spans", () => {
+      expect(findBuiltIn(aggregatorBuiltIns, row.model, row.provider)).toBe(
+        aggregatorBuiltIns[0],
+      );
+      expect(builtInLookup(aggregatorBuiltIns)(row)).toBe(
+        aggregatorBuiltIns[0],
+      );
+    });
+
+    it("looks under the vendor only for a row with a provider", () => {
+      expect(
+        findBuiltIn(aggregatorBuiltIns, "openai/gpt-4o-mini", ""),
+      ).toBeUndefined();
+      expect(
+        builtInLookup(aggregatorBuiltIns)({ ...row, provider: "" }),
+      ).toBeUndefined();
+    });
+  });
+});
+
+describe("soleBuiltInProviderOf", () => {
+  const builtIns = [
+    { model: "gpt-4o-mini", provider: "openai", input_price: "0.15" },
+    { model: "gemini-2.5-flash", provider: "gemini", input_price: "0.3" },
+    {
+      model: "gemini-2.5-flash",
+      provider: "vertex_ai-language-models",
+      input_price: "0.3",
+    },
+  ];
+
+  it("names the one provider that files a built-in price for the model, ignoring case and spaces", () => {
+    expect(soleBuiltInProviderOf(builtIns, " GPT-4o-Mini ")).toBe("openai");
+  });
+
+  it("names none for a model priced under several providers, or under none", () => {
+    expect(soleBuiltInProviderOf(builtIns, "gemini-2.5-flash")).toBeUndefined();
+    expect(soleBuiltInProviderOf(builtIns, "acme-finetune-v3")).toBeUndefined();
+  });
+});
+
+describe("matchingNames", () => {
+  it("lists the exact name, then names that start with it shortest first, then the rest", () => {
+    expect(
+      matchingNames(
+        [
+          "gpt-4o-transcribe-diarize",
+          "azure/gpt-4",
+          "gpt-4o-mini",
+          "gpt-3.5-turbo",
+          "gpt-4.5",
+          "gpt-4o",
+          "gpt-4.1",
+          "GPT-4",
+          "openai/gpt-4o",
+        ],
+        " Gpt-4 ",
+      ),
+    ).toEqual([
+      "GPT-4",
+      "gpt-4o",
+      "gpt-4.1",
+      "gpt-4.5",
+      "gpt-4o-mini",
+      "gpt-4o-transcribe-diarize",
+      "azure/gpt-4",
+      "openai/gpt-4o",
+    ]);
+  });
+
+  it("keeps the list as it is while nothing is typed", () => {
+    expect(matchingNames(["openai", "anthropic"], " ")).toEqual([
+      "openai",
+      "anthropic",
+    ]);
   });
 });

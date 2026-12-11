@@ -63,4 +63,20 @@ class WebhookMetricsConfigTest {
 
         assertThat(config.getWebhook().getMetrics().getDefaultAlertWindow()).isEqualTo(Duration.hours(6));
     }
+
+    @Test
+    @DisplayName("the shipped alert job interval is 5s")
+    void shippedAlertJobIntervalIsFiveSeconds() throws Exception {
+        var config = load(Map.of());
+
+        assertThat(config.getWebhook().getDebouncing().getAlertJobInterval()).isEqualTo(Duration.seconds(5));
+    }
+
+    @Test
+    @DisplayName("the alert job interval can be overridden from the environment")
+    void alertJobIntervalIsOverridable() throws Exception {
+        var config = load(Map.of("WEBHOOK_DEBOUNCING_ALERT_JOB_INTERVAL", "2s"));
+
+        assertThat(config.getWebhook().getDebouncing().getAlertJobInterval()).isEqualTo(Duration.seconds(2));
+    }
 }
