@@ -1059,7 +1059,51 @@ describe("mapOpenAIMessages", () => {
       ]);
     });
 
-    it("should not repeat gen_ai.system_instructions when the messages carry a system message", () => {
+    it("should not repeat gen_ai.system_instructions that duplicate the system message", () => {
+      const data = {
+        messages: [
+          { role: "system", content: "Be brief.  Answer in French" },
+          { role: "user", parts: [{ type: "text", content: "Hi" }] },
+        ],
+        "gen_ai.system_instructions": [
+          { type: "text", content: "Be brief." },
+          { type: "text", content: "Answer in French" },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(withoutComponents(result)).toEqual([
+        {
+          id: "input-0",
+          role: "system",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "Be brief.  Answer in French",
+                role: "system",
+                showMoreButton: true,
+              },
+            },
+          ],
+        },
+        {
+          id: "input-1",
+          role: "user",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: { children: "Hi", role: "user", showMoreButton: true },
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("should show gen_ai.system_instructions that differ from the system message before it", () => {
       const data = {
         messages: [
           { role: "system", parts: [{ type: "text", content: "Be brief" }] },
@@ -1081,7 +1125,7 @@ describe("mapOpenAIMessages", () => {
             {
               blockType: "text",
               props: {
-                children: "Be brief",
+                children: "Answer in French",
                 role: "system",
                 showMoreButton: true,
               },
@@ -1090,6 +1134,21 @@ describe("mapOpenAIMessages", () => {
         },
         {
           id: "input-1",
+          role: "system",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "Be brief",
+                role: "system",
+                showMoreButton: true,
+              },
+            },
+          ],
+        },
+        {
+          id: "input-2",
           role: "user",
           label: undefined,
           blocks: [

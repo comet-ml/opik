@@ -655,23 +655,51 @@ const mapOpenAIMessage = (
   };
 };
 
+// Whitespace-insensitive text of the text parts, to compare the system instructions with a system message
+const normalizedText = (texts: unknown[]): string =>
+  texts.filter(isString).join(" ").replace(/\s+/g, " ").trim();
+
+const systemMessageText = (message: OpenAIMessage): string => {
+  if (isString(message.content)) return normalizedText([message.content]);
+  if (isArray(message.content)) {
+    return normalizedText(
+      message.content.map((item) =>
+        isObject(item) && "text" in item ? item.text : undefined,
+      ),
+    );
+  }
+  return normalizedText(
+    (message.parts ?? []).map((part) =>
+      isGenAITextPart(part, ["text"]) ? part.content : undefined,
+    ),
+  );
+};
+
 /**
  * The GenAI semantic conventions send the system prompt in `gen_ai.system_instructions`, apart from
- * the input messages. Shown as a leading system message unless the messages already carry one.
+ * the input messages. Shown as a leading system message unless a system message already carries the same text.
  */
 const withSystemInstructions = (data: OpenAIInputData): OpenAIMessage[] => {
   const instructions = data["gen_ai.system_instructions"];
-  if (data.messages.some((message) => message?.role === "system")) {
-    return data.messages;
-  }
   const parts = isArray(instructions)
     ? (instructions as GenAIPart[])
     : isString(instructions)
       ? [{ type: "text", content: instructions }]
       : undefined;
-  return parts && parts.length > 0
-    ? [{ role: "system", parts }, ...data.messages]
-    : data.messages;
+  if (!parts || parts.length === 0) {
+    return data.messages;
+  }
+  const instructionsText = systemMessageText({ role: "system", parts });
+  const duplicated =
+    instructionsText !== "" &&
+    data.messages.some(
+      (message) =>
+        message?.role === "system" &&
+      systemMessageText(message) === instructionsText,
+  );
+  return duplicated
+    ? data.messages
+    : [{ role: "system", parts }, ...data.messages];
 };
 
 /**
