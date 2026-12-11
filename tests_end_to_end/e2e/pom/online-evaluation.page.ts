@@ -605,7 +605,7 @@ export class OnlineEvaluationPage {
   get judgeModelParametersTrigger(): Locator {
     return this.panel
       .locator('button[aria-haspopup="menu"]')
-      .filter({ has: this.page.locator('svg.lucide-settings2') });
+      .filter({ has: this.page.locator('svg.lucide-settings-2') });
   }
 
   get judgeModelParametersPanel(): Locator {

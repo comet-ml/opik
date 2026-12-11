@@ -1109,7 +1109,7 @@ export class OptimizationStudioPage {
     // combobox, three `aria-haspopup="menu"` buttons in the panel, and zero
     // adjacent matches).
     //
-    // `svg.lucide-settings2` is the same handle `OnlineEvaluationPage`'s
+    // `svg.lucide-settings-2` is the same handle `OnlineEvaluationPage`'s
     // `judgeModelParametersTrigger` uses for the identical component, and it is
     // what separates the gear from the panel's other menu buttons (every message
     // row's role selector is one).
@@ -1123,7 +1123,7 @@ export class OptimizationStudioPage {
     // `FormItem`, and `select-a-llm-model` is a testid only that select emits.
     return this.newRunPanel()
       .locator('div:has(> button[role="combobox"]:has([data-testid="select-a-llm-model"]))')
-      .locator('button:has(svg.lucide-settings2)');
+      .locator('button:has(svg.lucide-settings-2)');
   }
 
   /**
