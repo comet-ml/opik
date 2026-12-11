@@ -122,6 +122,28 @@ public class TopicVectorsTables {
                 "updated_at", ChronoUnit.MICROS.between(Instant.EPOCH, updatedAt)));
     }
 
+    /** Done statuses of the traces, each written at its own time, in one insert. */
+    public void insertStatusesAt(String workspaceId, UUID projectId, int taskVersion, Map<UUID, Instant> updatedAts) {
+        project(workspaceId, projectId);
+        var traceIds = List.copyOf(updatedAts.keySet());
+        execute("""
+                INSERT INTO ai_label_status (workspace_id, project_id, task, trace_id, trace_created_at, task_version,
+                    renderer_version, status, retryable, attempt, updated_at)
+                SELECT :workspace_id, :project_id, :task, tupleElement(row, 1),
+                    fromUnixTimestamp64Micro(toInt64(tupleElement(row, 2))), :task_version, 1, 'done', false, 1,
+                    fromUnixTimestamp64Micro(toInt64(tupleElement(row, 3)))
+                FROM (SELECT arrayJoin(arrayZip(:trace_ids, :trace_created_ats, :updated_ats)) AS row)
+                """, Map.of("workspace_id", workspaceId, "project_id", projectId.toString(), "task", TASK,
+                "task_version", taskVersion,
+                "trace_ids", traceIds.stream().map(UUID::toString).toArray(String[]::new),
+                "trace_created_ats", traceIds.stream()
+                        .map(traceId -> ChronoUnit.MICROS.between(Instant.EPOCH, traceCreatedAt(traceId)))
+                        .toArray(Long[]::new),
+                "updated_ats", traceIds.stream()
+                        .map(traceId -> ChronoUnit.MICROS.between(Instant.EPOCH, updatedAts.get(traceId)))
+                        .toArray(Long[]::new)));
+    }
+
     void execute(String sql, Map<String, Object> parameters) {
         templateAsync.nonTransaction(connection -> {
             var statement = connection.createStatement(sql);

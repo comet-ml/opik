@@ -63,6 +63,21 @@ class TTSStreamingResponseCreateTrackDecorator(base_track_decorator.BaseTrackDec
         self.provider = provider
 
     @override
+    def _decorate(
+        self,
+        func: Callable,
+        track_options: arguments_helpers.TrackOptions,
+    ) -> Callable:
+        # On AsyncOpenAI, with_streaming_response.create is a sync function that
+        # wraps the async speech.create with functools.wraps and returns an async
+        # context manager. The base class would see the coroutine function through
+        # __wrapped__ and return a coroutine, which `async with` cannot enter.
+        if getattr(func, "opik_tracked", False):
+            return func
+
+        return self._tracked_sync(func=func, track_options=track_options)
+
+    @override
     def _start_span_inputs_preprocessor(
         self,
         func: Callable,
