@@ -146,7 +146,6 @@ class ModelPriceMerger {
                 .fieldKey(builtIn.fieldKey())
                 .rate(rate.rate())
                 .ratePer(builtIn.ratePer())
-                .partOf(UnitRatePartOf.NONE)
                 .build();
     }
 

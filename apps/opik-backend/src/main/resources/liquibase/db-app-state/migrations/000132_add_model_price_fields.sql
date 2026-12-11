@@ -17,8 +17,6 @@ CREATE TABLE IF NOT EXISTS model_price_fields
     unit            VARCHAR(32)                    NOT NULL,
     -- Rates on rows are quoted per this many units: 1 for per second, 1000 for per 1K requests.
     rate_per        BIGINT                         NOT NULL DEFAULT 1,
-    -- none, input or output: input and output carve the units out of the tokens already counted there.
-    part_of         VARCHAR(16)                    NOT NULL DEFAULT 'none',
     note            VARCHAR(500)                   NULL,
     created_at      TIMESTAMP(6)                   NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     created_by      VARCHAR(100)                   NOT NULL DEFAULT 'admin',

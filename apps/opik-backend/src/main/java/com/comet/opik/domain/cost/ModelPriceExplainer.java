@@ -19,7 +19,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
-import java.util.stream.Stream;
 
 @Slf4j
 @UtilityClass
@@ -83,24 +82,15 @@ class ModelPriceExplainer {
                         CustomModelPrice::cacheWritePerMillion));
     }
 
-    // Each line's cost is part of the cost above: a built-in slice's inside the calculator's cost, a unit rate's on
-    // top of it. Slices come first, as unit carve-outs take from what they leave. Slices still at Opik's rate show
-    // too once the row has custom rates, so the lines next to them add up.
+    // Only rates billed on top of the token cost get a line, so the cost is always the token cost plus the lines. A
+    // custom rate on a built-in slice such as audio or reasoning changes that slice's rate inside the token cost instead.
     private List<CustomModelPriceUnitLine> unitLinesOf(SpanUsage spanUsage, ModelPrice price, PriceLayers layers) {
-        if (!price.hasUnitRates() && price.customBuiltInRates().isEmpty()) {
-            return List.of();
-        }
-        Stream<CustomModelPriceUnitLine> slices = SpanCostCalculator.builtInSliceCharges(price, spanUsage).stream()
-                .map(charge -> unitLine(charge, layers,
-                        price.customBuiltInRates().contains(charge.rate().fieldKey())
-                                ? CostSource.ORGANIZATION
-                                : CostSource.BUILT_IN));
-        Stream<CustomModelPriceUnitLine> units = SpanCostCalculator.unitCharges(price, spanUsage).stream()
-                .map(charge -> unitLine(charge, layers, CostSource.ORGANIZATION));
-        return Stream.concat(slices, units).toList();
+        return SpanCostCalculator.unitCharges(price, spanUsage).stream()
+                .map(charge -> unitLine(charge, layers))
+                .toList();
     }
 
-    private CustomModelPriceUnitLine unitLine(UnitCharge charge, PriceLayers layers, CostSource source) {
+    private CustomModelPriceUnitLine unitLine(UnitCharge charge, PriceLayers layers) {
         UnitRate rate = charge.rate();
         ModelPriceField field = layers.field(rate.fieldKey());
         Optional<BuiltInPricedField> builtIn = ModelPriceField.builtIn(rate.fieldKey());
@@ -116,13 +106,8 @@ class ModelPriceExplainer {
                 .unit(unit)
                 .rate(plain(rate.rate()))
                 .ratePer(rate.ratePer())
-                .partOf(rate.partOf().name().toLowerCase(Locale.ROOT))
                 .amount(charge.amount())
-                .billed(charge.billed())
                 .cost(plain(charge.cost()))
-                .textCredit(plain(charge.textCredit()))
-                .capped(charge.capped())
-                .source(source)
                 .build();
     }
 

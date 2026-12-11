@@ -23,7 +23,6 @@ public record CustomModelPriceField(
         @NonNull PricedFieldCategory category,
         @NonNull PricedFieldUnit unit,
         @Schema(description = "The rates on rows are quoted per this many units", example = "1000") long ratePer,
-        @Schema(description = "input or output: the units are tokens already counted there, billed at the rate instead") @NonNull String partOf,
         @Nullable String note,
         @Schema(accessMode = Schema.AccessMode.READ_ONLY, description = "True for a field every organization has; it can be rated but not edited") boolean builtIn,
         @Schema(accessMode = Schema.AccessMode.READ_ONLY) @Nullable Instant createdAt,

@@ -30,7 +30,7 @@ record ModelPriceHistorySnapshot(@NonNull String model, @NonNull String provider
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Field(@NonNull String fieldKey, @NonNull String label, @NonNull PricedFieldCategory category,
-            @NonNull PricedFieldUnit unit, long ratePer, @NonNull String partOf, @Nullable String note) {
+            @NonNull PricedFieldUnit unit, long ratePer, @Nullable String note) {
     }
 
     static String jsonOf(@NonNull CustomModelPrice price, @Nullable String note) {
@@ -85,7 +85,6 @@ record ModelPriceHistorySnapshot(@NonNull String model, @NonNull String provider
                 .category(field.category())
                 .unit(field.unit())
                 .ratePer(field.ratePer())
-                .partOf(field.partOfValue())
                 .note(field.note())
                 .build();
         return JsonUtils.valueToTree(snapshot).toString();
@@ -102,7 +101,6 @@ record ModelPriceHistorySnapshot(@NonNull String model, @NonNull String provider
                 .category(snapshot.category())
                 .unit(snapshot.unit())
                 .ratePer(snapshot.ratePer())
-                .partOf(ModelPriceField.partOfFromString(snapshot.partOf()))
                 .note(snapshot.note())
                 .build();
     }

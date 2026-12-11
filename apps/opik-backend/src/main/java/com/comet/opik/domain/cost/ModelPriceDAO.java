@@ -98,7 +98,7 @@ interface ModelPriceDAO {
             @Bind("userName") String userName);
 
     @SqlQuery("""
-            SELECT id, field_key, label, category, unit, rate_per, part_of, note, created_at, created_by,
+            SELECT id, field_key, label, category, unit, rate_per, note, created_at, created_by,
                 last_updated_at, last_updated_by
             FROM model_price_fields
             WHERE organization_id = :organizationId
@@ -107,10 +107,10 @@ interface ModelPriceDAO {
     List<ModelPriceFieldRow> findFields(@Bind("organizationId") String organizationId);
 
     @SqlBatch("""
-            INSERT INTO model_price_fields (id, organization_id, field_key, label, category, unit, rate_per, part_of,
-                note, created_by, last_updated_by)
+            INSERT INTO model_price_fields (id, organization_id, field_key, label, category, unit, rate_per, note,
+                created_by, last_updated_by)
             VALUES (:id, :organizationId, :field.fieldKey, :field.label, :field.categoryValue, :field.unitValue,
-                :field.ratePer, :field.partOfValue, :field.note, :userName, :userName)
+                :field.ratePer, :field.note, :userName, :userName)
             """)
     void insertFields(@Bind("organizationId") String organizationId, @Bind("id") List<UUID> ids,
             @BindMethods("field") List<ModelPriceField> fields, @Bind("userName") String userName);
@@ -118,7 +118,7 @@ interface ModelPriceDAO {
     @SqlBatch("""
             UPDATE model_price_fields
             SET label = :field.label, category = :field.categoryValue, unit = :field.unitValue,
-                rate_per = :field.ratePer, part_of = :field.partOfValue, note = :field.note,
+                rate_per = :field.ratePer, note = :field.note,
                 last_updated_by = :userName
             WHERE id = :id AND organization_id = :organizationId
             """)
@@ -227,7 +227,6 @@ interface ModelPriceDAO {
                             .category(PricedFieldCategory.fromString(rs.getString("category")))
                             .unit(PricedFieldUnit.fromString(rs.getString("unit")))
                             .ratePer(rs.getLong("rate_per"))
-                            .partOf(ModelPriceField.partOfFromString(rs.getString("part_of")))
                             .note(rs.getString("note"))
                             .build())
                     .createdAt(rs.getTimestamp("created_at").toInstant())

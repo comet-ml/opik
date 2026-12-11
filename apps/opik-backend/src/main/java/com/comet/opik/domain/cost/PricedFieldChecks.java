@@ -50,10 +50,8 @@ class PricedFieldChecks {
     private static final String CATEGORY = "category";
     private static final String UNIT = "unit";
     private static final String RATE_PER = "rate_per";
-    private static final String PART_OF = "part_of";
     private static final String NOTE = "note";
-    private static final Set<String> FIELD_PROPERTIES = Set.of(FIELD_KEY, LABEL, CATEGORY, UNIT, RATE_PER, PART_OF,
-            NOTE);
+    private static final Set<String> FIELD_PROPERTIES = Set.of(FIELD_KEY, LABEL, CATEGORY, UNIT, RATE_PER, NOTE);
     // What a listed field also carries, so fields read from the API can be sent back unchanged.
     private static final Set<String> FIELD_READ_ONLY = Set.of("id", "built_in", "created_at", "created_by",
             "last_updated_at", "last_updated_by");
@@ -216,14 +214,6 @@ class PricedFieldChecks {
                     .formatted(valuesOf(PricedFieldUnit.values(), PricedFieldUnit::getValue))));
         }
         long ratePer = ratePer(path + "." + RATE_PER, node.get(RATE_PER), errors);
-        Optional<UnitRatePartOf> partOf = enumValue(path + "." + PART_OF, node.get(PART_OF),
-                UnitRatePartOf.values(), UnitRatePartOf::getValue,
-                Code.UNKNOWN_PART_OF, errors);
-        if (partOf.filter(value -> value != UnitRatePartOf.NONE).isPresent()
-                && unit.filter(value -> value != PricedFieldUnit.TOKEN).isPresent()) {
-            errors.add(problem(null, path + "." + PART_OF, Code.PART_OF_NEEDS_TOKENS,
-                    "Only a field that counts tokens can be counted inside input or output tokens"));
-        }
         Optional<String> note = text(path + "." + NOTE, node.get(NOTE), errors);
         note.filter(text -> text.length() > CustomModelPriceValidator.MAX_NOTE_LENGTH).ifPresent(text -> errors.add(
                 problem(null, path + "." + NOTE, Code.NOTE_TOO_LONG, "The note is %d characters, at most %d"
@@ -237,7 +227,6 @@ class PricedFieldChecks {
                 .category(category.orElse(PricedFieldCategory.OTHER))
                 .unit(unit.get())
                 .ratePer(ratePer)
-                .partOf(partOf.orElse(UnitRatePartOf.NONE))
                 .note(note.orElse(null))
                 .build());
     }
@@ -321,8 +310,8 @@ class PricedFieldChecks {
     }
 
     /**
-     * Rows store only a rate, and read rate_per, unit and part_of from the field when they price, so changing any of
-     * them would silently reprice every row that rates the field. That's refused while a row of the save rates it.
+     * Rows store only a rate, and read rate_per and unit from the field when they price, so changing either would
+     * silently reprice every row that rates the field. That's refused while a row of the save rates it.
      */
     List<Problem> checkRepricedFields(@NonNull List<ModelPriceDraft> drafts, @NonNull List<ModelPriceField> requested,
             @NonNull List<ModelPriceField> stored) {
@@ -341,9 +330,6 @@ class PricedFieldChecks {
             }
             if (before.unit() != after.unit()) {
                 changed.add(UNIT);
-            }
-            if (before.partOf() != after.partOf()) {
-                changed.add(PART_OF);
             }
             if (changed.isEmpty()) {
                 continue;

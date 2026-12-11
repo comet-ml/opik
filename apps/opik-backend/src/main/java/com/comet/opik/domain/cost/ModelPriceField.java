@@ -21,7 +21,6 @@ public record ModelPriceField(
         @NonNull PricedFieldCategory category,
         @NonNull PricedFieldUnit unit,
         long ratePer,
-        @NonNull UnitRatePartOf partOf,
         @Nullable String note) {
 
     /**
@@ -63,7 +62,7 @@ public record ModelPriceField(
     }
 
     UnitRate unitRate(@NonNull CustomRate rate) {
-        return UnitRate.builder().fieldKey(fieldKey).rate(rate.rate()).ratePer(ratePer).partOf(partOf).build();
+        return UnitRate.builder().fieldKey(fieldKey).rate(rate.rate()).ratePer(ratePer).build();
     }
 
     // For JDBI's @BindMethods, which binds by method name.
@@ -73,14 +72,5 @@ public record ModelPriceField(
 
     public String unitValue() {
         return unit.getValue();
-    }
-
-    public String partOfValue() {
-        return partOf.getValue();
-    }
-
-    public static UnitRatePartOf partOfFromString(@NonNull String value) {
-        return UnitRatePartOf.fromValue(value)
-                .orElseThrow(() -> new IllegalArgumentException("Unknown part_of '%s'".formatted(value)));
     }
 }
