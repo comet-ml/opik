@@ -999,4 +999,233 @@ describe("mapOpenAIMessages", () => {
       expect(result.messages[0].blocks).toHaveLength(0);
     });
   });
+
+  describe("GenAI semantic-convention v0.1.0 schemas", () => {
+    const withoutComponents = (result: ReturnType<typeof mapOpenAIMessages>) =>
+      result.messages.map((message) => ({
+        ...message,
+        blocks: message.blocks.map((block) => ({
+          blockType: block.blockType,
+          props: block.props,
+        })),
+      }));
+
+    it("should show gen_ai.system_instructions as a leading system message", () => {
+      const data = {
+        messages: [{ role: "user", parts: [{ type: "text", content: "Hi" }] }],
+        "gen_ai.system_instructions": [
+          { type: "text", content: "Be brief" },
+          { type: "text", content: "Answer in French" },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(withoutComponents(result)).toEqual([
+        {
+          id: "input-0",
+          role: "system",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "Be brief",
+                role: "system",
+                showMoreButton: true,
+              },
+            },
+            {
+              blockType: "text",
+              props: {
+                children: "Answer in French",
+                role: "system",
+                showMoreButton: true,
+              },
+            },
+          ],
+        },
+        {
+          id: "input-1",
+          role: "user",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: { children: "Hi", role: "user", showMoreButton: true },
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("should not repeat gen_ai.system_instructions when the messages carry a system message", () => {
+      const data = {
+        messages: [
+          { role: "system", parts: [{ type: "text", content: "Be brief" }] },
+          { role: "user", parts: [{ type: "text", content: "Hi" }] },
+        ],
+        "gen_ai.system_instructions": [{ type: "text", content: "Be brief" }],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(result.messages.map((message) => message.role)).toEqual([
+        "system",
+        "user",
+      ]);
+    });
+
+    it("should keep the finish reason of each GenAI output message", () => {
+      const data = {
+        messages: [
+          {
+            role: "assistant",
+            parts: [{ type: "text", content: "Paris." }],
+            finish_reason: "stop",
+          },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "output" });
+
+      expect(withoutComponents(result)).toEqual([
+        {
+          id: "output-0",
+          role: "assistant",
+          label: undefined,
+          finishReason: "stop",
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "Paris.",
+                role: "assistant",
+                showMoreButton: true,
+              },
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("should map transcription, video, server tool and undocumented parts", () => {
+      const data = {
+        messages: [
+          {
+            role: "assistant",
+            parts: [
+              { type: "transcription", content: "It is sunny" },
+              {
+                type: "uri",
+                modality: "video",
+                uri: "https://example.com/clip.mp4",
+              },
+              {
+                type: "blob",
+                modality: "video",
+                mime_type: "video/mp4",
+                content: "AAAAGGZ0eXBtcDQy",
+              },
+              {
+                type: "server_tool_call",
+                id: "srv_1",
+                name: "web_search",
+                server_tool_call: { type: "web_search", query: "weather" },
+              },
+              {
+                type: "server_tool_call_response",
+                id: "srv_1",
+                server_tool_call_response: {
+                  type: "web_search",
+                  results: ["sunny"],
+                },
+              },
+              {
+                type: "_OTHER",
+                type_original: "search_result",
+                source: "https://example.com",
+              },
+            ],
+          },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(withoutComponents(result)).toEqual([
+        {
+          id: "input-0",
+          role: "assistant",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "It is sunny",
+                role: "assistant",
+                showMoreButton: true,
+              },
+            },
+            {
+              blockType: "video",
+              props: {
+                videos: [
+                  { url: "https://example.com/clip.mp4", name: "video 2" },
+                ],
+              },
+            },
+            {
+              blockType: "video",
+              props: {
+                videos: [
+                  {
+                    url: "data:video/mp4;base64,AAAAGGZ0eXBtcDQy",
+                    name: "video 3",
+                  },
+                ],
+              },
+            },
+            {
+              blockType: "code",
+              props: {
+                code: JSON.stringify(
+                  { type: "web_search", query: "weather" },
+                  null,
+                  2,
+                ),
+                label: "web_search",
+              },
+            },
+            {
+              blockType: "code",
+              props: {
+                code: JSON.stringify(
+                  { type: "web_search", results: ["sunny"] },
+                  null,
+                  2,
+                ),
+                label: "Server tool result",
+              },
+            },
+            {
+              blockType: "code",
+              props: {
+                code: JSON.stringify(
+                  {
+                    type: "_OTHER",
+                    type_original: "search_result",
+                    source: "https://example.com",
+                  },
+                  null,
+                  2,
+                ),
+                label: "search_result",
+              },
+            },
+          ],
+        },
+      ]);
+    });
+  });
 });

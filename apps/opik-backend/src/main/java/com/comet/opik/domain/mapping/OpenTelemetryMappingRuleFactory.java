@@ -1,12 +1,15 @@
 package com.comet.opik.domain.mapping;
 
+import com.comet.opik.domain.mapping.otel.A2aMappingRules;
 import com.comet.opik.domain.mapping.otel.ClaudeCodeMappingRules;
 import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
+import com.comet.opik.domain.mapping.otel.GenAiProviderMappingRules;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
 import com.comet.opik.domain.mapping.otel.LangFuseMappingRules;
 import com.comet.opik.domain.mapping.otel.LiteLLMMappingRules;
 import com.comet.opik.domain.mapping.otel.LiveKitMappingRules;
 import com.comet.opik.domain.mapping.otel.LogfireMappingRules;
+import com.comet.opik.domain.mapping.otel.McpMappingRules;
 import com.comet.opik.domain.mapping.otel.OpenInferenceMappingRules;
 import com.comet.opik.domain.mapping.otel.PydanticMappingRules;
 import com.comet.opik.domain.mapping.otel.SmolagentsMappingRules;
@@ -41,6 +44,9 @@ public class OpenTelemetryMappingRuleFactory {
     private static final List<OpenTelemetryMappingRule> ALL_RULES = Stream.of(
             LogfireMappingRules.getRules(),
             GenAIMappingRules.getRules(),
+            GenAiProviderMappingRules.getRules(),
+            McpMappingRules.getRules(),
+            A2aMappingRules.getRules(),
             OpenInferenceMappingRules.getRules(),
             LiveKitMappingRules.getRules(),
             PydanticMappingRules.getRules(),

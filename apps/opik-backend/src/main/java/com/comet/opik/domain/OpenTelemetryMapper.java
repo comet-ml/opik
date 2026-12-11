@@ -8,6 +8,7 @@ import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRuleFactory;
 import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
+import com.comet.opik.domain.mapping.otel.McpMappingRules;
 import com.comet.opik.domain.mapping.otel.ProviderResolvers;
 import com.comet.opik.domain.retention.RetentionUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -329,9 +330,12 @@ public class OpenTelemetryMapper {
         model = resolved.model();
         provider = resolved.provider();
 
-        // A well-known gen_ai.operation.name wins over the type inferred from the other attributes
+        // A well-known gen_ai.operation.name wins over the type inferred from the other attributes, then an MCP
+        // tools/call, which instrumentations aren't required to mark as execute_tool
         extractStringAttribute(attributes, GenAIMappingRules.OPERATION_NAME_ATTR)
                 .flatMap(GenAIMappingRules::spanTypeOf)
+                .or(() -> extractStringAttribute(attributes, McpMappingRules.METHOD_NAME_ATTR)
+                        .flatMap(McpMappingRules::spanTypeOf))
                 .ifPresent(spanBuilder::type);
 
         // An explicit opik.span_type wins over the type inferred from the other attributes

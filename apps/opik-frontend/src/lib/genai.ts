@@ -17,10 +17,13 @@ export interface GenAIPart {
   modality?: string;
   mime_type?: string;
   uri?: string;
+  type_original?: string;
+  server_tool_call?: unknown;
+  server_tool_call_response?: unknown;
 }
 
 export interface GenAITextPart extends GenAIPart {
-  type: "text" | "reasoning";
+  type: "text" | "reasoning" | "transcription";
   content: string;
 }
 
@@ -54,15 +57,30 @@ const getGenAIPartLabel = (part: GenAIPart): string => {
       ? `Tool call: ${part.name}`
       : "Tool call";
   }
+  if (
+    part.type === "server_tool_call" &&
+    isString(part.name) &&
+    !isEmpty(part.name)
+  ) {
+    return `Server tool call: ${part.name}`;
+  }
+  if (
+    part.type === "_OTHER" &&
+    isString(part.type_original) &&
+    !isEmpty(part.type_original)
+  ) {
+    return `[${part.type_original}]`;
+  }
   return `[${isString(part.modality) && !isEmpty(part.modality) ? part.modality : part.type}]`;
 };
 
-/** The last non-empty text part of GenAI parts, else the last non-empty reasoning part. */
+/** The last non-empty text part of GenAI parts, else the last non-empty reasoning part, else the last transcription. */
 export const getGenAITextPreview = (parts: unknown[]): string | undefined =>
   findLastNonEmptyContent(parts, "text") ??
-  findLastNonEmptyContent(parts, "reasoning");
+  findLastNonEmptyContent(parts, "reasoning") ??
+  findLastNonEmptyContent(parts, "transcription");
 
-/** A label for the last typed part that isn't text or reasoning (`Tool call: <name>`, `[<modality>]`, `[<type>]`). */
+/** A label for the last typed part that isn't text or reasoning (`Tool call: <name>`, `[<modality>]`, `[<type>]`, the original type of an `_OTHER` part). */
 export const getGenAILabelPreview = (parts: unknown[]): string | undefined => {
   const labelled = findLast(
     parts,
