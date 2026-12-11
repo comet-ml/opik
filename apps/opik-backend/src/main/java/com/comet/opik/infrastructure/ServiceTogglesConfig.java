@@ -100,6 +100,13 @@ public class ServiceTogglesConfig {
     @Getter(AccessLevel.NONE)
     boolean topicsEnabled;
 
+    // Set per request by the toggles endpoint, never from config, like customChartsEnabledForWorkspace. Not just
+    // modelPricesEnabled: inside Comet, EM's admin page edits the prices through the model prices API instead.
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @With
+    @Getter(AccessLevel.NONE)
+    boolean costCenterEnabled;
+
     @JsonIgnore
     public boolean isAgentInsightsActive() {
         return ollieEnabled && agentInsightsEnabled;

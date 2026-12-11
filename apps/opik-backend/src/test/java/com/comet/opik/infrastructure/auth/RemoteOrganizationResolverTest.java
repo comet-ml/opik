@@ -27,6 +27,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.redisson.Redisson;
 import org.redisson.api.RMap;
 import org.redisson.api.RedissonClient;
@@ -872,6 +873,19 @@ class RemoteOrganizationResolverTest {
             StepVerifier.create(offResolver().organizationId().contextWrite(job(null)))
                     .verifyComplete();
             verifyNoInteractions(untouchedCache);
+        }
+    }
+
+    @Nested
+    class OrganizationsManagedByComet {
+
+        @ParameterizedTest(name = "organization lookup on: {0}")
+        @ValueSource(booleans = {true, false})
+        void areManagedByCometWhetherOrNotTheLookupIsOn(boolean organizationIdLookupEnabled) {
+            var anyResolver = new RemoteOrganizationResolver(() -> requestContext, client, cache,
+                    organizationIdLookupEnabled);
+
+            assertThat(anyResolver.organizationsManagedByComet()).isTrue();
         }
     }
 
