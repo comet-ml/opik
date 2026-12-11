@@ -1,4 +1,6 @@
 import asyncio
+import gc
+import weakref
 
 import ollama
 import pytest
@@ -8,9 +10,9 @@ import opik
 from opik.config import OPIK_PROJECT_DEFAULT_NAME
 from opik.integrations.ollama import (
     chat_chunks_aggregator,
-    stream_wrappers,
     track_ollama,
 )
+from opik.integrations import _stream_wrappers as stream_wrappers
 
 from ...testlib import (
     ANY_BUT_NONE,
@@ -18,6 +20,7 @@ from ...testlib import (
     SpanModel,
     TraceModel,
     assert_equal,
+    stream_finalization_helpers,
 )
 
 MODEL = "llama3.2"
@@ -229,6 +232,42 @@ def test_ollama_chat__stream__aggregated_into_one_span(fake_backend, monkeypatch
     _assert_durations_in_metadata_not_usage(span)
 
 
+def test_ollama_chat__stream__never_read_then_dropped__span_still_ends(
+    fake_backend, monkeypatch
+):
+    """A stream the caller never iterates must still end its span.
+
+    The wrapper is a generator, and a generator's body, including its
+    ``finally``, does not run until the first ``next()``. The span is already
+    popped from the decorator by then, so without a finalizer it would stay
+    open for good.
+    """
+    client = ollama.Client()
+    wrapped = track_ollama(client)
+    monkeypatch.setattr(
+        client, "_request", lambda *a, **kw: iter([_chunk(content="", done=True)])
+    )
+
+    stream = wrapped.chat(
+        model=MODEL,
+        messages=[{"role": "user", "content": "Why is the sky blue?"}],
+        stream=True,
+    )
+    stream_ref = weakref.ref(stream)
+    del stream
+    for _ in range(5):
+        gc.collect()
+        if stream_ref() is None:
+            break
+    opik.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.end_time is not None
+    assert span.error_info is None
+    assert fake_backend.trace_trees[0].end_time is not None
+
+
 def test_ollama_chat__stream__two_tracked_clients__each_keeps_its_own_provider(
     fake_backend, monkeypatch
 ):
@@ -350,8 +389,12 @@ def test_aggregate__message_without_thinking_field__still_aggregates():
     assert aggregated.message.content == "Blue. Scattering."
 
 
-def test_wrap_sync_stream__consumer_abandons_stream__not_recorded_as_success():
-    """A truncated stream must not be finalized as a completed generation."""
+def test_wrap_sync_stream__consumer_abandons_stream__keeps_partial_output():
+    """Stopping early is the caller's choice, not an error.
+
+    What was read is reported as the output, the way `@track` generators and the
+    LiteLLM integration report an early stop.
+    """
     finalized = []
 
     def callback(
@@ -375,11 +418,7 @@ def test_wrap_sync_stream__consumer_abandons_stream__not_recorded_as_success():
         break  # consumer abandons after the first chunk
     wrapped.close()
 
-    assert len(finalized) == 1
-    output, error_info = finalized[0]
-    assert output is None, "partial stream must not be reported as output"
-    assert error_info is not None
-    assert error_info["exception_type"] == "GeneratorExit"
+    assert finalized == [(["a"], None)]
 
 
 def test_wrap_async_stream__cancelled__not_recorded_as_success():
@@ -446,11 +485,8 @@ def test_wrap_sync_stream__completed_normally__records_aggregate():
 
 
 def test_wrap_async_stream__completed_normally__records_aggregate():
-    """The async completion guard needs its own test.
-
-    Dropping `completed = True` from the async wrapper makes every finished
-    async stream report `output=None`, and the sync test above does not catch
-    it -- the two wrappers track completion independently.
+    """The async happy path needs its own test: the sync test above does not
+    run the async wrapper's code at all.
     """
     finalized = []
 
@@ -641,3 +677,60 @@ def test_ollama_chat__unconvertible_tool__logged_by_name(fake_backend, monkeypat
     opik.flush_tracker()
 
     assert fake_backend.trace_trees[0].spans[0].input["tools"] == ["broken_tool"]
+
+
+def test_wrap_async_stream__advanced_then_dropped__finalizes_once_with_partial_output():
+    """A stream dropped part-way is reported once, with what was read, no error.
+
+    CPython clears a generator's weakrefs before running its close, so the
+    weakref finalizer reports first and the body's `finally` finds the one-shot
+    flag already set. Stopping early is not an error, so the finalizer
+    aggregates what was read rather than reporting GeneratorExit.
+    """
+    calls = stream_finalization_helpers.collect_finalizations(
+        stream_wrappers.wrap_async_stream, advance=True
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["output"] == {"items": ["a"]}
+    assert calls[0]["error_info"] is None
+    assert calls[0]["capture_output"] is True
+    assert calls[0]["span"] == "SPAN"
+    assert calls[0]["trace"] is None
+
+
+def test_wrap_async_stream__never_advanced__still_finalizes_once():
+    """A stream that never produced anything is an empty span, not an error."""
+    calls = stream_finalization_helpers.collect_finalizations(
+        stream_wrappers.wrap_async_stream, advance=False
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["output"] is None
+    assert calls[0]["error_info"] is None
+
+
+def test_wrap_async_stream__loop_closed_without_shutdown__still_ends_span():
+    """A started generator whose `finally` never runs must still end its span.
+
+    The loop goes away before it can await aclose(), so the finalizer is the
+    only thing left to end the span, and it keeps what was read.
+    """
+    calls = stream_finalization_helpers.finalizations_after_loop_closed(
+        stream_wrappers.wrap_async_stream
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["span"] == "SPAN"
+    assert calls[0]["output"] == {"items": ["a"]}
+    assert calls[0]["error_info"] is None
+
+
+def test_wrap_async_stream__dropped_in_reference_cycle__keeps_partial_output():
+    calls = stream_finalization_helpers.finalizations_through_reference_cycle(
+        stream_wrappers.wrap_async_stream
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["output"] == {"items": ["a"]}
+    assert calls[0]["error_info"] is None
