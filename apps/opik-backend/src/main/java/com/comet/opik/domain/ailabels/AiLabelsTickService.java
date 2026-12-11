@@ -53,7 +53,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
@@ -121,16 +120,17 @@ public class AiLabelsTickService {
     private final TopicVectorsDAO topicVectorsDAO;
     private final TraceTopicsDAO traceTopicsDAO;
 
-    // Only the throttle reads the clock: the tick's deadlines are measured from its own start.
+    // The throttle and the gauges' freshness read the clock: the tick's deadlines are measured from its own start.
     private final Clock clock;
     private final Map<String, Instant> throttledUntil = new ConcurrentHashMap<>();
-    private final AtomicLong inFlightBytes = new AtomicLong();
+    // Like the sweep and the jobs below, exported only while fresh, so a pod that lost the leader lock stops reporting.
+    private final FreshSnapshot<Long> inFlightBytes;
     private long sweeps;
     // What the latest sweep saw, for the tick's dashboard: one immutable record, assigned once per sweep after all of
     // it is known, so a scrape never mixes two sweeps. Null until the first sweep, so its gauges report nothing rather
     // than a sweep of 0 buckets that never happened. A tick that skips the sweep (budget full, or not due on this pod)
     // leaves it alone, so the gauges describe the latest sweep, and all three values are that sweep's.
-    private volatile SweepObservation lastSweep;
+    private final FreshSnapshot<SweepObservation> lastSweep;
 
     /** What one sweep found: its candidates, the workspaces they span, and the buckets swept before its deadline. */
     record SweepObservation(long candidates, long workspaces, long bucketsReached) {
@@ -139,7 +139,7 @@ public class AiLabelsTickService {
     // The open jobs (submitted, not yet loaded) as this pod last knew them: one immutable record, assigned whenever the
     // tick changes the set (a poll, the loads it wrote, an accepted submit), so a scrape never pairs one moment's count
     // with another's oldest. Null until the first poll, so the gauges report nothing on a pod that never ticked.
-    private volatile JobsObservation lastJobs;
+    private final FreshSnapshot<JobsObservation> lastJobs;
 
     /** The open jobs at one moment: how many, and when the oldest was submitted (null with none open). */
     record JobsObservation(long open, Instant oldestSubmittedAt) {
@@ -219,11 +219,17 @@ public class AiLabelsTickService {
         this.topicVectorsDAO = topicVectorsDAO;
         this.traceTopicsDAO = traceTopicsDAO;
         this.clock = clock;
+        Supplier<Duration> tickInterval = () -> config.getTickInterval().toJavaDuration();
+        this.inFlightBytes = new FreshSnapshot<>(clock, tickInterval);
+        this.lastJobs = new FreshSnapshot<>(clock, tickInterval);
+        // A sweep runs at most once a tick, and no more often than sweepInterval.
+        this.lastSweep = new FreshSnapshot<>(clock, () -> Collections.max(
+                List.of(tickInterval.get(), config.getSweepInterval().toJavaDuration())));
 
         var meter = GlobalOpenTelemetry.get().getMeter("opik.ai_labels");
         meter.gaugeBuilder("ai_labels.budget.in_flight").ofLongs().setUnit("By")
                 .setDescription("Cost of submitted, not yet loaded, jobs")
-                .buildWithCallback(measurement -> measurement.record(inFlightBytes.get()));
+                .buildWithCallback(measurement -> inFlightBytes.fresh().ifPresent(measurement::record));
         meter.gaugeBuilder("ai_labels.budget.limit").ofLongs().setUnit("By")
                 .setDescription("The global in-flight budget")
                 .buildWithCallback(measurement -> measurement.record(config.getBudgetBytes()));
@@ -247,12 +253,11 @@ public class AiLabelsTickService {
                 .buildWithCallback(measurement -> observed(measurement, SweepObservation::bucketsReached));
         meter.gaugeBuilder("ai_labels.jobs.open").ofLongs()
                 .setDescription("Jobs submitted to opik-inference whose results are not yet loaded")
-                .buildWithCallback(measurement -> Optional.ofNullable(lastJobs)
-                        .ifPresent(jobs -> measurement.record(jobs.open())));
+                .buildWithCallback(measurement -> lastJobs.fresh().ifPresent(jobs -> measurement.record(jobs.open())));
         meter.gaugeBuilder("ai_labels.jobs.oldest_open_seconds").setUnit("s")
                 .setDescription("Age of the oldest open job, from its submit to now; 0 with none open")
-                .buildWithCallback(measurement -> Optional.ofNullable(lastJobs)
-                        .ifPresent(jobs -> measurement.record(jobs.oldestOpenSeconds(Instant.now()))));
+                .buildWithCallback(measurement -> lastJobs.fresh()
+                        .ifPresent(jobs -> measurement.record(jobs.oldestOpenSeconds(clock.instant()))));
         this.jobsSubmitted = meter.counterBuilder("ai_labels.jobs.submitted")
                 .setDescription("Jobs opik-inference accepted and the tick recorded as open")
                 .build();
@@ -369,7 +374,7 @@ public class AiLabelsTickService {
     void pollAndLoad(Instant deadline, Instant tickEnd) {
         var jobs = template.inTransaction(READ_ONLY, handle -> handle.attach(AiLabelJobDAO.class).submitted());
         // Before loading, so a status call that fails still reports them; write() publishes what is left after.
-        lastJobs = JobsObservation.of(jobs);
+        lastJobs.set(JobsObservation.of(jobs));
         if (jobs.isEmpty()) {
             return;
         }
@@ -456,10 +461,10 @@ public class AiLabelsTickService {
             return null;
         });
         var loadedIds = Set.copyOf(jobIds);
-        lastJobs = JobsObservation.of(polled.stream().filter(job -> !loadedIds.contains(job.jobId())).toList());
+        lastJobs.set(JobsObservation.of(polled.stream().filter(job -> !loadedIds.contains(job.jobId())).toList()));
         for (var result : checkedJobs) {
             countOutcomes(result.job().endpoint(), result.statuses());
-            inFlightBytes.addAndGet(-result.job().bytes());
+            inFlightBytes.update(0L, bytes -> bytes - result.job().bytes());
             jobAge.record(Duration.between(result.job().submittedAt(), now).toMillis() / 1_000.0,
                     Attributes.of(stringKey("endpoint"), result.job().endpoint().getValue()));
         }
@@ -662,27 +667,24 @@ public class AiLabelsTickService {
             candidates.addAll(sweepService.sweep(buckets.get(index), index, tasks).collectList().block());
             swept++;
         }
-        lastSweep = new SweepObservation(candidates.size(),
-                candidates.stream().map(Candidate::workspaceId).distinct().count(), swept);
+        lastSweep.set(new SweepObservation(candidates.size(),
+                candidates.stream().map(Candidate::workspaceId).distinct().count(), swept));
         return candidates;
     }
 
-    /** Records one value of the latest sweep, or nothing before the first. */
+    /** Records one value of the latest sweep, or nothing before the first or once it is stale. */
     private void observed(ObservableLongMeasurement measurement, ToLongFunction<SweepObservation> value) {
-        var sweep = lastSweep;
-        if (sweep != null) {
-            measurement.record(value.applyAsLong(sweep));
-        }
+        lastSweep.fresh().ifPresent(sweep -> measurement.record(value.applyAsLong(sweep)));
     }
 
     /** The latest sweep on this pod, or null before the first. */
     SweepObservation lastSweep() {
-        return lastSweep;
+        return lastSweep.latest();
     }
 
     /** The open jobs as this pod last knew them, or null before its first poll. */
     JobsObservation lastJobs() {
-        return lastJobs;
+        return lastJobs.latest();
     }
 
     // --- 3. Submit ---
@@ -1132,16 +1134,12 @@ public class AiLabelsTickService {
         var endpoint = Attributes.of(stringKey("endpoint"), jobKey.endpoint().getValue());
         jobsSubmitted.add(1, endpoint);
         itemsSubmitted.add(items.size(), endpoint);
-        inFlightBytes.addAndGet(buffer.cost);
-        opened(job.submittedAt());
+        inFlightBytes.update(0L, bytes -> bytes + buffer.cost);
+        lastJobs.update(JobsObservation.NONE, jobs -> jobs.plus(job.submittedAt()));
         return SubmitOutcome.ACCEPTED;
     }
 
     /** Synchronized: the tick's sends accept jobs in parallel. */
-    private synchronized void opened(Instant submittedAt) {
-        lastJobs = Objects.requireNonNullElse(lastJobs, JobsObservation.NONE).plus(submittedAt);
-    }
-
     private static List<AiLabelJobItem> jobItems(String jobId, JobBuffer buffer) {
         return buffer.items.stream()
                 .flatMap(item -> item.jobItems(jobId, AiLabelRenderer.RENDERER_VERSION,

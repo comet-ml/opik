@@ -14,6 +14,7 @@ import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.topics.TopicVector;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
+import com.comet.opik.domain.topics.TopicsTestClock;
 import com.comet.opik.domain.topics.TraceTopic;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
@@ -28,12 +29,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.stubbing.StubMapping;
+import com.google.common.collect.Iterables;
+import com.google.common.collect.Sets;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jobs.GuiceJobManager;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.data.DoublePointData;
+import io.opentelemetry.sdk.metrics.data.LongPointData;
+import io.opentelemetry.sdk.metrics.data.MetricData;
+import io.opentelemetry.sdk.metrics.data.MetricDataType;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
@@ -832,6 +839,59 @@ class AiLabelsTickTest {
         } finally {
             GlobalOpenTelemetry.resetForTest();
         }
+    }
+
+    @Test
+    @DisplayName("a pod that stops ticking stops reporting its tick's gauges, so the oldest open job's age can't grow")
+    void gaugesStopWhenThePodStopsTicking() {
+        var reader = InMemoryMetricReader.create();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build()).build());
+        try {
+            var workspaceId = enabledWorkspace();
+            trace(workspaceId, ID_GENERATOR.generateId(), 0);
+            var clock = new TopicsTestClock(Instant.now());
+            var service = new AiLabelsTickService(config(), opikConfig.getInference(), template, client, lockService,
+                    sweepService, registry, renderer, itemBuilder, resultMapper, statusDAO, labelsDAO,
+                    topicVectorsDAO, traceTopicsDAO, clock);
+            var tickedAt = clock.instant();
+            var window = config().getTickInterval().toJavaDuration().multipliedBy(2);
+            var configGauges = Set.of("ai_labels.budget.limit", "ai_labels.tick.interval_seconds",
+                    "ai_labels.tick.budget_seconds");
+            var snapshotGauges = Set.of("ai_labels.budget.in_flight", "ai_labels.tick.workspaces",
+                    "ai_labels.sweep.candidates", "ai_labels.sweep.buckets_reached", "ai_labels.jobs.open",
+                    "ai_labels.jobs.oldest_open_seconds");
+
+            tick(service);
+            // The pod loses the leader lock: it ticks no more while its clock runs on.
+            clock.set(tickedAt.plus(window));
+            var actualFresh = reportedGauges(reader);
+            clock.set(tickedAt.plus(window).plusMillis(1));
+            var actualStale = reportedGauges(reader);
+
+            assertThat(actualFresh.keySet())
+                    .containsExactlyInAnyOrderElementsOf(Sets.union(configGauges, snapshotGauges));
+            assertThat(actualFresh.get("ai_labels.jobs.open")).isEqualTo(2);
+            assertThat(actualFresh.get("ai_labels.tick.workspaces")).isEqualTo(1);
+            assertThat(actualStale.keySet()).containsExactlyInAnyOrderElementsOf(configGauges);
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
+    }
+
+    /** Every gauge that reported a point, by name, with its single point's value. */
+    private static Map<String, Double> reportedGauges(InMemoryMetricReader reader) {
+        return reader.collectAllMetrics().stream()
+                .filter(metric -> metric.getType() == MetricDataType.LONG_GAUGE
+                        || metric.getType() == MetricDataType.DOUBLE_GAUGE)
+                .filter(metric -> !metric.getData().getPoints().isEmpty())
+                .collect(Collectors.toMap(MetricData::getName, metric -> {
+                    var point = Iterables.getOnlyElement(metric.getData().getPoints());
+                    return point instanceof LongPointData longPoint
+                            ? (double) longPoint.getValue()
+                            : ((DoublePointData) point).getValue();
+                }));
     }
 
     @Nested
