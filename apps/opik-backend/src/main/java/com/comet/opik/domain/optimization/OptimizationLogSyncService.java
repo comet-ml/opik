@@ -3,6 +3,7 @@ package com.comet.opik.domain.optimization;
 import com.comet.opik.domain.attachment.FileService;
 import com.comet.opik.infrastructure.OptimizationLogsConfig;
 import com.comet.opik.infrastructure.lock.LockService;
+import com.comet.opik.utils.Offload;
 import com.google.inject.ImplementedBy;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
 import jakarta.inject.Inject;
@@ -15,7 +16,6 @@ import org.redisson.api.RMapReactive;
 import org.redisson.api.RedissonReactiveClient;
 import org.redisson.client.codec.StringCodec;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.io.ByteArrayOutputStream;
@@ -264,21 +264,19 @@ class OptimizationLogSyncServiceImpl implements OptimizationLogSyncService {
                         return Mono.empty();
                     }
 
-                    // Join all log lines with newlines
-                    String logContent = String.join("\n", logs);
                     String s3Key = OptimizationLogSyncService.formatS3Key(workspaceId, optimizationId);
 
-                    // Compress logs with gzip
-                    byte[] compressedLogs = compressGzip(logContent);
-                    log.info("Uploading '{}' log lines ({} bytes -> {} bytes gzipped) for optimization '{}' to S3",
-                            logs.size(), logContent.length(), compressedLogs.length, optimizationId);
-
-                    // Upload to S3 (blocking call wrapped in scheduler)
-                    Mono<Void> uploadAndUpdate = Mono.fromCallable(() -> {
-                        fileService.upload(s3Key, compressedLogs, CONTENT_TYPE_GZIP);
-                        return true;
+                    // Joining and compressing grow with the log; readAll replies on redisson-netty
+                    Mono<Void> uploadAndUpdate = Offload.cpu(() -> {
+                        String logContent = String.join("\n", logs);
+                        byte[] compressedLogs = compressGzip(logContent);
+                        log.info(
+                                "Uploading '{}' log lines ({} bytes -> {} bytes gzipped) for optimization '{}' to S3",
+                                logs.size(), logContent.length(), compressedLogs.length, optimizationId);
+                        return compressedLogs;
                     })
-                            .subscribeOn(Schedulers.boundedElastic())
+                            .flatMap(compressedLogs -> Offload.blocking(
+                                    () -> fileService.upload(s3Key, compressedLogs, CONTENT_TYPE_GZIP)))
                             .then(updateLastFlushTimestamp(metaMap, optimizationId));
 
                     // If finalizing, also reduce TTL on Redis keys
