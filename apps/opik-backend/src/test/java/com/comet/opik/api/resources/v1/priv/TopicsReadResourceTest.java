@@ -241,7 +241,7 @@ class TopicsReadResourceTest {
             saveRun(handle, caller.workspaceId(), projectId, firstRun,
                     discovery.atTime(2, 0).toInstant(ZoneOffset.UTC));
             handle.attach(TopicProjectDAO.class).saveList(caller.workspaceId(), projectId, firstRun, saved, lastRun,
-                    startOf(today), null, TopicEmbedding.MODEL);
+                    startOf(today), null);
             handle.attach(TopicDAO.class).insertTopics(List.of(first, newborn, largest));
             return null;
         });
@@ -604,7 +604,7 @@ class TopicsReadResourceTest {
         var nextRun = ID_GENERATOR.generateId();
         var nextSavedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).saveList(caller.workspaceId(),
-                ready.projectId(), ready.runId(), nextRun, nextSavedAt, startOf(today()), null, TopicEmbedding.MODEL));
+                ready.projectId(), ready.runId(), nextRun, nextSavedAt, startOf(today()), null));
         assertThat(topics.get(caller, ready.projectId())).isEqualTo(readyBody(nextSavedAt, 5, today(), Map.of(),
                 stats(ready.topic(), 1, 5, false, Map.of(today(), 5L))));
     }

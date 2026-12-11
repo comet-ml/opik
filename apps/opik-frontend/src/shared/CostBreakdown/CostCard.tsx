@@ -1,6 +1,7 @@
 import React from "react";
 import { formatExactCost } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { Skeleton } from "@/ui/skeleton";
 
 type CostCardProps = {
   total: number;
@@ -46,6 +47,14 @@ export const CostNote: React.FC<CostNoteProps> = ({
   >
     {children}
   </p>
+);
+
+export const CostLinesSkeleton: React.FC = () => (
+  <div className="flex flex-col gap-2">
+    <Skeleton className="h-4 w-2/3" />
+    <Skeleton className="h-4 w-full" />
+    <Skeleton className="h-4 w-full" />
+  </div>
 );
 
 export default CostCard;

@@ -186,9 +186,12 @@ class SpanCostCalculator {
      * <li>The side is the text remainder the usage format already bills at the text rate: OpenAI's prompt less cache and
      * audio, and completion less audio and reasoning; Anthropic's and Bedrock's uncached input and output; Gemini's prompt
      * less cache, and candidates (thoughts bill on top of candidates, so they're never carved); the totals otherwise.</li>
-     * <li>Carve-outs on one side are capped at what's left of it, so a span never bills more tokens than it has.</li>
-     * <li>A count the provider reports as text only (OpenAI's {@code text_tokens}) never held those tokens, so nothing is
-     * taken out of it and the whole amount bills at the rate.</li>
+     * <li>Past the text, a carve-out's tokens are taken to be in the side's other buckets (cache, audio, reasoning),
+     * which already bill them, so they don't bill again. Tokens past the side's whole count were in no bucket, so they
+     * bill at the rate. Carve-outs share a side in key order.</li>
+     * <li>When the provider reports the text count (OpenAI's {@code text_tokens}), its split counts images and audio
+     * outside the text, so a carve-out bills in full and first fills what the reported counts leave of the side. Only
+     * the part that overflows that was counted in the text too, and comes out of it.</li>
      * <li>The rate is flat: it doesn't follow prompt tiers. The text it replaces is credited at the side's tier rate,
      * the rate it was billed at.</li>
      * <li>A price whose calculator bills no tokens (video, speech, none) has nothing to carve from, so a carve-out bills
@@ -200,8 +203,8 @@ class SpanCostCalculator {
             return List.of();
         }
         TextSides sides = modelPrice.billsTokens() ? textSides(modelPrice, usage) : TextSides.NONE;
-        long inputLeft = sides.input().tokens();
-        long outputLeft = sides.output().tokens();
+        TextSide input = sides.input();
+        TextSide output = sides.output();
         var charges = new ArrayList<UnitCharge>();
         for (UnitRate rate : modelPrice.unitRates().stream()
                 .sorted(Comparator.comparing(UnitRate::fieldKey))
@@ -212,25 +215,23 @@ class SpanCostCalculator {
             }
             TextSide side = switch (rate.partOf()) {
                 case NONE -> TextSide.NONE;
-                case INPUT -> sides.input();
-                case OUTPUT -> sides.output();
+                case INPUT -> input;
+                case OUTPUT -> output;
             };
-            long left = rate.partOf() == UnitRatePartOf.INPUT ? inputLeft : outputLeft;
-            long carved = side.carvable() ? Math.min(amount, left) : 0;
-            long billed = side.carvable() ? carved : amount;
+            Carve carve = side.carve(amount);
             if (rate.partOf() == UnitRatePartOf.INPUT) {
-                inputLeft -= carved;
+                input = carve.rest();
             } else if (rate.partOf() == UnitRatePartOf.OUTPUT) {
-                outputLeft -= carved;
+                output = carve.rest();
             }
             charges.add(UnitCharge.builder()
                     .rate(rate)
                     .amount(amount)
-                    .billed(billed)
-                    .carved(carved)
-                    .capped(side.carvable() && amount > carved)
-                    .cost(rateCost(rate, billed))
-                    .textCredit(cost(side.rate(), carved))
+                    .billed(carve.billed())
+                    .carved(carve.carved())
+                    .capped(carve.billed() < amount)
+                    .cost(rateCost(rate, carve.billed()))
+                    .textCredit(cost(side.rate(), carve.carved()))
                     .build());
         }
         return List.copyOf(charges);
@@ -356,14 +357,33 @@ class SpanCostCalculator {
                 : total.divide(BigDecimal.valueOf(rate.ratePer()), MathContext.DECIMAL128);
     }
 
-    // carvable is false when the side never held other tokens, so a carve-out takes nothing from it.
+    // A carve-out fills the side in this order: what no reported count holds, the text, then the other buckets.
     @Builder(toBuilder = true)
-    private record TextSide(long tokens, @NonNull BigDecimal rate, boolean carvable) {
+    private record TextSide(long unreported, long text, long otherBuckets, @NonNull BigDecimal rate) {
         static final TextSide NONE = TextSide.builder().rate(BigDecimal.ZERO).build();
 
-        static TextSide of(long tokens, BigDecimal rate) {
-            return TextSide.builder().tokens(Math.max(0, tokens)).rate(rate).carvable(true).build();
+        static TextSide derived(long text, long whole, BigDecimal rate) {
+            long textTokens = Math.max(0, text);
+            return TextSide.builder().text(textTokens).otherBuckets(Math.max(0, whole - textTokens)).rate(rate).build();
         }
+
+        static TextSide reported(long text, long unreported, BigDecimal rate) {
+            return TextSide.builder().unreported(Math.max(0, unreported)).text(Math.max(0, text)).rate(rate).build();
+        }
+
+        Carve carve(long amount) {
+            long fromUnreported = Math.min(amount, unreported);
+            long carved = Math.min(amount - fromUnreported, text);
+            long fromOtherBuckets = Math.min(amount - fromUnreported - carved, otherBuckets);
+            return new Carve(carved, amount - fromOtherBuckets, toBuilder()
+                    .unreported(unreported - fromUnreported)
+                    .text(text - carved)
+                    .otherBuckets(otherBuckets - fromOtherBuckets)
+                    .build());
+        }
+    }
+
+    private record Carve(long carved, long billed, @NonNull TextSide rest) {
     }
 
     @Builder(toBuilder = true)
@@ -385,15 +405,20 @@ class SpanCostCalculator {
             }
             case OpenAiNativeUsage openAi -> {
                 int tierBasis = tierBasis(openAi.promptTokens());
+                BigDecimal inputPrice = modelPrice.effectiveInputPrice(tierBasis);
+                BigDecimal outputPrice = modelPrice.effectiveOutputPrice(tierBasis);
                 OpenAiBuckets buckets = OpenAiBuckets.of(modelPrice, openAi);
                 yield TextSides.builder()
-                        .input(openAi.textPromptTokens() != null
-                                ? TextSide.NONE
-                                : TextSide.of(buckets.textPromptTokens(), modelPrice.effectiveInputPrice(tierBasis)))
-                        .output(openAi.textCompletionTokens() != null
-                                ? TextSide.NONE
-                                : TextSide.of(buckets.standardCompletionTokens(),
-                                        modelPrice.effectiveOutputPrice(tierBasis)))
+                        .input(openAi.textPromptTokens() == null
+                                ? TextSide.derived(buckets.textPromptTokens(), openAi.promptTokens(), inputPrice)
+                                : TextSide.reported(buckets.textPromptTokens(), openAi.promptTokens()
+                                        - buckets.textPromptTokens() - openAi.audioPromptTokens(), inputPrice))
+                        .output(openAi.textCompletionTokens() == null
+                                ? TextSide.derived(buckets.standardCompletionTokens(), openAi.completionTokens(),
+                                        outputPrice)
+                                : TextSide.reported(buckets.standardCompletionTokens(), openAi.completionTokens()
+                                        - Math.max(0, openAi.textCompletionTokens())
+                                        - openAi.audioCompletionTokens(), outputPrice))
                         .build();
             }
             case null -> {
@@ -408,8 +433,8 @@ class SpanCostCalculator {
     private static TextSides textSides(ModelPrice modelPrice, long promptTokens, long inputTokens, long outputTokens) {
         int tierBasis = tierBasis(promptTokens);
         return TextSides.builder()
-                .input(TextSide.of(inputTokens, modelPrice.effectiveInputPrice(tierBasis)))
-                .output(TextSide.of(outputTokens, modelPrice.effectiveOutputPrice(tierBasis)))
+                .input(TextSide.derived(inputTokens, promptTokens, modelPrice.effectiveInputPrice(tierBasis)))
+                .output(TextSide.derived(outputTokens, outputTokens, modelPrice.effectiveOutputPrice(tierBasis)))
                 .build();
     }
 
