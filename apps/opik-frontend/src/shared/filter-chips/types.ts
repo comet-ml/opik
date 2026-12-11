@@ -128,11 +128,19 @@ export interface BooleanChipValue {
   applied: true;
 }
 
+// A bound is exclusive when it came from a strict ">" or "<" filter, typed in All filters or in a shared link. The chip's
+// own menu only writes inclusive bounds.
 export type NumericChipValue =
   | { mode: "exactly"; exact: number }
-  | { mode: "atLeast"; min: number }
-  | { mode: "atMost"; max: number }
-  | { mode: "between"; min: number; max: number };
+  | { mode: "atLeast"; min: number; minExclusive?: boolean }
+  | { mode: "atMost"; max: number; maxExclusive?: boolean }
+  | {
+      mode: "between";
+      min: number;
+      max: number;
+      minExclusive?: boolean;
+      maxExclusive?: boolean;
+    };
 
 export type TimeChipValue =
   | { mode: "exactly"; at: string }

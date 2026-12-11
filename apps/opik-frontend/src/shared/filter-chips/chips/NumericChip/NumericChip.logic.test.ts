@@ -131,3 +131,44 @@ describe("formatNumericSummary", () => {
     expect(formatNumericSummary(undefined, def)).toBeNull();
   });
 });
+
+describe("strict bounds", () => {
+  it("sends > and < for exclusive bounds and >= / <= otherwise", () => {
+    const operators = (value: Parameters<typeof numericToFilters>[0]) =>
+      numericToFilters(value, currencyDef).map((filter) => filter.operator);
+    expect(operators({ mode: "atLeast", min: 50, minExclusive: true })).toEqual(
+      [">"],
+    );
+    expect(operators({ mode: "atMost", max: 50, maxExclusive: true })).toEqual([
+      "<",
+    ]);
+    expect(
+      operators({ mode: "between", min: 1, max: 5, minExclusive: true }),
+    ).toEqual([">", "<="]);
+    expect(operators({ mode: "atLeast", min: 50 })).toEqual([">="]);
+  });
+
+  it("labels an exclusive bound with > or <, not ≥ or ≤", () => {
+    expect(
+      formatNumericSummary(
+        { mode: "atLeast", min: 50, minExclusive: true },
+        currencyDef,
+      ),
+    ).toBe("> $50.00");
+    expect(
+      formatNumericSummary(
+        { mode: "atMost", max: 50, maxExclusive: true },
+        currencyDef,
+      ),
+    ).toBe("< $50.00");
+    expect(
+      formatNumericSummary(
+        { mode: "between", min: 1, max: 5, maxExclusive: true },
+        integerDef,
+      ),
+    ).toBe("≥ 1, < 5");
+    expect(
+      formatNumericSummary({ mode: "between", min: 1, max: 5 }, integerDef),
+    ).toBe("1 – 5");
+  });
+});

@@ -109,16 +109,17 @@ describe("automation filters", () => {
       });
     });
 
-    it("keeps a filter its block would rewrite: a strict duration becomes inclusive in a block", () => {
+    it("shows a strict duration as it is, so saving does not turn > into >=", () => {
       const duration = {
         field: "duration",
         operator: ">" as const,
         value: "1000",
       };
 
-      expect(splitAutomationFilters(DEFINITIONS, [duration]).kept).toEqual([
-        duration,
-      ]);
+      expect(splitAutomationFilters(DEFINITIONS, [duration])).toEqual({
+        shown: [duration],
+        kept: [],
+      });
     });
 
     it("keeps a filter its block would drop: an operator the block does not offer, or a field with no block", () => {

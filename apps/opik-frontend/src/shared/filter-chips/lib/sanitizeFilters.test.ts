@@ -232,13 +232,70 @@ describe("sanitizeFilters — numeric", () => {
     expect(res.dropped).toEqual([]);
   });
 
-  it("demotes strict > to atLeast silently", () => {
+  it("keeps a strict > as an exclusive lower bound", () => {
     const res = sanitizeFilters(
       [f({ field: "duration", operator: ">", value: "100" })],
       DEFS,
     );
-    expect(res.values.duration).toEqual({ mode: "atLeast", min: 100 });
+    expect(res.values.duration).toStrictEqual({
+      mode: "atLeast",
+      min: 100,
+      minExclusive: true,
+    });
     expect(res.dropped).toEqual([]);
+  });
+
+  it("keeps a strict < as an exclusive upper bound, and an inclusive one without the flag", () => {
+    const strict = sanitizeFilters(
+      [f({ field: "duration", operator: "<", value: "500" })],
+      DEFS,
+    );
+    const inclusive = sanitizeFilters(
+      [f({ field: "duration", operator: "<=", value: "500" })],
+      DEFS,
+    );
+    expect(strict.values.duration).toStrictEqual({
+      mode: "atMost",
+      max: 500,
+      maxExclusive: true,
+    });
+    expect(inclusive.values.duration).toStrictEqual({
+      mode: "atMost",
+      max: 500,
+    });
+  });
+
+  it("makes a bound exclusive when > and >= share the tightest value", () => {
+    const res = sanitizeFilters(
+      [
+        f({ id: "a", field: "duration", operator: ">=", value: "100" }),
+        f({ id: "b", field: "duration", operator: ">", value: "100" }),
+        f({ id: "c", field: "duration", operator: "<", value: "500" }),
+      ],
+      DEFS,
+    );
+    expect(res.values.duration).toStrictEqual({
+      mode: "between",
+      min: 100,
+      max: 500,
+      minExclusive: true,
+      maxExclusive: true,
+    });
+  });
+
+  it("drops > X with <= X, which no value matches", () => {
+    const res = sanitizeFilters(
+      [
+        f({ id: "a", field: "duration", operator: ">", value: "100" }),
+        f({ id: "b", field: "duration", operator: "<=", value: "100" }),
+      ],
+      DEFS,
+    );
+    expect(res.values.duration).toBeUndefined();
+    expect(res.dropped.map((d) => d.reason)).toEqual([
+      "invalid_value",
+      "invalid_value",
+    ]);
   });
 
   it("uses the tightest bounds when several >= are present", () => {
