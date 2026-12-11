@@ -1,4 +1,4 @@
-export { test, expect } from './project-leaderboard-experiments.fixture';
+export { test, expect } from './dataset-repick-files.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -759,3 +759,22 @@ export type {
   ProjectLeaderboardExperimentsRef,
   ProjectLeaderboardExperimentsFixtures,
 } from './project-leaderboard-experiments.fixture';
+export type {
+  DigitKeyMetadataRef,
+  DigitKeyMetadataFixtures,
+} from './digit-key-metadata.fixture';
+export {
+  DIGIT_METADATA_KEYS,
+  CONTROL_METADATA_KEY,
+  ALL_METADATA_KEYS,
+  ALPHA,
+  BETA,
+  GAMMA,
+  SEEDED_VALUES,
+  UNMATCHED_VALUE,
+} from './digit-key-metadata.fixture';
+export type {
+  RepickFile,
+  DatasetRepickFilesRef,
+  DatasetRepickFilesFixtures,
+} from './dataset-repick-files.fixture';

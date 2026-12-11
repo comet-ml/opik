@@ -4011,6 +4011,18 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       intervalStart: Date;
       intervalEnd?: Date;
       breakdown?: MetricBreakdown;
+      /**
+       * The widget's `trace_filters`, sent verbatim.
+       *
+       * The same `BackendFilter` shape the `filters` query param uses on the
+       * trace and span listings, so a spec can drive ONE filter object through
+       * the list read and through this aggregation and know the two were asked
+       * the same question. That matters for a filter whose SQL differs between
+       * them: a `dictionary` filter on a metadata key renders a JSONPath here as
+       * well, and opik#10264's digit-leading keys made this endpoint answer 500
+       * while the listing merely came back empty.
+       */
+      traceFilters?: BackendFilter[];
     }): Promise<RawApiResult & { series: MetricSeries[] }> {
       const { status, message, json } = await rawFetch(
         'POST',
@@ -4021,6 +4033,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
             interval: args.interval,
             interval_start: args.intervalStart.toISOString(),
             ...(args.intervalEnd ? { interval_end: args.intervalEnd.toISOString() } : {}),
+            ...(args.traceFilters?.length ? { trace_filters: args.traceFilters } : {}),
             ...(args.breakdown
               ? {
                   breakdown: {
