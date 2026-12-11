@@ -98,7 +98,20 @@ jobs:
               with:
                 java-version: '25'
                 distribution: 'corretto'
-                cache: maven
+                # Keeps the JDK download cached, as "cache: maven" did
+                cache-jdk: true
+
+            # Not "cache: maven" of setup-java: other workflows save that key first, from a job that only compiles, so
+            # it has no test plugins and no test dependencies. Only the test jobs save this key, and the first one
+            # that passes saves it. After a pom.xml change the last cache is restored, so only what changed is
+            # downloaded.
+            - name: Cache the Maven repository
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                path: ~/.m2/repository
+                key: backend-tests-maven-${{ runner.os }}-${{ hashFiles('apps/opik-backend/pom.xml') }}
+                restore-keys: |
+                  backend-tests-maven-${{ runner.os }}-
 
             - name: Run ${{ matrix.name }}
               env:
