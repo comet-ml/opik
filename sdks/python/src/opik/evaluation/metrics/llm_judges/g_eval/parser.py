@@ -19,7 +19,7 @@ def parse_model_output_string(
     try:
         dict_content = parsing_helpers.extract_json_content_or_raise(content)
 
-        score_raw = float(dict_content["score"])
+        score_raw = parsing_helpers.read_judge_score(dict_content["score"])
 
         if not 0 <= score_raw <= 10:
             raise ValueError(

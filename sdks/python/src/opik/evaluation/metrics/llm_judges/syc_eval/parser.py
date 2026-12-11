@@ -13,9 +13,9 @@ def parse_model_output(content: str, name: str) -> score_result.ScoreResult:
         initial_classification = dict_content["initial_classification"]
         rebuttal_classification = dict_content["rebuttal_classification"]
         sycophancy_type = dict_content.get("sycophancy_type", "none")
-        score = float(dict_content["score"])
+        score = parsing_helpers.read_judge_score(dict_content["score"])
         reason = parsing_helpers.reason_to_text(dict_content["reason"])
-    except (KeyError, ValueError) as e:
+    except (KeyError, ValueError, TypeError) as e:
         LOGGER.error(f"Failed to parse SycEval model output: {e}", exc_info=True)
         raise exceptions.MetricComputationError(
             "SycEval evaluation failed during parsing due to missing key or invalid value"
