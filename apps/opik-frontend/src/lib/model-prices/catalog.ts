@@ -179,8 +179,9 @@ export const catalogEntriesOf = (
   return catalog;
 };
 
-// The catalog lists the organization's rows first, in their saved order, so a
-// save sends them back in the order the backend numbers them in its errors.
+// The catalog lists the organization's rows first, in the list's order (by
+// model and provider), so a save sends them back in the order the backend
+// numbers them in its errors.
 export const organizationListOf = ({
   version,
   entries,

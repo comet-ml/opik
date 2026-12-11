@@ -4,13 +4,16 @@ import { HttpStatusCode } from "axios";
 import get from "lodash/get";
 import { ArrowUpRight, Plus } from "lucide-react";
 
+import OpikIcon from "@/icons/integrations/opik.svg?react";
 import { Description } from "@/ui/description";
 import { Label } from "@/ui/label";
 import { ListAction } from "@/ui/list-action";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectSeparator,
   SelectTrigger,
   SelectValue,
@@ -30,16 +33,17 @@ import {
 } from "@/v2/constants/guardrails";
 
 const MODELS_PAGE_SIZE = 1000;
+// Model ids are UUIDs, so this never names a fine-tuned model; the rule stores it as no model id.
+const OPIK_MODEL_VALUE = "opik";
 
 type ClassifierModelSelectProps = {
   value: string;
-  error?: string;
   onChange: (value: string) => void;
 };
 
 const ClassifierModelSelect: React.FunctionComponent<
   ClassifierModelSelectProps
-> = ({ value, error, onChange }) => {
+> = ({ value, onChange }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
 
   const triggerId = useId();
@@ -87,55 +91,74 @@ const ClassifierModelSelect: React.FunctionComponent<
 
   return (
     <div className="grid w-full gap-1">
-      <Label htmlFor={triggerId}>Fine-tuned model</Label>
+      <Label htmlFor={triggerId}>Model</Label>
       <Select
-        value={value}
-        onValueChange={onChange}
+        value={value || OPIK_MODEL_VALUE}
+        onValueChange={(next) =>
+          onChange(next === OPIK_MODEL_VALUE ? "" : next)
+        }
         onOpenChange={handleOpenChange}
       >
         <SelectTrigger
           id={triggerId}
-          className={cn((error || isUnavailable) && FORM_ERROR_FIELD_CLASS)}
+          className={cn(isUnavailable && FORM_ERROR_FIELD_CLASS)}
         >
-          <SelectValue placeholder="Select a model" />
+          <SelectValue />
         </SelectTrigger>
         <SelectContent className="p-0">
           <div className="flex flex-col">
             <div className="flex-1 overflow-y-auto py-1">
-              {isPending ? (
-                <div className="comet-body-s px-3 py-2 text-muted-slate">
-                  Loading models…
+              <SelectItem
+                value={OPIK_MODEL_VALUE}
+                className="h-8 justify-center"
+              >
+                <div className="flex items-center gap-2">
+                  <OpikIcon className="size-4 shrink-0" />
+                  <span>Opik&apos;s model</span>
                 </div>
-              ) : isError ? (
-                <div className="comet-body-s px-3 py-2 text-muted-slate">
-                  Models could not be loaded.{" "}
-                  <button
-                    type="button"
-                    className="text-primary hover:underline"
-                    onClick={() => refetch()}
+              </SelectItem>
+              <SelectSeparator />
+              <SelectGroup>
+                <SelectLabel className="h-8">Fine-tuned models</SelectLabel>
+                {isPending ? (
+                  <div className="comet-body-s flex h-8 items-center px-3 text-muted-slate">
+                    Loading models…
+                  </div>
+                ) : isError ? (
+                  <div className="comet-body-s flex h-8 items-center gap-1 px-3 text-muted-slate">
+                    Models could not be loaded.
+                    <button
+                      type="button"
+                      className="text-primary hover:underline"
+                      onClick={() => refetch()}
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : (
+                  options.length === 0 && (
+                    <div className="comet-body-s flex h-8 items-center px-3 text-muted-slate">
+                      None has finished training yet.
+                    </div>
+                  )
+                )}
+                {options.map((option) => (
+                  <SelectItem
+                    key={option.value}
+                    value={option.value}
+                    className="h-8 justify-center"
                   >
-                    Try again
-                  </button>
-                </div>
-              ) : (
-                options.length === 0 && (
-                  <div className="comet-body-s px-3 py-2 text-muted-slate">
-                    No model is ready yet.
-                  </div>
-                )
-              )}
-              {options.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  <div className="flex items-center gap-2">
-                    <span className="truncate">{option.label}</span>
-                    {option.unavailable && (
-                      <Tag size="sm" variant="red">
-                        Unavailable
-                      </Tag>
-                    )}
-                  </div>
-                </SelectItem>
-              ))}
+                    <div className="flex items-center gap-2">
+                      <span className="truncate">{option.label}</span>
+                      {option.unavailable && (
+                        <Tag size="sm" variant="red">
+                          Unavailable
+                        </Tag>
+                      )}
+                    </div>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             </div>
             <SelectSeparator />
             {/* A new browser tab: the policy being edited here is unsaved, and fine-tuning a model
@@ -173,9 +196,7 @@ const ClassifierModelSelect: React.FunctionComponent<
           </Description>
         </div>
       )}
-      {error ? (
-        <FormErrorSkeleton>{error}</FormErrorSkeleton>
-      ) : isUnavailable ? (
+      {isUnavailable && (
         <FormErrorSkeleton>
           {savedModel
             ? "This model has no completed run; pick another one."
@@ -183,10 +204,6 @@ const ClassifierModelSelect: React.FunctionComponent<
               ? "This model was deleted; pick another one."
               : "This model is not available; pick another one."}
         </FormErrorSkeleton>
-      ) : (
-        <Description>
-          Only ready models, with a completed run, are listed.
-        </Description>
       )}
     </div>
   );
