@@ -14,13 +14,15 @@ client = OpenAI(
 client = track_openai(client)  # HIGHLIGHTED_LINE
 
 # Call the API
+prompt = "In one sentence, why do AI agents need tracing?"
 response = client.chat.completions.create(
     model="deepseek-chat",
     messages=[
         {"role": "system", "content": "You are a helpful assistant"},
-        {"role": "user", "content": "Hello"},
+        {"role": "user", "content": prompt},
     ],
     stream=False,
 )
 
-print(response.choices[0].message.content)
+print("Question:", prompt)
+print("Answer:", response.choices[0].message.content)

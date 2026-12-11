@@ -13,9 +13,9 @@ client = openai.OpenAI()
 @track  # HIGHLIGHTED_LINE
 def retrieve_context(input_text):
     return [
-        "What specific information are you looking for?",
-        "How can I assist you with your interests today?",
-        "Are there any topics you'd like to explore or learn more about?",
+        "A trace records every LLM call, tool call and intermediate step of an agent.",
+        "Each span shows the input, output, latency and cost of one step.",
+        "Failures are easier to fix when you can see the exact step that went wrong.",
     ]
 
 
@@ -28,5 +28,8 @@ def generate_response(input_text, context):
     return response.choices[0].message.content
 
 
-context = retrieve_context("Hi how are you?")
-print(generate_response("Hi how are you?", context))
+question = "In one sentence, why do AI agents need tracing?"
+context = retrieve_context(question)
+
+print("Question:", question)
+print("Answer:", generate_response(question, context))

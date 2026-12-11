@@ -12,18 +12,19 @@ import CodeHighlighter from "@/shared/CodeHighlighter/CodeHighlighter";
 import {
   INSTALL_OPIK_DEFAULT_DESCRIPTION,
   INSTALL_OPIK_DEFAULT_TITLE,
+  SNIPPET_PROJECT_NAME,
 } from "@/constants/shared";
 import useAppStore from "@/store/AppStore";
 import { useUserApiKey } from "@/store/AppStore";
 import useActiveProjectName from "@/hooks/useActiveProjectName";
 import { putConfigInCode } from "@/lib/formatCodeSnippets";
 import { Integration } from "@/constants/integrations";
+import { getDemoRun, getDemoScriptName } from "@/integrations/demo-traces";
 import HelpLinks from "./HelpLinks";
 import { ExternalLink } from "lucide-react";
 import { IntegrationStep } from "./IntegrationStep";
 import AdditionalIntegrationSteps from "@/shared/OnboardingIntegrationsPage/AdditionalIntegrationSteps";
 import { useFeatureFlagVariantKey } from "posthog-js/react";
-import { CODE_EXECUTOR_SERVICE_URL } from "@/api/api";
 import CodeExecutor from "@/v2/pages-shared/onboarding/CodeExecutor/CodeExecutor";
 import { useTheme } from "@/contexts/theme-provider";
 import { THEME_MODE } from "@/constants/theme";
@@ -84,11 +85,8 @@ const IntegrationDetailsDialog: React.FunctionComponent<
     projectName,
   });
 
-  const canExecuteCode =
-    selectedIntegration.executionUrl &&
-    selectedIntegration.executionLogs?.length &&
-    apiKey &&
-    Boolean(CODE_EXECUTOR_SERVICE_URL);
+  const demoRun = getDemoRun(selectedIntegration.id);
+  const canExecuteCode = demoRun && apiKey;
 
   const shouldShowCodeExecutor =
     Boolean(canExecuteCode) &&
@@ -162,12 +160,13 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             >
               {shouldShowCodeExecutor ? (
                 <CodeExecutor
-                  executionUrl={selectedIntegration.executionUrl!}
-                  executionLogs={selectedIntegration.executionLogs!}
+                  demoRun={demoRun!}
+                  installCommand={selectedIntegration.installCommand}
+                  scriptName={getDemoScriptName(selectedIntegration.id)}
                   data={codeWithConfig}
                   copyData={codeWithConfigToCopy}
-                  apiKey={apiKey}
                   workspaceName={workspaceName}
+                  projectName={projectName || SNIPPET_PROJECT_NAME}
                   highlightedLines={lines}
                 />
               ) : (

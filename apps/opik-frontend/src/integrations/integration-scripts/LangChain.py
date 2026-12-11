@@ -14,13 +14,16 @@ llm = OpenAI(
     temperature=0,
     callbacks=[opik_tracer],  # HIGHLIGHTED_LINE
 )
+
 prompt_template = PromptTemplate(
-    input_variables=["input"], template="Write a haiku about {input}"
+    input_variables=["topic"], template="In one sentence, why do {topic} need tracing?"
 )
 llm_chain = prompt_template | llm
-print(
-    llm_chain.invoke(
-        {"input": "AI engineering"},
-        callbacks=[opik_tracer],  # HIGHLIGHTED_LINE
-    )
+
+answer = llm_chain.invoke(
+    {"topic": "AI agents"},
+    callbacks=[opik_tracer],  # HIGHLIGHTED_LINE
 )
+
+print("Question:", prompt_template.format(topic="AI agents"))
+print("Answer:", answer.strip())

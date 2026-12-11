@@ -10,7 +10,12 @@ configure(project_name="PROJECT_NAME_PLACEHOLDER")  # HIGHLIGHTED_LINE
 
 client = google.genai.Client()
 gemini_client = track_genai(client)  # HIGHLIGHTED_LINE
+
+prompt = "In one sentence, why do AI agents need tracing?"
 response = gemini_client.models.generate_content(
-    model="gemini-2.0-flash-001", contents="Write a haiku about AI engineering."
+    model="gemini-2.0-flash-001",
+    contents=prompt,
 )
-print(response.text)
+
+print("Question:", prompt)
+print("Answer:", response.text)
