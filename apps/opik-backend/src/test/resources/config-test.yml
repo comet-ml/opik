@@ -73,6 +73,8 @@ databaseAnalytics:
   #   - failover=3
   #   - custom_http_params=max_query_size=100000000
   #  Description: query parameters that will be added to the connection string
+  #  Tests flush async inserts after 2 to 5 ms instead of config.yml's 100 to 250 ms, so a write the next request
+  #   reads does not wait out a flush window.
   queryParameters: health_check_interval=2000&compress=1&auto_discovery=true&failover=3&custom_http_params=max_query_size=100000000,async_insert_busy_timeout_max_ms=5,async_insert_busy_timeout_min_ms=2,async_insert=1,wait_for_async_insert=1,async_insert_use_adaptive_busy_timeout=1,async_insert_deduplicate=1,use_skip_indexes_if_final=1,optimize_skip_unused_shards=1,do_not_merge_across_partitions_select_final=1,distributed_product_mode=local
   #  Default: unset (the async_insert_busy_timeout_max_ms=5 carried by queryParameters above applies)
   #  Description: Optional override (ms) for async_insert_busy_timeout_max_ms. When set it is applied to the

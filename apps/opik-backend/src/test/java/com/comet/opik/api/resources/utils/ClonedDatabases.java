@@ -64,6 +64,7 @@ public class ClonedDatabases {
     /** Some classes read system logs, which this flushes within a second. Classes filter them by their own ids. */
     private static final String FAST_LOG_FLUSH_CONFIG = "clickhouse-fast-log-flush.xml";
     private static final String MYSQL_TEMPLATE = "opik_template";
+    private static final int CLONE_SUFFIX_LENGTH = 12;
     private static final String MYSQL_ADMIN = "root";
     private static final Pattern QUALIFIED_TEMPLATE = Pattern
             .compile("(?<![\\w.`])`?" + DATABASE_NAME + "`?\\.");
@@ -171,6 +172,10 @@ public class ClonedDatabases {
             return;
         }
         try (var connection = adminConnection(mysql); var statement = connection.createStatement()) {
+            // A reused container keeps the last clone of every earlier JVM
+            for (var leftover : leftoverMySqlClones(connection)) {
+                statement.execute("DROP DATABASE IF EXISTS `%s`".formatted(leftover));
+            }
             statement.execute("CREATE DATABASE IF NOT EXISTS `%s`".formatted(MYSQL_TEMPLATE));
         } catch (SQLException exception) {
             throw new IllegalStateException("Failed to create the MySQL template", exception);
@@ -182,6 +187,21 @@ public class ClonedDatabases {
             throw new IllegalStateException("Failed to migrate the MySQL template", exception);
         }
         MIGRATED_MYSQL_TEMPLATES.add(key);
+    }
+
+    private static List<String> leftoverMySqlClones(Connection connection) throws SQLException {
+        var clones = new ArrayList<String>();
+        try (var statement = connection.prepareStatement("""
+                SELECT schema_name FROM information_schema.schemata WHERE schema_name REGEXP ?
+                """)) {
+            statement.setString(1, "^%s_[a-z0-9]{%d}$".formatted(DATABASE_NAME, CLONE_SUFFIX_LENGTH));
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    clones.add(rows.getString(1));
+                }
+            }
+        }
+        return clones;
     }
 
     private static List<String> mySqlTemplateTables(Connection connection) throws SQLException {
@@ -236,6 +256,7 @@ public class ClonedDatabases {
     }
 
     private static String newDatabaseName() {
-        return DATABASE_NAME + "_" + RandomStringUtils.secure().nextAlphanumeric(12).toLowerCase(Locale.ROOT);
+        return DATABASE_NAME + "_"
+                + RandomStringUtils.secure().nextAlphanumeric(CLONE_SUFFIX_LENGTH).toLowerCase(Locale.ROOT);
     }
 }

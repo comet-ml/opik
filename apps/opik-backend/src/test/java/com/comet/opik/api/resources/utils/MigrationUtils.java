@@ -16,6 +16,7 @@ import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.yandex.clickhouse.ClickHouseConnectionImpl;
 
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +44,7 @@ public class MigrationUtils {
     }
 
     /** Migrates {@code databaseName}, the database the connection is on, which keeps its own changelog. */
-    public static void runMysqlDbMigration(java.sql.Connection connection, String databaseName) {
+    public static void runMysqlDbMigration(Connection connection, String databaseName) {
         runDbMigration(MYSQL_CHANGELOG_FILE, Map.of("STATE_DB_DATABASE_NAME", databaseName),
                 new JdbcConnection(connection));
     }
