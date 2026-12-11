@@ -6,7 +6,6 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.lang.reflect.Array;
 import java.time.Instant;
@@ -18,13 +17,11 @@ import java.util.UUID;
 
 import static com.comet.opik.domain.topics.TopicVectorsFixtures.TASK;
 import static com.comet.opik.domain.topics.TopicVectorsFixtures.traceCreatedAt;
-import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 
-/** Direct reads and writes of the tables the topic vectors tests check: topic_vectors, ai_label_status, projects. */
+/** Direct reads of the tables the topic vectors tests check, and the past-status fixture no write path can give. */
 @RequiredArgsConstructor
 public class TopicVectorsTables {
 
-    private final @NonNull TransactionTemplate template;
     private final @NonNull TransactionTemplateAsync templateAsync;
 
     /**
@@ -99,34 +96,55 @@ public class TopicVectorsTables {
                 .build();
     }
 
-    /** The project's MySQL row, which a discovery needs to keep the project's backfill row. */
-    void project(String workspaceId, UUID projectId) {
-        template.inTransaction(WRITE, handle -> handle.createUpdate(
-                "INSERT IGNORE INTO projects (id, name, workspace_id) VALUES (:id, :name, :workspaceId)")
-                .bind("id", projectId.toString())
-                .bind("name", projectId.toString())
-                .bind("workspaceId", workspaceId)
-                .execute());
-    }
-
+    /**
+     * A done status written at {@code updatedAt}. ClickHouse stamps {@code updated_at} when ai-labels writes a status,
+     * so a status of the past, which the long window and the backfill read, can't come from ai-labels' write path.
+     */
     public void insertStatusAt(String workspaceId, UUID projectId, UUID traceId, int taskVersion, Instant updatedAt) {
-        project(workspaceId, projectId);
-        execute("""
+        templateAsync.nonTransaction(connection -> Mono.from(connection.createStatement("""
                 INSERT INTO ai_label_status (workspace_id, project_id, task, trace_id, trace_created_at, task_version,
                     renderer_version, status, retryable, attempt, updated_at)
+                SETTINGS log_comment = 'topics_test:insert_status_at'
                 VALUES (:workspace_id, :project_id, :task, :trace_id, fromUnixTimestamp64Micro(:trace_created_at),
                     :task_version, 1, 'done', false, 1, fromUnixTimestamp64Micro(:updated_at))
-                """, Map.of("workspace_id", workspaceId, "project_id", projectId.toString(), "task", TASK,
-                "trace_id", traceId.toString(), "task_version", taskVersion,
-                "trace_created_at", ChronoUnit.MICROS.between(Instant.EPOCH, traceCreatedAt(traceId)),
-                "updated_at", ChronoUnit.MICROS.between(Instant.EPOCH, updatedAt)));
+                """)
+                .bind("workspace_id", workspaceId)
+                .bind("project_id", projectId.toString())
+                .bind("task", TASK)
+                .bind("trace_id", traceId.toString())
+                .bind("task_version", taskVersion)
+                .bind("trace_created_at", ChronoUnit.MICROS.between(Instant.EPOCH, traceCreatedAt(traceId)))
+                .bind("updated_at", ChronoUnit.MICROS.between(Instant.EPOCH, updatedAt))
+                .execute())
+                .flatMap(result -> Mono.from(result.getRowsUpdated())))
+                .block();
     }
 
-    void execute(String sql, Map<String, Object> parameters) {
-        templateAsync.nonTransaction(connection -> {
-            var statement = connection.createStatement(sql);
-            parameters.forEach(statement::bind);
-            return Mono.from(statement.execute()).flatMap(result -> Mono.from(result.getRowsUpdated()));
-        }).block();
+    /** Done statuses of the traces, each written at its own time, in one insert. */
+    public void insertStatusesAt(String workspaceId, UUID projectId, int taskVersion, Map<UUID, Instant> updatedAts) {
+        var traceIds = List.copyOf(updatedAts.keySet());
+        templateAsync.nonTransaction(connection -> Mono.from(connection.createStatement("""
+                INSERT INTO ai_label_status (workspace_id, project_id, task, trace_id, trace_created_at, task_version,
+                    renderer_version, status, retryable, attempt, updated_at)
+                SELECT :workspace_id, :project_id, :task, tupleElement(row, 1),
+                    fromUnixTimestamp64Micro(toInt64(tupleElement(row, 2))), :task_version, 1, 'done', false, 1,
+                    fromUnixTimestamp64Micro(toInt64(tupleElement(row, 3)))
+                FROM (SELECT arrayJoin(arrayZip(:trace_ids, :trace_created_ats, :updated_ats)) AS row)
+                SETTINGS log_comment = 'topics_test:insert_statuses_at'
+                """)
+                .bind("workspace_id", workspaceId)
+                .bind("project_id", projectId.toString())
+                .bind("task", TASK)
+                .bind("task_version", taskVersion)
+                .bind("trace_ids", traceIds.stream().map(UUID::toString).toArray(String[]::new))
+                .bind("trace_created_ats", traceIds.stream()
+                        .map(traceId -> ChronoUnit.MICROS.between(Instant.EPOCH, traceCreatedAt(traceId)))
+                        .toArray(Long[]::new))
+                .bind("updated_ats", traceIds.stream()
+                        .map(traceId -> ChronoUnit.MICROS.between(Instant.EPOCH, updatedAts.get(traceId)))
+                        .toArray(Long[]::new))
+                .execute())
+                .flatMap(result -> Mono.from(result.getRowsUpdated())))
+                .block();
     }
 }

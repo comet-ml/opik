@@ -10,26 +10,33 @@ import {
   usageRequestOf,
 } from "@/lib/model-prices";
 import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
-import CostCard, { CostLinesSkeleton, CostNote } from "./CostCard";
+import CostCard, {
+  CostLinesSkeleton,
+  CostModelTitle,
+  CostNote,
+  CostSection,
+} from "./CostCard";
 import PriceDetails from "./PriceDetails";
 
 type SpanPricesProps = {
   span: CostedSpan;
   origin: CostOrigin;
   resolution: ModelPriceResolution;
+  title: React.ReactNode;
 };
 
 const SpanPrices: React.FC<SpanPricesProps> = ({
   span,
   origin,
   resolution,
+  title,
 }) => {
   const breakdown = priceSpan(span, resolution);
   const { status, fromVersions } = breakdown.freshness;
 
   return (
     <PriceDetails
-      className="gap-3"
+      title={title}
       resolution={resolution}
       lines={breakdown.lines}
       today={breakdown.today}
@@ -75,38 +82,51 @@ const SpanCostBreakdown: React.FC<SpanCostBreakdownProps> = ({ span }) => {
     { enabled: isEstimated },
   );
 
+  const title = model ? (
+    <CostModelTitle model={model} provider={span.provider || undefined} />
+  ) : null;
+
+  const renderNote = (note: React.ReactNode) => (
+    <CostSection>
+      {title}
+      {note}
+    </CostSection>
+  );
+
   const renderBody = () => {
     if (origin.kind === "client") {
-      return (
+      return renderNote(
         <CostNote>
           Cost sent by your app; Opik didn&apos;t estimate it.
-        </CostNote>
+        </CostNote>,
       );
     }
     if (!model) {
-      return (
+      return renderNote(
         <CostNote>
           This span has no model, so there are no prices to show.
-        </CostNote>
+        </CostNote>,
       );
     }
     if (isError) {
-      return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
+      return renderNote(
+        <CostNote>Couldn&apos;t load the prices for this model.</CostNote>,
+      );
     }
     if (isPending || isRevalidating || !resolution) {
-      return <CostLinesSkeleton />;
+      return renderNote(<CostLinesSkeleton />);
     }
-    return <SpanPrices span={span} origin={origin} resolution={resolution} />;
+    return (
+      <SpanPrices
+        span={span}
+        origin={origin}
+        resolution={resolution}
+        title={title}
+      />
+    );
   };
 
-  return (
-    <CostCard
-      total={billedCostOf(span)}
-      subtitle={[model, span.provider].filter(Boolean).join(" · ")}
-    >
-      {renderBody()}
-    </CostCard>
-  );
+  return <CostCard total={billedCostOf(span)}>{renderBody()}</CostCard>;
 };
 
 export default SpanCostBreakdown;

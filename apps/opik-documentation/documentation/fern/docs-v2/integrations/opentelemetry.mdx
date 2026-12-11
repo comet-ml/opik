@@ -132,6 +132,7 @@ Opik treats a span as a root span when one of these conditions is true:
 
 - The `parentSpanId` of the span is empty.
 - The `parentSpanId` of the span is equal to its `traceId`.
+- The `parentSpanId` of the span is equal to its own `spanId`.
 
 <Warning>
   Every trace must have one root span. If all the spans of a trace have a parent, Opik stores the spans but does not
@@ -199,7 +200,9 @@ Some other rules apply:
 <Note>
   Opik puts each attribute that it does not recognize in the **Input** field of the span, with the attribute name as
   the key. If the input of your spans shows only attribute names from your framework, set `input.value` and
-  `output.value` (or the GenAI attributes) on the spans that you want to read in Opik.
+  `output.value` (or the GenAI attributes) on the spans that you want to read in Opik. Spans from
+  [agentgateway](/integrations/agentgateway), whose instrumentation scope is `agentgateway`, are the exception: Opik
+  puts their unrecognized attributes, such as the route and the listener, in the **Metadata** field.
 </Note>
 
 ## Opik-specific span attributes
@@ -215,7 +218,7 @@ the standard OpenTelemetry API on any span.
 | `opik.tags` | Adds tags to the span. On the root span, Opik also adds the tags to the trace, so you can filter your traces by tag. |
 | `opik.metadata.<key>` | Adds `<key>` to the metadata of the span. The metadata of the root span also becomes the metadata of the trace. |
 | `thread_id` | Groups traces into one conversational thread. See [Multi-turn conversations](/evaluation/evaluate_threads). |
-| `opik.trace_id`, `opik.parent_span_id`, `opik.span_id` | Attaches the span to an Opik trace and parent span that already exist. The descendants of the span in the same export request go into the same trace. See [Distributed traces](/tracing/advanced/log_distributed_traces). |
+| `opik.trace_id`, `opik.parent_span_id`, `opik.span_id` | Attaches the span to an Opik trace and parent span that already exist. The values are Opik ids, which are UUIDv7: Opik ignores any other value. The descendants of the span in the same export request go into the same trace. See [Distributed traces](/tracing/advanced/log_distributed_traces). |
 
 ### Tagging traces and spans
 
@@ -289,13 +292,20 @@ request. In that case, set the project with the `opik.project_name` attribute in
 
 Opik picks the project of each span in this order:
 
-1. The `opik.project_name` attribute of the span
-2. The `opik.project_name` attribute of the resource of the span
-3. The project of the nearest ancestor span in the same export request, from the span or its resource
-4. The `projectName` header
-5. The `Default Project`
+1. The project in the `projectName` header, when the trace of the span already lives there
+2. The `opik.project_name` attribute of the span
+3. The `opik.project_name` attribute of the resource of the span
+4. The project of the nearest ancestor span in the same export request, from the span or its resource
+5. The `projectName` header
+6. The `Default Project`
 
 Opik ignores a value longer than 150 characters.
+
+A trace already lives in the header project when an earlier export request stored spans of the same OpenTelemetry trace
+there, or when a span of the request names, with `opik.trace_id`, a trace stored there. Opik then stores all the
+request's spans of that trace in the header project, so that they show under it. Opik looks up no other project. When two spans of one request have the same trace id and span id, Opik never picks one of them by their order. Their
+child spans take no parent and no Opik trace from them, and take a project from them only when both name the same
+project, or both name none and have the same parent.
 
 <Warning>
   Set the project as a resource attribute, so that every span has it. Opik copies the project of an ancestor span only
