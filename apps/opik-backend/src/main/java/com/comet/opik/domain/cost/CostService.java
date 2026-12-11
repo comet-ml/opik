@@ -20,11 +20,13 @@ import java.util.Optional;
 @Slf4j
 public class CostService {
     // Usage priced although it contradicts its provider's format: shapes no format reads yet, or numbers that disagree.
-    private static final LongCounter USAGE_WARNINGS = GlobalOpenTelemetry.get().getMeter("opik.cost")
+    private static final LongCounter USAGE_WARNINGS = GlobalOpenTelemetry.get().getMeter(PriceLookupMetrics.METER)
             .counterBuilder("opik.cost.usage.warnings")
             .setDescription("Span usage priced despite not matching its provider's usage format (tagged by type)")
             .build();
     private static final AttributeKey<String> WARNING_TYPE_KEY = AttributeKey.stringKey("type");
+    private static final PriceLookupMetrics PRICE_LOOKUPS = new PriceLookupMetrics(
+            GlobalOpenTelemetry.get().getMeter(PriceLookupMetrics.METER));
     private static final ModelPrice DEFAULT_COST = ModelPrice.empty();
 
     @Builder(toBuilder = true)
@@ -67,7 +69,7 @@ public class CostService {
             @Nullable Map<String, Integer> usage, PriceLayers layers) {
         try {
             Optional<String> resolvedProvider = ProviderRegistry.resolve(provider, modelName);
-            Optional<ModelPriceResolver.PriceMatch> match = ModelPriceResolver.resolveForProvider(modelName,
+            Optional<ModelPriceResolver.PriceMatch> match = PRICE_LOOKUPS.resolveForProvider(modelName,
                     resolvedProvider, layers);
             ModelPrice modelPrice = match.map(ModelPriceResolver.PriceMatch::price).orElse(DEFAULT_COST);
             SpanUsage spanUsage = SpanUsageFactory.create(resolvedProvider.orElse(null), usage);

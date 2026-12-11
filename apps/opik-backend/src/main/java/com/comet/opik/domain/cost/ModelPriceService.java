@@ -70,7 +70,7 @@ public interface ModelPriceService {
 @Slf4j
 class ModelPriceServiceImpl implements ModelPriceService {
 
-    private static final LongCounter LOAD_FAILURES = GlobalOpenTelemetry.get().getMeter("opik.cost")
+    private static final LongCounter LOAD_FAILURES = GlobalOpenTelemetry.get().getMeter(PriceLookupMetrics.METER)
             .counterBuilder("opik.cost.model_prices.load_failures_total")
             .setDescription("""
                     Model price lookups (span writes and LLM-as-judge spend limits) that used built-in prices \
@@ -95,6 +95,8 @@ class ModelPriceServiceImpl implements ModelPriceService {
         this.store = new ModelPriceStore(idGenerator::generateId);
         this.loadTimeout = config.getLoadTimeout().toJavaDuration();
         this.loadQueryTimeoutSeconds = queryTimeoutSeconds(loadTimeout);
+        PriceLookupMetrics.publishGauges(GlobalOpenTelemetry.get().getMeter(PriceLookupMetrics.METER),
+                featureFlags::isModelPricesEnabled);
     }
 
     // JDBC takes whole seconds and reads 0 as no timeout, so a load timeout under a second rounds up to one

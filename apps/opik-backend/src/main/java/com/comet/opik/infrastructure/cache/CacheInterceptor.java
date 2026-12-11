@@ -5,10 +5,13 @@ import com.comet.opik.utils.TypeReferenceUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.type.TypeFactory;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.metrics.LongCounter;
+import io.opentelemetry.api.metrics.Meter;
 import io.vavr.CheckedFunction2;
 import jakarta.inject.Provider;
 import lombok.NonNull;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
@@ -22,19 +25,44 @@ import java.lang.reflect.Parameter;
 import java.lang.reflect.Type;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
 @Slf4j
-@RequiredArgsConstructor
 public class CacheInterceptor implements MethodInterceptor {
+
+    static final String LOOKUPS = "opik.cache.lookups";
+    static final AttributeKey<String> CACHE = AttributeKey.stringKey("cache");
+    static final AttributeKey<String> RESULT = AttributeKey.stringKey("result");
+
+    enum Result {
+        HIT,
+        MISS,
+        ERROR
+    }
 
     private final @NonNull Provider<CacheManager> cacheManager;
     private final @NonNull CacheConfiguration cacheConfiguration;
+    private final @NonNull LongCounter lookups;
+    private final Map<String, Map<Result, Attributes>> lookupAttributes = new ConcurrentHashMap<>();
+
+    public CacheInterceptor(@NonNull Provider<CacheManager> cacheManager,
+            @NonNull CacheConfiguration cacheConfiguration, @NonNull Meter meter) {
+        this.cacheManager = cacheManager;
+        this.cacheConfiguration = cacheConfiguration;
+        this.lookups = meter.counterBuilder(LOOKUPS)
+                .setDescription("""
+                        @Cacheable reads by cache name and result: hit, miss (the method ran) or error (the cache \
+                        could not be read, so the method ran)""")
+                .build();
+    }
 
     @Override
     public Object invoke(MethodInvocation invocation) throws Throwable {
@@ -150,8 +178,10 @@ public class CacheInterceptor implements MethodInterceptor {
                 }
             } catch (RuntimeException exception) {
                 log.error("Error getting value synchronously from cache", exception);
-                cachedValue = null; // Treat as cache miss
+                countLookup(group, Result.ERROR);
+                return processSyncCacheMiss(invocation, key, group);
             }
+            countLookup(group, cachedValue != null ? Result.HIT : Result.MISS);
             if (cachedValue != null) {
                 return cachedValue;
             }
@@ -187,12 +217,7 @@ public class CacheInterceptor implements MethodInterceptor {
 
     private Flux<Object> getFromCacheOrCallMethod(MethodInvocation invocation, String key, String group,
             TypeReference<List<?>> collectionType) {
-        return cacheManager.get()
-                .get(key, collectionType)
-                .onErrorResume(exception -> {
-                    log.error("Error getting value from cache", exception);
-                    return Mono.empty(); // Treat as cache miss
-                })
+        return counted(cacheManager.get().get(key, collectionType), group)
                 .map(Collection.class::cast)
                 .flatMapMany(Flux::fromIterable)
                 .switchIfEmpty(processFluxCacheMiss(invocation, key, group));
@@ -203,21 +228,36 @@ public class CacheInterceptor implements MethodInterceptor {
             TypeReference typeReference = TypeReferenceUtils.forTypes(cacheable.wrapperType(),
                     cacheable.returnType());
 
-            return cacheManager.get().get(key, typeReference)
-                    .onErrorResume(exception -> {
-                        log.error("Error getting value from cache", exception);
-                        return Mono.empty(); // Treat as cache miss
-                    })
+            return counted(cacheManager.get().get(key, typeReference), group)
                     .switchIfEmpty(processCacheMiss(invocation, key, group));
         }
 
-        return cacheManager.get().get(key, cacheable.returnType())
-                .onErrorResume(exception -> {
-                    log.error("Error getting value from cache", exception);
-                    return Mono.empty(); // Treat as cache miss
-                })
+        return counted(cacheManager.get().get(key, cacheable.returnType()), group)
                 .map(Object.class::cast)
                 .switchIfEmpty(processCacheMiss(invocation, key, group));
+    }
+
+    // A read that fails is treated as a miss, so the method runs, but it's counted apart: those are cache outages.
+    private <T> Mono<T> counted(Mono<T> cacheRead, String group) {
+        return cacheRead
+                .doOnSuccess(value -> countLookup(group, value != null ? Result.HIT : Result.MISS))
+                .onErrorResume(exception -> {
+                    log.error("Error getting value from cache", exception);
+                    countLookup(group, Result.ERROR);
+                    return Mono.empty();
+                });
+    }
+
+    private void countLookup(String group, Result result) {
+        lookups.add(1, lookupAttributes.computeIfAbsent(group, CacheInterceptor::attributesOf).get(result));
+    }
+
+    private static Map<Result, Attributes> attributesOf(String group) {
+        var attributes = new EnumMap<Result, Attributes>(Result.class);
+        for (Result result : Result.values()) {
+            attributes.put(result, Attributes.of(CACHE, group, RESULT, result.name().toLowerCase(Locale.ROOT)));
+        }
+        return attributes;
     }
 
     private Object processSyncCacheMiss(MethodInvocation invocation, String key, String group) throws Throwable {
