@@ -126,20 +126,27 @@ class ModelPriceMergerTest {
         var cacheWrite = perToken(cacheWritePerMillion);
         var cacheRead = perToken(cacheReadPerMillion);
 
+        var expected = base.toBuilder()
+                .inputPrice(input)
+                .inputAudioTokenPrice(input.multiply(inputAudioRatio))
+                .inputImageTokenPrice(input.multiply(inputImageRatio))
+                .outputPrice(output)
+                .outputReasoningTokenPrice(output.multiply(outputReasoningRatio))
+                .outputAudioTokenPrice(output.multiply(outputAudioRatio))
+                .outputImageTokenPrice(output.multiply(outputImageRatio))
+                .cacheReadInputTokenPrice(cacheRead)
+                .cacheReadInputAudioTokenPrice(cacheRead.multiply(cacheReadAudioRatio))
+                .cacheReadInputImageTokenPrice(cacheRead.multiply(cacheReadImageRatio))
+                .cacheCreationInputTokenPrice(cacheWrite)
+                .cacheCreationInputTokenPriceAbove1hr(cacheWrite.multiply(oneHourWriteRatio))
+                .build();
+
         ModelPrice merged = ModelPriceMerger.merge(base, row);
 
-        assertThat(merged.inputAudioTokenPrice()).isEqualByComparingTo(input.multiply(inputAudioRatio));
-        assertThat(merged.outputReasoningTokenPrice()).isEqualByComparingTo(output.multiply(outputReasoningRatio));
-        assertThat(merged.outputAudioTokenPrice()).isEqualByComparingTo(output.multiply(outputAudioRatio));
-        assertThat(merged.inputImageTokenPrice()).isEqualByComparingTo(input.multiply(inputImageRatio));
-        assertThat(merged.outputImageTokenPrice()).isEqualByComparingTo(output.multiply(outputImageRatio));
-        assertThat(merged.cacheReadInputAudioTokenPrice())
-                .isEqualByComparingTo(cacheRead.multiply(cacheReadAudioRatio));
-        assertThat(merged.cacheReadInputImageTokenPrice())
-                .isEqualByComparingTo(cacheRead.multiply(cacheReadImageRatio));
-        assertThat(merged.cacheCreationInputTokenPrice()).isEqualByComparingTo(cacheWrite);
-        assertThat(merged.cacheCreationInputTokenPriceAbove1hr())
-                .isEqualByComparingTo(cacheWrite.multiply(oneHourWriteRatio));
+        assertThat(merged)
+                .usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                .isEqualTo(expected);
     }
 
     @Test

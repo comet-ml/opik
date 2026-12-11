@@ -238,6 +238,11 @@ public final class UsageCases {
                         openAi("responses").promptTokens(1000).cachedTokens(200).audioPromptTokens(300)
                                 .cachedAudioTokens(50).imagePromptTokens(100).cachedImageTokens(20)
                                 .completionTokens(300).audioCompletionTokens(40).imageCompletionTokens(60).build()),
+                new UsageCase("OpenAI through OpenInference with the semconv audio counts", "openai",
+                        usage("llm.token_count.prompt", 800, "llm.token_count.completion", 200,
+                                "gen_ai.usage.audio.input_tokens", 300, "gen_ai.usage.audio.output_tokens", 40),
+                        openAi("openinference").promptTokens(800).audioPromptTokens(300).completionTokens(200)
+                                .audioCompletionTokens(40).build()),
                 new UsageCase("DeepSeek cache hits", "deepseek",
                         usage("prompt_tokens", 12000, "completion_tokens", 500, "total_tokens", 12500,
                                 "prompt_cache_hit_tokens", 10000, "prompt_cache_miss_tokens", 2000),

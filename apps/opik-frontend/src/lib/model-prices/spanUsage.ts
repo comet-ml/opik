@@ -119,6 +119,22 @@ const SEMCONV_IMAGE = [
   "image.output_tokens",
 ];
 
+interface ModalityNames {
+  audio: string[];
+  image: string[];
+}
+
+const ALL_MODALITIES: ModalityNames = {
+  audio: SEMCONV_AUDIO,
+  image: SEMCONV_IMAGE,
+};
+
+// Bedrock has rates for neither image output nor cached modalities.
+const BEDROCK_MODALITIES: ModalityNames = {
+  audio: ["audio.input_tokens", "audio.output_tokens"],
+  image: ["image.input_tokens"],
+};
+
 const toLiteLlmName = (name: string) => {
   const normalized = name.trim().toLowerCase();
   return LITELLM_NAME_BY_ALIAS[normalized] ?? normalized;
@@ -265,10 +281,13 @@ const usageKeysOf = (original: OriginalUsage): UsageKeys => {
 };
 
 // The backend bills these at the modality's own rates, which the price explanation doesn't return.
-const modalityHints = (keys: UsageKeys): UsageHint[] => {
+const modalityHints = (
+  keys: UsageKeys,
+  names: ModalityNames = ALL_MODALITIES,
+): UsageHint[] => {
   const hints: UsageHint[] = [];
-  if (SEMCONV_AUDIO.some((name) => keys.get(name) > 0)) hints.push("audio");
-  if (SEMCONV_IMAGE.some((name) => keys.get(name) > 0)) hints.push("image");
+  if (names.audio.some((name) => keys.get(name) > 0)) hints.push("audio");
+  if (names.image.some((name) => keys.get(name) > 0)) hints.push("image");
   return hints;
 };
 
@@ -841,16 +860,22 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
 ];
 
 // The backend reads the semconv per-modality counts next to every variant of these formats.
-const withModalityHints = (variants: InputVariant[]): InputVariant[] =>
+const withModalityHints = (
+  names: ModalityNames,
+  variants: InputVariant[],
+): InputVariant[] =>
   variants.map((variant) => ({
     matches: variant.matches,
     read: (input) => {
       const read = variant.read(input);
-      return { ...read, hints: [...modalityHints(input.keys), ...read.hints] };
+      return {
+        ...read,
+        hints: [...modalityHints(input.keys, names), ...read.hints],
+      };
     },
   }));
 
-const BEDROCK_VARIANTS: InputVariant[] = withModalityHints([
+const BEDROCK_VARIANTS: InputVariant[] = withModalityHints(BEDROCK_MODALITIES, [
   // Checked first: it shares input_tokens with Converse but counts the cache inside it.
   {
     matches: (keys) =>
@@ -997,7 +1022,7 @@ const geminiWithReasoning = (
   });
 };
 
-const GEMINI_VARIANTS: InputVariant[] = withModalityHints([
+const GEMINI_VARIANTS: InputVariant[] = withModalityHints(ALL_MODALITIES, [
   {
     matches: (keys) =>
       keys.has("prompt_token_count") || keys.has("candidates_token_count"),

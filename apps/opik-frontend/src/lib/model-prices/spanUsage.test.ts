@@ -637,6 +637,26 @@ describe("readSpanUsage", () => {
     },
   );
 
+  it("flags only the modalities Bedrock has rates for", () => {
+    expect(
+      readSpanUsage(
+        usage(
+          "prompt_tokens",
+          1000,
+          "completion_tokens",
+          300,
+          "audio.cache_read.input_tokens",
+          50,
+          "image.cache_read.input_tokens",
+          20,
+          "image.output_tokens",
+          60,
+        ),
+        "bedrock",
+      ).hints,
+    ).toEqual([]);
+  });
+
   it("ignores values that aren't numbers", () => {
     expect(
       readSpanUsage({ prompt_tokens: "12", completion_tokens: 3 }, "openai")

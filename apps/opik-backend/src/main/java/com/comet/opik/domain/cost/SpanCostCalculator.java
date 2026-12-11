@@ -85,6 +85,7 @@ class SpanCostCalculator {
         BigDecimal outputPrice = modelPrice.effectiveOutputPrice(tierBasis);
         BigDecimal cacheReadPrice = modelPrice.effectiveCacheReadInputTokenPrice(tierBasis);
         long cachedTokens = Math.min(usage.cachedContentTokenCount(), promptTokens);
+        // Without a modality cache-read rate, cached modality tokens bill at the cache-read rate, as LiteLLM does.
         long cachedAudioTokens = partAtOwnRate(modelPrice.cacheReadInputAudioTokenPrice(),
                 usage.cachedAudioTokenCount(), cachedTokens);
         long cachedImageTokens = partAtOwnRate(modelPrice.cacheReadInputImageTokenPrice(),
@@ -127,20 +128,19 @@ class SpanCostCalculator {
         // Audio, image and reasoning are subsets of the prompt and completion, split out only when they have a rate of
         // their own; otherwise they bill as text. The cached part of each modality comes out of the cache the same way.
         BigDecimal cacheReadPrice = modelPrice.effectiveCacheReadInputTokenPrice(tierBasis);
+        // Without a modality cache-read rate, cached modality tokens bill at the cache-read rate, as LiteLLM does.
         long cachedAudioTokens = partAtOwnRate(modelPrice.cacheReadInputAudioTokenPrice(), usage.cachedAudioTokens(),
                 usage.cachedTokens());
         long cachedImageTokens = partAtOwnRate(modelPrice.cacheReadInputImageTokenPrice(), usage.cachedImageTokens(),
                 usage.cachedTokens() - cachedAudioTokens);
-        long audioPromptTokens = isPositive(modelPrice.inputAudioTokenPrice())
-                ? uncached(usage.audioPromptTokens(), usage.cachedAudioTokens())
-                : 0;
-        long imagePromptTokens = isPositive(modelPrice.inputImageTokenPrice())
-                ? uncached(usage.imagePromptTokens(), usage.cachedImageTokens())
-                : 0;
+        long uncachedTokens = usage.promptTokens() - usage.cachedTokens() - usage.cacheWriteTokens();
+        long audioPromptTokens = partAtOwnRate(modelPrice.inputAudioTokenPrice(),
+                uncached(usage.audioPromptTokens(), usage.cachedAudioTokens()), uncachedTokens);
+        long imagePromptTokens = partAtOwnRate(modelPrice.inputImageTokenPrice(),
+                uncached(usage.imagePromptTokens(), usage.cachedImageTokens()), uncachedTokens - audioPromptTokens);
         // A reported text count is used as sent, so a negative one (corrupt input) is clamped like a derived one.
         long textPromptTokens = Math.max(0, Optional.ofNullable(usage.textPromptTokens())
-                .orElse(usage.promptTokens() - usage.cachedTokens() - usage.cacheWriteTokens() - audioPromptTokens
-                        - imagePromptTokens));
+                .orElse(uncachedTokens - audioPromptTokens - imagePromptTokens));
         long audioCompletionTokens = isPositive(modelPrice.outputAudioTokenPrice())
                 ? usage.audioCompletionTokens()
                 : 0;

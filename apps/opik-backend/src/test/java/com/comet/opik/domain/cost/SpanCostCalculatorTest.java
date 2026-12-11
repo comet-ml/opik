@@ -666,6 +666,23 @@ class SpanCostCalculatorTest {
                                     "image.cache_read.input_tokens", 20, "audio.output_tokens", 40,
                                     "image.output_tokens", 500),
                             "39.31"),
+                    // Image input above the prompt outside the cache is capped: 1,000 * 0.03 + 100 * 0.02
+                    Arguments.of("image input above the prompt is capped", "openai", MODALITY_PRICES,
+                            spanUsage("openai", "prompt_tokens", 1000, "completion_tokens", 100,
+                                    "image.input_tokens", 5000),
+                            "32.00"),
+                    // Image gets what audio leaves of the 800 uncached tokens: 700 * 0.05 + 100 * 0.03 + 200 * 0.005
+                    // + 100 * 0.02
+                    Arguments.of("audio and image input above the prompt are capped", "openai", MODALITY_PRICES,
+                            spanUsage("openai", "prompt_tokens", 1000, "completion_tokens", 100,
+                                    "cache_read.input_tokens", 200, "audio.input_tokens", 700,
+                                    "image.input_tokens", 500),
+                            "41.00"),
+                    Arguments.of("audio and image input above the prompt are capped", "gemini", MODALITY_PRICES,
+                            spanUsage("gemini", "prompt_tokens", 1000, "completion_tokens", 100,
+                                    "cache_read.input_tokens", 200, "audio.input_tokens", 700,
+                                    "image.input_tokens", 500),
+                            "41.00"),
                     // Each modality rate keeps its base ratio to the tier's rate it's part of: 186,700 * 0.02
                     // + 2,500 * 0.1 + 800 * 0.06 + 19,300 * 0.01 + 500 * 0.008 + 200 * 0.006 + 200 * 0.03
                     // + 40 * 0.12 + 60 * 0.09
