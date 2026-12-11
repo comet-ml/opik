@@ -29,7 +29,7 @@ The **Dashboards** page of a project lists its dashboards. Click a name to open 
 
 ### Project overview
 
-Every project has a **Project overview** dashboard, pinned in the sidebar. It has three sections:
+Every project comes with a **Project overview** dashboard, pinned in the sidebar by default. It has three sections:
 
 - **At a glance:** trace count, error count, p50 and p99 latency, and total estimated cost.
 - **Volume, latency & cost:** trace volume, trace duration, and estimated cost over time.
@@ -77,10 +77,9 @@ On an open dashboard, the name and description are in the header, and the dashbo
 
 Pin the dashboards you open most, and they appear under **Dashboards** in the sidebar:
 
-- Click the pin icon in a row of the **Dashboards** page, or click **Unpinned** next to the title of an open dashboard. Click again to unpin.
+- Click the pin icon in a row of the **Dashboards** page, or click **Unpinned** next to the title of an open dashboard; it changes to **Pinned**. Click it again to unpin.
 - The sidebar shows the first three pinned dashboards. Click **Show all** to see the rest.
 - When the sidebar is collapsed, hover the **Dashboards** icon to see the pinned dashboards.
-- Hover **Dashboards** in the sidebar and click **+** to create a dashboard.
 
 <Frame>
   <img src="/img/production/dashboard_sidebar_pins.png" alt="Three pinned dashboards under Dashboards in the project sidebar" />
@@ -121,14 +120,14 @@ To track experiments over time or build your own charts, add experiment widgets 
   <img src="/img/production/dashboard_add_widget_editor.png" alt="The settings of a trace line chart, with the widget preview at the top" />
 </Frame>
 
-To change a widget later, open its **...** menu and click **Edit widget**. The panel opens on its settings. For line, bar, and radar charts, the **Visualization** picker at the bottom switches the chart type.
+To change a widget later, open its **...** menu and click **Edit widget**. The panel opens on its settings: change them and click **Save changes**. For line, bar, and radar charts, the **Visualization** picker at the bottom switches the chart type.
 
 <Frame>
   <img src="/img/production/dashboard_edit_visualization.png" alt="Editing a trace duration widget, with the Visualization picker set to Line chart" />
 </Frame>
 
 <Tip>
-  Need a chart, table, or KPI that no built-in widget covers? Click **Ask Ollie** at the top of the **Add widget** panel, or read
+  Need a chart, table, or KPI that no built-in widget covers? On Opik Cloud, click **Ask Ollie** at the top of the **Add widget** panel, or read
   [Custom widgets](/tracing/dashboards/custom_widgets).
 </Tip>
 
