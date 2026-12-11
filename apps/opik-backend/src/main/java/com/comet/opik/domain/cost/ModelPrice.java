@@ -22,6 +22,10 @@ public record ModelPrice(
         @NonNull BigDecimal audioInputCharacterPrice,
         @NonNull BigDecimal inputAudioTokenPrice,
         @NonNull BigDecimal outputAudioTokenPrice,
+        @NonNull BigDecimal inputImageTokenPrice,
+        @NonNull BigDecimal outputImageTokenPrice,
+        @NonNull BigDecimal cacheReadInputAudioTokenPrice,
+        @NonNull BigDecimal cacheReadInputImageTokenPrice,
         @NonNull BigDecimal outputReasoningTokenPrice,
         @NonNull BiFunction<ModelPrice, SpanUsage, BigDecimal> calculator,
         @NonNull List<PromptTier> promptTiers) {
@@ -38,7 +42,7 @@ public record ModelPrice(
      * of them. A rate left at {@link BigDecimal#ZERO} isn't overridden, and what replaces it depends on the rate. The
      * input, output, cache-read and five-minute write rates fall through to a lower tier that publishes them, then to
      * the base rate. The one-hour write rate falls through to a lower tier too, but without one it's the base one-hour
-     * rate scaled like the five-minute rate, and never below that five-minute rate. The reasoning and audio rates, which
+     * rate scaled like the five-minute rate, and never below that five-minute rate. The reasoning and modality rates, which
      * no tier publishes, scale with the text rates the same way ({@link SpanCostCalculator#scaledToTier}).
      */
     @Builder(toBuilder = true)
@@ -72,6 +76,10 @@ public record ModelPrice(
                 .audioInputCharacterPrice(BigDecimal.ZERO)
                 .inputAudioTokenPrice(BigDecimal.ZERO)
                 .outputAudioTokenPrice(BigDecimal.ZERO)
+                .inputImageTokenPrice(BigDecimal.ZERO)
+                .outputImageTokenPrice(BigDecimal.ZERO)
+                .cacheReadInputAudioTokenPrice(BigDecimal.ZERO)
+                .cacheReadInputImageTokenPrice(BigDecimal.ZERO)
                 .outputReasoningTokenPrice(BigDecimal.ZERO)
                 .calculator(SpanCostCalculator.DEFAULT_COST_CALCULATOR)
                 .promptTiers(List.of());

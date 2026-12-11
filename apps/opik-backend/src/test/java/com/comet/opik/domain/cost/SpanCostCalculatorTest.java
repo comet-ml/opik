@@ -597,6 +597,105 @@ class SpanCostCalculatorTest {
         }
     }
 
+    /**
+     * The semconv per-modality counts: each input count includes its cache reads, and each part comes out of its bucket
+     * only at a rate of its own. Anthropic publishes no modality rates, so its format doesn't read them.
+     */
+    @Nested
+    class SemconvModalities {
+
+        private static final ModelPrice MODALITY_PRICES = CACHE_PRICES.toBuilder()
+                .inputAudioTokenPrice(new BigDecimal("0.05"))
+                .inputImageTokenPrice(new BigDecimal("0.03"))
+                .cacheReadInputAudioTokenPrice(new BigDecimal("0.004"))
+                .cacheReadInputImageTokenPrice(new BigDecimal("0.003"))
+                .outputAudioTokenPrice(new BigDecimal("0.08"))
+                .outputImageTokenPrice(new BigDecimal("0.06"))
+                .build();
+
+        private static final Object[] MODALITY_USAGE = {"prompt_tokens", 1000, "completion_tokens", 300,
+                "total_tokens", 1300, "cache_read.input_tokens", 200, "audio.input_tokens", 300,
+                "audio.cache_read.input_tokens", 50, "image.input_tokens", 100, "image.cache_read.input_tokens", 20,
+                "audio.output_tokens", 40, "image.output_tokens", 60};
+
+        @ParameterizedTest(name = "{0} ({1})")
+        @MethodSource
+        void textGenerationCostBillsEachModalityAtItsRate(String description, String provider, ModelPrice modelPrice,
+                SpanUsage usage, String expectedCost) {
+            assertThat(textCost(modelPrice, usage)).isEqualByComparingTo(expectedCost);
+        }
+
+        static Stream<Arguments> textGenerationCostBillsEachModalityAtItsRate() {
+            var tiered = MODALITY_PRICES.toBuilder()
+                    .promptTiers(List.of(ModelPrice.PromptTier.builder()
+                            .threshold(ModelPrice.TIER_THRESHOLD_200K)
+                            .inputPrice(new BigDecimal("0.02"))
+                            .outputPrice(new BigDecimal("0.03"))
+                            .cacheCreationInputTokenPrice(BigDecimal.ZERO)
+                            .cacheReadInputTokenPrice(new BigDecimal("0.01"))
+                            .build()))
+                    .build();
+            Object[] longPrompt = {"prompt_tokens", 210_000, "completion_tokens", 300, "cache_read.input_tokens",
+                    20_000, "audio.input_tokens", 3000, "audio.cache_read.input_tokens", 500, "image.input_tokens",
+                    1000, "image.cache_read.input_tokens", 200, "audio.output_tokens", 40, "image.output_tokens", 60};
+            return Stream.of(
+                    // 470 * 0.01 + 250 * 0.05 + 80 * 0.03 + 130 * 0.005 + 50 * 0.004 + 20 * 0.003 + 200 * 0.02
+                    // + 40 * 0.08 + 60 * 0.06
+                    Arguments.of("every modality rate set", "openai", MODALITY_PRICES,
+                            spanUsage("openai", MODALITY_USAGE), "31.31"),
+                    Arguments.of("every modality rate set", "gemini", MODALITY_PRICES,
+                            spanUsage("gemini", MODALITY_USAGE), "31.31"),
+                    // Converse's cache and image output have no modality rate: 470 * 0.01 + 250 * 0.05 + 80 * 0.03
+                    // + 200 * 0.005 + 260 * 0.02 + 40 * 0.08
+                    Arguments.of("every modality rate set", "bedrock", MODALITY_PRICES,
+                            spanUsage("bedrock", MODALITY_USAGE), "29.00"),
+                    Arguments.of("no modality rates: every modality bills as text", "openai", CACHE_PRICES,
+                            spanUsage("openai", MODALITY_USAGE), "15.00"),
+                    Arguments.of("no modality rates: every modality bills as text", "gemini", CACHE_PRICES,
+                            spanUsage("gemini", MODALITY_USAGE), "15.00"),
+                    Arguments.of("no modality rates: every modality bills as text", "bedrock", CACHE_PRICES,
+                            spanUsage("bedrock", MODALITY_USAGE), "15.00"),
+                    Arguments.of("modality rates set but not read", "anthropic", MODALITY_PRICES,
+                            spanUsage("anthropic", MODALITY_USAGE), "15.00"),
+                    // Image output above what the audio leaves of the completion is capped: 4.7 + 12.5 + 2.4 + 0.65
+                    // + 0.2 + 0.06 + 40 * 0.08 + 260 * 0.06
+                    Arguments.of("a modality count above its bucket is capped", "openai", MODALITY_PRICES,
+                            spanUsage("openai", "prompt_tokens", 1000, "completion_tokens", 300,
+                                    "cache_read.input_tokens", 200, "audio.input_tokens", 300,
+                                    "audio.cache_read.input_tokens", 50, "image.input_tokens", 100,
+                                    "image.cache_read.input_tokens", 20, "audio.output_tokens", 40,
+                                    "image.output_tokens", 500),
+                            "39.31"),
+                    // Image input above the prompt outside the cache is capped: 1,000 * 0.03 + 100 * 0.02
+                    Arguments.of("image input above the prompt is capped", "openai", MODALITY_PRICES,
+                            spanUsage("openai", "prompt_tokens", 1000, "completion_tokens", 100,
+                                    "image.input_tokens", 5000),
+                            "32.00"),
+                    // Image gets what audio leaves of the 800 uncached tokens: 700 * 0.05 + 100 * 0.03 + 200 * 0.005
+                    // + 100 * 0.02
+                    Arguments.of("audio and image input above the prompt are capped", "openai", MODALITY_PRICES,
+                            spanUsage("openai", "prompt_tokens", 1000, "completion_tokens", 100,
+                                    "cache_read.input_tokens", 200, "audio.input_tokens", 700,
+                                    "image.input_tokens", 500),
+                            "41.00"),
+                    Arguments.of("audio and image input above the prompt are capped", "gemini", MODALITY_PRICES,
+                            spanUsage("gemini", "prompt_tokens", 1000, "completion_tokens", 100,
+                                    "cache_read.input_tokens", 200, "audio.input_tokens", 700,
+                                    "image.input_tokens", 500),
+                            "41.00"),
+                    // Each modality rate keeps its base ratio to the tier's rate it's part of: 186,700 * 0.02
+                    // + 2,500 * 0.1 + 800 * 0.06 + 19,300 * 0.01 + 500 * 0.008 + 200 * 0.006 + 200 * 0.03
+                    // + 40 * 0.12 + 60 * 0.09
+                    Arguments.of("modality rates above a tier", "openai", tiered, spanUsage("openai", longPrompt),
+                            "4246.40"),
+                    Arguments.of("modality rates above a tier", "gemini", tiered, spanUsage("gemini", longPrompt),
+                            "4246.40"),
+                    // 186,700 * 0.02 + 2,500 * 0.1 + 800 * 0.06 + 20,000 * 0.01 + 260 * 0.03 + 40 * 0.12
+                    Arguments.of("modality rates above a tier", "bedrock", tiered, spanUsage("bedrock", longPrompt),
+                            "4244.60"));
+        }
+    }
+
     @Nested
     class WithoutNativeUsage {
 
