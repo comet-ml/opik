@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -44,7 +43,6 @@ class OpenTelemetrySpanLinkerTest {
                 .parentSpanId(expectedChild.id())
                 .build();
         assertThat(linker.link(opikSpans)).containsExactly(expectedGrandchild, expectedChild, expectedRoot);
-        assertThat(linker.attachedOtelTraceIds()).isEqualTo(Set.of(otelTraceId));
     }
 
     @Test

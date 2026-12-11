@@ -183,6 +183,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         }
         var skippedSpanCount = skippedSpans;
         var skippedEnvironmentSpanCount = skippedEnvironmentSpans;
+        var invalidOpikIdSpanCount = parsedSpans.stream().filter(span -> span.opikIds().invalid()).count();
         var skippedResourceMetadataSpanCount = skippedResourceMetadataSpans;
 
         return Mono.deferContextual(ctx -> {
@@ -202,6 +203,12 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 log.warn(
                         "Ignored environment attributes longer than the limit, maxLength '{}', spans '{}', workspaceId '{}'",
                         OpenTelemetryMapper.ENVIRONMENT_MAX_LENGTH, skippedEnvironmentSpanCount, workspaceId);
+            }
+            if (invalidOpikIdSpanCount > 0) {
+                log.warn(
+                        "Ignored '{}', '{}' or '{}' values that are not UUIDv7, spans '{}', workspaceId '{}'",
+                        GeneralMappingRules.OPIK_TRACE_ID_ATTR, GeneralMappingRules.OPIK_SPAN_ID_ATTR,
+                        GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR, invalidOpikIdSpanCount, workspaceId);
             }
 
             return Flux.fromIterable(spansByProjectName.entrySet())
@@ -256,40 +263,16 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
 
             var links = OpenTelemetrySpanLinker.of(otelSpans);
-            if (links.invalidOverrideSpans() > 0) {
-                log.warn(
-                        "Ignored '{}', '{}' or '{}' values that are not UUIDv7, spans '{}', projectName '{}', workspaceId '{}'",
-                        GeneralMappingRules.OPIK_TRACE_ID_ATTR, GeneralMappingRules.OPIK_SPAN_ID_ATTR,
-                        GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR, links.invalidOverrideSpans(), project.name(),
-                        workspaceId);
-            }
 
             // otelTraceId -> minimum timestamp seen with that traceId
             var otelTracesAndMinTimestamp = otelSpans.stream()
                     .map(ParsedOtelSpan::span)
                     .collect(Collectors.toMap(Span::getTraceId, Span::getStartTimeUnixNano, Math::min));
 
-            // An OTel trace whose every span joins an existing Opik trace never becomes an Opik trace of its own, so
-            // it needs no mapping in Redis: its spans only take their ids from a fresh trace id.
-            var attachedTraces = links.attachedOtelTraceIds();
-            Map<ByteString, Long> mappedTraces = new HashMap<>();
-            Map<String, UUID> attachedTraceIds = new HashMap<>();
-            otelTracesAndMinTimestamp.forEach((otelTraceId, minTimestamp) -> {
-                if (attachedTraces.contains(otelTraceId)) {
-                    attachedTraceIds.put(base64OtelId(otelTraceId), OpenTelemetryMapper.convertOtelIdToUUIDv7(
-                            otelTraceId.toByteArray(), Duration.ofNanos(minTimestamp).toMillis()));
-                } else {
-                    mappedTraces.put(otelTraceId, minTimestamp);
-                }
-            });
-
-            // get or create a mapping of otel trace id -> opik trace id
-            return otelToOpikTraceIdMapper(mappedTraces, project.id(), workspaceId)
-                    .map(traceMapper -> {
-                        var traceIds = new HashMap<>(traceMapper);
-                        traceIds.putAll(attachedTraceIds);
-                        return traceIds;
-                    })
+            // get or create a mapping of otel trace id -> opik trace id. Every OTel trace keeps one, including one
+            // whose spans all join an existing Opik trace: span ids derive from the mapped trace id, so the mapping
+            // keeps a parent and a child exported in different requests on the same ids.
+            return otelToOpikTraceIdMapper(otelTracesAndMinTimestamp, project.id(), workspaceId)
                     .flatMap(traceIds -> doStoreSpans(otelSpans, links, traceIds, project.name(), integrationName));
         });
     }

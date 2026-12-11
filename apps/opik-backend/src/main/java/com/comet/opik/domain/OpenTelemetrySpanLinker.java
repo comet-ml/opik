@@ -27,18 +27,13 @@ final class OpenTelemetrySpanLinker {
     private static final int NO_PARENT = -1;
 
     private final Set<UUID> overriddenTraceIds;
-    private final Set<ByteString> attachedOtelTraceIds;
     private final int[] parentIndexes;
     private final int[] parentsFirst;
-    private final long invalidOverrideSpans;
 
-    private OpenTelemetrySpanLinker(Set<UUID> overriddenTraceIds, Set<ByteString> attachedOtelTraceIds,
-            int[] parentIndexes, int[] parentsFirst, long invalidOverrideSpans) {
+    private OpenTelemetrySpanLinker(Set<UUID> overriddenTraceIds, int[] parentIndexes, int[] parentsFirst) {
         this.overriddenTraceIds = overriddenTraceIds;
-        this.attachedOtelTraceIds = attachedOtelTraceIds;
         this.parentIndexes = parentIndexes;
         this.parentsFirst = parentsFirst;
-        this.invalidOverrideSpans = invalidOverrideSpans;
     }
 
     /**
@@ -103,19 +98,15 @@ final class OpenTelemetrySpanLinker {
     static OpenTelemetrySpanLinker of(List<ParsedOtelSpan> spans) {
         Set<UUID> overriddenTraceIds = new HashSet<>();
         boolean spanIdOverridden = false;
-        long invalidOverrideSpans = 0;
         for (var span : spans) {
             var opikIds = span.opikIds();
             if (opikIds.traceId() != null) {
                 overriddenTraceIds.add(opikIds.traceId());
             }
             spanIdOverridden |= opikIds.spanId() != null;
-            if (opikIds.invalid()) {
-                invalidOverrideSpans++;
-            }
         }
         if (overriddenTraceIds.isEmpty() && !spanIdOverridden) {
-            return new OpenTelemetrySpanLinker(Set.of(), Set.of(), null, null, invalidOverrideSpans);
+            return new OpenTelemetrySpanLinker(Set.of(), null, null);
         }
         Map<SpanKey, Integer> indexBySpanKey = HashMap.newHashMap(spans.size());
         for (int i = 0; i < spans.size(); i++) {
@@ -134,12 +125,7 @@ final class OpenTelemetrySpanLinker {
                 }
             }
         }
-        var parentsFirst = parentsFirst(parentIndexes);
-        var attachedOtelTraceIds = overriddenTraceIds.isEmpty()
-                ? Set.<ByteString>of()
-                : attachedOtelTraceIds(spans, parentIndexes, parentsFirst);
-        return new OpenTelemetrySpanLinker(overriddenTraceIds, attachedOtelTraceIds, parentIndexes, parentsFirst,
-                invalidOverrideSpans);
+        return new OpenTelemetrySpanLinker(overriddenTraceIds, parentIndexes, parentsFirst(parentIndexes));
     }
 
     /**
@@ -164,54 +150,31 @@ final class OpenTelemetrySpanLinker {
         return order;
     }
 
-    /**
-     * The OTel traces whose every span joins an existing Opik trace, by its own {@code opik.trace_id} or by an
-     * ancestor's in the batch.
-     */
-    private static Set<ByteString> attachedOtelTraceIds(List<ParsedOtelSpan> spans, int[] parentIndexes,
-            int[] parentsFirst) {
-        var attached = new boolean[spans.size()];
-        for (int index : parentsFirst) {
-            var parentIndex = parentIndexes[index];
-            attached[index] = spans.get(index).opikIds().traceId() != null
-                    || (parentIndex != NO_PARENT && attached[parentIndex]);
-        }
-        Map<ByteString, Boolean> attachedByTrace = new HashMap<>();
-        for (int i = 0; i < spans.size(); i++) {
-            attachedByTrace.merge(spans.get(i).span().getTraceId(), attached[i], Boolean::logicalAnd);
-        }
-        Set<ByteString> attachedTraces = new HashSet<>();
-        attachedByTrace.forEach((otelTraceId, allAttached) -> {
-            if (allAttached) {
-                attachedTraces.add(otelTraceId);
-            }
-        });
-        return attachedTraces;
-    }
-
     /** The valid {@code opik.trace_id} values of the batch. */
     Set<UUID> overriddenTraceIds() {
         return overriddenTraceIds;
-    }
-
-    /** The OTel traces whose every span joins an existing Opik trace, so they need no Opik trace id of their own. */
-    Set<ByteString> attachedOtelTraceIds() {
-        return attachedOtelTraceIds;
-    }
-
-    /** The spans that set an Opik id attribute to a value that is not a UUIDv7. */
-    long invalidOverrideSpans() {
-        return invalidOverrideSpans;
     }
 
     /**
      * The converted spans, in the same order, with each span without its own {@code opik.trace_id} moved into the
      * Opik trace of its parent in the batch, under that parent. Parents are linked before their children, so an
      * ancestor's trace reaches every descendant.
+     * <p>
+     * A child is not linked to a parent whose Opik id more than one span of the batch carries, as two spans sharing
+     * an {@code opik.span_id} can: the child of the first would become an ancestor of the second, a parent cycle that
+     * span tree builders walking down from a root would follow forever. Such a child keeps the parent its own OTel
+     * ids give it.
      */
     List<Span> link(List<Span> opikSpans) {
         if (parentIndexes == null) {
             return opikSpans;
+        }
+        Set<UUID> seenIds = HashSet.newHashSet(opikSpans.size());
+        Set<UUID> sharedIds = new HashSet<>();
+        for (var span : opikSpans) {
+            if (!seenIds.add(span.id())) {
+                sharedIds.add(span.id());
+            }
         }
         var linked = new ArrayList<>(opikSpans);
         for (int index : parentsFirst) {
@@ -221,8 +184,7 @@ final class OpenTelemetrySpanLinker {
             }
             var parent = linked.get(parentIndex);
             var span = linked.get(index);
-            // Two spans can share an opik.span_id; a span is never stored as its own parent
-            if (parent.id().equals(span.id())) {
+            if (sharedIds.contains(parent.id())) {
                 continue;
             }
             if (!parent.traceId().equals(span.traceId()) || !parent.id().equals(span.parentSpanId())) {
