@@ -19,7 +19,7 @@ public class MySQLContainerUtils {
      * session {@code time_zone} to UTC.
      */
     public static MySQLContainer newMySQLContainer(boolean reusable) {
-        return new MySQLContainer(DockerImageName.parse("mysql:8.4.2"))
+        return ContainerForks.perFork(new MySQLContainer(DockerImageName.parse("mysql:8.4.2"))
                 .withUrlParam("createDatabaseIfNotExist", "true")
                 .withUrlParam("rewriteBatchedStatements", "true")
                 .withUrlParam("connectionTimeZone", "UTC")
@@ -27,7 +27,7 @@ public class MySQLContainerUtils {
                 .withDatabaseName("opik")
                 .withPassword("opik")
                 .withUsername("opik")
-                .withReuse(reusable);
+                .withReuse(reusable));
     }
 
     public static Map<String, String> migrationParameters() {

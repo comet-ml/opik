@@ -1,9 +1,9 @@
 package com.comet.opik.infrastructure;
 
 import com.comet.opik.api.Trace;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -33,12 +33,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
-import org.testcontainers.utility.MountableFile;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -65,6 +61,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.comet.opik.infrastructure.FilterUtils.ANALYTICS_DELETE_BATCH_SIZE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -128,9 +125,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>The transient post-EXCHANGE/pre-wrap window is not covered separately, and needs no coverage: the pruning
  * predicate is identical in both, since {@code traces_local} is the same physical table under a different name.
  *
- * <p>Dedicated, non-reused ClickHouse and ZooKeeper containers are required because the setup destructively renames the
- * live {@code traces} table — the EXCHANGE swaps it, and the wrap then renames it to {@code traces_local} — so a reused
- * container would corrupt other suites and reruns.
+ * <p>A ClickHouse database of its own ({@link ClonedDatabases}) is required because the setup destructively renames
+ * the live {@code traces} table: the EXCHANGE swaps it, and the wrap then renames it to {@code traces_local}.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
@@ -343,16 +339,7 @@ class TracesPartitionPruningMutationTest {
      */
     private static final String FAST_LOG_FLUSH_CONFIG = "clickhouse-fast-log-flush.xml";
 
-    // Dedicated, non-reused ClickHouse + ZooKeeper on their own network: the EXCHANGE destructively swaps `traces`, so a
-    // shared/reused container would corrupt other suites and reruns. Redis/MySQL are only read, so the shared ones are
-    // fine.
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer)
-            .withCopyFileToContainer(MountableFile.forClasspathResource(FAST_LOG_FLUSH_CONFIG),
-                    "/etc/clickhouse-server/config.d/" + FAST_LOG_FLUSH_CONFIG);
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -372,13 +359,9 @@ class TracesPartitionPruningMutationTest {
     private final TransactionTemplateAsync template;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer)
-                .join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
-        template = TransactionTemplateAsync.create(ClickHouseContainerUtils
-                .newDatabaseAnalyticsFactory(clickHouseContainer, ClickHouseContainerUtils.DATABASE_NAME)
+        template = TransactionTemplateAsync.create(clickHouseContainer.analyticsFactory()
                 .build());
         ensurePartitionedSuccessorUnderTraces();
         ensureDistributedWrap();
@@ -419,9 +402,8 @@ class TracesPartitionPruningMutationTest {
     private TestDropwizardAppExtension newApp() {
         return TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
-                        .databaseAnalyticsFactory(ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                                clickHouseContainer, ClickHouseContainerUtils.DATABASE_NAME))
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
+                        .databaseAnalyticsFactory(clickHouseContainer.analyticsFactory())
                         .redisUrl(redisContainer.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
                         .customConfigs(List.of(
@@ -447,9 +429,6 @@ class TracesPartitionPruningMutationTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     /** A UUIDv7 in the given week, minted mid-week so the partition assertion exercises the map back to Monday. */
@@ -681,7 +660,7 @@ class TracesPartitionPruningMutationTest {
         if (engineFull.startsWith("Distributed")) {
             assertThat(engineFull)
                     .as("`traces` is already Distributed but not over this database's traces_local: %s", engineFull)
-                    .contains("'" + ClickHouseContainerUtils.DATABASE_NAME + "'")
+                    .contains("'" + clickHouseContainer.database() + "'")
                     .contains("'traces_local'");
             return;
         }
@@ -691,7 +670,7 @@ class TracesPartitionPruningMutationTest {
         execute("DROP TABLE IF EXISTS traces_dist ON CLUSTER '{cluster}' SYNC", _ -> {
         });
         execute(TemplateUtils.newST(CREATE_DISTRIBUTED_WRAPPER)
-                .add("database", ClickHouseContainerUtils.DATABASE_NAME)
+                .add("database", clickHouseContainer.database())
                 .render(), _ -> {
                 });
         execute("""

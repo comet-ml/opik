@@ -2,11 +2,11 @@ package com.comet.opik.api.resources.v1.jobs;
 
 import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.api.resources.utils.LogCaptureUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
-import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
@@ -27,7 +27,6 @@ import com.comet.opik.domain.topics.TopicsMetricsReader;
 import com.comet.opik.domain.topics.TopicsNightlyFixture;
 import com.comet.opik.domain.topics.TopicsRunPlanner;
 import com.comet.opik.domain.topics.TopicsRunsTestSupport;
-import com.comet.opik.domain.topics.TopicsTestContainers;
 import com.comet.opik.domain.topics.TopicsTestData;
 import com.comet.opik.domain.topics.TraceTopic;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
@@ -69,9 +68,7 @@ import org.quartz.SchedulerException;
 import org.quartz.SimpleTrigger;
 import org.quartz.Trigger;
 import org.quartz.impl.matchers.GroupMatcher;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
+import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -96,7 +93,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.POST_CUTOVER_TRACES;
 import static com.comet.opik.domain.topics.TopicsMetricsReader.sum;
 import static com.comet.opik.domain.topics.TopicsRunsTestSupport.WAIT;
 import static com.comet.opik.domain.topics.TopicsRunsTestSupport.assertConflict;
@@ -148,11 +145,8 @@ class TopicsDiscoveryJobTest {
 
     private final InMemoryMetricReader metricReader = InMemoryMetricReader.create();
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
-    private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer(false);
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeper = ClickHouseContainerUtils.newZookeeperContainer(false, network);
-    private final ClickHouseContainer clickHouse = ClickHouseContainerUtils.newClickHouseContainer(false, network,
-            zookeeper);
+    private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer();
+    private final ClickHouseClone clickHouse = ClonedDatabases.newClickHouseDatabase(POST_CUTOVER_TRACES);
     private final HeldAnswer heldAnswer = new HeldAnswer();
     private final WireMockServer wireMock;
 
@@ -162,12 +156,11 @@ class TopicsDiscoveryJobTest {
     {
         wireMock = new WireMockServer(wireMockConfig().dynamicPort().extensions(heldAnswer));
         wireMock.start();
-        TopicsTestContainers.startAndMigrate(redis, mysql, clickHouse, PostCutoverTraces::migrate);
+        Startables.deepStart(redis, mysql).join();
 
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
-                .jdbcUrl(mysql.getJdbcUrl())
-                .databaseAnalyticsFactory(ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouse,
-                        DATABASE_NAME))
+                .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysql))
+                .databaseAnalyticsFactory(clickHouse.analyticsFactory())
                 .runtimeInfo(new WireMockRuntimeInfo(wireMock))
                 .redisUrl(redis.getRedisURI())
                 .modules(List.of(TopicsMetricsReader.module(metricReader)))
@@ -242,10 +235,6 @@ class TopicsDiscoveryJobTest {
     @AfterAll
     void afterAll() {
         wireMock.stop();
-        clickHouse.stop();
-        zookeeper.stop();
-        mysql.stop();
-        network.close();
     }
 
     @BeforeEach

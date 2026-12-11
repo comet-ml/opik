@@ -7,9 +7,9 @@ import com.comet.opik.api.DatasetItemSource;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.TraceBatchUpdate;
 import com.comet.opik.api.TraceUpdate;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -43,12 +43,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
-import org.testcontainers.utility.MountableFile;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
@@ -73,7 +69,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -100,8 +96,9 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
  *
  * <p>The legacy table, where a far-future id is filed under a wrapped week, is {@link TracesReadPathWeekBoundTest}'s.
  *
- * <p>A dedicated, non-reused ClickHouse, because the EXCHANGE renames the live {@code traces}; it carries
- * {@code clickhouse-fast-log-flush.xml} so the statement reads can poll {@code system.query_log}.
+ * <p>A ClickHouse database of its own ({@link ClonedDatabases}), because the EXCHANGE renames the live
+ * {@code traces}. Its server flushes system logs within a second, so the statement reads can poll
+ * {@code system.query_log}.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
@@ -152,17 +149,8 @@ class TracesReadPathPartitionPruningTest {
     /** The query name of the statement {@link #assertNoStatementFor} awaits before it looks for an absent one. */
     private static final String QUERY_LOG_MARKER = "query_log_marker";
 
-    private static final String PARTITION_PREFIX = "%s.traces.".formatted(DATABASE_NAME);
-
-    private static final String FAST_LOG_FLUSH_CONFIG = "clickhouse-fast-log-flush.xml";
-
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer)
-            .withCopyFileToContainer(MountableFile.forClasspathResource(FAST_LOG_FLUSH_CONFIG),
-                    "/etc/clickhouse-server/config.d/%s".formatted(FAST_LOG_FLUSH_CONFIG));
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
+    private final String partitionPrefix = "%s.traces.".formatted(clickHouseContainer.database());
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -174,16 +162,13 @@ class TracesReadPathPartitionPruningTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer).join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                clickHouseContainer, DATABASE_NAME);
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
+        var databaseAnalyticsFactory = clickHouseContainer.analyticsFactory();
         installPartitionedSuccessorUnderTraces(databaseAnalyticsFactory);
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(redisContainer.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
@@ -226,9 +211,6 @@ class TracesReadPathPartitionPruningTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     /** Each trigger reaches its site for a trace created at the given {@code id_at}, and returns the id it names. */
@@ -566,7 +548,7 @@ class TracesReadPathPartitionPruningTest {
                 .until(() -> partitionsReadOrNull(queryName, mentionedId), Objects::nonNull);
         return Arrays.stream(partitions.split(","))
                 .filter(partition -> !partition.isEmpty())
-                .map(partition -> partition.substring(PARTITION_PREFIX.length()))
+                .map(partition -> partition.substring(partitionPrefix.length()))
                 .collect(Collectors.toSet());
     }
 
@@ -593,7 +575,7 @@ class TracesReadPathPartitionPruningTest {
     private String partitionsReadOrNull(String queryName, UUID mentionedId) {
         return template.nonTransaction(connection -> Mono.from(connection
                 .createStatement(TRACES_PARTITIONS_READ)
-                .bind("prefix", PARTITION_PREFIX)
+                .bind("prefix", partitionPrefix)
                 .bind("op", queryName)
                 .bind("mentioned_id", mentionedId.toString())
                 .execute())

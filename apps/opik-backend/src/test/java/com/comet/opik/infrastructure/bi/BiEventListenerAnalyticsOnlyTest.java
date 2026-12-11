@@ -2,9 +2,9 @@ package com.comet.opik.infrastructure.bi;
 
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -24,9 +24,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -38,7 +35,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
 import static com.comet.opik.infrastructure.bi.DailyUsageReportJobTest.SUCCESS_RESPONSE;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -56,12 +53,8 @@ class BiEventListenerAnalyticsOnlyTest {
             PodamUtils.getIntegerInRange(1, 99), PodamUtils.getIntegerInRange(1, 99));
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
-    private final Network network = Network.newNetwork();
-    private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer(false);
-    private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer CLICKHOUSE = ClickHouseContainerUtils.newClickHouseContainer(false, network,
-            ZOOKEEPER_CONTAINER);
+    private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
+    private final ClickHouseClone CLICKHOUSE = ClonedDatabases.newClickHouseDatabase(MIGRATED);
 
     private final WireMockUtils.WireMockRuntime wireMock;
 
@@ -69,15 +62,11 @@ class BiEventListenerAnalyticsOnlyTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(REDIS, MYSQL, CLICKHOUSE).join();
+        Startables.deepStart(REDIS, MYSQL).join();
 
         wireMock = WireMockUtils.startWireMock();
 
-        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                CLICKHOUSE, DATABASE_NAME);
-
-        MigrationUtils.runMysqlDbMigration(MYSQL);
-        MigrationUtils.runClickhouseDbMigration(CLICKHOUSE);
+        var databaseAnalyticsFactory = CLICKHOUSE.analyticsFactory();
 
         mockAnyEventResponse(wireMock.server());
 
@@ -86,7 +75,7 @@ class BiEventListenerAnalyticsOnlyTest {
         // analytics event should flow; the opik_os_* BI event must remain gated off.
         app = newTestDropwizardAppExtension(
                 TestDropwizardAppExtensionUtils.AppContextConfig.builder()
-                        .jdbcUrl(MYSQL.getJdbcUrl())
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(MYSQL))
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(REDIS.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
@@ -115,11 +104,7 @@ class BiEventListenerAnalyticsOnlyTest {
 
     @AfterAll
     void tearDownAll() {
-        MYSQL.stop();
         wireMock.server().stop();
-        CLICKHOUSE.stop();
-        ZOOKEEPER_CONTAINER.stop();
-        network.close();
     }
 
     private void mockTargetWorkspace(String apiKey, String workspaceName, String workspaceId) {

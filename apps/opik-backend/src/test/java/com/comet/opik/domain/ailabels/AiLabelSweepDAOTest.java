@@ -1,7 +1,8 @@
 package com.comet.opik.domain.ailabels;
 
 import com.comet.opik.api.Source;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
@@ -20,10 +21,6 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
-import org.testcontainers.lifecycle.Startables;
 
 import java.sql.Connection;
 import java.time.Instant;
@@ -35,7 +32,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.POST_CUTOVER_TRACES;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -48,34 +45,24 @@ class AiLabelSweepDAOTest {
     private static final String PRODUCTION_QUERY_PARAMETERS = "custom_http_params=max_query_size=100000000";
     private static final SweepTask SUMMARY = new SweepTask("summary", List.of(1), List.of(LONG_AGO));
 
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeper = ClickHouseContainerUtils.newZookeeperContainer(false, network);
-    private final ClickHouseContainer clickHouse = ClickHouseContainerUtils.newClickHouseContainer(false, network,
-            zookeeper);
+    private final ClickHouseClone clickHouse = ClonedDatabases.newClickHouseDatabase(POST_CUTOVER_TRACES);
 
     private ConnectionFactory connectionFactory;
     private Connection connection;
 
-    {
-        Startables.deepStart(zookeeper, clickHouse).join();
-    }
-
     @BeforeAll
     void beforeAll() throws Exception {
-        PostCutoverTraces.migrate(clickHouse);
-        var factory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouse, DATABASE_NAME);
+        var factory = clickHouse.analyticsFactory();
         // The driver inlines bound arrays into the SQL text, so a bucket's workspace list counts toward
         // max_query_size. Production raises it on the connection (config.yml queryParameters); so does this test.
         factory.setQueryParameters(PRODUCTION_QUERY_PARAMETERS);
         connectionFactory = factory.build();
-        connection = clickHouse.createConnection("");
+        connection = clickHouse.container().createConnection("");
     }
 
     @AfterAll
     void afterAll() throws Exception {
         connection.close();
-        clickHouse.stop();
-        zookeeper.stop();
     }
 
     @Nested
@@ -396,6 +383,7 @@ class AiLabelSweepDAOTest {
     private TraceFixture.TraceFixtureBuilder trace(String workspaceId) {
         return TraceFixture.builder()
                 .connection(connection)
+                .database(clickHouse.database())
                 .workspaceId(workspaceId)
                 .projectId(ID_GENERATOR.generateId())
                 .id(ID_GENERATOR.generateId());
@@ -415,8 +403,9 @@ class AiLabelSweepDAOTest {
                 SELECT '%s', '%s', '%s', '%s', created_at, %d, %d, '%s', %b, %d, '%s', now64(6) - toIntervalSecond(%d)
                 FROM %s.%s WHERE id = '%s' LIMIT 1
                 """
-                .formatted(DATABASE_NAME, trace.workspaceId(), trace.projectId(), task, trace.id(), taskVersion,
-                        rendererVersion, status, retryable, attempt, errorCode, updatedSecondsAgo, DATABASE_NAME,
+                .formatted(clickHouse.database(), trace.workspaceId(), trace.projectId(), task, trace.id(), taskVersion,
+                        rendererVersion, status, retryable, attempt, errorCode, updatedSecondsAgo,
+                        clickHouse.database(),
                         PostCutoverTraces.SHARD, trace.id()));
     }
 
@@ -429,7 +418,7 @@ class AiLabelSweepDAOTest {
     }
 
     @Builder(toBuilder = true)
-    private record TraceFixture(Connection connection, String workspaceId, UUID projectId, UUID id,
+    private record TraceFixture(Connection connection, String database, String workspaceId, UUID projectId, UUID id,
             long createdSecondsAgo,
             long lastUpdatedSecondsAgo,
             boolean open,
@@ -450,7 +439,7 @@ class AiLabelSweepDAOTest {
                         last_updated_at, is_deleted, source)
                     VALUES ('%s', '%s', '%s', 'trace', now64(6) - toIntervalSecond(%d), %s,
                         now64(6) - toIntervalSecond(%d), now64(6) - toIntervalSecond(%d), %d, '%s')
-                    """.formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, projectId, id,
+                    """.formatted(database, PostCutoverTraces.SHARD, workspaceId, projectId, id,
                     createdSecondsAgo,
                     open
                             ? "toDateTime64(0, 6)"

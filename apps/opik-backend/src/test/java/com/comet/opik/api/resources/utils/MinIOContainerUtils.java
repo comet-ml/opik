@@ -22,7 +22,7 @@ public class MinIOContainerUtils {
     public static final String MINIO_BUCKET = "test-bucket";
 
     public static GenericContainer<?> newMinIOContainer() {
-        return new GenericContainer<>(
+        return ContainerForks.perFork(new GenericContainer<>(
                 DockerImageName.parse("docker.io/cloudpirates/image-minio:RELEASE.2025-10-15T17-29-55Z-hardened"))
                 .withExposedPorts(9000)
                 .withEnv("MINIO_ROOT_USER", MINIO_USER)
@@ -31,7 +31,7 @@ public class MinIOContainerUtils {
                         "mkdir -p /data && exec minio server /data --address :9000"))
                 .waitingFor(Wait.forHttp("/minio/health/live").forStatusCode(200)
                         .withStartupTimeout(Duration.ofSeconds(60)))
-                .withReuse(true);
+                .withReuse(true));
     }
 
     public static void setupBucketAndCredentials(String minioUrl) {

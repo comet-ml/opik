@@ -39,8 +39,8 @@ public class ClickHouseContainerUtils {
     }
 
     public static ClickHouseContainer newClickHouseContainer(boolean reusable) {
-        ClickHouseContainer container = new ClickHouseContainer(
-                DockerImageName.parse("clickhouse/clickhouse-server:26.3.62.3-alpine"))
+        ClickHouseContainer container = ContainerForks.perFork(new ClickHouseContainer(
+                DockerImageName.parse("clickhouse/clickhouse-server:26.3.62.3-alpine")))
                 .withReuse(reusable)
                 // Same server default timezone as the Helm and docker-compose deployments.
                 .withCopyFileToContainer(MountableFile.forClasspathResource("timezone.xml"),
@@ -56,7 +56,7 @@ public class ClickHouseContainerUtils {
     }
 
     public static GenericContainer<?> newZookeeperContainer(boolean reusable, Network network) {
-        var container = new GenericContainer<>(DockerImageName.parse("zookeeper:3.9.7"))
+        var container = ContainerForks.perFork(new GenericContainer<>(DockerImageName.parse("zookeeper:3.9.7")))
                 .withExposedPorts(2181)
                 .withNetworkAliases("zookeeper")
                 .withNetwork(network)

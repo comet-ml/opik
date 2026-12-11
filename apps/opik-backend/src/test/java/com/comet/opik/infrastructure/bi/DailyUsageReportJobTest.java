@@ -4,9 +4,9 @@ import com.comet.opik.api.Dataset;
 import com.comet.opik.api.Experiment;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -39,9 +39,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.quartz.JobKey;
 import org.quartz.SchedulerException;
 import org.quartz.TriggerBuilder;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Mono;
@@ -56,7 +53,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -253,12 +250,8 @@ class DailyUsageReportJobTest {
     class CredentialsEnabledScenario {
 
         private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
-        private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer(false);
-        private final Network NETWORK = Network.newNetwork();
-        private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer(false,
-                NETWORK);
-        private final ClickHouseContainer CLICKHOUSE = ClickHouseContainerUtils.newClickHouseContainer(false, NETWORK,
-                ZOOKEEPER_CONTAINER);
+        private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
+        private final ClickHouseClone CLICKHOUSE = ClonedDatabases.newClickHouseDatabase(MIGRATED);
 
         private final WireMockUtils.WireMockRuntime wireMock;
 
@@ -266,23 +259,19 @@ class DailyUsageReportJobTest {
         private final TestDropwizardAppExtension APP;
 
         {
-            Startables.deepStart(REDIS, MYSQL, CLICKHOUSE).join();
+            Startables.deepStart(REDIS, MYSQL).join();
 
             wireMock = WireMockUtils.startWireMock();
 
-            var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                    CLICKHOUSE, DATABASE_NAME);
+            var databaseAnalyticsFactory = CLICKHOUSE.analyticsFactory();
 
             mockBiEventResponse(DailyUsageReportJob.STATISTICS_BE, wireMock.server());
 
             mockBiEventResponse(InstallationReportService.NOTIFICATION_EVENT_TYPE, wireMock.server());
 
-            MigrationUtils.runMysqlDbMigration(MYSQL);
-            MigrationUtils.runClickhouseDbMigration(CLICKHOUSE);
-
             APP = newTestDropwizardAppExtension(
                     AppContextConfig.builder()
-                            .jdbcUrl(MYSQL.getJdbcUrl())
+                            .jdbcUrl(ClonedDatabases.newMySqlDatabase(MYSQL))
                             .databaseAnalyticsFactory(databaseAnalyticsFactory)
                             .redisUrl(REDIS.getRedisURI())
                             .runtimeInfo(wireMock.runtimeInfo())
@@ -326,10 +315,6 @@ class DailyUsageReportJobTest {
         @AfterAll
         void tearDownAll() {
             wireMock.server().stop();
-            MYSQL.stop();
-            CLICKHOUSE.stop();
-            ZOOKEEPER_CONTAINER.stop();
-            NETWORK.close();
         }
         private void mockTargetWorkspace(String apiKey, String workspaceName, String workspaceId) {
             AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, workspaceId, USER);
@@ -394,12 +379,8 @@ class DailyUsageReportJobTest {
     class NoCredentialsEnabledScenario {
 
         private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
-        private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer(false);
-        private final Network NETWORK = Network.newNetwork();
-        private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer(false,
-                NETWORK);
-        private final ClickHouseContainer CLICKHOUSE = ClickHouseContainerUtils.newClickHouseContainer(false, NETWORK,
-                ZOOKEEPER_CONTAINER);
+        private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
+        private final ClickHouseClone CLICKHOUSE = ClonedDatabases.newClickHouseDatabase(MIGRATED);
 
         private final WireMockUtils.WireMockRuntime wireMock;
 
@@ -407,23 +388,19 @@ class DailyUsageReportJobTest {
         private final TestDropwizardAppExtension APP;
 
         {
-            Startables.deepStart(REDIS, MYSQL, CLICKHOUSE).join();
+            Startables.deepStart(REDIS, MYSQL).join();
 
             wireMock = WireMockUtils.startWireMock();
 
-            var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                    CLICKHOUSE, DATABASE_NAME);
+            var databaseAnalyticsFactory = CLICKHOUSE.analyticsFactory();
 
             mockBiEventResponse(DailyUsageReportJob.STATISTICS_BE, wireMock.server());
             mockBiEventResponse(BiEventListener.FIRST_TRACE_REPORT_BI_EVENT, wireMock.server());
             mockBiEventResponse(InstallationReportService.NOTIFICATION_EVENT_TYPE, wireMock.server());
 
-            MigrationUtils.runMysqlDbMigration(MYSQL);
-            MigrationUtils.runClickhouseDbMigration(CLICKHOUSE);
-
             APP = newTestDropwizardAppExtension(
                     AppContextConfig.builder()
-                            .jdbcUrl(MYSQL.getJdbcUrl())
+                            .jdbcUrl(ClonedDatabases.newMySqlDatabase(MYSQL))
                             .databaseAnalyticsFactory(databaseAnalyticsFactory)
                             .redisUrl(REDIS.getRedisURI())
                             .usageReportUrl("%s/v1/notify/event".formatted(wireMock.runtimeInfo().getHttpBaseUrl()))
@@ -466,10 +443,6 @@ class DailyUsageReportJobTest {
         @AfterAll
         void tearDownAll() {
             wireMock.server().stop();
-            MYSQL.stop();
-            CLICKHOUSE.stop();
-            ZOOKEEPER_CONTAINER.stop();
-            NETWORK.close();
         }
 
         /**

@@ -1,9 +1,9 @@
 package com.comet.opik.infrastructure;
 
 import com.comet.opik.api.Trace;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -29,9 +29,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Mono;
@@ -47,7 +44,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -67,8 +64,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * the positive tests honest — it proves {@code traces} really is a mutation-rejecting {@code Distributed} table, so a
  * green delete could only have run against {@code traces_local}.
  *
- * <p>Dedicated, non-reused ClickHouse and ZooKeeper containers are required because the wrap destructively renames the
- * live {@code traces} table; a reused container would corrupt other suites and reruns. A created trace is awaited
+ * <p>A ClickHouse database of its own ({@link ClonedDatabases}), because the wrap destructively renames the live
+ * {@code traces} table. A created trace is awaited
  * before it is deleted: with {@code prefer_localhost_replica=0}, as every deployment runs, an INSERT through the
  * {@code Distributed} {@code traces} is queued and shipped to the shard in the background (see {@code users.xml}). A
  * delete needs no wait, since it runs against {@code traces_local} directly.
@@ -84,14 +81,7 @@ class TracesDistributedWrapMutationTest {
 
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
-    // Dedicated, non-reused ClickHouse + ZooKeeper on their own network: the wrap destructively renames `traces`, so a
-    // shared/reused container would corrupt other suites and reruns. Redis/MySQL are only read, so the shared ones are
-    // fine.
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer);
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -103,16 +93,12 @@ class TracesDistributedWrapMutationTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer)
-                .join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                clickHouseContainer, DATABASE_NAME);
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
+        var databaseAnalyticsFactory = clickHouseContainer.analyticsFactory();
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(redisContainer.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
@@ -139,9 +125,6 @@ class TracesDistributedWrapMutationTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     @Test
@@ -253,7 +236,7 @@ class TracesDistributedWrapMutationTest {
         execute("""
                 CREATE TABLE traces_dist ON CLUSTER '{cluster}' AS traces
                 ENGINE = Distributed('{cluster}', '%s', 'traces_local', sipHash64(project_id))
-                """.formatted(DATABASE_NAME), _ -> {
+                """.formatted(clickHouseContainer.database()), _ -> {
         });
         execute("""
                 RENAME TABLE

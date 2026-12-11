@@ -70,8 +70,51 @@ jobs:
                 TIMES_DIR: ${{ runner.temp }}/class-times
               run: ../../.github/scripts/discover-backend-tests.sh
 
+    # Compiles once for every test job, which then only runs Surefire on the downloaded classes.
+    build-backend:
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        defaults:
+          run:
+            working-directory: apps/opik-backend/
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                fetch-depth: 1
+
+            - name: Set up JDK 25
+              uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+              with:
+                java-version: '25'
+                distribution: 'corretto'
+
+            # The test jobs only restore this cache. Its key is not setup-java's, which other workflows save first
+            # with a few of the dependencies.
+            - name: Cache Maven repository
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                path: ~/.m2/repository
+                key: backend-tests-maven-${{ hashFiles('apps/opik-backend/pom.xml') }}
+                restore-keys: backend-tests-maven-
+
+            # Running one small test puts Surefire and its JUnit provider in the cache, so the test jobs do not all
+            # download them from Maven Central at once.
+            - name: Compile
+              run: mvn test-compile surefire:test -Dtest=FileNameUtilsTest -Dspotless.skip=true -Dresolve.skip=true
+
+            - name: Upload classes
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                name: backend-classes
+                path: |
+                  apps/opik-backend/target/classes
+                  apps/opik-backend/target/test-classes
+                retention-days: 1
+                if-no-files-found: error
+
     run-backend-tests:
-        needs: discover-tests
+        needs: [discover-tests, build-backend]
         name: ${{ matrix.name }}
         runs-on: ubuntu-latest
         timeout-minutes: ${{ matrix.timeout }}
@@ -98,15 +141,28 @@ jobs:
               with:
                 java-version: '25'
                 distribution: 'corretto'
-                cache: maven
 
+            - name: Restore Maven repository
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                path: ~/.m2/repository
+                key: backend-tests-maven-${{ hashFiles('apps/opik-backend/pom.xml') }}
+                fail-on-cache-miss: true
+
+            - name: Download classes
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                name: backend-classes
+                path: apps/opik-backend/target
+
+            # Forks share the runner's cores: each fork boots its own app and reuses its own containers
+            # (ContainerForks labels them per fork), so the forks never share a database or a Redis stream.
             - name: Run ${{ matrix.name }}
               env:
                 TESTCONTAINERS_REUSE_ENABLE: true
               run: >-
-                mvn clean test
-                -Dspotless.skip=true
-                -Dresolve.skip=true
+                mvn surefire:test
+                -DforkCount=${{ matrix.forks }}
                 -Dtest="${{ matrix.tests }}"
                 -Dmaven.test.failure.ignore=true
                 -Dsurefire.rerunFailingTestsCount=3

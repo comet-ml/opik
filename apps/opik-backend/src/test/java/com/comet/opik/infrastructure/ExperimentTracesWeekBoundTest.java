@@ -20,9 +20,9 @@ import com.comet.opik.api.filter.ExperimentsComparisonValidKnownField;
 import com.comet.opik.api.filter.FieldType;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.grouping.GroupBy;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -60,12 +60,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
-import org.testcontainers.utility.MountableFile;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -93,6 +89,7 @@ import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.comet.opik.api.resources.utils.resources.ExperimentTestAssertions.EXPERIMENT_ITEMS_IGNORED_FIELDS;
 import static com.comet.opik.api.resources.utils.resources.ExperimentTestAssertions.assertExperimentResultsIgnoringFields;
 import static org.apache.http.HttpStatus.SC_OK;
@@ -139,9 +136,9 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
  * applied: {@code EXPLAIN} through a {@code Distributed} table reports remote reads rather than the part selection
  * asserted here. {@code TracesLocalV2CutoverTest} owns the cutover itself.
  *
- * <p>A dedicated, non-reused ClickHouse, because the EXCHANGE destructively renames the live {@code traces}; it
- * carries {@code clickhouse-fast-log-flush.xml} so the statement reads can poll {@code system.query_log} instead of
- * forcing a server-wide flush that races the rows it is meant to reveal.
+ * <p>A ClickHouse database of its own ({@link ClonedDatabases}), because the EXCHANGE destructively renames the live
+ * {@code traces}. Its server flushes system logs within a second, so the statement reads can poll
+ * {@code system.query_log} instead of forcing a server-wide flush that races the rows it is meant to reveal.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
@@ -178,9 +175,6 @@ class ExperimentTracesWeekBoundTest {
     private static final String GET_TRACES_DATA = "getTracesData";
     private static final String FIND_OPTIMIZATIONS = "find_optimizations";
     private static final String GET_OPTIMIZATION_BY_ID = "get_optimization_by_id";
-
-    /** How {@code EXPLAIN} names a {@code traces} read in the plan. */
-    private static final String TRACES_TABLE = "%s.traces".formatted(ClickHouseContainerUtils.DATABASE_NAME);
 
     /**
      * The week expression is the sole use of {@code toDayOfWeek} in these statements, so its presence is exactly "the
@@ -240,19 +234,13 @@ class ExperimentTracesWeekBoundTest {
     private static final String EXPLAIN_PLAN = "EXPLAIN indexes = 1, json = 1 %s";
 
     /** See the file itself for why the faster flush interval is opt-in rather than part of the shared config. */
-    private static final String FAST_LOG_FLUSH_CONFIG = "clickhouse-fast-log-flush.xml";
 
     private static final String NO_PARTITIONED_TABLE = """
             neither a partitioned `traces` (partition key: '%s') nor `traces_local_v2` is present - this suite \
             needs one of those states to install the successor from""";
-
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer)
-            .withCopyFileToContainer(MountableFile.forClasspathResource(FAST_LOG_FLUSH_CONFIG),
-                    "/etc/clickhouse-server/config.d/%s".formatted(FAST_LOG_FLUSH_CONFIG));
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
+    /** How {@code EXPLAIN} names a {@code traces} read in the plan. */
+    private final String tracesTable = "%s.traces".formatted(clickHouseContainer.database());
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -304,12 +292,9 @@ class ExperimentTracesWeekBoundTest {
     private final TransactionTemplateAsync template;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer).join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
-        template = TransactionTemplateAsync.create(ClickHouseContainerUtils
-                .newDatabaseAnalyticsFactory(clickHouseContainer, ClickHouseContainerUtils.DATABASE_NAME)
+        template = TransactionTemplateAsync.create(clickHouseContainer.analyticsFactory()
                 .build());
         ensurePartitionedSuccessorUnderTraces();
     }
@@ -338,9 +323,8 @@ class ExperimentTracesWeekBoundTest {
     private TestDropwizardAppExtension newApp() {
         return TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
-                        .databaseAnalyticsFactory(ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                                clickHouseContainer, ClickHouseContainerUtils.DATABASE_NAME))
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
+                        .databaseAnalyticsFactory(clickHouseContainer.analyticsFactory())
                         .redisUrl(redisContainer.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
                         .customConfigs(List.of(
@@ -383,9 +367,6 @@ class ExperimentTracesWeekBoundTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     private Stream<Arguments> everyReadPrunes() {
@@ -875,7 +856,7 @@ class ExperimentTracesWeekBoundTest {
     /** Every {@code traces} read the plan performs, as the nodes that describe them. */
     private List<JsonNode> tracesReads(JsonNode plan) {
         return plan.findParents("Description").stream()
-                .filter(node -> TRACES_TABLE.equals(node.path("Description").asText()))
+                .filter(node -> tracesTable.equals(node.path("Description").asText()))
                 .toList();
     }
 

@@ -1,7 +1,7 @@
 package com.comet.opik.domain.ailabels;
 
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
@@ -50,9 +50,6 @@ import org.quartz.JobKey;
 import org.quartz.SchedulerException;
 import org.quartz.SimpleTrigger;
 import org.quartz.impl.matchers.GroupMatcher;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
@@ -88,7 +85,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.POST_CUTOVER_TRACES;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -171,11 +168,8 @@ class AiLabelsTickTest {
 
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
     // Not reused: the poller, the budget and the opt-in read whole tables, and the traces cutover is destructive.
-    private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer(false);
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeper = ClickHouseContainerUtils.newZookeeperContainer(false, network);
-    private final ClickHouseContainer clickHouse = ClickHouseContainerUtils.newClickHouseContainer(false, network,
-            zookeeper);
+    private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer();
+    private final ClickHouseClone clickHouse = ClonedDatabases.newClickHouseDatabase(POST_CUTOVER_TRACES);
 
     private final WireMockUtils.WireMockRuntime wireMock;
 
@@ -183,15 +177,12 @@ class AiLabelsTickTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redis, mysql, zookeeper, clickHouse).join();
+        Startables.deepStart(redis, mysql).join();
         wireMock = WireMockUtils.startWireMock();
-        MigrationUtils.runMysqlDbMigration(mysql);
-        PostCutoverTraces.migrate(clickHouse);
 
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
-                .jdbcUrl(mysql.getJdbcUrl())
-                .databaseAnalyticsFactory(ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouse,
-                        DATABASE_NAME))
+                .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysql))
+                .databaseAnalyticsFactory(clickHouse.analyticsFactory())
                 .runtimeInfo(wireMock.runtimeInfo())
                 .redisUrl(redis.getRedisURI())
                 .customConfigs(List.of(
@@ -266,7 +257,7 @@ class AiLabelsTickTest {
         this.labelsDAO = labelsDAO;
         this.topicVectorsDAO = topicVectorsDAO;
         this.traceTopicsDAO = traceTopicsDAO;
-        this.clickHouseConnection = clickHouse.createConnection("");
+        this.clickHouseConnection = clickHouse.container().createConnection("");
         this.defaultBudget = config().getBudgetBytes();
         this.defaultChunkTraces = config().getChunkTraces();
         this.defaultMaxJobBytes = config().getMaxJobBytes();
@@ -1148,7 +1139,8 @@ class AiLabelsTickTest {
             var deleting = spy(labelsDAO);
             doAnswer(invocation -> {
                 execute("DELETE FROM %s.%s WHERE workspace_id = '%s' AND project_id = '%s' AND id = '%s'"
-                        .formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, deletedProject, traceId));
+                        .formatted(clickHouse.database(), PostCutoverTraces.SHARD, workspaceId, deletedProject,
+                                traceId));
                 labelsDAO.deleteByTraceIds(Set.of(traceId), deletedProject)
                         .then(statusDAO.deleteByTraceIds(Set.of(traceId), deletedProject))
                         .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)
@@ -1172,7 +1164,7 @@ class AiLabelsTickTest {
                         INSERT INTO %s.topic_vector_status (workspace_id, project_id, task, trace_id,
                             trace_created_at, task_version, reason)
                         VALUES ('%s', '%s', '%s', '%s', now64(6), 1, 'invalid_vector')
-                        """.formatted(DATABASE_NAME, workspaceId, deletedProject, GENERATE_TASK, traceId));
+                        """.formatted(clickHouse.database(), workspaceId, deletedProject, GENERATE_TASK, traceId));
                 // A topic is then assigned to that vector; the other project's copy of the id has one too.
                 traceTopicsDAO.insert(Stream.of(deletedProject, keptProject)
                         .map(projectId -> TraceTopic.builder()
@@ -1201,13 +1193,13 @@ class AiLabelsTickTest {
                     .allSatisfy(status -> assertThat(status.status()).isEqualTo(AiLabelStatus.Status.DONE));
             for (var table : List.of("topic_vectors", "topic_vector_status")) {
                 assertThat(count("SELECT count() FROM %s.%s WHERE workspace_id = '%s' AND trace_id = '%s'"
-                        .formatted(DATABASE_NAME, table, workspaceId, traceId))).as(table).isZero();
+                        .formatted(clickHouse.database(), table, workspaceId, traceId))).as(table).isZero();
             }
             var traceTopics = "SELECT count() FROM %s.trace_topics WHERE workspace_id = '%s' AND project_id = '%s' "
                     + "AND trace_id = '%s'";
-            assertThat(count(traceTopics.formatted(DATABASE_NAME, workspaceId, deletedProject, traceId)))
+            assertThat(count(traceTopics.formatted(clickHouse.database(), workspaceId, deletedProject, traceId)))
                     .as("trace_topics").isZero();
-            assertThat(count(traceTopics.formatted(DATABASE_NAME, workspaceId, keptProject, traceId)))
+            assertThat(count(traceTopics.formatted(clickHouse.database(), workspaceId, keptProject, traceId)))
                     .as("trace_topics of the other project").isOne();
         }
 
@@ -1516,7 +1508,8 @@ class AiLabelsTickTest {
                 VALUES ('%s', '%s', '%s', 'workspace.exec', now64(6) - toIntervalSecond(60),
                     now64(6) - toIntervalSecond(2), '%s', '%s', '{}', '%s', now64(6) - toIntervalSecond(60),
                     now64(6) - toIntervalSecond(1), 0)
-                """.formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, projectId, traceId, input, output,
+                """.formatted(clickHouse.database(), PostCutoverTraces.SHARD, workspaceId, projectId, traceId, input,
+                output,
                 threadId));
         for (int i = 0; i < spanInputsAndOutputs.length; i += 2) {
             execute("""
@@ -1524,7 +1517,7 @@ class AiLabelsTickTest {
                         input, output)
                     VALUES ('%s', '%s', '%s', '%s', 'step %d', 'general', now64(9) - toIntervalSecond(50),
                         now64(9) - toIntervalSecond(40), '%s', '%s')
-                    """.formatted(DATABASE_NAME, ID_GENERATOR.generateId(), workspaceId, projectId, traceId, i,
+                    """.formatted(clickHouse.database(), ID_GENERATOR.generateId(), workspaceId, projectId, traceId, i,
                     spanInputsAndOutputs[i], spanInputsAndOutputs[i + 1]));
         }
         return traceId;
@@ -1551,7 +1544,7 @@ class AiLabelsTickTest {
                     now64(6) - toIntervalSecond(2), '{"question":"where is my refund?"}',
                     '%s', '{"channel":"web"}', '%s', now64(6) - toIntervalSecond(60),
                     now64(6) - toIntervalSecond(1), 0)
-                """.formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, projectId, traceId, output,
+                """.formatted(clickHouse.database(), PostCutoverTraces.SHARD, workspaceId, projectId, traceId, output,
                 threadId));
         for (int i = 0; i < spans; i++) {
             execute("""
@@ -1559,7 +1552,7 @@ class AiLabelsTickTest {
                         input, output)
                     VALUES ('%s', '%s', '%s', '%s', 'step %d', 'llm', now64(9) - toIntervalSecond(%d),
                         now64(9) - toIntervalSecond(%d), '{"prompt":"step %d"}', '{"text":"done %d"}')
-                    """.formatted(DATABASE_NAME, ID_GENERATOR.generateId(), workspaceId, projectId, traceId, i,
+                    """.formatted(clickHouse.database(), ID_GENERATOR.generateId(), workspaceId, projectId, traceId, i,
                     50 - i, 40 - i, i, i));
         }
         return traceId;
@@ -1845,7 +1838,8 @@ class AiLabelsTickTest {
     /** Physical rows, before any dedup: a reload writes its labels again. */
     private long labelRowCount(String workspaceId) {
         return count(
-                "SELECT count() FROM %s.ai_labels WHERE workspace_id = '%s'".formatted(DATABASE_NAME, workspaceId));
+                "SELECT count() FROM %s.ai_labels WHERE workspace_id = '%s'".formatted(clickHouse.database(),
+                        workspaceId));
     }
 
     private long count(String sql) {

@@ -19,9 +19,9 @@ import com.comet.opik.api.metrics.KpiCardRequest;
 import com.comet.opik.api.metrics.KpiCardResponse;
 import com.comet.opik.api.metrics.MetricType;
 import com.comet.opik.api.metrics.ProjectMetricRequest;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.StatsUtils;
@@ -63,12 +63,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
-import org.testcontainers.utility.MountableFile;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -100,7 +96,7 @@ import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -188,17 +184,8 @@ class SpansReadPathPartitionPruningTest {
     /** The query name of the statement {@link #assertNoStatementFor} awaits before it looks for an absent one. */
     private static final String QUERY_LOG_MARKER = "query_log_marker";
 
-    private static final String PARTITION_PREFIX = "%s.spans.".formatted(DATABASE_NAME);
-
-    private static final String FAST_LOG_FLUSH_CONFIG = "clickhouse-fast-log-flush.xml";
-
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer)
-            .withCopyFileToContainer(MountableFile.forClasspathResource(FAST_LOG_FLUSH_CONFIG),
-                    "/etc/clickhouse-server/config.d/%s".formatted(FAST_LOG_FLUSH_CONFIG));
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
+    private final String partitionPrefix = "%s.spans.".formatted(clickHouseContainer.database());
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -210,12 +197,9 @@ class SpansReadPathPartitionPruningTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer).join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                clickHouseContainer, DATABASE_NAME);
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
+        var databaseAnalyticsFactory = clickHouseContainer.analyticsFactory();
         // The successor has no public API before the cutover, so it is installed the way the cutover does it.
         TransactionTemplateAsync.create(databaseAnalyticsFactory.build())
                 .nonTransaction(connection -> Mono.from(connection
@@ -224,7 +208,7 @@ class SpansReadPathPartitionPruningTest {
                 .block();
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(redisContainer.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
@@ -266,9 +250,6 @@ class SpansReadPathPartitionPruningTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     /** Each trigger reaches its site through the API for an ingested span, and returns the id its statement names. */
@@ -336,7 +317,7 @@ class SpansReadPathPartitionPruningTest {
         var idAt = Instant.now();
         var id = trigger.apply(createSpan(idAt, ID_GENERATOR.generateId()));
 
-        assertThat(spansPartitionsRead(queryName, id)).containsExactly(yyyymmdd(mondayOf(idAt)));
+        assertThat(lastSpansPartitionsRead(queryName, id)).containsExactly(yyyymmdd(mondayOf(idAt)));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -344,7 +325,7 @@ class SpansReadPathPartitionPruningTest {
     void anIdPastTheCeilingFallsBackToReadingEveryWeek(String queryName, Function<Span, UUID> trigger) {
         var id = trigger.apply(createSpan(PAST_CEILING_ID_AT, ID_GENERATOR.generateId()));
 
-        assertThat(spansPartitionsRead(queryName, id)).containsAll(FILLER_WEEKS);
+        assertThat(lastSpansPartitionsRead(queryName, id)).containsAll(FILLER_WEEKS);
     }
 
     @Test
@@ -864,7 +845,8 @@ class SpansReadPathPartitionPruningTest {
                 .flatMap(result -> result.map((row, _) -> row.get(0, String.class)))).collectList().block()));
         var partitionSelections = plan.findParents("Node Type").stream()
                 .filter(node -> "ReadFromMergeTree".equals(node.path("Node Type").asText()))
-                .filter(node -> "%s.spans".formatted(DATABASE_NAME).equals(node.path("Description").asText()))
+                .filter(node -> "%s.spans".formatted(clickHouseContainer.database())
+                        .equals(node.path("Description").asText()))
                 .flatMap(node -> StreamSupport.stream(node.path("Indexes").spliterator(), false))
                 .filter(index -> "Partition".equals(index.path("Type").asText()))
                 .toList();
@@ -891,7 +873,7 @@ class SpansReadPathPartitionPruningTest {
     private List<Pair<Integer, Integer>> partitionKeySelections(String queryId) {
         return template.stream(connection -> Flux.from(connection.createStatement(PARTITION_KEY_SELECTIONS)
                 .bind("query_id", queryId)
-                .bind("logger", "%s.spans %%".formatted(DATABASE_NAME))
+                .bind("logger", "%s.spans %%".formatted(clickHouseContainer.database()))
                 .execute())
                 .flatMap(result -> result.map((row, _) -> row.get(0, String.class))))
                 .map(PARTITION_KEY_SELECTION::matcher)
@@ -967,6 +949,16 @@ class SpansReadPathPartitionPruningTest {
                 .build();
     }
 
+    /**
+     * Like {@link #spansPartitionsRead}, after {@link #awaitQueryLogMarker}: a site's trigger can send two statements
+     * naming the id (a span POST runs the lookup, and the trigger POSTs it again), and the latest row logged so far
+     * may be the earlier one's.
+     */
+    private Set<String> lastSpansPartitionsRead(String queryName, UUID mentionedId) {
+        awaitQueryLogMarker();
+        return spansPartitionsRead(queryName, mentionedId);
+    }
+
     /** Polled: a query's {@code query_log} row is written asynchronously, flushed every 200 ms here. */
     private Set<String> spansPartitionsRead(String queryName, UUID mentionedId) {
         var partitions = Awaitility.await()
@@ -976,7 +968,7 @@ class SpansReadPathPartitionPruningTest {
                 .until(() -> partitionsReadOrNull(queryName, mentionedId), Objects::nonNull);
         return Arrays.stream(partitions.split(","))
                 .filter(partition -> !partition.isEmpty())
-                .map(partition -> partition.substring(PARTITION_PREFIX.length()))
+                .map(partition -> partition.substring(partitionPrefix.length()))
                 .collect(Collectors.toSet());
     }
 
@@ -1022,7 +1014,7 @@ class SpansReadPathPartitionPruningTest {
     private String partitionsReadOrNull(String queryName, UUID mentionedId) {
         return template.nonTransaction(connection -> Mono.from(connection
                 .createStatement(SPANS_PARTITIONS_READ)
-                .bind("prefix", PARTITION_PREFIX)
+                .bind("prefix", partitionPrefix)
                 .bind("op", queryName)
                 .bind("span_id", mentionedId.toString())
                 .execute())

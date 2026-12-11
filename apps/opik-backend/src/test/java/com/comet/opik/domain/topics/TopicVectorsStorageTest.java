@@ -1,8 +1,8 @@
 package com.comet.opik.domain.topics;
 
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
-import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
@@ -30,9 +30,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
+import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -56,7 +54,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.POST_CUTOVER_TRACES;
 import static com.comet.opik.domain.topics.TopicVectorsFixtures.TASK;
 import static com.comet.opik.domain.topics.TopicVectorsFixtures.assertVectors;
 import static com.comet.opik.domain.topics.TopicVectorsFixtures.doneStatus;
@@ -80,12 +78,8 @@ class TopicVectorsStorageTest {
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
-    // Not reused: the traces cutover is destructive.
-    private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer(false);
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeper = ClickHouseContainerUtils.newZookeeperContainer(false, network);
-    private final ClickHouseContainer clickHouse = ClickHouseContainerUtils.newClickHouseContainer(false, network,
-            zookeeper);
+    private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer();
+    private final ClickHouseClone clickHouse = ClonedDatabases.newClickHouseDatabase(POST_CUTOVER_TRACES);
 
     private final WireMockUtils.WireMockRuntime wireMock;
 
@@ -94,12 +88,11 @@ class TopicVectorsStorageTest {
 
     {
         wireMock = WireMockUtils.startWireMock();
-        TopicsTestContainers.startAndMigrate(redis, mysql, clickHouse, PostCutoverTraces::migrate);
+        Startables.deepStart(redis, mysql).join();
 
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
-                .jdbcUrl(mysql.getJdbcUrl())
-                .databaseAnalyticsFactory(ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouse,
-                        DATABASE_NAME))
+                .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysql))
+                .databaseAnalyticsFactory(clickHouse.analyticsFactory())
                 .runtimeInfo(wireMock.runtimeInfo())
                 .redisUrl(redis.getRedisURI())
                 .customConfigs(List.of(
@@ -141,10 +134,6 @@ class TopicVectorsStorageTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouse.stop();
-        zookeeper.stop();
-        mysql.stop();
-        network.close();
     }
 
     @Test

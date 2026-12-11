@@ -10,10 +10,14 @@ INTEGRATION_TIMEOUT=25
 # or the job is cancelled before Surefire can name the offending test.
 UNIT_TEST_TIMEOUT=2m
 INTEGRATION_TEST_TIMEOUT=4m
+# Surefire forks per job. Unit tests start no containers, so they take more forks than the runner's 4 cores
+# would suggest; each integration fork brings its own containers (ContainerForks), so those stay at 2.
+UNIT_FORKS=4
+INTEGRATION_FORKS=2
 TEST_DIR="src/test/java"
 # Where the "class<TAB>seconds" files of earlier runs are, if any (the workflow downloads them here)
 TIMES_DIR=${TIMES_DIR:-}
-PATTERN="DropwizardAppExtensionProvider\|MySQLContainer\|ClickHouseContainer\|RedisContainer\|MinIOContainer"
+PATTERN="DropwizardAppExtensionProvider\|MySQLContainer\|ClickHouseContainer\|ClonedDatabases\|RedisContainer\|MinIOContainer"
 
 # Classify: integration tests reference container/Dropwizard patterns
 integration_files=()
@@ -112,9 +116,9 @@ done
 
 # Build JSON matrix: unit tests + N integration groups
 matrix="{\"include\":["
-matrix+="{\"name\":\"Unit Tests\",\"tests\":\"$unit_list\",\"timeout\":$UNIT_TIMEOUT,\"testTimeout\":\"$UNIT_TEST_TIMEOUT\"}"
+matrix+="{\"name\":\"Unit Tests\",\"tests\":\"$unit_list\",\"timeout\":$UNIT_TIMEOUT,\"testTimeout\":\"$UNIT_TEST_TIMEOUT\",\"forks\":$UNIT_FORKS}"
 for ((i=1; i<=NUM_GROUPS; i++)); do
-  matrix+=",{\"name\":\"Integration Group $i\",\"tests\":\"${group_list[$i]}\",\"timeout\":$INTEGRATION_TIMEOUT,\"testTimeout\":\"$INTEGRATION_TEST_TIMEOUT\"}"
+  matrix+=",{\"name\":\"Integration Group $i\",\"tests\":\"${group_list[$i]}\",\"timeout\":$INTEGRATION_TIMEOUT,\"testTimeout\":\"$INTEGRATION_TEST_TIMEOUT\",\"forks\":$INTEGRATION_FORKS}"
 done
 matrix+="]}"
 echo "matrix=$matrix" >> "$GITHUB_OUTPUT"

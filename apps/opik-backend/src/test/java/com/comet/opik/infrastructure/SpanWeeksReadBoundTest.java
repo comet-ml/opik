@@ -22,11 +22,11 @@ import com.comet.opik.api.filter.TraceThreadFilter;
 import com.comet.opik.api.metrics.KpiCardRequest;
 import com.comet.opik.api.metrics.KpiCardResponse;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.DurationUtils;
 import com.comet.opik.api.resources.utils.ExperimentsTestUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.StatsUtils;
@@ -82,9 +82,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Mono;
@@ -114,7 +111,7 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.comet.opik.api.resources.utils.FilterTestUtils.threadIdFilter;
 import static com.comet.opik.api.resources.utils.resources.ExperimentTestAssertions.EXPERIMENT_IGNORED_FIELDS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -166,8 +163,6 @@ class SpanWeeksReadBoundTest {
             LIMIT 1
             """;
 
-    private static final String PARTITION_PREFIX = "%s.spans.".formatted(DATABASE_NAME);
-
     /** How many of the spans are stored, and in how many parts. */
     private static final String SPAN_PARTS = """
             SELECT count() AS spans, uniqExact(_part) AS parts
@@ -175,12 +170,8 @@ class SpanWeeksReadBoundTest {
             WHERE workspace_id = :workspace_id
             AND id IN :ids
             """;
-
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer);
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
+    private final String partitionPrefix = "%s.spans.".formatted(clickHouseContainer.database());
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -192,16 +183,13 @@ class SpanWeeksReadBoundTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer).join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                clickHouseContainer, DATABASE_NAME);
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
+        var databaseAnalyticsFactory = clickHouseContainer.analyticsFactory();
         installPartitionedSpans(databaseAnalyticsFactory);
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(redisContainer.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
@@ -388,7 +376,7 @@ class SpanWeeksReadBoundTest {
                 .pollInterval(Duration.ofMillis(200))
                 .until(() -> template.nonTransaction(connection -> Mono.from(connection
                         .createStatement(SPANS_PARTITIONS_READ)
-                        .bind("prefix", PARTITION_PREFIX)
+                        .bind("prefix", partitionPrefix)
                         .bind("op", queryName)
                         .bind("mentioned_id", mentionedId.toString())
                         .execute())
@@ -396,7 +384,7 @@ class SpanWeeksReadBoundTest {
                         .block(), Objects::nonNull);
         return Arrays.stream(partitions.split(","))
                 .filter(partition -> !partition.isEmpty())
-                .map(partition -> partition.substring(PARTITION_PREFIX.length()))
+                .map(partition -> partition.substring(partitionPrefix.length()))
                 .collect(Collectors.toSet());
     }
 

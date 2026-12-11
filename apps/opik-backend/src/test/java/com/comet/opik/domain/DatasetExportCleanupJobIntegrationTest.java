@@ -2,9 +2,9 @@ package com.comet.opik.domain;
 
 import com.comet.opik.api.DatasetExportJob;
 import com.comet.opik.api.DatasetExportStatus;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
@@ -27,9 +27,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.quartz.JobKey;
 import org.quartz.SchedulerException;
 import org.quartz.TriggerBuilder;
-import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Mono;
@@ -42,7 +40,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,15 +55,9 @@ class DatasetExportCleanupJobIntegrationTest {
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
 
-    private final Network NETWORK = Network.newNetwork();
+    private final ClickHouseClone CLICK_HOUSE = ClonedDatabases.newClickHouseDatabase(MIGRATED);
 
-    private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils
-            .newZookeeperContainer(false, NETWORK);
-
-    private final ClickHouseContainer CLICK_HOUSE = ClickHouseContainerUtils
-            .newClickHouseContainer(false, NETWORK, ZOOKEEPER_CONTAINER);
-
-    private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer(false);
+    private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
 
     private final GenericContainer<?> MINIO = MinIOContainerUtils.newMinIOContainer();
 
@@ -73,20 +65,16 @@ class DatasetExportCleanupJobIntegrationTest {
     private final TestDropwizardAppExtension APP;
 
     {
-        Startables.deepStart(REDIS, ZOOKEEPER_CONTAINER, CLICK_HOUSE, MYSQL, MINIO).join();
+        Startables.deepStart(REDIS, MYSQL, MINIO).join();
 
-        var databaseAnalyticsFactory = ClickHouseContainerUtils
-                .newDatabaseAnalyticsFactory(CLICK_HOUSE, DATABASE_NAME);
-
-        MigrationUtils.runMysqlDbMigration(MYSQL);
-        MigrationUtils.runClickhouseDbMigration(CLICK_HOUSE);
+        var databaseAnalyticsFactory = CLICK_HOUSE.analyticsFactory();
 
         String minioUrl = "http://%s:%d".formatted(MINIO.getHost(), MINIO.getMappedPort(9000));
         MinIOContainerUtils.setupBucketAndCredentials(minioUrl);
 
         APP = newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(MYSQL.getJdbcUrl())
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(MYSQL))
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(REDIS.getRedisURI())
                         .minioUrl(minioUrl)
@@ -109,12 +97,8 @@ class DatasetExportCleanupJobIntegrationTest {
 
     @AfterAll
     void tearDownAll() {
-        MYSQL.stop();
-        CLICK_HOUSE.stop();
-        ZOOKEEPER_CONTAINER.stop();
         REDIS.stop();
         MINIO.stop();
-        NETWORK.close();
     }
 
     @BeforeEach

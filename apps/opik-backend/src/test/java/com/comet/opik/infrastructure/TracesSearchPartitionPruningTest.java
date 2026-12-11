@@ -5,10 +5,10 @@ import com.comet.opik.api.Trace;
 import com.comet.opik.api.TraceThread;
 import com.comet.opik.api.TraceThread.TraceThreadPage;
 import com.comet.opik.api.TraceThreadStatus;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.DurationUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.StatsUtils;
@@ -46,12 +46,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
-import org.testcontainers.utility.MountableFile;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -79,6 +75,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.comet.opik.api.resources.utils.FilterTestUtils.threadIdFilter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -134,10 +131,6 @@ class TracesSearchPartitionPruningTest {
                     .with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY)));
     /** The neighbours' week, which the thread reads' project also has its other thread in. */
     private static final LocalDate FILLER_MONDAY = WINDOW_MONDAYS.get(2);
-    private static final Set<String> PROJECT_PARTITIONS = PROJECT_MONDAYS.stream()
-            .map(monday -> "%s.traces_local.%s".formatted(ClickHouseContainerUtils.DATABASE_NAME,
-                    monday.format(DateTimeFormatter.BASIC_ISO_DATE)))
-            .collect(Collectors.toSet());
 
     /**
      * One row per forwarded read of any of the given {@code traces_local} columns: the initial statement it belongs to,
@@ -176,16 +169,11 @@ class TracesSearchPartitionPruningTest {
             ENGINE = Distributed('{cluster}', '<database>', 'traces_local', sipHash64(project_id))
             """;
 
-    private static final String FAST_LOG_FLUSH_CONFIG = "clickhouse-fast-log-flush.xml";
-
-    // Dedicated, non-reused ClickHouse + ZooKeeper: the EXCHANGE destructively swaps `traces`.
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer)
-            .withCopyFileToContainer(MountableFile.forClasspathResource(FAST_LOG_FLUSH_CONFIG),
-                    "/etc/clickhouse-server/config.d/%s".formatted(FAST_LOG_FLUSH_CONFIG));
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
+    private final Set<String> projectPartitions = PROJECT_MONDAYS.stream()
+            .map(monday -> "%s.traces_local.%s".formatted(clickHouseContainer.database(),
+                    monday.format(DateTimeFormatter.BASIC_ISO_DATE)))
+            .collect(Collectors.toSet());
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
     private final WireMockUtils.WireMockRuntime wireMock;
@@ -193,12 +181,9 @@ class TracesSearchPartitionPruningTest {
     private final TransactionTemplateAsync template;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer).join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
-        template = TransactionTemplateAsync.create(ClickHouseContainerUtils
-                .newDatabaseAnalyticsFactory(clickHouseContainer, ClickHouseContainerUtils.DATABASE_NAME)
+        template = TransactionTemplateAsync.create(clickHouseContainer.analyticsFactory()
                 .build());
         ensurePartitionedSuccessorUnderTraces();
         ensureDistributedWrap();
@@ -208,9 +193,8 @@ class TracesSearchPartitionPruningTest {
     @RegisterApp
     private final TestDropwizardAppExtension app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
             AppContextConfig.builder()
-                    .jdbcUrl(mysqlContainer.getJdbcUrl())
-                    .databaseAnalyticsFactory(ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                            clickHouseContainer, ClickHouseContainerUtils.DATABASE_NAME))
+                    .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
+                    .databaseAnalyticsFactory(clickHouseContainer.analyticsFactory())
                     .redisUrl(redisContainer.getRedisURI())
                     .runtimeInfo(wireMock.runtimeInfo())
                     .customConfigs(List.of(
@@ -234,9 +218,6 @@ class TracesSearchPartitionPruningTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     @Test
@@ -375,7 +356,7 @@ class TracesSearchPartitionPruningTest {
                             .isNotEmpty();
                     assertThat(actualTextReadsByStatement.values()).allSatisfy(actualReads -> assertThat(actualReads)
                             .as("the text-column reads %s forwarded to traces_local", queryName)
-                            .contains(PROJECT_PARTITIONS));
+                            .contains(projectPartitions));
                 });
     }
 
@@ -394,12 +375,12 @@ class TracesSearchPartitionPruningTest {
                     assertThat(actualReadsByStatement.values()).allSatisfy(actualReads -> {
                         assertThat(actualReads)
                                 .as("the reads %s forwarded to traces_local beyond the thread's weeks", queryName)
-                                .filteredOn(partitions -> !PROJECT_PARTITIONS.containsAll(partitions))
+                                .filteredOn(partitions -> !projectPartitions.containsAll(partitions))
                                 .hasSize(1);
                         assertThat(actualReads)
                                 .as("the reads %s forwarded to traces_local within the thread's weeks", queryName)
                                 .filteredOn(partitions -> !partitions.isEmpty()
-                                        && PROJECT_PARTITIONS.containsAll(partitions))
+                                        && projectPartitions.containsAll(partitions))
                                 .isNotEmpty();
                     });
                 });
@@ -409,7 +390,7 @@ class TracesSearchPartitionPruningTest {
     private Map<String, List<Set<String>>> loadPartitionsByStatement(String queryName, String mentioned,
             String... columns) {
         var qualifiedColumns = Stream.of(columns)
-                .map(column -> "%s.traces_local.%s".formatted(ClickHouseContainerUtils.DATABASE_NAME, column))
+                .map(column -> "%s.traces_local.%s".formatted(clickHouseContainer.database(), column))
                 .toArray(String[]::new);
         return template.nonTransaction(connection -> Flux.from(connection.createStatement(LOAD_PARTITIONS)
                 .bind("query_name", queryName)
@@ -615,7 +596,7 @@ class TracesSearchPartitionPruningTest {
         execute("DROP TABLE IF EXISTS traces_dist ON CLUSTER '{cluster}' SYNC", _ -> {
         });
         execute(TemplateUtils.newST(CREATE_DISTRIBUTED_WRAPPER)
-                .add("database", ClickHouseContainerUtils.DATABASE_NAME)
+                .add("database", clickHouseContainer.database())
                 .render(), _ -> {
                 });
         execute("""

@@ -4,9 +4,9 @@ import com.comet.opik.api.Span;
 import com.comet.opik.api.SpanSearchStreamRequest;
 import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.api.error.ErrorMessage;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -31,9 +31,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
@@ -53,7 +50,7 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.comet.opik.api.resources.utils.spans.SpanAssertions.assertPage;
 import static com.comet.opik.api.resources.utils.spans.SpanAssertions.assertSpan;
 import static com.comet.opik.domain.SpanService.PARENT_SPAN_IS_MISMATCH;
@@ -78,8 +75,8 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
  * which online scoring and the enrichment services use, share that mapper, so they are covered by construction rather
  * than by reaching past the API.
  *
- * <p>Dedicated, non-reused containers: installing the successor under the {@code spans} name is a destructive
- * {@code EXCHANGE}, which must never touch a container shared with other suites.
+ * <p>A ClickHouse database of its own ({@link ClonedDatabases}): installing the successor under the {@code spans} name
+ * is a destructive {@code EXCHANGE}, which must never touch a database shared with other suites.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
@@ -102,12 +99,7 @@ class SpansPostCutoverReadMappingTest {
     private static final Map<String, String> SUCCESSOR_ENCODINGS = Map.of(
             "parent_span_id", "FixedString(36)",
             "usage", "Map(String, Int64)");
-
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer);
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -122,17 +114,14 @@ class SpansPostCutoverReadMappingTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer).join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                clickHouseContainer, DATABASE_NAME);
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
+        var databaseAnalyticsFactory = clickHouseContainer.analyticsFactory();
         template = TransactionTemplateAsync.create(databaseAnalyticsFactory.build());
         installPartitionedSuccessorUnderSpans();
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(redisContainer.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
@@ -155,9 +144,6 @@ class SpansPostCutoverReadMappingTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     private Stream<Arguments> readPaths() {
@@ -350,7 +336,7 @@ class SpansPostCutoverReadMappingTest {
                         FROM system.columns
                         WHERE database = :database AND table = 'spans' AND name IN :names
                         """)
-                        .bind("database", DATABASE_NAME)
+                        .bind("database", clickHouseContainer.database())
                         .bind("names", SUCCESSOR_ENCODINGS.keySet().toArray(String[]::new))
                         .execute())
                 .flatMap(result -> result.map(

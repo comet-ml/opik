@@ -119,6 +119,8 @@ public class TestDropwizardAppExtensionUtils {
 
         if (appContextConfig.databaseAnalyticsFactory() != null) {
             configs.add("databaseAnalytics.port: " + appContextConfig.databaseAnalyticsFactory().getPort());
+            configs.add("databaseAnalytics.databaseName: "
+                    + appContextConfig.databaseAnalyticsFactory().getDatabaseName());
             configs.add("databaseAnalytics.username: " + appContextConfig.databaseAnalyticsFactory().getUsername());
             configs.add("databaseAnalytics.password: " + appContextConfig.databaseAnalyticsFactory().getPassword());
         }

@@ -7,7 +7,8 @@ import com.comet.opik.api.ProjectTopics.TopicStats;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
@@ -34,7 +35,6 @@ import com.comet.opik.domain.topics.TopicVector;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
 import com.comet.opik.domain.topics.TopicsMetricsReader;
 import com.comet.opik.domain.topics.TopicsTestClock;
-import com.comet.opik.domain.topics.TopicsTestContainers;
 import com.comet.opik.domain.topics.TraceTopic;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
@@ -68,9 +68,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
+import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -92,7 +90,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.POST_CUTOVER_TRACES;
 import static com.comet.opik.api.resources.utils.TopicsReadTestUtils.saveRun;
 import static com.comet.opik.api.resources.utils.TopicsReadTestUtils.topic;
 import static com.comet.opik.infrastructure.RateLimitConfig.LimitConfig;
@@ -122,12 +120,9 @@ class TopicsReadResourceTest {
     private final TopicsTestClock clock = new TopicsTestClock(Instant.now());
 
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
-    // Not reusable, on its own network: the cut-over below changes the traces topology, and a reused container would
-    // hand it to the next test class (inserts into a Distributed traces are asynchronous).
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeper = ClickHouseContainerUtils.newZookeeperContainer(false, network);
-    private final ClickHouseContainer clickHouse = ClickHouseContainerUtils.newClickHouseContainer(false, network,
-            zookeeper);
+    // A ClickHouse database of its own (ClonedDatabases): the cut-over below changes the traces topology of that
+    // database only.
+    private final ClickHouseClone clickHouse = ClonedDatabases.newClickHouseDatabase(POST_CUTOVER_TRACES);
     private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer();
     private final WireMockUtils.WireMockRuntime wireMock;
 
@@ -137,11 +132,10 @@ class TopicsReadResourceTest {
     {
         wireMock = WireMockUtils.startWireMock();
         // topics.enabled needs ai-labels, which reads only the cut-over traces table.
-        TopicsTestContainers.startAndMigrate(redis, mysql, clickHouse, PostCutoverTraces::migrate);
+        Startables.deepStart(redis, mysql).join();
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
-                .jdbcUrl(mysql.getJdbcUrl())
-                .databaseAnalyticsFactory(ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouse,
-                        DATABASE_NAME))
+                .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysql))
+                .databaseAnalyticsFactory(clickHouse.analyticsFactory())
                 .runtimeInfo(wireMock.runtimeInfo())
                 .redisUrl(redis.getRedisURI())
                 .rateLimitEnabled(true)
@@ -206,9 +200,6 @@ class TopicsReadResourceTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouse.stop();
-        zookeeper.stop();
-        network.close();
     }
 
     @BeforeEach
