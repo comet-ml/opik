@@ -32,6 +32,14 @@ import { LogsPage } from '@e2e/pom/logs.page';
  *
  * STATUS on 2.4.12 (staging): the control test below passes; the fallback test
  * is `test.fail()` with the three payloads reproducing. See the comment on it.
+ *
+ * Re-confirmed 2026-12-11 against a local stack built from this branch's head,
+ * so it is the product and not staging's weather: the Input cell renders the
+ * whole `{"messages":[…]}` payload as indented JSON where
+ * `PREVIEW-EARLIER-UNTYPEDPARTS` belongs, while the Output cell of the same row
+ * previews normally and the two control rows pass. The product question — restore
+ * the fallback, or treat admitting `parts` without previewing them as intended —
+ * is still open, and this spec states the 2.4.11 answer until it is decided.
  */
 
 /** The exact text a correctly-previewing Input cell shows for a row. */

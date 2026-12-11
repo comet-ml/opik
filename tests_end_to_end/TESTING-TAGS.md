@@ -139,19 +139,33 @@ test('click edit then save then check')
 ## Where a spec lives
 
 **`@area:` is not derivable from the directory.** Read the area's `spec_dir` in
-`coverage/taxonomy.yaml` — a directory is named after the product surface, and one
-directory can hold more than one area. Both real cases today:
+`coverage/taxonomy.yaml` — a directory is named after the product surface, and the
+mapping between the two is not one-to-one in either direction.
+
+One directory can hold more than one area. Both real cases today:
 
 | Directory | Areas it holds | Why |
 |---|---|---|
 | `trace-explore/` | `@area:traces`, `@area:threads` | both areas declare `spec_dir: trace-explore`; the UI calls the surface "Logs" |
 | `prompts/` | `@area:prompts`, `@area:playground` | four prompt→playground journey specs, grouped by the flow they exercise rather than by area |
 
-So two different `@area:` values in one directory is expected, not a mistake, and
-a cross-area journey spec lives with the flow it tests.
+And one area can span more than one directory. The real case today:
 
-When adding a spec: put it where its flow's neighbours are, tag the area whose
-capabilities it asserts, and add it to that area's `specs:` list.
+| Area | Directories it spans | Why |
+|---|---|---|
+| `@area:configuration` | `configuration/` (its `spec_dir`), `ai-providers/` | `ai-providers/` predates the area and is named after the tab it drives; `spec_dir` is where a *new* Configuration spec goes |
+
+So two different `@area:` values in one directory is expected, not a mistake; a
+cross-area journey spec lives with the flow it tests; and a spec outside its
+area's `spec_dir` is not automatically misplaced — check whether the taxonomy
+declares the exception before treating it as one.
+
+When adding a spec: put it where its flow's neighbours are, and tag the area
+whose capabilities it asserts. **Do not add it to the area's `specs:` list** —
+that list is derived nightly by `coverage/reconcile.py` from the `@area:` tags,
+along with `covered:` and `tier:`. Hand-editing any of the three is drift the
+reconciler will overwrite, and it used to make this the most-conflicted file in
+the QA queue.
 
 ---
 

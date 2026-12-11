@@ -152,18 +152,25 @@ test.describe(
         // on the wire.
         //
         // 2.4.15 is not installable here: `.npmrc` sets `min-release-age=7` and
-        // the version was published today, so npm refuses it
-        // ("No matching version found for opik-gemini@^2.4.15 with a date
-        // before ..."). The behaviour itself was driven on staging against
+        // the version was published 2026-12-10, so npm refuses it until
+        // 2026-12-17 ("No matching version found for opik-gemini@^2.4.15 with a
+        // date before ..."). The behaviour itself was driven on staging against
         // `opik-gemini@2.4.15` during the release exploration — same four
         // stubbed calls, 2 traces on 2.4.14 and 4 on 2.4.15.
         //
-        // To settle it: bump `opik-gemini` to `^2.4.15` once the seven days are
-        // up, or exempt it now the way `apps/opik-frontend/.npmrc` exempts
-        // `opik-genui` (`min-release-age-exclude[]=opik-gemini`) — it is a
-        // first-party package, and the e2e suite exists to drive it in the
-        // release it ships in. Then remove this `test.fail()`; Playwright
-        // reports it the moment the test passes.
+        // Re-confirmed against the local stack built from this branch's head on
+        // 2026-12-11: the installed `opik-gemini` is 2.3.9, whose `dist` carries
+        // no `modelsModule` reference at all, and the poll below reports 2
+        // traces where 4 are expected — i.e. this fails for the pinned
+        // dependency and for nothing else.
+        //
+        // To settle it: from 2026-12-17 bump `opik-gemini` to `^2.4.15` (or
+        // later — 2.4.16 and 2.4.17 are already published), or exempt it now the
+        // way `apps/opik-frontend/.npmrc` exempts `opik-genui`
+        // (`min-release-age-exclude[]=opik-gemini`) — it is a first-party
+        // package, and the e2e suite exists to drive it in the release it ships
+        // in. Then remove this `test.fail()`; Playwright reports it the moment
+        // the test passes.
         test.fail();
         const stub = geminiChatStub;
         /** The usage map `parseUsage` must build from the stub's three counters. */
