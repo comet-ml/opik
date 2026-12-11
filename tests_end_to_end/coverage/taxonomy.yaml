@@ -637,6 +637,25 @@ areas:
       diagnostics-list:   { covered: false, state: default }
       diagnostics-empty:  { covered: false, state: empty }
 
+  topics:
+    label: Topics
+    nav_group: Observability
+    routes: ["/projects/$projectId/topics"]
+    specs: []
+    # Gated by the TOPICS_ENABLED feature toggle and by nothing else — no
+    # usePluginsStore anywhere in the read or the nav item — so NOT cloud_only:
+    # a self-hosted deployment with the flag on has this page.
+    capabilities:
+      topics-map:               { covered: false, note: "TopicsMap treemap over the live topics (count > 0) sized by share; `other` is summed into a row of its own and deliberately kept off the map" }
+      sort-topics:              { covered: false, note: "TopicsSortMenu — Volume / Growth / First seen, held in the `sort` URL param" }
+      topic-panel:              { covered: false, note: "TopicPanel: definition, rank, meta chips, the 30-day occurrence chart and the 7-days-vs-prior share change. Beside the map a topic is always selected (the first by rank); below WIDE_MIN_WIDTH only a clicked one, in TopicPanelSheet" }
+      topic-sample-traces:      { covered: false, note: "TopicSampleTraces and the TopicsLogsLink it carries — buildTopicFilters hands Logs the topic's own filter, so this one crosses into traces" }
+      first-build-states:       { covered: false, note: "TopicsFirstRun — collecting below min_vectors, building (polled through getFirstBuildRefetchInterval), a failed attempt, and built-but-no-topics" }
+      topics-nav-badge:         { covered: false, note: "TopicsNavBadge — the 'Ready' tag, or a dot on the collapsed rail, until the map is opened (useTopicsSeen)" }
+      topics-too-large:         { covered: false, note: "TopicsTooLarge — the backend's size guard arrives as a 200 with status too_large and is final, never retried" }
+      topics-empty-window:      { covered: false, note: "TopicsEmptyWindow — every live topic at count 0 in the window; a retired topic can show for up to a day" }
+      topics-disabled-redirect: { covered: false, note: "TOPICS_ENABLED off, or status disabled, replaces the route with the project home rather than rendering an empty page" }
+
   dashboards:
     label: Dashboards
     nav_group: Observability
@@ -1595,6 +1614,32 @@ areas:
       projects-page: { covered: true,  state: default, spec: "visual-comparison.spec.ts 01" }
       project-home:  { covered: false, state: default }
 
+  guardrails:
+    label: Guardrails
+    nav_group: Workspace
+    routes: ["/$workspaceName/guardrails"]
+    specs: []
+    # Gated by the GUARDRAILS_VALIDATIONS_ENABLED toggle (default OFF in
+    # feature-toggles-provider), and in the commercial build additionally by the
+    # organization check the `comet` plugin supplies. useGuardrailsEnabled falls
+    # back to the toggle alone when that plugin is absent, so NOT cloud_only —
+    # the page exists self-hosted once the toggle is on.
+    #
+    # Distinct from traces.set-guardrail / traces.guardrail-results, which are
+    # the trace-side view of a guardrail RESULT and ride the separate
+    # GUARDRAILS_ENABLED flag (default on). This area is policy MANAGEMENT.
+    capabilities:
+      list-policies:          { covered: false, note: "The Policies table — Name, Description, Rules, Execution scope, Created / Created by / Last updated — sorted server-side off the listing's own sortable_by" }
+      create-policy:          { covered: false, note: "GuardrailPolicyPanel mode=create, including the form's refusals: name required and <=255, description <=1000, at least one rule, PII needs entities, Topic needs topics" }
+      edit-policy:            { covered: false, note: "A policy has no route of its own — a row click, or the row menu's Edit, opens the panel and puts the id in the `policy` query param, which is therefore the only link TO one; a stale id drops itself from the URL with a toast" }
+      duplicate-policy:       { covered: false, note: "Row menu Duplicate, prefilled under buildCopyName's 'X (copy)' / 'X (copy 2)' walked past the names on the current page only; a clash with a policy on another page still comes back as an inline error on the field" }
+      delete-policies:        { covered: false, note: "GuardrailPoliciesActionsPanel bulk delete behind a ConfirmDialog" }
+      policy-rules:           { covered: false, note: "RuleConfig for the three rule types a policy can hold — PII entities, Topic allowed/restricted lists, Prompt injection — at most one of each. LLM judge is code-only and never stored in a policy" }
+      execution-scope:        { covered: false, note: "On request vs Global: a global policy runs in every guardrail built from stored policies, whether or not it is named" }
+      search-policies:        { covered: false, note: "SearchInput over the listing's `search` param" }
+      policy-code-snippet:    { covered: false, note: "'Use in your code' — buildPolicySnippet's Guardrail.from_stored_policies with the name escaped as a Python literal. The panel itself says the SDK side needs an upcoming release, so this key is a claim about the rendered snippet, not about the call working" }
+      guardrails-not-enabled: { covered: false, note: "GuardrailsPageGuard — 'Guardrails are not enabled for this workspace' where the toggle is off, the permission message where canViewGuardrailPolicies is false, and a retry where the check itself failed. The stock self-hosted path, since the toggle defaults off" }
+
   configuration:
     label: Configuration
     nav_group: Workspace
@@ -1602,7 +1647,7 @@ areas:
     specs:
       - ai-providers/token-auth-dialog.spec.ts
       - ai-providers/token-auth-refetch.spec.ts
-    # Split per-tab: the page has 5 distinct tabs (CONFIGURATION_TABS), each with
+    # Split per-tab: the page has 6 distinct tabs (CONFIGURATION_TABS), each with
     # its own CRUD surface, so one capability per tab was too coarse. Capabilities
     # below are read off the tab components on origin/main.
     capabilities:
@@ -1626,6 +1671,25 @@ areas:
       # -- Workspace preferences tab --
       pref-thread-timeout:      { covered: false, note: "EditThreadTimeoutDialog" }
       pref-truncation-toggle:   { covered: false, note: "EditTruncationToggleDialog" }
+      # -- Cost center tab --
+      #
+      # The sixth CONFIGURATION_TABS entry, and the one the per-tab split above
+      # never reached. NOT cloud_only — the INVERSE: ConfigurationPage computes
+      # `isCostCenterShown = isModelPricesEnabled && !isInsideComet`, and
+      # `isInsideComet` is the plugin-supplied CollaboratorsTab, so this tab is
+      # self-hosted-only (inside Comet, prices are set on EM's admin page). The
+      # taxonomy has no `self_hosted_only` field; flagging rather than inventing
+      # one — see the rename/field note in the proposal.
+      #
+      # Distinct from traces.span-model-cost-tokens, which is server-side price
+      # RESOLUTION over logged spans. These keys are price MANAGEMENT.
+      model-price-list:         { covered: false, note: "PricesTable over buildCatalog's merge of the built-in catalogue and the workspace's overrides, with provider/type filter chips, model+provider search, pinned models and the columns/pagination chrome — MODEL_PRICES_ENABLED flag" }
+      model-price-create:       { covered: false, note: "ModelPriceDrawer opened with no entry (Add); PriceFormula and errorsForRow decide what it will accept" }
+      model-price-edit:         { covered: false, note: "ModelPriceDrawer on a catalogue row, including its prev/next DrawerNavigation across the current page, and the SaveWarnings shown before a write lands" }
+      model-price-delete:       { covered: false, note: "PriceRowActionsCell — 'Delete' for a workspace-only row, 'Restore defaults' where the row overrides a built-in, both behind a confirm" }
+      model-price-batch-update: { covered: false, note: "BatchUpdateDrawer's two routes into one write, a pasted skill blob and a file upload; one capability rather than two because they are two inputs to the same batch, not two features" }
+      model-price-history:      { covered: false, note: "HistorySheet over useModelPriceHistory, grouped by write through groupLoadedHistory" }
+      model-price-export:       { covered: false, note: "ExportToButton over exportPrices' toExportRows / toCsvExportRows" }
       # -- Members tab (plugin-only) --
       members-list:             { covered: false, cloud_only: true }
       members-invite:           { covered: false, cloud_only: true }
