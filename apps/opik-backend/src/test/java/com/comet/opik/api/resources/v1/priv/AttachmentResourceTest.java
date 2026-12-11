@@ -27,7 +27,9 @@ import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.resources.utils.spans.SpanAssertions;
 import com.comet.opik.api.resources.utils.traces.TraceAssertions;
+import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.ProjectService;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
@@ -35,8 +37,6 @@ import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.AttachmentPayloadUtilsTest;
 import com.comet.opik.utils.AttachmentUtilsTest;
 import com.comet.opik.utils.JsonUtils;
-import com.fasterxml.uuid.Generators;
-import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.validation.ValidationErrorMessage;
 import lombok.extern.slf4j.Slf4j;
@@ -128,7 +128,7 @@ class AttachmentResourceTest {
     private ProjectService projectService;
     private SpanResourceClient spanResourceClient;
     private TraceResourceClient traceResourceClient;
-    private final TimeBasedEpochGenerator generator = Generators.timeBasedEpochGenerator();
+    private static final IdGenerator idGenerator = TestIdGeneratorFactory.create();
     public static final int MULTI_UPLOAD_CHUNK_SIZE = 6 * 1048576; //6M
 
     @BeforeAll
@@ -320,7 +320,7 @@ class AttachmentResourceTest {
         // Its own attachment is reinjected, the other span's reference stays
         String ownImage = AttachmentPayloadUtilsTest.createLargeJpegBase64();
         var other = owner.toBuilder()
-                .id(generator.generate())
+                .id(idGenerator.generateId())
                 .input(JsonUtils.readTree("{\"image\": \"%s\", \"stolen\": \"[%s]\"}".formatted(ownImage,
                         ownersFile)))
                 .build();
