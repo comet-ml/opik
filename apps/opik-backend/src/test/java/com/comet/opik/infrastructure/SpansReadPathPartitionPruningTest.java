@@ -791,7 +791,10 @@ class SpansReadPathPartitionPruningTest {
                         .duration(null)
                         .totalEstimatedCost(null)
                         .build())
-                .sorted(Comparator.comparing(Span::id).reversed())
+                // The page's order: (trace_id, id) DESC. The trace ids are minted in the same millisecond or so, and
+                // the shared generator's construct() for the span ids resets its monotonic state, so they need not
+                // follow the span ids' order.
+                .sorted(Comparator.comparing(Span::traceId).thenComparing(Span::id).reversed())
                 .toList();
         spanResourceClient.batchCreateSpans(expected, API_KEY, WORKSPACE_NAME);
         var page = spanResourceClient.findSpans(WORKSPACE_NAME, API_KEY, projectName, null, 1, 10, null, null, null,

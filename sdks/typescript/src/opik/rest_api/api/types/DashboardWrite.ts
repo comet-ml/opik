@@ -8,6 +8,7 @@ export interface DashboardWrite {
     /** For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level. */
     projectName?: string;
     name: string;
+    /** Deprecated: the dashboard type will be removed and dashboards will accept any widget type */
     type?: OpikApi.DashboardWriteType;
     description?: string;
     config: OpikApi.JsonNodeWrite;

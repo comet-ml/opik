@@ -3,8 +3,10 @@ package com.comet.opik.domain;
 import com.comet.opik.api.Dashboard;
 import com.comet.opik.api.Dashboard.DashboardPage;
 import com.comet.opik.api.DashboardScope;
+import com.comet.opik.api.DashboardSeedKey;
 import com.comet.opik.api.DashboardType;
 import com.comet.opik.api.DashboardUpdate;
+import com.comet.opik.api.PinnedInsightsViews;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.filter.Filter;
@@ -20,7 +22,6 @@ import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
-import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.Response;
@@ -33,6 +34,7 @@ import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,6 +52,8 @@ public interface DashboardService {
     int FIND_IDS_MAX_SIZE = 100;
 
     Dashboard create(Dashboard dashboard, DashboardScope scope);
+
+    PinnedInsightsViews findPinned(UUID projectId, Set<UUID> ids);
 
     Dashboard findById(UUID id, DashboardScope scope);
 
@@ -82,6 +86,7 @@ class DashboardServiceImpl implements DashboardService {
     private final @NonNull FilterQueryBuilder filterQueryBuilder;
     private final @NonNull ProjectService projectService;
     private final @NonNull DashboardSavedQueryService dashboardSavedQueryService;
+    private final @NonNull DashboardSeedTemplates seedTemplates;
 
     @Override
     public Dashboard create(@NonNull Dashboard dashboard, @NonNull DashboardScope scope) {
@@ -134,6 +139,55 @@ class DashboardServiceImpl implements DashboardService {
     }
 
     @Override
+    public PinnedInsightsViews findPinned(@NonNull UUID projectId, @NonNull Set<UUID> ids) {
+        String workspaceId = requestContext.get().getWorkspaceId();
+
+        projectService.validateProjectIdExists(projectId, workspaceId);
+        seedMissing(workspaceId, projectId);
+
+        return template.inTransaction(READ_ONLY, handle -> {
+            var dao = handle.attach(DashboardDAO.class);
+            var pinned = ids.isEmpty()
+                    ? List.<PinnedInsightsViews.View>of()
+                    : dao.findProjectViewsByIds(workspaceId, projectId, DashboardScope.INSIGHTS.getValue(), ids);
+            return new PinnedInsightsViews(pinned, dao.findSeeded(workspaceId, projectId));
+        });
+    }
+
+    private void seedMissing(String workspaceId, UUID projectId) {
+        var seededKeys = template.inTransaction(READ_ONLY,
+                handle -> handle.attach(DashboardDAO.class).findSeedKeys(workspaceId, projectId));
+        Arrays.stream(DashboardSeedKey.values())
+                .filter(seedKey -> !seededKeys.contains(seedKey.getValue()))
+                .forEach(seedKey -> seed(workspaceId, projectId, seedKey));
+    }
+
+    private void seed(String workspaceId, UUID projectId, DashboardSeedKey seedKey) {
+        var dashboard = seedTemplates.get(seedKey).toBuilder()
+                .id(idGenerator.generateId())
+                .projectId(projectId)
+                .workspaceId(workspaceId)
+                .type(DashboardType.MULTI_PROJECT)
+                .scope(DashboardScope.INSIGHTS)
+                .createdBy(RequestContext.SYSTEM_USER)
+                .lastUpdatedBy(RequestContext.SYSTEM_USER)
+                .build();
+        boolean seeded = template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(DashboardDAO.class);
+            if (dao.saveSeed(workspaceId, projectId, seedKey.getValue(), dashboard.id(),
+                    RequestContext.SYSTEM_USER) == 0) {
+                return false;
+            }
+            dao.save(dashboard, workspaceId);
+            return true;
+        });
+        if (seeded) {
+            log.info("Seeded dashboard '{}' with seed '{}' for project '{}' in workspace '{}'",
+                    dashboard.id(), seedKey, projectId, workspaceId);
+        }
+    }
+
+    @Override
     public Dashboard findById(@NonNull UUID id, @NonNull DashboardScope scope) {
         String workspaceId = requestContext.get().getWorkspaceId();
 
@@ -174,10 +228,6 @@ class DashboardServiceImpl implements DashboardService {
     @Override
     public DashboardPage find(int page, int size, String name, UUID projectId, Set<UUID> ids,
             List<SortingField> sortingFields, List<? extends Filter> filters, @NonNull DashboardScope scope) {
-        if (ids != null && ids.size() > FIND_IDS_MAX_SIZE) {
-            throw new BadRequestException(
-                    "The ids filter accepts at most '%d' ids, got '%d'".formatted(FIND_IDS_MAX_SIZE, ids.size()));
-        }
         if (ids != null && ids.isEmpty()) {
             return DashboardPage.empty(page, sortingFactory.getSortableFields());
         }

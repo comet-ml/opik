@@ -56,14 +56,14 @@ export const test = workspaceRoleTest.extend<{}, WorkspaceRoleResourceFixtures>(
         // still find and remove it even without the id.
         const strays = await backend.listProjectsWithPrefix(name).catch(() => []);
         for (const stray of strays) {
-          await backend.deleteProject(stray.id).catch(() => undefined);
+          await backend.deleteProjectWithInsightsViews(stray.id).catch(() => undefined);
         }
         throw new Error(`Failed to resolve id for created anchor project "${name}"`);
       }
       await use(created.id);
 
       if (leaveFailuresState.leave) return;
-      await backend.deleteProject(created.id);
+      await backend.deleteProjectWithInsightsViews(created.id);
     },
     { scope: 'worker' },
   ],
@@ -145,7 +145,7 @@ export const test = workspaceRoleTest.extend<{}, WorkspaceRoleResourceFixtures>(
         await backend.createProject(seedProjectName);
         const [seedProject] = await backend.listProjectsWithPrefix(seedProjectName);
         if (!seedProject) throw new Error(`Failed to resolve id for seeded project "${seedProjectName}"`);
-        rollbacks.push(() => backend.deleteProject(seedProject.id));
+        rollbacks.push(() => backend.deleteProjectWithInsightsViews(seedProject.id));
 
         const optimizationId = uuid7();
         await admin.api.optimizations.createOptimization({

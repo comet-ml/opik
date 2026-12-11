@@ -8,6 +8,7 @@ import com.comet.opik.api.Dashboard.DashboardPage;
 import com.comet.opik.api.DashboardScope;
 import com.comet.opik.api.DashboardUpdate;
 import com.comet.opik.api.DashboardWidgetQueryRequest;
+import com.comet.opik.api.PinnedInsightsViews;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.filter.DashboardFilter;
 import com.comet.opik.api.filter.FiltersFactory;
@@ -55,6 +56,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.net.URI;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Path("/v1/private/insights-views")
@@ -98,6 +100,34 @@ public class InsightsViewsResource {
     }
 
     @GET
+    @Path("/pinned")
+    @Operation(operationId = "findPinnedInsightsViews", summary = "Find pinned insights views", description = "Find the requested insights views of a project and the project's default insights views. The first call for a project creates its default insights views", responses = {
+            @ApiResponse(responseCode = "200", description = "Pinned and default insights views", content = @Content(schema = @Schema(implementation = PinnedInsightsViews.class))),
+            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
+    })
+    @RequiredPermissions(WorkspaceUserPermission.DASHBOARD_VIEW)
+    public Response findPinnedInsightsViews(
+            @QueryParam("project_id") @NotNull UUID projectId,
+            @QueryParam("insights_view_ids") @Schema(description = "JSON array of insights view ids, at most "
+                    + DashboardService.FIND_IDS_MAX_SIZE) String idsQueryParam) {
+
+        String workspaceId = requestContext.get().getWorkspaceId();
+        var ids = Optional.ofNullable(idsQueryParam)
+                .filter(param -> !param.isBlank())
+                .map(param -> ParamsValidator.getIds(param, DashboardService.FIND_IDS_MAX_SIZE,
+                        "insights_view_ids"))
+                .orElse(Set.of());
+        log.info("Finding pinned insights views for project '{}' in workspace '{}'", projectId, workspaceId);
+
+        var pinnedViews = service.findPinned(projectId, ids);
+
+        log.info("Found '{}' pinned and '{}' default insights views for project '{}' in workspace '{}'",
+                pinnedViews.pinned().size(), pinnedViews.defaults().size(), projectId, workspaceId);
+        return Response.ok(pinnedViews).build();
+    }
+
+    @GET
     @Path("/{insightsViewId}")
     @Operation(operationId = "getInsightsViewById", summary = "Get insights view by id", description = "Get insights view by id", responses = {
             @ApiResponse(responseCode = "200", description = "Insights view resource", content = @Content(schema = @Schema(implementation = Dashboard.class))),
@@ -118,7 +148,8 @@ public class InsightsViewsResource {
 
     @GET
     @Operation(operationId = "findInsightsViews", summary = "Find insights views", description = "Find insights views in a workspace", responses = {
-            @ApiResponse(responseCode = "200", description = "Insights view page", content = @Content(schema = @Schema(implementation = DashboardPage.class)))
+            @ApiResponse(responseCode = "200", description = "Insights view page", content = @Content(schema = @Schema(implementation = DashboardPage.class))),
+            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions(WorkspaceUserPermission.DASHBOARD_VIEW)
     @JsonView(Dashboard.View.Public.class)
@@ -138,7 +169,8 @@ public class InsightsViewsResource {
         var dashboardFilters = filtersFactory.newFilters(filters, DashboardFilter.LIST_TYPE_REFERENCE);
         var ids = Optional.ofNullable(idsQueryParam)
                 .filter(param -> !param.isBlank())
-                .map(ParamsValidator::getIds)
+                .map(param -> ParamsValidator.getIds(param, DashboardService.FIND_IDS_MAX_SIZE,
+                        "insights_view_ids"))
                 .orElse(null);
 
         log.info(

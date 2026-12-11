@@ -1,5 +1,6 @@
 package com.comet.opik.domain.ailabels;
 
+import com.comet.opik.api.Source;
 import com.comet.opik.api.resources.utils.ClonedDatabases;
 import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
@@ -27,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -47,9 +49,6 @@ class AiLabelSweepDAOTest {
 
     private ConnectionFactory connectionFactory;
     private Connection connection;
-
-    {
-    }
 
     @BeforeAll
     void beforeAll() throws Exception {
@@ -94,6 +93,20 @@ class AiLabelSweepDAOTest {
             ended.toBuilder().open(false).lastUpdatedSecondsAgo(2 * 3600).build().insert();
 
             assertThat(sweep(workspaceId)).extracting(Candidate::traceId).containsExactly(ended.id());
+        }
+
+        @Test
+        @DisplayName("only logged traces (sdk, or unknown from before sources) are candidates, never our own calls")
+        void onlyLoggedSources() {
+            var workspaceId = workspace();
+            var legacy = trace(workspaceId).source(Source.UNKNOWN_VALUE).build().insert();
+            var bySource = Stream.of(Source.values())
+                    .collect(Collectors.toMap(source -> source,
+                            source -> trace(workspaceId).source(source.getValue()).build().insert()));
+
+            assertThat(sweep(workspaceId))
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields("createdAt")
+                    .containsExactlyInAnyOrder(candidate(bySource.get(Source.SDK)), candidate(legacy));
         }
     }
 
@@ -319,6 +332,9 @@ class AiLabelSweepDAOTest {
             status(settled, "topic", "done", false, 1, 1, 60);
             trace(workspaceId).open(true).build().insert();
             trace(workspaceId).open(true).build().insert();
+            // Not logged by a user, so never labeled: in neither count.
+            trace(workspaceId).source(Source.EVALUATOR.getValue()).createdSecondsAgo(2 * 3600).build().insert();
+            trace(workspaceId).source(Source.EVALUATOR.getValue()).open(true).build().insert();
 
             var health = dao().health(List.of(workspaceId), List.of(SUMMARY, topic), 0).collectList().block();
             var neverEnded = dao().neverEnded(List.of(workspaceId), 0).block();
@@ -348,6 +364,16 @@ class AiLabelSweepDAOTest {
 
     private List<Candidate> sweep(String workspaceId, List<SweepTask> tasks) {
         return dao().sweep(List.of(workspaceId), tasks, 0, List.of()).collectList().block();
+    }
+
+    private static Candidate candidate(TraceFixture trace) {
+        return Candidate.builder()
+                .workspaceId(trace.workspaceId())
+                .projectId(trace.projectId())
+                .traceId(trace.id())
+                .createdAt(Instant.EPOCH)
+                .missing(Map.of(SUMMARY.name(), 0))
+                .build();
     }
 
     private static String workspace() {
@@ -396,27 +422,29 @@ class AiLabelSweepDAOTest {
             long createdSecondsAgo,
             long lastUpdatedSecondsAgo,
             boolean open,
-            boolean deleted) {
+            boolean deleted,
+            String source) {
 
         private static final long DEFAULT_CREATED_SECONDS_AGO = 3 * 3600;
 
         TraceFixture {
             createdSecondsAgo = createdSecondsAgo == 0 ? DEFAULT_CREATED_SECONDS_AGO : createdSecondsAgo;
             lastUpdatedSecondsAgo = lastUpdatedSecondsAgo == 0 ? createdSecondsAgo : lastUpdatedSecondsAgo;
+            source = source == null ? Source.UNKNOWN_VALUE : source;
         }
 
         TraceFixture insert() {
             var sql = """
                     INSERT INTO %s.%s (workspace_id, project_id, id, name, start_time, end_time, created_at,
-                        last_updated_at, is_deleted)
+                        last_updated_at, is_deleted, source)
                     VALUES ('%s', '%s', '%s', 'trace', now64(6) - toIntervalSecond(%d), %s,
-                        now64(6) - toIntervalSecond(%d), now64(6) - toIntervalSecond(%d), %d)
+                        now64(6) - toIntervalSecond(%d), now64(6) - toIntervalSecond(%d), %d, '%s')
                     """.formatted(database, PostCutoverTraces.SHARD, workspaceId, projectId, id,
                     createdSecondsAgo,
                     open
                             ? "toDateTime64(0, 6)"
                             : "now64(6) - toIntervalSecond(%d)".formatted(lastUpdatedSecondsAgo),
-                    createdSecondsAgo, lastUpdatedSecondsAgo, deleted ? 1 : 0);
+                    createdSecondsAgo, lastUpdatedSecondsAgo, deleted ? 1 : 0, source);
             try (var statement = connection.createStatement()) {
                 statement.execute(sql);
             } catch (Exception exception) {

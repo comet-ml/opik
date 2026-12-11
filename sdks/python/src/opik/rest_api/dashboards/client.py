@@ -40,6 +40,7 @@ class DashboardsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        dashboard_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -56,6 +57,8 @@ class DashboardsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        dashboard_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -80,6 +83,7 @@ class DashboardsClient:
             size=size,
             name=name,
             project_id=project_id,
+            dashboard_ids=dashboard_ids,
             sorting=sorting,
             filters=filters,
             request_options=request_options,
@@ -113,6 +117,7 @@ class DashboardsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -213,6 +218,7 @@ class DashboardsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -343,6 +349,7 @@ class AsyncDashboardsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        dashboard_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -359,6 +366,8 @@ class AsyncDashboardsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        dashboard_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -386,6 +395,7 @@ class AsyncDashboardsClient:
             size=size,
             name=name,
             project_id=project_id,
+            dashboard_ids=dashboard_ids,
             sorting=sorting,
             filters=filters,
             request_options=request_options,
@@ -419,6 +429,7 @@ class AsyncDashboardsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -530,6 +541,7 @@ class AsyncDashboardsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 

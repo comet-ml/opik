@@ -76,12 +76,20 @@ interface RetentionRuleDAO {
             @Bind("level") RetentionLevel level,
             @Bind("userName") String userName);
 
-    @SqlQuery("SELECT * FROM retention_rules" +
-            " WHERE enabled = true AND retention != 'unlimited' AND project_id IS NULL" +
-            " AND workspace_id >= :rangeStart AND workspace_id \\< :rangeEnd")
+    /**
+     * The active workspace rules whose workspace id is in {@code [rangeStart, rangeEnd)}, or at or after
+     * {@code rangeStart} when {@code rangeEnd} is null: the last fraction is open-ended, as no sentinel string sorts
+     * after every workspace id under the table's collation.
+     */
+    @SqlQuery("""
+            SELECT * FROM retention_rules
+            WHERE enabled = true AND retention != 'unlimited' AND project_id IS NULL
+            AND workspace_id >= :rangeStart <if(rangeEnd)>AND workspace_id \\< :rangeEnd<endif>
+            """)
     @UseStringTemplateEngine
+    @AllowUnusedBindings
     List<RetentionRule> findActiveWorkspaceRulesInRange(@Bind("rangeStart") String rangeStart,
-            @Bind("rangeEnd") String rangeEnd);
+            @Define("rangeEnd") @Bind("rangeEnd") String rangeEnd);
 
     // -- Catch-up queries --
 

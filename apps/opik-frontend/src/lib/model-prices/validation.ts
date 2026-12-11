@@ -1,6 +1,11 @@
-import type { ModelPriceProblem, ModelPriceRow, PriceField } from "./types";
+import type {
+  BuiltInPrice,
+  ModelPriceProblem,
+  ModelPriceRow,
+  PriceField,
+} from "./types";
 import { PRICE_FIELDS } from "./types";
-import { canonicalPrice, isDecimal } from "./rows";
+import { canonicalPrice, isDecimal, isFreeInput } from "./rows";
 
 export const MAX_NAME_LENGTH = 255;
 export const MAX_NOTE_LENGTH = 500;
@@ -36,6 +41,8 @@ const isOverMaximum = (canonical: string) => {
 export const validatePrice = (
   field: PriceField,
   value?: string | null,
+  inputPrice?: string | null,
+  builtIn?: BuiltInPrice,
 ): ModelPriceProblem | undefined => {
   const trimmed = (value ?? "").trim();
   if (!trimmed) {
@@ -64,11 +71,15 @@ export const validatePrice = (
   }
   const isCachePrice =
     field === "cache_read_price" || field === "cache_write_price";
-  if (isCachePrice && canonical === "0") {
+  // The backend bills cached tokens at the input price when the cache price
+  // isn't above 0, so 0 is the same as leaving it empty only on a free input.
+  if (isCachePrice && canonical === "0" && !isFreeInput(inputPrice)) {
     return problem(
       field,
       "cache_price_not_positive",
-      "Must be above 0. Leave it empty to use the built-in cache price",
+      builtIn?.[field]
+        ? "Must be above 0. Leave it empty to use the built-in cache price"
+        : "Must be above 0. Leave it empty for no cache price",
     );
   }
   return undefined;
@@ -91,7 +102,10 @@ const validateName = (
   return undefined;
 };
 
-export const validateRow = (row: ModelPriceRow): ModelPriceProblem[] => {
+export const validateRow = (
+  row: ModelPriceRow,
+  builtIn?: BuiltInPrice,
+): ModelPriceProblem[] => {
   const problems: ModelPriceProblem[] = [];
   const add = (found?: ModelPriceProblem) => found && problems.push(found);
   const model = (row.model ?? "").trim();
@@ -130,7 +144,9 @@ export const validateRow = (row: ModelPriceRow): ModelPriceProblem[] => {
     add(validateName("alias_of.model", target));
     add(validateName("alias_of.provider", targetProvider));
   } else {
-    PRICE_FIELDS.forEach((field) => add(validatePrice(field, row[field])));
+    PRICE_FIELDS.forEach((field) =>
+      add(validatePrice(field, row[field], row.input_price, builtIn)),
+    );
     if (PRICE_FIELDS.every((field) => !(row[field] ?? "").trim())) {
       add(problem(null, "no_price", "Set at least one price"));
     }

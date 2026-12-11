@@ -28,8 +28,14 @@ public class AsyncUtils {
         return setRequestContext(ctx, requestContext.get());
     }
 
+    /**
+     * The request context of a resource's chain, plus {@link Offload#virtualThreads()} as its original scheduler, so
+     * {@link Offload#resumeOriginal(Mono)} continues the request's own logic there. For a request's chain only: a job
+     * or a subscriber records its own pool with {@link Offload#originalOn(Context, Scheduler)}.
+     */
     public static Context setRequestContext(@NonNull Context ctx, @NonNull RequestContext requestContext) {
-        var context = ctx.put(RequestContext.USER_NAME, requestContext.getUserName())
+        var context = Offload.originalOn(ctx, Offload.virtualThreads())
+                .put(RequestContext.USER_NAME, requestContext.getUserName())
                 .put(RequestContext.WORKSPACE_ID, requestContext.getWorkspaceId())
                 .put(RequestContext.WORKSPACE_NAME, requestContext.getWorkspaceName())
                 .put(RequestContext.CIPX_DEVICE_ID, StringUtils.defaultString(requestContext.getCipxDeviceId()))

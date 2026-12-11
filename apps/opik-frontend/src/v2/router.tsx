@@ -59,6 +59,10 @@ import AlertsPageGuard from "@/v2/layout/AlertsPageGuard";
 import PromptsPageGuard from "@/v2/layout/PromptsPageGuard";
 import DashboardPage from "@/v2/pages/DashboardPage/DashboardPage";
 import DashboardsPage from "@/v2/pages/DashboardsPage/DashboardsPage";
+import {
+  projectDashboardsSidebar,
+  workspaceDashboardsSidebar,
+} from "@/v2/pages-shared/dashboards/dashboardsSidebar";
 import GuardrailsPage from "@/v2/pages/GuardrailsPage/GuardrailsPage";
 import DatasetsPage from "@/v2/pages/DatasetsPage/DatasetsPage";
 import DatasetDetailPage from "@/v2/pages-shared/datasets/DatasetDetailPage/DatasetDetailPage";
@@ -72,6 +76,11 @@ import OlliePage from "@/v2/pages/OlliePage/OlliePage";
 import ProjectHomePage from "@/v2/pages/ProjectHomePage/ProjectHomePage";
 import TracesTabRedirect from "@/v2/redirect/TracesTabRedirect";
 import ProjectDashboardsPage from "@/v2/pages/ProjectDashboardsPage/ProjectDashboardsPage";
+import ProjectDashboardPage from "@/v2/pages/ProjectDashboardsPage/ProjectDashboardPage";
+import {
+  redirectLegacyDashboardLink,
+  redirectOldTemplateLink,
+} from "@/v2/pages/ProjectDashboardsPage/projectDashboardRedirects";
 
 const TanStackRouterDevtools =
   process.env.NODE_ENV === "production"
@@ -293,6 +302,7 @@ const projectDashboardsRoute = createRoute({
   component: DashboardsPageGuard,
   staticData: {
     title: "Dashboards",
+    sidebar: projectDashboardsSidebar,
   },
 });
 
@@ -300,6 +310,17 @@ const projectDashboardsIndexRoute = createRoute({
   path: "/",
   getParentRoute: () => projectDashboardsRoute,
   component: ProjectDashboardsPage,
+  beforeLoad: redirectLegacyDashboardLink,
+});
+
+const projectDashboardDetailRoute = createRoute({
+  path: "/$dashboardId",
+  getParentRoute: () => projectDashboardsRoute,
+  component: ProjectDashboardPage,
+  beforeLoad: redirectOldTemplateLink,
+  staticData: {
+    param: "dashboardId",
+  },
 });
 
 // ----------- traces redirect (old path → /logs, handles ?tab= params)
@@ -574,6 +595,7 @@ const dashboardsRoute = createRoute({
   component: DashboardsPageGuard,
   staticData: {
     title: "Dashboards",
+    sidebar: workspaceDashboardsSidebar,
   },
 });
 
@@ -698,7 +720,10 @@ const routeTree = rootRoute.addChildren([
           diagnosticsRoute,
           diagnosticsResolvedRoute,
           topicsRoute,
-          projectDashboardsRoute.addChildren([projectDashboardsIndexRoute]),
+          projectDashboardsRoute.addChildren([
+            projectDashboardsIndexRoute,
+            projectDashboardDetailRoute,
+          ]),
           tracesRedirectRoute,
           experimentsRoute.addChildren([
             experimentsListRoute,

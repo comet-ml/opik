@@ -23,6 +23,7 @@ import com.comet.opik.infrastructure.LocalRunnerConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import io.swagger.v3.oas.annotations.Operation;
@@ -227,6 +228,9 @@ public class LocalRunnersResource {
         endpointJobService.nextJob(runnerId, workspaceId, userName)
                 .map(job -> Response.ok(job).build())
                 .defaultIfEmpty(Response.ok(NullNode.getInstance()).build())
+                .transform(Offload::resumeOriginal)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .subscribe(
                         asyncResponse::resume,
                         error -> {
@@ -347,6 +351,9 @@ public class LocalRunnersResource {
         String userName = requestContext.get().getUserName();
         connectBridgeService.nextBridgeCommands(runnerId, workspaceId, userName, maxCommands)
                 .map(batch -> Response.ok(batch).build())
+                .transform(Offload::resumeOriginal)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .subscribe(
                         asyncResponse::resume,
                         error -> {
@@ -403,6 +410,9 @@ public class LocalRunnersResource {
 
         connectBridgeService.awaitBridgeCommand(runnerId, workspaceId, userName, commandId, clampedTimeout)
                 .map(cmd -> Response.ok(cmd).build())
+                .transform(Offload::resumeOriginal)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .subscribe(
                         asyncResponse::resume,
                         error -> {
