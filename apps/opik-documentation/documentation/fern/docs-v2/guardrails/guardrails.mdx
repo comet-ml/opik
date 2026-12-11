@@ -12,7 +12,7 @@ A **rule** is one check, configured. This page covers the five rule types Opik o
 You put PII, Topic, prompt injection, and custom classifier rules into a [policy](/guardrails/policies) in the Opik UI, and your application runs that policy by name. Configuration lives in Opik; your code only calls `validate`.
 
 <Frame>
-  <img src="/img/production/guardrails_results.gif" />
+  <img src="/img/guardrails/guardrails-traces.png" />
 </Frame>
 
 ## Quickstart
@@ -156,10 +156,10 @@ for chunk in response:
 
 ## Working with the results
 
-When a guardrail fails on an LLM call, Opik adds the information to the trace automatically. You can filter the traces in your project down to those that failed a guardrail.
+Every `validate` call is logged as a guardrail span on the trace it protects, with each rule's verdict and score. Add the **Guardrails** column to your project's traces to see which ones passed or failed, and filter them down to those that failed a guardrail. Open a trace and select its guardrail span to see which rule failed.
 
 <Frame>
-  <img src="/img/production/guardrails_example.png" />
+  <img src="/img/guardrails/guardrail-span.png" />
 </Frame>
 
 To see how often each guardrail is failing over time, open the **Metrics** section of the project.
