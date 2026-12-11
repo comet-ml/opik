@@ -126,13 +126,46 @@ jobs:
                 restore-keys: |
                   backend-tests-maven-v1-${{ runner.os }}-
 
+            # The test servers load a saved ClickHouse schema (ClickHouseSchemaSnapshot) instead of replaying every
+            # migration. Each file name holds the exact key the tests compute, so a stale file is never loaded. The cache
+            # prefix hashes only the shared inputs: migrations, server config files, container, migration and snapshot code,
+            # and the pom (Liquibase versions; any dependency bump starts a new cache, on purpose). Shapes set in test
+            # classes, or a group that gained classes, are still saved: a job saves whenever its tests wrote a file it did
+            # not restore.
+            - name: Compute the ClickHouse schema cache prefix
+              id: schema-cache
+              shell: bash
+              env:
+                INPUTS_HASH: ${{ hashFiles('apps/opik-backend/src/main/resources/liquibase/db-app-analytics/**', 'apps/opik-backend/src/test/resources/*.xml', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseContainerUtils.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseSchemaSnapshot.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/MigrationUtils.java', 'apps/opik-backend/pom.xml') }}
+              run: echo "prefix=clickhouse-schema-${RUNNER_OS}-${INPUTS_HASH}" >> "$GITHUB_OUTPUT"
+
+            - name: Restore the ClickHouse schema snapshots
+              id: restore-schema-snapshots
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: ${{ runner.temp }}/clickhouse-schema/*.sql
+                key: ${{ steps.schema-cache.outputs.prefix }}-${{ matrix.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+                restore-keys: |
+                  ${{ steps.schema-cache.outputs.prefix }}-${{ matrix.name }}-
+                  ${{ steps.schema-cache.outputs.prefix }}-
+
+            - name: List the restored ClickHouse schema snapshots
+              shell: bash
+              env:
+                SCHEMA_SNAPSHOT_DIR: ${{ runner.temp }}/clickhouse-schema
+              run: |
+                mkdir -p "$SCHEMA_SNAPSHOT_DIR"
+                find "$SCHEMA_SNAPSHOT_DIR" -maxdepth 1 -name '*.sql' -printf '%f\n' | sort > "$RUNNER_TEMP/clickhouse-schema-restored.txt"
+
             - name: Run ${{ matrix.name }}
               env:
                 TESTCONTAINERS_REUSE_ENABLE: true
+                SCHEMA_SNAPSHOT_DIR: ${{ runner.temp }}/clickhouse-schema
               run: >-
                 mvn clean test
                 -Dspotless.skip=true
                 -Dresolve.skip=true
+                -Dopik.test.schemaSnapshotDir="$SCHEMA_SNAPSHOT_DIR"
                 -Dtest="${{ matrix.tests }}"
                 -Dmaven.test.failure.ignore=true
                 -Dsurefire.rerunFailingTestsCount=3
@@ -146,6 +179,28 @@ jobs:
               with:
                 path: ~/.m2/repository
                 key: ${{ steps.maven-cache.outputs.cache-primary-key }}
+
+            - name: Check for new ClickHouse schema snapshots
+              id: schema-snapshots
+              if: ${{ !cancelled() }}
+              shell: bash
+              env:
+                SCHEMA_SNAPSHOT_DIR: ${{ runner.temp }}/clickhouse-schema
+              run: |
+                find "$SCHEMA_SNAPSHOT_DIR" -maxdepth 1 -name '*.sql' -printf '%f\n' | sort > "$RUNNER_TEMP/clickhouse-schema-after.txt"
+                new_files="$(comm -13 "$RUNNER_TEMP/clickhouse-schema-restored.txt" "$RUNNER_TEMP/clickhouse-schema-after.txt")"
+                if [[ -n "$new_files" ]]; then
+                  echo "New snapshots: $new_files"
+                  echo "save=true" >> "$GITHUB_OUTPUT"
+                fi
+
+            - name: Save the ClickHouse schema snapshots
+              if: ${{ !cancelled() && steps.schema-snapshots.outputs.save == 'true' }}
+              continue-on-error: true
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: ${{ runner.temp }}/clickhouse-schema/*.sql
+                key: ${{ steps.restore-schema-snapshots.outputs.cache-primary-key }}
 
             # Only on pushes to main, and only for the integration groups: the split reads no other times
             - name: Collect the class run times
