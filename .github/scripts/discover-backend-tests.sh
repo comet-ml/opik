@@ -15,6 +15,8 @@ INTEGRATION_TEST_TIMEOUT=4m
 UNIT_FORKS=4
 INTEGRATION_FORKS=2
 TEST_DIR="src/test/java"
+# Where the "class<TAB>seconds" files of earlier runs are, if any (the workflow downloads them here)
+TIMES_DIR=${TIMES_DIR:-}
 PATTERN="DropwizardAppExtensionProvider\|MySQLContainer\|ClickHouseContainer\|ClonedDatabases\|RedisContainer\|MinIOContainer"
 
 # Classify: integration tests reference container/Dropwizard patterns
@@ -40,47 +42,76 @@ for f in "${unit_files[@]}"; do
   unit_list="${unit_list:+$unit_list,}$c"
 done
 
-# Balanced split by measured class duration (backend-test-durations.tsv, regenerate with
-# update-backend-test-durations.py). A class with no measured duration is estimated from its line count
-# at the average seconds per line of the measured classes. Then greedy-assign the longest class first to
-# the group with the least work.
-DURATIONS_FILE="$(dirname "${BASH_SOURCE[0]}")/backend-test-durations.tsv"
+# Balanced split: weigh each integration class, sort by weight desc,
+# then greedy-assign each to the smallest group.
+# The weight is the median of the class's run times in TIMES_DIR, in seconds. A class with no time
+# there (a new class, or no earlier run to read) is weighed by its line count, at the median
+# seconds per line of the classes that have one.
 declare -a group_size group_list
 for ((i=1; i<=NUM_GROUPS; i++)); do
   group_size[i]=0
   group_list[i]=""
 done
 
-while IFS=' ' read -r millis file; do
-  min_g=1
-  for ((i=2; i<=NUM_GROUPS; i++)); do
-    if (( group_size[i] < group_size[min_g] )); then
-      min_g=$i
-    fi
-  done
-  group_size[min_g]=$(( group_size[min_g] + millis ))
-  c=$(to_class "$file")
-  group_list[min_g]="${group_list[$min_g]:+${group_list[$min_g]},}$c"
-done < <(
-  for f in "${integration_files[@]}"; do
-    echo "$(to_class "$f") $(wc -l < "$f") $f"
-  done | awk -v durations="$DURATIONS_FILE" '
-    BEGIN { while ((getline line < durations) > 0) { split(line, kv, "\t"); seconds[kv[1]] = kv[2] } }
-    { cls[NR] = $1; lines[NR] = $2; file[NR] = $3
-      if ($1 in seconds) { known_seconds += seconds[$1]; known_lines += $2 } }
-    END {
-      per_line = known_lines > 0 ? known_seconds / known_lines : 0.05
-      for (i = 1; i <= NR; i++) {
-        s = (cls[i] in seconds) ? seconds[cls[i]] : lines[i] * per_line
-        printf "%d %s\n", s * 1000, file[i]
-      }
-    }' | sort -rn
+# Each file with its class name, the name its run times are recorded under
+classes=()
+for f in "${integration_files[@]}"; do
+  classes+=("$f" "$(to_class "$f")")
+done
+
+# Captured first, so that a failure here stops the script instead of leaving the groups empty
+weights=$(python3 - "$TIMES_DIR" "${classes[@]}" <<'PY'
+import glob
+import re
+import statistics
+import sys
+
+times_dir, *pairs = sys.argv[1:]
+files = pairs[::2]
+samples = {}
+for path in glob.glob(f"{times_dir}/**/*.tsv", recursive=True) if times_dir else []:
+    with open(path, errors="replace") as lines:
+        for line in lines:
+            # Anything else, such as a report without a time, leaves the class to its line count
+            if match := re.fullmatch(r"(\S+)\t(\d{1,6}(?:\.\d+)?)\n?", line):
+                samples.setdefault(match[1], []).append(float(match[2]))
+
+classes = {}
+for path, name in zip(files, pairs[1::2]):
+    with open(path, "rb") as source:
+        classes[path] = (source.read().count(b"\n"), statistics.median(samples[name]) if name in samples else None)
+rates = [seconds / max(lines, 1) for lines, seconds in classes.values() if seconds is not None]
+rate = statistics.median(rates) if rates else 1
+print(f"Run times found for {len(rates)} of {len(files)} integration classes", file=sys.stderr)
+print("seconds" if rates else "lines")
+# At least 1, so that every group gets a class before any group gets a second one
+weights = {
+    path: max(1, round(lines * rate if seconds is None else seconds)) for path, (lines, seconds) in classes.items()
+}
+for path in sorted(files, key=lambda path: (weights[path], path), reverse=True):
+    print(weights[path], path)
+PY
 )
+
+{
+  read -r unit
+  while IFS=' ' read -r weight file; do
+    min_g=1
+    for ((i=2; i<=NUM_GROUPS; i++)); do
+      if (( group_size[i] < group_size[min_g] )); then
+        min_g=$i
+      fi
+    done
+    group_size[min_g]=$(( group_size[min_g] + weight ))
+    c=$(to_class "$file")
+    group_list[min_g]="${group_list[$min_g]:+${group_list[$min_g]},}$c"
+  done
+} <<< "$weights"
 
 echo "Balanced ${#integration_files[@]} integration classes into $NUM_GROUPS groups"
 for ((i=1; i<=NUM_GROUPS; i++)); do
   count=$(echo "${group_list[$i]}" | tr ',' '\n' | grep -c '.' || true)
-  echo "  Group $i: $count classes (~$(( group_size[i] / 1000 ))s)"
+  echo "  Group $i: $count classes (~${group_size[$i]} $unit)"
 done
 
 # Build JSON matrix: unit tests + N integration groups
@@ -100,6 +131,6 @@ echo "Matrix written to GITHUB_OUTPUT ($(( NUM_GROUPS + 1 )) jobs: 1 unit + $NUM
   echo "- **Integration tests**: ${#integration_files[@]} classes in $NUM_GROUPS groups"
   for ((i=1; i<=NUM_GROUPS; i++)); do
     count=$(echo "${group_list[$i]}" | tr ',' '\n' | grep -c '.' || true)
-    echo "  - Group $i: $count classes (~$(( group_size[i] / 1000 ))s)"
+    echo "  - Group $i: $count classes (~${group_size[$i]} $unit)"
   done
 } >> "$GITHUB_STEP_SUMMARY"

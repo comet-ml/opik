@@ -3,6 +3,7 @@ package com.comet.opik.infrastructure.health;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProductionOnlyScan;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -24,6 +25,7 @@ import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
+import ru.vyarus.dropwizard.guice.module.GuiceyConfigurationInfo;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
@@ -88,6 +90,19 @@ class IsAliveE2ETest {
 
         var expectedResponse = IsAliveResource.VersionResponse.builder().version(TEST_VERSION).build();
         assertThat(actualResponse).isEqualTo(expectedResponse);
+    }
+
+    @Test
+    void appInstallsNoExtensionFromTheTestClasses(GuiceyConfigurationInfo info) {
+        var testRoot = getClass().getProtectionDomain().getCodeSource().getLocation();
+        assertThat(info.getExtensions())
+                .noneMatch(extension -> extension.getProtectionDomain().getCodeSource().getLocation().equals(testRoot));
+    }
+
+    @Test
+    void appStartLeavesNoThreadWithTheScanClassLoader() {
+        assertThat(Thread.getAllStackTraces().keySet())
+                .noneMatch(thread -> ProductionOnlyScan.isHidingTestClasses(thread.getContextClassLoader()));
     }
 
     @ParameterizedTest

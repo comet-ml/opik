@@ -1,7 +1,6 @@
 package com.comet.opik.api.resources.utils;
 
 import com.comet.opik.OpikApplication;
-import com.comet.opik.api.resources.v1.events.TestRedisSubscriber;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
 import com.comet.opik.infrastructure.events.EventModule;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
@@ -14,6 +13,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import ru.vyarus.dropwizard.guice.hook.GuiceyConfigurationHook;
 import ru.vyarus.dropwizard.guice.module.installer.bundle.GuiceyBundle;
 import ru.vyarus.dropwizard.guice.module.installer.bundle.GuiceyEnvironment;
+import ru.vyarus.dropwizard.guice.module.lifecycle.GuiceyLifecycle;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
 import java.util.ArrayList;
@@ -57,7 +57,8 @@ public class TestDropwizardAppExtensionUtils {
             List<AbstractModule> modules,
             String minioUrl,
             boolean isMinIO,
-            List<Class<?>> disableExtensions) {
+            List<Class<?>> disableExtensions,
+            List<Class<?>> extensions) {
     }
 
     public static TestDropwizardAppExtension newTestDropwizardAppExtension(String jdbcUrl,
@@ -144,17 +145,27 @@ public class TestDropwizardAppExtensionUtils {
         }
 
         GuiceyConfigurationHook hook = injector -> {
+            // The hook runs before the application scans the classpath, and the scan is over once guicey has
+            // initialised
+            ProductionOnlyScan.hideTestClasses();
+            injector.listen(event -> {
+                if (event.getType() == GuiceyLifecycle.Initialized) {
+                    ProductionOnlyScan.restore();
+                }
+            });
+
+            // Extensions declared in test classes, which the scan does not find
+            Optional.ofNullable(appContextConfig.extensions)
+                    .orElse(List.of())
+                    .forEach(injector::extensions);
+
             Optional.ofNullable(appContextConfig.disableModules)
                     .orElse(List.of())
                     .forEach(injector::disableModules);
 
-            var extensionsToDisable = new ArrayList<>(
-                    Optional.ofNullable(appContextConfig.disableExtensions).orElse(List.of()));
-
-            // Always disable TestRedisSubscriber from auto-discovery (it's a test helper, not a real component)
-            extensionsToDisable.add(TestRedisSubscriber.class);
-
-            extensionsToDisable.forEach(injector::disableExtensions);
+            Optional.ofNullable(appContextConfig.disableExtensions)
+                    .orElse(List.of())
+                    .forEach(injector::disableExtensions);
 
             if (appContextConfig.mockEventBus() != null) {
                 injector.modulesOverride(new EventModule() {
