@@ -208,4 +208,21 @@ public interface DashboardDAO {
     @AllowUnusedBindings
     void delete(@BindList("ids") Set<UUID> ids, @Bind("workspaceId") String workspaceId,
             @Define("scope") @Bind("scope") String scope);
+
+    @SqlUpdate("""
+            DELETE FROM dashboards
+            WHERE workspace_id = :workspaceId AND scope = :scope AND project_id IN (<projectIds>)
+            """)
+    @UseStringTemplateEngine
+    @AllowUnusedBindings
+    int deleteByProjectIds(@Bind("workspaceId") String workspaceId, @Bind("scope") String scope,
+            @BindList("projectIds") Collection<UUID> projectIds);
+
+    @SqlUpdate("""
+            DELETE FROM dashboard_seeds WHERE workspace_id = :workspaceId AND project_id IN (<projectIds>)
+            """)
+    @UseStringTemplateEngine
+    @AllowUnusedBindings
+    int deleteSeedsByProjectIds(@Bind("workspaceId") String workspaceId,
+            @BindList("projectIds") Collection<UUID> projectIds);
 }
