@@ -930,6 +930,153 @@ class OpenTelemetryResourceTest {
                     .isEqualByComparingTo(expectedCost.cost(input, cacheRead, cacheWrite, output, reasoning));
         }
 
+        /**
+         * The semconv per-modality counts. Each input count includes its cache reads, and the aggregates add them up,
+         * as the semantic conventions define them.
+         */
+        record ModalityTokens(int textInput, int textCacheRead, int audioInput, int audioCacheRead, int imageInput,
+                int imageCacheRead, int textOutput, int audioOutput, int imageOutput) {
+
+            int input() {
+                return textInput + audioInput + imageInput;
+            }
+
+            int cacheRead() {
+                return textCacheRead + audioCacheRead + imageCacheRead;
+            }
+
+            int output() {
+                return textOutput + audioOutput + imageOutput;
+            }
+        }
+
+        @FunctionalInterface
+        interface ModalityCostFormula {
+            BigDecimal cost(ModalityTokens tokens);
+        }
+
+        private static BigDecimal cost(String rate, long tokens) {
+            return new BigDecimal(rate).multiply(BigDecimal.valueOf(tokens));
+        }
+
+        Stream<Arguments> semconvModalityTokensArePricedAtTheirRates() {
+            // Rates from the built-in price file. A modality without a rate of its own bills at the text rate.
+            return Stream.of(
+                    // Audio and image input, their cache reads and audio output each have a rate; image output doesn't.
+                    arguments("openai", "gpt-realtime", "openai", (ModalityCostFormula) tokens -> cost("4e-6",
+                            tokens.textInput() - tokens.textCacheRead())
+                            .add(cost("3.2e-5", tokens.audioInput() - tokens.audioCacheRead()))
+                            .add(cost("5e-6", tokens.imageInput() - tokens.imageCacheRead()))
+                            .add(cost("4e-7", tokens.textCacheRead() + tokens.audioCacheRead()))
+                            .add(cost("5e-7", tokens.imageCacheRead()))
+                            .add(cost("1.6e-5", tokens.textOutput() + tokens.imageOutput()))
+                            .add(cost("6.4e-5", tokens.audioOutput()))),
+                    // Image input, its cache reads and image output have a rate; text output is free.
+                    arguments("openai", "gpt-image-1", "openai", (ModalityCostFormula) tokens -> cost("5e-6",
+                            tokens.textInput() - tokens.textCacheRead() + tokens.audioInput()
+                                    - tokens.audioCacheRead())
+                            .add(cost("1e-5", tokens.imageInput() - tokens.imageCacheRead()))
+                            .add(cost("1.25e-6", tokens.textCacheRead() + tokens.audioCacheRead()))
+                            .add(cost("2.5e-6", tokens.imageCacheRead()))
+                            .add(cost("4e-5", tokens.imageOutput()))),
+                    // Audio input and its cache reads have a rate.
+                    arguments("gcp.gemini", "gemini-2.5-flash", "google_ai", (ModalityCostFormula) tokens -> cost(
+                            "3e-7", tokens.textInput() - tokens.textCacheRead() + tokens.imageInput()
+                                    - tokens.imageCacheRead())
+                            .add(cost("1e-6", tokens.audioInput() - tokens.audioCacheRead()))
+                            .add(cost("3e-8", tokens.textCacheRead() + tokens.imageCacheRead()))
+                            .add(cost("1e-7", tokens.audioCacheRead()))
+                            .add(cost("2.5e-6", tokens.output()))),
+                    // Image output has a rate, and so does audio input, but not its cache reads.
+                    arguments("gcp.gemini", "gemini-2.5-flash-image", "google_ai", (ModalityCostFormula) tokens -> cost(
+                            "3e-7", tokens.textInput() - tokens.textCacheRead() + tokens.imageInput()
+                                    - tokens.imageCacheRead())
+                            .add(cost("1e-6", tokens.audioInput() - tokens.audioCacheRead()))
+                            .add(cost("3e-8", tokens.cacheRead()))
+                            .add(cost("2.5e-6", tokens.textOutput() + tokens.audioOutput()))
+                            .add(cost("3e-5", tokens.imageOutput()))),
+                    // Audio input and output have a rate. Without a cache rate, cache reads bill as input.
+                    arguments("aws.bedrock", "amazon.nova-2-sonic-v1:0", "bedrock",
+                            (ModalityCostFormula) tokens -> cost(
+                                    "3.3e-7", tokens.textInput() + tokens.imageInput() + tokens.audioCacheRead())
+                                    .add(cost("3e-6", tokens.audioInput() - tokens.audioCacheRead()))
+                                    .add(cost("2.75e-6", tokens.textOutput() + tokens.imageOutput()))
+                                    .add(cost("1.2e-5", tokens.audioOutput()))),
+                    // No modality rates: every modality bills at the text rates.
+                    arguments("anthropic", "claude-sonnet-4-5", "anthropic", (ModalityCostFormula) tokens -> cost(
+                            "3e-6", tokens.input() - tokens.cacheRead())
+                            .add(cost("3e-7", tokens.cacheRead()))
+                            .add(cost("1.5e-5", tokens.output()))));
+        }
+
+        @ParameterizedTest(name = "{0} {1}")
+        @MethodSource
+        @DisplayName("semconv per-modality tokens, counted inside the input and output tokens, are priced at their rates")
+        void semconvModalityTokensArePricedAtTheirRates(String reportedProvider, String model,
+                String expectedProvider, ModalityCostFormula expectedCost) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var textCacheRead = RandomUtils.secure().randomInt(100, 1_000);
+            var audioCacheRead = RandomUtils.secure().randomInt(100, 1_000);
+            var imageCacheRead = RandomUtils.secure().randomInt(100, 1_000);
+            var tokens = new ModalityTokens(textCacheRead + RandomUtils.secure().randomInt(1_000, 5_000),
+                    textCacheRead, audioCacheRead + RandomUtils.secure().randomInt(1_000, 5_000), audioCacheRead,
+                    imageCacheRead + RandomUtils.secure().randomInt(1_000, 5_000), imageCacheRead,
+                    RandomUtils.secure().randomInt(100, 1_000), RandomUtils.secure().randomInt(100, 1_000),
+                    RandomUtils.secure().randomInt(100, 1_000));
+
+            var otelSpan = topLevelSpan(List.of(
+                    stringAttribute("gen_ai.system", reportedProvider),
+                    stringAttribute("gen_ai.request.model", model),
+                    intAttribute("gen_ai.usage.input_tokens", tokens.input()),
+                    intAttribute("gen_ai.usage.output_tokens", tokens.output()),
+                    intAttribute("gen_ai.usage.cache_read.input_tokens", tokens.cacheRead()),
+                    intAttribute("gen_ai.usage.text.input_tokens", tokens.textInput()),
+                    intAttribute("gen_ai.usage.text.cache_read.input_tokens", tokens.textCacheRead()),
+                    intAttribute("gen_ai.usage.audio.input_tokens", tokens.audioInput()),
+                    intAttribute("gen_ai.usage.audio.cache_read.input_tokens", tokens.audioCacheRead()),
+                    intAttribute("gen_ai.usage.image.input_tokens", tokens.imageInput()),
+                    intAttribute("gen_ai.usage.image.cache_read.input_tokens", tokens.imageCacheRead()),
+                    intAttribute("gen_ai.usage.text.output_tokens", tokens.textOutput()),
+                    intAttribute("gen_ai.usage.audio.output_tokens", tokens.audioOutput()),
+                    intAttribute("gen_ai.usage.image.output_tokens", tokens.imageOutput())));
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedUsage = new HashMap<String, Integer>();
+            expectedUsage.put("prompt_tokens", tokens.input());
+            expectedUsage.put("completion_tokens", tokens.output());
+            expectedUsage.put("total_tokens", tokens.input() + tokens.output());
+            expectedUsage.put("cache_read.input_tokens", tokens.cacheRead());
+            expectedUsage.put("text.input_tokens", tokens.textInput());
+            expectedUsage.put("text.cache_read.input_tokens", tokens.textCacheRead());
+            expectedUsage.put("audio.input_tokens", tokens.audioInput());
+            expectedUsage.put("audio.cache_read.input_tokens", tokens.audioCacheRead());
+            expectedUsage.put("image.input_tokens", tokens.imageInput());
+            expectedUsage.put("image.cache_read.input_tokens", tokens.imageCacheRead());
+            expectedUsage.put("text.output_tokens", tokens.textOutput());
+            expectedUsage.put("audio.output_tokens", tokens.audioOutput());
+            expectedUsage.put("image.output_tokens", tokens.imageOutput());
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .type(SpanType.llm)
+                    .model(model)
+                    .provider(expectedProvider)
+                    .usage(expectedUsage)
+                    .metadata(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+            assertThat(actualSpans.getFirst().totalEstimatedCost())
+                    .isEqualByComparingTo(expectedCost.cost(tokens));
+        }
+
         private KeyValue stringAttribute(String key, String value) {
             return KeyValue.newBuilder().setKey(key)
                     .setValue(AnyValue.newBuilder().setStringValue(value)).build();

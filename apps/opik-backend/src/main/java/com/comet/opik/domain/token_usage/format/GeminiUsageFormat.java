@@ -88,6 +88,13 @@ final class GeminiUsageFormat implements UsageFormat {
     }
 
     private static GeminiNativeUsage.GeminiNativeUsageBuilder builder(VariantInput input) {
-        return GeminiNativeUsage.builder().provider(input.provider()).variant(input.variant());
+        var modalities = SemconvModalities.of(input.keys());
+        return GeminiNativeUsage.builder().provider(input.provider()).variant(input.variant())
+                .audioPromptTokenCount(modalities.audioInput())
+                .cachedAudioTokenCount(modalities.audioCacheRead())
+                .imagePromptTokenCount(modalities.imageInput())
+                .cachedImageTokenCount(modalities.imageCacheRead())
+                .audioCandidatesTokenCount(modalities.audioOutput())
+                .imageCandidatesTokenCount(modalities.imageOutput());
     }
 }

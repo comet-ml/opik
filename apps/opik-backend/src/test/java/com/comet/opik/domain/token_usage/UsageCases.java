@@ -227,6 +227,17 @@ public final class UsageCases {
                                 "gen_ai.usage.reasoning.output_tokens", 100),
                         openAi("responses").promptTokens(12000).cachedTokens(10000).completionTokens(500)
                                 .reasoningTokens(100).build()),
+                new UsageCase("OpenAI through OTel ingestion with the semconv per-modality counts", "openai",
+                        semconvModalityUsage(),
+                        openAi("chat_completions").promptTokens(1000).cachedTokens(200).audioPromptTokens(300)
+                                .cachedAudioTokens(50).imagePromptTokens(100).cachedImageTokens(20)
+                                .completionTokens(300).audioCompletionTokens(40).imageCompletionTokens(60)
+                                .totalTokens(1300).build()),
+                new UsageCase("OpenAI through the OTel GenAI standard with the per-modality counts", "openai",
+                        semconvModalityUsageAsSent(),
+                        openAi("responses").promptTokens(1000).cachedTokens(200).audioPromptTokens(300)
+                                .cachedAudioTokens(50).imagePromptTokens(100).cachedImageTokens(20)
+                                .completionTokens(300).audioCompletionTokens(40).imageCompletionTokens(60).build()),
                 new UsageCase("DeepSeek cache hits", "deepseek",
                         usage("prompt_tokens", 12000, "completion_tokens", 500, "total_tokens", 12500,
                                 "prompt_cache_hit_tokens", 10000, "prompt_cache_miss_tokens", 2000),
@@ -326,6 +337,18 @@ public final class UsageCases {
                                 "gen_ai.usage.reasoning.output_tokens", 900),
                         gemini("responses_style").promptTokenCount(4000).cachedContentTokenCount(3000)
                                 .candidatesTokenCount(600).thoughtsTokenCount(900).build()),
+                new UsageCase("Gemini through OTel ingestion with the semconv per-modality counts", "gemini",
+                        semconvModalityUsage(),
+                        gemini("openai_style").promptTokenCount(1000).cachedContentTokenCount(200)
+                                .candidatesTokenCount(300).totalTokenCount(1300).audioPromptTokenCount(300)
+                                .cachedAudioTokenCount(50).imagePromptTokenCount(100).cachedImageTokenCount(20)
+                                .audioCandidatesTokenCount(40).imageCandidatesTokenCount(60).build()),
+                new UsageCase("Gemini through the OTel GenAI standard with the per-modality counts", "gemini",
+                        semconvModalityUsageAsSent(),
+                        gemini("responses_style").promptTokenCount(1000).cachedContentTokenCount(200)
+                                .candidatesTokenCount(300).audioPromptTokenCount(300).cachedAudioTokenCount(50)
+                                .imagePromptTokenCount(100).cachedImageTokenCount(20).audioCandidatesTokenCount(40)
+                                .imageCandidatesTokenCount(60).build()),
                 new UsageCase("Gemini under LiteLLM's Vertex provider", "vertex_ai",
                         usage("prompt_token_count", 20, "candidates_token_count", 10, "total_token_count", 30),
                         GeminiNativeUsage.builder().provider("vertex_ai").variant("gemini_native").promptTokenCount(20)
@@ -364,6 +387,16 @@ public final class UsageCases {
                         usage("prompt_tokens", 12000, "completion_tokens", 500, "total_tokens", 12500,
                                 "cache_read.input_tokens", 6000),
                         bedrock("otel_genai").inputTokens(6000).cacheReadInputTokens(6000).outputTokens(500).build()),
+                // Converse's input excludes the cache, so the modality parts of it do too.
+                new UsageCase("Bedrock through OTel ingestion with the semconv per-modality counts", "bedrock",
+                        semconvModalityUsage(),
+                        bedrock("otel_genai").inputTokens(800).cacheReadInputTokens(200).outputTokens(300)
+                                .audioInputTokens(250).imageInputTokens(80).audioOutputTokens(40).build()),
+                new UsageCase("Bedrock through OTel ingestion with per-modality counts and no cache", "bedrock",
+                        usage("prompt_tokens", 1000, "completion_tokens", 300, "total_tokens", 1300,
+                                "audio.input_tokens", 300, "image.input_tokens", 100, "audio.output_tokens", 40),
+                        bedrock("totals_only").inputTokens(1000).outputTokens(300).audioInputTokens(300)
+                                .imageInputTokens(100).audioOutputTokens(40).build()),
                 new UsageCase("Bedrock through LiteLLM (cache excluded, as measured)", "bedrock",
                         usage("prompt_tokens", 200, "completion_tokens", 100, "cache_read_input_tokens", 4000,
                                 "cache_creation_input_tokens", 1000),
@@ -417,6 +450,24 @@ public final class UsageCases {
                                 "original_usage.cacheDetails.5m.inputTokens", 30),
                         bedrock("converse").inputTokens(200).cacheReadInputTokens(30).cacheWriteInputTokens(50)
                                 .cacheWrite1hInputTokens(20).outputTokens(100).build()));
+    }
+
+    /** Semconv per-modality counts under the names OTel ingestion stores them with. */
+    private static Map<String, Integer> semconvModalityUsage() {
+        return usage("prompt_tokens", 1000, "completion_tokens", 300, "total_tokens", 1300,
+                "cache_read.input_tokens", 200, "text.input_tokens", 600, "text.cache_read.input_tokens", 130,
+                "audio.input_tokens", 300, "audio.cache_read.input_tokens", 50, "image.input_tokens", 100,
+                "image.cache_read.input_tokens", 20, "text.output_tokens", 200, "audio.output_tokens", 40,
+                "image.output_tokens", 60);
+    }
+
+    /** The same counts under their semconv names, as a client logs them directly. */
+    private static Map<String, Integer> semconvModalityUsageAsSent() {
+        return usage("gen_ai.usage.input_tokens", 1000, "gen_ai.usage.output_tokens", 300,
+                "gen_ai.usage.cache_read.input_tokens", 200, "gen_ai.usage.audio.input_tokens", 300,
+                "gen_ai.usage.audio.cache_read.input_tokens", 50, "gen_ai.usage.image.input_tokens", 100,
+                "gen_ai.usage.image.cache_read.input_tokens", 20, "gen_ai.usage.audio.output_tokens", 40,
+                "gen_ai.usage.image.output_tokens", 60);
     }
 
     public static Map<String, Integer> usage(Object... keysAndValues) {

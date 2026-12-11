@@ -60,11 +60,11 @@ final class OpenAiUsageFormat implements UsageFormat {
                 .cachedTokens(cachedTokens)
                 .cacheWriteTokens(cacheWrites.total())
                 .cacheWrite1hTokens(cacheWrites.oneHour())
-                .audioPromptTokens(keys.get("prompt_tokens_details.audio_tokens"))
+                .audioPromptTokens(keys.first("prompt_tokens_details.audio_tokens", "audio.input_tokens"))
                 .completionTokens(keys.get("completion_tokens"))
                 .reasoningTokens(keys.first("completion_tokens_details.reasoning_tokens", "reasoning.output_tokens",
                         "reasoning_tokens"))
-                .audioCompletionTokens(keys.get("completion_tokens_details.audio_tokens"))
+                .audioCompletionTokens(keys.first("completion_tokens_details.audio_tokens", "audio.output_tokens"))
                 .totalTokens(keys.get("total_tokens"))
                 .textPromptTokens(keys.find("prompt_tokens_details.text_tokens"))
                 .textCompletionTokens(keys.find("completion_tokens_details.text_tokens"))
@@ -84,11 +84,11 @@ final class OpenAiUsageFormat implements UsageFormat {
                 .cachedTokens(cachedTokens)
                 .cacheWriteTokens(cacheWrites.total())
                 .cacheWrite1hTokens(cacheWrites.oneHour())
-                .audioPromptTokens(keys.get("input_tokens_details.audio_tokens"))
+                .audioPromptTokens(keys.first("input_tokens_details.audio_tokens", "audio.input_tokens"))
                 .completionTokens(keys.get("output_tokens"))
                 .reasoningTokens(keys.first("output_tokens_details.reasoning_tokens", "reasoning.output_tokens",
                         "reasoning_tokens"))
-                .audioCompletionTokens(keys.get("output_tokens_details.audio_tokens"))
+                .audioCompletionTokens(keys.first("output_tokens_details.audio_tokens", "audio.output_tokens"))
                 .totalTokens(keys.get("total_tokens"))
                 .textPromptTokens(keys.find("input_tokens_details.text_tokens"))
                 .textCompletionTokens(keys.find("output_tokens_details.text_tokens"))
@@ -113,7 +113,13 @@ final class OpenAiUsageFormat implements UsageFormat {
                 .build();
     }
 
+    // Image and cached-modality counts are read only under their semconv names, in every variant.
     private static OpenAiNativeUsage.OpenAiNativeUsageBuilder builder(VariantInput input) {
-        return OpenAiNativeUsage.builder().provider(input.provider()).variant(input.variant());
+        var modalities = SemconvModalities.of(input.keys());
+        return OpenAiNativeUsage.builder().provider(input.provider()).variant(input.variant())
+                .cachedAudioTokens(modalities.audioCacheRead())
+                .imagePromptTokens(modalities.imageInput())
+                .cachedImageTokens(modalities.imageCacheRead())
+                .imageCompletionTokens(modalities.imageOutput());
     }
 }

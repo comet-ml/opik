@@ -365,6 +365,18 @@ public class ModelPriceTable {
         BigDecimal outputAudioTokenPrice = Optional.ofNullable(modelCost.outputCostPerAudioToken())
                 .map(BigDecimal::new)
                 .orElse(BigDecimal.ZERO);
+        BigDecimal inputImageTokenPrice = Optional.ofNullable(modelCost.inputCostPerImageToken())
+                .map(BigDecimal::new)
+                .orElse(BigDecimal.ZERO);
+        BigDecimal outputImageTokenPrice = Optional.ofNullable(modelCost.outputCostPerImageToken())
+                .map(BigDecimal::new)
+                .orElse(BigDecimal.ZERO);
+        BigDecimal cacheReadInputAudioTokenPrice = Optional.ofNullable(modelCost.cacheReadInputAudioTokenCost())
+                .map(BigDecimal::new)
+                .orElse(BigDecimal.ZERO);
+        BigDecimal cacheReadInputImageTokenPrice = Optional.ofNullable(modelCost.cacheReadInputImageTokenCost())
+                .map(BigDecimal::new)
+                .orElse(BigDecimal.ZERO);
         BigDecimal outputReasoningTokenPrice = Optional.ofNullable(modelCost.outputCostPerReasoningToken())
                 .map(BigDecimal::new)
                 .orElse(BigDecimal.ZERO);
@@ -388,6 +400,10 @@ public class ModelPriceTable {
                 .audioInputCharacterPrice(audioInputCharacterPrice)
                 .inputAudioTokenPrice(inputAudioTokenPrice)
                 .outputAudioTokenPrice(outputAudioTokenPrice)
+                .inputImageTokenPrice(inputImageTokenPrice)
+                .outputImageTokenPrice(outputImageTokenPrice)
+                .cacheReadInputAudioTokenPrice(cacheReadInputAudioTokenPrice)
+                .cacheReadInputImageTokenPrice(cacheReadInputImageTokenPrice)
                 .outputReasoningTokenPrice(outputReasoningTokenPrice)
                 .calculator(calculator)
                 .promptTiers(promptTiers)
