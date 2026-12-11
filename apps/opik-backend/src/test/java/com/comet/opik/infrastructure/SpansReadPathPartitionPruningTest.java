@@ -317,7 +317,7 @@ class SpansReadPathPartitionPruningTest {
         var idAt = Instant.now();
         var id = trigger.apply(createSpan(idAt, ID_GENERATOR.generateId()));
 
-        assertThat(spansPartitionsRead(queryName, id)).containsExactly(yyyymmdd(mondayOf(idAt)));
+        assertThat(lastSpansPartitionsRead(queryName, id)).containsExactly(yyyymmdd(mondayOf(idAt)));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -325,7 +325,7 @@ class SpansReadPathPartitionPruningTest {
     void anIdPastTheCeilingFallsBackToReadingEveryWeek(String queryName, Function<Span, UUID> trigger) {
         var id = trigger.apply(createSpan(PAST_CEILING_ID_AT, ID_GENERATOR.generateId()));
 
-        assertThat(spansPartitionsRead(queryName, id)).containsAll(FILLER_WEEKS);
+        assertThat(lastSpansPartitionsRead(queryName, id)).containsAll(FILLER_WEEKS);
     }
 
     @Test
@@ -947,6 +947,16 @@ class SpansReadPathPartitionPruningTest {
                 .endTime(null)
                 .feedbackScores(null)
                 .build();
+    }
+
+    /**
+     * Like {@link #spansPartitionsRead}, after {@link #awaitQueryLogMarker}: a site's trigger can send two statements
+     * naming the id (a span POST runs the lookup, and the trigger POSTs it again), and the latest row logged so far
+     * may be the earlier one's.
+     */
+    private Set<String> lastSpansPartitionsRead(String queryName, UUID mentionedId) {
+        awaitQueryLogMarker();
+        return spansPartitionsRead(queryName, mentionedId);
     }
 
     /** Polled: a query's {@code query_log} row is written asynchronously, flushed every 200 ms here. */
