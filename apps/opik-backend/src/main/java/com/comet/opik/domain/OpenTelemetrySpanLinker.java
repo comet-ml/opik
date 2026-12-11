@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -38,8 +39,12 @@ final class OpenTelemetrySpanLinker {
 
     /**
      * The project of each span: its own, else the nearest one up its ancestors in the batch, from each ancestor span
-     * or else its resource; null when none names one. A span attached to an existing trace with {@code opik.trace_id}
-     * and no project of its own keeps the header project, and so do its descendants. The ancestor index is built only
+     * or else its resource; null when none names one. A span's own project is the one of its existing trace when its
+     * {@code opik.trace_id} names one, which the caller resolves. A span with {@code opik.trace_id} whose trace is not
+     * stored yet, and no project of its own, keeps the header project, and so do its descendants. The project only
+     * comes from data in the request: when two spans of the request carry the same OTel trace and span id and disagree
+     * on the project or on the parent, that id names no project, so neither they nor their descendants inherit one. The
+     * ancestor index is built only
      * when some spans name a project and others don't; it holds only the spans without a project, and each walked
      * span caches its result, so the batch stays linear.
      */
@@ -57,13 +62,23 @@ final class OpenTelemetrySpanLinker {
         }
         Map<SpanKey, ParsedOtelSpan> spansWithoutProject = new HashMap<>();
         Map<SpanKey, Optional<String>> resolvedProjects = new HashMap<>();
+        Map<SpanKey, ParsedOtelSpan> firstSpanByKey = new HashMap<>();
+        Set<SpanKey> conflictingKeys = new HashSet<>();
         for (var span : spans) {
             var key = SpanKey.of(span);
-            if (span.projectName() != null || span.opikIds().traceId() != null) {
-                resolvedProjects.putIfAbsent(key, Optional.ofNullable(span.projectName()));
-            } else {
-                spansWithoutProject.putIfAbsent(key, span);
+            var first = firstSpanByKey.putIfAbsent(key, span);
+            if (first != null && !sameProjectSource(first, span)) {
+                conflictingKeys.add(key);
             }
+            if (inheritsProject(span)) {
+                spansWithoutProject.putIfAbsent(key, span);
+            } else {
+                resolvedProjects.putIfAbsent(key, Optional.ofNullable(span.projectName()));
+            }
+        }
+        for (var key : conflictingKeys) {
+            spansWithoutProject.remove(key);
+            resolvedProjects.put(key, Optional.empty());
         }
         for (int i = 0; i < spans.size(); i++) {
             if (names[i] == null) {
@@ -72,6 +87,20 @@ final class OpenTelemetrySpanLinker {
             }
         }
         return names;
+    }
+
+    /** A span with no project of its own that is not attached to an existing trace takes its ancestors' project. */
+    private static boolean inheritsProject(ParsedOtelSpan span) {
+        return span.projectName() == null && span.opikIds().traceId() == null;
+    }
+
+    /** Whether two spans carrying the same OTel ids give the same project: the same own project, or the same parent. */
+    private static boolean sameProjectSource(ParsedOtelSpan first, ParsedOtelSpan second) {
+        if (inheritsProject(first) || inheritsProject(second)) {
+            return inheritsProject(first) && inheritsProject(second)
+                    && Objects.equals(SpanKey.parentOf(first), SpanKey.parentOf(second));
+        }
+        return Objects.equals(first.projectName(), second.projectName());
     }
 
     private static Optional<String> nearestProjectName(SpanKey key, Map<SpanKey, ParsedOtelSpan> spansWithoutProject,
@@ -108,9 +137,11 @@ final class OpenTelemetrySpanLinker {
         if (overriddenTraceIds.isEmpty() && !spanIdOverridden) {
             return new OpenTelemetrySpanLinker(Set.of(), null, null);
         }
+        // Two spans carrying the same OTel trace and span id leave their children's parent unknown, so the children
+        // take no parent in the batch rather than one picked by order
         Map<SpanKey, Integer> indexBySpanKey = HashMap.newHashMap(spans.size());
         for (int i = 0; i < spans.size(); i++) {
-            indexBySpanKey.putIfAbsent(SpanKey.of(spans.get(i)), i);
+            indexBySpanKey.merge(SpanKey.of(spans.get(i)), i, (first, duplicate) -> NO_PARENT);
         }
         // A span with its own opik.trace_id keeps it, so only the others take a parent in the batch
         var parentIndexes = new int[spans.size()];
@@ -120,7 +151,7 @@ final class OpenTelemetrySpanLinker {
             var parentKey = SpanKey.parentOf(span);
             if (span.opikIds().traceId() == null && parentKey != null) {
                 var parentIndex = indexBySpanKey.get(parentKey);
-                if (parentIndex != null && parentIndex != i) {
+                if (parentIndex != null && parentIndex != NO_PARENT && parentIndex != i) {
                     parentIndexes[i] = parentIndex;
                 }
             }

@@ -94,6 +94,13 @@ public interface TraceService {
 
     Flux<Trace> getByIds(List<UUID> ids);
 
+    /**
+     * The projects each of the given traces is stored in, in the request's workspace. A trace that does not exist is
+     * absent; a trace id reused in several projects maps to all of them. Bounded to the weeks the ids fall in, so it
+     * stays cheap on the ingestion path.
+     */
+    Mono<Map<UUID, Set<UUID>>> findProjectIdsByTraceIds(Set<UUID> traceIds);
+
     Mono<TraceDetails> getTraceDetailsById(UUID id);
 
     Mono<Void> delete(Set<UUID> ids, UUID projectId);
@@ -660,6 +667,14 @@ class TraceServiceImpl implements TraceService {
      * since OPIK-7456 both sides of the window are Date32 and the fast pass resolves it. The resolver-query javadocs
      * cover how each pass prunes.
      */
+    @Override
+    public Mono<Map<UUID, Set<UUID>>> findProjectIdsByTraceIds(@NonNull Set<UUID> traceIds) {
+        if (traceIds.isEmpty()) {
+            return Mono.just(Map.of());
+        }
+        return dao.getAllProjectIdsByTraceIdsBounded(traceIds);
+    }
+
     private Mono<Map<UUID, Set<UUID>>> resolveOwningProjects(Set<UUID> ids) {
         return dao.getAllProjectIdsByTraceIdsBounded(ids)
                 .flatMap(bounded -> {

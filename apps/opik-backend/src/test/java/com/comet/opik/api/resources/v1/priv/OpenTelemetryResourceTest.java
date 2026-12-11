@@ -2060,6 +2060,127 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
+        @DisplayName("a child of two spans that share its parent id but name different projects goes to the header project")
+        void childOfDuplicatedSpansWithDifferentProjectsGoesToTheHeaderProject() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var headerProject = "header-project-" + RandomStringUtils.secure().nextAlphanumeric(20);
+            var parent = Span.newBuilder()
+                    .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                    .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                    .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                    .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .build();
+            var parentInProjectA = parent.toBuilder()
+                    .addAttributes(projectNameAttribute("project-a-" + RandomStringUtils.secure().nextAlphanumeric(20)))
+                    .build();
+            // A later start keeps the two projects' Opik trace ids apart: they derive from each project's earliest span
+            var parentInProjectB = parent.toBuilder()
+                    .setStartTimeUnixNano(parent.getStartTimeUnixNano() + 1_000_000L)
+                    .addAttributes(projectNameAttribute("project-b-" + RandomStringUtils.secure().nextAlphanumeric(20)))
+                    .build();
+            var child = childOf(parent);
+
+            sendProtobufTraces(List.of(parentInProjectA, parentInProjectB, child), headerProject, workspaceName,
+                    okApikey, true, null);
+
+            // The request does not say which of the two spans is the child's parent, so it gets neither project
+            var mappedTraceId = opikTraceIdOf(child);
+            assertThat(spanResourceClient.getByTraceIdAndProject(mappedTraceId, headerProject, workspaceName, okApikey)
+                    .content())
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .isEqualTo(List.of(expectedSpan(child, mappedTraceId)));
+        }
+
+        @Test
+        @DisplayName("a child of two spans that share its parent id but join different traces joins neither")
+        void childOfDuplicatedSpansWithDifferentTracesJoinsNeither() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(20);
+            var parent = Span.newBuilder()
+                    .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                    .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                    .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                    .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .build();
+            // Distinct opik.span_id values, so the two spans have different Opik ids and only their OTel ids collide
+            var parentInTraceA = parent.toBuilder()
+                    .addAttributes(stringAttribute("opik.trace_id", UUID_V7_GENERATOR.generate().toString()))
+                    .addAttributes(stringAttribute("opik.span_id", UUID_V7_GENERATOR.generate().toString()))
+                    .build();
+            var parentInTraceB = parent.toBuilder()
+                    .addAttributes(stringAttribute("opik.trace_id", UUID_V7_GENERATOR.generate().toString()))
+                    .addAttributes(stringAttribute("opik.span_id", UUID_V7_GENERATOR.generate().toString()))
+                    .build();
+            var child = childOf(parent);
+
+            sendProtobufTraces(List.of(parentInTraceA, parentInTraceB, child), projectName, workspaceName, okApikey,
+                    true, null);
+
+            // The request does not say which of the two spans is the child's parent, so the child keeps its own trace
+            var mappedTraceId = opikTraceIdOf(parent);
+            assertThat(spanResourceClient.getByTraceIdAndProject(mappedTraceId, projectName, workspaceName, okApikey)
+                    .content())
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .isEqualTo(List.of(expectedSpan(child, mappedTraceId)));
+        }
+
+        @ParameterizedTest(name = "with its own opik.project_name {0}")
+        @ValueSource(booleans = {false, true})
+        @DisplayName("a span attached with opik.trace_id to an existing trace goes to that trace's project with its descendants")
+        void spanAttachedToAnExistingTraceGoesToItsProject(boolean withOwnProject) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var traceProject = "trace-project-" + RandomStringUtils.secure().nextAlphanumeric(20);
+            var existingTraceId = UUID_V7_GENERATOR.generate();
+            traceResourceClient.createTrace(Trace.builder()
+                    .id(existingTraceId)
+                    .name(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .projectName(traceProject)
+                    .startTime(Instant.now().minus(Duration.ofSeconds(5)))
+                    .build(), okApikey, workspaceName);
+
+            var requestBuilder = Span.newBuilder()
+                    .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                    .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                    .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                    .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .addAttributes(stringAttribute("opik.trace_id", existingTraceId.toString()));
+            if (withOwnProject) {
+                requestBuilder.addAttributes(
+                        projectNameAttribute("span-project-" + RandomStringUtils.secure().nextAlphanumeric(20)));
+            }
+            var request = requestBuilder.build();
+            var upstream = childOf(request);
+
+            sendProtobufTraces(List.of(request, upstream),
+                    "header-project-" + RandomStringUtils.secure().nextAlphanumeric(20), workspaceName, okApikey,
+                    true, null);
+
+            var mappedTraceId = opikTraceIdOf(request);
+            var expectedRequest = expectedSpan(request, mappedTraceId);
+            var expectedUpstream = expectedSpan(upstream, mappedTraceId).toBuilder()
+                    .traceId(existingTraceId)
+                    .parentSpanId(expectedRequest.id())
+                    .build();
+            assertThat(spanResourceClient.getByTraceIdAndProject(existingTraceId, traceProject, workspaceName,
+                    okApikey).content())
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .ignoringCollectionOrder()
+                    .isEqualTo(List.of(expectedRequest, expectedUpstream));
+        }
+
+        @Test
         @DisplayName("a span attached with opik.trace_id and no project keeps the header project with its descendants, not its ancestor's")
         void spanAttachedWithOpikTraceIdKeepsTheHeaderProject() {
             String workspaceName = UUID.randomUUID().toString();

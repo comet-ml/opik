@@ -323,9 +323,11 @@ def answer(question: str) -> str:
 ```
 
 <Warning>
-  The gateway span and the application trace must be in the same Opik workspace and project. Send the project of the
-  application trace in the `x-opik-project` header. In an `evaluate()` run, this is the project of the dataset. A
-  nested `@track(project_name=...)` does not change the project of an existing trace.
+  The gateway span and the application trace must be in the same Opik workspace. When the application trace is already
+  stored, the gateway span goes to its project. The SDK often stores the trace only when the tracked function ends,
+  after the gateway call, so also send the project of the application trace in the `x-opik-project` header. In an
+  `evaluate()` run, this is the project of the dataset. A nested `@track(project_name=...)` does not change the project
+  of an existing trace.
 </Warning>
 
 ## Send Traces to More Than One Workspace

@@ -282,11 +282,13 @@ request. In that case, set the project with the `opik.project_name` attribute in
 
 Opik picks the project of each span in this order:
 
-1. The `opik.project_name` attribute of the span
-2. The `opik.project_name` attribute of the resource of the span
-3. The project of the nearest ancestor span in the same export request, from the span or its resource
-4. The `projectName` header
-5. The `Default Project`
+1. The project of the existing trace that the `opik.trace_id` attribute of the span names, when that trace is stored in
+   one project
+2. The `opik.project_name` attribute of the span
+3. The `opik.project_name` attribute of the resource of the span
+4. The project of the nearest ancestor span in the same export request, from these same sources
+5. The `projectName` header
+6. The `Default Project`
 
 Opik ignores a value longer than 150 characters.
 
