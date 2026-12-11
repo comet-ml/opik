@@ -76,8 +76,8 @@ class GetAttachmentToolTest {
     }
 
     @Test
-    void fetchImageFromMinIOStagesBase64AndConfirms() {
-        when(s3Config.isMinIO()).thenReturn(true);
+    void fetchImageInProxyModeStagesBase64AndConfirms() {
+        when(s3Config.isProxyTransfer()).thenReturn(true);
         when(attachmentService.getAttachmentInfoByEntity(any(), any(), any()))
                 .thenReturn(Mono.just(List.of(attachment(IMAGE_FILE_NAME, "image/png"))));
         byte[] bytes = {1, 2, 3, 4};
@@ -97,7 +97,7 @@ class GetAttachmentToolTest {
     }
 
     @Test
-    void fetchImageFromS3StagesPresignedUrl() {
+    void fetchImageInDirectModeStagesPresignedUrl() {
         // Use a non-default TTL to verify the configured value is forwarded, not a hardcoded literal.
         int customTtlSeconds = 60;
         OnlineScoringConfig onlineScoringConfig = new OnlineScoringConfig();
@@ -106,7 +106,7 @@ class GetAttachmentToolTest {
 
         String presignedUrl = "https://s3.example/" + RandomStringUtils.secure().nextAlphanumeric(12) + "?sig="
                 + RandomStringUtils.secure().nextAlphanumeric(16);
-        when(s3Config.isMinIO()).thenReturn(false);
+        when(s3Config.isProxyTransfer()).thenReturn(false);
         when(attachmentService.getAttachmentInfoByEntity(any(), any(), any()))
                 .thenReturn(Mono.just(List.of(attachment(IMAGE_FILE_NAME, "image/png"))));
         when(attachmentService.presignDownloadUrl(any(), eq(WORKSPACE_ID), eq(Duration.ofSeconds(customTtlSeconds))))
@@ -178,8 +178,8 @@ class GetAttachmentToolTest {
     // Size-cap tests (DEFAULT_MAX_INJECTED_BYTES = 50 MB)
 
     @Test
-    void fetchFromMinIORejectWhenSizeCapExceeded() {
-        when(s3Config.isMinIO()).thenReturn(true);
+    void fetchInProxyModeRejectWhenSizeCapExceeded() {
+        when(s3Config.isProxyTransfer()).thenReturn(true);
         long overLimit = TraceToolContext.DEFAULT_MAX_INJECTED_BYTES + 1;
         AttachmentInfo bigAttachment = AttachmentInfo.builder()
                 .fileName(IMAGE_FILE_NAME)
@@ -200,8 +200,8 @@ class GetAttachmentToolTest {
     }
 
     @Test
-    void fetchFromS3RejectWhenSizeCapExceeded() {
-        when(s3Config.isMinIO()).thenReturn(false);
+    void fetchInDirectModeRejectWhenSizeCapExceeded() {
+        when(s3Config.isProxyTransfer()).thenReturn(false);
         long overLimit = TraceToolContext.DEFAULT_MAX_INJECTED_BYTES + 1;
         AttachmentInfo bigAttachment = AttachmentInfo.builder()
                 .fileName(IMAGE_FILE_NAME)
@@ -222,7 +222,7 @@ class GetAttachmentToolTest {
     }
 
     @Test
-    void fetchFromMinIORejectSecondAttachmentThatPushesOverCap() {
+    void fetchInProxyModeRejectSecondAttachmentThatPushesOverCap() {
         // Use an explicit small cap so two tiny files can exercise accumulation without large allocations.
         // Cap = 100 bytes. First: fileSize=40 → base64EstimatedSize=(40*4+2)/3=54 ≤ 100 → passes.
         // After staging actual base64 of 4 raw bytes (= 8 chars) injectedBytes becomes 8.
@@ -230,7 +230,7 @@ class GetAttachmentToolTest {
         long capBytes = 100;
         ctx = TraceToolContext.forThread(WORKSPACE_ID, USER, projectId, capBytes);
 
-        when(s3Config.isMinIO()).thenReturn(true);
+        when(s3Config.isProxyTransfer()).thenReturn(true);
 
         byte[] firstRawBytes = new byte[4]; // 4 bytes → base64 is 8 chars
         AttachmentInfo firstInfo = AttachmentInfo.builder()

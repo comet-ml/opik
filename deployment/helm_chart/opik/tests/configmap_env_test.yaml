@@ -254,3 +254,61 @@ tests:
       - equal:
           path: data.REDIS_URL
           value: redis://:a%20b%2Bc%40d@opik-redis-master:6379/ # betterleaks:allow — fake test password
+
+  - it: bundled MinIO sets the s3-compatible provider in proxy transfer mode
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.OBJECT_STORAGE_PROVIDER
+          value: s3-compatible
+      - equal:
+          path: data.OBJECT_STORAGE_TRANSFER_MODE
+          value: proxy
+      - notExists:
+          path: data.IS_MINIO
+
+  - it: one object storage setting from env keeps the bundled MinIO default for the other
+    set:
+      component.backend.env.OBJECT_STORAGE_TRANSFER_MODE: direct
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.OBJECT_STORAGE_PROVIDER
+          value: s3-compatible
+      - equal:
+          path: data.OBJECT_STORAGE_TRANSFER_MODE
+          value: direct
+
+  - it: an IS_MINIO override in env is not overruled by the bundled MinIO defaults
+    set:
+      component.backend.env.IS_MINIO: "false"
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.IS_MINIO
+          value: "false"
+      - notExists:
+          path: data.OBJECT_STORAGE_PROVIDER
+      - notExists:
+          path: data.OBJECT_STORAGE_TRANSFER_MODE
+
+  - it: without the bundled MinIO only the deprecated flag is set, so env or a parent chart decides
+    set:
+      minio.enabled: false
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.IS_MINIO
+          value: "false"
+      - notExists:
+          path: data.OBJECT_STORAGE_PROVIDER
+      - notExists:
+          path: data.OBJECT_STORAGE_TRANSFER_MODE
