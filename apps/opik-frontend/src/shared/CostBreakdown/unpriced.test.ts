@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SPAN_TYPE } from "@/types/traces";
 import {
   isUnpricedLlmSpan,
+  unpricedModelLabel,
   unpricedModelsOf,
   unpricedReason,
   unpricedSpansLabel,
@@ -46,7 +47,8 @@ describe("isUnpricedLlmSpan", () => {
 
   it("keeps only unpriced LLM spans of a list", () => {
     const priced = { ...llmSpan, total_estimated_cost: 0.001 };
-    expect(unpricedSpansOf([priced, llmSpan])).toEqual([llmSpan]);
+    const free = { ...llmSpan, total_estimated_cost: 0 };
+    expect(unpricedSpansOf([priced, llmSpan, free])).toEqual([llmSpan]);
     expect(unpricedSpansOf(undefined)).toEqual([]);
   });
 });
@@ -65,7 +67,7 @@ describe("unpricedReason", () => {
   });
 });
 
-describe("unpricedModelsOf and unpricedSpansLabel", () => {
+describe("unpricedModelsOf, unpricedModelLabel and unpricedSpansLabel", () => {
   it("lists each model and provider once", () => {
     expect(
       unpricedModelsOf([llmSpan, llmSpan, { ...llmSpan, provider: undefined }]),
@@ -73,6 +75,15 @@ describe("unpricedModelsOf and unpricedSpansLabel", () => {
       { model: "stg-test-unknown-xyz", provider: "acme" },
       { model: "stg-test-unknown-xyz", provider: "" },
     ]);
+  });
+
+  it("names a listed model's provider, or says why having none matters", () => {
+    expect(unpricedModelLabel({ model: "acme-llm", provider: "acme" })).toBe(
+      "acme-llm (acme)",
+    );
+    expect(unpricedModelLabel({ model: "gpt-4o-mini", provider: "" })).toBe(
+      "gpt-4o-mini (no provider, so Opik can't look up a built-in price)",
+    );
   });
 
   it("counts spans in words", () => {

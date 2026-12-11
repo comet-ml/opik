@@ -1,4 +1,4 @@
-import type { ModelPriceAliasOf, ModelPriceRow } from "./types";
+import type { ModelPriceAliasOf, ModelPriceRow, PriceField } from "./types";
 import { PRICE_FIELDS } from "./types";
 import { canonicalPrice, isDecimal } from "./rows";
 import {
@@ -72,12 +72,14 @@ const describeSkippedDefaults = (count: number) =>
     CATALOG_TYPE_LABELS.override
   }.`;
 
-const UPLOAD_COLUMNS = [
+export const priceColumnOf = (field: PriceField) => `${field}_per_1m`;
+
+export const PRICE_FILE_COLUMNS = [
   "model",
   "provider",
   "type",
   "priced_like",
-  ...PRICE_FIELDS.map((field) => `${field}_per_1m`),
+  ...PRICE_FIELDS.map(priceColumnOf),
   "note",
   "last_updated_at",
 ];
@@ -106,7 +108,7 @@ const editDistance = (from: string, to: string) => {
 };
 
 const closestColumn = (name: string) =>
-  UPLOAD_COLUMNS.map((column) => ({
+  PRICE_FILE_COLUMNS.map((column) => ({
     column,
     distance:
       looseName(column) === looseName(name)
@@ -122,16 +124,13 @@ const describeUnknownColumns = (
   names: string[],
   noun: "column" | "field",
 ): string[] => {
-  const unknown = uniq(
-    names.filter((name) => name && !UPLOAD_COLUMNS.includes(name)),
+  const guesses = uniq(
+    names.filter((name) => name && !PRICE_FILE_COLUMNS.includes(name)),
+  ).map((name) => ({ name, column: closestColumn(name) }));
+  const suggested = guesses.flatMap(({ name, column }) =>
+    column ? [`Unknown ${noun} "${name}". Did you mean "${column}"?`] : [],
   );
-  const suggested = unknown.flatMap((name) => {
-    const column = closestColumn(name);
-    return column
-      ? [`Unknown ${noun} "${name}". Did you mean "${column}"?`]
-      : [];
-  });
-  const rest = unknown.filter((name) => !closestColumn(name));
+  const rest = guesses.filter(({ column }) => !column).map(({ name }) => name);
   if (!rest.length) return suggested;
   const many = rest.length > 1;
   return [
@@ -140,7 +139,7 @@ const describeUnknownColumns = (
       .map((name) => `"${name}"`)
       .join(", ")}. Remove ${many ? "them" : "it"} or rename ${
       many ? "them" : "it"
-    } to one of: ${UPLOAD_COLUMNS.join(", ")}.`,
+    } to one of: ${PRICE_FILE_COLUMNS.join(", ")}.`,
   ];
 };
 
@@ -274,7 +273,7 @@ const parseRecords = (
     let priced = false;
     let invalid = false;
     PRICE_FIELDS.forEach((field) => {
-      const column = `${field}_per_1m`;
+      const column = priceColumnOf(field);
       const raw = cell(record, column);
       if (!raw) {
         const value = cleared(record, column);
@@ -284,7 +283,7 @@ const parseRecords = (
       const value = canonicalPrice(withoutExponent(raw));
       if (!isDecimal(value) || value.startsWith("-")) {
         errors.push(
-          `${where}: ${field}_per_1m must be a number of dollars per 1M tokens, 0 or more.`,
+          `${where}: ${column} must be a number of dollars per 1M tokens, 0 or more.`,
         );
         invalid = true;
         return;

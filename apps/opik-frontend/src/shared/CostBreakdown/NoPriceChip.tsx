@@ -21,12 +21,13 @@ const NoPriceChip: React.FC<NoPriceChipProps> = ({ spans, scope }) => {
   return (
     <HoverCard openDelay={200}>
       <HoverCardTrigger asChild>
-        <div
-          className="comet-body-s flex items-center gap-1 text-muted-slate"
+        <button
+          type="button"
+          className="comet-body-s flex items-center gap-1 rounded-sm text-muted-slate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           data-testid="data-viewer-no-price"
         >
           <Coins className="size-3.5 shrink-0" /> No price
-        </div>
+        </button>
       </HoverCardTrigger>
       <HoverCardContent
         side="bottom"

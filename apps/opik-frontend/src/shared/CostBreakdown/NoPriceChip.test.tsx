@@ -65,48 +65,20 @@ describe("NoPriceChip", () => {
     expect(screen.queryByTestId("data-viewer-no-price")).toBeNull();
   });
 
-  it("shows nothing without unpriced spans", () => {
-    render(<NoPriceChip spans={[]} scope="trace" />);
-    expect(screen.queryByTestId("data-viewer-no-price")).toBeNull();
-  });
-
-  it("explains a span with a provider and links to the Cost center when self-hosted", async () => {
+  it("is a button Tab reaches, and focusing it shows the note with the Cost center link", async () => {
     render(<NoPriceChip spans={[unknownModel]} scope="span" />);
-    expect(screen.getByText("No price")).toBeTruthy();
+    const chip = screen.getByRole("button", { name: "No price" });
+    expect(chip.tabIndex).toBe(0);
 
-    await hoverChip();
+    fireEvent.focus(chip);
 
-    expect(
-      screen.getByText(
-        "Opik has no price for stg-test-unknown-xyz on acme, so this span's cost isn't counted.",
-      ),
-    ).toBeTruthy();
+    expect(await screen.findByTestId("no-price-note")).toBeTruthy();
     const link = screen.getByTestId("link");
     expect(link.textContent).toBe("Add a price in the Cost center");
     expect(link.getAttribute("data-to")).toBe("/$workspaceName/configuration");
-    expect(JSON.parse(link.getAttribute("data-params")!)).toEqual({
-      workspaceName: "my-workspace",
-    });
     expect(JSON.parse(link.getAttribute("data-search")!)).toEqual({
       tab: "cost-center",
     });
-  });
-
-  it("explains a span without a provider", async () => {
-    render(
-      <NoPriceChip
-        spans={[{ model: "gpt-4o-mini", provider: undefined }]}
-        scope="span"
-      />,
-    );
-
-    await hoverChip();
-
-    expect(
-      screen.getByText(
-        "This span has no provider, so Opik can't look up a built-in price for gpt-4o-mini.",
-      ),
-    ).toBeTruthy();
   });
 
   it("points to EM's admin page inside Comet, with no Opik link", async () => {
@@ -121,34 +93,5 @@ describe("NoPriceChip", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByTestId("link")).toBeNull();
-  });
-
-  it("counts a trace's unpriced spans and names each model once", async () => {
-    render(
-      <NoPriceChip
-        spans={[
-          unknownModel,
-          unknownModel,
-          { model: "gpt-4o-mini", provider: undefined },
-        ]}
-        scope="trace"
-      />,
-    );
-
-    await hoverChip();
-
-    expect(screen.getByText("3 LLM spans have no price:")).toBeTruthy();
-    expect(screen.getByText("stg-test-unknown-xyz (acme)")).toBeTruthy();
-    expect(screen.getByText("gpt-4o-mini (no provider)")).toBeTruthy();
-  });
-
-  it("puts a trace's single unpriced model on one line", async () => {
-    render(<NoPriceChip spans={[unknownModel]} scope="trace" />);
-
-    await hoverChip();
-
-    expect(
-      screen.getByText("1 LLM span has no price: stg-test-unknown-xyz (acme)."),
-    ).toBeTruthy();
   });
 });

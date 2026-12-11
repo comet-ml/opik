@@ -171,9 +171,11 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
   const created_at = data.created_at ? formatDate(data.created_at) : "";
   const model = get(data, "model", null);
   const provider = get(data, "provider", null);
+  const spanData = isTraceType(data) ? undefined : data;
+  const isCostMissing = isNil(data.total_estimated_cost);
   const unpricedSpans = useMemo(
-    () => unpricedSpansOf(traceData ? spans : [data as Span]),
-    [traceData, spans, data],
+    () => (isCostMissing ? unpricedSpansOf(spanData ? [spanData] : spans) : []),
+    [isCostMissing, spanData, spans],
   );
 
   return (
@@ -223,7 +225,7 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
                   : { kind: "span", span: data }
               }
             />
-            {isNil(data.total_estimated_cost) && (
+            {isCostMissing && (
               <NoPriceChip
                 spans={unpricedSpans}
                 scope={traceData ? "trace" : "span"}

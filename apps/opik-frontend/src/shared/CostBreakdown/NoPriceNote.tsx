@@ -6,6 +6,8 @@ import { useActiveWorkspaceName } from "@/store/AppStore";
 import { CONFIGURATION_TABS } from "@/v2/constants/configuration";
 import { Span } from "@/types/traces";
 import {
+  modelKey,
+  unpricedModelLabel,
   unpricedModelsOf,
   unpricedReason,
   unpricedSpansLabel,
@@ -15,9 +17,6 @@ type NoPriceNoteProps = {
   spans: Pick<Span, "model" | "provider">[];
   scope: "span" | "trace";
 };
-
-const modelLabel = ({ model, provider }: { model: string; provider: string }) =>
-  `${model} (${provider || "no provider"})`;
 
 const CostCenterLine: React.FC = () => {
   const workspaceName = useActiveWorkspaceName();
@@ -57,7 +56,7 @@ const NoPriceNote: React.FC<NoPriceNoteProps> = ({ spans, scope }) => {
   } else if (models.length === 1) {
     explanation = (
       <p className="comet-body-xs">
-        {unpricedSpansLabel(spans.length)}: {modelLabel(models[0])}.
+        {unpricedSpansLabel(spans.length)}: {unpricedModelLabel(models[0])}.
       </p>
     );
   } else {
@@ -66,9 +65,7 @@ const NoPriceNote: React.FC<NoPriceNoteProps> = ({ spans, scope }) => {
         <p className="comet-body-xs">{unpricedSpansLabel(spans.length)}:</p>
         <ul className="comet-body-xs list-disc pl-4">
           {models.map((entry) => (
-            <li key={`${entry.model}\u0000${entry.provider}`}>
-              {modelLabel(entry)}
-            </li>
+            <li key={modelKey(entry)}>{unpricedModelLabel(entry)}</li>
           ))}
         </ul>
       </>

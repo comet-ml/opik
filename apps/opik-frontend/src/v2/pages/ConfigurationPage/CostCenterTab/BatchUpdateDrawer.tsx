@@ -26,6 +26,7 @@ import {
   isInformational,
   parsePriceUpload,
   PRICE_FIELDS,
+  priceColumnOf,
   problemsForRows,
   summarizeBatch,
   upsertMany,
@@ -67,7 +68,7 @@ const JSON_KEYS = [
 const CSV_COLUMNS = [
   "model",
   "provider",
-  ...PRICE_FIELDS.map((field) => `${field}_per_1m`),
+  ...PRICE_FIELDS.map(priceColumnOf),
   "priced_like",
   "note",
 ];

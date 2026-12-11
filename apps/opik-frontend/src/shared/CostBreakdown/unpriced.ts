@@ -31,16 +31,26 @@ export const unpricedReason = ({
     ? `Opik has no price for ${model} on ${provider}, so this span's cost isn't counted.`
     : `This span has no provider, so Opik can't look up a built-in price for ${model}.`;
 
+type UnpricedModel = { model: string; provider: string };
+
+export const modelKey = ({ model, provider }: UnpricedModel) =>
+  `${model}\u0000${provider}`;
+
 export const unpricedModelsOf = (
   spans: readonly Pick<Span, "model" | "provider">[],
-) =>
+): UnpricedModel[] =>
   uniqBy(
     spans.map(({ model, provider }) => ({
       model: model ?? "",
       provider: provider?.trim() ?? "",
     })),
-    ({ model, provider }) => `${model}\u0000${provider}`,
+    modelKey,
   );
+
+export const unpricedModelLabel = ({ model, provider }: UnpricedModel) =>
+  provider
+    ? `${model} (${provider})`
+    : `${model} (no provider, so Opik can't look up a built-in price)`;
 
 export const unpricedSpansLabel = (count: number) =>
   count === 1 ? "1 LLM span has no price" : `${count} LLM spans have no price`;
