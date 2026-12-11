@@ -15,6 +15,7 @@ from opik.evaluation.models import base_model, models_factory
 from opik.evaluation.types import ErrorTolerance
 from opik.evaluation.suite_evaluators import llm_judge
 from opik.evaluation.suite_evaluators.llm_judge import config as llm_judge_config
+from opik.evaluation.suite_evaluators.llm_judge import strategy_selector
 
 
 def _make_judge(assertions, **kwargs):
@@ -253,6 +254,34 @@ class TestBuildMetricsEvaluatorMerging:
         result = _build([])
 
         assert result == []
+
+    def test_suite_and_item_judges__merged_then_given_the_run_strategy(self):
+        suite_judge = _make_judge(["A"], track=True, scoring_tool_strategy="auto")
+        item = dataset_item.DatasetItem(
+            id="item-1",
+            evaluators=[
+                dataset_item.EvaluatorItem(
+                    name="item_judge",
+                    type="llm_judge",
+                    config=_make_judge(["B"]).to_config().model_dump(by_alias=True),
+                )
+            ],
+        )
+
+        evaluator = build_metrics_evaluator(
+            item=item,
+            regular_metrics=[suite_judge],
+            scoring_key_mapping={},
+            evaluator_model=None,
+            error_tolerance=ErrorTolerance.METRIC_ERRORS,
+            scoring_tool_strategy="never",
+        )
+
+        [judge] = evaluator.regular_metrics
+        assert judge.assertions == ["A", "B"]
+        assert isinstance(
+            judge.get_scoring_tool_strategy(), strategy_selector.NeverAgentic
+        )
 
 
 class _FixedValueMetric(base_metric.BaseMetric):

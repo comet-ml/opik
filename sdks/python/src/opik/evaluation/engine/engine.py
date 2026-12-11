@@ -13,6 +13,9 @@ from opik.api_objects.dataset import execution_policy as dataset_execution_polic
 from opik.evaluation import rest_operations, test_case, test_result
 from opik.evaluation.suite_evaluators.agentic import context as agentic_context
 from opik.evaluation.suite_evaluators.agentic.context import INTERNAL_SPAN_TAG
+from opik.evaluation.suite_evaluators.llm_judge import (
+    strategy_selector as llm_judge_strategy,
+)
 from opik.evaluation.types import ErrorTolerance, LLMTask, ScoringKeyMappingType
 from opik.message_processing.emulation import models
 from opik.message_processing.processors import message_processors_chain
@@ -81,8 +84,12 @@ class EvaluationEngine:
         source: TraceSource,
         error_tolerance: ErrorTolerance,
         flush_timeout: Optional[float] = None,
+        scoring_tool_strategy: Optional[
+            llm_judge_strategy.ScoringToolStrategyMode
+        ] = None,
     ) -> None:
         self._client = client
+        self._scoring_tool_strategy = scoring_tool_strategy
         self._project_name = project_name
         self._workers = workers
         self._verbose = verbose
@@ -124,6 +131,7 @@ class EvaluationEngine:
             scoring_key_mapping=scoring_key_mapping,
             evaluator_model=evaluator_model,
             error_tolerance=self._error_tolerance,
+            scoring_tool_strategy=self._scoring_tool_strategy,
         )
         # `trace_data` is the in-memory `TraceData` from the surrounding
         # `_compute_test_result_for_llm_task` call. When present, the

@@ -38,7 +38,6 @@ from .resume import integration as resume_integration
 from .resume import merge as resume_merge
 from .metrics import base_metric
 from .suite_evaluators.llm_judge import (
-    metric as suite_evaluators_llm_judge_metric,
     strategy_selector as suite_evaluators_strategy,
 )
 from .models import ModelCapabilities, base_model, models_factory
@@ -568,10 +567,10 @@ def run_tests(
         generate_report: Whether to generate a JSON report file.
         report_output_path: Optional file path for the report.
         scoring_tool_strategy: Optional override applied to every LLMJudge
-            evaluator in the suite. One of ``"auto"`` (size+capability
-            heuristic), ``"always"`` (force agentic tool loop) or
-            ``"never"`` (force one-shot). When ``None``, each judge's own
-            configured strategy is used.
+            evaluator, suite-level and item-level. ``"auto"`` (and its alias
+            ``"always"``) reads the trace with the agentic tool loop, for
+            every model with tool calling; ``"never"`` forces one-shot, for
+            models without tool calling. When ``None``, judges use ``"auto"``.
 
     Returns:
         TestSuiteResult with pass/fail status based on execution policy.
@@ -704,22 +703,6 @@ def _evaluate_task(
     return evaluation_result_
 
 
-def _apply_scoring_tool_strategy_override(
-    scoring_metrics: List[base_metric.BaseMetric],
-    scoring_tool_strategy: suite_evaluators_strategy.ScoringToolStrategyMode,
-) -> None:
-    """Replace each LLMJudge's strategy selector with the suite-level override.
-
-    Walks the resolved evaluator list once; non-LLMJudge metrics are left
-    alone. Done after `dataset.get_evaluators(...)` returns so users keep
-    the precedence: explicit `run_tests(scoring_tool_strategy=...)` wins over
-    each judge's per-instance configuration.
-    """
-    for metric in scoring_metrics:
-        if isinstance(metric, suite_evaluators_llm_judge_metric.LLMJudge):
-            metric.set_scoring_tool_strategy(scoring_tool_strategy)
-
-
 def _evaluate_test_suite_task(
     *,
     client: opik_client.Opik,
@@ -770,10 +753,6 @@ def _evaluate_test_suite_task(
     try:
         with asyncio_support.async_http_connections_expire_immediately():
             scoring_metrics = dataset.get_evaluators(evaluator_model)
-            if scoring_tool_strategy is not None:
-                _apply_scoring_tool_strategy_override(
-                    scoring_metrics, scoring_tool_strategy
-                )
             execution_policy = dataset.get_execution_policy()
 
             evaluation_engine = engine.EvaluationEngine(
@@ -784,6 +763,7 @@ def _evaluate_test_suite_task(
                 source=source,
                 # This entrypoint does not expose the setting; it runs strict.
                 error_tolerance=ErrorTolerance.METRIC_ERRORS,
+                scoring_tool_strategy=scoring_tool_strategy,
             )
             test_results = evaluation_engine.run_and_score(
                 dataset_items=items_iter,

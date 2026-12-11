@@ -141,6 +141,8 @@ class LiteLLMChatModel(base_model.OpikBaseModel):
     def supported_features(self) -> base_model.ModelFeatures:
         return base_model.ModelFeatures(
             reasoning_effort=util.takes_reasoning_effort(self.model_name),
+            tools="tools" in self.supported_params,
+            tools_with_reasoning=self._litellm_routes_tools_while_reasoning(),
             response_format_with_tools=util.takes_response_format_with_tools(
                 self.model_name
             ),
@@ -338,9 +340,23 @@ class LiteLLMChatModel(base_model.OpikBaseModel):
         if "tools" in self._unsupported_warned:
             return
         self._unsupported_warned.add("tools")
+        if self._litellm_routes_tools_while_reasoning():
+            return
+        _log_warning(
+            "LiteLLM %s sends tool calls for %s to Chat Completions, which rejects "
+            "tools while the model reasons. Upgrade to litellm>=%s, which sends "
+            "them to the Responses API.",
+            importlib.metadata.version("litellm"),
+            self.model_name,
+            LITELLM_TOOLS_RESPONSES_BRIDGE_VERSION,
+        )
+
+    def _litellm_routes_tools_while_reasoning(self) -> bool:
+        if not util.is_openai_gpt_5_4_plus(self.model_name):
+            return True
         try:
             litellm_version = importlib.metadata.version("litellm")
-            routes_tools = (
+            return (
                 semantic_version.SemanticVersion.parse(litellm_version)  # type: ignore
                 >= LITELLM_TOOLS_RESPONSES_BRIDGE_VERSION
             )
@@ -349,17 +365,7 @@ class LiteLLMChatModel(base_model.OpikBaseModel):
                 "Could not read the LiteLLM version, skipping the tool routing check.",
                 exc_info=True,
             )
-            return
-        if routes_tools:
-            return
-        _log_warning(
-            "LiteLLM %s sends tool calls for %s to Chat Completions, which rejects "
-            "tools while the model reasons. Upgrade to litellm>=%s, which sends "
-            "them to the Responses API.",
-            litellm_version,
-            self.model_name,
-            LITELLM_TOOLS_RESPONSES_BRIDGE_VERSION,
-        )
+            return True
 
     def _warn_about_unsupported_param(self, param: str, value: Any) -> None:
         if param in {"logprobs", "top_logprobs"}:

@@ -131,12 +131,15 @@ def normalize_messages(
         if role == "assistant":
             tool_calls = msg.get("tool_calls") or []
             text_content = msg.get("content")
-            if not tool_calls:
+            thinking_blocks = msg.get("thinking_blocks") or []
+            if not tool_calls and not thinking_blocks:
                 # Pure text assistant message — keep the simple
                 # string-content shape Anthropic accepts.
                 result.append({"role": "assistant", "content": text_content})
                 continue
-            blocks: List[Dict[str, Any]] = []
+            # Thinking blocks go back first and unchanged; Anthropic refuses
+            # a tool loop turn whose thinking was dropped or edited.
+            blocks: List[Dict[str, Any]] = list(thinking_blocks)
             if isinstance(text_content, str) and text_content:
                 blocks.append({"type": "text", "text": text_content})
             for call in tool_calls:

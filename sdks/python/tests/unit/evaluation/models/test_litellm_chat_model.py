@@ -381,6 +381,28 @@ def test_litellm_chat_model__gpt_5_4_plus_tools__warns_only_when_litellm_cannot_
 
 
 @pytest.mark.parametrize(
+    "model_name, litellm_version, tools_with_reasoning",
+    [
+        ("gpt-6-luna", "1.96.2", False),
+        ("openai/gpt-5.4-mini", "1.96.2", False),
+        ("gpt-6-luna", "1.101.0", True),
+        ("gpt-5-mini", "1.96.2", True),
+    ],
+)
+def test_litellm_chat_model__supported_features__tools_with_reasoning(
+    monkeypatch, model_name, litellm_version, tools_with_reasoning
+):
+    _install_litellm_stub(monkeypatch, supported_params=["tools"])
+    monkeypatch.setattr(
+        litellm_chat_model.importlib.metadata, "version", lambda _: litellm_version
+    )
+
+    model = litellm_chat_model.LiteLLMChatModel(model_name=model_name)
+
+    assert model.supported_features.tools_with_reasoning is tools_with_reasoning
+
+
+@pytest.mark.parametrize(
     "read_version",
     [
         pytest.param(

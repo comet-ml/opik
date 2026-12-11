@@ -283,15 +283,12 @@ provider credentials:
   - **TypeScript:** OpenAI (`gpt-*`, `o1*`, `o3*`, `chatgpt-*`, with `OPENAI_API_KEY`), Anthropic
     (`claude-*`, with `ANTHROPIC_API_KEY`) or Google Gemini (`gemini-*`, `gemma-*`, with
     `GOOGLE_API_KEY`) model IDs.
-- To check tool calls and intermediate steps, the judge can open the trace's spans with tools
-  (agentic judging). Under the default `scoring_tool_strategy="auto"`, this happens only for models
-  Opik has profiled for it, such as `gpt-5-mini`, `gpt-4o`, `claude-haiku-4-5` and the Claude Opus
-  models. The default `gpt-6-luna` judges in a single call from `input` and `output`. To judge
-  assertions about intermediate steps, pass one of those models, or set
-  `scoring_tool_strategy="always"`.
-- In Python, the profiled models are matched by their plain names. A provider-prefixed name such as
-  `anthropic/claude-haiku-4-5`, `bedrock/...` or `azure/...` judges in a single call under `"auto"`,
-  so pass `scoring_tool_strategy="always"` with it when assertions need the intermediate steps.
+- In Python, the judge opens the trace's spans with tools to check tool calls and intermediate
+  steps (agentic judging). This is the default (`scoring_tool_strategy="auto"`) and works with any
+  model that supports tool calling. For a model without tool calling, set
+  `scoring_tool_strategy="never"`: the judge then decides in a single call from `input` and
+  `output`.
+- In TypeScript, the judge decides in a single call from `input` and `output`.
 
 <CodeBlocks>
   ```python title="Python" wordWrap

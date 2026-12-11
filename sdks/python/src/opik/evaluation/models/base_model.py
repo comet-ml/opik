@@ -44,6 +44,9 @@ class ConversationDict(TypedDict, total=False):
       and get ``str``.
     - ``tool_calls`` appears on assistant messages that invoke tools.
     - ``tool_call_id`` (and optional ``name``) appear on tool-result messages.
+    - ``thinking_blocks`` appears on assistant messages from a model that
+      reasoned, in Anthropic's block shape. A tool loop sends them back
+      unchanged, as Anthropic requires.
     """
 
     role: Required[Role]
@@ -51,6 +54,7 @@ class ConversationDict(TypedDict, total=False):
     tool_calls: List[ToolCall]
     tool_call_id: str
     name: str
+    thinking_blocks: List[Dict[str, Any]]
 
 
 # Each feature defaults to what callers did before the feature existed, so a
@@ -59,6 +63,10 @@ class ConversationDict(TypedDict, total=False):
 @dataclasses.dataclass(frozen=True)
 class ModelFeatures:
     reasoning_effort: bool = True
+    tools: bool = True
+    # False where the model rejects tool calls while it reasons, e.g. gpt-6 on a
+    # LiteLLM that sends them to Chat Completions.
+    tools_with_reasoning: bool = True
     response_format_with_tools: bool = True
     logprobs: bool = False
 

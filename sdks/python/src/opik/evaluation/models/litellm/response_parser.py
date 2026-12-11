@@ -63,6 +63,9 @@ def parse_assistant_message(
         assistant["content"] = content
     if tool_calls:
         assistant["tool_calls"] = tool_calls
+    thinking_blocks = message.get("thinking_blocks")
+    if thinking_blocks:
+        assistant["thinking_blocks"] = [_as_mapping(b) for b in thinking_blocks]
     return assistant
 
 
@@ -171,6 +174,7 @@ def _as_mapping(value: Any) -> Dict[str, Any]:
         for key in (
             "content",
             "tool_calls",
+            "thinking_blocks",
             "name",
             "arguments",
             "id",

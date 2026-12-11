@@ -427,6 +427,32 @@ class TestMessageAdapter:
             }
         ]
 
+    def test_normalize_messages_puts_thinking_blocks_first(self):
+        thinking = {"type": "thinking", "thinking": "", "signature": "sig"}
+        messages = [
+            {
+                "role": "assistant",
+                "content": "let me check",
+                "thinking_blocks": [thinking],
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "read", "arguments": "{}"},
+                    }
+                ],
+            }
+        ]
+
+        [assistant] = message_adapter.normalize_messages(messages)
+
+        assert [block["type"] for block in assistant["content"]] == [
+            "thinking",
+            "text",
+            "tool_use",
+        ]
+        assert assistant["content"][0] == thinking
+
     def test_normalize_messages_keeps_leading_text_block(self):
         # Assistant emits text alongside the tool_use — both blocks
         # must appear, text first.

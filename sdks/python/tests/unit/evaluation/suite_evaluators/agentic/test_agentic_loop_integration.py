@@ -5,7 +5,7 @@ sequence: first turn -> `read(...)`, second turn (after tool result) ->
 `submit_verdict(...)` (no separate wrap-up round-trip).
 
 Confirms:
-- `tool_choice="required"` on every turn, with `submit_verdict` offered
+- `tool_choice="auto"` on every turn, with `submit_verdict` offered
   next to the drill-in tools and no `response_format`.
 - The wrap-up call is skipped when the model submits the verdict.
 - Verdict JSON is parsed into ScoreResult.
@@ -145,7 +145,7 @@ def test_score__full_loop__calls_read_and_produces_verdict():
     # Inspect what the loop sent the model — two calls, no wrap-up.
     assert len(model.calls) == 2
     first, second = model.calls
-    assert first["tool_choice"] == "required"
+    assert first["tool_choice"] == "auto"
     assert first["response_format"] is None
     tool_names = {spec["function"]["name"] for spec in first["tools"]}
     assert {"read", "submit_verdict"} <= tool_names
@@ -153,7 +153,7 @@ def test_score__full_loop__calls_read_and_produces_verdict():
     assert not any(
         spec["function"]["name"] == "get_trace_spans" for spec in first["tools"]
     )
-    assert second["tool_choice"] == "required"
+    assert second["tool_choice"] == "auto"
     assert second["response_format"] is None
 
 

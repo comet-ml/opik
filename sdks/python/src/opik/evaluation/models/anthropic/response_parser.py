@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Iterable, List, Optional, Set, TYPE_CHECKING, Union, cast
+from typing import Any, Dict, Iterable, List, Optional, Set, TYPE_CHECKING, Union, cast
 
 from opik import exceptions
 
@@ -41,6 +41,7 @@ def parse_assistant_message(
     """
     text_parts: List[str] = []
     tool_calls: List[base_model.ToolCall] = []
+    thinking_blocks: List[Dict[str, Any]] = []
 
     blocks: List["_ContentBlock"] = list(getattr(response, "content", None) or [])
     for block in blocks:
@@ -53,6 +54,8 @@ def parse_assistant_message(
             parsed_call = _parse_tool_use_block(block)
             if parsed_call is not None:
                 tool_calls.append(parsed_call)
+        elif block_type in ("thinking", "redacted_thinking"):
+            thinking_blocks.append(_block_as_dict(block))
 
     content: Optional[str] = "".join(text_parts) if text_parts else None
 
@@ -83,7 +86,15 @@ def parse_assistant_message(
         assistant["content"] = content
     if tool_calls:
         assistant["tool_calls"] = tool_calls
+    if thinking_blocks:
+        assistant["thinking_blocks"] = thinking_blocks
     return assistant
+
+
+def _block_as_dict(block: Any) -> Dict[str, Any]:
+    if isinstance(block, dict):
+        return block
+    return block.model_dump(exclude_none=True)
 
 
 def _parse_tool_use_block(block: "ToolUseBlock") -> Optional[base_model.ToolCall]:
