@@ -1,10 +1,8 @@
 """
 Unit tests for ``opik.evaluation.evaluator.evaluate_resume``.
 
-We mock the resume context (built upstream by ``prepare_resume_context``) and
-``_evaluate_task`` (the shared execution helper). What we verify is the glue
-between them: which items get resolved, which get filtered as already-done,
-which trial counts get propagated, and how scoring is wired.
+We mock the backend resume context and verify which items get replayed, how trial
+counts get propagated, and how prior and new results are combined and scored.
 """
 
 import logging
@@ -268,25 +266,34 @@ class TestMergeWithPreviouslyCompleted:
             default_runs_per_item=1,
         )
         pending_run_result = _new_test_result("pending", "trace-pending-new", score=1.0)
-        new_result = _evaluation_result_from([pending_run_result], context.experiment)
         reconstructed = [
             _previous_test_result("done", "trace-done-old", score=1.0),
         ]
 
         with (
+            mock.patch.object(evaluator.opik_client, "get_global_client"),
             mock.patch.object(
                 evaluator.resume_module,
                 "prepare_resume_context",
                 return_value=context,
             ),
-            mock.patch.object(evaluator, "_evaluate_task", return_value=new_result),
+            mock.patch.object(
+                evaluator.engine.EvaluationEngine,
+                "run_and_score",
+                return_value=[pending_run_result],
+            ),
+            mock.patch.object(
+                evaluator, "_get_experiment_url", return_value="test-url"
+            ),
             mock.patch.object(
                 evaluator.resume_merge,
                 "reconstruct_previous_test_results",
                 return_value=reconstructed,
             ) as mock_reconstruct,
         ):
-            result = evaluator.evaluate_resume("exp-1", task=lambda _: {"output": "x"})
+            result = evaluator.evaluate_resume(
+                "exp-1", task=lambda _: {"output": "x"}, verbose=0
+            )
 
         # ``reconstruct_previous_test_results`` is now called unconditionally
         # — every completed run from the backend gets reconstructed and the
@@ -296,9 +303,8 @@ class TestMergeWithPreviouslyCompleted:
         # Result contains reconstructed-first, then new — both items present.
         trace_ids = [r.test_case.trace_id for r in result.test_results]
         assert trace_ids == ["trace-done-old", "trace-pending-new"]
-        # Identity-preserved fields are reused from the slice result.
-        assert result.experiment_id == new_result.experiment_id
-        assert result.experiment_url == new_result.experiment_url
+        assert result.experiment_id == context.experiment.id
+        assert result.experiment_url == "test-url"
 
     def test_partial_items__only_missing_runs_replayed_and_completed_runs_reconstructed(
         self,
@@ -320,7 +326,6 @@ class TestMergeWithPreviouslyCompleted:
             _new_test_result("partial", f"trace-partial-new-{i}", score=1.0)
             for i in range(2)
         ]
-        new_result = _evaluation_result_from(redone_results, context.experiment)
         # Reconstruction now returns 3 completed runs of 'done' + the 1
         # completed run of 'partial'.
         reconstructed = [
@@ -329,19 +334,26 @@ class TestMergeWithPreviouslyCompleted:
         ] + [_previous_test_result("partial", "trace-partial-old-0", score=1.0)]
 
         with (
+            mock.patch.object(evaluator.opik_client, "get_global_client"),
             mock.patch.object(
                 evaluator.resume_module,
                 "prepare_resume_context",
                 return_value=context,
             ),
-            mock.patch.object(evaluator, "_evaluate_task", return_value=new_result),
+            mock.patch.object(
+                evaluator.engine.EvaluationEngine,
+                "run_and_score",
+                return_value=redone_results,
+            ),
             mock.patch.object(
                 evaluator.resume_merge,
                 "reconstruct_previous_test_results",
                 return_value=reconstructed,
             ),
         ):
-            result = evaluator.evaluate_resume("exp-1", task=lambda _: {"output": "x"})
+            result = evaluator.evaluate_resume(
+                "exp-1", task=lambda _: {"output": "x"}, verbose=0
+            )
 
         # Final test_results: 3 reconstructed for 'done' + 1 reconstructed
         # for 'partial' + 2 fresh for 'partial' = 6.
@@ -359,7 +371,7 @@ class TestMergeWithPreviouslyCompleted:
             == 3
         )
 
-    def test_experiment_scoring_functions__computed_over_merged_set(self):
+    def test_experiment_scoring_functions__called_once_over_merged_set(self, capsys):
         context = _make_context(
             items_to_stream=[
                 dataset_item.DatasetItem(id="done"),
@@ -368,34 +380,39 @@ class TestMergeWithPreviouslyCompleted:
             completed_runs_by_item_id={"done": 1, "partial": 0},
             default_runs_per_item=1,
         )
-        new_result = _evaluation_result_from(
-            [_new_test_result("partial", "trace-partial-new", score=1.0)],
-            context.experiment,
-        )
+        redone = [_new_test_result("partial", "trace-partial-new", score=1.0)]
         reconstructed = [
             _previous_test_result("done", "trace-done-old", score=0.0),
         ]
-        seen_test_results = []
+        seen_item_ids = []
 
         def mean_score(test_results):
-            seen_test_results.extend(test_results)
+            seen_item_ids.append([tr.test_case.dataset_item_id for tr in test_results])
             mean = sum(tr.score_results[0].value for tr in test_results) / len(
                 test_results
             )
             return score_result.ScoreResult(name="mean_equals", value=mean)
 
         with (
+            mock.patch.object(evaluator.opik_client, "get_global_client"),
             mock.patch.object(
                 evaluator.resume_module,
                 "prepare_resume_context",
                 return_value=context,
             ),
-            mock.patch.object(evaluator, "_evaluate_task", return_value=new_result),
+            mock.patch.object(
+                evaluator.engine.EvaluationEngine, "run_and_score", return_value=redone
+            ),
             mock.patch.object(
                 evaluator.resume_merge,
                 "reconstruct_previous_test_results",
                 return_value=reconstructed,
             ),
+            mock.patch.object(
+                evaluator.report,
+                "display_experiment_results",
+                wraps=evaluator.report.display_experiment_results,
+            ) as display_results,
         ):
             result = evaluator.evaluate_resume(
                 "exp-1",
@@ -403,11 +420,7 @@ class TestMergeWithPreviouslyCompleted:
                 experiment_scoring_functions=[mean_score],
             )
 
-        # Aggregate saw both reconstructed and freshly-executed results.
-        assert {tr.test_case.dataset_item_id for tr in seen_test_results} == {
-            "done",
-            "partial",
-        }
+        assert seen_item_ids == [["done", "partial"]]
         # Aggregate value reflects the merged set (mean of 1.0 and 0.0).
         assert len(result.experiment_scores) == 1
         assert result.experiment_scores[0].name == "mean_equals"
@@ -417,6 +430,16 @@ class TestMergeWithPreviouslyCompleted:
         logged_kwargs = context.experiment.log_experiment_scores.call_args.kwargs
         assert logged_kwargs["score_results"][0].name == "mean_equals"
         assert logged_kwargs["score_results"][0].value == 0.5
+        display_results.assert_called_once_with(
+            context.dataset.name,
+            mock.ANY,
+            result.test_results,
+            result.experiment_scores,
+            resumed=True,
+        )
+        output = capsys.readouterr().out
+        assert "Resume time:" in output
+        assert "mean_equals: 0.5000" in output
 
 
 class TestErrorToleranceIsInherited:
