@@ -1,5 +1,5 @@
 ---
-headline: Data Anonymization | Opik Documentation
+headline: Data Anonymization
 og:description: Mask emails, phone numbers, and other sensitive values in trace data for users who should not see them, controlled by a workspace permission.
 og:site_name: Opik Documentation
 og:title: 'Opik Data Anonymization: Permission-Based Masking of Trace Data'
@@ -9,10 +9,10 @@ title: Data Anonymization
 
 <Note>
   Data anonymization is in **preview** and available on Opik Enterprise. Contact
-  your Comet account team to enable it for your organization.
+  your Comet account team to enable it for your deployment.
 </Note>
 
-Data anonymization masks sensitive values, such as email addresses, phone numbers, or your own customer IDs, when Opik shows trace data to a user. Opik stores traces exactly as they are logged. Each time trace data is read, the Opik server checks the reader's permissions: users with the **Original data view** permission see the original values, and all other users see a token such as `[EMAIL]` instead. Masking happens on the server, so it applies in the Opik UI, the REST API, and the SDKs.
+Data anonymization masks sensitive values, such as email addresses, phone numbers, or your own customer IDs, when Opik returns data to a user. Opik stores traces exactly as they are logged. Each time data is read, the Opik server checks the reader's permissions: users with the **Original data view** permission see the original values, and all other users see a token such as `[EMAIL]` instead. Masking happens on the server, so it applies in the Opik UI, the REST API, and the SDKs.
 
 Use it to give analysts, annotators, or external reviewers access to production traces without exposing the personal data inside them.
 
@@ -42,17 +42,17 @@ Your Comet account team configures the masking rules for your deployment: rules 
 Some values are never masked:
 
 - IDs, including trace, span, and thread IDs.
-- The names of projects, datasets, prompts, and experiments.
+- The names of projects, datasets, prompts, experiments, and environments, where Opik shows the object itself. In other places, such as a list of recent activity, a name that matches a rule can be masked.
 - The model and provider of a span.
 - The keys of JSON objects. Only values are masked, so do not put sensitive data in key names, for example `{"jane.doe@example.com": "..."}`.
 - Numbers and true/false values. Only text is masked, so log sensitive values such as phone numbers as text, not as numbers.
-- Attachments, such as images and files. Do not put sensitive data in attachments if users without the permission can access the workspace.
+- Attachments, such as images and files. Depending on how your deployment stores attachments, users without the permission either cannot download them or see them as they are. Do not put sensitive data in attachments.
 
 ## Set up data anonymization
 
 <Note>
   Ask your Comet account team to enable data anonymization for your
-  organization.
+  deployment.
 </Note>
 
 Give the users who should see masked data a custom role that excludes **Original data view**.
@@ -74,7 +74,8 @@ Give the users who should see masked data a custom role that excludes **Original
 <Warning>
   Do not base the role on **Write**. A user without the permission sees masked
   values, so if this user edits and saves a prompt, dataset item, or experiment,
-  the masked text replaces the original text.
+  the masked text replaces the original text. The same applies to comments that a
+  user with a role based on **Annotate** edits.
 </Warning>
 
 ### 2. Assign the role to users
@@ -98,6 +99,9 @@ Organization admins see original data, so test with a user who is not an organiz
 
 - **Rules match formats, not meaning.** Rules find values by their format, such as the shape of an email address. They do not reliably find names, street addresses, or other free-form personal data.
 - **Rules apply to all text.** A rule can also match values that are not sensitive. For example, a rule for phone numbers can also match order numbers of the same length. When you ask for a custom rule, describe the format of the data as precisely as possible.
+- **Very long values are masked whole.** When a value is too long or too complex for Opik to check against the rules, Opik replaces the whole value with `[REDACTED]`.
+- **Free-form SQL needs the permission.** Opik cannot mask the results of free-form SQL queries, such as the SQL queries of custom dashboard charts. For users without the permission, these queries return an error.
+- **Public projects are always masked.** Only workspace members can have the permission, so people who view a public project without being members see masked data.
 
 ## Next steps
 
