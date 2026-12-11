@@ -19,9 +19,10 @@ installBrowserBackGuard();
 const Editor: React.FC<{
   dirty: boolean;
   onLeave: () => void;
+  onClose?: () => void;
   blockBrowserHistory?: boolean;
-}> = ({ dirty, onLeave, blockBrowserHistory }) => {
-  const { DialogComponent } = useNavigationBlocker({
+}> = ({ dirty, onLeave, onClose, blockBrowserHistory }) => {
+  const { DialogComponent, confirmLeave } = useNavigationBlocker({
     condition: dirty,
     title: "Discard your changes?",
     description: "The prices and note you changed here aren't saved yet.",
@@ -35,6 +36,7 @@ const Editor: React.FC<{
     <>
       <p>Editor page</p>
       <Link to="/other">Other</Link>
+      <button onClick={() => confirmLeave(onClose)}>Close</button>
       {DialogComponent}
     </>
   );
@@ -44,6 +46,7 @@ const routeTreeFor = (
   dirty: boolean,
   onLeave: () => void,
   blockBrowserHistory = false,
+  onClose?: () => void,
 ) => {
   const rootRoute = createRootRoute({ component: Outlet });
   return rootRoute.addChildren([
@@ -54,6 +57,7 @@ const routeTreeFor = (
         <Editor
           dirty={dirty}
           onLeave={onLeave}
+          onClose={onClose}
           blockBrowserHistory={blockBrowserHistory}
         />
       ),
@@ -66,9 +70,13 @@ const routeTreeFor = (
   ]);
 };
 
-const renderAt = async (dirty: boolean, onLeave = vi.fn()) => {
+const renderAt = async (
+  dirty: boolean,
+  onLeave = vi.fn(),
+  onClose?: () => void,
+) => {
   const router = createRouter({
-    routeTree: routeTreeFor(dirty, onLeave),
+    routeTree: routeTreeFor(dirty, onLeave, false, onClose),
     history: createMemoryHistory({
       initialEntries: ["/other", "/"],
       initialIndex: 1,
@@ -139,6 +147,34 @@ describe("useNavigationBlocker", () => {
 
     expect(await screen.findByText("Other page")).toBeInTheDocument();
     expect(onLeave).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before a close the page starts, and Discard runs that close instead of onLeave", async () => {
+    const onClose = vi.fn();
+    const { onLeave } = await renderAt(true, vi.fn(), onClose);
+
+    fireEvent.click(screen.getByText("Close"));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onLeave).not.toHaveBeenCalled();
+    expect(screen.getByText("Editor page")).toBeInTheDocument();
+  });
+
+  it("forgets a close kept editing, so a later link Discard calls onLeave", async () => {
+    const onClose = vi.fn();
+    const { onLeave } = await renderAt(true, vi.fn(), onClose);
+
+    fireEvent.click(screen.getByText("Close"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    fireEvent.click(screen.getByText("Other"));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+
+    expect(await screen.findByText("Other page")).toBeInTheDocument();
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("lets a clean page leave without asking", async () => {

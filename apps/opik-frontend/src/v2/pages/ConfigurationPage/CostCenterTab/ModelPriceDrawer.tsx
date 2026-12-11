@@ -120,12 +120,6 @@ const ALIAS_TARGET_EMPTY_MESSAGE =
 const SPANS_OWN_PROVIDER_LABEL = "The span's own provider";
 const MAX_MODEL_SUGGESTIONS = 50;
 
-const DISCARD_TITLE = "Discard your changes?";
-const DISCARD_DESCRIPTION =
-  "The prices and note you changed here aren't saved yet.";
-const DISCARD_CONFIRM = "Discard";
-const DISCARD_CANCEL = "Keep editing";
-
 const PROVIDER_LABEL_ID = "model-price-provider";
 const MODEL_LABEL_ID = "model-price-model";
 const ALIAS_PROVIDER_LABEL_ID = "model-price-alias-provider";
@@ -281,7 +275,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const [notes, setNotes] = useState<ModelPriceProblem[]>([]);
   const [saveFailure, setSaveFailure] = useState<string>();
   const [isDirty, setIsDirty] = useState(false);
-  const [confirming, setConfirming] = useState<"discard" | "remove">();
+  const [isRemoveOpen, setIsRemoveOpen] = useState(false);
   // The value each line's "Keep as is" accepted, held here so a save skips a check already answered and stops on
   // one that wasn't.
   const [kept, setKept] = useState<
@@ -399,27 +393,23 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     setIsDirty(true);
   };
 
-  const afterDiscard = useRef<() => void>(() => setOpen(false));
-  const leave = (action: () => void) => {
-    if (isDirty && canEdit) {
-      afterDiscard.current = action;
-      setConfirming("discard");
-      return;
-    }
-    action();
-  };
+  const hasUnsavedChanges = isDirty && canEdit;
+  const { DialogComponent: discardDialog, confirmLeave } = useNavigationBlocker(
+    {
+      condition: hasUnsavedChanges,
+      title: "Discard your changes?",
+      description: "The prices and note you changed here aren't saved yet.",
+      confirmText: "Discard",
+      cancelText: "Keep editing",
+      onLeave: () => setOpen(false),
+      blockBrowserHistory: true,
+    },
+  );
+  const leave = (action: () => void) =>
+    hasUnsavedChanges ? confirmLeave(action) : action();
   const requestClose = () => leave(() => setOpen(false));
   useEffect(() => {
     closeRef.current = requestClose;
-  });
-  const { DialogComponent: navigationBlockerDialog } = useNavigationBlocker({
-    condition: isDirty && canEdit,
-    title: DISCARD_TITLE,
-    description: DISCARD_DESCRIPTION,
-    confirmText: DISCARD_CONFIRM,
-    cancelText: DISCARD_CANCEL,
-    onLeave: () => setOpen(false),
-    blockBrowserHistory: true,
   });
 
   const updateLine = (id: number, changes: Partial<Line>) => {
@@ -878,12 +868,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     resetFeedback();
                     setAliasModel(value);
                   }}
-                  onPick={(picked) => {
-                    const pricingProvider = aliasProvider.trim()
-                      ? undefined
-                      : soleProviderOf(pricedModels, picked);
-                    if (pricingProvider) setAliasProvider(pricingProvider);
-                  }}
                 />
               )}
             </div>
@@ -1169,7 +1153,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 size="sm"
                 variant="outline"
                 disabled={isSaving}
-                onClick={() => setConfirming("remove")}
+                onClick={() => setIsRemoveOpen(true)}
               >
                 <Trash className="mr-1.5 size-3.5" />
                 {DELETE_MODEL_LABEL}
@@ -1198,20 +1182,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           </p>
         )}
       </div>
+      {discardDialog}
       <ConfirmDialog
-        open={confirming === "discard"}
-        setOpen={(next) => !next && setConfirming(undefined)}
-        onConfirm={() => afterDiscard.current()}
-        title={DISCARD_TITLE}
-        description={DISCARD_DESCRIPTION}
-        confirmText={DISCARD_CONFIRM}
-        cancelText={DISCARD_CANCEL}
-        confirmButtonVariant="destructive"
-      />
-      {navigationBlockerDialog}
-      <ConfirmDialog
-        open={confirming === "remove"}
-        setOpen={(next) => !next && setConfirming(undefined)}
+        open={isRemoveOpen}
+        setOpen={setIsRemoveOpen}
         onConfirm={() => save(true)}
         title={`Delete ${title}`}
         description={describeRemoval(Boolean(identityBuiltIn))}

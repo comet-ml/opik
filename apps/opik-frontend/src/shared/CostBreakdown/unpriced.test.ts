@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SPAN_TYPE } from "@/types/traces";
 import {
   isUnpricedLlmSpan,
+  noPriceSpansOf,
   unpricedModelLabel,
   unpricedModelsOf,
   unpricedReason,
@@ -50,6 +51,49 @@ describe("isUnpricedLlmSpan", () => {
     const free = { ...llmSpan, total_estimated_cost: 0 };
     expect(unpricedSpansOf([priced, llmSpan, free])).toEqual([llmSpan]);
     expect(unpricedSpansOf(undefined)).toEqual([]);
+  });
+});
+
+describe("noPriceSpansOf", () => {
+  const priced = { ...llmSpan, model: "gpt-4o-mini", total_estimated_cost: 1 };
+  const otherUnpriced = { ...llmSpan, model: "other-unknown-model" };
+  const tool = { ...llmSpan, type: SPAN_TYPE.tool };
+
+  it("checks only the span itself when a span is shown", () => {
+    expect(
+      noPriceSpansOf({ span: llmSpan, traceSpans: [otherUnpriced, priced] }),
+    ).toEqual([llmSpan]);
+  });
+
+  it("shows nothing for a span that is not an unpriced LLM call, even when its trace has some", () => {
+    expect(noPriceSpansOf({ span: tool, traceSpans: [llmSpan] })).toEqual([]);
+  });
+
+  it("shows nothing for a priced span, even when its trace has unpriced spans", () => {
+    expect(
+      noPriceSpansOf({
+        cost: priced.total_estimated_cost,
+        span: priced,
+        traceSpans: [llmSpan],
+      }),
+    ).toEqual([]);
+  });
+
+  it("lists a trace's unpriced LLM spans when the trace has no cost", () => {
+    expect(
+      noPriceSpansOf({ traceSpans: [priced, llmSpan, tool, otherUnpriced] }),
+    ).toEqual([llmSpan, otherUnpriced]);
+  });
+
+  it.each([
+    ["has a cost", 0.002],
+    ["is free", 0],
+  ])("shows nothing for a trace that %s", (_, cost) => {
+    expect(noPriceSpansOf({ cost, traceSpans: [priced, llmSpan] })).toEqual([]);
+  });
+
+  it("shows nothing for a trace whose spans haven't loaded", () => {
+    expect(noPriceSpansOf({})).toEqual([]);
   });
 });
 

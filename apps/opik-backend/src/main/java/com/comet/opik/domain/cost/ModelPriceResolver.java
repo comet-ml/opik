@@ -252,7 +252,7 @@ class ModelPriceResolver {
      * through a built-in price or an organization's fixed row filed under it. {@code azure/gpt-4o} is another name, so
      * only openai prices {@code gpt-4o}.
      */
-    Optional<String> onlyProviderPricing(@NonNull String modelName, @NonNull PriceLayers layers) {
+    private Optional<String> onlyProviderPricing(@NonNull String modelName, @NonNull PriceLayers layers) {
         String name = modelName.trim();
         String key = ModelPriceTable.parseModelName(name);
         Set<String> providers = new HashSet<>(layers.fixedRowProvidersNamed(name));

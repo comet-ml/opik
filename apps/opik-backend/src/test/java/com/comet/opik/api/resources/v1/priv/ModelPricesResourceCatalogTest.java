@@ -296,18 +296,19 @@ class ModelPricesResourceCatalogTest {
     void aliasWithoutAProviderToATargetSeveralProvidersPriceShowsNoPrices() {
         String aliasName = randomModel();
         String target = randomModel();
-        replace(List.of(
+        var list = replace(List.of(
                 fixed(target, "vllm", Map.of("input_price", "1.00")),
                 fixed(target, "ollama:local", Map.of("input_price", "3.00")),
                 alias(aliasName, "", target, "")));
+        var aliasRow = list.rows().stream().filter(row -> row.model().equals(aliasName)).findFirst().orElseThrow();
 
-        var aliasEntry = catalog().entries().stream()
-                .filter(entry -> entry.model().equals(aliasName))
-                .findFirst()
-                .orElseThrow();
-
-        assertThat(aliasEntry.type()).isEqualTo(CustomModelPriceCatalogType.ALIAS);
-        assertThat(aliasEntry.aliasPrices()).isNull();
+        assertThat(catalog().entries()).contains(CustomModelPriceCatalogEntry.builder()
+                .model(aliasName)
+                .provider("")
+                .type(CustomModelPriceCatalogType.ALIAS)
+                .prices(rates(null, null, null, null))
+                .row(aliasRow)
+                .build());
     }
 
     @ParameterizedTest

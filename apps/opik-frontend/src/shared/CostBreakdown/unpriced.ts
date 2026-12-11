@@ -23,13 +23,26 @@ export const unpricedSpansOf = <T extends UnpricedCandidate>(
   spans: readonly T[] = [],
 ) => spans.filter(isUnpricedLlmSpan);
 
+export const noPriceSpansOf = <T extends UnpricedCandidate>({
+  cost,
+  span,
+  traceSpans,
+}: {
+  cost?: number;
+  span?: T;
+  traceSpans?: readonly T[];
+}): T[] => (isNil(cost) ? unpricedSpansOf(span ? [span] : traceSpans) : []);
+
+const NO_PROVIDER_REASON =
+  "no provider, so Opik can't look up a built-in price";
+
 export const unpricedReason = ({
   model,
   provider,
 }: Pick<Span, "model" | "provider">) =>
   provider?.trim()
     ? `Opik has no price for ${model} on ${provider}, so this span's cost isn't counted.`
-    : `This span has no provider, so Opik can't look up a built-in price for ${model}.`;
+    : `This span has ${NO_PROVIDER_REASON} for ${model}.`;
 
 type UnpricedModel = { model: string; provider: string };
 
@@ -48,9 +61,7 @@ export const unpricedModelsOf = (
   );
 
 export const unpricedModelLabel = ({ model, provider }: UnpricedModel) =>
-  provider
-    ? `${model} (${provider})`
-    : `${model} (no provider, so Opik can't look up a built-in price)`;
+  provider ? `${model} (${provider})` : `${model} (${NO_PROVIDER_REASON})`;
 
 export const unpricedSpansLabel = (count: number) =>
   count === 1 ? "1 LLM span has no price" : `${count} LLM spans have no price`;

@@ -1,5 +1,6 @@
 import React from "react";
 import { Coins } from "lucide-react";
+import { Button } from "@/ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/ui/hover-card";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
@@ -21,13 +22,15 @@ const NoPriceChip: React.FC<NoPriceChipProps> = ({ spans, scope }) => {
   return (
     <HoverCard openDelay={200}>
       <HoverCardTrigger asChild>
-        <button
+        <Button
           type="button"
-          className="comet-body-s flex items-center gap-1 rounded-sm text-muted-slate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          variant="ghost"
+          size="sm"
+          className="h-auto gap-1 p-0 text-muted-slate"
           data-testid="data-viewer-no-price"
         >
           <Coins className="size-3.5 shrink-0" /> No price
-        </button>
+        </Button>
       </HoverCardTrigger>
       <HoverCardContent
         side="bottom"

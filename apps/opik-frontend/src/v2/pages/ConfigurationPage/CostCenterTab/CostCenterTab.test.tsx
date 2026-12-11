@@ -239,13 +239,21 @@ const { blockerCalls } = vi.hoisted(() => ({
   blockerCalls: [] as BlockerOptions[],
 }));
 
-// The real hook needs a router; useNavigationBlocker.test.tsx covers it with one.
-vi.mock("@/hooks/useNavigationBlocker", () => ({
-  default: (options: BlockerOptions) => {
-    blockerCalls.push(options);
-    return { DialogComponent: null };
-  },
+// The router's blocker needs a router; useNavigationBlocker.test.tsx covers it with one.
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useBlocker: () => ({ status: "idle", proceed: vi.fn(), reset: vi.fn() }),
 }));
+
+vi.mock("@/hooks/useNavigationBlocker", async (importOriginal) => {
+  const { default: useNavigationBlocker } =
+    await importOriginal<typeof import("@/hooks/useNavigationBlocker")>();
+  const useRecordedNavigationBlocker = (options: BlockerOptions) => {
+    blockerCalls.push(options);
+    return useNavigationBlocker(options);
+  };
+  return { default: useRecordedNavigationBlocker };
+});
 
 const lastBlockerTitled = (title: string) =>
   blockerCalls.filter((options) => options.title === title).at(-1);
@@ -1911,26 +1919,7 @@ describe("CostCenterTab", () => {
       expect(screen.getByLabelText("Provider")).toHaveValue("");
     });
 
-    it("fills in the target provider of a picked alias target that only one provider prices", async () => {
-      renderTab(ADMIN);
-
-      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
-      const pricedLike = screen.getByLabelText("Priced like");
-      fireEvent.focus(pricedLike);
-      fireEvent.click(
-        await screen.findByRole("option", { name: "gpt-4o-mini" }),
-      );
-
-      expect(pricedLike).toHaveValue("gpt-4o-mini");
-      expect(screen.getByLabelText("On provider")).toHaveValue("openai");
-    });
-
-    it("leaves the target provider empty for a picked alias target that several providers price", async () => {
-      catalogState.current = catalogOf(3, CATALOG.entries.slice(0, 3), [
-        ...DEFAULTS,
-        defaultEntry("gpt-4o-mini", "azure", GPT_4O_MINI_BUILT_IN),
-      ]);
+    it("keeps the span's own provider when an alias target is picked, even one that only one provider prices", async () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
@@ -2049,7 +2038,7 @@ describe("CostCenterTab", () => {
         expect.objectContaining({
           model: "team-gpt",
           kind: "alias",
-          alias_of: { model: "gpt-4o", provider: "openai" },
+          alias_of: { model: "gpt-4o", provider: "" },
         }),
       );
     });
@@ -3699,6 +3688,34 @@ describe("CostCenterTab", () => {
       const warnings = await screen.findByTestId("batch-preview-warnings");
       expect(warnings).toHaveTextContent("fresh is pricey");
       expect(warnings).not.toHaveTextContent("acme has no built-in price");
+    });
+
+    it("shows a warning that an uploaded row raises on a row it leaves as saved", async () => {
+      const needsProvider = {
+        row: 2,
+        field: "alias_of.provider",
+        code: "alias_target_needs_provider",
+        message: "no single provider prices it under that name",
+      };
+      mutateAsync.mockImplementation(async ({ dryRun, request }) => {
+        const isUpload = request.rows.some(
+          (row: { model: string }) => row.model === "fresh",
+        );
+        return {
+          ...replaceResult(dryRun, isUpload ? [needsProvider] : []),
+          created: isUpload ? [request.rows[3]] : [],
+        };
+      });
+      renderTab(ADMIN);
+
+      pasteAndPreview(
+        "model,provider,input_price_per_1m,output_price_per_1m\nfresh,ollama,1,2",
+      );
+
+      const warnings = await screen.findByTestId("batch-preview-warnings");
+      expect(warnings).toHaveTextContent(
+        "no single provider prices it under that name",
+      );
     });
 
     it("lists every problem of a file at once, not one kind per try", () => {

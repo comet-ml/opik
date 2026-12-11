@@ -173,18 +173,30 @@ export const describeRowLimit = (
   )} saved now and ${format(total - list.rows.length)} new.`;
 };
 
-export const problemsForRows = (
-  problems: ModelPriceProblem[],
+export const isOnRowOutside = (
+  problem: ModelPriceProblem,
   positions: number[],
-): ModelPriceProblem[] => {
-  const wanted = new Set(positions);
-  return problems.filter(
-    (problem) =>
-      problem.row === null ||
-      problem.row === undefined ||
-      wanted.has(problem.row),
+) =>
+  problem.row !== null &&
+  problem.row !== undefined &&
+  !positions.includes(problem.row);
+
+// A re-uploaded export would repeat the warnings of every row it leaves as it is, so those are left out. Yet a
+// changed row can raise a warning on one it leaves as it is, such as an alias whose target the upload now prices
+// under a second provider, so a warning there stays when the saved list didn't have it. An upload keeps the saved
+// rows at their positions, so a row's warnings before and after share its position.
+export const warningsOfUpload = (
+  warnings: ModelPriceProblem[],
+  savedWarnings: ModelPriceProblem[],
+  changedPositions: number[],
+): ModelPriceProblem[] =>
+  warnings.filter(
+    (warning) =>
+      !isOnRowOutside(warning, changedPositions) ||
+      !savedWarnings.some(
+        (saved) => saved.row === warning.row && saved.code === warning.code,
+      ),
   );
-};
 
 export const describePerToken = (
   value: string | undefined,

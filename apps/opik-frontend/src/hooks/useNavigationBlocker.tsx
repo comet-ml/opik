@@ -26,6 +26,7 @@ export interface UseNavigationBlockerOptions {
 
 export interface UseNavigationBlockerResult {
   DialogComponent: JSX.Element;
+  confirmLeave: (leave?: () => void) => void;
 }
 
 const useNavigationBlocker = ({
@@ -41,6 +42,7 @@ const useNavigationBlocker = ({
 }: UseNavigationBlockerOptions): UseNavigationBlockerResult => {
   const [showDialog, setShowDialog] = useState(false);
   const isBrowserPopHeld = useRef(false);
+  const leaveInstead = useRef<(() => void) | undefined>(undefined);
 
   const { proceed, reset, status } = useBlocker({
     condition,
@@ -82,9 +84,16 @@ const useNavigationBlocker = ({
     });
   }, [condition, blockBrowserHistory]);
 
+  const confirmLeave = useCallback((leave?: () => void) => {
+    leaveInstead.current = leave;
+    setShowDialog(true);
+  }, []);
+
   const handleConfirmNavigation = useCallback(() => {
     setShowDialog(false);
-    onLeave?.();
+    const leave = leaveInstead.current ?? onLeave;
+    leaveInstead.current = undefined;
+    leave?.();
     if (status === "blocked") {
       proceed();
     }
@@ -99,6 +108,7 @@ const useNavigationBlocker = ({
       reset();
     }
     isBrowserPopHeld.current = false;
+    leaveInstead.current = undefined;
     setShowDialog(false);
   }, [status, reset]);
 
@@ -152,6 +162,7 @@ const useNavigationBlocker = ({
 
   return {
     DialogComponent,
+    confirmLeave,
   };
 };
 

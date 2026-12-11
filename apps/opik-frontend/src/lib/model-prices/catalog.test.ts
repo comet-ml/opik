@@ -23,7 +23,7 @@ import {
   followInheritedCache,
   overrideFields,
   problemsForRow,
-  problemsForRows,
+  warningsOfUpload,
   replaceOne,
   upsertMany,
 } from "./single";
@@ -814,16 +814,25 @@ describe("saving one model", () => {
     ).toBeUndefined();
   });
 
-  it("keeps only the warnings about the uploaded rows or the whole list", () => {
+  it("keeps the warnings of changed rows, of the whole list, and the new ones of rows left as saved", () => {
     const warnings = [
-      { row: 1, field: "provider", code: "a", message: "existing row" },
-      { row: 3, field: "provider", code: "b", message: "uploaded row" },
+      { row: 1, field: "provider", code: "a", message: "saved row, as before" },
+      {
+        row: 2,
+        field: "alias_of.provider",
+        code: "b",
+        message: "saved row, new",
+      },
+      { row: 3, field: "provider", code: "a", message: "changed row" },
       { row: null, field: null, code: "c", message: "list" },
     ];
-    expect(problemsForRows(warnings, [0, 3]).map((p) => p.message)).toEqual([
-      "uploaded row",
-      "list",
-    ]);
+    const savedWarnings = [
+      { row: 1, field: "provider", code: "a", message: "saved row, as before" },
+      { row: 3, field: "provider", code: "a", message: "changed row" },
+    ];
+    expect(
+      warningsOfUpload(warnings, savedWarnings, [0, 3]).map((p) => p.message),
+    ).toEqual(["saved row, new", "changed row", "list"]);
   });
 
   it("shows the built-in per-token price when a field falls back to it", () => {

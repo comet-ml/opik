@@ -284,25 +284,53 @@ class ModelPriceResolverTest {
         assertThat(match.price()).isSameAs(ModelPriceTable.get("gpt-5-mini", "openai").price());
     }
 
+    private static String randomName() {
+        return "aide-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(16).toLowerCase(Locale.ROOT));
+    }
+
     @ParameterizedTest(name = "span provider {0}")
     @NullSource
     @ValueSource(strings = {"anthropic", GATEWAY_HOST})
     void resolveAnyProviderAliasPricesASpanWhoseProviderMissesTheTargetThroughItsOnlyProvider(String spanProvider) {
-        var row = alias("aide-assistant", CustomModelPrice.ANY_PROVIDER, "gpt-4o", CustomModelPrice.SPAN_PROVIDER);
+        String aliasName = randomName();
+        var row = alias(aliasName, CustomModelPrice.ANY_PROVIDER, "gpt-4o", CustomModelPrice.SPAN_PROVIDER);
 
-        var match = ModelPriceResolver.resolve("aide-assistant", spanProvider, layers(row)).orElseThrow();
+        var match = ModelPriceResolver.resolve(aliasName, spanProvider, layers(row)).orElseThrow();
 
         assertThat(match.customRow()).isEqualTo(row);
         assertThat(match.builtIn()).isEqualTo(ModelPriceTable.get("gpt-4o", "openai"));
         assertThat(match.price()).isSameAs(ModelPriceTable.get("gpt-4o", "openai").price());
     }
 
+    private static Stream<Arguments> targetsOneProviderFilesUnderThatExactName() {
+        return Stream.of(
+                Arguments.of("GPT-4o", ModelPriceTable.get("gpt-4o", "openai")),
+                Arguments.of("azure/gpt-4o", ModelPriceTable.get("gpt-4o", "azure")));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("targetsOneProviderFilesUnderThatExactName")
+    void resolveAnyProviderAliasPricesASpanWithoutAProviderLikeTheOnlyProviderFilingItsTargetsExactName(
+            String targetModel, BuiltInModelPrice builtIn) {
+        String aliasName = randomName();
+        var row = alias(aliasName, CustomModelPrice.ANY_PROVIDER, targetModel, CustomModelPrice.SPAN_PROVIDER);
+        var expected = ModelPriceResolver.PriceMatch.builder()
+                .price(builtIn.price())
+                .provider(CustomModelPrice.ANY_PROVIDER)
+                .nameForm(NameForm.EXACT)
+                .customRow(row)
+                .builtIn(builtIn)
+                .build();
+
+        assertThat(ModelPriceResolver.resolve(aliasName, null, layers(row))).contains(expected);
+    }
+
     @Test
     void resolveAnyProviderAliasKeepsTheSpansProviderWhenItPricesTheTarget() {
-        var row = alias("aide-assistant", CustomModelPrice.ANY_PROVIDER, "gpt-5-mini",
-                CustomModelPrice.SPAN_PROVIDER);
+        String aliasName = randomName();
+        var row = alias(aliasName, CustomModelPrice.ANY_PROVIDER, "gpt-5-mini", CustomModelPrice.SPAN_PROVIDER);
 
-        var match = ModelPriceResolver.resolve("aide-assistant", "azure", layers(row)).orElseThrow();
+        var match = ModelPriceResolver.resolve(aliasName, "azure", layers(row)).orElseThrow();
 
         assertThat(match.customRow()).isEqualTo(row);
         assertThat(match.builtIn()).isEqualTo(ModelPriceTable.get("gpt-5-mini", "azure"));
@@ -310,10 +338,11 @@ class ModelPriceResolverTest {
 
     @Test
     void resolveAnyProviderAliasSeesTheOrganizationsPriceOnTheTargetsOnlyProvider() {
-        var aliasRow = alias("aide-assistant", CustomModelPrice.ANY_PROVIDER, "gpt-4o", CustomModelPrice.SPAN_PROVIDER);
+        String aliasName = randomName();
+        var aliasRow = alias(aliasName, CustomModelPrice.ANY_PROVIDER, "gpt-4o", CustomModelPrice.SPAN_PROVIDER);
         var targetRow = fixed("gpt-4o", "openai", "2.00");
 
-        var match = ModelPriceResolver.resolve("aide-assistant", null, layers(aliasRow, targetRow)).orElseThrow();
+        var match = ModelPriceResolver.resolve(aliasName, null, layers(aliasRow, targetRow)).orElseThrow();
 
         assertThat(match.customRow()).isEqualTo(aliasRow);
         assertThat(match.targetRow()).isEqualTo(targetRow);
@@ -324,11 +353,12 @@ class ModelPriceResolverTest {
 
     @Test
     void resolveAnyProviderAliasToAnOrganizationRowWithAProviderPricesSpansWithoutOne() {
-        var aliasRow = alias("aide-assistant", CustomModelPrice.ANY_PROVIDER, "aide-finetune",
-                CustomModelPrice.SPAN_PROVIDER);
-        var targetRow = fixed("aide-finetune", GATEWAY_HOST, "1.00");
+        String aliasName = randomName();
+        String targetName = randomName();
+        var aliasRow = alias(aliasName, CustomModelPrice.ANY_PROVIDER, targetName, CustomModelPrice.SPAN_PROVIDER);
+        var targetRow = fixed(targetName, GATEWAY_HOST, "1.00");
 
-        var match = ModelPriceResolver.resolve("aide-assistant", null, layers(aliasRow, targetRow)).orElseThrow();
+        var match = ModelPriceResolver.resolve(aliasName, null, layers(aliasRow, targetRow)).orElseThrow();
 
         assertThat(match.customRow()).isEqualTo(aliasRow);
         assertThat(match.targetRow()).isEqualTo(targetRow);
@@ -336,41 +366,55 @@ class ModelPriceResolverTest {
     }
 
     @Test
+    void resolveAnyProviderAliasDoesNotCountAnAnyProviderTargetRowAsAProvider() {
+        String aliasName = randomName();
+        String targetName = randomName();
+        var aliasRow = alias(aliasName, CustomModelPrice.ANY_PROVIDER, targetName, CustomModelPrice.SPAN_PROVIDER);
+        var vllm = fixed(targetName, "vllm", "1.00");
+        // With a rate of its own, the any-provider row would price the target before the providers are counted.
+        var anyProviderWithoutRates = CustomModelPrice.builder()
+                .modelName(targetName)
+                .provider(CustomModelPrice.ANY_PROVIDER)
+                .kind(CustomModelPrice.Kind.FIXED)
+                .build();
+
+        var match = ModelPriceResolver.resolve(aliasName, null, layers(aliasRow, vllm, anyProviderWithoutRates))
+                .orElseThrow();
+
+        assertThat(match.customRow()).isEqualTo(aliasRow);
+        assertThat(match.targetRow()).isEqualTo(vllm);
+        assertThat(match.price().inputPrice()).isEqualByComparingTo("0.000001");
+    }
+
+    @Test
     void resolveAnyProviderAliasToATargetSeveralProvidersPriceIsEmptyWithoutAProvider() {
-        var aliasRow = alias("aide-assistant", CustomModelPrice.ANY_PROVIDER, "aide-finetune",
-                CustomModelPrice.SPAN_PROVIDER);
-        var vllm = fixed("aide-finetune", "vllm", "1.00");
-        var gateway = fixed("aide-finetune", GATEWAY_HOST, "3.00");
+        String aliasName = randomName();
+        String targetName = randomName();
+        var aliasRow = alias(aliasName, CustomModelPrice.ANY_PROVIDER, targetName, CustomModelPrice.SPAN_PROVIDER);
+        var vllm = fixed(targetName, "vllm", "1.00");
+        var gateway = fixed(targetName, GATEWAY_HOST, "3.00");
         var rows = layers(aliasRow, vllm, gateway);
 
-        assertThat(ModelPriceResolver.resolve("aide-assistant", null, rows)).isEmpty();
-        assertThat(ModelPriceResolver.resolve("aide-assistant", "vllm", rows))
+        assertThat(ModelPriceResolver.resolve(aliasName, null, rows)).isEmpty();
+        assertThat(ModelPriceResolver.resolve(aliasName, "vllm", rows))
                 .map(ModelPriceResolver.PriceMatch::targetRow)
                 .contains(vllm);
     }
 
-    private static Stream<Arguments> onlyProvidersPricing() {
-        return Stream.of(
-                Arguments.of("gpt-4o", List.<CustomModelPrice>of(), "openai"),
-                Arguments.of("GPT-4o", List.<CustomModelPrice>of(), "openai"),
-                Arguments.of("azure/gpt-4o", List.<CustomModelPrice>of(), "azure"),
-                Arguments.of("gpt-4o", List.of(fixed("gpt-4o", "openai", "2.00")), "openai"),
-                Arguments.of("aide-finetune", List.of(fixed("aide-finetune", "vllm", "1.00"),
-                        fixed("aide-finetune", CustomModelPrice.ANY_PROVIDER, "2.00")), "vllm"));
-    }
+    @Test
+    void resolveAnyProviderAliasToATargetABuiltInAndAnOrganizationProviderPriceIsEmptyWithoutAProvider() {
+        String aliasName = randomName();
+        var aliasRow = alias(aliasName, CustomModelPrice.ANY_PROVIDER, "gpt-4o", CustomModelPrice.SPAN_PROVIDER);
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("onlyProvidersPricing")
-    void onlyProviderPricingFindsTheProviderFilingTheExactName(String modelName, List<CustomModelPrice> rows,
-            String provider) {
-        assertThat(ModelPriceResolver.onlyProviderPricing(modelName,
-                PriceLayers.of("org-1", 12, rows))).contains(provider);
+        assertThat(ModelPriceResolver.resolve(aliasName, null, layers(aliasRow, fixed("gpt-4o", "vllm", "1.00"))))
+                .isEmpty();
     }
 
     @Test
-    void onlyProviderPricingIsEmptyForATargetSeveralProvidersOrNoneFile() {
-        assertThat(ModelPriceResolver.onlyProviderPricing("gpt-4o", layers(fixed("gpt-4o", "vllm", "1.00"))))
-                .isEmpty();
-        assertThat(ModelPriceResolver.onlyProviderPricing("aide-unlisted", layers())).isEmpty();
+    void resolveAnyProviderAliasToATargetNoProviderPricesIsEmpty() {
+        String aliasName = randomName();
+        var aliasRow = alias(aliasName, CustomModelPrice.ANY_PROVIDER, randomName(), CustomModelPrice.SPAN_PROVIDER);
+
+        assertThat(ModelPriceResolver.resolve(aliasName, null, layers(aliasRow))).isEmpty();
     }
 }

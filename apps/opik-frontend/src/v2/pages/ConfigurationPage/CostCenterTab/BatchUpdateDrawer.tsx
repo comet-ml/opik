@@ -8,7 +8,6 @@ import CodeMirror from "@/shared/CodeMirrorEditor/CodeMirrorEditor";
 import { useCodemirrorTheme } from "@/hooks/useCodemirrorTheme";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
 import TimelineStep from "@/shared/TimelineStep/TimelineStep";
-import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import useNavigationBlocker from "@/hooks/useNavigationBlocker";
 import UploadField from "@/shared/UploadField/UploadField";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
@@ -24,12 +23,13 @@ import {
   describeReplaceResult,
   describeRowLimit,
   isInformational,
+  isOnRowOutside,
   parsePriceUpload,
   PRICE_FIELDS,
   priceColumnOf,
-  problemsForRows,
   summarizeBatch,
   upsertMany,
+  warningsOfUpload,
 } from "@/lib/model-prices";
 import useSaveModelPrices, {
   SAVE_FAILURE_TITLE,
@@ -88,12 +88,6 @@ const EDITOR_BASIC_SETUP = {
   highlightSelectionMatches: false,
 };
 
-const DISCARD_TITLE = "Discard this update?";
-const DISCARD_DESCRIPTION =
-  "The prices you pasted or uploaded here aren't saved yet.";
-const DISCARD_CONFIRM = "Discard";
-const DISCARD_CANCEL = "Keep editing";
-
 const INSTALL_OPIK_SKILLS_COMMAND =
   "npx skills add comet-ml/opik-skills -g --all";
 
@@ -131,27 +125,23 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const [serverErrors, setServerErrors] = useState<string[]>([]);
   const [saveFailure, setSaveFailure] = useState<string>();
   const [preview, setPreview] = useState<Preview>();
-  const [isDiscardOpen, setIsDiscardOpen] = useState(false);
   const [tab, setTab] = useState("upload");
   const theme = useCodemirrorTheme({ editable: true });
 
-  const { DialogComponent: navigationBlockerDialog } = useNavigationBlocker({
-    condition: Boolean(text.trim()),
-    title: DISCARD_TITLE,
-    description: DISCARD_DESCRIPTION,
-    confirmText: DISCARD_CONFIRM,
-    cancelText: DISCARD_CANCEL,
-    onLeave: () => setOpen(false),
-    blockBrowserHistory: true,
-  });
+  const hasText = Boolean(text.trim());
+  const { DialogComponent: discardDialog, confirmLeave } = useNavigationBlocker(
+    {
+      condition: hasText,
+      title: "Discard this update?",
+      description: "The prices you pasted or uploaded here aren't saved yet.",
+      confirmText: "Discard",
+      cancelText: "Keep editing",
+      onLeave: () => setOpen(false),
+      blockBrowserHistory: true,
+    },
+  );
 
-  const requestClose = () => {
-    if (text.trim()) {
-      setIsDiscardOpen(true);
-      return;
-    }
-    setOpen(false);
-  };
+  const requestClose = () => (hasText ? confirmLeave() : setOpen(false));
 
   const changeText = useCallback((value: string) => {
     setText(value);
@@ -175,6 +165,16 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     reader.readAsText(file);
   };
 
+  const savedWarningsFor = async (
+    warnings: ModelPriceProblem[],
+    changedPositions: number[],
+  ) => {
+    if (!warnings.some((warning) => isOnRowOutside(warning, changedPositions)))
+      return [];
+    const saved = await send(upsertMany(list, []).request, true);
+    return saved.kind === "previewed" ? saved.result.warnings : [];
+  };
+
   const previewChanges = async () => {
     setSaveFailure(undefined);
     const upload = parsePriceUpload(text);
@@ -194,10 +194,9 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     }
     const outcome = await send(request, true);
     if (outcome.kind === "previewed") {
-      // The preview checks every uploaded row, so a re-uploaded export would
-      // repeat the warnings of all the rows it leaves as they are.
-      const warnings = problemsForRows(
+      const warnings = warningsOfUpload(
         outcome.result.warnings,
+        await savedWarningsFor(outcome.result.warnings, changedPositions),
         changedPositions,
       );
       const describeProblem = (problem: ModelPriceProblem) =>
@@ -467,24 +466,14 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
               <Button
                 size="sm"
                 onClick={previewChanges}
-                disabled={isSaving || !text.trim()}
+                disabled={isSaving || !hasText}
               >
                 Preview changes
               </Button>
             ))}
         </div>
       </SheetContent>
-      <ConfirmDialog
-        open={isDiscardOpen}
-        setOpen={setIsDiscardOpen}
-        onConfirm={() => setOpen(false)}
-        title={DISCARD_TITLE}
-        description={DISCARD_DESCRIPTION}
-        confirmText={DISCARD_CONFIRM}
-        cancelText={DISCARD_CANCEL}
-        confirmButtonVariant="destructive"
-      />
-      {navigationBlockerDialog}
+      {discardDialog}
     </Sheet>
   );
 };

@@ -17,7 +17,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -969,41 +968,73 @@ class CustomModelPriceValidatorTest {
     }
 
     private static Stream<Arguments> anyProviderAliasTargetsWithoutOneProvider() {
+        String severalProvidersAlias = customName();
         String target = customName();
+        BigDecimal vllmInput = randomPrice();
+        BigDecimal ollamaInput = randomPrice();
+        String looserSpellingAlias = customName();
+        String looserSpelling = "gpt-4o-2099-01-01";
         return Stream.of(
-                Arguments.of("several providers price the target", target, List.of(
-                        row("model", target, "provider", "vllm", "kind", "fixed", "input_price", "1"),
-                        row("model", target, "provider", "ollama:local", "kind", "fixed", "input_price", "2"))),
-                Arguments.of("only a looser spelling of the target is priced", "gpt-4o-2099-01-01", List.of()));
+                Arguments.of("several providers price the target", List.of(
+                        row("model", severalProvidersAlias, "kind", "alias", "alias_of", target(target, null)),
+                        row("model", target, "provider", "vllm", "kind", "fixed", "input_price", vllmInput),
+                        row("model", target, "provider", "ollama:local", "kind", "fixed", "input_price",
+                                ollamaInput)),
+                        accepted(List.of(valid(alias(severalProvidersAlias, ANY_PROVIDER, target, SPAN_PROVIDER)),
+                                valid(fixed(target, "vllm", vllmInput, null)),
+                                valid(fixed(target, "ollama:local", ollamaInput, null))),
+                                problem(0, "alias_of.provider", Code.ALIAS_TARGET_NEEDS_PROVIDER,
+                                        ALIAS_TARGET_NEEDS_PROVIDER_MESSAGE.formatted(target)),
+                                problem(1, "provider", Code.PROVIDER_UNPRICED,
+                                        PROVIDER_UNPRICED_MESSAGE.formatted("vllm")),
+                                problem(1, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(target, "'vllm'")),
+                                problem(2, "provider", Code.PROVIDER_UNPRICED,
+                                        PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
+                                problem(2, "model", Code.NO_BASE,
+                                        NO_BASE_MESSAGE.formatted(target, "'ollama:local'")))),
+                Arguments.of("only a looser spelling of the target is priced", List.of(
+                        row("model", looserSpellingAlias, "kind", "alias", "alias_of", target(looserSpelling, null))),
+                        accepted(List.of(valid(alias(looserSpellingAlias, ANY_PROVIDER, looserSpelling,
+                                SPAN_PROVIDER))),
+                                problem(0, "alias_of.provider", Code.ALIAS_TARGET_NEEDS_PROVIDER,
+                                        ALIAS_TARGET_NEEDS_PROVIDER_MESSAGE.formatted(looserSpelling)))));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("anyProviderAliasTargetsWithoutOneProvider")
-    void validateWarnsThatAnAnyProviderAliasPricesNoSpanWithoutAProvider(String description, String target,
-            List<Map<String, Object>> targetRows) {
+    void validateWarnsThatAnAnyProviderAliasPricesNoSpanWithoutAProvider(String description,
+            List<Map<String, Object>> rows, Result expected) {
+        assertResult(validate(rows), expected);
+    }
+
+    @Test
+    void validateGivesAnAnyProviderAliasWithAnErrorNoProviderWarning() {
         String aliasName = customName();
-        var rows = new ArrayList<Map<String, Object>>();
-        rows.add(row("model", aliasName, "kind", "alias", "alias_of", target(target, null)));
-        rows.addAll(targetRows);
 
-        var result = validate(rows);
+        var result = validate(row("model", aliasName, "kind", "alias", "alias_of", target(aliasName, null)));
 
-        assertThat(result.isValid()).isTrue();
-        assertThat(result.warnings()).contains(problem(0, "alias_of.provider", Code.ALIAS_TARGET_NEEDS_PROVIDER,
-                ALIAS_TARGET_NEEDS_PROVIDER_MESSAGE.formatted(target)));
+        assertResult(result, rejected(List.of(problem(0, "alias_of", Code.ALIAS_TARGET_IS_ITSELF,
+                "An alias row can't price like itself"))));
     }
 
     @Test
     void validateDoesNotWarnAboutAnAliasWhoseTargetNamesItsProvider() {
         String aliasName = customName();
         String target = customName();
+        BigDecimal vllmInput = randomPrice();
+        BigDecimal ollamaInput = randomPrice();
 
         var result = validate(
                 row("model", aliasName, "kind", "alias", "alias_of", target(target, "vllm")),
-                row("model", target, "provider", "vllm", "kind", "fixed", "input_price", "1"),
-                row("model", target, "provider", "ollama:local", "kind", "fixed", "input_price", "2"));
+                row("model", target, "provider", "vllm", "kind", "fixed", "input_price", vllmInput),
+                row("model", target, "provider", "ollama:local", "kind", "fixed", "input_price", ollamaInput));
 
-        assertThat(result.isValid()).isTrue();
-        assertThat(result.warnings()).extracting(Problem::code).doesNotContain(Code.ALIAS_TARGET_NEEDS_PROVIDER);
+        assertResult(result, accepted(List.of(valid(alias(aliasName, ANY_PROVIDER, target, "vllm")),
+                valid(fixed(target, "vllm", vllmInput, null)),
+                valid(fixed(target, "ollama:local", ollamaInput, null))),
+                problem(1, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("vllm")),
+                problem(1, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(target, "'vllm'")),
+                problem(2, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
+                problem(2, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(target, "'ollama:local'"))));
     }
 }
