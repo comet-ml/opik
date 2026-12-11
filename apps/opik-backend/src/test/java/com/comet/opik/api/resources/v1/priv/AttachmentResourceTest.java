@@ -332,6 +332,43 @@ class AttachmentResourceTest {
         });
     }
 
+    @Test
+    @DisplayName("A span in another workspace with the same id and reference does not get the attachment")
+    void sameSpanIdInAnotherWorkspaceDoesNotGetTheAttachment() {
+        String ownerWorkspaceName = UUID.randomUUID().toString();
+        String ownerApiKey = UUID.randomUUID().toString();
+        String ownerWorkspaceId = UUID.randomUUID().toString();
+        mockTargetWorkspace(ownerApiKey, ownerWorkspaceName, ownerWorkspaceId);
+        String otherWorkspaceName = UUID.randomUUID().toString();
+        String otherApiKey = UUID.randomUUID().toString();
+        mockTargetWorkspace(otherApiKey, otherWorkspaceName, UUID.randomUUID().toString());
+
+        var owner = factory.manufacturePojo(Span.class).toBuilder()
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .output(JsonUtils.readTree("{}"))
+                .metadata(JsonUtils.readTree("{}"))
+                .feedbackScores(null)
+                .build();
+        spanResourceClient.createSpan(owner, ownerApiKey, ownerWorkspaceName);
+        var projectId = projectService.findByNames(ownerWorkspaceId, List.of(owner.projectName())).getFirst().id();
+        var ownersFile = Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).until(
+                () -> attachmentResourceClient.attachmentList(projectId, EntityType.SPAN, owner.id(),
+                        UUID.randomUUID().toString(), ownerApiKey, ownerWorkspaceName, 200).content(),
+                content -> content.size() == 1).getFirst().fileName();
+
+        // Same id, project name and reference, but in another workspace
+        var other = owner.toBuilder()
+                .input(JsonUtils.readTree("{\"image\": \"[%s]\"}".formatted(ownersFile)))
+                .build();
+        spanResourceClient.createSpan(other, otherApiKey, otherWorkspaceName);
+
+        var actualOther = spanResourceClient.getById(other.id(), otherWorkspaceName, otherApiKey);
+        SpanAssertions.assertSpan(List.of(actualOther), List.of(other), USER);
+        var actualOwner = spanResourceClient.getById(owner.id(), ownerWorkspaceName, ownerApiKey);
+        SpanAssertions.assertSpan(List.of(actualOwner), List.of(owner), USER);
+    }
+
     Stream<Arguments> completeUploadWithInvalidParts() {
         var validPart = MultipartUploadPart.builder()
                 .eTag(RandomStringUtils.secure().nextAlphanumeric(32))
