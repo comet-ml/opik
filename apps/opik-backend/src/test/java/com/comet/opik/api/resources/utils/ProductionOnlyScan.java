@@ -18,6 +18,9 @@ import java.util.Enumeration;
  * <p>
  * So the scan does not find extensions declared in test classes: a test registers them with
  * {@code AppContextConfig.extensions(...)}.
+ * <p>
+ * A thread created while the test classes are hidden inherits that context class loader and keeps it.
+ * {@code IsAliveE2ETest} checks that the application starts no such thread, but only for the modules it boots.
  */
 @UtilityClass
 public class ProductionOnlyScan {
@@ -62,6 +65,8 @@ public class ProductionOnlyScan {
             super(parent);
         }
 
+        // Only this method is filtered, on purpose: the scan lists its roots with it. getResource and
+        // getResourceAsStream still see the test classpath.
         @Override
         public Enumeration<URL> getResources(String name) throws IOException {
             var resources = getParent().getResources(name);
