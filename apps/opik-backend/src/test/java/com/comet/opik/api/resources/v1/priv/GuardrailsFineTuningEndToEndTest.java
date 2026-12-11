@@ -53,8 +53,6 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
-import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.S3Object;
@@ -190,12 +188,7 @@ class GuardrailsFineTuningEndToEndTest {
                 .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials
                         .create(MinIOContainerUtils.MINIO_USER, MinIOContainerUtils.MINIO_PASSWORD)))
                 .build();
-        // The MinIO container is reused across test classes, so an earlier class or run may have created it.
-        try {
-            s3.createBucket(CreateBucketRequest.builder().bucket(TRAINING_BUCKET).build());
-        } catch (BucketAlreadyOwnedByYouException exception) {
-            // Already there.
-        }
+        MinIOContainerUtils.createBucketIfMissing(s3, TRAINING_BUCKET);
     }
 
     @AfterAll
@@ -241,7 +234,8 @@ class GuardrailsFineTuningEndToEndTest {
         assertThat(model.servingRun()).isNull();
         assertThat(object(datasetKey(workspace, firstRun.id())).lines()).containsExactlyElementsOf(DATASET.lines()
                 .toList());
-        // In the training bucket, and nowhere in the attachments' one: under this workspace, as the container is shared.
+        // In the training bucket, and nowhere in the attachments' one. Other test classes share that bucket and keep
+        // their own datasets in it, so only this workspace's keys are looked at.
         assertThat(keys(BUCKET, "guardrails/%s/".formatted(workspace.id()))).isEmpty();
         wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
                 .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer " + INFERENCE_API_KEY))

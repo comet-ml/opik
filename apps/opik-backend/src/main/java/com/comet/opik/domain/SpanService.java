@@ -150,7 +150,8 @@ public class SpanService {
         log.info("Getting spans for '{}' traces", traceIds.size());
 
         return spanDAO.getByTraceIds(traceIds)
-                .flatMap(span -> attachmentReinjectorService.reinjectAttachments(span, true));
+                // Reinjection completes asynchronously; sequential keeps the DAO's order
+                .flatMapSequential(span -> attachmentReinjectorService.reinjectAttachments(span, true));
     }
 
     /**
@@ -179,7 +180,8 @@ public class SpanService {
         log.info("Getting '{}' spans by IDs", ids.size());
 
         return spanDAO.getByIds(ids)
-                .flatMap(span -> attachmentReinjectorService.reinjectAttachments(span, true));
+                // Reinjection completes asynchronously; sequential keeps the DAO's order
+                .flatMapSequential(span -> attachmentReinjectorService.reinjectAttachments(span, true));
     }
 
     @WithSpan

@@ -5,6 +5,7 @@ import {
   ModelPriceList,
   ModelPriceRates,
   ModelPriceRow,
+  PRICE_FILE_COLUMNS,
   PriceField,
   catalogEntriesOf,
   isSameRow,
@@ -99,6 +100,17 @@ const catalog = catalogEntriesOf([
     row: null,
   },
 ]);
+const pricedByDefault: ModelPriceCatalogEntry = {
+  model: "gpt-4o",
+  provider: "azure",
+  type: "default",
+  mode: "chat",
+  built_in: rates({ input_price: "2.5", output_price: "10" }),
+  prices: rates({ input_price: "1", output_price: "10" }),
+  alias_prices: null,
+  row: null,
+  priced_by: { model: "gpt-4o", provider: "" },
+};
 const rowOf = (model: string) =>
   toExportRows(catalog).find((row) => row.model === model)!;
 
@@ -124,21 +136,7 @@ describe("toExportRows", () => {
   });
 
   it("keeps a default another row prices typed Default, so an import skips it, and names that row in the note", () => {
-    const [row] = toExportRows(
-      catalogEntriesOf([
-        {
-          model: "gpt-4o",
-          provider: "azure",
-          type: "default",
-          mode: "chat",
-          built_in: rates({ input_price: "2.5", output_price: "10" }),
-          prices: rates({ input_price: "1", output_price: "10" }),
-          alias_prices: null,
-          row: null,
-          priced_by: { model: "gpt-4o", provider: "" },
-        },
-      ]),
-    );
+    const [row] = toExportRows(catalogEntriesOf([pricedByDefault]));
 
     expect(row).toMatchObject({
       type: "Default",
@@ -166,6 +164,17 @@ describe("toExportRows", () => {
       output_price_per_1m: "10",
       last_updated_at: "2026-11-01T10:00:00Z",
     });
+  });
+
+  it("writes only the columns the upload reads, so its own CSV and JSON load with no unknown column", () => {
+    const entries = [...catalog, ...catalogEntriesOf([pricedByDefault])];
+    const rows = toExportRows(entries);
+
+    rows.forEach((row) => expect(Object.keys(row)).toEqual(PRICE_FILE_COLUMNS));
+    expect(parsePriceUpload(toCsv(toCsvExportRows(entries))).errors).toEqual(
+      [],
+    );
+    expect(parsePriceUpload(JSON.stringify(rows)).errors).toEqual([]);
   });
 
   it("keeps the order of the entries it is given", () => {

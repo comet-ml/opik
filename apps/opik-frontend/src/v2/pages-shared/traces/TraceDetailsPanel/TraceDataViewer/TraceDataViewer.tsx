@@ -38,6 +38,8 @@ import useTraceFeedbackScoreDeleteMutation from "@/api/traces/useTraceFeedbackSc
 import ConfigurableFeedbackScoreTable from "./FeedbackScoreTable/ConfigurableFeedbackScoreTable";
 import { detectLLMMessages } from "@/shared/PrettyLLMMessage/llmMessages";
 import { useUnifiedMedia } from "@/hooks/useUnifiedMedia";
+import NoPriceChip from "@/shared/CostBreakdown/NoPriceChip";
+import { noPriceSpansOf } from "@/shared/CostBreakdown/unpriced";
 
 type TraceDataViewerProps = {
   graphData?: AgentGraphData;
@@ -168,6 +170,12 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
   const created_at = data.created_at ? formatDate(data.created_at) : "";
   const model = get(data, "model", null);
   const provider = get(data, "provider", null);
+  const spanData = isTraceType(data) ? undefined : data;
+  const cost = data.total_estimated_cost;
+  const unpricedSpans = useMemo(
+    () => noPriceSpansOf({ cost, span: spanData, traceSpans: spans }),
+    [cost, spanData, spans],
+  );
 
   return (
     <div ref={rootScrollRef} className="size-full max-w-full overflow-auto">
@@ -215,6 +223,10 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
                     }
                   : { kind: "span", span: data }
               }
+            />
+            <NoPriceChip
+              spans={unpricedSpans}
+              scope={traceData ? "trace" : "span"}
             />
             {Boolean(data.feedback_scores?.length) && (
               <FeedbackScoreHoverCard scores={data.feedback_scores!}>
