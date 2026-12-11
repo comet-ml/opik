@@ -905,6 +905,44 @@ class AiLabelsTickTest {
         }
     }
 
+    @Test
+    @DisplayName("a leader whose full budget skips the sweep keeps reporting the latest sweep's gauges")
+    void sweepGaugesStayWhileTheBudgetIsFull() {
+        var reader = InMemoryMetricReader.create();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build()).build());
+        try {
+            var workspaceId = enabledWorkspace();
+            var projectId = UUID.randomUUID();
+            var first = trace(workspaceId, projectId, 1);
+            long cost = traceCost(workspaceId, projectId, first).values().stream().mapToLong(Long::longValue).sum();
+            // Room for the one trace: once it's in flight, every later tick skips the sweep.
+            config().setBudgetBytes(cost);
+            var clock = new TopicsTestClock(Instant.now());
+            var service = new AiLabelsTickService(config(), opikConfig.getInference(), template, client, lockService,
+                    sweepService, registry, renderer, itemBuilder, resultMapper, statusDAO, labelsDAO,
+                    topicVectorsDAO, traceTopicsDAO, clock);
+            var sweptAt = clock.instant();
+            var tickInterval = config().getTickInterval().toJavaDuration();
+            var sweepInterval = config().getSweepInterval().toJavaDuration();
+            var window = (tickInterval.compareTo(sweepInterval) >= 0 ? tickInterval : sweepInterval).multipliedBy(2);
+
+            tick(service);
+            clock.set(sweptAt.plus(window));
+            tick(service);
+            // Past the window of the sweep itself, within that of the tick that skipped the next one.
+            clock.set(sweptAt.plus(window).plus(window));
+            var actual = reportedGauges(reader);
+
+            assertThat(actual).containsEntry("ai_labels.sweep.candidates", 1.0)
+                    .containsEntry("ai_labels.tick.workspaces", 1.0)
+                    .containsKey("ai_labels.sweep.buckets_reached");
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
+    }
+
     /** Every gauge that reported a point, by name, with its single point's value. */
     private static Map<String, Double> reportedGauges(InMemoryMetricReader reader) {
         return reader.collectAllMetrics().stream()

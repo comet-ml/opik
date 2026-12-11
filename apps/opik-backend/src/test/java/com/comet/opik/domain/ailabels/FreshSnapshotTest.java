@@ -66,4 +66,34 @@ class FreshSnapshotTest {
         clock.set(later.plus(interval.multipliedBy(2)).plusMillis(1));
         assertThat(snapshot.fresh()).isEmpty();
     }
+
+    @Test
+    void keepFreshExtendsAFreshValue() {
+        var value = RandomStringUtils.secure().nextAlphanumeric(32);
+        snapshot.set(value);
+        var kept = start.plus(interval.multipliedBy(2));
+        clock.set(kept);
+
+        snapshot.keepFresh();
+        clock.set(kept.plus(interval.multipliedBy(2)));
+
+        assertThat(snapshot.fresh()).isEqualTo(Optional.of(value));
+    }
+
+    @Test
+    void keepFreshDoesNotReviveAStaleValue() {
+        snapshot.set(RandomStringUtils.secure().nextAlphanumeric(32));
+        clock.set(start.plus(interval.multipliedBy(2)).plusMillis(1));
+
+        snapshot.keepFresh();
+
+        assertThat(snapshot.fresh()).isEmpty();
+    }
+
+    @Test
+    void keepFreshBeforeTheFirstValueReportsNothing() {
+        snapshot.keepFresh();
+
+        assertThat(snapshot.fresh()).isEmpty();
+    }
 }

@@ -42,6 +42,15 @@ final class FreshSnapshot<T> {
                 taken -> new Taken<>(update.apply(taken == null ? initial : taken.value()), clock.instant()));
     }
 
+    /**
+     * Takes the latest value again now, if it is still fresh: for work this pod is still doing that didn't produce a
+     * new value this time. A stale value stays stale, so a pod that becomes leader again doesn't revive an old one.
+     */
+    void keepFresh() {
+        var now = clock.instant();
+        latest.updateAndGet(taken -> taken == null || isStale(taken, now) ? taken : new Taken<>(taken.value(), now));
+    }
+
     /** The latest value whatever its age, or null before the first. */
     T latest() {
         var taken = latest.get();
@@ -51,9 +60,13 @@ final class FreshSnapshot<T> {
     /** The latest value while fresh; empty before the first and once stale. */
     Optional<T> fresh() {
         var taken = latest.get();
-        if (taken == null || clock.instant().isAfter(taken.at().plus(interval.get().multipliedBy(2)))) {
+        if (taken == null || isStale(taken, clock.instant())) {
             return Optional.empty();
         }
         return Optional.of(taken.value());
+    }
+
+    private boolean isStale(Taken<T> taken, Instant now) {
+        return now.isAfter(taken.at().plus(interval.get().multipliedBy(2)));
     }
 }

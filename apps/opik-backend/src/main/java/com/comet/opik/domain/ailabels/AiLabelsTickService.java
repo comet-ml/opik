@@ -129,7 +129,7 @@ public class AiLabelsTickService {
     // What the latest sweep saw, for the tick's dashboard: one immutable record, assigned once per sweep after all of
     // it is known, so a scrape never mixes two sweeps. Null until the first sweep, so its gauges report nothing rather
     // than a sweep of 0 buckets that never happened. A tick that skips the sweep (budget full, or not due on this pod)
-    // leaves it alone, so the gauges describe the latest sweep, and all three values are that sweep's.
+    // keeps its value, and keeps it fresh, so the gauges describe the latest sweep while this pod is still ticking.
     private final FreshSnapshot<SweepObservation> lastSweep;
 
     /** What one sweep found: its candidates, the workspaces they span, and the buckets swept before its deadline. */
@@ -311,6 +311,8 @@ public class AiLabelsTickService {
     }
 
     public void tick(@NonNull Instant start) {
+        // This pod is ticking: a sweep it ran stays current while it skips the next ones (a full budget, say).
+        lastSweep.keepFresh();
         var budget = config.getTickBudget().toJavaDuration();
         timed("load", () -> pollAndLoad(start.plus(share(budget, LOAD_SHARE)), start.plus(budget)));
 
@@ -726,7 +728,7 @@ public class AiLabelsTickService {
                         .add(candidate));
         var ready = new HashMap<String, Deque<Admissible>>();
         // Chunks rendering ahead of their workspace's turn.
-        var rendering = new HashMap<String, CompletableFuture<Chunk>>();
+        var rendering = new HashMap<String, CompletableFuture<Rendered>>();
         // Turns stop at the deadline, and the jobs they filled are sent after it, so sends get one read timeout more.
         var jobs = new Jobs(start, deadline, deadline.plus(inference.getReadTimeout().toJavaDuration()));
 
@@ -769,11 +771,11 @@ public class AiLabelsTickService {
             }
         }
         jobs.sendAll();
-        // Chunks rendered ahead for turns that never came: their admissible traces are left for the next sweep, but their
-        // failed and skipped statuses are recorded now, as a turn would. Waited for so the tick ends with its reads,
-        // after the sends that ran meanwhile.
+        // Chunks rendered ahead for turns that never came: their admissible traces are left for the next sweep, but they
+        // are built here so their failed and skipped statuses are recorded now, as a turn would. Waited for so the tick
+        // ends with its reads, after the sends that ran meanwhile.
         rendering.values().forEach(chunk -> Optional.ofNullable(chunk.exceptionally(exception -> null).join())
-                .ifPresent(done -> jobs.failures.addAll(done.failures())));
+                .ifPresent(rendered -> jobs.failures.addAll(build(rendered, tasksByName).failures())));
         try {
             statusDAO.insert(jobs.failures).block();
         } catch (RuntimeException exception) {
@@ -792,7 +794,7 @@ public class AiLabelsTickService {
      * one that doesn't fit {@code free} ends the workspace for this tick.
      */
     private Turn turn(String workspaceId, Deque<Candidate> queue, Deque<Admissible> ready,
-            CompletableFuture<Chunk> rendered, long share, long free, Map<String, AiLabelTask> tasksByName,
+            CompletableFuture<Rendered> rendered, long share, long free, Map<String, AiLabelTask> tasksByName,
             Jobs jobs) {
         if (ready.isEmpty()) {
             var chunk = Optional.ofNullable(rendered)
@@ -800,7 +802,7 @@ public class AiLabelsTickService {
             if (chunk.isEmpty()) {
                 return new Turn(0, true);
             }
-            var done = chunk.get().join();
+            var done = build(chunk.get().join(), tasksByName);
             jobs.failures.addAll(done.failures());
             ready.addAll(done.admissible());
         }
@@ -836,7 +838,7 @@ public class AiLabelsTickService {
      * Takes the chunk a turn with {@code share} renders off the queue, about as many traces as the share can take, and
      * starts rendering it. Empty with the queue empty.
      */
-    private Optional<CompletableFuture<Chunk>> startRender(String workspaceId, Deque<Candidate> queue, long share,
+    private Optional<CompletableFuture<Rendered>> startRender(String workspaceId, Deque<Candidate> queue, long share,
             Map<String, AiLabelTask> tasksByName, Instant deadline) {
         long traces = Math.max(1, (share + config.getMinItemBytes() - 1) / config.getMinItemBytes());
         var chunk = new ArrayList<Candidate>();
@@ -851,20 +853,34 @@ public class AiLabelsTickService {
     }
 
     /**
-     * Renders a chunk and builds its items, in candidate order. A trace rendered for both kinds of task (with and
-     * without {@code {{history}}}) is admitted with all its items together. Traces that can't be labeled become
-     * failures, and traces with nothing to label skipped statuses, both in the chunk's {@code failures}.
+     * A chunk as read, before its items are built: the render's outcomes, and the statuses of traces that failed it.
+     * Rendering is ClickHouse I/O and runs ahead of the turns; building is CPU and runs on the tick's own thread in
+     * {@link #build}, as it did before renders ran ahead, so a tick never fills the shared parallel scheduler.
      */
-    private Mono<Chunk> renderChunk(String workspaceId, List<Candidate> chunk, Map<String, AiLabelTask> tasksByName,
+    private record Rendered(String workspaceId, List<Candidate> chunk, Map<UUID, Candidate> byTrace,
+            List<RenderOutcome> outcomes, List<AiLabelStatus> failures) {
+    }
+
+    /** Renders a chunk, in candidate order; traces that can't be rendered become failures in its {@code failures}. */
+    private Mono<Rendered> renderChunk(String workspaceId, List<Candidate> chunk, Map<String, AiLabelTask> tasksByName,
             Instant deadline) {
         var byTrace = chunk.stream().collect(Collectors.toMap(Candidate::traceId, Function.identity()));
         var refs = chunk.stream()
                 .map(candidate -> new TraceRef(candidate.projectId(), candidate.traceId(), candidate.createdAt()))
                 .toList();
         var failures = new ArrayList<AiLabelStatus>();
-        return Offload.blocking(() -> render(workspaceId, refs, failures, byTrace, tasksByName, deadline))
-                .flatMap(outcomes -> Offload.cpu(() -> new Chunk(
-                        admissible(workspaceId, chunk, byTrace, outcomes, tasksByName, failures), failures)));
+        return Offload.blocking(() -> new Rendered(workspaceId, chunk, byTrace,
+                render(workspaceId, refs, failures, byTrace, tasksByName, deadline), failures));
+    }
+
+    /**
+     * Builds a rendered chunk's items. A trace rendered for both kinds of task (with and without {@code {{history}}})
+     * is admitted with all its items together, and traces with nothing to label get skipped statuses in its
+     * {@code failures}.
+     */
+    private Chunk build(Rendered rendered, Map<String, AiLabelTask> tasksByName) {
+        return new Chunk(admissible(rendered.workspaceId(), rendered.chunk(), rendered.byTrace(), rendered.outcomes(),
+                tasksByName, rendered.failures()), rendered.failures());
     }
 
     /** Builds the items of a chunk's rendered traces; the traces with none get their statuses in {@code failures}. */
