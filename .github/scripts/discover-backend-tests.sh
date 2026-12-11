@@ -49,14 +49,21 @@ for ((i=1; i<=NUM_GROUPS; i++)); do
   group_list[i]=""
 done
 
+# Each file with its class name, the name its run times are recorded under
+classes=()
+for f in "${integration_files[@]}"; do
+  classes+=("$f" "$(to_class "$f")")
+done
+
 # Captured first, so that a failure here stops the script instead of leaving the groups empty
-weights=$(python3 - "$TIMES_DIR" "$TEST_DIR" "${integration_files[@]}" <<'PY'
+weights=$(python3 - "$TIMES_DIR" "${classes[@]}" <<'PY'
 import glob
 import re
 import statistics
 import sys
 
-times_dir, test_dir, *files = sys.argv[1:]
+times_dir, *pairs = sys.argv[1:]
+files = pairs[::2]
 samples = {}
 for path in glob.glob(f"{times_dir}/**/*.tsv", recursive=True) if times_dir else []:
     with open(path, errors="replace") as lines:
@@ -66,8 +73,7 @@ for path in glob.glob(f"{times_dir}/**/*.tsv", recursive=True) if times_dir else
                 samples.setdefault(match[1], []).append(float(match[2]))
 
 classes = {}
-for path in files:
-    name = path.removeprefix(f"{test_dir}/").removesuffix(".java").replace("/", ".")
+for path, name in zip(files, pairs[1::2]):
     with open(path, "rb") as source:
         classes[path] = (source.read().count(b"\n"), statistics.median(samples[name]) if name in samples else None)
 rates = [seconds / max(lines, 1) for lines, seconds in classes.values() if seconds is not None]
