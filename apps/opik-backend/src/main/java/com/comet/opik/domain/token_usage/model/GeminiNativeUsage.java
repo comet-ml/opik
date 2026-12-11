@@ -3,6 +3,14 @@ package com.comet.opik.domain.token_usage.model;
 import lombok.Builder;
 import lombok.NonNull;
 
+/**
+ * @param audioPromptTokenCount     the audio part of the prompt, its cache reads included.
+ * @param cachedAudioTokenCount     the audio part of {@code cachedContentTokenCount}, and so of the audio prompt.
+ * @param imagePromptTokenCount     the image part of the prompt, its cache reads included.
+ * @param cachedImageTokenCount     the image part of {@code cachedContentTokenCount}, and so of the image prompt.
+ * @param audioCandidatesTokenCount the audio part of {@code candidatesTokenCount}.
+ * @param imageCandidatesTokenCount the image part of {@code candidatesTokenCount}.
+ */
 @Builder(toBuilder = true)
 public record GeminiNativeUsage(
         @NonNull String provider,
@@ -12,7 +20,13 @@ public record GeminiNativeUsage(
         long toolUsePromptTokenCount,
         long candidatesTokenCount,
         long thoughtsTokenCount,
-        long totalTokenCount) implements NativeUsage {
+        long totalTokenCount,
+        long audioPromptTokenCount,
+        long cachedAudioTokenCount,
+        long imagePromptTokenCount,
+        long cachedImageTokenCount,
+        long audioCandidatesTokenCount,
+        long imageCandidatesTokenCount) implements NativeUsage {
 
     @Override
     public OpenAiLikeUsage toOpenAiLike() {

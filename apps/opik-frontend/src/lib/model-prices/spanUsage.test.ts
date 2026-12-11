@@ -583,6 +583,80 @@ describe("readSpanUsage", () => {
     ).toEqual(["audio", "reasoning", "long_prompt"]);
   });
 
+  const MODALITY_USAGE = usage(
+    "prompt_tokens",
+    1000,
+    "completion_tokens",
+    300,
+    "cache_read.input_tokens",
+    200,
+    "text.input_tokens",
+    600,
+    "audio.input_tokens",
+    300,
+    "audio.cache_read.input_tokens",
+    50,
+    "image.input_tokens",
+    100,
+    "image.cache_read.input_tokens",
+    20,
+    "text.output_tokens",
+    200,
+    "audio.output_tokens",
+    40,
+    "image.output_tokens",
+    60,
+  );
+
+  const cacheInsideReading = (hints: string[], cacheWriteSource = "") => ({
+    buckets: [
+      {
+        name: "input",
+        tokens: 800,
+        source: "prompt_tokens − cache_read.input_tokens",
+      },
+      { name: "cache_read", tokens: 200, source: "cache_read.input_tokens" },
+      { name: "cache_write", tokens: 0, source: cacheWriteSource },
+      { name: "output", tokens: 300, source: "completion_tokens" },
+    ],
+    hints,
+  });
+
+  it.each([
+    ["openai", cacheInsideReading(["audio", "image"])],
+    ["gemini", cacheInsideReading(["audio", "image"])],
+    [
+      "bedrock",
+      cacheInsideReading(["audio", "image"], "cache_creation.input_tokens"),
+    ],
+    ["anthropic", cacheInsideReading([], "cache_creation.input_tokens")],
+  ])(
+    "flags the semconv per-modality tokens %s may bill at rates of their own",
+    (provider, expected) => {
+      expect(readSpanUsage(MODALITY_USAGE, provider)).toEqual(expected);
+    },
+  );
+
+  it("flags only the modalities Bedrock has rates for", () => {
+    expect(
+      readSpanUsage(
+        usage(
+          "prompt_tokens",
+          1000,
+          "completion_tokens",
+          300,
+          "audio.cache_read.input_tokens",
+          50,
+          "image.cache_read.input_tokens",
+          20,
+          "image.output_tokens",
+          60,
+        ),
+        "bedrock",
+      ).hints,
+    ).toEqual([]);
+  });
+
   it("ignores values that aren't numbers", () => {
     expect(
       readSpanUsage({ prompt_tokens: "12", completion_tokens: 3 }, "openai")
