@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -339,6 +340,23 @@ class AlertEventBridgePublisherTest {
                 .verifyComplete();
 
         verify(client, times(4)).putEvents(any(PutEventsRequest.class));
+    }
+
+    @Test
+    void publishWhenThrottledRunsEveryAttemptOnTheBlockingPool() {
+        var attemptThreads = new CopyOnWriteArrayList<String>();
+        when(client.putEvents(any(PutEventsRequest.class))).thenAnswer(invocation -> {
+            attemptThreads.add(Thread.currentThread().getName());
+            throw EventBridgeException.builder().statusCode(503).message("unavailable").build();
+        });
+        var alert = alert(null);
+
+        StepVerifier.create(publisher.publish(alert, EVENT_ID, WORKSPACE_ID, WORKSPACE_NAME,
+                AlertEventType.TRACE_COST, TRIGGERED_AT, payload(alert, List.of("event-1"), List.of())))
+                .expectComplete()
+                .verify(RETRY_WINDOW);
+
+        assertThat(attemptThreads).hasSize(4).allMatch(name -> name.startsWith("boundedElastic"));
     }
 
     static Stream<Arguments> transientClientErrors() {
