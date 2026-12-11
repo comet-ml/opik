@@ -637,6 +637,32 @@ areas:
       diagnostics-list:   { covered: false, state: default }
       diagnostics-empty:  { covered: false, state: empty }
 
+  # New area. Gated by the TOPICS_ENABLED feature toggle ONLY — no plugin
+  # component in the nav expression (SideBarMenuItems.tsx: showTopics:
+  # topicsEnabled), so NOT cloud_only by this file's rule, even though
+  # observability/topics.mdx calls Topics "in preview on Opik Cloud". A flag can
+  # be on self-hosted; if QA decides the preview wording outweighs the gate,
+  # that is a human call to add cloud_only: true here.
+  # With the flag off TopicsPage redirects to the project home, which is the
+  # stock OSS default — so these keys earn coverage only where the flag is on.
+  topics:
+    label: Topics
+    nav_group: Observability
+    routes: ["/projects/$projectId/topics"]
+    specs: []
+    capabilities:
+      topics-map:          { covered: false, note: "TopicsMap — up to 10 tiles sized by trace count, with Other kept off the map" }
+      sort-topics:         { covered: false, note: "helpers/sortTopics.ts — Volume (rank), Growth (weekly share points) and First seen, each falling back to rank as the tie-break, in the `sort` URL param" }
+      topic-hover-card:    { covered: false, note: "TopicHoverCard / MapHoverCard — a tile's definition and its traces per day on hover" }
+      topic-panel:         { covered: false, note: "TopicPanel — opened by clicking a tile, id in the `topic` URL param. Beside the map a topic is always selected (first by rank by default); in the small-screen drawer only a clicked one" }
+      weekly-change:       { covered: false, note: "TopicChanges + helpers/trend — the last 7 days' share of the window's traces against the 7 days before, in percentage points" }
+      topic-occurrence:    { covered: false, note: "TopicOccurrence / OccurrenceChartParts — the topic's occurrence over time in the panel" }
+      topic-sample-traces: { covered: false, note: "TopicSampleTraces -> TopicsLogsLink: opens the Logs sidebar on a LOCKED topic scope a user can narrow but not remove, on the window the panel counted" }
+      other-row:           { covered: false, note: "NoTopicRow — the row under the map counting the window's traces that fit no live topic" }
+      logs-topic-filter:   { covered: false, note: "The Logs page's Topic filter chip (useTopicChipOptions, LogsPage/TracesSpansTab). Its own key rather than part of traces.filter-persistence: the chip is fed by the topics read, is lazy (only on a topic filter in the URL/memory or the chip being opened) and disappears with TOPICS_ENABLED. Sibling precedent: threads.environment-filter" }
+      first-build-states:  { covered: false, note: "helpers/pageState.ts — collecting (too few traces to build), first-run building, failed, no-topics, empty-window and too-large, as one lifecycle rather than a key each" }
+      topics-nav-badge:    { covered: false, note: "TopicsNavBadge + hooks/useTopicsSeen — the sidebar's Ready tag, cleared once the map has actually been shown" }
+
   dashboards:
     label: Dashboards
     nav_group: Observability
@@ -1594,6 +1620,41 @@ areas:
     visual:
       projects-page: { covered: true,  state: default, spec: "visual-comparison.spec.ts 01" }
       project-home:  { covered: false, state: default }
+
+  # New area. The workspace-level Guardrails PAGE, distinct from the two
+  # trace-side guardrail keys that already live under `traces`
+  # (traces.set-guardrail = SetGuardrailDialog, traces.guardrail-results =
+  # GuardrailsCell + the panel's Guardrails block). Those stay where they are:
+  # moving them would orphan their @cap: path. See the rename note in the PR.
+  # Reachability: route mounted at router.tsx (guardrailsRoute.addChildren),
+  # nav entry in getWorkspaceSidebarMenuItems, API clients at
+  # src/api/guardrail-policies/ and src/api/guardrail-models/ — surface.py
+  # reports has_api_client: false only because it looks for src/api/guardrails/.
+  # NOT cloud_only: useGuardrailsEnabled falls back to the
+  # GUARDRAILS_VALIDATIONS_ENABLED toggle alone when the comet plugin's
+  # getGuardrailsEnabled is absent ("Without the plugin (OSS) the toggle alone
+  # decides"), so the page exists self-hosted. The plugin only narrows it
+  # further on cloud. Permission: canViewGuardrailPolicies.
+  guardrails:
+    label: Guardrails
+    nav_group: Workspace
+    routes: ["/$workspaceName/guardrails", "/$workspaceName/guardrails?tab=models"]
+    specs: []
+    capabilities:
+      list-policies:          { covered: false, note: "PoliciesTab — the policy table with its Name/Description/Rules/Execution scope/Updated columns, search, sort, column picker and paging" }
+      create-policy:          { covered: false, note: "GuardrailPolicyPanel mode=create, reached from the header button or the empty state" }
+      edit-policy:            { covered: false, note: "GuardrailPolicyPanel mode=edit. There is no detail page: a row click or Edit opens the panel and puts the policy id in the URL" }
+      duplicate-policy:       { covered: false, note: "GuardrailPolicyPanel mode=duplicate, including the taken-name handling it is passed the existing names for" }
+      delete-policy:          { covered: false, note: "Both paths, which share useGuardrailPolicyBatchDeleteMutation: the row menu's Delete and the selection toolbar's bulk delete, each behind its own confirm dialog" }
+      configure-rules:        { covered: false, note: "The rule types a policy can hold, at most one each (types/guardrails.ts GuardrailPolicyRule): PII with its entity list, Topic with allowed and/or restricted topics, and Prompt injection. The docs call this page Rules (guardrails/guardrails.mdx). CUSTOM_CLASSIFIER is its own key below because its config has two shapes" }
+      custom-classifier-rule: { covered: false, note: "The CUSTOM_CLASSIFIER rule and ClassifierModelSelect: config is either a prompt judged by Opik's model or the id of a fine-tuned model, never both, and the select offers only ready models plus a cross-link that opens the Models tab's create action. Docs: guardrails/custom-classifiers.mdx" }
+      execution-scope:        { covered: false, note: "on_request vs global (GUARDRAIL_EXECUTION_SCOPE) — whether a policy applies only when code names it or to every check in the workspace; set in the panel and rendered as the list's Execution scope tag" }
+      list-models:            { covered: false, note: "ModelsTab — the model table with search, the latest-run-status select and the Ready only switch, plus paging. Also the tab gate itself: the TabsList exists only where GUARDRAILS_FINE_TUNING_ENABLED is on, and a ?tab=models link without it lands on Policies and rewrites the URL to say so" }
+      fine-tune-model:        { covered: false, note: "TrainGuardrailModelPanel — the Fine-tune a model panel: name, prompt and the labelled training dataset dropzone" }
+      model-training-runs:    { covered: false, note: "TrainingRunsList / TrainingRunProgress / TrainingElapsed / TrainingRunStatusPill, and the two run-level actions beside them (cancel a queued or running run, download a run's training dataset), as one key because they are all the runs list of one model" }
+      retrain-model:          { covered: false, note: "RetrainGuardrailModelDialog — a new training run on an existing model" }
+      delete-model:           { covered: false, note: "DeleteGuardrailModelDialog" }
+      guardrails-page-access: { covered: false, note: "GuardrailsPageGuard — the three answers before the page renders: guardrails not enabled for the workspace, enabled but no canViewGuardrailPolicies permission (403), and a failed enabled-check offering a retry rather than reporting guardrails as off" }
 
   configuration:
     label: Configuration
