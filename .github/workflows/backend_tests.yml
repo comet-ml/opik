@@ -93,6 +93,22 @@ jobs:
               with:
                 fetch-depth: 1
 
+            # The first test classes pull these images one after another, about 15 seconds in all. Here they are
+            # pulled side by side while the JDK set-up, the cache restore and the compile run. Nothing waits for
+            # this step: an image that is missing when a test asks for it is pulled by Testcontainers, as before.
+            - name: Pull the test container images in the background
+              if: ${{ startsWith(matrix.name, 'Integration') }}
+              shell: bash
+              run: |
+                images=$(grep -hoE 'DockerImageName\.parse\("[^"]+"\)' src/test/java/com/comet/opik/api/resources/utils/*ContainerUtils.java | cut -d'"' -f2 | sort -u) || true
+                if [[ -z "$images" ]]; then
+                  echo "::warning::No container image was found in the *ContainerUtils classes, so none is pulled ahead of the tests"
+                fi
+                for image in $images; do
+                  echo "Pulling $image"
+                  docker pull --quiet "$image" > /dev/null 2>&1 &
+                done
+
             - name: Set up JDK 25
               uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
               with:
