@@ -217,13 +217,25 @@ test.describe(
       'the Logs table narrows to the matching row when the Metadata chip is keyed to a digit-leading key',
       { tag: ['@cap:traces.filter-traces'] },
       async ({ digitKeyMetadata, project, page }) => {
+        // Room for the two stood-off reloads `waitForReady` makes when a list
+        // read is shed, which the 90s default test budget does not leave.
+        test.setTimeout(300_000);
+
         const logs = new LogsPage(page);
         const { alphaTraceId, traceIds, traceCount } = digitKeyMetadata;
         const otherTraceIds = traceIds.filter((id) => id !== alphaTraceId);
 
         await test.step('Open Logs and confirm every seeded trace is listed', async () => {
           await logs.goto(project.id);
-          await logs.waitForReady();
+          // 90s rather than the POM's default: the fixture has already proved
+          // the seed is queryable over the API, so what is being waited on here
+          // is the TABLE's own read — a different query, on a shared staging
+          // workspace whose list reads are rate limited per workspace. Observed
+          // coming back empty under parallel load, which `waitForReady` recovers
+          // from with a stood-off reload; the default 15s does not leave room
+          // for one. The same budget the neighbouring genai-parts and
+          // large-payload specs give it, for the same reason.
+          await logs.waitForReady({ timeout: 90_000 });
           await expect(logs.traceRows).toHaveCount(traceCount);
         });
 
@@ -248,27 +260,74 @@ test.describe(
         await test.step(`Filter by metadata "${key}" containing "${ALPHA}"`, async () => {
           await logs.applyKeyedFilter('metadata', key, ALPHA);
 
-          // Pinned by id, not by count: a filter that returned the right NUMBER
-          // of wrong rows is the silent failure this coverage exists for.
-          await expect(logs.traceRow(alphaTraceId)).toBeVisible();
-          await expect(logs.traceRows).toHaveCount(1);
+          // Settle on the page's OWN record of the filter before reading the
+          // table, and assert what it filed. The key cell is an autocomplete
+          // whose options list arrives asynchronously and re-renders the cell
+          // when it does, so a `fill()`ed key can still be a draft when the
+          // value is typed — under parallel load this spec saw the table come
+          // back empty for exactly that reason. The URL is where the chip
+          // commits, so waiting here removes the race, and asserting the
+          // committed operator/key/value means a chip that filed a PARTIAL key
+          // fails naming what it filed rather than as a bare empty table.
+          const filters = await logs.waitForUrlFilters('traces', (f) => f.length === 1);
+          expect(filters[0], 'the filter the Traces table committed').toMatchObject({
+            field: 'metadata',
+            type: 'dictionary',
+            key,
+            // The chip's own default, and a different SQL rendering from the
+            // `=` the API tests above drive.
+            operator: 'contains',
+            value: ALPHA,
+          });
+
+          // Settled on the NARROWING first, with the same budget the opening
+          // read gets: this is one more trip through the rate-limited list
+          // endpoint, and a shed read leaves the table showing either nothing
+          // or its pre-filter rows until react-query's retry lands. Waiting on
+          // the count rather than on the row means both of those states are
+          // waited THROUGH rather than mistaken for an answer.
+          await expect(
+            logs.traceRows,
+            'the filtered table settles on exactly one row',
+          ).toHaveCount(1, { timeout: 90_000 });
+
+          // …and only then WHICH row. Pinned by id, not by count: a filter that
+          // returned the right NUMBER of wrong rows is the silent failure this
+          // coverage exists for, and the count assertion above cannot see it.
+          await expect(
+            logs.traceRow(alphaTraceId),
+            'and it is the alpha trace, not merely one row',
+          ).toBeVisible();
           for (const id of otherTraceIds) {
             await expect(logs.traceRow(id)).toBeHidden();
           }
+
           // The stat card reads from `/traces/stats`, a different query from the
           // table's listing and one the same JSONPath is rendered into. A table
-          // that narrowed while the count disagreed is a real disagreement.
-          expect(
-            await logs.countTraces(),
-            'the Traces stat card agrees with the table it sits above',
-          ).toBe(1);
+          // that narrowed while the count disagreed is a real disagreement —
+          // polled because the two reads land independently.
+          await expect
+            .poll(() => logs.countTraces(), {
+              message: 'the Traces stat card agrees with the table it sits above',
+              timeout: 60_000,
+            })
+            .toBe(1);
         });
 
         await test.step('Clear the filter and verify the full set returns', async () => {
           await logs.clearAllFilters();
 
-          await expect(logs.traceRows).toHaveCount(traceCount);
-          expect(await logs.countTraces()).toBe(traceCount);
+          // The closing control: without it, every assertion above would be
+          // satisfied by a table that had stopped listing this project at all.
+          // Given the same room as the opening read, for the same reason — this
+          // is another trip through the rate-limited list endpoint.
+          await expect(logs.traceRows).toHaveCount(traceCount, { timeout: 90_000 });
+          await expect
+            .poll(() => logs.countTraces(), {
+              message: 'and the stat card is back to the full set too',
+              timeout: 60_000,
+            })
+            .toBe(traceCount);
         });
       },
     );
