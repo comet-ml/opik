@@ -24,6 +24,7 @@ Heuristic metrics are rule-based evaluation methods that allow you to check spec
 | Equals | Checks if the output exactly matches an expected string. |
 | GLEU | Estimates fluency and grammatical correctness on a 0–1 scale. |
 | IsJson | Ensures the output can be parsed as JSON. |
+| JudgeHumanAgreement | Compares a judge's labels with the agreement human raters reach among themselves. |
 | JSDivergence | Jensen–Shannon similarity between token distributions. |
 | JSDistance | Raw Jensen–Shannon divergence between token distributions. |
 | KLDivergence | Kullback–Leibler divergence between token distributions. |
@@ -392,6 +393,26 @@ score = metric.score(
     reference=["doc1", "doc2", "doc3"],
 )
 print(score.value, score.metadata["rho"])
+```
+
+### Judge Human Agreement
+
+`JudgeHumanAgreement` checks an LLM judge against the human raters it is meant to replace. Give it the judge's label for each item and two or more human labels per item. It compares the judge with each human, and each human with the others on the same item, so the judge is held to the agreement the raters reach among themselves. The score is the human-ceiling agreement: `1.0` means the judge agrees with the raters as often as they agree with each other, `0.0` means no better than chance. `metadata` also reports whether the judge could replace a human, from a seeded bootstrap of the difference against a margin.
+
+```python wordWrap
+from opik.evaluation.metrics import JudgeHumanAgreement
+
+metric = JudgeHumanAgreement(margin=0.05)
+score = metric.score(
+    judge_labels=["pass", "fail", "pass", "pass"],
+    human_labels=[
+        ["pass", "pass", "fail"],
+        ["fail", "fail", "fail"],
+        ["pass", "pass", "pass"],
+        ["fail", "pass", "fail"],
+    ],
+)
+print(score.value, score.metadata["can_replace_a_human"])
 ```
 
 ### Tone
