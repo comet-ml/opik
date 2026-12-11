@@ -14,6 +14,7 @@ import com.comet.opik.api.resources.v1.events.webhooks.WebhookHttpClient;
 import com.comet.opik.infrastructure.WebhookConfig;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.infrastructure.net.DestinationGuard;
+import com.comet.opik.infrastructure.net.DestinationGuardException;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import io.dropwizard.util.DataSize;
 import io.dropwizard.util.Duration;
@@ -143,6 +144,52 @@ class WebhookSubscriberTest {
                 .expectNext(expectedBody)
                 .expectComplete()
                 .verify(Duration.seconds(8).toJavaDuration());
+    }
+
+    @Test
+    void sendWebhook_whenStrictGuardRefusesTheDestination_shouldNameTheGuardSetting() {
+        var config = createWebhookConfig();
+        config.setDestinationGuard(DestinationGuard.Mode.STRICT);
+        WebhookHttpClient webhookHttpClient;
+        try (MockedStatic<UserFacingLoggingFactory> mockedFactory = mockStatic(UserFacingLoggingFactory.class)) {
+            mockedFactory.when(() -> UserFacingLoggingFactory.getLogger(any(Class.class)))
+                    .thenReturn(mock(Logger.class));
+            webhookHttpClient = new WebhookHttpClient(TestHttpClientUtils.client(), config);
+        }
+
+        StepVerifier.create(webhookHttpClient.sendWebhook(
+                createWebhookEvent("http://localhost:" + wireMockServer.port() + "/webhook"))
+                .contextWrite(ctx -> setRequestContext(ctx, USER_NAME, WORKSPACE_ID)))
+                .expectErrorSatisfies(error -> assertThat(error)
+                        .isInstanceOf(DestinationGuardException.class)
+                        .hasMessage("destination was refused, it resolves to a private or internal address,"
+                                + " host 'localhost'" + WebhookHttpClient.REFUSED_HINT))
+                .verify(Duration.seconds(8).toJavaDuration());
+
+        wireMockServer.verify(0, postRequestedFor(urlEqualTo("/webhook")));
+    }
+
+    @Test
+    void sendWebhook_whenStrictGuardRefusesTheScheme_shouldNotSuggestRelaxingTheGuard() {
+        var config = createWebhookConfig();
+        config.setDestinationGuard(DestinationGuard.Mode.STRICT);
+        config.setDestinationScheme(DestinationGuard.Scheme.HTTPS_ONLY);
+        WebhookHttpClient webhookHttpClient;
+        try (MockedStatic<UserFacingLoggingFactory> mockedFactory = mockStatic(UserFacingLoggingFactory.class)) {
+            mockedFactory.when(() -> UserFacingLoggingFactory.getLogger(any(Class.class)))
+                    .thenReturn(mock(Logger.class));
+            webhookHttpClient = new WebhookHttpClient(TestHttpClientUtils.client(), config);
+        }
+
+        StepVerifier.create(webhookHttpClient.sendWebhook(
+                createWebhookEvent("http://localhost:" + wireMockServer.port() + "/webhook"))
+                .contextWrite(ctx -> setRequestContext(ctx, USER_NAME, WORKSPACE_ID)))
+                .expectErrorSatisfies(error -> assertThat(error)
+                        .isInstanceOf(DestinationGuardException.class)
+                        .hasMessage("destination was refused, only https URLs are allowed, scheme 'http'"))
+                .verify(Duration.seconds(8).toJavaDuration());
+
+        wireMockServer.verify(0, postRequestedFor(urlEqualTo("/webhook")));
     }
 
     /**
