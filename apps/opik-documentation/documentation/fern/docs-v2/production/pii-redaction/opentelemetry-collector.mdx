@@ -154,7 +154,7 @@ For all the functions that you can use, see the [transform processor](https://gi
 
 ## Things to know
 
-- **Spans that do not go through the collector are not redacted.** Make sure that every service sends its spans to the collector. If only the collector has the Opik API key, no service can send spans to Opik directly.
+- **Spans that do not go through the collector are not redacted.** Make sure that every service sends its spans to the collector. On Opik Cloud and Enterprise deployments, give the Opik API key to the collector only, so that no service can send spans to Opik directly.
 - **Rules apply to text values only.** Numbers, true/false values, and the items of an array attribute do not change. Log sensitive values as text, and do not put them in array attributes.
 - **Rules match formats, not meaning.** Rules find values by their format, such as the shape of an email address. They do not reliably find names, street addresses, or other free-form personal data.
 - **Redaction cannot be undone.** A rule that matches too much, for example a phone rule that also matches order numbers, removes that data for good. Test your rules with the `debug` exporter before you use them in production.

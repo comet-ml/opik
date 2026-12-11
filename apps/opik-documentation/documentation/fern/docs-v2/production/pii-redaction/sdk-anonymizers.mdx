@@ -113,7 +113,7 @@ def anonymize(self, data, **kwargs):
 
 The SDK passes two keyword arguments to `anonymize()`:
 
-- `field_name`: the field that the SDK processes. The value is `"input"`, `"output"`, or `"metadata"`, or a nested field name with dots, such as `"metadata.email"`.
+- `field_name`: the field that the SDK processes: `"input"`, `"output"`, or `"metadata"`.
 - `object_type`: the type of the object, `"span"` or `"trace"`.
 
 Use them to anonymize each field in a different way. If you do not need this, ignore them.
@@ -149,7 +149,7 @@ opik.hooks.add_anonymizer(FieldAwareAnonymizer())
 
 ### Anonymize nested data
 
-To apply the same logic to every text value in nested data, extend the `RecursiveAnonymizer` base class. Implement the `anonymize_text()` method, not `anonymize()`:
+To apply the same logic to every text value in nested data, extend the `RecursiveAnonymizer` base class. Implement the `anonymize_text()` method, not `anonymize()`. The SDK calls `anonymize_text()` for each text value, with the path of the value as `field_name`, such as `"metadata.ssn"`:
 
 ```python wordWrap
 from typing import Any, Optional
@@ -195,9 +195,10 @@ class KeyAndTextAnonymizer(Anonymizer):
                     data[key] = "[PHONE_REDACTED]"
 
         elif isinstance(data, str):
-            # Simple patterns for names and street addresses
-            data = re.sub(r"\b[A-Z][a-z]+ [A-Z][a-z]+\b", "[NAME]", data)
+            # Simple patterns for street addresses and names. Addresses run first, so that
+            # the name pattern does not match a street name such as "Main Street".
             data = re.sub(r"\d+\s+\w+\s+(Street|St|Avenue|Ave|Road|Rd|Drive|Dr)\b", "[ADDRESS]", data)
+            data = re.sub(r"\b[A-Z][a-z]+ [A-Z][a-z]+\b", "[NAME]", data)
 
         return data
 
