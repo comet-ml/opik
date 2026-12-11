@@ -203,7 +203,7 @@ One gateway usually serves many applications. Opik reads two span attributes tha
 | `opik.project_name` | Project | The caller's API key metadata, or a request header |
 | `gen_ai.conversation.id` | Thread | A conversation ID that the application sends in a request header |
 
-Traces without `opik.project_name` go to the project in the `projectName` header. The child spans of the gateway go to the project of their request span when both arrive in the same export, which is what agentgateway usually does. Under heavy load, a child span can arrive alone and go to the `projectName` header project. If its request span arrives in a later export, it joins the trace in that project, so the two stay together. If the request span arrives first, the child span goes to the `projectName` header project, split from its trace.
+Traces without `opik.project_name` go to the project in the `projectName` header. The child spans of the gateway go to the project of their request span when both arrive in the same export, which is what agentgateway usually does. Under heavy load, a child span can arrive alone and go to the `projectName` header project. If its request span arrives in a later export, it joins the trace in the `projectName` header project, so the two stay together. If the request span arrives first, the child span goes to the `projectName` header project, split from its trace.
 
 <Tabs>
   <Tab value="Standalone" title="Standalone">
@@ -323,11 +323,9 @@ def answer(question: str) -> str:
 ```
 
 <Warning>
-  The gateway span and the application trace must be in the same Opik workspace. When the application trace is already
-  stored, the gateway span goes to its project. The SDK often stores the trace only when the tracked function ends,
-  after the gateway call, so also send the project of the application trace in the `x-opik-project` header. In an
-  `evaluate()` run, this is the project of the dataset. A nested `@track(project_name=...)` does not change the project
-  of an existing trace.
+  The gateway span and the application trace must be in the same Opik workspace and project. Send the project of the
+  application trace in the `x-opik-project` header. In an `evaluate()` run, this is the project of the dataset. A
+  nested `@track(project_name=...)` does not change the project of an existing trace.
 </Warning>
 
 ## Send Traces to More Than One Workspace

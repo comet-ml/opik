@@ -175,10 +175,6 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 }
             }
         }
-        Set<UUID> opikTraceIds = parsedSpans.stream()
-                .map(span -> span.opikIds().traceId())
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
         var skippedSpanCount = skippedSpans;
         var skippedEnvironmentSpanCount = skippedEnvironmentSpans;
         var invalidOpikIdSpanCount = parsedSpans.stream().filter(span -> span.opikIds().invalid()).count();
@@ -209,8 +205,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                         GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR, invalidOpikIdSpanCount, workspaceId);
             }
 
-            return existingTraceProjects(parsedSpans, opikTraceIds, fallbackProjectName, workspaceId)
-                    .flatMap(existingProjects -> Offload.cpu(() -> spansByProjectName(parsedSpans, existingProjects,
+            return otelTracesInHeaderProject(parsedSpans, fallbackProjectName, workspaceId)
+                    .flatMap(inHeaderProject -> Offload.cpu(() -> spansByProjectName(parsedSpans, inHeaderProject,
                             fallbackProjectName, workspaceId)))
                     .flatMapMany(spansByProjectName -> Flux.fromIterable(spansByProjectName.entrySet()))
                     .flatMap(entry -> projectService.getOrCreate(entry.getKey())
@@ -230,155 +226,94 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     /**
-     * The projects the request's traces already live in, from data the request names only.
+     * The OTel traces of the request that already live in the request's header project, the only project looked up:
+     * no other project the client did not name for the request is searched.
      * <p>
-     * An OTel trace is looked up in the trace id mapping that an earlier request left in Redis, for each project its
-     * spans name and for the header project: when exactly one of them already holds the trace, its spans go there.
-     * A trace whose spans can only go to one project needs no lookup, unless one of them names an Opik trace. Only for
-     * a span with {@code opik.trace_id} whose OTel trace Redis did not place is the Opik trace it names looked up in
-     * the database, and used when it is
-     * stored in exactly one project. A trace not stored yet, or stored in more than one of those projects, places
-     * nothing, so the request's own attributes decide. A Redis error counts as a miss.
+     * Only a trace with a span that names another project is looked up; the others go to the header project anyway
+     * or stay where their own spans put them. The trace id mapping that an earlier request left in Redis answers
+     * first. Only on a Redis miss, the database answers whether the header project holds an Opik trace that one of
+     * the trace's spans names with {@code opik.trace_id}. A Redis error counts as a miss. Each answer covers a whole
+     * OTel trace, so a lookup never splits a trace across projects.
      */
-    private Mono<ExistingTraceProjects> existingTraceProjects(List<ParsedOtelSpan> parsedSpans,
-            Set<UUID> opikTraceIds, String fallbackProjectName, String workspaceId) {
+    private Mono<Set<ByteString>> otelTracesInHeaderProject(List<ParsedOtelSpan> parsedSpans,
+            String fallbackProjectName, String workspaceId) {
         var headerProject = WorkspaceUtils.getProjectName(fallbackProjectName);
-        Map<ByteString, Set<String>> candidatesByOtelTrace = new HashMap<>();
-        Set<ByteString> otelTracesWithOpikTraceId = new HashSet<>();
+        Set<ByteString> otelTraceIds = new HashSet<>();
         for (var span : parsedSpans) {
-            var otelTraceId = span.span().getTraceId();
-            var candidates = candidatesByOtelTrace.computeIfAbsent(otelTraceId,
-                    _ -> new HashSet<>(Set.of(headerProject)));
-            if (span.projectName() != null) {
-                candidates.add(WorkspaceUtils.getProjectName(span.projectName()));
-            }
-            if (span.opikIds().traceId() != null) {
-                otelTracesWithOpikTraceId.add(otelTraceId);
+            if (span.projectName() != null
+                    && !WorkspaceUtils.getProjectName(span.projectName()).equals(headerProject)) {
+                otelTraceIds.add(span.span().getTraceId());
             }
         }
-        // One candidate places nothing, unless a span names an Opik trace: Redis answers first, before the database
-        candidatesByOtelTrace.entrySet().removeIf(entry -> entry.getValue().size() < 2
-                && !otelTracesWithOpikTraceId.contains(entry.getKey()));
-        return otelTraceProjects(candidatesByOtelTrace, workspaceId)
-                .flatMap(projectByOtelTrace -> {
-                    Set<UUID> unplacedOpikTraceIds = parsedSpans.stream()
-                            .filter(span -> span.opikIds().traceId() != null
-                                    && !projectByOtelTrace.containsKey(span.span().getTraceId()))
-                            .map(span -> span.opikIds().traceId())
-                            .collect(Collectors.toSet());
-                    return opikTraceProjects(unplacedOpikTraceIds, workspaceId)
-                            .map(projectByOpikTrace -> new ExistingTraceProjects(projectByOtelTrace,
-                                    projectByOpikTrace));
-                });
+        if (otelTraceIds.isEmpty()) {
+            return Mono.just(Set.of());
+        }
+        return Offload.blocking(() -> projectService.findByNames(workspaceId, List.of(headerProject)))
+                .flatMap(projects -> projects.isEmpty()
+                        ? Mono.just(Set.<ByteString>of())
+                        : otelTracesInProject(parsedSpans, otelTraceIds, projects.getFirst().id(), workspaceId));
     }
 
-    /** For each OTel trace, the one candidate project whose trace id mapping in Redis already holds it. */
-    private Mono<Map<ByteString, String>> otelTraceProjects(Map<ByteString, Set<String>> candidatesByOtelTrace,
-            String workspaceId) {
-        if (candidatesByOtelTrace.isEmpty()) {
-            return Mono.just(Map.of());
-        }
-        var candidateNames = candidatesByOtelTrace.values().stream()
-                .flatMap(Set::stream)
-                .distinct()
-                .toList();
-        return Offload.blocking(() -> projectService.findByNames(workspaceId, candidateNames))
-                .flatMap(projects -> {
-                    var projectIdByName = projects.stream()
-                            .collect(Collectors.toMap(project -> WorkspaceUtils.getProjectName(project.name()),
-                                    Project::id, (first, second) -> first));
-                    Map<String, Map.Entry<ByteString, String>> traceAndProjectByKey = new HashMap<>();
-                    candidatesByOtelTrace.forEach((otelTraceId, candidates) -> candidates.forEach(name -> {
-                        var projectId = projectIdByName.get(name);
-                        if (projectId != null) {
-                            traceAndProjectByKey.put(redisKey(workspaceId, projectId, base64OtelId(otelTraceId)),
-                                    Map.entry(otelTraceId, name));
+    private Mono<Set<ByteString>> otelTracesInProject(List<ParsedOtelSpan> parsedSpans, Set<ByteString> otelTraceIds,
+            UUID projectId, String workspaceId) {
+        Map<String, ByteString> otelTraceIdByKey = otelTraceIds.stream()
+                .collect(Collectors.toMap(otelTraceId -> redisKey(workspaceId, projectId, base64OtelId(otelTraceId)),
+                        Function.identity()));
+        return redisson.getBuckets().get(otelTraceIdByKey.keySet().toArray(String[]::new))
+                .defaultIfEmpty(Map.of())
+                .onErrorResume(RedisException.class,
+                        error -> onRedisError("header project lookup", "otelTraceId", error).then(Mono.just(Map.of())))
+                .flatMap(mapped -> {
+                    Set<ByteString> inProject = mapped.keySet().stream()
+                            .map(otelTraceIdByKey::get)
+                            .collect(Collectors.toCollection(HashSet::new));
+                    Map<UUID, Set<ByteString>> otelTraceIdsByOpikTrace = new HashMap<>();
+                    for (var span : parsedSpans) {
+                        var otelTraceId = span.span().getTraceId();
+                        var opikTraceId = span.opikIds().traceId();
+                        if (opikTraceId != null && otelTraceIds.contains(otelTraceId)
+                                && !inProject.contains(otelTraceId)) {
+                            otelTraceIdsByOpikTrace.computeIfAbsent(opikTraceId, _ -> new HashSet<>())
+                                    .add(otelTraceId);
                         }
-                    }));
-                    if (traceAndProjectByKey.isEmpty()) {
-                        return Mono.just(Map.<ByteString, String>of());
                     }
-                    return redisson.getBuckets().get(traceAndProjectByKey.keySet().toArray(String[]::new))
-                            .defaultIfEmpty(Map.of())
-                            .onErrorResume(RedisException.class,
-                                    error -> onRedisError("trace project lookup", "otelTraceId", error)
-                                            .then(Mono.just(Map.of())))
-                            .map(mapped -> {
-                                Map<ByteString, Set<String>> holders = new HashMap<>();
-                                mapped.keySet().forEach(key -> {
-                                    var traceAndProject = traceAndProjectByKey.get(key);
-                                    holders.computeIfAbsent(traceAndProject.getKey(), _ -> new HashSet<>())
-                                            .add(traceAndProject.getValue());
-                                });
-                                Map<ByteString, String> projectByOtelTrace = new HashMap<>();
-                                holders.forEach((otelTraceId, names) -> {
-                                    if (names.size() == 1) {
-                                        projectByOtelTrace.put(otelTraceId, names.iterator().next());
-                                    }
-                                });
-                                return projectByOtelTrace;
-                            });
-                });
-    }
-
-    /** For each Opik trace id, the one project it is stored in, by its project name. */
-    private Mono<Map<UUID, String>> opikTraceProjects(Set<UUID> opikTraceIds, String workspaceId) {
-        if (opikTraceIds.isEmpty()) {
-            return Mono.just(Map.of());
-        }
-        return traceService.findProjectIdsByTraceIds(opikTraceIds)
-                .flatMap(projectIdsByTraceId -> {
-                    Map<UUID, UUID> projectIdByTraceId = new HashMap<>();
-                    projectIdsByTraceId.forEach((traceId, projectIds) -> {
-                        if (projectIds.size() == 1) {
-                            projectIdByTraceId.put(traceId, projectIds.iterator().next());
-                        }
-                    });
-                    if (projectIdByTraceId.isEmpty()) {
-                        return Mono.just(Map.<UUID, String>of());
+                    if (otelTraceIdsByOpikTrace.isEmpty()) {
+                        return Mono.just(inProject);
                     }
-                    return Offload.blocking(() -> projectService.findByIds(workspaceId,
-                            Set.copyOf(projectIdByTraceId.values())))
-                            .map(projects -> {
-                                var namesById = projects.stream()
-                                        .collect(Collectors.toMap(Project::id, Project::name));
-                                Map<UUID, String> projectNameByTraceId = new HashMap<>();
-                                projectIdByTraceId.forEach((traceId, projectId) -> {
-                                    var name = namesById.get(projectId);
-                                    if (name != null) {
-                                        projectNameByTraceId.put(traceId, name);
-                                    }
-                                });
-                                return projectNameByTraceId;
+                    return traceService.findTraceIdsInProject(otelTraceIdsByOpikTrace.keySet(), projectId)
+                            .map(opikTraceIds -> {
+                                opikTraceIds.forEach(opikTraceId -> inProject.addAll(
+                                        otelTraceIdsByOpikTrace.getOrDefault(opikTraceId, Set.of())));
+                                return inProject;
                             });
                 });
     }
 
     /**
-     * The request's spans by project name. A span goes to the project its trace already lives in, over its own
-     * {@code opik.project_name}, its resource and the header, because a span stored in another project than its trace
-     * shows under no trace: its OTel trace's project from Redis first, else the project of the Opik trace its
-     * {@code opik.trace_id} names. The other spans take their own project, else their nearest ancestor's in the
-     * request, else the header's.
+     * The request's spans by project name. The spans of an OTel trace that already lives in the header project go
+     * there, over their own {@code opik.project_name} and their resource's, because a span stored in another project
+     * than its trace shows under no trace. The other spans take their own project, else their nearest ancestor's in
+     * the request, else the header's.
      */
     private Map<String, List<ParsedOtelSpan>> spansByProjectName(List<ParsedOtelSpan> parsedSpans,
-            ExistingTraceProjects existingProjects, String fallbackProjectName, String workspaceId) {
+            Set<ByteString> otelTracesInHeaderProject, String fallbackProjectName, String workspaceId) {
+        var headerProject = WorkspaceUtils.getProjectName(fallbackProjectName);
         long movedSpans = 0;
         List<ParsedOtelSpan> resolvedSpans = new ArrayList<>(parsedSpans.size());
         for (var span : parsedSpans) {
-            var existingProject = existingProjects.projectOf(span);
-            if (existingProject == null) {
+            if (!otelTracesInHeaderProject.contains(span.span().getTraceId())) {
                 resolvedSpans.add(span);
                 continue;
             }
-            if (span.projectName() != null && !span.projectName().equals(existingProject)) {
+            if (span.projectName() != null
+                    && !WorkspaceUtils.getProjectName(span.projectName()).equals(headerProject)) {
                 movedSpans++;
             }
-            resolvedSpans.add(span.toBuilder().projectName(existingProject).build());
+            resolvedSpans.add(span.toBuilder().projectName(headerProject).build());
         }
         if (movedSpans > 0) {
             log.info(
-                    "Stored spans in the project their trace already lives in, instead of their own, spans '{}', workspaceId '{}'",
+                    "Stored spans in the header project their trace already lives in, instead of their own, spans '{}', workspaceId '{}'",
                     movedSpans, workspaceId);
         }
         var projectNames = OpenTelemetrySpanLinker.projectNames(resolvedSpans);
@@ -389,25 +324,6 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     name -> new ArrayList<>()).add(resolvedSpans.get(i));
         }
         return spansByProjectName;
-    }
-
-    /**
-     * The projects the request's traces already live in.
-     *
-     * @param projectByOtelTrace the project holding each OTel trace's id mapping in Redis
-     * @param projectByOpikTrace the project of each existing Opik trace named by {@code opik.trace_id}
-     */
-    private record ExistingTraceProjects(Map<ByteString, String> projectByOtelTrace,
-            Map<UUID, String> projectByOpikTrace) {
-
-        String projectOf(ParsedOtelSpan span) {
-            var otelTraceProject = projectByOtelTrace.get(span.span().getTraceId());
-            if (otelTraceProject != null) {
-                return otelTraceProject;
-            }
-            var opikTraceId = span.opikIds().traceId();
-            return opikTraceId == null ? null : projectByOpikTrace.get(opikTraceId);
-        }
     }
 
     private static Map.Entry<Project, List<ParsedOtelSpan>> mergeSpans(Map.Entry<Project, List<ParsedOtelSpan>> left,

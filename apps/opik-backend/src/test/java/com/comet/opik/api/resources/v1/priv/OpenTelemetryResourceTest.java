@@ -2133,8 +2133,8 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
-        @DisplayName("a root span exported after its child goes to the project the child's trace already lives in, from the trace id mapping")
-        void rootExportedAfterItsChildGoesToTheProjectItsTraceAlreadyLivesIn() {
+        @DisplayName("a root span exported after its child goes to the header project the child's trace already lives in, from the trace id mapping")
+        void rootExportedAfterItsChildGoesToTheHeaderProjectItsTraceLivesIn() {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
 
@@ -2168,14 +2168,15 @@ class OpenTelemetryResourceTest {
                     .isEqualTo(List.of(expectedRoot, expectedChild));
         }
 
-        @ParameterizedTest(name = "with its own opik.project_name {0}")
-        @ValueSource(booleans = {false, true})
-        @DisplayName("a span attached with opik.trace_id to an existing trace goes to that trace's project with its descendants")
-        void spanAttachedToAnExistingTraceGoesToItsProject(boolean withOwnProject) {
+        @ParameterizedTest(name = "trace in the header project {0}")
+        @ValueSource(booleans = {true, false})
+        @DisplayName("a span attached with opik.trace_id goes to the header project when its existing trace lives there, else keeps its own project")
+        void spanAttachedToATraceInTheHeaderProjectGoesThere(boolean requestNamesTraceProject) {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
 
             var traceProject = "trace-project-" + RandomStringUtils.secure().nextAlphanumeric(20);
+            var spanProject = "span-project-" + RandomStringUtils.secure().nextAlphanumeric(20);
             var existingTraceId = UUID_V7_GENERATOR.generate();
             traceResourceClient.createTrace(Trace.builder()
                     .id(existingTraceId)
@@ -2184,31 +2185,31 @@ class OpenTelemetryResourceTest {
                     .startTime(Instant.now().minus(Duration.ofSeconds(5)))
                     .build(), okApikey, workspaceName);
 
-            var requestBuilder = Span.newBuilder()
+            var request = Span.newBuilder()
                     .setName(RandomStringUtils.secure().nextAlphanumeric(10))
                     .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
                     .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
                     .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
                     .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
-                    .addAttributes(stringAttribute("opik.trace_id", existingTraceId.toString()));
-            if (withOwnProject) {
-                requestBuilder.addAttributes(
-                        projectNameAttribute("span-project-" + RandomStringUtils.secure().nextAlphanumeric(20)));
-            }
-            var request = requestBuilder.build();
+                    .addAttributes(stringAttribute("opik.trace_id", existingTraceId.toString()))
+                    .addAttributes(projectNameAttribute(spanProject))
+                    .build();
             var upstream = childOf(request);
+            var headerProject = requestNamesTraceProject
+                    ? traceProject
+                    : "header-project-" + RandomStringUtils.secure().nextAlphanumeric(20);
 
-            sendProtobufTraces(List.of(request, upstream),
-                    "header-project-" + RandomStringUtils.secure().nextAlphanumeric(20), workspaceName, okApikey,
-                    true, null);
+            sendProtobufTraces(List.of(request, upstream), headerProject, workspaceName, okApikey, true, null);
 
+            // Only the header project is looked up: a trace in any other project leaves the span in its own project
+            var expectedProject = requestNamesTraceProject ? traceProject : spanProject;
             var mappedTraceId = opikTraceIdOf(request);
             var expectedRequest = expectedSpan(request, mappedTraceId);
             var expectedUpstream = expectedSpan(upstream, mappedTraceId).toBuilder()
                     .traceId(existingTraceId)
                     .parentSpanId(expectedRequest.id())
                     .build();
-            assertThat(spanResourceClient.getByTraceIdAndProject(existingTraceId, traceProject, workspaceName,
+            assertThat(spanResourceClient.getByTraceIdAndProject(existingTraceId, expectedProject, workspaceName,
                     okApikey).content())
                     .usingRecursiveComparison()
                     .ignoringFields(SpanAssertions.IGNORED_FIELDS)
@@ -2217,27 +2218,15 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
-        @DisplayName("a span attached with opik.trace_id and no project keeps the header project with its descendants, not its ancestor's")
+        @DisplayName("a span attached with opik.trace_id to a trace not stored yet, and no project, keeps the header project with its descendants, not its ancestor's")
         void spanAttachedWithOpikTraceIdKeepsTheHeaderProject() {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
 
+            // The SDK has not stored the trace or its span yet, so no lookup places the OTel trace
             var headerProject = "header-project-" + RandomStringUtils.secure().nextAlphanumeric(20);
             var existingTraceId = UUID_V7_GENERATOR.generate();
-            traceResourceClient.createTrace(Trace.builder()
-                    .id(existingTraceId)
-                    .name(RandomStringUtils.secure().nextAlphanumeric(10))
-                    .projectName(headerProject)
-                    .startTime(Instant.now().minus(Duration.ofSeconds(5)))
-                    .build(), okApikey, workspaceName);
             var existingSpanId = UUID_V7_GENERATOR.generate();
-            spanResourceClient.createSpan(com.comet.opik.api.Span.builder()
-                    .id(existingSpanId)
-                    .traceId(existingTraceId)
-                    .name(RandomStringUtils.secure().nextAlphanumeric(10))
-                    .projectName(headerProject)
-                    .startTime(Instant.now().minus(Duration.ofSeconds(4)))
-                    .build(), okApikey, workspaceName);
 
             var root = Span.newBuilder()
                     .setName(RandomStringUtils.secure().nextAlphanumeric(10))
@@ -2266,11 +2255,8 @@ class OpenTelemetryResourceTest {
                     .parentSpanId(expectedAttached.id())
                     .build();
 
-            var storedSpans = spanResourceClient.getByTraceIdAndProject(existingTraceId, headerProject,
-                    workspaceName, okApikey).content().stream()
-                    .filter(span -> !span.id().equals(existingSpanId))
-                    .toList();
-            assertThat(storedSpans)
+            assertThat(spanResourceClient.getByTraceIdAndProject(existingTraceId, headerProject, workspaceName,
+                    okApikey).content())
                     .usingRecursiveComparison()
                     .ignoringFields(SpanAssertions.IGNORED_FIELDS)
                     .ignoringCollectionOrder()

@@ -283,18 +283,18 @@ request. In that case, set the project with the `opik.project_name` attribute in
 
 Opik picks the project of each span in this order:
 
-1. The project of the existing trace that the `opik.trace_id` attribute of the span names, when that trace is stored in
-   one project
+1. The project in the `projectName` header, when the trace of the span already lives there
 2. The `opik.project_name` attribute of the span
 3. The `opik.project_name` attribute of the resource of the span
-4. The project of the nearest ancestor span in the same export request, from these same sources
+4. The project of the nearest ancestor span in the same export request, from the span or its resource
 5. The `projectName` header
 6. The `Default Project`
 
 Opik ignores a value longer than 150 characters.
 
-When a trace already lives in one of the projects that the spans of the same OTel trace name in the export request, or
-in the project in the header, Opik stores the request's spans of that trace in that project too. When two spans of one
+A trace already lives in the header project when an earlier export request stored spans of the same OpenTelemetry trace
+there, or when a span of the request names, with `opik.trace_id`, a trace stored there. Opik then stores all the
+request's spans of that trace in the header project, so that they show under it. Opik looks up no other project. When two spans of one
 request have the same trace id and span id but a different project, parent or Opik trace, Opik does not choose between
 them: their child spans take no project and no parent from them.
 

@@ -95,11 +95,10 @@ public interface TraceService {
     Flux<Trace> getByIds(List<UUID> ids);
 
     /**
-     * The projects each of the given traces is stored in, in the request's workspace. A trace that does not exist is
-     * absent; a trace id reused in several projects maps to all of them. Bounded to the weeks the ids fall in, so it
-     * stays cheap on the ingestion path.
+     * The given traces that the given project holds, in the request's workspace. Bounded to the weeks the ids fall
+     * in, so it stays cheap on the ingestion path.
      */
-    Mono<Map<UUID, Set<UUID>>> findProjectIdsByTraceIds(Set<UUID> traceIds);
+    Mono<Set<UUID>> findTraceIdsInProject(Set<UUID> traceIds, UUID projectId);
 
     Mono<TraceDetails> getTraceDetailsById(UUID id);
 
@@ -668,11 +667,11 @@ class TraceServiceImpl implements TraceService {
      * cover how each pass prunes.
      */
     @Override
-    public Mono<Map<UUID, Set<UUID>>> findProjectIdsByTraceIds(@NonNull Set<UUID> traceIds) {
+    public Mono<Set<UUID>> findTraceIdsInProject(@NonNull Set<UUID> traceIds, @NonNull UUID projectId) {
         if (traceIds.isEmpty()) {
-            return Mono.just(Map.of());
+            return Mono.just(Set.of());
         }
-        return dao.getAllProjectIdsByTraceIdsBounded(traceIds);
+        return dao.getTraceIdsInProject(traceIds, projectId);
     }
 
     private Mono<Map<UUID, Set<UUID>>> resolveOwningProjects(Set<UUID> ids) {
