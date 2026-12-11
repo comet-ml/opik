@@ -11,6 +11,7 @@ import com.comet.opik.utils.JsonUtils;
 import com.google.protobuf.ByteString;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.common.v1.AnyValue;
+import io.opentelemetry.proto.common.v1.InstrumentationScope;
 import io.opentelemetry.proto.common.v1.KeyValue;
 import io.opentelemetry.proto.resource.v1.Resource;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
@@ -38,7 +39,6 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -92,7 +92,7 @@ class OpenTelemetryServiceUnitTest {
 
         when(projectService.getOrCreate(projectName)).thenReturn(Mono.just(podamFactory.manufacturePojo(Project.class)
                 .toBuilder().id(projectId).name(projectName).build()));
-        doReturn(bucket).when(redisson).getBucket(redisKey);
+        lenient().doReturn(bucket).when(redisson).getBucket(redisKey);
         lenient().when(traceService.create(any(Trace.class)))
                 .thenAnswer(invocation -> Mono.just(invocation.<Trace>getArgument(0).id()));
         lenient().when(spanService.create(any(SpanBatch.class)))
@@ -146,7 +146,10 @@ class OpenTelemetryServiceUnitTest {
         var commandLine = RandomStringUtils.randomAlphanumeric((int) (MAX_DOCUMENT_LENGTH / 3));
 
         var smallResourceSpan = span(startNanos, null);
-        var largeResourceRoot = span(startNanos, null);
+        var route = RandomStringUtils.randomAlphanumeric(10);
+        var largeResourceRoot = span(startNanos, null).toBuilder()
+                .addAttributes(stringAttribute("route", route))
+                .build();
         var largeResourceSpans = List.of(largeResourceRoot, span(startNanos, largeResourceRoot),
                 span(startNanos, largeResourceRoot), span(startNanos, largeResourceRoot));
         var request = ExportTraceServiceRequest.newBuilder()
@@ -157,7 +160,9 @@ class OpenTelemetryServiceUnitTest {
                         .setResource(Resource.newBuilder()
                                 .addAttributes(stringAttribute("service.name", largeService))
                                 .addAttributes(stringAttribute("process.command_line", commandLine)))
-                        .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(largeResourceSpans)))
+                        .addScopeSpans(ScopeSpans.newBuilder()
+                                .setScope(InstrumentationScope.newBuilder().setName("agentgateway"))
+                                .addAllSpans(largeResourceSpans)))
                 .build();
 
         StepVerifier.create(service.parseAndStoreSpans(request, projectName)
@@ -165,24 +170,81 @@ class OpenTelemetryServiceUnitTest {
                 .expectNext(5L)
                 .verifyComplete();
 
-        // The small resource's attribute is kept; the large resource's spans are stored as if it sent none
+        // The small resource's attribute is kept; the large resource's spans keep only their scope, which still
+        // sends the unmapped attributes of agentgateway spans to metadata
         var opikTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                 Duration.ofNanos(startNanos).toMillis());
         var expectedSpans = Stream.concat(
-                Stream.of(OpenTelemetryMapper.toOpikSpan(smallResourceSpan, opikTraceId, null).toBuilder()
+                Stream.of(OpenTelemetryMapper
+                        .toOpikSpan(smallResourceSpan, OpenTelemetryMapper.extractOpikIdAttributes(smallResourceSpan),
+                                opikTraceId, null)
+                        .toBuilder()
                         .projectName(projectName)
                         .metadata(JsonUtils.createObjectNode().put("service.name", smallService))
                         .build()),
                 largeResourceSpans.stream()
-                        .map(largeResourceSpan -> OpenTelemetryMapper.toOpikSpan(largeResourceSpan, opikTraceId, null)
-                                .toBuilder()
-                                .projectName(projectName)
-                                .build()))
+                        .map(largeResourceSpan -> {
+                            var expectedMetadata = JsonUtils.createObjectNode().put("otel.scope.name", "agentgateway");
+                            if (largeResourceSpan == largeResourceRoot) {
+                                expectedMetadata.put("route", route);
+                            }
+                            return OpenTelemetryMapper
+                                    .toOpikSpan(largeResourceSpan,
+                                            OpenTelemetryMapper.extractOpikIdAttributes(largeResourceSpan), opikTraceId,
+                                            null)
+                                    .toBuilder()
+                                    .projectName(projectName)
+                                    .input(null)
+                                    .metadata(expectedMetadata)
+                                    .build();
+                        }))
                 .toList();
 
         var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
         verify(spanService).create(batchCaptor.capture());
         assertThat(batchCaptor.getValue().spans()).containsExactlyInAnyOrderElementsOf(expectedSpans);
+    }
+
+    @Test
+    void storesAttachedSpansWithoutAMappingInRedis() {
+        var startNanos = (System.currentTimeMillis() - 1_000) * 1_000_000L;
+        var existingTraceId = idGenerator.generateId();
+        var existingSpanId = idGenerator.generateId();
+        var request = span(startNanos, null).toBuilder()
+                .addAttributes(stringAttribute("opik.trace_id", existingTraceId.toString()))
+                .addAttributes(stringAttribute("opik.parent_span_id", existingSpanId.toString()))
+                .build();
+        var upstream = span(startNanos, request);
+        var traceRequest = ExportTraceServiceRequest.newBuilder()
+                .addResourceSpans(ResourceSpans.newBuilder()
+                        .addScopeSpans(ScopeSpans.newBuilder().addSpans(request).addSpans(upstream)))
+                .build();
+
+        StepVerifier.create(service.parseAndStoreSpans(traceRequest, projectName)
+                .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)))
+                .expectNext(2L)
+                .verifyComplete();
+
+        // Both spans join the existing trace, so the OTel trace needs no Opik trace id of its own in Redis
+        var localTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
+                Duration.ofNanos(startNanos).toMillis());
+        var expectedRequest = OpenTelemetryMapper
+                .toOpikSpan(request, OpenTelemetryMapper.extractOpikIdAttributes(request), localTraceId, null)
+                .toBuilder()
+                .projectName(projectName)
+                .build();
+        var expectedUpstream = OpenTelemetryMapper
+                .toOpikSpan(upstream, OpenTelemetryMapper.extractOpikIdAttributes(upstream), localTraceId, null)
+                .toBuilder()
+                .projectName(projectName)
+                .traceId(existingTraceId)
+                .parentSpanId(expectedRequest.id())
+                .build();
+        var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
+        verify(spanService).create(batchCaptor.capture());
+        assertThat(batchCaptor.getValue().spans()).containsExactlyInAnyOrder(expectedRequest, expectedUpstream);
+        verify(redisson, never()).getBucket(any(String.class));
+        verify(traceService, never()).create(any(Trace.class));
     }
 
     private Span span(long startNanos, Span parent) {
