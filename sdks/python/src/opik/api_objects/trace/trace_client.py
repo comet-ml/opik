@@ -233,6 +233,7 @@ class Trace:
             source=self.source,
             config=self._config,
             environment=self._environment,
+            warn_on_dropped_float_usage=True,
         )
 
     def log_feedback_score(

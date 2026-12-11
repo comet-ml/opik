@@ -559,6 +559,7 @@ class Opik:
             total_cost=total_cost,
             attachments=attachments,
             source="sdk",
+            warn_on_dropped_float_usage=True,
         )
 
     @analytics.internal
@@ -585,6 +586,7 @@ class Opik:
         attachments: Optional[List[Attachment]] = None,
         source: TraceSource = "sdk",
         environment: Optional[str] = None,
+        warn_on_dropped_float_usage: bool = False,
     ) -> span_module.Span:
         id = id if id is not None else id_helpers.generate_id()
         start_time = (
@@ -649,6 +651,7 @@ class Opik:
             source=source,
             config=self._config,
             environment=environment,
+            warn_on_dropped_float_usage=warn_on_dropped_float_usage,
         )
 
     def update_span(

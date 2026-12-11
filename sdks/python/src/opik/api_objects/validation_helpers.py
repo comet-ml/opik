@@ -1,10 +1,29 @@
 import logging
-from typing import Any, Optional, cast, Union, Dict
+import os
+import threading
+from typing import Any, Optional, cast, Union, Dict, List
 
 from ..types import BatchFeedbackScoreDict
 from ..validation import feedback_score as feedback_score_validator
-from .. import logging_messages, llm_usage
+from .. import dict_utils, logging_messages, llm_usage
 from opik.types import LLMProvider
+
+LOGGER = logging.getLogger(__name__)
+
+_ORIGINAL_USAGE_PREFIX = "original_usage."
+
+_dropped_float_usage_lock = threading.Lock()
+_dropped_float_usage_reported = False
+
+
+def _reset_dropped_float_usage_after_fork() -> None:
+    global _dropped_float_usage_lock, _dropped_float_usage_reported
+    _dropped_float_usage_lock = threading.Lock()
+    _dropped_float_usage_reported = False
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_dropped_float_usage_after_fork)
 
 
 def _is_already_backend_format(usage: Dict[str, Any]) -> bool:
@@ -14,7 +33,10 @@ def _is_already_backend_format(usage: Dict[str, Any]) -> bool:
     This is used to detect usage data from exports that should be passed through
     without reprocessing.
     """
-    return any(key.startswith("original_usage.") for key in usage.keys())
+    return any(
+        isinstance(key, str) and key.startswith(_ORIGINAL_USAGE_PREFIX)
+        for key in usage.keys()
+    )
 
 
 def validate_and_parse_usage(
@@ -69,6 +91,76 @@ def _parse_usage_of_unknown_provider(
             exc_info=True,
         )
         return None
+
+
+def warn_once_if_float_usage_dropped(
+    usage: Any, parsed_usage: Optional[Dict[str, int]]
+) -> None:
+    # Called only for usage a user hands to the SDK, not from
+    # validate_and_parse_usage: integrations parse provider fields too (OpenRouter's
+    # cost, Groq's timings), and a warning about those is one the user can't act
+    # on. Only keys are logged: usage is arbitrary caller data.
+    global _dropped_float_usage_reported
+
+    if _dropped_float_usage_reported:
+        return
+
+    try:
+        dropped = _dropped_float_keys(usage, parsed_usage or {})
+    except Exception:
+        # A diagnostic must never fail the span or the user's code, whatever the
+        # usage holds (cycles, unreadable extras).
+        LOGGER.debug("Dropped float usage check failed", exc_info=True)
+        return
+
+    if not dropped:
+        return
+
+    with _dropped_float_usage_lock:
+        if _dropped_float_usage_reported:
+            return
+        _dropped_float_usage_reported = True
+
+    LOGGER.warning(logging_messages.FLOAT_USAGE_VALUES_DROPPED, ", ".join(dropped))
+
+
+def _dropped_float_keys(usage: Any, parsed_usage: Dict[str, int]) -> List[str]:
+    source = _usage_as_dict(usage)
+    if source is None:
+        return []
+
+    flat = dict_utils.flatten_dict(d=source, parent_key="", delim=".")
+    # Top-level keys are whatever the caller used, so an int key must not break
+    # the sort or the message.
+    float_values = {
+        str(key): value for key, value in flat.items() if isinstance(value, float)
+    }
+    return sorted(
+        key
+        for key, value in float_values.items()
+        if not _float_kept(key, value, parsed_usage)
+    )
+
+
+def _usage_as_dict(usage: Any) -> Optional[Dict[str, Any]]:
+    if isinstance(usage, dict):
+        return usage
+
+    if isinstance(usage, llm_usage.OpikUsage):
+        # The typed token fields are ints already; floats can only ride on the
+        # provider usage (as extras), which flattens under ``original_usage.``.
+        return usage.provider_usage.model_dump()
+
+    return None
+
+
+def _float_kept(key: str, value: float, parsed: Dict[str, int]) -> bool:
+    # Kept only if the parsed value is equal, so 12.0 -> 12 is fine but a 12.5
+    # truncated to 12 still counts as dropped.
+    return any(
+        parsed.get(parsed_key) == value
+        for parsed_key in (key, f"{_ORIGINAL_USAGE_PREFIX}{key}")
+    )
 
 
 def validate_feedback_score(
