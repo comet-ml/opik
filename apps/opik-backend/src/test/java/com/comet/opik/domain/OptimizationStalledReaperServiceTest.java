@@ -36,6 +36,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mockito;
 import org.redisson.api.RedissonReactiveClient;
@@ -726,9 +727,10 @@ class OptimizationStalledReaperServiceTest {
         assertThat(optimization.numTrials()).isNull();
     }
 
-    @Test
+    @ParameterizedTest
+    @EnumSource(value = OptimizationStatus.class, names = {"RUNNING", "COMPLETED"})
     @DisplayName("writes still land for a run whose id is stored under two datasets")
-    void writesLandForRunStoredUnderTwoDatasets() {
+    void writesLandForRunStoredUnderTwoDatasets(OptimizationStatus status) {
         var optimization = optimizationResourceClient.createPartialOptimization()
                 .studioConfig(studioConfig())
                 .errorInfo(null)
@@ -736,15 +738,16 @@ class OptimizationStalledReaperServiceTest {
                 .build();
         var id = optimizationResourceClient.upsert(optimization, API_KEY, TEST_WORKSPACE_NAME);
         // The dataset is part of the table's sorting key, so the same id under another dataset is a
-        // second row: the aggregating read by id then finds two runs and fails, GET included.
+        // second row: the aggregating read by id then finds two runs and fails, GET included. The
+        // update into a terminal status runs that read for its completion event and must land anyway.
         var underOtherDataset = optimization.toBuilder()
                 .id(id)
                 .datasetName(RandomStringUtils.secure().nextAlphanumeric(36))
                 .build();
         optimizationResourceClient.upsert(underOtherDataset, API_KEY, TEST_WORKSPACE_NAME);
 
-        transition(id, OptimizationStatus.RUNNING);
-        optimizationResourceClient.upsert(underOtherDataset.toBuilder().status(OptimizationStatus.RUNNING).build(),
+        transition(id, status);
+        optimizationResourceClient.upsert(underOtherDataset.toBuilder().status(status).build(),
                 API_KEY, TEST_WORKSPACE_NAME);
 
         var actualStatus = injector.getInstance(OptimizationDAO.class)
@@ -754,7 +757,7 @@ class OptimizationStalledReaperServiceTest {
                         .put(RequestContext.USER_NAME, USER))
                 .block()
                 .status();
-        assertThat(actualStatus).isEqualTo(OptimizationStatus.RUNNING);
+        assertThat(actualStatus).isEqualTo(status);
     }
 
     @Test
