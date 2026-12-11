@@ -134,6 +134,38 @@ class TestExportSingleDatasetErrors:
         assert [row["item_answer"] for row in rows] == ["4", "Paris"]
         assert [row["item_ctx"] for row in rows] == ["", "geo"]
 
+    def test_export_single_dataset__empty_dataset__writes_csv_header(self, tmp_path):
+        from opik.cli.exports.dataset import export_single_dataset
+
+        dataset = _make_dataset()
+        dataset.get_items.return_value = []
+
+        result = export_single_dataset(dataset, tmp_path, None, True, False, "csv")
+
+        assert result == 1
+        with open(tmp_path / "dataset_id-golden-set.csv", newline="") as f:
+            reader = csv.DictReader(f)
+            assert reader.fieldnames == ["item_index"]
+            assert list(reader) == []
+
+
+def test_export_experiment_datasets__empty_dataset__writes_csv_header(tmp_path):
+    from opik.cli.exports.dataset import export_experiment_datasets
+
+    dataset = _make_dataset()
+    dataset.get_items.return_value = []
+
+    with patch(f"{_DATASET_MODULE}.opik.Dataset", return_value=dataset):
+        result = export_experiment_datasets(
+            Mock(), {"golden-set"}, tmp_path, "proj", "csv", False, True
+        )
+
+    assert result == (1, 0, 0)
+    with open(tmp_path / "dataset_id-golden-set.csv", newline="") as f:
+        reader = csv.DictReader(f)
+        assert reader.fieldnames == ["item_index"]
+        assert list(reader) == []
+
 
 class TestWriteCsvData:
     def test_write_csv_data__spans_with_different_keys__every_span_written(
