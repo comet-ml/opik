@@ -53,8 +53,8 @@ public interface FeedbackScoreService {
     Mono<Void> scoreBatchOfSpans(List<FeedbackScoreBatchItem> scores);
 
     /**
-     * Scores spans of one project that the caller already resolved in the request's workspace, so the project isn't
-     * looked up again by name. Runs no blocking call: only the ClickHouse inserts.
+     * Stores the scores on spans of the given project, which the caller resolved in the request's workspace: the
+     * score items' project names are ignored. A score of the same span, name and author replaces the previous one.
      */
     Mono<Void> scoreBatchOfProjectSpans(UUID projectId, List<FeedbackScoreBatchItem> scores);
     Mono<Void> scoreBatchOfTraces(List<FeedbackScoreBatchItem> scores);
@@ -168,7 +168,7 @@ class FeedbackScoreServiceImpl implements FeedbackScoreService {
             String userName = ctx.get(RequestContext.USER_NAME);
             var projectScores = scores.stream()
                     .map(score -> {
-                        idGenerator.validateIdNotInFuture(score.id(), EntityType.SPAN.getType());
+                        idGenerator.validateIdNotInFuture(score.id(), EntityType.SPAN.getType(), workspaceId);
                         return score.toBuilder().projectId(projectId).build();
                     })
                     .toList();

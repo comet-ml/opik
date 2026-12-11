@@ -207,9 +207,8 @@ public class OpenTelemetryMapper {
             metadata.put("integration", integrationName);
         }
 
-        // The operation details events carry the same attributes as the span when content is captured on events.
-        // They come first, so the span's own attributes win.
-        var detailsAttributes = OpenTelemetryEventsMapper.operationDetailsAttributes(events);
+        // The operation details events carry the content when it is captured on events
+        var detailsAttributes = OpenTelemetryEventsMapper.operationDetailsAttributes(events, attributes);
         var spanAndEventAttributes = detailsAttributes.isEmpty()
                 ? attributes
                 : Stream.concat(detailsAttributes.stream(), attributes.stream()).toList();
