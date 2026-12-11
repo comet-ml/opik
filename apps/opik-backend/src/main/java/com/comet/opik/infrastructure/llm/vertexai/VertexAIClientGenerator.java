@@ -49,6 +49,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Slf4j
 public class VertexAIClientGenerator implements LlmProviderClientGenerator<ChatModel> {
@@ -123,6 +124,7 @@ public class VertexAIClientGenerator implements LlmProviderClientGenerator<ChatM
             Optional.ofNullable(request.frequencyPenalty()).ifPresent(builder::frequencyPenalty);
             GeminiMaxOutputTokens.firstPositive(request).ifPresent(builder::maxOutputTokens);
             Optional.ofNullable(request.seed()).ifPresent(builder::seed);
+            builder.labels(labels());
 
             applyThinking(builder::thinkingLevel, builder::thinkingBudget, model, request.customParameters());
             mergeCustomParameters.ifPresent(builder::generateContentConfigCustomizer);
@@ -146,12 +148,25 @@ public class VertexAIClientGenerator implements LlmProviderClientGenerator<ChatM
             Optional.ofNullable(request.frequencyPenalty()).ifPresent(builder::frequencyPenalty);
             GeminiMaxOutputTokens.firstPositive(request).ifPresent(builder::maxOutputTokens);
             Optional.ofNullable(request.seed()).ifPresent(builder::seed);
+            builder.labels(labels());
 
             applyThinking(builder::thinkingLevel, builder::thinkingBudget, model, request.customParameters());
             mergeCustomParameters.ifPresent(builder::generateContentConfigCustomizer);
 
             return new VertexAiStreamingChatModel(builder.build(), client, calls, remoteMediaInliner);
         });
+    }
+
+    /**
+     * The configured labels that carry a value, which Google Cloud shows next to the call's cost in the billing export.
+     * Null when there are none, as the model builders take it: they send the field only when it is set.
+     */
+    private @Nullable Map<String, String> labels() {
+        var labels = Optional.ofNullable(clientConfig.getVertexAIClient().labels()).orElse(Map.of())
+                .entrySet().stream()
+                .filter(label -> StringUtils.isNotBlank(label.getValue()))
+                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
+        return labels.isEmpty() ? null : labels;
     }
 
     /**

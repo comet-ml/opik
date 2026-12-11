@@ -1877,6 +1877,13 @@ llmProviderClient:
       global: ${LLM_PROVIDER_VERTEXAI_GLOBAL_ENDPOINT:-}
       eu: ${LLM_PROVIDER_VERTEXAI_EU_ENDPOINT:-}
       us: ${LLM_PROVIDER_VERTEXAI_US_ENDPOINT:-}
+    # Default: origin=opik
+    # Description: Labels attached to every request Opik sends to Vertex AI (playground, LLM-as-a-judge, online rules),
+    # so its spend can be filtered in the Google Cloud billing export. Keys start with a lower-case letter; keys and
+    # values hold lower-case letters, digits, '_' and '-', up to 63 characters; at most 64 labels. A blank value is not
+    # sent, which switches that label off. Add a label with a line here.
+    labels:
+      origin: ${LLM_PROVIDER_VERTEXAI_LABEL_ORIGIN:-opik}
     # Description: the only token_uri values a service-account key may carry. The credentials refresh by posting to it,
     # and the key file is user-supplied, so any other value is refused.
     tokenUris:
