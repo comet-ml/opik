@@ -2,6 +2,7 @@ package com.comet.opik.domain;
 
 import com.comet.opik.api.AnnotationQueue;
 import com.comet.opik.infrastructure.AnnotationQueueRoutingConfig;
+import com.comet.opik.utils.Offload;
 import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -127,17 +128,31 @@ public class AnnotationQueueRoutingBufferService {
      * holds whether the page is handled on the job's thread or a Reactor worker.
      */
     private Mono<Long> publishPage(RScoredSortedSetReactive<String> pending, Collection<String> page) {
-        var parsed = page.stream().map(ParsedMember::of).toList();
+        // The page arrives on redisson-netty, and parsing and grouping it grow with the page
+        return Offload.cpu(() -> PageGroups.of(page))
+                .flatMap(pageGroups -> publish(pending, pageGroups.malformed(), pageGroups.groups()));
+    }
 
-        List<String> malformed = parsed.stream()
-                .filter(ParsedMember::isMalformed)
-                .map(ParsedMember::member)
-                .toList();
+    private record PageGroups(List<String> malformed, Map<GroupKey, PendingGroup> groups) {
 
-        Map<GroupKey, PendingGroup> groups = parsed.stream()
-                .filter(Predicate.not(ParsedMember::isMalformed))
-                .collect(Collectors.groupingBy(member -> GroupKey.of(member.entity()),
-                        Collectors.collectingAndThen(Collectors.toList(), PendingGroup::of)));
+        static PageGroups of(Collection<String> page) {
+            var parsed = page.stream().map(ParsedMember::of).toList();
+
+            List<String> malformed = parsed.stream()
+                    .filter(ParsedMember::isMalformed)
+                    .map(ParsedMember::member)
+                    .toList();
+
+            Map<GroupKey, PendingGroup> groups = parsed.stream()
+                    .filter(Predicate.not(ParsedMember::isMalformed))
+                    .collect(Collectors.groupingBy(member -> GroupKey.of(member.entity()),
+                            Collectors.collectingAndThen(Collectors.toList(), PendingGroup::of)));
+            return new PageGroups(malformed, groups);
+        }
+    }
+
+    private Mono<Long> publish(RScoredSortedSetReactive<String> pending, List<String> malformed,
+            Map<GroupKey, PendingGroup> groups) {
 
         // Removed rather than left to be re-read every run forever; nothing can be routed from them anyway.
         Mono<Void> dropMalformed = malformed.isEmpty()

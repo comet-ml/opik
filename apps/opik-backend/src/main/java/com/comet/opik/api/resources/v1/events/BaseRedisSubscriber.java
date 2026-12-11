@@ -7,6 +7,7 @@ import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import com.comet.opik.infrastructure.redis.UndecodablePayloadException;
 import com.comet.opik.infrastructure.redis.UndecodableStreamMessage;
 import com.comet.opik.utils.HttpStatusRetryability;
+import com.comet.opik.utils.Offload;
 import io.dropwizard.lifecycle.Managed;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
@@ -625,6 +626,7 @@ public abstract class BaseRedisSubscriber<M> implements Managed {
         // Deferring as processEvent is out of our control, it might not return a cold Mono
         return Mono.defer(() -> processEvent(message, messageId))
                 .subscribeOn(workersScheduler)
+                .contextWrite(reactorContext -> Offload.originalOn(reactorContext, workersScheduler))
                 .thenReturn(ProcessingResult.builder()
                         .messageId(messageId)
                         .status(MessageStatus.SUCCESS)
@@ -766,6 +768,7 @@ public abstract class BaseRedisSubscriber<M> implements Managed {
                 .flatMap(failure -> Mono.defer(
                         () -> onRetired((M) failure.message(), failure.messageId(), failure.error()))
                         .subscribeOn(workersScheduler)
+                        .contextWrite(reactorContext -> Offload.originalOn(reactorContext, workersScheduler))
                         .onErrorResume(throwable -> {
                             log.error("Failed to handle retired messageId '{}'", failure.messageId(), throwable);
                             return Mono.empty();
@@ -781,6 +784,7 @@ public abstract class BaseRedisSubscriber<M> implements Managed {
         return Mono.defer(() -> onRetrying((M) failure.message(), failure.error(),
                 Math.toIntExact(failure.deliveryCount()), config.getMaxRetries()))
                 .subscribeOn(workersScheduler)
+                .contextWrite(reactorContext -> Offload.originalOn(reactorContext, workersScheduler))
                 .onErrorResume(throwable -> {
                     log.error("Failed to handle retrying messageId '{}'", failure.messageId(), throwable);
                     return Mono.empty();

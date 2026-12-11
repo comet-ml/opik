@@ -5,6 +5,7 @@ import com.comet.opik.domain.attachment.FileService;
 import com.comet.opik.infrastructure.DatasetExportConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
+import com.comet.opik.utils.Offload;
 import io.dropwizard.jobs.Job;
 import io.dropwizard.jobs.annotations.On;
 import jakarta.inject.Inject;
@@ -149,17 +150,19 @@ public class DatasetExportCleanupJob extends Job implements InterruptableJob {
                             .filter(StringUtils::isNotBlank)
                             .collect(Collectors.toSet());
 
-                    if (!filePaths.isEmpty()) {
-                        log.debug("Deleting '{}' files from S3/MinIO", filePaths.size());
-                        fileService.deleteObjects(filePaths);
-                    }
+                    Mono<Void> deleteFiles = filePaths.isEmpty()
+                            ? Mono.empty()
+                            : Offload.blocking(() -> {
+                                log.debug("Deleting '{}' files from S3/MinIO", filePaths.size());
+                                fileService.deleteObjects(filePaths);
+                            });
 
                     // Delete records from database
                     Set<java.util.UUID> jobIds = expiredJobs.stream()
                             .map(DatasetExportJob::id)
                             .collect(Collectors.toSet());
 
-                    return exportJobService.deleteExpiredJobs(jobIds)
+                    return deleteFiles.then(Mono.defer(() -> exportJobService.deleteExpiredJobs(jobIds)))
                             .flatMap(deletedCount -> {
                                 int newTotal = totalCleaned + deletedCount;
                                 log.debug("Deleted '{}' expired completed jobs in this batch (total: '{}')",
@@ -200,18 +203,20 @@ public class DatasetExportCleanupJob extends Job implements InterruptableJob {
                             .filter(StringUtils::isNotBlank)
                             .collect(Collectors.toSet());
 
-                    if (!filePaths.isEmpty()) {
-                        log.debug("Deleting '{}' files from S3/MinIO for failed jobs", filePaths.size());
-                        fileService.deleteObjects(filePaths);
-                        log.info("Deleted '{}' files from S3/MinIO for failed jobs", filePaths.size());
-                    }
+                    Mono<Void> deleteFiles = filePaths.isEmpty()
+                            ? Mono.empty()
+                            : Offload.blocking(() -> {
+                                log.debug("Deleting '{}' files from S3/MinIO for failed jobs", filePaths.size());
+                                fileService.deleteObjects(filePaths);
+                                log.info("Deleted '{}' files from S3/MinIO for failed jobs", filePaths.size());
+                            });
 
                     // Delete records from database
                     Set<java.util.UUID> jobIds = viewedFailedJobs.stream()
                             .map(DatasetExportJob::id)
                             .collect(Collectors.toSet());
 
-                    return exportJobService.deleteExpiredJobs(jobIds)
+                    return deleteFiles.then(Mono.defer(() -> exportJobService.deleteExpiredJobs(jobIds)))
                             .flatMap(deletedCount -> {
                                 int newTotal = totalCleaned + deletedCount;
                                 log.debug("Deleted '{}' viewed failed jobs in this batch (total: '{}')", deletedCount,

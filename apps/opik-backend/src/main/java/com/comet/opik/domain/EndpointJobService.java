@@ -13,6 +13,7 @@ import com.comet.opik.infrastructure.LocalRunnerConfig;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.infrastructure.redis.StringRedisClient;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.inject.ImplementedBy;
@@ -283,6 +284,8 @@ class EndpointJobServiceImpl implements EndpointJobService {
                             .then(jobMap.put(FIELD_STARTED_AT, now))
                             .then(jobMap.put(FIELD_LAST_HEARTBEAT, now))
                             .then(jobMap.readAllMap())
+                            // Parsing the job runs on the caller's pool, not redisson-netty
+                            .transform(Offload::resumeOriginal)
                             .map(this::buildRunnerJob);
                 });
     }
