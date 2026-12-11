@@ -2013,6 +2013,30 @@ class OpenTelemetryResourceTest {
                     arguments("create_agent", List.of(), SpanType.general, Map.of(), Map.of(), null),
                     arguments("invoke_workflow", List.of(), SpanType.general, Map.of(), Map.of(), null),
                     arguments("retrieval", List.of(), SpanType.general, Map.of(), Map.of(), null),
+                    arguments("realtime_inference", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    // The model attribute would type these llm: none of them is a model call.
+                    arguments("user_speech", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("fetch_response", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("invoke_runner", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("plan", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("search_memory", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("create_memory", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("update_memory", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("upsert_memory", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("delete_memory", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("create_memory_store", List.of(attribute("gen_ai.request.model", model)),
+                            SpanType.general, Map.of(), Map.of(), model),
+                    arguments("delete_memory_store", List.of(attribute("gen_ai.request.model", model)),
+                            SpanType.general, Map.of(), Map.of(), model),
                     arguments("Chat", List.of(), SpanType.llm, Map.of(), Map.of(), null),
                     arguments("EXECUTE_TOOL", List.of(), SpanType.tool, Map.of(), Map.of(), null),
                     arguments(customOperation, List.of(attribute("gen_ai.request.model", model)), SpanType.llm,
@@ -2090,6 +2114,133 @@ class OpenTelemetryResourceTest {
             var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
                     .ttft(expectedTtft)
                     .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        enum MappedField {
+            INPUT,
+            OUTPUT,
+            METADATA
+        }
+
+        Stream<Arguments> genAiAttributeMapsToSpanField() {
+            var documents = "[{\"id\":\"%s\",\"score\":%s}]".formatted(RandomStringUtils.secure().nextAlphanumeric(8),
+                    RandomUtils.secure().randomDouble(0, 1));
+            return Stream.of(
+                    // Legacy content attributes keep landing in the input.
+                    genAiStringCase("gen_ai.prompt", MappedField.INPUT),
+                    genAiStringCase("gen_ai.prompt.0.content", MappedField.INPUT),
+                    genAiStringCase("gen_ai.prompt.variables", MappedField.INPUT),
+                    genAiStringCase("gen_ai.retrieval.query.text", MappedField.INPUT),
+                    genAiStringCase("gen_ai.memory.query.text", MappedField.INPUT),
+                    genAiCase("gen_ai.retrieval.documents", AnyValue.newBuilder().setStringValue(documents).build(),
+                            JsonUtils.getJsonNodeFromString(documents), MappedField.OUTPUT),
+                    genAiCase("gen_ai.memory.records", AnyValue.newBuilder().setStringValue(documents).build(),
+                            JsonUtils.getJsonNodeFromString(documents), MappedField.OUTPUT),
+                    genAiStringCase("gen_ai.prompt.name", MappedField.METADATA),
+                    genAiStringCase("gen_ai.prompt.version", MappedField.METADATA),
+                    genAiIntCase("gen_ai.retrieval.top_k"),
+                    genAiStringCase("gen_ai.memory.store.id", MappedField.METADATA),
+                    genAiStringCase("gen_ai.memory.record.id", MappedField.METADATA),
+                    genAiIntCase("gen_ai.memory.record.count"),
+                    genAiStringCase("gen_ai.input.messages_ref", MappedField.METADATA),
+                    genAiStringCase("gen_ai.output.messages_ref", MappedField.METADATA),
+                    genAiStringCase("gen_ai.system_instructions_ref", MappedField.METADATA),
+                    genAiStringCase("gen_ai.tool.definitions_ref", MappedField.METADATA),
+                    genAiStringCase("gen_ai.skill.name", MappedField.METADATA),
+                    genAiStringCase("gen_ai.skill.description", MappedField.METADATA),
+                    genAiStringCase("gen_ai.skill.source.uri", MappedField.METADATA),
+                    genAiStringCase("gen_ai.skill.resource.name", MappedField.METADATA),
+                    genAiStringCase("gen_ai.transfer.mode", MappedField.METADATA),
+                    genAiStringCase("gen_ai.transfer.target.name", MappedField.METADATA),
+                    genAiStringCase("gen_ai.main_agent.id", MappedField.METADATA),
+                    genAiStringCase("gen_ai.main_agent.name", MappedField.METADATA),
+                    genAiStringCase("gen_ai.main_agent.description", MappedField.METADATA),
+                    genAiStringCase("gen_ai.realtime_session.id", MappedField.METADATA),
+                    genAiStringCase("gen_ai.data_source.id", MappedField.METADATA),
+                    genAiStringCase("gen_ai.output.type", MappedField.METADATA),
+                    genAiIntCase("gen_ai.embeddings.dimension.count"),
+                    genAiStringCase("gen_ai.token.modality", MappedField.METADATA),
+                    genAiCase("gen_ai.conversation.compacted", AnyValue.newBuilder().setBoolValue(true).build(),
+                            JsonUtils.getMapper().valueToTree(true), MappedField.METADATA),
+                    genAiIntCase("gen_ai.request.max_tokens"),
+                    genAiIntCase("gen_ai.request.choice.count"),
+                    genAiDoubleCase("gen_ai.request.top_p"),
+                    genAiIntCase("gen_ai.request.top_k"),
+                    genAiStringArrayCase("gen_ai.request.stop_sequences"),
+                    genAiDoubleCase("gen_ai.request.frequency_penalty"),
+                    genAiDoubleCase("gen_ai.request.presence_penalty"),
+                    genAiStringArrayCase("gen_ai.request.encoding_formats"),
+                    genAiIntCase("gen_ai.request.seed"),
+                    genAiCase("gen_ai.request.stream", AnyValue.newBuilder().setBoolValue(true).build(),
+                            JsonUtils.getMapper().valueToTree(true), MappedField.METADATA),
+                    genAiStringCase("gen_ai.request.reasoning.level", MappedField.METADATA),
+                    genAiStringCase("gen_ai.request.previous_response.id", MappedField.METADATA),
+                    genAiStringCase("gen_ai.request.stream_cursor", MappedField.METADATA),
+                    genAiStringCase("gen_ai.request.service_tier", MappedField.METADATA),
+                    genAiStringArrayCase("gen_ai.response.finish_reasons"),
+                    genAiStringCase("gen_ai.response.status", MappedField.METADATA),
+                    genAiStringCase("gen_ai.response.service_tier", MappedField.METADATA));
+        }
+
+        private Arguments genAiCase(String key, AnyValue value, JsonNode expectedValue, MappedField field) {
+            return arguments(key, value, expectedValue, field);
+        }
+
+        private Arguments genAiStringCase(String key, MappedField field) {
+            var value = RandomStringUtils.secure().nextAlphanumeric(20);
+            return genAiCase(key, AnyValue.newBuilder().setStringValue(value).build(),
+                    JsonUtils.getMapper().valueToTree(value), field);
+        }
+
+        private Arguments genAiIntCase(String key) {
+            var value = RandomUtils.secure().randomInt(1, 10_000);
+            return genAiCase(key, AnyValue.newBuilder().setIntValue(value).build(),
+                    JsonUtils.getMapper().valueToTree(value), MappedField.METADATA);
+        }
+
+        private Arguments genAiDoubleCase(String key) {
+            var value = RandomUtils.secure().randomDouble(0, 2);
+            return genAiCase(key, AnyValue.newBuilder().setDoubleValue(value).build(),
+                    JsonUtils.getMapper().valueToTree(value), MappedField.METADATA);
+        }
+
+        private Arguments genAiStringArrayCase(String key) {
+            var values = List.of(RandomStringUtils.secure().nextAlphanumeric(10),
+                    RandomStringUtils.secure().nextAlphanumeric(10));
+            var array = ArrayValue.newBuilder()
+                    .addAllValues(values.stream().map(value -> AnyValue.newBuilder().setStringValue(value).build())
+                            .toList())
+                    .build();
+            return genAiCase(key, AnyValue.newBuilder().setArrayValue(array).build(),
+                    JsonUtils.getMapper().valueToTree(values), MappedField.METADATA);
+        }
+
+        @ParameterizedTest(name = "{0} goes to the span {3}")
+        @MethodSource
+        @DisplayName("each GenAI semantic-convention attribute is stored in its span field, under its full key")
+        void genAiAttributeMapsToSpanField(String key, AnyValue value, JsonNode expectedValue, MappedField field) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var otelSpan = topLevelSpan(List.of(KeyValue.newBuilder().setKey(key).setValue(value).build()));
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedNode = JsonUtils.createObjectNode().set(key, expectedValue);
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpanBuilder = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder();
+            var expectedSpan = switch (field) {
+                case INPUT -> expectedSpanBuilder.input(expectedNode).build();
+                case OUTPUT -> expectedSpanBuilder.output(expectedNode).build();
+                case METADATA -> expectedSpanBuilder.metadata(expectedNode).build();
+            };
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
                     okApikey).content();
