@@ -100,6 +100,10 @@ final class BedrockConverseUsageFormat implements UsageFormat {
     }
 
     private static BedrockConverseNativeUsage.BedrockConverseNativeUsageBuilder builder(VariantInput input) {
-        return BedrockConverseNativeUsage.builder().provider(input.provider()).variant(input.variant());
+        var modalities = SemconvModalities.of(input.keys());
+        return BedrockConverseNativeUsage.builder().provider(input.provider()).variant(input.variant())
+                .audioInputTokens(modalities.uncachedAudioInput())
+                .imageInputTokens(modalities.uncachedImageInput())
+                .audioOutputTokens(modalities.audioOutput());
     }
 }

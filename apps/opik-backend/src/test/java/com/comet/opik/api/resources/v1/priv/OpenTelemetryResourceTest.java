@@ -935,6 +935,153 @@ class OpenTelemetryResourceTest {
                     .isEqualByComparingTo(expectedCost.cost(input, cacheRead, cacheWrite, output, reasoning));
         }
 
+        /**
+         * The semconv per-modality counts. Each input count includes its cache reads, and the aggregates add them up,
+         * as the semantic conventions define them.
+         */
+        record ModalityTokens(int textInput, int textCacheRead, int audioInput, int audioCacheRead, int imageInput,
+                int imageCacheRead, int textOutput, int audioOutput, int imageOutput) {
+
+            int input() {
+                return textInput + audioInput + imageInput;
+            }
+
+            int cacheRead() {
+                return textCacheRead + audioCacheRead + imageCacheRead;
+            }
+
+            int output() {
+                return textOutput + audioOutput + imageOutput;
+            }
+        }
+
+        @FunctionalInterface
+        interface ModalityCostFormula {
+            BigDecimal cost(ModalityTokens tokens);
+        }
+
+        private static BigDecimal cost(String rate, long tokens) {
+            return new BigDecimal(rate).multiply(BigDecimal.valueOf(tokens));
+        }
+
+        Stream<Arguments> semconvModalityTokensArePricedAtTheirRates() {
+            // Rates from the built-in price file. A modality without a rate of its own bills at the text rate.
+            return Stream.of(
+                    // Audio and image input, their cache reads and audio output each have a rate; image output doesn't.
+                    arguments("openai", "gpt-realtime", "openai", (ModalityCostFormula) tokens -> cost("4e-6",
+                            tokens.textInput() - tokens.textCacheRead())
+                            .add(cost("3.2e-5", tokens.audioInput() - tokens.audioCacheRead()))
+                            .add(cost("5e-6", tokens.imageInput() - tokens.imageCacheRead()))
+                            .add(cost("4e-7", tokens.textCacheRead() + tokens.audioCacheRead()))
+                            .add(cost("5e-7", tokens.imageCacheRead()))
+                            .add(cost("1.6e-5", tokens.textOutput() + tokens.imageOutput()))
+                            .add(cost("6.4e-5", tokens.audioOutput()))),
+                    // Image input, its cache reads and image output have a rate; text output is free.
+                    arguments("openai", "gpt-image-1", "openai", (ModalityCostFormula) tokens -> cost("5e-6",
+                            tokens.textInput() - tokens.textCacheRead() + tokens.audioInput()
+                                    - tokens.audioCacheRead())
+                            .add(cost("1e-5", tokens.imageInput() - tokens.imageCacheRead()))
+                            .add(cost("1.25e-6", tokens.textCacheRead() + tokens.audioCacheRead()))
+                            .add(cost("2.5e-6", tokens.imageCacheRead()))
+                            .add(cost("4e-5", tokens.imageOutput()))),
+                    // Audio input and its cache reads have a rate.
+                    arguments("gcp.gemini", "gemini-2.5-flash", "google_ai", (ModalityCostFormula) tokens -> cost(
+                            "3e-7", tokens.textInput() - tokens.textCacheRead() + tokens.imageInput()
+                                    - tokens.imageCacheRead())
+                            .add(cost("1e-6", tokens.audioInput() - tokens.audioCacheRead()))
+                            .add(cost("3e-8", tokens.textCacheRead() + tokens.imageCacheRead()))
+                            .add(cost("1e-7", tokens.audioCacheRead()))
+                            .add(cost("2.5e-6", tokens.output()))),
+                    // Image output has a rate, and so does audio input, but not its cache reads.
+                    arguments("gcp.gemini", "gemini-2.5-flash-image", "google_ai", (ModalityCostFormula) tokens -> cost(
+                            "3e-7", tokens.textInput() - tokens.textCacheRead() + tokens.imageInput()
+                                    - tokens.imageCacheRead())
+                            .add(cost("1e-6", tokens.audioInput() - tokens.audioCacheRead()))
+                            .add(cost("3e-8", tokens.cacheRead()))
+                            .add(cost("2.5e-6", tokens.textOutput() + tokens.audioOutput()))
+                            .add(cost("3e-5", tokens.imageOutput()))),
+                    // Audio input and output have a rate. Without a cache rate, cache reads bill as input.
+                    arguments("aws.bedrock", "amazon.nova-2-sonic-v1:0", "bedrock",
+                            (ModalityCostFormula) tokens -> cost(
+                                    "3.3e-7", tokens.textInput() + tokens.imageInput() + tokens.audioCacheRead())
+                                    .add(cost("3e-6", tokens.audioInput() - tokens.audioCacheRead()))
+                                    .add(cost("2.75e-6", tokens.textOutput() + tokens.imageOutput()))
+                                    .add(cost("1.2e-5", tokens.audioOutput()))),
+                    // No modality rates: every modality bills at the text rates.
+                    arguments("anthropic", "claude-sonnet-4-5", "anthropic", (ModalityCostFormula) tokens -> cost(
+                            "3e-6", tokens.input() - tokens.cacheRead())
+                            .add(cost("3e-7", tokens.cacheRead()))
+                            .add(cost("1.5e-5", tokens.output()))));
+        }
+
+        @ParameterizedTest(name = "{0} {1}")
+        @MethodSource
+        @DisplayName("semconv per-modality tokens, counted inside the input and output tokens, are priced at their rates")
+        void semconvModalityTokensArePricedAtTheirRates(String reportedProvider, String model,
+                String expectedProvider, ModalityCostFormula expectedCost) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var textCacheRead = RandomUtils.secure().randomInt(100, 1_000);
+            var audioCacheRead = RandomUtils.secure().randomInt(100, 1_000);
+            var imageCacheRead = RandomUtils.secure().randomInt(100, 1_000);
+            var tokens = new ModalityTokens(textCacheRead + RandomUtils.secure().randomInt(1_000, 5_000),
+                    textCacheRead, audioCacheRead + RandomUtils.secure().randomInt(1_000, 5_000), audioCacheRead,
+                    imageCacheRead + RandomUtils.secure().randomInt(1_000, 5_000), imageCacheRead,
+                    RandomUtils.secure().randomInt(100, 1_000), RandomUtils.secure().randomInt(100, 1_000),
+                    RandomUtils.secure().randomInt(100, 1_000));
+
+            var otelSpan = topLevelSpan(List.of(
+                    stringAttribute("gen_ai.system", reportedProvider),
+                    stringAttribute("gen_ai.request.model", model),
+                    intAttribute("gen_ai.usage.input_tokens", tokens.input()),
+                    intAttribute("gen_ai.usage.output_tokens", tokens.output()),
+                    intAttribute("gen_ai.usage.cache_read.input_tokens", tokens.cacheRead()),
+                    intAttribute("gen_ai.usage.text.input_tokens", tokens.textInput()),
+                    intAttribute("gen_ai.usage.text.cache_read.input_tokens", tokens.textCacheRead()),
+                    intAttribute("gen_ai.usage.audio.input_tokens", tokens.audioInput()),
+                    intAttribute("gen_ai.usage.audio.cache_read.input_tokens", tokens.audioCacheRead()),
+                    intAttribute("gen_ai.usage.image.input_tokens", tokens.imageInput()),
+                    intAttribute("gen_ai.usage.image.cache_read.input_tokens", tokens.imageCacheRead()),
+                    intAttribute("gen_ai.usage.text.output_tokens", tokens.textOutput()),
+                    intAttribute("gen_ai.usage.audio.output_tokens", tokens.audioOutput()),
+                    intAttribute("gen_ai.usage.image.output_tokens", tokens.imageOutput())));
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedUsage = new HashMap<String, Integer>();
+            expectedUsage.put("prompt_tokens", tokens.input());
+            expectedUsage.put("completion_tokens", tokens.output());
+            expectedUsage.put("total_tokens", tokens.input() + tokens.output());
+            expectedUsage.put("cache_read.input_tokens", tokens.cacheRead());
+            expectedUsage.put("text.input_tokens", tokens.textInput());
+            expectedUsage.put("text.cache_read.input_tokens", tokens.textCacheRead());
+            expectedUsage.put("audio.input_tokens", tokens.audioInput());
+            expectedUsage.put("audio.cache_read.input_tokens", tokens.audioCacheRead());
+            expectedUsage.put("image.input_tokens", tokens.imageInput());
+            expectedUsage.put("image.cache_read.input_tokens", tokens.imageCacheRead());
+            expectedUsage.put("text.output_tokens", tokens.textOutput());
+            expectedUsage.put("audio.output_tokens", tokens.audioOutput());
+            expectedUsage.put("image.output_tokens", tokens.imageOutput());
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .type(SpanType.llm)
+                    .model(model)
+                    .provider(expectedProvider)
+                    .usage(expectedUsage)
+                    .metadata(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+            assertThat(actualSpans.getFirst().totalEstimatedCost())
+                    .isEqualByComparingTo(expectedCost.cost(tokens));
+        }
+
         private KeyValue stringAttribute(String key, String value) {
             return KeyValue.newBuilder().setKey(key)
                     .setValue(AnyValue.newBuilder().setStringValue(value)).build();
@@ -2018,6 +2165,30 @@ class OpenTelemetryResourceTest {
                     arguments("create_agent", List.of(), SpanType.general, Map.of(), Map.of(), null),
                     arguments("invoke_workflow", List.of(), SpanType.general, Map.of(), Map.of(), null),
                     arguments("retrieval", List.of(), SpanType.general, Map.of(), Map.of(), null),
+                    arguments("realtime_inference", List.of(), SpanType.llm, Map.of(), Map.of(), null),
+                    // The model attribute would type these llm: none of them is a model call.
+                    arguments("user_speech", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("fetch_response", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("invoke_runner", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("plan", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("search_memory", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("create_memory", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("update_memory", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("upsert_memory", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("delete_memory", List.of(attribute("gen_ai.request.model", model)), SpanType.general,
+                            Map.of(), Map.of(), model),
+                    arguments("create_memory_store", List.of(attribute("gen_ai.request.model", model)),
+                            SpanType.general, Map.of(), Map.of(), model),
+                    arguments("delete_memory_store", List.of(attribute("gen_ai.request.model", model)),
+                            SpanType.general, Map.of(), Map.of(), model),
                     arguments("Chat", List.of(), SpanType.llm, Map.of(), Map.of(), null),
                     arguments("EXECUTE_TOOL", List.of(), SpanType.tool, Map.of(), Map.of(), null),
                     arguments(customOperation, List.of(attribute("gen_ai.request.model", model)), SpanType.llm,
@@ -2547,6 +2718,135 @@ class OpenTelemetryResourceTest {
                                 "time_unix_nano", event.getTimeUnixNano(), "attributes", attributes);
                     })
                     .toList();
+        }
+
+        enum MappedField {
+            INPUT,
+            OUTPUT,
+            METADATA
+        }
+
+        Stream<Arguments> genAiAttributeMapsToSpanField() {
+            var documents = "[{\"id\":\"%s\",\"score\":%s}]".formatted(RandomStringUtils.secure().nextAlphanumeric(8),
+                    RandomUtils.secure().randomDouble(0, 1));
+            return Stream.of(
+                    // Legacy content attributes keep landing in the input.
+                    genAiStringCase("gen_ai.prompt", MappedField.INPUT),
+                    genAiStringCase("gen_ai.prompt.0.content", MappedField.INPUT),
+                    genAiStringCase("gen_ai.prompt.variables", MappedField.INPUT),
+                    genAiStringCase("gen_ai.retrieval.query.text", MappedField.INPUT),
+                    genAiStringCase("gen_ai.memory.query.text", MappedField.INPUT),
+                    genAiCase("gen_ai.retrieval.documents", AnyValue.newBuilder().setStringValue(documents).build(),
+                            JsonUtils.getJsonNodeFromString(documents), MappedField.OUTPUT),
+                    genAiCase("gen_ai.memory.records", AnyValue.newBuilder().setStringValue(documents).build(),
+                            JsonUtils.getJsonNodeFromString(documents), MappedField.OUTPUT),
+                    genAiStringCase("gen_ai.prompt.name", MappedField.METADATA),
+                    genAiStringCase("gen_ai.prompt.version", MappedField.METADATA),
+                    genAiIntCase("gen_ai.retrieval.top_k"),
+                    genAiStringCase("gen_ai.memory.store.id", MappedField.METADATA),
+                    genAiStringCase("gen_ai.memory.record.id", MappedField.METADATA),
+                    genAiIntCase("gen_ai.memory.record.count"),
+                    genAiStringCase("gen_ai.input.messages_ref", MappedField.METADATA),
+                    genAiStringCase("gen_ai.output.messages_ref", MappedField.METADATA),
+                    genAiStringCase("gen_ai.system_instructions_ref", MappedField.METADATA),
+                    genAiStringCase("gen_ai.tool.definitions_ref", MappedField.METADATA),
+                    genAiStringCase("gen_ai.skill.name", MappedField.METADATA),
+                    genAiStringCase("gen_ai.skill.description", MappedField.METADATA),
+                    genAiStringCase("gen_ai.skill.source.uri", MappedField.METADATA),
+                    genAiStringCase("gen_ai.skill.resource.name", MappedField.METADATA),
+                    genAiStringCase("gen_ai.transfer.mode", MappedField.METADATA),
+                    genAiStringCase("gen_ai.transfer.target.name", MappedField.METADATA),
+                    genAiStringCase("gen_ai.main_agent.id", MappedField.METADATA),
+                    genAiStringCase("gen_ai.main_agent.name", MappedField.METADATA),
+                    genAiStringCase("gen_ai.main_agent.description", MappedField.METADATA),
+                    genAiStringCase("gen_ai.realtime_session.id", MappedField.METADATA),
+                    genAiStringCase("gen_ai.data_source.id", MappedField.METADATA),
+                    genAiStringCase("gen_ai.output.type", MappedField.METADATA),
+                    genAiIntCase("gen_ai.embeddings.dimension.count"),
+                    genAiStringCase("gen_ai.token.modality", MappedField.METADATA),
+                    genAiCase("gen_ai.conversation.compacted", AnyValue.newBuilder().setBoolValue(true).build(),
+                            JsonUtils.getMapper().valueToTree(true), MappedField.METADATA),
+                    genAiDoubleCase("gen_ai.request.temperature"),
+                    genAiIntCase("gen_ai.request.max_tokens"),
+                    genAiIntCase("gen_ai.request.choice.count"),
+                    genAiDoubleCase("gen_ai.request.top_p"),
+                    genAiIntCase("gen_ai.request.top_k"),
+                    genAiStringArrayCase("gen_ai.request.stop_sequences"),
+                    genAiDoubleCase("gen_ai.request.frequency_penalty"),
+                    genAiDoubleCase("gen_ai.request.presence_penalty"),
+                    genAiStringArrayCase("gen_ai.request.encoding_formats"),
+                    genAiIntCase("gen_ai.request.seed"),
+                    genAiCase("gen_ai.request.stream", AnyValue.newBuilder().setBoolValue(true).build(),
+                            JsonUtils.getMapper().valueToTree(true), MappedField.METADATA),
+                    genAiStringCase("gen_ai.request.reasoning.level", MappedField.METADATA),
+                    genAiStringCase("gen_ai.request.previous_response.id", MappedField.METADATA),
+                    genAiStringCase("gen_ai.request.stream_cursor", MappedField.METADATA),
+                    genAiStringCase("gen_ai.request.service_tier", MappedField.METADATA),
+                    genAiStringCase("gen_ai.response", MappedField.METADATA),
+                    genAiStringArrayCase("gen_ai.response.finish_reasons"),
+                    genAiStringCase("gen_ai.response.status", MappedField.METADATA),
+                    genAiStringCase("gen_ai.response.service_tier", MappedField.METADATA));
+        }
+
+        private Arguments genAiCase(String key, AnyValue value, JsonNode expectedValue, MappedField field) {
+            return arguments(key, value, expectedValue, field);
+        }
+
+        private Arguments genAiStringCase(String key, MappedField field) {
+            var value = RandomStringUtils.secure().nextAlphanumeric(20);
+            return genAiCase(key, AnyValue.newBuilder().setStringValue(value).build(),
+                    JsonUtils.getMapper().valueToTree(value), field);
+        }
+
+        private Arguments genAiIntCase(String key) {
+            var value = RandomUtils.secure().randomInt(1, 10_000);
+            return genAiCase(key, AnyValue.newBuilder().setIntValue(value).build(),
+                    JsonUtils.getMapper().valueToTree(value), MappedField.METADATA);
+        }
+
+        private Arguments genAiDoubleCase(String key) {
+            var value = RandomUtils.secure().randomDouble(0, 2);
+            return genAiCase(key, AnyValue.newBuilder().setDoubleValue(value).build(),
+                    JsonUtils.getMapper().valueToTree(value), MappedField.METADATA);
+        }
+
+        private Arguments genAiStringArrayCase(String key) {
+            var values = List.of(RandomStringUtils.secure().nextAlphanumeric(10),
+                    RandomStringUtils.secure().nextAlphanumeric(10));
+            var array = ArrayValue.newBuilder()
+                    .addAllValues(values.stream().map(value -> AnyValue.newBuilder().setStringValue(value).build())
+                            .toList())
+                    .build();
+            return genAiCase(key, AnyValue.newBuilder().setArrayValue(array).build(),
+                    JsonUtils.getMapper().valueToTree(values), MappedField.METADATA);
+        }
+
+        @ParameterizedTest(name = "{0} goes to the span {3}")
+        @MethodSource
+        @DisplayName("each GenAI semantic-convention attribute is stored in its span field, under its full key")
+        void genAiAttributeMapsToSpanField(String key, AnyValue value, JsonNode expectedValue, MappedField field) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var otelSpan = topLevelSpan(List.of(KeyValue.newBuilder().setKey(key).setValue(value).build()));
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedNode = JsonUtils.createObjectNode().set(key, expectedValue);
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpanBuilder = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder();
+            var expectedSpan = switch (field) {
+                case INPUT -> expectedSpanBuilder.input(expectedNode).build();
+                case OUTPUT -> expectedSpanBuilder.output(expectedNode).build();
+                case METADATA -> expectedSpanBuilder.metadata(expectedNode).build();
+            };
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
         }
 
         private Span topLevelSpan(List<KeyValue> attributes) {
