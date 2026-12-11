@@ -10,6 +10,7 @@ class ValidationType(str, enum.Enum):
     TOPIC = "TOPIC"
     LLM_JUDGE = "LLM_JUDGE"
     PROMPT_INJECTION = "PROMPT_INJECTION"
+    CUSTOM_CLASSIFIER = "CUSTOM_CLASSIFIER"
 
 
 class ValidationResult(pydantic.BaseModel):

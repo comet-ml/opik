@@ -140,6 +140,11 @@ def _build_rule(policy_name: str, stored_rule: StoredRule) -> rules.Rule:
     if stored_rule.type == schemas.ValidationType.PROMPT_INJECTION:
         return rules.PromptInjection()
 
+    if stored_rule.type == schemas.ValidationType.CUSTOM_CLASSIFIER:
+        return rules.CustomClassifier(
+            prompt=config.get("prompt"), model_id=config.get("model_id")
+        )
+
     # Not skipped: guardrails fail closed, and a check that cannot run must not silently
     # reduce the protection a policy promises.
     raise exceptions.GuardrailPolicyError(
