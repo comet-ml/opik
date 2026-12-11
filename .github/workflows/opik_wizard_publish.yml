@@ -115,8 +115,8 @@ jobs:
       - name: Commit version changes
         if: ${{ env.IS_RELEASE }}
         run: |
-          git config --local user.email "github-actions@comet.com"
-          git config --local user.name "github-actions"
+          git config --local user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
+          git config --local user.name "comet-ci"
           git add package.json pnpm-lock.yaml
           git diff --staged --quiet || git commit -m "chore: update Opik Configure version to ${{ env.VERSION }}"
 
