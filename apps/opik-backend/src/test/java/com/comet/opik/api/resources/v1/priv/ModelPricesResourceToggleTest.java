@@ -2,6 +2,7 @@ package com.comet.opik.api.resources.v1.priv;
 
 import com.comet.opik.api.modelprice.CustomModelPriceReplace;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
+import com.comet.opik.domain.cost.ModelPriceEvents;
 import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.OpikConfiguration;
@@ -25,8 +26,9 @@ class ModelPricesResourceToggleTest {
 
     private final ModelPriceService modelPriceService = mock(ModelPriceService.class);
     private final OrganizationResolver organizationResolver = mock(OrganizationResolver.class);
+    private final ModelPriceEvents modelPriceEvents = mock(ModelPriceEvents.class);
     private final ModelPricesResource resource = new ModelPricesResource(modelPriceService, organizationResolver,
-            RequestContext::new, new FeatureFlags(new OpikConfiguration()));
+            RequestContext::new, new FeatureFlags(new OpikConfiguration()), modelPriceEvents);
 
     static Stream<Named<Function<ModelPricesResource, Response>>> endpoints() {
         return Stream.of(
@@ -46,6 +48,6 @@ class ModelPricesResourceToggleTest {
             assertThat(response.getStatus()).isEqualTo(503);
             assertThat(((ErrorMessage) response.getEntity()).getMessage()).isEqualTo(ModelPricesResource.DISABLED);
         }
-        verifyNoInteractions(modelPriceService, organizationResolver);
+        verifyNoInteractions(modelPriceService, organizationResolver, modelPriceEvents);
     }
 }
