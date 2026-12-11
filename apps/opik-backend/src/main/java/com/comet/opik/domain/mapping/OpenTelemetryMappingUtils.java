@@ -124,7 +124,7 @@ public class OpenTelemetryMappingUtils {
      * @return the storage key to use, never {@code null}
      */
     public static String storageKey(@NonNull OpenTelemetryMappingRule rule, @NonNull String key) {
-        if (!rule.isPrefix()) {
+        if (!rule.isPrefix() || rule.isKeepKey()) {
             return key;
         }
 

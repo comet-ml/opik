@@ -15,23 +15,22 @@ import java.util.List;
 @UtilityClass
 public final class GenAiProviderMappingRules {
 
-    public static final String SOURCE = "GenAI";
-
     private static final List<OpenTelemetryMappingRule> RULES = List.of(
             OpenTelemetryMappingRule.builder()
-                    .rule("openai.api.type").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
+                    .rule("openai.api.type").source(GenAIMappingRules.SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA)
                     .build(),
             OpenTelemetryMappingRule.builder()
-                    .rule("openai.response.system_fingerprint").source(SOURCE)
+                    .rule("openai.response.system_fingerprint").source(GenAIMappingRules.SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
-                    .rule("aws.bedrock.guardrail.id").source(SOURCE)
+                    .rule("aws.bedrock.guardrail.id").source(GenAIMappingRules.SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
-                    .rule("aws.bedrock.knowledge_base.id").source(SOURCE)
+                    .rule("aws.bedrock.knowledge_base.id").source(GenAIMappingRules.SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
-                    .rule("azure.resource_provider.namespace").source(SOURCE)
+                    .rule("azure.resource_provider.namespace").source(GenAIMappingRules.SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build());
 
     public static List<OpenTelemetryMappingRule> getRules() {

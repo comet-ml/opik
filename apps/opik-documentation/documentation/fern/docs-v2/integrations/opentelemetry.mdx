@@ -160,7 +160,7 @@ smolagents, LiveKit and Langfuse.
 | Provider | `gen_ai.system`, `gen_ai.provider.name` | | |
 | Token usage | `gen_ai.usage.*` | `llm.token_count.*` | |
 | Cost | `gen_ai.usage.cost`, `gen_ai.usage.cost.amount` | | |
-| Metadata | `gen_ai.request.temperature`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.operation.name`, `gen_ai.agent.*`, `gen_ai.tool.*`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source` | | `opik.metadata.*` |
+| Metadata | `gen_ai.request.temperature`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.operation.name`, `gen_ai.agent.*`, `gen_ai.tool.*`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source`, `openai.api.type`, `openai.response.system_fingerprint`, `aws.bedrock.guardrail.id`, `aws.bedrock.knowledge_base.id`, `azure.resource_provider.namespace`, the MCP `mcp.*` and A2A `a2a.*` attributes | | `opik.metadata.*`, `server.address`, `server.port`, `client.address`, `client.port`, `error.type`, `network.*`, `rpc.*`, `jsonrpc.*` |
 | Tags | | | `opik.tags` |
 | Thread ID | `gen_ai.conversation.id` | | `thread_id` |
 | Time to first token | `gen_ai.response.time_to_first_chunk` (seconds, stored in milliseconds) | | |
@@ -181,7 +181,10 @@ Some other rules apply:
   the span type to `tool` when the span has `gen_ai.tool.call.arguments` or `gen_ai.tool.call.result`.
 - A well-known `gen_ai.operation.name` takes precedence over that: `chat`, `text_completion`, `generate_content` and
   `embeddings` set the span type to `llm`, `execute_tool` sets it to `tool`, and `invoke_agent`, `create_agent`,
-  `invoke_workflow` and `retrieval` set it to `general`. Other values keep the inferred type.
+  `invoke_workflow` and `retrieval` set it to `general`. Other values keep the inferred type. Without a well-known
+  `gen_ai.operation.name`, an MCP span with `mcp.method.name` `tools/call` is a `tool` span.
+- The general attributes in the metadata row (`server.*`, `client.*`, `network.*`, `rpc.*`, `jsonrpc.*`,
+  `error.type`) and the MCP and A2A attributes keep their full names as metadata keys, for example `network.transport`.
 - When the value of `input`, `output` or `opik.metadata` is a JSON object in a string, Opik adds the keys of the object
   to the field.
 - Opik adds the span events to the metadata of the span. An `exception` event, or a span status of `ERROR`, becomes the

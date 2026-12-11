@@ -9,8 +9,9 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Mapping rules for the Model Context Protocol (MCP) semantic conventions: the MCP and JSON-RPC attributes of MCP
- * client and server spans describe the call, so they are metadata rather than the tool's input.
+ * Mapping rules for the Model Context Protocol (MCP) semantic conventions: the MCP attributes of MCP client and server
+ * spans describe the call, so they are metadata rather than the tool's input. The JSON-RPC, RPC and network attributes
+ * these spans also carry are general conventions, mapped by {@link GeneralMappingRules}.
  *
  * @see <a href="https://opentelemetry.io/docs/specs/semconv/gen-ai/mcp/">OTel MCP semantic conventions</a>
  */
@@ -33,15 +34,6 @@ public final class McpMappingRules {
                     .build(),
             OpenTelemetryMappingRule.builder()
                     .rule("mcp.resource.uri").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
-                    .build(),
-            OpenTelemetryMappingRule.builder()
-                    .rule("jsonrpc.request.id").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
-                    .build(),
-            OpenTelemetryMappingRule.builder()
-                    .rule("jsonrpc.protocol.version").source(SOURCE)
-                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
-            OpenTelemetryMappingRule.builder()
-                    .rule("rpc.status_code").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
                     .build());
 
     public static List<OpenTelemetryMappingRule> getRules() {
