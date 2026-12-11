@@ -23,6 +23,7 @@ const AttachmentsList: React.FC<AttachmentsListProps> = ({ media }) => {
         name: item.name,
         url: item.url,
         type: item.type,
+        source: item.source,
       }))
       .sort(
         (a, b) => ATTACHMENT_ORDER_MAP[a.type] - ATTACHMENT_ORDER_MAP[b.type],
