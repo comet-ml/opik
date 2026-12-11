@@ -375,7 +375,8 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
                 + " expression='<path>') for a specific section")
                 .formatted(span.id(), span.id());
         ChatRequest scoreRequest = OnlineScoringEngine.prepareSpanLlmRequest(
-                message.llmAsJudgeCode(), span, new InstructionStrategy(),
+                message.llmAsJudgeCode(), span,
+                InstructionStrategy.forProvider(llmProviderFactory.getLlmProvider(modelName)),
                 onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spanStructureJson);
         ChatRequest structuredRequest = OnlineScoringEngine.prepareSpanLlmRequest(
                 message.llmAsJudgeCode(), span,

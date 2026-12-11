@@ -646,7 +646,8 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                             + " expression='<path>') for a specific section")
                             .formatted(trace.id(), trace.id());
                     scoreRequest = OnlineScoringEngine.prepareLlmRequest(
-                            message.llmAsJudgeCode(), trace, new InstructionStrategy(),
+                            message.llmAsJudgeCode(), trace,
+                            InstructionStrategy.forProvider(llmProviderFactory.getLlmProvider(modelName)),
                             message.promptType(), onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spans,
                             traceStructureJson);
                     // The post-tool-loop wrap-up must use the provider-native structured-output
