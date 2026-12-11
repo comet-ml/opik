@@ -1,5 +1,8 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.CreateDatasetItemsFromTracesRequest;
+import com.comet.opik.api.DatasetItem;
+import com.comet.opik.api.DatasetType;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
@@ -23,13 +26,16 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.AttachmentResourceClient;
+import com.comet.opik.api.resources.utils.resources.DatasetResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.resources.utils.spans.SpanAssertions;
 import com.comet.opik.api.resources.utils.traces.TraceAssertions;
+import com.comet.opik.domain.DatasetVersionService;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.TestIdGeneratorFactory;
+import com.comet.opik.domain.TraceEnrichmentOptions;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
@@ -68,6 +74,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -128,6 +135,7 @@ class AttachmentResourceTest {
     private ProjectService projectService;
     private SpanResourceClient spanResourceClient;
     private TraceResourceClient traceResourceClient;
+    private DatasetResourceClient datasetResourceClient;
     private static final IdGenerator idGenerator = TestIdGeneratorFactory.create();
     public static final int MULTI_UPLOAD_CHUNK_SIZE = 6 * 1048576; //6M
 
@@ -138,6 +146,7 @@ class AttachmentResourceTest {
         this.attachmentResourceClient = new AttachmentResourceClient(client);
         this.spanResourceClient = new SpanResourceClient(client, baseURI);
         this.traceResourceClient = new TraceResourceClient(client, baseURI);
+        this.datasetResourceClient = new DatasetResourceClient(client, baseURI);
         this.projectService = projectService;
 
         ClientSupportUtils.config(client);
@@ -322,6 +331,76 @@ class AttachmentResourceTest {
         Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).untilAsserted(() -> {
             var actual = traceResourceClient.getById(trace.id(), workspaceName, apiKey);
             TraceAssertions.assertTraces(List.of(actual), List.of(trace), USER);
+        });
+    }
+
+    @Test
+    @DisplayName("Adding a trace to a dataset stores the trace's and its spans' attachments as base64")
+    void addTraceToDatasetStoresTraceAndSpanAttachments() {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
+
+        var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .output(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .metadata(JsonUtils.readTree("{}"))
+                .feedbackScores(null)
+                .threadId(null)
+                .comments(null)
+                .totalEstimatedCost(null)
+                .usage(null)
+                .build();
+        traceResourceClient.createTrace(trace, apiKey, workspaceName);
+        var span = factory.manufacturePojo(Span.class).toBuilder()
+                .traceId(trace.id())
+                .projectName(trace.projectName())
+                .parentSpanId(null)
+                // The trace's usage and cost add up its spans'; the expected trace has none
+                .usage(null)
+                .totalEstimatedCost(null)
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .output(JsonUtils.readTree("{}"))
+                .metadata(JsonUtils.readTree("{}"))
+                .feedbackScores(null)
+                .build();
+        spanResourceClient.createSpan(span, apiKey, workspaceName);
+        // The attachments are uploaded asynchronously
+        Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).untilAsserted(() -> {
+            TraceAssertions.assertTraces(List.of(traceResourceClient.getById(trace.id(), workspaceName, apiKey)),
+                    List.of(trace), USER);
+            SpanAssertions.assertSpan(List.of(spanResourceClient.getById(span.id(), workspaceName, apiKey)),
+                    List.of(span), USER);
+        });
+
+        var datasetId = datasetResourceClient.createDataset(DatasetResourceClient.buildDataset(factory).toBuilder()
+                .id(null)
+                .type(DatasetType.DATASET)
+                .build(), apiKey, workspaceName);
+        datasetResourceClient.createDatasetItemsFromTraces(datasetId, CreateDatasetItemsFromTracesRequest.builder()
+                .traceIds(Set.of(trace.id()))
+                .enrichmentOptions(TraceEnrichmentOptions.builder()
+                        .includeSpans(true)
+                        .includeTags(false)
+                        .includeFeedbackScores(false)
+                        .includeComments(false)
+                        .includeUsage(false)
+                        .includeMetadata(false)
+                        .build())
+                .build(), apiKey, workspaceName);
+
+        var actualData = datasetResourceClient.getDatasetItems(datasetId, 1, 10, DatasetVersionService.LATEST_TAG,
+                apiKey, workspaceName).content().stream()
+                .map(DatasetItem::data)
+                .toList();
+        assertThat(actualData).singleElement().satisfies(data -> {
+            assertThat(data.get("input")).isEqualTo(trace.input());
+            assertThat(data.get("expected_output")).isEqualTo(trace.output());
+            assertThat(data.get("spans")).singleElement()
+                    .satisfies(actualSpan -> assertThat(actualSpan.get("input")).isEqualTo(span.input()));
         });
     }
 
