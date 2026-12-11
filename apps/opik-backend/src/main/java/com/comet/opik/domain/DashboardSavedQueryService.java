@@ -13,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -86,10 +87,12 @@ class DashboardSavedQueryServiceImpl implements DashboardSavedQueryService {
 
     /**
      * Checks the query as a widget run would: the EXTENDED account, its project, and the date range placeholders
-     * bound. Any bound dates do, as the checks look at the query's shape, not its rows.
+     * bound. ClickHouse folds constants while checking, so the range must not be empty, as no run's is: an empty one
+     * fails window arithmetic such as a division by its width.
      */
     private void validate(String workspaceId, DashboardSavedQuery query, boolean inWorkspaceSlot) {
-        String sql = DashboardWidgetQueryRunner.bindWindow(query.sql(), Instant.EPOCH, Instant.EPOCH);
+        String sql = DashboardWidgetQueryRunner.bindWindow(query.sql(), Instant.EPOCH,
+                Instant.EPOCH.plus(30, ChronoUnit.DAYS));
         try {
             (inWorkspaceSlot
                     ? concurrencyLimiter.run(workspaceId, FreeFormSqlConcurrencyLimiter.Pool.PUBLIC,

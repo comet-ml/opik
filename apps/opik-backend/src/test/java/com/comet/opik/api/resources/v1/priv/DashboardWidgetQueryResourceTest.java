@@ -506,6 +506,18 @@ class DashboardWidgetQueryResourceTest {
     }
 
     @Test
+    @DisplayName("a query dividing by the date range's width is accepted on save, as every run has a non-empty range")
+    void saveDashboardQuery__whenDividingByWindowWidth__thenCreated() {
+        var sql = "SELECT toJSONString(map('bucket_seconds', toString(intDiv(604800,"
+                + " dateDiff('second', {{window_start}}, {{window_end}}))))) AS result FROM traces"
+                + " WHERE start_time >= {{window_start}} AND start_time <= {{window_end}} LIMIT 1";
+
+        try (var response = callSaveDashboardQuery(sql, projectIdA, API_KEY_A, WORKSPACE_NAME_A)) {
+            assertThat(response.getStatus()).isEqualTo(Response.Status.CREATED.getStatusCode());
+        }
+    }
+
+    @Test
     @DisplayName("a dashboard cannot carry SQL in an Ollie chart, or reference a query that was not saved")
     void createDashboard__whenChartCarriesSqlOrUnknownQuery__thenUnprocessable() {
         String widgetId = UUID.randomUUID().toString();
