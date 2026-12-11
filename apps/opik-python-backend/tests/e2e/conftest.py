@@ -86,7 +86,7 @@ def _anthropic_rejection_reason(api_key: str) -> str | None:
     gateway AuthenticationError several minutes into an optimization. Probing up
     front turns that into a provider choice made before any test runs.
 
-    Deliberately narrow, mirroring tests_end_to_end/e2e/core/llm-key-preflight.ts:
+    Deliberately narrow, mirroring the Playwright end-to-end suite's LLM key preflight:
     only an authoritative rejection counts, so a timeout or 5xx keeps the key
     rather than letting a flaky network silently switch providers.
     """
