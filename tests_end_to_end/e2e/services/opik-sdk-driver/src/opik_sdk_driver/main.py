@@ -12,6 +12,7 @@ from .routes import (
     metrics,
     projects,
     prompts,
+    reused_attachments,
     test_suites,
     threads,
     traces,
@@ -42,3 +43,4 @@ app.include_router(annotation_queues.router)
 app.include_router(threads.router)
 app.include_router(integrations.router)
 app.include_router(tracked_generators.router)
+app.include_router(reused_attachments.router)

@@ -1058,3 +1058,79 @@ class TrackedGeneratorResult(BaseModel):
 
 class TrackedGeneratorResponse(BaseModel):
     calls: list[TrackedGeneratorResult]
+
+
+class AttachmentFileSeed(BaseModel):
+    """One `opik.Attachment` the reused-list route is to build.
+
+    `text` is the file's whole content, carried as text rather than base64
+    because every assertion downstream is about WHICH files landed on which
+    observation, never about bytes — and a readable payload keeps a failure's
+    artifacts legible. `content_type` is always stated so the backend never has
+    to derive one; type derivation is `trace-attachments.spec.ts`'s subject, and
+    a route that left it implicit would make these two specs fail together for
+    reasons that have nothing to do with each other.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    file_name: str
+    content_type: str
+    text: str
+
+
+class ReusedAttachmentListRequest(BaseModel):
+    """One trace and two sibling spans fed from ONE caller-owned list (opik#10161).
+
+    The arrangement is fixed rather than caller-described: what it has to produce
+    is an aliasing chain in a specific order (trace takes the shared list, then a
+    span takes it and is updated AGAIN with a second list, then a sibling span
+    takes it), and a generic sequence builder would let a caller express orders
+    that prove nothing while reading as though they did.
+
+    `shared_files` is the list the caller reuses everywhere. `extra_files` is a
+    SEPARATE list handed to span A's second update — the growth that
+    `_update_attachments` used to `extend()` into the shared list, which is what
+    made it leak onto the trace and onto span B.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_name: str
+    # Also the tracked functions' names, and so how the caller addresses the
+    # trace and each span after the fact.
+    trace_name: str
+    span_a_name: str
+    span_b_name: str
+    shared_files: list[AttachmentFileSeed]
+    extra_files: list[AttachmentFileSeed]
+    workspace: str | None = None
+
+
+class ObservationAttachmentState(BaseModel):
+    """What one observation held in memory, and whether it held the caller's list.
+
+    Both facts exist only inside this process. `file_names` is the merge result
+    the SDK will upload; `is_caller_list` is the defect itself — pre-fix the
+    first update STORED the caller's list rather than copying it, so every later
+    update to this observation mutated the caller's list and, through it, every
+    other observation that had been handed the same one.
+    """
+
+    file_names: list[str]
+    is_caller_list: bool
+
+
+class ReusedAttachmentListResponse(BaseModel):
+    trace_id: str
+    span_a_id: str
+    span_b_id: str
+    # The caller's two lists as they stand AFTER every update. Pre-fix
+    # `shared_file_names` grew by one entry per later update; `extra_file_names`
+    # is the control, a list handed over exactly once and so never a candidate
+    # for growth either way.
+    shared_file_names: list[str]
+    extra_file_names: list[str]
+    trace_state: ObservationAttachmentState
+    span_a_state: ObservationAttachmentState
+    span_b_state: ObservationAttachmentState

@@ -88,6 +88,61 @@ export class TracePanelPage {
     return this.root.getByText(new RegExp(`^Spans\\s*\\(${n}\\)$`)).first();
   }
 
+  /**
+   * Wait until the span tree reports `expected` spans, remounting the panel if
+   * it has not.
+   *
+   * `waitForFullyLoaded` says the TRACE arrived, which is a different request
+   * from its span tree — so a spec that clicks a tree node straight afterwards
+   * can click before the tree has one. Waiting on the count closes that, but
+   * only most of the time: the panel passes its spans query no
+   * `refetchInterval`, so a read that comes back empty or fails is never asked
+   * again, and the tree reads `Spans (0)` for as long as the panel stays
+   * mounted. On a shared cloud workspace that read is behind a per-workspace
+   * rate limit on the spans listing (`getSpans:{workspaceId}`) which the
+   * browser, unlike `BackendClient`, does not retry — so several panel specs
+   * running together is exactly the burst that produces it. Observed on
+   * staging: a trace rendering its own rolled-up cost and token total beside an
+   * empty tree.
+   *
+   * Hence the reload: a remount is the only thing that re-issues the query. It
+   * loosens nothing — the assertion is still that the tree holds every span —
+   * and a tree that is genuinely short fails after the last attempt with the
+   * count it did report.
+   *
+   * Prefer this over `spansCountLabel(...)` directly in any spec that then
+   * selects a span; the bare locator is still there for a spec whose subject IS
+   * the count, where a reload would be hiding the thing under test.
+   */
+  async waitForSpanTree(
+    expected: number,
+    opts: { attempts?: number; perAttemptMs?: number } = {},
+  ): Promise<void> {
+    const attempts = opts.attempts ?? 3;
+    const perAttemptMs = opts.perAttemptMs ?? 30_000;
+    return test.step(`Wait for the span tree to report ${expected} spans`, async () => {
+      for (let attempt = 1; attempt < attempts; attempt += 1) {
+        try {
+          await this.spansCountLabel(expected).waitFor({
+            state: 'visible',
+            timeout: perAttemptMs,
+          });
+          return;
+        } catch {
+          await this.page.reload();
+          await this.waitForFullyLoaded();
+        }
+      }
+      // The last attempt asserts rather than retries, so the failure carries
+      // the locator and the message rather than a bare timeout from a catch.
+      await expect(
+        this.spansCountLabel(expected),
+        `the span tree must report ${expected} spans — after ${attempts} panel mounts this is ` +
+          `a span that never landed rather than a read that failed`,
+      ).toBeVisible({ timeout: perAttemptMs });
+    });
+  }
+
   /** A node in the span tree, keyed by the span/trace name. */
   spanTreeNode(name: string): Locator {
     return this.root.getByTestId(`trace-tree-node-${name}`);
@@ -297,6 +352,25 @@ export class TracePanelPage {
     return this.root.getByTestId('data-viewer-provider-model');
   }
 
+  /**
+   * The toolbar's Open-in-Playground action for the selected span.
+   *
+   * Conditional, and that is the whole reason it is here: the toolbar renders
+   * the button only when `canOpenSpanInPlayground` claims the selection, which
+   * needs the entity to be a span of type `llm` AND its input to parse as
+   * messages. So a caller asserts `toHaveCount(0)` as readily as
+   * `toBeVisible()`, and the absence is the interesting half — it is the door
+   * that closes for an OTel span the ingestion mapper retypes.
+   *
+   * Addressed by its `aria-label` rather than its text: the button renders an
+   * icon with the words only on a tooltip, so there is no accessible name to
+   * match on until it is hovered. Scoped to the panel, because the trace's own
+   * toolbar and the Logs page behind it are both on screen.
+   */
+  get openInPlaygroundButton(): Locator {
+    return this.root.getByRole('button', { name: 'Open in Playground' });
+  }
+
   /** Text within the panel — use to assert token usage / cost values render. */
   panelText(value: string | RegExp): Locator {
     return this.root.getByText(value);
@@ -415,7 +489,39 @@ export class TracePanelPage {
     });
   }
 
-  // --- Attachments ---
+  // --- Attachments (on the Details tab) ---
+
+  /** The Details tab trigger. */
+  get detailsTab(): Locator {
+    return this.root.getByRole('tab', { name: 'Details' });
+  }
+
+  /** The Details tab's panel — where `AttachmentsList` renders. */
+  get detailsTabPanel(): Locator {
+    return this.root.getByRole('tabpanel', { name: 'Details' });
+  }
+
+  /**
+   * Switches to the Details tab. Idempotent if already selected.
+   *
+   * Needed before anything on the Details tab is addressed, because Details is
+   * NOT always the tab the viewer opens on: `TraceDataViewer` defaults to
+   * Messages whenever `detectLLMMessages` claims the selected observation's
+   * input or output, and Radix mounts only the selected tab's content. So an
+   * observation whose payload happens to look like a conversation renders no
+   * Attachments section at all until this is called — which reads as "the
+   * attachments are missing" rather than "they are one tab over".
+   */
+  async openDetailsTab(): Promise<void> {
+    return test.step('Open the Details tab', async () => {
+      const trigger = this.detailsTab;
+      await trigger.waitFor({ state: 'visible', timeout: 30_000 });
+      if ((await trigger.getAttribute('aria-selected')) !== 'true') {
+        await trigger.click();
+      }
+      await this.detailsTabPanel.waitFor({ state: 'visible' });
+    });
+  }
 
   /**
    * The "Attachments" collapsible section header.
@@ -469,6 +575,22 @@ export class TracePanelPage {
     return this.root
       .locator('div.group')
       .filter({ has: this.page.locator(`a[download="${fileName}"]`) });
+  }
+
+  /**
+   * Every attachment tile the panel rendered, whatever media type each was
+   * classified as.
+   *
+   * The same `div.group` scope `attachmentTile` uses, narrowed by having a
+   * download link at all rather than one naming a particular file — so this is
+   * the whole block and not a sum of the tiles a caller thought to ask for.
+   * That distinction is the point: a caller checking only its own file names
+   * would pass over a panel that also rendered somebody else's attachment, and
+   * an attachment appearing on an observation it was never attached to is
+   * precisely the failure shape of a shared-list bug.
+   */
+  get attachmentTiles(): Locator {
+    return this.root.locator('div.group').filter({ has: this.page.locator('a[download]') });
   }
 
   /**
@@ -996,6 +1118,130 @@ export class TracePanelPage {
    */
   messageMarkdown(role: 'System' | 'User' | 'Assistant'): Locator {
     return this.messageBody(role).locator('.comet-markdown');
+  }
+
+  /**
+   * The body of the Nth turn carrying a role, zero-based and in DOM order.
+   *
+   * {@link messageBody} resolves EVERY turn with the role, which is one element
+   * for a single-turn trace and several for a conversation — a `messages` array
+   * may legitimately hold two consecutive `user` turns. A spec about such a
+   * trace has to say which turn it means rather than take `.first()`, and one
+   * about a single-turn trace should assert `messageBody(role)` has count 1
+   * before reading it.
+   */
+  messageBodyAt(role: 'System' | 'User' | 'Assistant', index: number): Locator {
+    return this.messageBody(role).nth(index);
+  }
+
+  /**
+   * What kind of block each slot of a turn rendered, in the order the mapper
+   * emitted them.
+   *
+   * The GenAI `parts` mapper's whole contract is per-part and ORDERED — text
+   * and reasoning as text, tool calls and anything it does not recognise as
+   * code, image and audio blobs as media — so the thing to assert is the
+   * sequence, not the presence of each kind somewhere in the turn. A mapper
+   * that emitted the right five blocks in the wrong order, or collapsed two
+   * parts into one block, satisfies every per-kind lookup and fails this.
+   *
+   * Classified from what each block CONTAINS rather than from its classes: the
+   * four block components (`PrettyLLMMessageTextBlock`, `CodeBlock`,
+   * `ImageBlock`, `AudioPlayerBlock`) carry no `data-testid` and only Tailwind
+   * utility classes, but each owns an element none of the others renders — the
+   * markdown container, the highlighted `<pre>`, an `<img>`, an `<audio>`. The
+   * order of the checks matters: a code block has no `.comet-markdown`, and an
+   * image tile's own chrome has no `<pre>`, so the four are disjoint.
+   *
+   * An unrecognised block comes back as `'unknown'` rather than being dropped,
+   * so a spec comparing the whole sequence sees a new block type appear instead
+   * of silently matching a shorter list.
+   */
+  async readMessageBlockKinds(
+    role: 'System' | 'User' | 'Assistant',
+    turnIndex = 0,
+  ): Promise<string[]> {
+    return test.step(`Read the block kinds of the ${role} turn #${turnIndex}`, async () => {
+      const body = this.messageBodyAt(role, turnIndex);
+      await body.waitFor({ state: 'visible' });
+      return body.evaluate((el) =>
+        Array.from(el.children).map((child) => {
+          if (child.querySelector('pre.static-code-highlight')) return 'code';
+          if (child.querySelector('img')) return 'image';
+          if (child.querySelector('audio')) return 'audio';
+          if (child.querySelector('.comet-markdown')) return 'text';
+          return 'unknown';
+        }),
+      );
+    });
+  }
+
+  /**
+   * One code block inside a turn, addressed by the label its header renders.
+   *
+   * `PrettyLLMMessageCodeBlock` is the renderer for a GenAI `tool_call` (header
+   * = the tool's own `name`), a `tool_call_response` (header = "Tool result")
+   * and any part type the mapper does not recognise (header = the part's own
+   * `type`) — so the label is the one thing that says WHICH part produced a
+   * given block, and a spec asserting a tool call rendered as code has to pin
+   * it rather than matching whichever code block came first.
+   *
+   * Both selectors are CSS because the component has no testid and no
+   * accessible name, and these specs run against a pre-built deployment where
+   * an attribute added beside them would not exist — the same constraint
+   * `attachmentTile` documents. Neither is cosmetic: `static-code-highlight` is
+   * the class the highlighter's own stylesheet keys on, and the
+   * `> div > pre` chain is what makes the match the block ROOT rather than an
+   * ancestor of it. Callers assert a count, so a structural change fails loudly
+   * instead of silently widening the scope.
+   */
+  messageCodeBlock(
+    role: 'System' | 'User' | 'Assistant',
+    label: string,
+    turnIndex = 0,
+  ): Locator {
+    return this.messageBodyAt(role, turnIndex)
+      .locator('div:has(> div > pre.static-code-highlight)')
+      .filter({
+        has: this.page
+          .locator('div.text-xs.text-muted-foreground')
+          // Anchored and exact: a `hasText: 'get_weather'` header filter also
+          // matches a block labelled `get_weather_v2`.
+          .filter({ hasText: new RegExp(`^\\s*${escapeForRegExp(label)}\\s*$`) }),
+      });
+  }
+
+  /**
+   * The code one labelled block renders, as the `<pre>` the highlighter built.
+   *
+   * Read through `toContainText`, never `toHaveText`: the highlighter splits
+   * the JSON into one `<span>` per token and one `<div>` per line, so the
+   * element's text is the source with its newlines collapsed away.
+   */
+  messageCodeBlockBody(
+    role: 'System' | 'User' | 'Assistant',
+    label: string,
+    turnIndex = 0,
+  ): Locator {
+    return this.messageCodeBlock(role, label, turnIndex).locator('pre.static-code-highlight');
+  }
+
+  /**
+   * Every image a turn rendered, as the `<img>` elements themselves.
+   *
+   * `AttachmentThumbnail` renders an `<img>` for media it classified as an
+   * image and a lucide icon for everything else, and the two never coexist — so
+   * the element's presence is what says a GenAI `blob` part with
+   * `modality: image` became an image rather than a JSON code block, and its
+   * `src` is what says the bytes that were logged are the bytes on screen.
+   *
+   * Deliberately not addressed by accessible name: an `<img>`'s name is its
+   * `alt`, which `MediaProvider.resolveMedia` rewrites to whatever
+   * `useUnifiedMedia` named the payload's base64 blob — a different subsystem's
+   * naming, which a spec about the GenAI mapper should not pin.
+   */
+  messageImages(role: 'System' | 'User' | 'Assistant', turnIndex = 0): Locator {
+    return this.messageBodyAt(role, turnIndex).locator('img');
   }
 
   /** Locator for the Feedback scores tab inside the panel. */

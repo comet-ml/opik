@@ -1,4 +1,4 @@
-import { test as baseTest } from './environment-split-thread.fixture';
+import { test as baseTest } from './gemini-chat-stub.fixture';
 import { shouldLeaveArtifacts } from '../core/artifacts';
 import { uuid7, type ProjectRef } from '../core/backend';
 
@@ -84,4 +84,4 @@ export const test = baseTest.extend<ProjectLeaderboardExperimentsFixtures>({
   },
 });
 
-export { expect } from './environment-split-thread.fixture';
+export { expect } from './gemini-chat-stub.fixture';

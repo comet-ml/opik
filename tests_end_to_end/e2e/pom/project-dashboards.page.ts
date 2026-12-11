@@ -1,6 +1,7 @@
 import type { Page, Locator, Response } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 import { loadEnvConfig } from '../config/env.config';
+import { bulkDeleteButton, bulkDeleteSelected, selectRows } from './dashboards-table';
 
 /** The dashboard the backend seeds in every project, as the list names it. */
 export const DEFAULT_PROJECT_VIEW_NAME = 'Project overview';
@@ -202,6 +203,27 @@ export class ProjectDashboardsPage {
     });
   }
 
+  /**
+   * Ticks the named rows' selection checkboxes.
+   *
+   * The same shared `DashboardsTable` the workspace list renders, which is why
+   * the mechanics live in `dashboards-table.ts` rather than being written once
+   * here and once there.
+   */
+  async selectRows(names: string[]): Promise<void> {
+    await selectRows(this.page, (name) => this.row(name), names);
+  }
+
+  /** Deletes the current selection through the toolbar control and its dialog. */
+  async bulkDeleteSelected(): Promise<void> {
+    await bulkDeleteSelected(this.page);
+  }
+
+  /** The toolbar's bulk-delete control, for asserting it is disabled with no selection. */
+  get bulkDeleteControl(): Locator {
+    return bulkDeleteButton(this.page);
+  }
+
   /** Deletes a dashboard through its row menu and the confirmation. */
   async deleteFromList(name: string): Promise<void> {
     return test.step(`Delete "${name}"`, async () => {
@@ -335,6 +357,113 @@ export class ProjectDashboardsPage {
       }
       return values;
     });
+  }
+
+  /**
+   * Adds an Experiments Leaderboard widget to the open dashboard's "At a
+   * glance" section, ranked on one feedback score, highest first.
+   *
+   * Three things are asserted rather than assumed as the panel is filled,
+   * because each would otherwise leave a widget reading something else and the
+   * caller none the wiser:
+   *
+   * - the ranking metric the editor offers for `scoreName` exists at all. The
+   *   options come from `useExperimentsFeedbackScores`, which reads the score
+   *   NAMES the project's experiments carry — so a seed whose rollups have not
+   *   landed yet offers only "No ranking", and a widget added then would rank
+   *   on nothing and still render three rows in creation order.
+   * - the select really holds it afterwards.
+   * - "High first" is the direction in force. It is also the component's
+   *   default (`rankingDirection ?? true`), which is exactly why it is read
+   *   back: a default that silently flipped would reverse every ranking
+   *   assertion while leaving the test passing on the shape.
+   *
+   * Picking a ranking metric is enough to make the score's own column render:
+   * `ExperimentsLeaderboardWidget` appends `rankingMetric` to the score columns
+   * when the Columns section has not selected it. So this does not tick the
+   * column separately — doing so would assert the same thing twice and couple
+   * the POM to the Columns list's internals.
+   */
+  async addExperimentsLeaderboardWidget(scoreName: string): Promise<void> {
+    return test.step(`Add an Experiments Leaderboard ranked on "${scoreName}"`, async () => {
+      await this.sectionTitle('At a glance').getByRole('button', { name: 'Add widget' }).click();
+      const panel = this.page.getByRole('dialog');
+      await panel.getByRole('button', { name: 'Experiments Leaderboard', exact: true }).click();
+
+      // The label the ranking options carry is the score name plus the " (avg)"
+      // suffix `getScoreDisplayName` adds for a feedback score, which is also
+      // the header the rendered column gets.
+      const optionLabel = `${scoreName} (avg)`;
+      const control = panel.getByLabel('Ranking metric');
+      await expect(control, 'exactly one Ranking metric control').toHaveCount(1);
+      await control.click();
+      const popover = this.page.locator('[data-radix-popper-content-wrapper]');
+      await popover.waitFor({ state: 'visible' });
+      const option = popover.getByRole('option', { name: optionLabel, exact: true });
+      await expect(
+        option,
+        `the editor offers "${optionLabel}" as a ranking metric — it only does once the ` +
+          "project's experiments report that score, so this is also the proof the seed landed",
+      ).toHaveCount(1);
+      await option.click();
+      await popover.waitFor({ state: 'hidden' });
+      await expect(control, 'the ranking metric control holds the score').toContainText(optionLabel);
+      await expect(
+        panel.locator('[aria-label="High first"]'),
+        'the ranking runs highest-first',
+      ).toHaveAttribute('data-state', 'on');
+
+      await panel.getByRole('button', { name: 'Add widget', exact: true }).click();
+      await panel.waitFor({ state: 'hidden' });
+    });
+  }
+
+  /**
+   * The rendered Experiments Leaderboard widget.
+   *
+   * Addressed by the title `calculateTitle` generates for the widget type
+   * ("Experiment leaderboard", singular) within the shared `dashboard-widget`
+   * test id, so it cannot be confused with a neighbouring stats card: a widget
+   * is a repeated, unlabelled container with no role of its own, which is what
+   * the test id is there for.
+   */
+  leaderboardWidget(): Locator {
+    return this.page
+      .getByTestId('dashboard-widget')
+      .filter({ has: this.page.getByText('Experiment leaderboard', { exact: true }) });
+  }
+
+  /**
+   * The experiment ids of the leaderboard's rows, in the order they render.
+   *
+   * By id rather than by name, and in DOM order rather than sorted: the claim a
+   * ranking test makes is about WHICH experiment is in WHICH position, and a
+   * comparison of names could be satisfied by two experiments that happened to
+   * share one. The shared `DataTable` stamps `data-row-id` from `getRowId`,
+   * which for this widget is the experiment's own id.
+   */
+  async leaderboardRowIds(): Promise<string[]> {
+    return test.step('Read the leaderboard rows in render order', async () => {
+      return this.leaderboardWidget()
+        .locator('tr[data-row-id]')
+        .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-row-id') ?? ''));
+    });
+  }
+
+  /**
+   * One leaderboard cell, addressed by the row's experiment id and the column.
+   *
+   * `data-cell-id` is `<rowId>_<columnId>`, and a feedback-score column's id is
+   * `feedback_scores_<scoreName>` — note the UNDERSCORE: the table's column id
+   * is the score column id with its dot replaced, so building this from
+   * `feedback_scores.<name>` matches nothing. Addressing cells this way rather
+   * than by position is what survives the column reordering this table supports
+   * and persists per user.
+   */
+  leaderboardCell(experimentId: string, columnId: string): Locator {
+    return this.leaderboardWidget().locator(
+      `td[data-cell-id="${experimentId}_${columnId}"]`,
+    );
   }
 
   /**
