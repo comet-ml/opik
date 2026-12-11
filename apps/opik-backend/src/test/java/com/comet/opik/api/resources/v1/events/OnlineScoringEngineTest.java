@@ -2,6 +2,7 @@ package com.comet.opik.api.resources.v1.events;
 
 import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
+import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.LogItem.LogLevel;
 import com.comet.opik.api.PromptType;
 import com.comet.opik.api.ScoreSource;
@@ -152,6 +153,50 @@ class OnlineScoringEngineTest {
             }
             """
             .formatted(MESSAGE_TO_TEST).trim();
+
+    private static final String CORDIAL_SYSTEM_PROMPT_WITH_OUTPUT_FORMAT = """
+            You're a helpful AI, be cordial.
+
+            IMPORTANT:
+            You must respond with ONLY a single valid JSON object that conforms to the structure of the example below.
+            Pay attention to the field names and data types (boolean, integer, double).
+            Do NOT include any other text, explanation, or markdown formatting.
+            The JSON object should look like this:
+            {
+              "Relevance" : {
+                "score" : 1,
+                "reason" : "A brief explanation for the score."
+              },
+              "Conciseness" : {
+                "score" : 1.0,
+                "reason" : "A brief explanation for the score."
+              },
+              "Technical Accuracy" : {
+                "score" : true,
+                "reason" : "A brief explanation for the score."
+              }
+            }
+
+            Here are the descriptions for each field:
+            - Relevance: Relevance of the summary
+            - Conciseness: Conciseness of the summary
+            - Technical Accuracy: Technical accuracy of the summary""";
+
+    private static final String MEANING_MATCH_OUTPUT_FORMAT = """
+            IMPORTANT:
+            You must respond with ONLY a single valid JSON object that conforms to the structure of the example below.
+            Pay attention to the field names and data types (boolean, integer, double).
+            Do NOT include any other text, explanation, or markdown formatting.
+            The JSON object should look like this:
+            {
+              "Meaning Match" : {
+                "score" : true,
+                "reason" : "A brief explanation for the score."
+              }
+            }
+
+            Here are the descriptions for each field:
+            - Meaning Match: Whether the answer matches""";
 
     private static final String TRACE_THREAD_PROMPT = """
             Based on the given list of message exchanges between a user and an LLM, generate a JSON object to indicate whether the LAST `assistant` message is relevant to context in messages.
@@ -1090,7 +1135,7 @@ class OnlineScoringEngineTest {
                 .build();
 
         var request = OnlineScoringEngine.prepareThreadLlmRequest(evaluatorCode, List.of(trace),
-                new InstructionStrategy(), List.of());
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC), List.of());
 
         // Empty spans → enriched serializer omits the `spans` field via @JsonInclude(NON_NULL).
         // The substituted {{context}} JSON renders user/assistant entries from the trace but
@@ -1128,7 +1173,7 @@ class OnlineScoringEngineTest {
                 .build();
 
         var request = OnlineScoringEngine.prepareThreadLlmRequest(evaluatorCode, List.of(trace),
-                new InstructionStrategy(), List.of(spanLate, spanEarly));
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC), List.of(spanLate, spanEarly));
 
         var allText = request.messages().stream()
                 .map(Object::toString)
@@ -1158,30 +1203,53 @@ class OnlineScoringEngineTest {
     }
 
     @Test
-    @DisplayName("prepare LLM request with instruction strategy")
+    @DisplayName("prepare LLM request with instruction strategy adds the output format to the system message")
     void testPrepareLlmRequestWithInstructionStrategy() {
         var evaluatorCode = JsonUtils.readValue(TEST_EVALUATOR, LlmAsJudgeCode.class);
         var trace = createTrace(generator.generate(), generator.generate());
+        var renderedMessages = OnlineScoringEngine.renderTraceMessages(
+                evaluatorCode, trace, PromptType.MUSTACHE, List.of(), null);
 
         var request = OnlineScoringEngine.prepareLlmRequest(
-                evaluatorCode, trace, new InstructionStrategy(), List.of());
+                evaluatorCode, trace, InstructionStrategy.forProvider(LlmProvider.ANTHROPIC), List.of());
 
         assertThat(request.responseFormat()).isNull();
+        assertThat(request.messages()).containsExactly(
+                renderedMessages.getFirst(),
+                SystemMessage.from(CORDIAL_SYSTEM_PROMPT_WITH_OUTPUT_FORMAT));
+    }
 
-        var messages = request.messages();
-        assertThat(messages).hasSize(2);
+    @Test
+    @DisplayName("prepare LLM request with instruction strategy on a custom provider adds a system message with the output format when the rule has none")
+    void testPrepareLlmRequestWithInstructionStrategyOnCustomProviderWhenRuleHasNoSystemMessage() {
+        var evaluatorCode = JsonUtils.readValue(TEST_EVALUATOR_SINGLE_SCORE, LlmAsJudgeCode.class);
+        var trace = createTrace(generator.generate(), generator.generate());
+        var renderedMessages = OnlineScoringEngine.renderTraceMessages(
+                evaluatorCode, trace, PromptType.MUSTACHE, List.of(), null);
 
-        var lastMessage = messages.get(1);
-        assertThat(lastMessage).isInstanceOf(UserMessage.class);
+        var request = OnlineScoringEngine.prepareLlmRequest(
+                evaluatorCode, trace, InstructionStrategy.forProvider(LlmProvider.CUSTOM_LLM), List.of());
 
-        var userMessage = (UserMessage) lastMessage;
-        assertThat(userMessage.singleText()).contains("IMPORTANT:");
-        assertThat(userMessage.singleText()).contains("You must respond with ONLY a single valid JSON object");
+        assertThat(request.messages()).containsExactly(
+                SystemMessage.from(MEANING_MATCH_OUTPUT_FORMAT),
+                renderedMessages.getFirst());
+    }
 
-        // Verify original content is preserved
-        assertThat(userMessage.singleText()).contains("Summary: " + SUMMARY_STR);
-        assertThat(userMessage.singleText()).contains("Instruction: " + OUTPUT_STR);
-        assertThat(userMessage.singleText()).contains("Literal: some literal value");
+    @ParameterizedTest
+    @EnumSource(value = LlmProvider.class, names = "CUSTOM_LLM", mode = EnumSource.Mode.EXCLUDE)
+    @DisplayName("prepare LLM request with instruction strategy on other providers adds the output format to the user message when the rule has no system message")
+    void testPrepareLlmRequestWithInstructionStrategyOnOtherProvidersWhenRuleHasNoSystemMessage(LlmProvider provider) {
+        var evaluatorCode = JsonUtils.readValue(TEST_EVALUATOR_SINGLE_SCORE, LlmAsJudgeCode.class);
+        var trace = createTrace(generator.generate(), generator.generate());
+        var renderedMessages = OnlineScoringEngine.renderTraceMessages(
+                evaluatorCode, trace, PromptType.MUSTACHE, List.of(), null);
+
+        var request = OnlineScoringEngine.prepareLlmRequest(
+                evaluatorCode, trace, InstructionStrategy.forProvider(provider), List.of());
+
+        var renderedPrompt = ((UserMessage) renderedMessages.getFirst()).singleText();
+        assertThat(request.messages()).containsExactly(
+                UserMessage.from("%s\n\n%s".formatted(renderedPrompt, MEANING_MATCH_OUTPUT_FORMAT)));
     }
 
     @Test
@@ -1308,7 +1376,8 @@ class OnlineScoringEngineTest {
         var traceId = "trace-" + RandomStringUtils.secure().nextAlphanumeric(12);
         var structure = "{\"trace_id\":\"%s\",\"span_tree\":[]}".formatted(traceId);
 
-        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace, new InstructionStrategy(),
+        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
                 PromptType.MUSTACHE, List.of(), structure);
 
         var allText = request.messages().stream().map(Object::toString).collect(Collectors.joining("\n"));
@@ -1341,7 +1410,8 @@ class OnlineScoringEngineTest {
                 .startTime(java.time.Instant.now().plusMillis(1)).traceId(trace.id()).projectId(trace.projectId())
                 .build();
 
-        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace, new InstructionStrategy(),
+        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
                 List.of(span2, span1));
 
         // The {{mySpans}} variable substitution should be the JSON-serialized spans list (sorted
@@ -1450,7 +1520,8 @@ class OnlineScoringEngineTest {
                 .environment("audit-env")
                 .build();
 
-        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace, new InstructionStrategy(),
+        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
                 List.of(fatSpan));
 
         var allText = request.messages().stream()
@@ -1490,7 +1561,8 @@ class OnlineScoringEngineTest {
                 .build();
         var trace = createTrace(generator.generate(), generator.generate());
 
-        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace, new InstructionStrategy(),
+        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
                 List.of());
 
         var allText = request.messages().stream()
@@ -1526,7 +1598,8 @@ class OnlineScoringEngineTest {
                 .startTime(java.time.Instant.now()).traceId(trace.id()).projectId(trace.projectId())
                 .build();
 
-        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace, new InstructionStrategy(),
+        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
                 List.of(span));
 
         var allText = request.messages().stream()
@@ -1558,7 +1631,8 @@ class OnlineScoringEngineTest {
                 .startTime(java.time.Instant.now()).traceId(trace.id()).projectId(trace.projectId())
                 .build();
 
-        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace, new InstructionStrategy(),
+        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
                 List.of(span));
 
         var allText = request.messages().stream()
@@ -1578,7 +1652,8 @@ class OnlineScoringEngineTest {
                 .startTime(java.time.Instant.now()).traceId(trace.id()).projectId(trace.projectId())
                 .build();
 
-        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace, new InstructionStrategy(),
+        var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
                 List.of(span));
 
         // Template variables don't include the "spans" sentinel, so the span shouldn't appear
@@ -2351,30 +2426,21 @@ class OnlineScoringEngineTest {
     }
 
     @Test
-    @DisplayName("prepare span LLM request with instruction strategy")
+    @DisplayName("prepare span LLM request with instruction strategy adds the output format to the system message")
     void testPrepareSpanLlmRequestWithInstructionStrategy() {
         var evaluatorCode = JsonUtils.readValue(TEST_EVALUATOR,
                 AutomationRuleEvaluatorSpanLlmAsJudge.SpanLlmAsJudgeCode.class);
         var span = createSpan(generator.generate(), generator.generate());
+        var renderedMessages = OnlineScoringEngine.renderMessages(
+                evaluatorCode.messages(), evaluatorCode.variables(), span);
 
-        var request = OnlineScoringEngine.prepareSpanLlmRequest(evaluatorCode, span, new InstructionStrategy());
+        var request = OnlineScoringEngine.prepareSpanLlmRequest(evaluatorCode, span,
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC));
 
         assertThat(request.responseFormat()).isNull();
-
-        var messages = request.messages();
-        assertThat(messages).hasSize(2);
-
-        var lastMessage = messages.get(1);
-        assertThat(lastMessage).isInstanceOf(UserMessage.class);
-
-        var userMessage = (UserMessage) lastMessage;
-        assertThat(userMessage.singleText()).contains("IMPORTANT:");
-        assertThat(userMessage.singleText()).contains("You must respond with ONLY a single valid JSON object");
-
-        // Verify original content is preserved
-        assertThat(userMessage.singleText()).contains("Summary: " + SUMMARY_STR);
-        assertThat(userMessage.singleText()).contains("Instruction: " + OUTPUT_STR);
-        assertThat(userMessage.singleText()).contains("Literal: some literal value");
+        assertThat(request.messages()).containsExactly(
+                renderedMessages.getFirst(),
+                SystemMessage.from(CORDIAL_SYSTEM_PROMPT_WITH_OUTPUT_FORMAT));
     }
 
     @Test
@@ -2420,7 +2486,8 @@ class OnlineScoringEngineTest {
         var spanRef = "span-" + RandomStringUtils.secure().nextAlphanumeric(12);
         var structure = "{\"span_id\":\"%s\",\"attachments\":[]}".formatted(spanRef);
 
-        var request = OnlineScoringEngine.prepareSpanLlmRequest(evaluatorCode, span, new InstructionStrategy(),
+        var request = OnlineScoringEngine.prepareSpanLlmRequest(evaluatorCode, span,
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
                 4_000, "drill hint", structure);
 
         var allText = request.messages().stream().map(Object::toString).collect(Collectors.joining("\n"));

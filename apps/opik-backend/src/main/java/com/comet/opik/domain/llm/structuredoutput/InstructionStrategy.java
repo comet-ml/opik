@@ -1,5 +1,6 @@
 package com.comet.opik.domain.llm.structuredoutput;
 
+import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchema;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -8,15 +9,20 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.Content;
+import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import lombok.AccessLevel;
 import lombok.NonNull;
+import lombok.RequiredArgsConstructor;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
+@RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 public class InstructionStrategy implements StructuredOutputStrategy {
 
     private static final ObjectMapper OBJECT_MAPPER = JsonUtils.getMapper();
@@ -31,6 +37,16 @@ public class InstructionStrategy implements StructuredOutputStrategy {
             Here are the descriptions for each field:
             %s""";
 
+    private final boolean alwaysInSystemMessage;
+
+    public static InstructionStrategy forProvider(@NonNull LlmProvider provider) {
+        // A custom provider is where users put a gateway in front of the judge model. Gateways that screen user
+        // messages for prompt injection, such as Bedrock Guardrails' prompt attack filter, block this instruction
+        // in a user message. Other providers keep it in the user message of a rule without a system message, so
+        // what existing rules send doesn't change.
+        return new InstructionStrategy(provider == LlmProvider.CUSTOM_LLM);
+    }
+
     @Override
     public ChatRequest.Builder apply(
             @NonNull ChatRequest.Builder chatRequestBuilder,
@@ -40,8 +56,28 @@ public class InstructionStrategy implements StructuredOutputStrategy {
             return chatRequestBuilder;
         }
 
-        String instruction = "\n\n"
-                + INSTRUCTION.formatted(generateJsonExample(schema), generateJsonDescriptions(schema));
+        var formattedInstruction = INSTRUCTION.formatted(generateJsonExample(schema),
+                generateJsonDescriptions(schema));
+        var lastSystemMessageIndex = IntStream.range(0, messages.size())
+                .map(index -> messages.size() - 1 - index)
+                .filter(index -> messages.get(index) instanceof SystemMessage)
+                .findFirst()
+                .orElse(-1);
+
+        // A rule with a system message keeps its instructions there, so the output format joins them.
+        if (lastSystemMessageIndex != -1 || alwaysInSystemMessage) {
+            var messagesWithInstruction = new ArrayList<>(messages);
+            if (lastSystemMessageIndex == -1) {
+                messagesWithInstruction.addFirst(SystemMessage.from(formattedInstruction));
+            } else {
+                var systemMessage = (SystemMessage) messages.get(lastSystemMessageIndex);
+                messagesWithInstruction.set(lastSystemMessageIndex,
+                        SystemMessage.from("%s\n\n%s".formatted(systemMessage.text(), formattedInstruction)));
+            }
+            return chatRequestBuilder.messages(messagesWithInstruction);
+        }
+
+        String instruction = "\n\n" + formattedInstruction;
 
         // Create a mutable copy to work with
         List<ChatMessage> modifiableMessages = new ArrayList<>(messages);
