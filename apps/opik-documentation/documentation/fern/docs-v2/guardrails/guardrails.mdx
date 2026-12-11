@@ -12,28 +12,41 @@ A **rule** is one check, configured. This page covers the five rule types Opik o
 You put PII, Topic, prompt injection, and custom classifier rules into a [policy](/guardrails/policies) in the Opik UI, and your application runs that policy by name. Configuration lives in Opik; your code only calls `validate`.
 
 <Frame>
-  <img src="/img/production/guardrails_results.gif" />
+  <img src="/img/guardrails/guardrails-traces.png" />
 </Frame>
 
 ## Quickstart
 
 Create a policy in the UI with the rules you want, then build a guardrail from it and validate your text. A failing check raises, so the protected path only continues when `validate` returns.
 
+The common place for a guardrail is the user's message, checked before it reaches your model. Check the model's response too when it could say something it should not:
+
 ```python wordWrap
 from opik.guardrails import Guardrail
 from opik import exceptions
 
-guardrail = Guardrail.from_stored_policies(names=["no-financial-advice"])
+input_guardrail = Guardrail.from_stored_policies(names=["input-checks"])
+output_guardrail = Guardrail.from_stored_policies(names=["no-financial-advice"])
 
-llm_response = "You should buy some NVIDIA stocks!"
+FALLBACK = "Sorry, I can't help with that here."
 
-try:
-    guardrail.validate(llm_response)
-except exceptions.GuardrailValidationFailed as e:
-    print(e)
+
+def answer(user_message: str) -> str:
+    try:
+        input_guardrail.validate(user_message)
+    except exceptions.GuardrailValidationFailed:
+        return FALLBACK
+
+    response = call_your_llm(user_message)
+
+    try:
+        output_guardrail.validate(response)
+    except exceptions.GuardrailValidationFailed:
+        return FALLBACK
+    return response
 ```
 
-The call is blocking, since the whole point is to stop your application before it returns a response you would not want a user to see.
+The call is blocking, since the whole point is to stop your application before the text reaches your model, or a response reaches the user.
 
 <Tip>
   See [Policies](/guardrails/policies) for creating a policy, combining several of them, and making one global so
@@ -143,10 +156,10 @@ for chunk in response:
 
 ## Working with the results
 
-When a guardrail fails on an LLM call, Opik adds the information to the trace automatically. You can filter the traces in your project down to those that failed a guardrail.
+Every `validate` call is logged as a guardrail span on the trace it protects, with each rule's verdict and score. Add the **Guardrails** column to your project's traces to see which ones passed or failed, and filter them down to those that failed a guardrail. Open a trace and select its guardrail span to see which rule failed.
 
 <Frame>
-  <img src="/img/production/guardrails_example.png" />
+  <img src="/img/guardrails/guardrail-span.png" />
 </Frame>
 
 To see how often each guardrail is failing over time, open the **Metrics** section of the project.
@@ -191,9 +204,8 @@ Each rule type has a matching class, taking the same settings the UI exposes:
 | PII | `PII` | `entities` (any of `PERSON`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `LOCATION`, `CREDIT_CARD`, `IBAN_CODE`, `IP_ADDRESS`, `URL`, `CRYPTO`, `MEDICAL_LICENSE` (US)) |
 | Topic | `Topic` | `restricted_topics`, `allowed_topics` |
 | Prompt injection | `PromptInjection` | none |
+| Custom classifier | `CustomClassifier` | `prompt` (a question for Opik's model) or `model_id` (a [fine-tuned model](/guardrails/custom-classifiers#fine-tune-a-model)), exactly one |
 | LLM judge | `LLMJudge` | `name`, `instructions`, `model` |
-
-A custom classifier rule has no class: add it to a [policy](/guardrails/policies).
 
 ### Upgrading from guards
 
@@ -206,7 +218,7 @@ Earlier SDK versions called rules _guards_ and ran PII, Topic, and prompt inject
 | `PII(blocked_entities=[...], threshold=..., language=...)` | `PII(entities=[...])` |
 | `Topic(restricted_topics=[...], allowed_topics=[...], threshold=...)` | `Topic(restricted_topics=[...], allowed_topics=[...])` |
 | `PromptInjection(threshold=...)` | `PromptInjection()` |
-| `CustomGuardrail(...)` | A [custom classifier](/guardrails/custom-classifiers) rule in a policy |
+| `CustomGuardrail(...)` | `CustomClassifier(prompt=...)`, or a [custom classifier](/guardrails/custom-classifiers) rule in a policy |
 
 `LLMJudge` takes the same arguments as before. `Guardrail.from_stored_policies(names=[...])` is unchanged.
 

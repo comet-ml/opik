@@ -3,6 +3,7 @@ from .topic import Topic
 from .pii import PII
 from .llm_judge import LLMJudge
 from .prompt_injection import PromptInjection
+from .custom_classifier import CustomClassifier
 
 __all__ = [
     "Rule",
@@ -11,4 +12,5 @@ __all__ = [
     "PII",
     "LLMJudge",
     "PromptInjection",
+    "CustomClassifier",
 ]
