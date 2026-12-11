@@ -1,0 +1,136 @@
+---
+headline: Sessions
+og:description: See the shape of every coding-agent session at a glance, the
+  tasks it held and the route it took through exploring, implementing,
+  validating and discussing, and spot the habits that make the same work cost
+  more.
+og:site_name: Opik Documentation
+og:title: Sessions - Opik
+title: Sessions
+---
+
+Fix the configuration, trim the unused skills and MCP servers, and there is still a large gap between what two developers spend. Same model, same repository, same tools, and one session costs several times the other. What's left is **how** each developer works with the agent, and that is the hardest cost to see. A transcript holds hundreds of turns, far more than anyone can read, let alone compare.
+
+The **Sessions** page turns each session into a picture. Think of a sleep tracker: you don't read a night of sensor data, you glance at the shape — this much deep sleep, this much light, awake twice — and understand it in seconds. Cost Intelligence does the same for a coding session. It finds the tasks the session worked on and the phases it moved through, and draws them as a route from the first prompt to the last.
+
+<Frame>
+  <img src="/img/v2/cost-intelligence/session_narrative.png" alt="The session narrative of a three-task session, two incident tickets and a postmortem: subagent runs, and numbered chapters moving between the Explore, Implement, Validate and Discuss lanes, with one red Repair chapter" />
+</Frame>
+
+<Note>
+  **Session analysis requires content capture.** Tasks, kinds, outcomes,
+  timelines, summaries and transcripts all come from reading the session, so
+  they only work with [content capture](/cost-intelligence/data-privacy-security#the-content-capture-control)
+  turned on. Without it, a session still shows its tokens, model, agent and
+  timing, and its analysis reads **Skipped**. Sessions from before content
+  capture was turned on are never analysed.
+</Note>
+
+## A session has a shape
+
+Every session is built from three pieces:
+
+- **A turn** is one exchange: the developer asks for something, the agent works on it and answers.
+- **A chapter** is a run of consecutive turns doing one kind of work, such as exploring the code or validating a change.
+- **A task** is everything done toward one goal, such as one ticket. Every turn belongs to exactly one chapter, and every chapter to exactly one task.
+
+The chart above reads left to right, one turn at a time. Tasks run across the top. Below them, each chapter sits in one of four lanes:
+
+| Phase | What the agent is doing |
+| --- | --- |
+| **Explore** | Reading, searching and investigating, gathering facts before deciding |
+| **Implement** | Writing or editing code, configuration or docs |
+| **Validate** | Running tests, builds, linters or type checks to confirm the change works |
+| **Discuss** | Agreeing the approach and scope with the developer, talking about the work rather than doing it |
+
+A **Repair** chapter is implementation in a particular mood: the agent fixing something broken, or something it got wrong. It is drawn in red in the **Implement** lane, so a session that keeps fixing its own work stands out immediately. Each lane also shows how many chapters it holds and its share of the session's tokens.
+
+Unlike sleep, a coding session has a destination. The shape tells you how it got there.
+
+## What the shape tells you
+
+Once you've seen a few sessions, the shapes start to read on their own:
+
+- **A long Explore lane** often means the agent didn't have the context it needed and had to rediscover the codebase. A `CLAUDE.md` or `AGENTS.md` that describes the project usually shortens it.
+- **More Validate than Implement** suggests something went wrong upstream: the change was not right first time, and the tests kept catching it.
+- **Red Repair chapters in a row** mean the agent was fixing its own work, paying again for a change it had already made once.
+- **Discuss before Implement** is usually a good sign: the developer and the agent agreed the approach before any code was written. It is one of the habits the [AI fluency](/cost-intelligence/ai-fluency) score rewards.
+- **Several unrelated tasks in one session** means every task paid to carry the context of the ones before it. Starting a fresh session for a new goal is often the cheapest change a developer can make.
+
+## Find the sessions worth opening
+
+**Sessions**, under **Overview** in the sidebar, lists every coding-agent session in the selected period: 1, 7, 30 or 90 days. Each row carries a one-line summary of what the session did and the kinds of work it held, so you can scan a week of sessions without opening any of them.
+
+<Frame>
+  <img src="/img/v2/cost-intelligence/sessions_list.png" alt="The sessions list: each session's kinds of work, last activity, turns, engineer, analysis status and one-line summary, with filters for user, duration and tokens" />
+</Frame>
+
+Filter by engineer, agent, kind of work, duration, tokens or turns, and sort by tokens or duration to bring the expensive sessions to the top. Choose what each row shows with **Columns**. The **Logs** tab switches to the raw records behind the sessions, as Opik logged them, without any analysis.
+
+The **Analysis** column shows where each session stands:
+
+| Status | What it means |
+| --- | --- |
+| **Not started** | The session has not been analysed yet |
+| **Running** | Analysis is in progress |
+| **Ready** | Analysis is complete |
+| **Partial** | The session continued after it was analysed, so the results cover only part of it |
+| **Skipped** | There was nothing to analyse: content capture was off, or the session had no developer turns |
+| **Failed** | Analysis did not finish. Open the session to try again |
+
+The **Sessions** page is visible to workspace admins.
+
+## Open a session
+
+A session's page leads with who ran it, which agent, when, and a one-line summary. Five figures follow: total tokens, the main model, how many subagents ran, how many tasks the session held, and how many turns a skill drove.
+
+Then comes the **Session narrative**, the chart at the top of this page. Beyond the tasks and phase lanes, it shows when subagents ran, which turns a skill drove, and markers for commits, pushes, pull requests and errors. Hover over a task to see its kind, its outcome, its summary and how its tokens split across phases. Hover over a chapter to see what it did. When the picture raises a question, select any point to open the transcript at that turn, or select **Read transcript** to read the whole conversation.
+
+## Tasks, kinds and outcomes
+
+A task is one goal. Setting up, investigating, debugging, fixing a failed test and checking the result all belong to the task they serve. A new task starts only when the developer brings a new goal, such as another ticket or pull request, an unrelated bug, or a different part of the code. A task can be linked to the [tickets](/cost-intelligence/tickets) it worked on, which is how spend per ticket is worked out.
+
+Each task gets a kind, judged from what the developer first asked for:
+
+| Kind | What it covers |
+| --- | --- |
+| **Feature** | New behaviour, refactoring, tests or repository configuration |
+| **Debugging** | Fixing something the developer reported as broken, or diagnosing an error |
+| **Code review** | Reviewing someone else's pull request, branch or diff |
+| **Automation** | Scheduled or looped work, and every task in a headless session such as `claude -p` |
+| **Other** | Questions about code, docs or tickets, first-time setup, and greetings |
+
+And an outcome, judged from the developer's side by how the task ended:
+
+| Outcome | What it means |
+| --- | --- |
+| **Completed** | The developer got what they asked for, and showed it: they committed, pushed, moved on or said thanks |
+| **Abandoned** | The developer left without getting it, for example by correcting the agent at the end, saying "stop" or "I'll do it myself", or interrupting it |
+| **Unclear** | The session doesn't show how the task ended, for example because the agent's last reply was waiting for a go-ahead |
+
+**Completed** means finished, not correct. A commit, push or pull request always counts as completed.
+
+## When a session is analysed
+
+The session that matters most is often the one still in progress, so analysis keeps up with it. A session is analysed once it has been idle for 3 hours, and at the latest a day after it started; you can also select **Analyze session now** to run it straight away. A session that continues after it was analysed shows **Partial**; select **Re-run analysis** to include the rest. Only sessions from the last 14 days are analysed on their own. An older session stays **Not started** until you analyse it by hand.
+
+A language model reads the session to find its tasks and chapters, so the result is close but not exact. The known weakness is splitting too little: two goals in a row are sometimes read as one task.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card
+    title="Tickets"
+    icon="fa-regular fa-ticket"
+    href="/cost-intelligence/tickets"
+  >
+    Roll the same tasks up into what each ticket cost.
+  </Card>
+  <Card
+    title="AI fluency"
+    icon="fa-regular fa-graduation-cap"
+    href="/cost-intelligence/ai-fluency"
+  >
+    How well your engineers get value from their agents, across the whole organization.
+  </Card>
+</CardGroup>
