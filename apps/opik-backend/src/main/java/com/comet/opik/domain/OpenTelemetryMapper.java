@@ -101,9 +101,15 @@ public class OpenTelemetryMapper {
             // treat it as a root span.
             boolean parentIsTraceId = !otelParentSpanId.isEmpty()
                     && otelParentSpanId.equals(otelSpan.getTraceId());
-            opikParentSpanId = (otelParentSpanId.isEmpty() || parentIsTraceId)
+            // The parent id comes from the client and can name the span itself: such a span is a root span too
+            boolean parentIsItself = otelParentSpanId.equals(otelSpanId);
+            opikParentSpanId = (otelParentSpanId.isEmpty() || parentIsTraceId || parentIsItself)
                     ? null
                     : convertOtelIdToUUIDv7(otelParentSpanId.toByteArray(), traceTimestamp);
+        }
+        // Likewise for opik.parent_span_id naming the span's own opik.span_id
+        if (opikSpanId.equals(opikParentSpanId)) {
+            opikParentSpanId = null;
         }
 
         var spanBuilder = com.comet.opik.api.Span.builder()

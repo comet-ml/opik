@@ -16,7 +16,7 @@ import java.util.UUID;
  * How the OpenTelemetry spans of a batch link to their parents in the same batch. agentgateway sets
  * {@code opik.project_name} and {@code opik.trace_id} on the request span only, not on its upstream-call child span,
  * so a child takes the project and the Opik trace of its ancestors. Parent ids come from the client and can form
- * cycles: every walk is bounded.
+ * cycles: every walk is bounded and a span is never linked to itself.
  * <p>
  * An instance holds the links of one project's spans, computed once when a span sets {@code opik.trace_id} or
  * {@code opik.span_id}: such a span moves to another trace or takes another id, so its children must follow it. The
@@ -129,7 +129,7 @@ final class OpenTelemetrySpanLinker {
             var parentKey = SpanKey.parentOf(span);
             if (span.opikIds().traceId() == null && parentKey != null) {
                 var parentIndex = indexBySpanKey.get(parentKey);
-                if (parentIndex != null) {
+                if (parentIndex != null && parentIndex != i) {
                     parentIndexes[i] = parentIndex;
                 }
             }
@@ -221,6 +221,10 @@ final class OpenTelemetrySpanLinker {
             }
             var parent = linked.get(parentIndex);
             var span = linked.get(index);
+            // Two spans can share an opik.span_id; a span is never stored as its own parent
+            if (parent.id().equals(span.id())) {
+                continue;
+            }
             if (!parent.traceId().equals(span.traceId()) || !parent.id().equals(span.parentSpanId())) {
                 linked.set(index, span.toBuilder().traceId(parent.traceId()).parentSpanId(parent.id()).build());
             }
