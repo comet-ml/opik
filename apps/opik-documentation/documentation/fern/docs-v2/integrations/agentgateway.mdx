@@ -12,7 +12,7 @@ title: Observability for agentgateway with Opik
 Opik ingests these traces at its native OTLP endpoint, without a plugin or a collector. Each LLM call becomes an Opik trace with an `llm` span that shows the model, the provider, the token usage, the cost, and the latency. A child span shows the request that the gateway sent to the LLM provider. You can also capture the prompt and the response, and send the traces of each caller to its own project and thread.
 
 <Note>
-  This guide needs Opik 2.4.13 or later.
+  This guide needs Opik 2.4.18 or later.
 </Note>
 
 ## Account Setup
