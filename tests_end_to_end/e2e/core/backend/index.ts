@@ -34,6 +34,7 @@ export {
   type ProjectStatsRef,
   type ExperimentLifecycle,
   type ExperimentRefDetail,
+  type ExperimentScoreRollupRef,
   type OptimizationRef,
   type OptimizationPageRef,
   type StudioConfigSeed,

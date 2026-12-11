@@ -439,6 +439,27 @@ export interface ExperimentRefDetail {
 }
 
 /**
+ * One experiment as the LIST read projects it, with the feedback-score averages
+ * the list endpoint rolls up per experiment.
+ *
+ * A separate shape from {@link ExperimentRefDetail} rather than three more
+ * fields on it: that one is what five identity-only callers compare against by
+ * equality, and widening it would quietly change what each of those assertions
+ * means.
+ *
+ * `feedbackScores` is the server's own average per score name — the number the
+ * Experiments table and the dashboard's Experiments Leaderboard both render. It
+ * is `{}` for an experiment whose items carry no scores yet, which is a real
+ * answer and the reason a caller polls on the value rather than on presence.
+ */
+export interface ExperimentScoreRollupRef {
+  id: string;
+  name: string;
+  /** Average per score name, keyed as the server spells the name. */
+  feedbackScores: Record<string, number>;
+}
+
+/**
  * An experiment's lifecycle, read off `GET /v1/private/experiments/{id}`.
  *
  * `status` and `finishedAt` are the pair `/experiments/cancel` writes, and the
@@ -4478,6 +4499,51 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         name: e.name as string,
         datasetId: e.datasetId ? String(e.datasetId) : null,
       }));
+    },
+
+    /**
+     * `GET /v1/private/experiments?dataset_id=…` with each row's rolled-up
+     * feedback-score averages — the oracle for anything that RANKS experiments
+     * on a score.
+     *
+     * Separate from `listExperimentsForDataset` for the reason the shape is
+     * separate: the identity-only projection is compared by equality in several
+     * specs, and the averages are a different, eventually-consistent fact. An
+     * experiment's average appears only once its items' scores have been rolled
+     * up, so a caller polls this until the numbers it seeded are the numbers the
+     * server reports — and only then opens a browser. A leaderboard asserted
+     * against a rollup that had not landed yet would be asserting the order of
+     * an empty column.
+     *
+     * Scoped by dataset for the same reason: it keeps the set closed on a shared
+     * workspace, where an unscoped read sees only the first page of whatever the
+     * workspace already holds.
+     */
+    async listExperimentScoreAverages(args: {
+      datasetId: string;
+    }): Promise<ExperimentScoreRollupRef[]> {
+      const page = await opik.api.experiments.findExperiments({
+        datasetId: args.datasetId,
+        size: 500,
+      });
+      return (page.content ?? []).map((experiment) => {
+        const name = experiment.name;
+        if (typeof name !== 'string') {
+          throw new Error(
+            `listExperimentScoreAverages(${args.datasetId}): an experiment came back with no name`,
+          );
+        }
+        return {
+          id: String(experiment.id),
+          name,
+          // Built from the list the server sent rather than defaulted: a score
+          // whose rollup is absent must read as absent, so that a spec polling
+          // for a value cannot settle on a substituted zero.
+          feedbackScores: Object.fromEntries(
+            (experiment.feedbackScores ?? []).map((score) => [score.name, Number(score.value)]),
+          ),
+        };
+      });
     },
 
     async deleteExperiment(id: string): Promise<void> {

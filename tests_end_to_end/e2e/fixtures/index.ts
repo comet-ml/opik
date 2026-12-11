@@ -1,4 +1,4 @@
-export { test, expect } from './dataset-repick-files.fixture';
+export { test, expect } from './pinnable-workspace-dashboards.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -778,3 +778,21 @@ export type {
   DatasetRepickFilesRef,
   DatasetRepickFilesFixtures,
 } from './dataset-repick-files.fixture';
+export type {
+  BulkDeleteDashboardsRef,
+  BulkDeleteProjectViewsRef,
+  DashboardBulkDeleteFixtures,
+} from './dashboard-bulk-delete.fixture';
+export {
+  BULK_DELETE_SEED_COUNT,
+  BULK_DELETE_SELECTED_COUNT,
+} from './dashboard-bulk-delete.fixture';
+export type {
+  RankedExperimentRef,
+  RankedLeaderboardExperimentsRef,
+  RankedLeaderboardExperimentsFixtures,
+} from './ranked-leaderboard-experiments.fixture';
+export type {
+  PinnableWorkspaceDashboardsRef,
+  PinnableWorkspaceDashboardsFixtures,
+} from './pinnable-workspace-dashboards.fixture';
