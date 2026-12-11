@@ -68,15 +68,15 @@ const DataToJudgeField: React.FC<DataToJudgeFieldProps> = ({
             />
           </RuleEditorCard>
           <Description className="px-0.5">
-            {`The data of the ${scope} being scored, which changes with every ${scope}. Type `}
+            <span>{`The data of the ${scope} being scored, which changes with every ${scope}. Type`}</span>{" "}
             <Tag variant="green" className="px-1 align-top font-mono">
               {"{{"}
-            </Tag>
-            {" to insert variables, such as "}
+            </Tag>{" "}
+            <span>to insert variables, such as</span>{" "}
             <Tag variant="green" className="px-1 align-top font-mono">
               {exampleVariable}
             </Tag>
-            {". Keep instructions out of it: they go above."}
+            <span>. Keep instructions out of it: they go above.</span>
           </Description>
           <FormMessage />
           {errors.map((message) => (
