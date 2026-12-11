@@ -571,6 +571,15 @@ class OptimizationDAOImpl implements OptimizationDAO {
      * every optimization in scope: a project with ~2.2k runs read ~93M rows and took ~30 s for a 100-row page.
      * The tagged-cost project bounds are the exception and read the unpaged {@code optimization_scope}: a run's
      * tagged trace stored in another run's project must not depend on whether that run is on the same page.
+     *
+     * <p><b>{@code experiments_final}</b> filters on the bound id when there is one ({@code getById}). The
+     * {@code IN (SELECT id FROM optimization_final)} form is a subquery ClickHouse expands again at every one of
+     * the many references to this CTE, and it selects the same experiments: the outer select reads from
+     * {@code optimization_final}, so a run that does not exist still returns no row.
+     *
+     * <p>{@code join_algorithm = 'hash'}: the default lets ClickHouse pick {@code parallel_hash}, whose memory grows
+     * with {@code max_threads} rather than with the rows joined, and this statement has about twenty joins. A single
+     * hash table per join keeps the peak proportional to the data.
      */
     private static final String FIND = """
             WITH optimization_scope AS (
@@ -607,7 +616,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
                     type AS experiment_type
                 FROM experiments
                 WHERE workspace_id = :workspace_id
-                AND optimization_id IN (SELECT id FROM optimization_final)
+                <if(id)>AND optimization_id = :id<else>AND optimization_id IN (SELECT id FROM optimization_final)<endif>
                 ORDER BY id DESC, last_updated_at DESC
                 LIMIT 1 BY id
             ), experiment_items_final AS (
@@ -984,7 +993,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
             LEFT JOIN optimization_costs AS oc ON o.id = oc.optimization_id
             GROUP BY o.*
             ORDER BY o.id DESC
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', join_algorithm = 'hash'
             ;
             """;
 
