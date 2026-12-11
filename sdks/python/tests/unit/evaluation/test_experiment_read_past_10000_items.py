@@ -1,54 +1,24 @@
 """Evaluation paths that read an experiment back must read all of its items.
 
-``Experiment.get_items()`` stops at 10,000 items by default. The experiment is
-real here and only its HTTP call is faked, so the paged read runs as it does
-against a backend.
+``Experiment.get_items()`` stops at 10,000 items by default.
 """
 
 import json
-import types
-from typing import Any, Dict
 from unittest import mock
 
 from opik import evaluation
 from opik.api_objects import opik_client
 from opik.api_objects.dataset import dataset_item
-from opik.api_objects.experiment import experiment, experiments_client
+from opik.api_objects.experiment import experiment
 from opik.evaluation import rest_operations
 from opik.evaluation.engine import engine
 from opik.evaluation.metrics import score_result
 from opik.evaluation.resume import state
 
+from ...testlib import fake_compare_view
+
 # One past the 10,000 items get_items() returns by default.
 ITEMS_COUNT = 10_001
-
-
-class _CompareViewHttpClient:
-    """Serves the Compare view of an experiment whose every trial completed."""
-
-    def request(self, path: str, *, method: str, params: Dict[str, Any]) -> Any:
-        start = (params["page"] - 1) * params["size"]
-        content = [
-            {
-                "id": f"dataset-item-{index}",
-                "data": {"input": index},
-                "experiment_items": [
-                    {
-                        "id": f"experiment-item-{index}",
-                        "experiment_id": "experiment-id",
-                        "trace_id": f"trace-{index}",
-                        "dataset_item_id": f"dataset-item-{index}",
-                        "output": {"output": "done"},
-                        "feedback_scores": [{"name": "metric", "value": 1.0}],
-                    }
-                ],
-            }
-            for index in range(start, min(start + params["size"], ITEMS_COUNT))
-        ]
-        body = json.dumps({"content": content, "total": ITEMS_COUNT})
-        return types.SimpleNamespace(
-            status_code=200, content=body.encode("utf-8"), text=body, headers={}
-        )
 
 
 def _experiment() -> experiment.Experiment:
@@ -61,22 +31,10 @@ def _experiment() -> experiment.Experiment:
         "nb_samples": None,
         "requires_local_checkpoint": False,
     }
-    rest_client = mock.Mock()
-    rest_client._client_wrapper.httpx_client = _CompareViewHttpClient()
-    rest_client.datasets.get_dataset_by_identifier.return_value = types.SimpleNamespace(
-        id="dataset-id"
-    )
-    rest_client.experiments.get_experiment_by_id.return_value = types.SimpleNamespace(
-        name="experiment-name",
+    return fake_compare_view.experiment_served_by_compare_view(
+        ITEMS_COUNT,
+        feedback_scores=[{"name": "metric", "value": 1.0}],
         metadata={state.RESUME_METADATA_KEY: json.dumps(resume_state)},
-    )
-    return experiment.Experiment(
-        id="experiment-id",
-        name="experiment-name",
-        dataset_name="dataset-name",
-        rest_client=rest_client,
-        streamer=mock.Mock(),
-        experiments_client=experiments_client.ExperimentsClient(rest_client),
     )
 
 
