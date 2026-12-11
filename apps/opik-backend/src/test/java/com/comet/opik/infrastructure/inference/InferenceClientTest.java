@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure.inference;
 
 import com.comet.opik.TestConfigUtils;
+import com.comet.opik.api.resources.utils.LogCaptureUtils;
 import com.comet.opik.api.resources.utils.TestHttpClientUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.infrastructure.OpikConfiguration;
@@ -18,11 +19,13 @@ import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import jakarta.ws.rs.client.Client;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -32,12 +35,15 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -53,6 +59,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -902,6 +909,128 @@ class InferenceClientTest {
         assertThatThrownBy(() -> client.generate(generateRequest().toBuilder().maxTokens(4097).build(), later()))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(server.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void getJobWhenTokenFileSetSendsItsTokenInsteadOfTheCredential(@TempDir Path directory) throws IOException {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(jobView()));
+        var token = fakeToken();
+        var tokenFile = Files.writeString(directory.resolve("token"), token + "\n");
+
+        tokenFileClient(tokenFile, CREDENTIAL, Duration.ofMinutes(1)).getJob(JOB_ID, 0, false, later()).block();
+
+        assertThat(single(getRequestedFor(urlPathEqualTo(JOB_PATH))).getHeader("Authorization"))
+                .isEqualTo("Bearer " + token);
+    }
+
+    @Test
+    void getJobWhenTokenFileRotatedSendsTheNewToken(@TempDir Path directory) throws IOException {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(jobView()));
+        var oldToken = fakeToken();
+        var newToken = fakeToken();
+        var tokenFile = Files.writeString(directory.resolve("token"), oldToken);
+        var client = tokenFileClient(tokenFile, null, Duration.ZERO);
+
+        client.getJob(JOB_ID, 0, false, later()).block();
+        Files.writeString(tokenFile, newToken);
+        client.getJob(JOB_ID, 0, false, later()).block();
+
+        var actualHeaders = server.findAll(getRequestedFor(urlPathEqualTo(JOB_PATH))).stream()
+                .map(request -> request.getHeader("Authorization"))
+                .toList();
+        assertThat(actualHeaders).containsExactly("Bearer " + oldToken, "Bearer " + newToken);
+    }
+
+    @Test
+    void getJobWhenTokenFileReadWithinRefreshIntervalSendsTheCachedToken(@TempDir Path directory)
+            throws IOException {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(jobView()));
+        var token = fakeToken();
+        var tokenFile = Files.writeString(directory.resolve("token"), token);
+        var client = tokenFileClient(tokenFile, null, Duration.ofMinutes(1));
+
+        client.getJob(JOB_ID, 0, false, later()).block();
+        Files.writeString(tokenFile, fakeToken());
+        client.getJob(JOB_ID, 0, false, later()).block();
+
+        var actualHeaders = server.findAll(getRequestedFor(urlPathEqualTo(JOB_PATH))).stream()
+                .map(request -> request.getHeader("Authorization"))
+                .toList();
+        assertThat(actualHeaders).containsExactly("Bearer " + token, "Bearer " + token);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void getJobWhenTokenFileMissingOrEmptySendsTheCredential(boolean exists, @TempDir Path directory)
+            throws IOException {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(jobView()));
+        var tokenFile = directory.resolve("token");
+        if (exists) {
+            Files.writeString(tokenFile, " \n");
+        }
+
+        var logs = LogCaptureUtils.logEventsOf(() -> tokenFileClient(tokenFile, CREDENTIAL, Duration.ofMinutes(1))
+                .getJob(JOB_ID, 0, false, later()).block());
+
+        assertThat(single(getRequestedFor(urlPathEqualTo(JOB_PATH))).getHeader("Authorization"))
+                .isEqualTo("Bearer " + CREDENTIAL);
+        assertThat(logs).anySatisfy(line -> assertThat(line)
+                .startsWith("opik-inference token file unusable, sending inference.credential instead"));
+        assertThat(logs).noneSatisfy(line -> assertThat(line).contains(CREDENTIAL));
+    }
+
+    @Test
+    void getJobWhenTokenFileMissingAndNoCredentialFailsWithoutSending(@TempDir Path directory) {
+        var client = tokenFileClient(directory.resolve("token"), null, Duration.ofMinutes(1));
+
+        assertThatThrownBy(() -> client.getJob(JOB_ID, 0, false, later()).block())
+                .isExactlyInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("inference.tokenFile");
+        assertThat(server.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void getJobWhenTokenFileSetNeverLogsTheTokenOrPutsItInAnException(@TempDir Path directory) throws IOException {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(aResponse().withStatus(401)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"unauthorized\",\"message\":\"m\",\"retryable\":false}}")));
+        var token = fakeToken();
+        var tokenFile = Files.writeString(directory.resolve("token"), token);
+        var client = tokenFileClient(tokenFile, CREDENTIAL, Duration.ZERO);
+        var thrown = new AtomicReference<Throwable>();
+
+        var logs = LogCaptureUtils.logEventsOf(() -> {
+            thrown.set(catchThrowable(() -> client.getJob(JOB_ID, 0, false, later()).block()));
+            try {
+                Files.delete(tokenFile);
+            } catch (IOException exception) {
+                throw new UncheckedIOException(exception);
+            }
+            catchThrowable(() -> client.getJob(JOB_ID, 0, false, later()).block());
+        });
+
+        var actualHeaders = server.findAll(getRequestedFor(urlPathEqualTo(JOB_PATH))).stream()
+                .map(request -> request.getHeader("Authorization"))
+                .toList();
+        assertThat(actualHeaders).containsExactly("Bearer " + token, "Bearer " + CREDENTIAL);
+        assertThat(thrown.get()).isExactlyInstanceOf(InferenceException.class);
+        assertThat(ExceptionUtils.getStackTrace(thrown.get())).doesNotContain(token).doesNotContain(CREDENTIAL);
+        assertThat(logs).isNotEmpty().noneSatisfy(line -> assertThat(line).contains(token));
+        assertThat(logs).noneSatisfy(line -> assertThat(line).contains(CREDENTIAL));
+    }
+
+    /** Obviously fake: a real projected token is a signed JWT. */
+    private static String fakeToken() {
+        return "fake-sa-token-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+    }
+
+    private InferenceClient tokenFileClient(Path tokenFile, String credential, Duration refreshInterval) {
+        var config = config(Duration.ofSeconds(5), 1024 * 1024);
+        config.getInference().setCredential(credential);
+        config.getInference().setTokenFile(tokenFile.toString());
+        config.getInference().setTokenFileRefreshInterval(
+                io.dropwizard.util.Duration.milliseconds(refreshInterval.toMillis()));
+        return newClient(TestHttpClientUtils.client(), config);
     }
 
     private static Instant later() {

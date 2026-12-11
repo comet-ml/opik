@@ -2687,6 +2687,14 @@ inference:
   url: ${OPIK_INFERENCE_URL:-${AI_LABELS_INFERENCE_URL:-}}
   #  Description: opik-inference deployment credential, from a secret. Required with url. Never logged.
   credential: ${OPIK_INFERENCE_CREDENTIAL:-${AI_LABELS_INFERENCE_CREDENTIAL:-}}
+  #  Description: A file holding the bearer token instead, such as a Kubernetes projected ServiceAccount token. When
+  #  set, every call sends its content, and credential, when set, only while the file is missing or empty. Never logged
+  tokenFile: ${OPIK_INFERENCE_TOKEN_FILE:-}
+  #  Default: 1m
+  #  Description: How long a token read from tokenFile is used before the file is read again, since Kubernetes rotates
+  #  it; 0 reads it on every call. At most 1m, well inside the 2 minutes between Kubernetes rewriting the file (at 80% of
+  #  the token's lifetime) and the old token expiring, for the shortest lifetime it allows (10 minutes)
+  tokenFileRefreshInterval: ${OPIK_INFERENCE_TOKEN_FILE_REFRESH_INTERVAL:-1m}
   #  Default: 5s
   #  Description: Per call to opik-inference, cut to the time left before the call's deadline
   connectTimeout: ${OPIK_INFERENCE_CONNECT_TIMEOUT:-${AI_LABELS_INFERENCE_CONNECT_TIMEOUT:-5s}}
