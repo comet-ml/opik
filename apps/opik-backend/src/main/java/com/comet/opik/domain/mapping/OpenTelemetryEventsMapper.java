@@ -4,6 +4,7 @@ import com.comet.opik.api.FeedbackScore;
 import com.comet.opik.api.ScoreDestination;
 import com.comet.opik.api.ScoreSource;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.ValidationUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opentelemetry.proto.common.v1.AnyValue;
 import io.opentelemetry.proto.common.v1.KeyValue;
@@ -14,6 +15,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
@@ -168,7 +170,11 @@ public class OpenTelemetryEventsMapper {
                     VALUE_NOT_SET ->
                 Optional.empty();
         };
-        return score.filter(number -> number.compareTo(MIN_SCORE) >= 0 && number.compareTo(MAX_SCORE) <= 0);
+        // Rounded as the Decimal(18, 9) column would otherwise truncate, the same as the online scores
+        return score.map(number -> number.scale() > ValidationUtils.SCALE
+                ? number.setScale(ValidationUtils.SCALE, RoundingMode.HALF_UP)
+                : number)
+                .filter(number -> number.compareTo(MIN_SCORE) >= 0 && number.compareTo(MAX_SCORE) <= 0);
     }
 
     private static String stringAttribute(List<KeyValue> attributes, String key) {

@@ -2302,6 +2302,7 @@ class OpenTelemetryResourceTest {
                     .build();
             var valueOnly = RandomUtils.secure().randomInt(1, 100);
             var eventValue = RandomUtils.secure().randomInt(0, 1_000) / 1_000.0;
+            var nineDigits = RandomUtils.secure().randomInt(1, 999_999_998);
             return Stream.of(
                     arguments("gen_ai.evaluation.result event", List.of(), List.of(evaluationEvent), Map.of(),
                             expectedScore),
@@ -2338,6 +2339,17 @@ class OpenTelemetryResourceTest {
                             FeedbackScore.builder()
                                     .name(name)
                                     .value(BigDecimal.valueOf(eventValue))
+                                    .source(ScoreSource.SDK)
+                                    .build()),
+                    arguments("a value with more than 9 fractional digits, rounded half up", List.of(),
+                            List.of(event("gen_ai.evaluation.result", List.of(
+                                    attribute("gen_ai.evaluation.name", name),
+                                    doubleAttribute("gen_ai.evaluation.score.value",
+                                            (nineDigits + 0.6) / 1_000_000_000.0)))),
+                            Map.of(),
+                            FeedbackScore.builder()
+                                    .name(name)
+                                    .value(BigDecimal.valueOf(nineDigits + 1, 9))
                                     .source(ScoreSource.SDK)
                                     .build()));
         }
