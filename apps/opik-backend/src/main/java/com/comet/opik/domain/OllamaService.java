@@ -6,6 +6,7 @@ import com.comet.opik.infrastructure.llm.customllm.ProviderBaseUrlGuard;
 import com.comet.opik.infrastructure.net.DestinationGuardDnsResolver;
 import com.comet.opik.infrastructure.net.LoggableUrl;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -64,6 +65,8 @@ public class OllamaService {
 
         return performAsyncGet(versionUrl, apiKey)
                 .subscribeOn(Schedulers.boundedElastic())
+                // The reply lands on the HTTP client's thread; reading the body blocks, so it goes back to the caller's
+                .transform(Offload::resumeOriginal)
                 .map(response -> {
                     try (response) {
                         if (response.getStatus() == 200 && response.hasEntity()) {
@@ -101,6 +104,8 @@ public class OllamaService {
 
         return performAsyncGet(tagsUrl, apiKey)
                 .subscribeOn(Schedulers.boundedElastic())
+                // The reply lands on the HTTP client's thread; reading the body blocks, so it goes back to the caller's
+                .transform(Offload::resumeOriginal)
                 .map(response -> {
                     try (response) {
                         if (response.getStatus() == 200 && response.hasEntity()) {

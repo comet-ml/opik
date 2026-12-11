@@ -280,16 +280,17 @@ class RemoteAuthService implements AuthService {
     @Override
     public void authorizeOAuth(@NonNull ValidatedToken token, @NonNull ContextInfoHolder contextInfo) {
         String path = contextInfo.uriInfo().getRequestUri().getPath();
-        var credentials = authPost("auth-by-username",
+        var authResponse = authPost("auth-by-username",
                 builder -> builder.header(OAUTH_USERNAME_HEADER, token.userName()),
                 AuthRequest.builder()
                         .workspaceName(token.workspaceName())
                         .path(path)
                         .requiredPermissions(contextInfo.requiredPermissions())
                         .build(),
-                response -> ValidatedAuthCredentials.from(verifyResponse(response), grantedPermissions(
-                        () -> workspacePermissionsService.getPermissionsByUsername(token.userName(),
-                                token.workspaceName()))));
+                this::verifyResponse);
+        // A second blocking call, so it runs here on the request thread, not in the client's callback
+        var credentials = ValidatedAuthCredentials.from(authResponse, grantedPermissions(
+                () -> workspacePermissionsService.getPermissionsByUsername(token.userName(), token.workspaceName())));
         setCredentialIntoContext(credentials, token.workspaceName(), null,
                 CometCredentials.username(token.userName()));
     }
@@ -474,16 +475,17 @@ class RemoteAuthService implements AuthService {
             throw new ClientErrorException(
                     NOT_ALLOWED_TO_ACCESS_WORKSPACE, Response.Status.FORBIDDEN);
         }
-        var credentials = authPost("auth-session",
+        var authResponse = authPost("auth-session",
                 builder -> builder.cookie(sessionToken),
                 AuthRequest.builder()
                         .workspaceName(workspaceName)
                         .path(path)
                         .requiredPermissions(requiredPermissions)
                         .build(),
-                response -> ValidatedAuthCredentials.from(verifyResponse(response), grantedPermissions(
-                        () -> workspacePermissionsService.getPermissionsBySession(sessionToken.getValue(),
-                                workspaceName))));
+                this::verifyResponse);
+        // A second blocking call, so it runs here on the request thread, not in the client's callback
+        var credentials = ValidatedAuthCredentials.from(authResponse, grantedPermissions(
+                () -> workspacePermissionsService.getPermissionsBySession(sessionToken.getValue(), workspaceName)));
         setCredentialIntoContext(credentials, workspaceName, sessionToken.getValue(),
                 CometCredentials.session(sessionToken.getValue()));
     }
@@ -510,15 +512,17 @@ class RemoteAuthService implements AuthService {
                 requiredPermissions);
         if (credentials.isEmpty()) {
             log.debug("User and workspace id not found in cache for API key");
-            return authPost("auth",
+            var authResponse = authPost("auth",
                     builder -> builder.header(HttpHeaders.AUTHORIZATION, apiKey),
                     AuthRequest.builder()
                             .workspaceName(workspaceName)
                             .path(path)
                             .requiredPermissions(requiredPermissions)
                             .build(),
-                    response -> ValidatedAuthCredentials.from(verifyResponse(response), grantedPermissions(
-                            () -> workspacePermissionsService.getPermissions(apiKey, workspaceName))));
+                    this::verifyResponse);
+            // A second blocking call, so it runs here on the request thread, not in the client's callback
+            return ValidatedAuthCredentials.from(authResponse, grantedPermissions(
+                    () -> workspacePermissionsService.getPermissions(apiKey, workspaceName)));
         } else {
             return ValidatedAuthCredentials.from(credentials.get());
         }
