@@ -1,8 +1,9 @@
 import asyncio
+from unittest import mock
 
 import pytest
 
-from opik.decorator import tracker
+from opik.decorator import span_creation_handler, tracker
 from ...testlib import ANY_BUT_NONE, ANY_STRING, SpanModel, TraceModel, assert_equal
 
 
@@ -265,9 +266,13 @@ async def test_track__async_generator_error_before_span_created__does_not_corrup
     @tracker.track
     async def parent():
         generator = inner()
-        generator._handle_generator_exception_before_raising(
-            asyncio.CancelledError("early")
-        )
+        with mock.patch.object(
+            span_creation_handler,
+            "create_span_respecting_context",
+            side_effect=RuntimeError("span init failed"),
+        ):
+            with pytest.raises(RuntimeError, match="span init failed"):
+                await generator.__anext__()
         await generator.aclose()
         return "parent-ok"
 
@@ -282,3 +287,42 @@ async def test_track__async_generator_error_before_span_created__does_not_corrup
     assert trace_tree.error_info is None
     assert len(trace_tree.spans) == 1
     assert trace_tree.spans[0].spans == []
+
+
+def test_track__generator_exception_with_broken_str__still_ends_span_and_preserves_original_error(
+    fake_backend,
+):
+    class _BrokenStrBaseError(BaseException):
+        def __str__(self) -> str:
+            raise RuntimeError("str failed")
+
+    @tracker.track
+    def stream(x):
+        yield "first"
+        raise _BrokenStrBaseError()
+
+    generator = stream("input-value")
+    assert next(generator) == "first"
+
+    with pytest.raises(_BrokenStrBaseError):
+        next(generator)
+
+    try:
+        tracker.flush_tracker()
+
+        assert len(fake_backend.trace_trees) == 1
+        trace_tree = fake_backend.trace_trees[0]
+        assert trace_tree.end_time is not None
+        assert trace_tree.error_info is not None
+        assert trace_tree.error_info["exception_type"] == "_BrokenStrBaseError"
+        assert len(trace_tree.spans) == 1
+        assert trace_tree.spans[0].end_time is not None
+        assert trace_tree.spans[0].error_info is not None
+        assert trace_tree.spans[0].error_info["exception_type"] == "_BrokenStrBaseError"
+    finally:
+        generator.close()
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert trace_tree.error_info["exception_type"] == "_BrokenStrBaseError"

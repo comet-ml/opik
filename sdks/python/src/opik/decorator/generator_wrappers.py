@@ -151,12 +151,24 @@ class BaseTrackedGenerator(Generic[YieldType]):
         if not self._mark_span_finished():
             return
 
+        try:
+            exception_text = str(exception)
+        except Exception:
+            exception_text = f"<unformattable {type(exception).__name__}>"
+
         LOGGER.debug(
             "Exception raised from tracked generator: %s",
-            str(exception),
+            exception_text,
             exc_info=True,
         )
-        error_info = error_info_collector.collect(exception)
+        try:
+            error_info: ErrorInfoDict = error_info_collector.collect(exception)
+        except Exception:
+            error_info = {
+                "exception_type": type(exception).__name__,
+                "traceback": "",
+            }
+
         self._finally_callback(
             output=None,
             error_info=error_info,
