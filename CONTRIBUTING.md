@@ -20,7 +20,7 @@ Please review the CLA before contributing:
 
 - `apps/`: deployable services and product surfaces (backend, frontend, docs, and supporting backends)
 - `sdks/`: SDKs (`python`, `typescript`, `opik_optimizer`) and code generation
-- `tests_end_to_end/`: end-to-end suites and helpers
+- `tests_end_to_end/installer_utils/`: stack health checks used by CI
 - `deployment/`: Docker and Helm deployment assets
 
 ## Component-specific guides
@@ -192,7 +192,7 @@ install, generate or sync, and it works the same in every clone and git worktree
   GitHub goes through the `gh` CLI. No MCP server needs a token; never write one into `.mcp.json`: it is committed.
 - Claude Code asks once per checkout before it starts the servers in `.mcp.json`, and a repo cannot approve its own
   servers. To approve them once for every clone and worktree, add this to your own `~/.claude/settings.json`:
-  `"enabledMcpjsonServers": ["opik-atlassian", "opik-chrome-devtools", "opik-context7", "opik-notion", "opik-playwright", "opik-playwright-test", "opik-sentry"]`. The `opik-` prefix keeps this from approving another repo's servers. For a personal server or override, use
+  `"enabledMcpjsonServers": ["opik-atlassian", "opik-chrome-devtools", "opik-context7", "opik-notion", "opik-playwright", "opik-sentry"]`. The `opik-` prefix keeps this from approving another repo's servers. For a personal server or override, use
   `claude mcp add --scope local` or your own `~/.cursor/mcp.json`.
 - Personal skills, agents and instructions do not go in the repo: use `~/.claude/` (or your tool's user folder)
   and `CLAUDE.local.md`, which is git-ignored.
