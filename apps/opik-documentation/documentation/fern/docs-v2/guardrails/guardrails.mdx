@@ -204,9 +204,8 @@ Each rule type has a matching class, taking the same settings the UI exposes:
 | PII | `PII` | `entities` (any of `PERSON`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `LOCATION`, `CREDIT_CARD`, `IBAN_CODE`, `IP_ADDRESS`, `URL`, `CRYPTO`, `MEDICAL_LICENSE` (US)) |
 | Topic | `Topic` | `restricted_topics`, `allowed_topics` |
 | Prompt injection | `PromptInjection` | none |
+| Custom classifier | `CustomClassifier` | `prompt` (a question for Opik's model) or `model_id` (a [fine-tuned model](/guardrails/custom-classifiers#fine-tune-a-model)), exactly one |
 | LLM judge | `LLMJudge` | `name`, `instructions`, `model` |
-
-A custom classifier rule has no class: add it to a [policy](/guardrails/policies).
 
 ### Upgrading from guards
 
@@ -219,7 +218,7 @@ Earlier SDK versions called rules _guards_ and ran PII, Topic, and prompt inject
 | `PII(blocked_entities=[...], threshold=..., language=...)` | `PII(entities=[...])` |
 | `Topic(restricted_topics=[...], allowed_topics=[...], threshold=...)` | `Topic(restricted_topics=[...], allowed_topics=[...])` |
 | `PromptInjection(threshold=...)` | `PromptInjection()` |
-| `CustomGuardrail(...)` | A [custom classifier](/guardrails/custom-classifiers) rule in a policy |
+| `CustomGuardrail(...)` | `CustomClassifier(prompt=...)`, or a [custom classifier](/guardrails/custom-classifiers) rule in a policy |
 
 `LLMJudge` takes the same arguments as before. `Guardrail.from_stored_policies(names=[...])` is unchanged.
 
