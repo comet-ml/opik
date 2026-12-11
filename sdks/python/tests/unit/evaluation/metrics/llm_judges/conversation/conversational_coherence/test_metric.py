@@ -754,3 +754,36 @@ def test_score__punctuated_no_verdict__still_counts_as_irrelevant(mock_model):
     assert result.value == 0.0
     assert result.reason == "The reply is off-topic."
     assert result.scoring_failed is False
+
+
+@pytest.mark.parametrize("window_size", [0, -1])
+def test_init__non_positive_window_size__raises_ValueError(mock_model, window_size):
+    """A window of no turns has no assistant reply to grade.
+
+    Before the check, every window was ``[]`` and scoring failed later with an
+    unrelated ``list index out of range``.
+    """
+    with pytest.raises(ValueError, match="window_size must be at least 1"):
+        ConversationalCoherenceMetric(
+            model=mock_model, track=False, window_size=window_size
+        )
+
+    mock_model.generate_chat_completion.assert_not_called()
+
+
+def test_score__window_size_one__grades_each_reply_on_its_own_turn(
+    mock_model, simple_conversation
+):
+    mock_model.generate_chat_completion.side_effect = (
+        _all_relevant_responses_side_effect
+    )
+
+    ConversationalCoherenceMetric(
+        model=mock_model, include_reason=False, track=False, window_size=1
+    ).score(conversation=simple_conversation)
+
+    prompts = _graded_window_prompts(mock_model.generate_chat_completion.call_args_list)
+    assert len(prompts) == 2
+    assert "Hello!" in prompts[0]
+    assert "Hello!" not in prompts[1]
+    assert "What's the weather like?" in prompts[1]
