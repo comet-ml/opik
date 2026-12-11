@@ -390,7 +390,7 @@ class AttachmentResourceTest {
                         .build())
                 .build(), apiKey, workspaceName);
 
-        var expectedSpan = JsonUtils.getMapper().createObjectNode()
+        var expectedSpan = JsonUtils.createObjectNode()
                 .put("id", span.id().toString())
                 .put("name", span.name())
                 .put("type", span.type().toString())
@@ -402,7 +402,7 @@ class AttachmentResourceTest {
         var expectedData = Map.of(
                 "input", trace.input(),
                 "expected_output", trace.output(),
-                "spans", JsonUtils.getMapper().createArrayNode().add(expectedSpan));
+                "spans", JsonUtils.createArrayNode().add(expectedSpan));
 
         var actualData = datasetResourceClient.getDatasetItems(datasetId, 1, 10, DatasetVersionService.LATEST_TAG,
                 apiKey, workspaceName).content().stream()
