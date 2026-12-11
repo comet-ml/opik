@@ -63,6 +63,13 @@ public interface AttachmentService {
 
     InputStream downloadAttachment(AttachmentInfo attachmentInfo, String workspaceId);
 
+    /**
+     * Internal read for backend features - works for both MinIO and S3. Never reachable from an endpoint: on S3, clients
+     * download through presigned URLs. The caller owns the scoping: {@code attachmentInfo} must come from the stored
+     * attachments of an entity in {@code workspaceId}.
+     */
+    InputStream downloadAttachmentInternal(AttachmentInfo attachmentInfo, String workspaceId);
+
     Mono<Attachment.AttachmentPage> list(int page, int size, AttachmentSearchCriteria criteria, String baseUrlEncoded);
 
     Mono<Long> delete(DeleteAttachmentsRequest request);
@@ -218,9 +225,13 @@ class AttachmentServiceImpl implements AttachmentService {
                     "Direct attachment download is forbidden for S3, please use presigned url",
                     Response.Status.FORBIDDEN);
         }
-        String key = prepareKey(attachmentInfo, workspaceId);
+        return downloadAttachmentInternal(attachmentInfo, workspaceId);
+    }
 
-        return fileService.download(key);
+    @Override
+    public InputStream downloadAttachmentInternal(@NonNull AttachmentInfo attachmentInfo,
+            @NonNull String workspaceId) {
+        return fileService.download(prepareKey(attachmentInfo, workspaceId));
     }
 
     @Override
