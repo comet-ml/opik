@@ -119,6 +119,23 @@ class ModelPriceResolverTest {
         assertThat(ModelPriceResolver.resolve("aide-gpt-5-mini", null)).isEmpty();
     }
 
+    static Stream<Arguments> semconvProviderNames() {
+        return Stream.of(
+                Arguments.of("moonshot_ai", "moonshot"),
+                Arguments.of("ibm.watsonx.ai", "watsonx"));
+    }
+
+    @ParameterizedTest(name = "a row saved under {0} prices a span stored as {1}")
+    @MethodSource("semconvProviderNames")
+    void resolveMatchesARowSavedUnderTheSemconvNameOfTheSpansProvider(String savedProvider, String spanProvider) {
+        var modelName = RandomStringUtils.secure().nextAlphanumeric(12).toLowerCase(Locale.ROOT);
+        var row = fixed(modelName, savedProvider, "1.00");
+
+        var match = ModelPriceResolver.resolve(modelName, spanProvider, layers(row));
+
+        assertThat(match).map(ModelPriceResolver.PriceMatch::customRow).contains(row);
+    }
+
     @Test
     void resolveMatchesOrganizationRowsIgnoringLetterCase() {
         var row = fixed("gpt-5-mini", "openai", "1.00");
