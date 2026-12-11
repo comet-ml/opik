@@ -332,7 +332,7 @@ const parseExportedJson = (text: string): LiteLlmUpload => {
   const records = parsed.map((record) =>
     Object.fromEntries(
       Object.entries(record).map(([name, value]) => [
-        name,
+        name.trim(),
         value === null || value === undefined ? "" : String(value),
       ]),
     ),
@@ -341,7 +341,7 @@ const parseExportedJson = (text: string): LiteLlmUpload => {
   return {
     ...upload,
     errors: [
-      ...describeUnknownColumns(parsed.flatMap(Object.keys), "field"),
+      ...describeUnknownColumns(records.flatMap(Object.keys), "field"),
       ...upload.errors,
     ],
   };

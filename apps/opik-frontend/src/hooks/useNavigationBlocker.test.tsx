@@ -151,9 +151,10 @@ describe("useNavigationBlocker", () => {
     expect(onLeave).not.toHaveBeenCalled();
   });
 
-  it("holds the browser's own Back while dirty, and Discard repeats it", async () => {
+  it("holds the browser's own Back while dirty, and Discard repeats it without adding an entry", async () => {
     const { router, onLeave } = await renderInBrowserAt(true);
     const heard = pathsTheRouterHears(router);
+    const entries = window.history.length;
 
     await browserBack();
 
@@ -168,6 +169,7 @@ describe("useNavigationBlocker", () => {
 
     expect(await screen.findByText("Other page")).toBeInTheDocument();
     expect(window.location.pathname).toBe("/other");
+    expect(window.history.length).toBe(entries);
     expect(onLeave).toHaveBeenCalledTimes(1);
   });
 

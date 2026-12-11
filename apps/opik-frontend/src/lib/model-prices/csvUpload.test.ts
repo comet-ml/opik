@@ -337,4 +337,16 @@ describe("parsePriceUpload", () => {
       'Expected the rows Export as JSON writes, like [{ "model": "gpt-5", "provider": "openai", "input_price_per_1m": "1.25" }].',
     ]);
   });
+
+  it("reads a JSON key with spaces around it, like a CSV header", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify([
+        { " model": "acme", "provider ": "acme", "output_price_per_1m ": 2 },
+      ]),
+    );
+    expect(upload.errors).toEqual([]);
+    expect(upload.rows).toEqual([
+      { model: "acme", provider: "acme", kind: "fixed", output_price: "2" },
+    ]);
+  });
 });
