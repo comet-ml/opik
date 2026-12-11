@@ -8,8 +8,6 @@ import {
   MAX_RATES_PER_ROW,
   ModelPriceFieldDef,
   ModelPriceProblem,
-  PART_OF_LABELS,
-  billingOf,
   describeRate,
   describeRatePer,
   fieldByKey,
@@ -75,7 +73,6 @@ const CustomRatesEditor: React.FC<CustomRatesEditorProps> = ({
       </div>
       {lines.map((line) => {
         const field = byKey.get(line.fieldKey);
-        const partOf = field ? billingOf(field) : "none";
         const problems = problemsOf(line);
         const pickerId = `custom-rate-field-${line.id}`;
         const errorId = `custom-rate-error-${line.id}`;
@@ -128,8 +125,6 @@ const CustomRatesEditor: React.FC<CustomRatesEditorProps> = ({
                 {`$ per ${describeRatePer(field.rate_per, field.unit)} of ${
                   field.field_key
                 }`}
-                {partOf !== "none" &&
-                  ` · ${PART_OF_LABELS[partOf]}, so they're taken out of that line and billed at this rate instead`}
               </p>
             )}
             {problems.length > 0 && (

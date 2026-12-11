@@ -18,13 +18,11 @@ import {
   ModelPriceFieldDef,
   ModelPriceList,
   ModelPriceProblem,
-  PART_OF_LABELS,
   MAX_RATE_PER,
   PRICED_FIELD_CATEGORIES,
   PRICED_FIELD_CATEGORY_LABELS,
   PRICED_FIELD_UNITS,
   PricedFieldCategory,
-  PricedFieldPartOf,
   PricedFieldUnit,
   countModels,
   describeRatePer,
@@ -37,8 +35,6 @@ import {
   validateField,
 } from "@/lib/model-prices";
 import useSaveModelPrices, { failureMessageOf } from "./useSaveModelPrices";
-
-const PART_OF_OPTIONS: PricedFieldPartOf[] = ["none", "input", "output"];
 
 type PricedFieldDialogProps = {
   open: boolean;
@@ -53,7 +49,6 @@ const emptyField: ModelPriceFieldDef = {
   category: "request",
   unit: "request",
   rate_per: 1000,
-  part_of: "none",
 };
 
 const SHOWN_BY_FIELD = ["field_key", "label", "rate_per", "note"];
@@ -85,7 +80,6 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
   });
   const rated = field ? rowsRating(list.rows, field.field_key) : [];
   const isBillingLocked = rated.length > 0;
-  const showsPartOf = draft.unit === "token" || draft.part_of !== "none";
 
   const change = (changes: Partial<ModelPriceFieldDef>) => {
     setProblems([]);
@@ -192,10 +186,6 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
     value: category,
     label: PRICED_FIELD_CATEGORY_LABELS[category],
   }));
-  const partOfOptions = PART_OF_OPTIONS.map((partOf) => ({
-    value: partOf,
-    label: PART_OF_LABELS[partOf],
-  }));
   const quotedPer =
     Number.isInteger(next.rate_per) &&
     next.rate_per > 0 &&
@@ -295,11 +285,7 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
                 id="priced-field-unit"
                 value={draft.unit}
                 disabled={isBillingLocked}
-                onChange={(unit: PricedFieldUnit) =>
-                  change(
-                    unit === "token" ? { unit } : { unit, part_of: "none" },
-                  )
-                }
+                onChange={(unit: PricedFieldUnit) => change({ unit })}
                 options={unitOptions}
                 testId="priced-field-unit"
               />
@@ -332,26 +318,9 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
             </p>
             {errorsOf("rate_per")}
           </div>
-          {showsPartOf && (
-            <div className="space-y-1.5">
-              <Label htmlFor="priced-field-part-of">Billing</Label>
-              <SelectBox
-                id="priced-field-part-of"
-                value={draft.part_of}
-                disabled={isBillingLocked}
-                onChange={(partOf: PricedFieldPartOf) =>
-                  change({ part_of: partOf })
-                }
-                options={partOfOptions}
-                testId="priced-field-part-of"
-              />
-              <p className="comet-body-xs text-light-slate">
-                {draft.part_of === "none"
-                  ? "Added on top of the token cost."
-                  : `Already counted in the ${draft.part_of} tokens, so those are taken out of the ${draft.part_of} line and billed at this rate instead.`}
-              </p>
-            </div>
-          )}
+          <p className="comet-body-xs text-light-slate">
+            Added on top of the token cost.
+          </p>
           <div className="space-y-1.5">
             <Label htmlFor="priced-field-note">Note</Label>
             <Textarea

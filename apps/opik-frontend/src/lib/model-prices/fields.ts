@@ -178,7 +178,6 @@ export const toEditableField = (
     category: field.category,
     unit: field.unit,
     rate_per: field.rate_per,
-    part_of: field.part_of,
   };
   const note = text(field.note);
   if (note) editable.note = note;
@@ -276,15 +275,6 @@ export const validateField = (
       ),
     );
   }
-  if (field.part_of !== "none" && field.unit !== "token") {
-    add(
-      problem(
-        "part_of",
-        "part_of_needs_tokens",
-        "Only a field counted in tokens can be part of the input or output tokens",
-      ),
-    );
-  }
   if (text(field.note).length > MAX_FIELD_NOTE_LENGTH) {
     add(
       problem(
@@ -377,32 +367,10 @@ export const validateRates = (
   return problems;
 };
 
-export const PART_OF_LABELS: Record<ModelPriceFieldDef["part_of"], string> = {
-  none: "Billed on its own",
-  input: "Part of the input tokens",
-  output: "Part of the output tokens",
-};
-
-// The backend sends part_of "none" for built-in token fields, but Opik splits them out of the prompt or completion.
-export const billingOf = (
-  field: Pick<
-    ModelPriceFieldDef,
-    "field_key" | "unit" | "part_of" | "built_in"
-  >,
-): ModelPriceFieldDef["part_of"] => {
-  if (!field.built_in || field.unit !== "token" || field.part_of !== "none") {
-    return field.part_of;
-  }
-  return field.field_key.includes("input") ? "input" : "output";
-};
-
-export const describeBilling = (field: ModelPriceFieldDef) => {
-  const partOf = billingOf(field);
-  if (partOf !== "none") return PART_OF_LABELS[partOf];
-  return field.built_in
+export const describeBilling = (field: Pick<ModelPriceFieldDef, "built_in">) =>
+  field.built_in
     ? "Opik's built-in price unless a model sets a rate"
-    : PART_OF_LABELS.none;
-};
+    : "Added on top of the token cost";
 
 const IN_USE_CODE = /(^|_)in_use(_|$)/;
 const RATED_FIELD_CHANGED = "rated_field_changed";
@@ -475,7 +443,6 @@ const FIELD_PARTS: (keyof ModelPriceFieldDef)[] = [
   "category",
   "unit",
   "rate_per",
-  "part_of",
   "note",
 ];
 
@@ -493,10 +460,6 @@ export const describeFieldChanges = (
     } else if (part === "rate_per") {
       lines.push(
         `quoted per ${describeRatePer(from.rate_per, from.unit)} → ${describeRatePer(to.rate_per, to.unit)}`,
-      );
-    } else if (part === "part_of") {
-      lines.push(
-        `${PART_OF_LABELS[from.part_of].toLowerCase()} → ${PART_OF_LABELS[to.part_of].toLowerCase()}`,
       );
     } else {
       lines.push(`${part.replace("_", " ")} ${from[part]} → ${to[part]}`);

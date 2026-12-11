@@ -1,5 +1,4 @@
 import {
-  billingOf,
   canonicalFieldKey,
   describeBilling,
   describeFieldChanges,
@@ -41,7 +40,6 @@ const WEB_SEARCH: ModelPriceFieldDef = {
   category: "request",
   unit: "request",
   rate_per: 1000,
-  part_of: "none",
   created_at: "2026-12-06T10:00:00Z",
 };
 
@@ -51,7 +49,6 @@ const AUDIO: ModelPriceFieldDef = {
   category: "audio",
   unit: "token",
   rate_per: 1_000_000,
-  part_of: "input",
   built_in: true,
 };
 
@@ -192,10 +189,17 @@ describe("priced fields", () => {
         category: "request",
         unit: "request",
         rate_per: 1000,
-        part_of: "none",
       },
     ]);
     expect(request.rows[0].custom_rates).toHaveLength(2);
+  });
+
+  it("never sends part_of, which the backend refuses, even when an older server listed it", () => {
+    const listed = { ...WEB_SEARCH, part_of: "input" } as ModelPriceFieldDef;
+
+    expect(replaceFields(list(), [listed]).fields?.[0]).not.toHaveProperty(
+      "part_of",
+    );
   });
 
   it("drops the original_usage prefix spans report usage under", () => {
@@ -257,39 +261,11 @@ describe("priced fields", () => {
     ]);
   });
 
-  it("lets only a field counted in tokens be part of the input or output tokens", () => {
-    const codes = (field: ModelPriceFieldDef) =>
-      validateField(field, []).map((problem) => problem.code);
-    expect(codes({ ...WEB_SEARCH, part_of: "input" })).toEqual([
-      "part_of_needs_tokens",
-    ]);
-    expect(
-      codes({
-        ...WEB_SEARCH,
-        field_key: "image_tokens",
-        unit: "token",
-        part_of: "input",
-      }),
-    ).toEqual([]);
-  });
-
-  it("describes built-in fields as Opik bills them", () => {
-    const builtIn = (field_key: string, unit: ModelPriceFieldDef["unit"]) => ({
-      ...AUDIO,
-      field_key,
-      unit,
-      part_of: "none" as const,
-    });
-    expect(billingOf(builtIn("audio_input_tokens", "token"))).toBe("input");
-    expect(billingOf(builtIn("audio_output_tokens", "token"))).toBe("output");
-    expect(billingOf(builtIn("reasoning_tokens", "token"))).toBe("output");
-    expect(describeBilling(builtIn("reasoning_tokens", "token"))).toBe(
-      "Part of the output tokens",
-    );
-    expect(describeBilling(builtIn("video_duration_seconds", "second"))).toBe(
+  it("describes built-in fields at Opik's price and the others on top of the tokens", () => {
+    expect(describeBilling(AUDIO)).toBe(
       "Opik's built-in price unless a model sets a rate",
     );
-    expect(describeBilling(WEB_SEARCH)).toBe("Billed on its own");
+    expect(describeBilling(WEB_SEARCH)).toBe("Added on top of the token cost");
   });
 
   it("recognizes every in-use refusal, including codes added later", () => {
@@ -356,13 +332,11 @@ describe("priced fields", () => {
         ...WEB_SEARCH,
         label: "Searches",
         rate_per: 1,
-        part_of: "output",
         note: "new",
       }),
     ).toEqual([
       "label Web searches → Searches",
       "quoted per 1K requests → request",
-      "billed on its own → part of the output tokens",
       "note changed",
     ]);
   });

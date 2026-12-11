@@ -2370,7 +2370,6 @@ describe("CostCenterTab", () => {
       category: "request" as const,
       unit: "request" as const,
       rate_per: 1000,
-      part_of: "none" as const,
     };
     const AUDIO = {
       field_key: "audio_input_tokens",
@@ -2378,7 +2377,6 @@ describe("CostCenterTab", () => {
       category: "audio" as const,
       unit: "token" as const,
       rate_per: 1_000_000,
-      part_of: "input" as const,
       built_in: true,
     };
     const withRates = (enabled = true) => {
@@ -2499,7 +2497,7 @@ describe("CostCenterTab", () => {
       ]);
     });
 
-    it("adds a rate on the field picked and says it is carved out of the tokens", async () => {
+    it("adds a rate on the field picked and says what it's quoted per", async () => {
       withRates();
       renderTab(ADMIN);
 
@@ -2507,8 +2505,9 @@ describe("CostCenterTab", () => {
       const section = screen.getByTestId("custom-rates");
       addRate(section, "Audio input tokens");
       expect(section).toHaveTextContent(
-        "Part of the input tokens, so they're taken out of that line",
+        "$ per 1M tokens of audio_input_tokens",
       );
+      expect(section).not.toHaveTextContent("taken out");
       fireEvent.change(
         within(section).getByRole("textbox", {
           name: "Rate for Audio input tokens",
@@ -2714,7 +2713,6 @@ describe("CostCenterTab", () => {
           category: "request",
           unit: "request",
           rate_per: 1000,
-          part_of: "none",
         },
         {
           field_key: "audio_seconds",
@@ -2722,7 +2720,6 @@ describe("CostCenterTab", () => {
           category: "request",
           unit: "request",
           rate_per: 1,
-          part_of: "none",
         },
       ]);
       expect(request.rows[0].custom_rates).toEqual([
@@ -2810,19 +2807,18 @@ describe("CostCenterTab", () => {
         },
       });
 
-    it("describes built-in fields as billed at Opik's price or inside the tokens", () => {
+    it("describes built-in fields at Opik's price and the others on top of the tokens", () => {
       withRates();
       listState.current = {
         ...(listState.current as ModelPriceList),
         built_in_fields: [
-          { ...AUDIO, part_of: "none" },
+          AUDIO,
           {
             field_key: "video_duration_seconds",
             label: "Video seconds",
             category: "video",
             unit: "second",
             rate_per: 1,
-            part_of: "none",
           },
         ],
       };
@@ -2831,12 +2827,14 @@ describe("CostCenterTab", () => {
       const rowFor = (label: string) =>
         within(panel).getByText(label).closest("tr")!;
       expect(rowFor("Audio input tokens")).toHaveTextContent(
-        "Part of the input tokens",
+        "Opik's built-in price unless a model sets a rate",
       );
       expect(rowFor("Video seconds")).toHaveTextContent(
         "Opik's built-in price unless a model sets a rate",
       );
-      expect(rowFor("Web searches")).toHaveTextContent("Billed on its own");
+      expect(rowFor("Web searches")).toHaveTextContent(
+        "Added on top of the token cost",
+      );
       expect(panel).toHaveTextContent(
         "a built-in field bills at Opik's built-in price, and your own fields cost nothing",
       );
@@ -3001,13 +2999,11 @@ describe("CostCenterTab", () => {
       expect(screen.queryByText(/rows 3/)).toBeNull();
     });
 
-    it("offers counting a field in the input or output tokens only for tokens", () => {
+    it("says a field is added on top of the token cost, even one counted in tokens", () => {
       withRates();
       openFields();
 
       fireEvent.click(screen.getByRole("button", { name: "Add field" }));
-      expect(screen.queryByRole("combobox", { name: "Billing" })).toBeNull();
-
       fireEvent.keyDown(screen.getByRole("combobox", { name: "Counted in" }), {
         key: "Enter",
       });
@@ -3015,7 +3011,8 @@ describe("CostCenterTab", () => {
         key: "Enter",
       });
 
-      expect(screen.getByRole("combobox", { name: "Billing" })).toBeEnabled();
+      expect(screen.getByText("Added on top of the token cost.")).toBeVisible();
+      expect(screen.queryByRole("combobox", { name: "Billing" })).toBeNull();
     });
 
     it("says to use the usage key as the provider reports it", () => {

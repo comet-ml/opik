@@ -161,7 +161,6 @@ describe("custom rates in an export", () => {
       category: "request" as const,
       unit: "request" as const,
       rate_per: 1000,
-      part_of: "none" as const,
     },
     {
       field_key: "video_duration_seconds",
@@ -169,7 +168,6 @@ describe("custom rates in an export", () => {
       category: "video" as const,
       unit: "second" as const,
       rate_per: 1,
-      part_of: "none" as const,
       built_in: true,
     },
   ];
