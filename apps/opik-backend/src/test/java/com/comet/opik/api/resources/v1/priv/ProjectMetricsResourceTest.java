@@ -2597,7 +2597,7 @@ class ProjectMetricsResourceTest {
                 String threadId = threadIds.get(i);
 
                 // Different thread duration patterns: increasing durations
-                int baseDurationMs = (i + 1) * 300 + RANDOM.nextInt(200);
+                int baseDurationMs = randomThreadDurationMs(i, tracesCount != null && i == 0);
                 int numTraces = 2 + i; // Variable number of traces per thread
 
                 Instant threadStartTime = marker.plusMillis(i * 100L); // Space threads apart
@@ -3050,6 +3050,12 @@ class ProjectMetricsResourceTest {
                                 .value("")
                                 .build(),
                         Arrays.asList(1, 2, 3)));
+    }
+
+    // Thread i of a bucket lasts (i + 1) * 300 ms plus up to 199 ms, so the first threads of two buckets can tie.
+    // The thread a filter test looks for takes the gap above that band: a duration no other thread of the project has.
+    private static int randomThreadDurationMs(int threadIndex, boolean filterTarget) {
+        return (threadIndex + 1) * 300 + (filterTarget ? 200 + RANDOM.nextInt(100) : RANDOM.nextInt(200));
     }
 
     private static final BigDecimal SDK_THREAD_COST = BigDecimal.valueOf(1);
@@ -5031,7 +5037,7 @@ class ProjectMetricsResourceTest {
                 String threadId = RandomStringUtils.secure().nextAlphabetic(10);
                 threadIds.add(threadId);
                 int numTraces = firstThreadTraceCount != null && i == 0 ? firstThreadTraceCount : 2 + i;
-                int durationMs = (i + 1) * 300 + RANDOM.nextInt(200);
+                int durationMs = randomThreadDurationMs(i, firstThreadTraceCount != null && i == 0);
                 Instant threadStartTime = marker.plusMillis(i * 100L);
                 Instant threadEndTime = threadStartTime.plusMillis(durationMs);
 
