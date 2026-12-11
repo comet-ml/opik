@@ -4,8 +4,10 @@ import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.attachment.EntityType;
+import com.comet.opik.infrastructure.AttachmentsConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.Offload;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
@@ -14,22 +16,30 @@ import jakarta.inject.Singleton;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.io.IOUtils;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.util.function.Tuple2;
-import reactor.util.function.Tuples;
+import reactor.util.concurrent.Queues;
+import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 
 /**
  * Service responsible for reinjecting attachment data back into trace/span payloads
- * when truncate=false is requested by the client.
+ * when strip_attachments=false is requested by the client.
  *
  * This service reverses the work done by AttachmentStripperService by:
  * 1. Finding attachment references like [{context}-attachment-{num}-{timestamp}.{ext}] in JSON payloads
@@ -37,188 +47,201 @@ import java.util.stream.Collectors;
  * 3. Re-encoding as base64 and injecting back into the payload
  *
  * Example attachment reference: [input-attachment-1-1704067200000.png]
+ *
+ * One call runs at most {@code attachmentsConfig.reinjectConcurrency} downloads at a time, across every span or
+ * trace it handles: downloads hold the boundedElastic threads and S3 connections every request shares.
  */
 @Slf4j
 @Singleton
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 public class AttachmentReinjectorService {
 
+    private static final Payload<Trace> TRACES = new Payload<>(EntityType.TRACE, Trace::id, Trace::projectId,
+            trace -> Arrays.asList(trace.input(), trace.output(), trace.metadata()),
+            (trace, fields) -> trace.toBuilder()
+                    .input(fields.get(0))
+                    .output(fields.get(1))
+                    .metadata(fields.get(2))
+                    .build());
+
+    private static final Payload<Span> SPANS = new Payload<>(EntityType.SPAN, Span::id, Span::projectId,
+            span -> Arrays.asList(span.input(), span.output(), span.metadata()),
+            (span, fields) -> span.toBuilder()
+                    .input(fields.get(0))
+                    .output(fields.get(1))
+                    .metadata(fields.get(2))
+                    .build());
+
     private final @NonNull ObjectMapper objectMapper;
     private final @NonNull AttachmentService attachmentService;
+    private final @NonNull @Config("attachmentsConfig") AttachmentsConfig attachmentsConfig;
 
     /**
-     * Reinjects attachments into a trace object.
-     * Only processes if truncate=false.
+     * How one entity type exposes and rebuilds the input, output and metadata payloads.
      */
+    private record Payload<T>(
+            EntityType entityType,
+            Function<T, UUID> id,
+            Function<T, UUID> projectId,
+            Function<T, List<JsonNode>> fields,
+            BiFunction<T, List<JsonNode>, T> withFields) {
+    }
+
+    private record Scan(List<String> jsonFields, Set<String> references) {
+    }
+
+    /**
+     * An entity with the serialized fields to rewrite and its referenced attachments by file name; no fields when it
+     * stays as it is.
+     */
+    private record Found<T>(T entity, List<String> jsonFields, Map<String, AttachmentInfo> attachments) {
+
+        static <T> Found<T> unchanged(T entity) {
+            return new Found<>(entity, null, Map.of());
+        }
+    }
+
     @WithSpan
     public Mono<Trace> reinjectAttachments(@NonNull Trace trace, boolean reinjectAttachments) {
-        if (!reinjectAttachments) {
-            return Mono.just(trace);
-        }
-
-        // Quick check: scan for attachment references before querying DB; the scan grows with the payload
-        return Offload.cpu(() -> AttachmentUtils.hasAttachmentReferences(objectMapper, trace.input(), trace.output(),
-                trace.metadata()))
-                .flatMap(hasRefs -> hasRefs ? reinject(trace) : Mono.just(trace));
+        return reinjectAttachments ? reinjectTraces(Flux.just(trace)).single() : Mono.just(trace);
     }
 
-    private Mono<Trace> reinject(Trace trace) {
-        return Mono.deferContextual(ctx -> {
-            String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
-            UUID entityId = trace.id();
-            UUID projectId = trace.projectId();
-            EntityType entityType = EntityType.TRACE;
-
-            // Get attachment info using AttachmentService
-            return attachmentService
-                    .getAttachmentInfoByEntity(entityId, entityType, projectId)
-                    .flatMap(attachments -> {
-                        if (CollectionUtils.isEmpty(attachments)) {
-                            return Mono.just(trace);
-                        }
-
-                        // Reinject attachments into input, output, and metadata in parallel
-                        Mono<JsonNode> inputMono = reinjectIntoJson(trace.input(), attachments, workspaceId);
-                        Mono<JsonNode> outputMono = reinjectIntoJson(trace.output(), attachments, workspaceId);
-                        Mono<JsonNode> metadataMono = reinjectIntoJson(trace.metadata(), attachments, workspaceId);
-
-                        return Mono.zip(inputMono, outputMono, metadataMono)
-                                .map(tuple -> trace.toBuilder()
-                                        .input(tuple.getT1())
-                                        .output(tuple.getT2())
-                                        .metadata(tuple.getT3())
-                                        .build());
-                    });
-        });
-    }
-
-    /**
-     * Reinjects attachments into a span object.
-     * Only processes if truncate=false.
-     */
     @WithSpan
     public Mono<Span> reinjectAttachments(@NonNull Span span, boolean reinjectAttachments) {
-        if (!reinjectAttachments) {
-            return Mono.just(span);
-        }
-
-        // Quick check: scan for attachment references before querying DB; the scan grows with the payload
-        return Offload.cpu(() -> AttachmentUtils.hasAttachmentReferences(objectMapper, span.input(), span.output(),
-                span.metadata()))
-                .flatMap(hasRefs -> hasRefs ? reinject(span) : Mono.just(span));
-    }
-
-    private Mono<Span> reinject(Span span) {
-        return Mono.deferContextual(ctx -> {
-            String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
-            UUID entityId = span.id();
-            UUID projectId = span.projectId();
-            EntityType entityType = EntityType.SPAN;
-
-            // Get attachment info using AttachmentService
-            return attachmentService
-                    .getAttachmentInfoByEntity(entityId, entityType, projectId)
-                    .flatMap(attachments -> {
-                        if (CollectionUtils.isEmpty(attachments)) {
-                            return Mono.just(span);
-                        }
-
-                        // Reinject attachments into input, output, and metadata in parallel
-                        Mono<JsonNode> inputMono = reinjectIntoJson(span.input(), attachments, workspaceId);
-                        Mono<JsonNode> outputMono = reinjectIntoJson(span.output(), attachments, workspaceId);
-                        Mono<JsonNode> metadataMono = reinjectIntoJson(span.metadata(), attachments, workspaceId);
-
-                        return Mono.zip(inputMono, outputMono, metadataMono)
-                                .map(tuple -> span.toBuilder()
-                                        .input(tuple.getT1())
-                                        .output(tuple.getT2())
-                                        .metadata(tuple.getT3())
-                                        .build());
-                    });
-        });
+        return reinjectAttachments ? reinjectSpans(Flux.just(span)).single() : Mono.just(span);
     }
 
     /**
-     * Async version: Find and replace attachment references in a JSON string.
-     * Converts JsonNode to string, finds all [filename.ext] references, downloads
-     * attachments asynchronously, and replaces references with base64 data.
-     * Much simpler than recursive approach - just string find-and-replace!
+     * Reinjects attachments into every trace, in order, within one download limit for the whole call.
      */
-    private Mono<JsonNode> reinjectIntoJson(JsonNode node, List<AttachmentInfo> attachments,
-            String workspaceId) {
-        if (node == null || node.isNull()) {
-            // Return a NullNode instead of null to avoid NPE in Mono.just()
-            return Mono.just(objectMapper.getNodeFactory().nullNode());
-        }
+    @WithSpan
+    public Flux<Trace> reinjectTraces(@NonNull Flux<Trace> traces) {
+        return reinject(traces, TRACES);
+    }
 
+    /**
+     * Reinjects attachments into every span, in order, within one download limit for the whole call.
+     */
+    @WithSpan
+    public Flux<Span> reinjectSpans(@NonNull Flux<Span> spans) {
+        return reinject(spans, SPANS);
+    }
+
+    private <T> Flux<T> reinject(Flux<T> entities, Payload<T> payload) {
+        // Batches run one after another, so the download limit holds for the whole call and a stream is never
+        // collected whole; the batch size matches concatMap's prefetch
+        return entities.buffer(Queues.SMALL_BUFFER_SIZE)
+                .concatMap(batch -> reinjectBatch(batch, payload))
+                .flatMapIterable(Function.identity());
+    }
+
+    private <T> Mono<List<T>> reinjectBatch(List<T> batch, Payload<T> payload) {
+        return Mono.deferContextual(ctx -> {
+            String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
+            return Flux.fromIterable(batch)
+                    .flatMapSequential(entity -> findAttachments(entity, payload))
+                    .collectList()
+                    .flatMap(found -> download(found, workspaceId)
+                            .flatMap(contents -> Flux.fromIterable(found)
+                                    .flatMapSequential(entityFound -> replace(entityFound, contents, payload))
+                                    .collectList()));
+        });
+    }
+
+    private <T> Mono<Found<T>> findAttachments(T entity, Payload<T> payload) {
+        List<JsonNode> fields = payload.fields().apply(entity);
+        // The scan grows with the payload
         return Offload.cpu(() -> {
-            String jsonString = node.toString();
-            return Tuples.of(jsonString, AttachmentUtils.extractAttachmentReferences(jsonString));
+            List<String> jsonFields = fields.stream()
+                    .map(node -> node == null || node.isNull() ? null : node.toString())
+                    .toList();
+            Set<String> references = new LinkedHashSet<>();
+            jsonFields.stream()
+                    .filter(Objects::nonNull)
+                    .forEach(json -> references.addAll(AttachmentUtils.extractAttachmentReferences(json)));
+            return new Scan(jsonFields, references);
         })
-                .flatMap(found -> found.getT2().isEmpty()
-                        ? Mono.just(node)
-                        : replaceReferences(node, found.getT1(), found.getT2(), attachments, workspaceId));
+                .flatMap(scan -> scan.references().isEmpty()
+                        ? Mono.just(Found.unchanged(entity))
+                        : attachmentService
+                                .getAttachmentInfoByEntity(payload.id().apply(entity), payload.entityType(),
+                                        payload.projectId().apply(entity))
+                                .map(stored -> stored.isEmpty()
+                                        ? Found.unchanged(entity)
+                                        : new Found<>(entity, scan.jsonFields(), match(scan.references(), stored))));
     }
 
-    private Mono<JsonNode> replaceReferences(JsonNode node, String jsonString, List<String> references,
-            List<AttachmentInfo> attachments, String workspaceId) {
-        // Download all attachments asynchronously in parallel
-        List<Mono<Tuple2<String, String>>> downloadMonos = references.stream()
+    private static Map<String, AttachmentInfo> match(Set<String> references, List<AttachmentInfo> stored) {
+        Map<String, AttachmentInfo> matched = new LinkedHashMap<>();
+        for (String fileName : references) {
+            stored.stream()
+                    .filter(attachment -> attachment.fileName().equals(fileName))
+                    .findFirst()
+                    .ifPresentOrElse(attachment -> matched.put(fileName, attachment),
+                            () -> log.warn("Attachment not found, keeping its reference: '{}'", fileName));
+        }
+        return matched;
+    }
+
+    private <T> Mono<Map<AttachmentInfo, String>> download(List<Found<T>> found, String workspaceId) {
+        return Flux.fromIterable(found)
+                .flatMapIterable(entityFound -> entityFound.attachments().values())
                 .distinct()
-                .map(filename -> {
-                    // Find matching attachment
-                    AttachmentInfo attachInfo = attachments.stream()
-                            .filter(att -> att.fileName().equals(filename))
-                            .findFirst()
-                            .orElse(null);
-
-                    if (attachInfo == null) {
-                        // Return reference as-is if attachment not found
-                        log.warn("[Attachment not found] filename {} not found in attachments", filename);
-                        String wrappedRef = AttachmentUtils.wrapReference(filename);
-                        return Mono.just(Tuples.of(wrappedRef, wrappedRef));
-                    }
-
-                    // Async download and conversion to base64
-                    return Offload.blocking(() -> downloadAttachmentBytes(attachInfo, workspaceId))
-                            .flatMap(data -> Offload.cpu(() -> Tuples.of(AttachmentUtils.wrapReference(filename),
-                                    Base64.getEncoder().encodeToString(data))))
-                            .onErrorResume(e -> {
-                                log.error("Failed to download attachment: {}", filename, e);
-                                // Return reference as-is if download fails
-                                String wrappedRef = AttachmentUtils.wrapReference(filename);
-                                return Mono.just(Tuples.of(wrappedRef, wrappedRef));
-                            });
-                })
-                .collect(Collectors.toList());
-
-        // Wait for all downloads to complete, then replace references off the download threads
-        return Mono.zip(downloadMonos, results -> results).flatMap(results -> Offload.cpu(() -> {
-            String modifiedJson = jsonString;
-
-            for (Object result : results) {
-                @SuppressWarnings("unchecked")
-                Tuple2<String, String> tuple = (Tuple2<String, String>) result;
-                String reference = tuple.getT1();
-                String base64 = tuple.getT2();
-
-                // Replace all occurrences of this reference with base64
-                // The reference is already wrapped in brackets, just replace it with the base64 data
-                modifiedJson = modifiedJson.replace(reference, base64);
-            }
-
-            try {
-                // Parse the modified JSON string back to JsonNode
-                return objectMapper.readTree(modifiedJson);
-            } catch (Exception e) {
-                log.error("Failed to parse modified JSON, returning original", e);
-                return node;
-            }
-        }));
+                .flatMap(attachment -> Offload.blocking(() -> downloadAttachmentBytes(attachment, workspaceId))
+                        .flatMap(data -> Offload.cpu(() -> Map.entry(attachment,
+                                Base64.getEncoder().encodeToString(data))))
+                        .onErrorResume(exception -> {
+                            log.error("Failed to download attachment, keeping its reference: '{}'",
+                                    attachment.fileName(), exception);
+                            return Mono.empty();
+                        }), attachmentsConfig.getReinjectConcurrency())
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue);
     }
 
-    private byte[] downloadAttachmentBytes(AttachmentInfo attachInfo, String workspaceId) throws IOException {
-        try (InputStream inputStream = attachmentService.downloadAttachmentInternal(attachInfo, workspaceId)) {
+    private <T> Mono<T> replace(Found<T> found, Map<AttachmentInfo, String> contents, Payload<T> payload) {
+        if (found.jsonFields() == null) {
+            return Mono.just(found.entity());
+        }
+        List<JsonNode> fields = payload.fields().apply(found.entity());
+        // Rewriting and parsing grow with the payload
+        return Offload.cpu(() -> {
+            List<JsonNode> replaced = new ArrayList<>(fields.size());
+            for (int i = 0; i < fields.size(); i++) {
+                replaced.add(replaceReferences(fields.get(i), found.jsonFields().get(i), found.attachments(),
+                        contents));
+            }
+            return payload.withFields().apply(found.entity(), replaced);
+        });
+    }
+
+    private JsonNode replaceReferences(JsonNode node, String json, Map<String, AttachmentInfo> attachments,
+            Map<AttachmentInfo, String> contents) {
+        if (json == null) {
+            return objectMapper.getNodeFactory().nullNode();
+        }
+        String modified = json;
+        boolean changed = false;
+        for (var attachment : attachments.entrySet()) {
+            String reference = AttachmentUtils.wrapReference(attachment.getKey());
+            String base64 = contents.get(attachment.getValue());
+            if (base64 != null && modified.contains(reference)) {
+                modified = modified.replace(reference, base64);
+                changed = true;
+            }
+        }
+        if (!changed) {
+            return node;
+        }
+        try {
+            return objectMapper.readTree(modified);
+        } catch (JsonProcessingException exception) {
+            log.error("Failed to parse the reinjected JSON, returning the original", exception);
+            return node;
+        }
+    }
+
+    private byte[] downloadAttachmentBytes(AttachmentInfo attachment, String workspaceId) throws IOException {
+        try (InputStream inputStream = attachmentService.downloadAttachmentInternal(attachment, workspaceId)) {
             return IOUtils.toByteArray(inputStream);
         }
     }

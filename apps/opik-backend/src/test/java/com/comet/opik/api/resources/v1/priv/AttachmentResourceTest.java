@@ -270,6 +270,36 @@ class AttachmentResourceTest {
     }
 
     @Test
+    @DisplayName("Span find reinjects every span of a trace, each with attachments in input and output")
+    void spanFindReinjectsEverySpanOfATrace() {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
+
+        var traceId = idGenerator.generateId();
+        String projectName = UUID.randomUUID().toString();
+        var spans = Stream.generate(() -> factory.manufacturePojo(Span.class).toBuilder()
+                .traceId(traceId)
+                .projectName(projectName)
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .output(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .metadata(JsonUtils.readTree("{}"))
+                .feedbackScores(null)
+                .build())
+                .limit(5)
+                .toList();
+        spans.forEach(span -> spanResourceClient.createSpan(span, apiKey, workspaceName));
+
+        Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).untilAsserted(() -> {
+            var actualPage = spanResourceClient.getByTraceIdAndProject(traceId, projectName, workspaceName, apiKey);
+            // Newest first: span ids are time-ordered
+            SpanAssertions.assertSpan(actualPage.content(), spans.reversed(), USER);
+        });
+    }
+
+    @Test
     @DisplayName("Trace get reinjects auto-stripped attachments from S3")
     void traceGetReinjectsAttachmentsFromS3() {
         String workspaceName = UUID.randomUUID().toString();

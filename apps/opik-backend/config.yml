@@ -2040,6 +2040,11 @@ attachmentsConfig:
   # Description: Minimum size (bytes) for base64 strings to be considered attachments
   # Default: 256000 (256KB)
   stripMinSize: ${ATTACHMENTS_STRIP_MIN_SIZE:-256000}
+  # Default: 2
+  # Description: Most attachment downloads one read runs at once to put attachments back into span and trace
+  #  payloads (strip_attachments=false), across every span or trace of that read. Downloads hold the boundedElastic
+  #  threads and S3 connections every request shares. At most 64
+  reinjectConcurrency: ${ATTACHMENTS_REINJECT_CONCURRENCY:-2}
 
 # Per-organization features the platform switches on (guardrails today), asked for on demand by the endpoints that
 # need them, and only when authentication is enabled.

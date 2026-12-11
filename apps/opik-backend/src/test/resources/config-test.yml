@@ -1087,6 +1087,11 @@ attachmentsConfig:
   # Description: Minimum size (bytes) for base64 strings to be considered attachments
   # For tests, use 5KB (same as local dev default)
   stripMinSize: 5000
+  # Default: 2
+  # Description: Most attachment downloads one read runs at once to put attachments back into span and trace
+  #  payloads (strip_attachments=false), across every span or trace of that read. Downloads hold the boundedElastic
+  #  threads and S3 connections every request shares. At most 64
+  reinjectConcurrency: 2
 
 workspaceFeatures:
   # Off in tests, like the auth cache: a test that needs it turns it on.
