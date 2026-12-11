@@ -17,7 +17,8 @@ final class AnthropicUsageFormat implements UsageFormat {
     private static final List<InputVariant> INPUT_VARIANTS = List.of(
             new InputVariant("otel_genai",
                     keys -> keys.hasAny("input_tokens", "prompt_tokens")
-                            && keys.hasAny("cache_read.input_tokens", "cache_creation.input_tokens"),
+                            && keys.hasAny("cache_read.input_tokens", "cache_creation.input_tokens",
+                                    "cache_write.input_tokens"),
                     AnthropicUsageFormat::fromOtelGenAi),
             // OpenAI Responses usage (the OpenAI Agents SDK running Claude): its input includes the cache.
             new InputVariant("openai_responses",
@@ -47,7 +48,7 @@ final class AnthropicUsageFormat implements UsageFormat {
     private static NativeUsage fromOtelGenAi(VariantInput input) {
         var keys = input.keys();
         long cacheRead = keys.get("cache_read.input_tokens");
-        long cacheWrite = keys.get("cache_creation.input_tokens");
+        long cacheWrite = keys.first("cache_creation.input_tokens", "cache_write.input_tokens");
         long outputTokens = keys.first("output_tokens", "completion_tokens");
         return builder(input)
                 .inputTokens(input.excludingCache(keys.first("input_tokens", "prompt_tokens"), cacheRead + cacheWrite,

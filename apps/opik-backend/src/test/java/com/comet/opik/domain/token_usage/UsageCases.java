@@ -109,6 +109,10 @@ public final class UsageCases {
                                 "cache_creation.input_tokens", 4000),
                         anthropic("otel_genai").inputTokens(2000).cacheReadInputTokens(6000)
                                 .cacheCreation5mInputTokens(4000).outputTokens(500).build()),
+                new UsageCase("Anthropic through the OTel GenAI standard with the cache_write name", "anthropic",
+                        usage("input_tokens", 12000, "output_tokens", 500, "cache_write.input_tokens", 4000),
+                        anthropic("otel_genai").inputTokens(8000).cacheCreation5mInputTokens(4000).outputTokens(500)
+                                .build()),
                 new UsageCase("Anthropic through flat OTel with Anthropic's cache names", "anthropic",
                         usage("gen_ai.usage.input_tokens", 2000, "gen_ai.usage.output_tokens", 500,
                                 "gen_ai.usage.cache_read_input_tokens", 10000),
@@ -360,6 +364,10 @@ public final class UsageCases {
                                 "gen_ai.usage.cache_creation.input_tokens", 4000),
                         bedrock("otel_genai").inputTokens(2000).cacheReadInputTokens(6000).cacheWriteInputTokens(4000)
                                 .outputTokens(500).build()),
+                new UsageCase("Bedrock through the OTel GenAI standard with the cache_write name", "bedrock",
+                        usage("gen_ai.usage.input_tokens", 12000, "gen_ai.usage.output_tokens", 500,
+                                "gen_ai.usage.cache_write.input_tokens", 4000),
+                        bedrock("otel_genai").inputTokens(8000).cacheWriteInputTokens(4000).outputTokens(500).build()),
                 new UsageCase("Bedrock through OTel ingestion, which renames input_tokens to prompt_tokens", "bedrock",
                         usage("prompt_tokens", 12000, "completion_tokens", 500, "total_tokens", 12500,
                                 "cache_read.input_tokens", 6000),
