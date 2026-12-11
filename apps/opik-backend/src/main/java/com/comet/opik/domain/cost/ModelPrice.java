@@ -121,10 +121,6 @@ public record ModelPrice(
                 || calculator == SpanCostCalculator.VIDEO_GENERATION_CALCULATOR;
     }
 
-    public boolean billsTokens() {
-        return calculator != SpanCostCalculator.DEFAULT_COST_CALCULATOR && !isPricedPerUnit();
-    }
-
     public boolean hasUnitRates() {
         return !unitRates.isEmpty();
     }

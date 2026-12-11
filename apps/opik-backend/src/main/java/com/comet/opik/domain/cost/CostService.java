@@ -76,7 +76,7 @@ public class CostService {
             boolean fromOrganization = match.map(ModelPriceResolver.PriceMatch::customRow).isPresent();
             return Estimate.builder()
                     .cost(modelPrice.calculator().apply(modelPrice, spanUsage)
-                            .add(SpanCostCalculator.netUnitCost(modelPrice, spanUsage)))
+                            .add(SpanCostCalculator.unitRatesCost(modelPrice, spanUsage)))
                     .fromOrganization(fromOrganization)
                     .build();
         } catch (RuntimeException exception) {
