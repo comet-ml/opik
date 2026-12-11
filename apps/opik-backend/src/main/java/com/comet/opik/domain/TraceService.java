@@ -779,11 +779,9 @@ class TraceServiceImpl implements TraceService {
                         template.nonTransaction(connection -> dao.find(size, page, resolvedCriteria, connection)))
                         .flatMap(tracePage -> {
                             // If stripAttachments=false, reinject attachments into all traces
-                            var reinjectAttachments = !resolvedCriteria.stripAttachments();
-                            if (reinjectAttachments) {
-                                return Flux.fromIterable(tracePage.content())
-                                        .concatMap(trace -> attachmentReinjectorService
-                                                .reinjectAttachments(trace, reinjectAttachments))
+                            if (!resolvedCriteria.stripAttachments()) {
+                                return attachmentReinjectorService
+                                        .reinjectTraces(Flux.fromIterable(tracePage.content()))
                                         .collectList()
                                         .map(reinjectedTraces -> tracePage.toBuilder()
                                                 .content(reinjectedTraces)
