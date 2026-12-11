@@ -154,6 +154,11 @@ class BaseTrackedGenerator(Generic[YieldType]):
         try:
             exception_text = str(exception)
         except Exception:
+            LOGGER.debug(
+                "Failed to format tracked generator exception %s",
+                type(exception).__name__,
+                exc_info=True,
+            )
             exception_text = f"<unformattable {type(exception).__name__}>"
 
         LOGGER.debug(
@@ -164,6 +169,11 @@ class BaseTrackedGenerator(Generic[YieldType]):
         try:
             error_info: ErrorInfoDict = error_info_collector.collect(exception)
         except Exception:
+            LOGGER.debug(
+                "Failed to collect error info for tracked generator exception %s",
+                type(exception).__name__,
+                exc_info=True,
+            )
             error_info = {
                 "exception_type": type(exception).__name__,
                 "traceback": "",
