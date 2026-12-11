@@ -1738,6 +1738,13 @@ llmProviderTokenAuth:
   # Description: SSRF guard applied to the customer-supplied token URL before each fetch. The Helm
   # chart and docker-compose ship this strict default too
   destinationGuard: ${LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD:-strict}
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that custom-provider token URLs may still reach in
+  #   strict mode, e.g. 10.20.30.40/32,10.20.30.41/32, for destinations behind a private network such as a private link.
+  #   Only ranges inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 and fc00::/7 are accepted, and
+  #   none holding a cloud metadata address. Keep them tight: the exact addresses, or a subnet that holds only them,
+  #   never the whole network the deployment runs in
+  destinationGuardAllowedCidrs: "${LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD_ALLOWED_CIDRS:-}"
 
 llmProviderClient:
   # Default: 3
@@ -1780,6 +1787,13 @@ llmProviderClient:
   #   - relaxed: no destination restrictions, for deployments whose providers run on internal networks
   # Description: Destination policy for user-configured LLM provider base URLs
   destinationGuard: ${LLM_PROVIDER_DESTINATION_GUARD:-strict}
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that LLM provider base URLs may still reach in
+  #   strict mode, e.g. 10.20.30.40/32,10.20.30.41/32, for destinations behind a private network such as a private link.
+  #   Only ranges inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 and fc00::/7 are accepted, and
+  #   none holding a cloud metadata address. Keep them tight: the exact addresses, or a subnet that holds only them,
+  #   never the whole network the deployment runs in
+  destinationGuardAllowedCidrs: "${LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS:-}"
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https, as self-hosted model servers commonly run without TLS
@@ -1794,6 +1808,13 @@ llmProviderClient:
   #   detects the MIME type of an extensionless video URL, and the download of the image, audio, video and PDF URLs
   #   that Gemini and Vertex AI receive as inline data
   videoUrlDestinationGuard: ${LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD:-strict}
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that media URLs may still reach in
+  #   strict mode, e.g. 10.20.30.40/32,10.20.30.41/32, for destinations behind a private network such as a private link.
+  #   Only ranges inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 and fc00::/7 are accepted, and
+  #   none holding a cloud metadata address. Keep them tight: the exact addresses, or a subnet that holds only them,
+  #   never the whole network the deployment runs in
+  videoUrlDestinationGuardAllowedCidrs: "${LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD_ALLOWED_CIDRS:-}"
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https
@@ -2444,6 +2465,13 @@ webhook:
   #   link-local, private and unresolvable destinations; 'relaxed' allows them, for deployments
   #   that point webhooks at internal services
   destinationGuard: ${WEBHOOK_DESTINATION_GUARD:-strict}
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that webhook URLs may still reach in
+  #   strict mode, e.g. 10.20.30.40/32,10.20.30.41/32, for destinations behind a private network such as a private link.
+  #   Only ranges inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 and fc00::/7 are accepted, and
+  #   none holding a cloud metadata address. Keep them tight: the exact addresses, or a subnet that holds only them,
+  #   never the whole network the deployment runs in
+  destinationGuardAllowedCidrs: "${WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS:-}"
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https

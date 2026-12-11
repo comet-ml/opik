@@ -38,3 +38,38 @@ tests:
       - equal:
           path: data.LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD
           value: strict
+
+  - it: allows no private range by default
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD_ALLOWED_CIDRS
+          value: ""
+      - equal:
+          path: data.LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS
+          value: ""
+      - equal:
+          path: data.LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD_ALLOWED_CIDRS
+          value: ""
+      - equal:
+          path: data.WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS
+          value: ""
+
+  - it: lets an install keep a guard strict and allow its private provider addresses
+    set:
+      component.backend.env.LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS: 10.20.30.40/32,10.20.30.41/32
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.LLM_PROVIDER_DESTINATION_GUARD
+          value: strict
+      - equal:
+          path: data.LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS
+          value: 10.20.30.40/32,10.20.30.41/32
+      - equal:
+          path: data.WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS
+          value: ""

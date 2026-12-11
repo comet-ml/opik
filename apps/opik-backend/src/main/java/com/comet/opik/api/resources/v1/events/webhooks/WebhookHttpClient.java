@@ -63,6 +63,7 @@ public class WebhookHttpClient {
         this.destinationGuard = DestinationGuard.builder()
                 .mode(webhookConfig.getDestinationGuard())
                 .scheme(webhookConfig.getDestinationScheme())
+                .allowedCidrs(webhookConfig.getDestinationGuardAllowedCidrs())
                 .build();
         this.responseBodyMaxSize = Math.toIntExact(webhookConfig.getResponseBodyMaxSize().toBytes());
     }

@@ -86,6 +86,7 @@ public class RemoteMediaInliner {
         this.destinationGuard = DestinationGuard.builder()
                 .mode(config.getVideoUrlDestinationGuard())
                 .scheme(config.getMediaUrlDestinationScheme())
+                .allowedCidrs(config.getVideoUrlDestinationGuardAllowedCidrs())
                 .build();
         this.timeoutMillis = Math.toIntExact(config.getMediaDownloadTimeout().toMilliseconds());
         this.maxBytes = config.getMediaDownloadMaxSize().toBytes();

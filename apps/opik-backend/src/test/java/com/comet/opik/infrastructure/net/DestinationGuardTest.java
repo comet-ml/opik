@@ -5,8 +5,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.net.InetAddress;
 import java.net.UnknownHostException;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -23,6 +25,11 @@ class DestinationGuardTest {
     private final DestinationGuard strictPlaintextAllowed = DestinationGuard.builder()
             .mode(DestinationGuard.Mode.STRICT)
             .scheme(DestinationGuard.Scheme.PLAINTEXT_OR_TLS)
+            .build();
+
+    private final DestinationGuard strictWithAllowedCidrs = DestinationGuard.builder()
+            .mode(DestinationGuard.Mode.STRICT)
+            .allowedCidrs(AllowedCidrs.parse("10.20.30.0/24,fd12:3456::/64"))
             .build();
 
     @ParameterizedTest
@@ -142,5 +149,62 @@ class DestinationGuardTest {
     @DisplayName("plaintext allowed means http or https, not any protocol at all")
     void plaintextAllowedRefusesNonHttpSchemes(String url) {
         assertThatThrownBy(() -> strictPlaintextAllowed.validate(url)).isInstanceOf(DestinationGuardException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "https://10.20.30.1/v1",
+            "https://10.20.30.255/v1",
+            "https://[fd12:3456::1]/v1",
+            "https://[::ffff:10.20.30.40]/v1",
+    })
+    @DisplayName("allowed CIDRs: strict mode accepts a private destination inside a listed range")
+    void allowedCidrsAcceptInsideRanges(String url) {
+        assertThatCode(() -> strictWithAllowedCidrs.validate(url)).doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "https://10.20.31.1/v1",
+            "https://10.20.29.255/v1",
+            "https://[fd12:3457::1]/v1",
+            "https://127.0.0.1/v1",
+            "https://169.254.169.254/latest/meta-data",
+            "https://[64:ff9b::a14:1e28]/v1", // NAT64 of 10.20.30.40
+            "http://10.20.30.40/v1", // https only, as without the list
+    })
+    @DisplayName("allowed CIDRs: everything outside the listed ranges is refused as before")
+    void allowedCidrsStillRefuseOutsideRanges(String url) {
+        assertThatThrownBy(() -> strictWithAllowedCidrs.validate(url)).isInstanceOf(DestinationGuardException.class);
+    }
+
+    @Test
+    @DisplayName("allowed CIDRs: a host is refused when any address it resolves to is neither public nor listed")
+    void allowedCidrsRefuseHostWithOneUnlistedPrivateAddress() throws UnknownHostException {
+        var listed = InetAddress.getByName("10.20.30.40");
+        var unlisted = InetAddress.getByName("10.0.0.1");
+        var publicAddress = InetAddress.getByName("8.8.8.8");
+
+        assertThatThrownBy(() -> withResolvedAddresses(listed, unlisted).validate("https://provider.internal/v1"))
+                .isInstanceOf(DestinationGuardException.class)
+                .hasMessageContaining("provider.internal")
+                .hasMessageNotContaining("10.0.0.1");
+        assertThat(withResolvedAddresses(listed, publicAddress).lookup("provider.internal"))
+                .containsExactly(listed, publicAddress);
+    }
+
+    @Test
+    @DisplayName("allowed CIDRs: the connect-time resolver lets a listed address through too")
+    void allowedCidrsApplyToTheResolver() {
+        var dns = new DestinationGuardDns(strictWithAllowedCidrs);
+
+        assertThatCode(() -> dns.lookup("10.20.30.40")).doesNotThrowAnyException();
+        assertThatThrownBy(() -> dns.lookup("10.20.31.40")).isExactlyInstanceOf(RefusedHostException.class);
+    }
+
+    private DestinationGuard withResolvedAddresses(InetAddress... addresses) {
+        return strictWithAllowedCidrs.toBuilder()
+                .resolver(host -> addresses)
+                .build();
     }
 }

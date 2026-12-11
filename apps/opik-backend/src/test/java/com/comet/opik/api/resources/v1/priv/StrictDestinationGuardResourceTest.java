@@ -66,6 +66,9 @@ class StrictDestinationGuardResourceTest {
     private static final String[] IGNORED_FIELDS = {"createdAt", "lastUpdatedAt", "apiKey"};
     // never contacted: saving a provider only checks where its base_url resolves
     private static final String PUBLIC_BASE_URL = "http://1.1.1.1/v1";
+    // each guard has its own list: a provider host on the token list is still refused, and the other way round
+    private static final String ALLOWED_PROVIDER_CIDRS = "10.20.30.0/24";
+    private static final String ALLOWED_TOKEN_CIDRS = "10.20.31.40/32";
     // spelled out rather than shared with the production code, so a changed message fails here
     private static final ErrorMessage BASE_URL_REFUSED = new ErrorMessage(HttpStatus.SC_BAD_REQUEST,
             "the provider base_url was refused: it must be a valid URL with an allowed scheme that resolves to a"
@@ -106,7 +109,11 @@ class StrictDestinationGuardResourceTest {
                         .redisUrl(REDIS.getRedisURI())
                         .customConfigs(List.of(
                                 new CustomConfig("llmProviderClient.destinationGuard", "strict"),
-                                new CustomConfig("llmProviderTokenAuth.destinationGuard", "strict")))
+                                new CustomConfig("llmProviderTokenAuth.destinationGuard", "strict"),
+                                new CustomConfig("llmProviderClient.destinationGuardAllowedCidrs",
+                                        ALLOWED_PROVIDER_CIDRS),
+                                new CustomConfig("llmProviderTokenAuth.destinationGuardAllowedCidrs",
+                                        ALLOWED_TOKEN_CIDRS)))
                         .build());
     }
 
@@ -237,6 +244,38 @@ class StrictDestinationGuardResourceTest {
                 HttpStatus.SC_CREATED);
 
         assertStored(created);
+    }
+
+    @Test
+    @DisplayName("a base_url inside the allowed CIDRs is accepted, one outside them is still refused")
+    void acceptsBaseUrlInsideAllowedCidrs() {
+        var created = client.createProviderApiKey(customProvider("http://10.20.30.40/v1"), apiKey, workspaceName,
+                HttpStatus.SC_CREATED);
+        assertStored(created);
+
+        for (var refused : List.of("http://10.20.31.40/v1", "http://10.20.29.255/v1")) {
+            try (var response = client.callCreateProviderApiKey(customProvider(refused), apiKey, workspaceName)) {
+                assertRefused(response, BASE_URL_REFUSED);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a token_url inside the allowed CIDRs is accepted, one on the base_url list is still refused")
+    void acceptsTokenUrlInsideAllowedCidrs() {
+        var withAllowedTokenUrl = customProvider(PUBLIC_BASE_URL).toBuilder()
+                .apiKey(null)
+                .authConfig(EncryptedAuthConfig.of(authConfig("https://10.20.31.40/oauth/token")))
+                .build();
+        client.createProviderApiKey(withAllowedTokenUrl, apiKey, workspaceName, HttpStatus.SC_CREATED);
+
+        var withProviderListTokenUrl = customProvider(PUBLIC_BASE_URL).toBuilder()
+                .apiKey(null)
+                .authConfig(EncryptedAuthConfig.of(authConfig("https://10.20.30.40/oauth/token")))
+                .build();
+        try (var response = client.callCreateProviderApiKey(withProviderListTokenUrl, apiKey, workspaceName)) {
+            assertRefused(response, TOKEN_URL_REFUSED);
+        }
     }
 
     @Test
