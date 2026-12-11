@@ -68,6 +68,11 @@ def start_as_current_span(
         create_duplicate_root_span=True,
         source="sdk",
     )
+    # On the span from the start, so updates inside the block merge into them as
+    # they do under @track. Not through StartSpanParameters: that would also seed
+    # a new trace, which takes the span's final metadata and tags on exit and
+    # would then keep any the block replaced.
+    span_creation_result.span_data.update(metadata=metadata, tags=tags)
 
     end_arguments = arguments_helpers.EndSpanParameters(
         input=span_creation_result.span_data.input or input,
