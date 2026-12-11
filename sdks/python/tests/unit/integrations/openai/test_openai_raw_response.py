@@ -22,11 +22,45 @@ COMPLETION_PAYLOAD = {
     "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
 }
 
+RESPONSE_PAYLOAD = {
+    "id": "resp-1",
+    "object": "response",
+    "created_at": 1,
+    "model": MODEL,
+    "status": "completed",
+    "output": [
+        {
+            "type": "message",
+            "id": "msg-1",
+            "status": "completed",
+            "role": "assistant",
+            "content": [
+                {"type": "output_text", "text": "Some response", "annotations": []}
+            ],
+        }
+    ],
+    "parallel_tool_calls": True,
+    "tool_choice": "auto",
+    "tools": [],
+    "usage": {
+        "input_tokens": 5,
+        "output_tokens": 2,
+        "total_tokens": 7,
+        "input_tokens_details": {"cached_tokens": 0},
+        "output_tokens_details": {"reasoning_tokens": 0},
+    },
+}
+
+PAYLOADS_BY_PATH = {
+    "/v1/chat/completions": COMPLETION_PAYLOAD,
+    "/v1/responses": RESPONSE_PAYLOAD,
+}
+
 
 @pytest.fixture
 def openai_client():
     transport = httpx.MockTransport(
-        lambda request: httpx.Response(200, json=COMPLETION_PAYLOAD)
+        lambda request: httpx.Response(200, json=PAYLOADS_BY_PATH[request.url.path])
     )
     return openai.OpenAI(
         api_key="fake-api-key", http_client=httpx.Client(transport=transport)
@@ -53,6 +87,33 @@ def test_openai_client_chat_completions_create__called_via_with_raw_response__co
     llm_span = fake_backend.trace_trees[0].spans[0]
 
     assert llm_span.output["choices"][0]["message"]["content"] == "Some response"
+    assert llm_span.model == MODEL
+    assert llm_span.provider == "openai"
+    assert llm_span.usage["prompt_tokens"] == 5
+    assert llm_span.usage["completion_tokens"] == 2
+    assert llm_span.usage["total_tokens"] == 7
+
+
+@pytest.mark.parametrize("method_name", ["create", "parse"])
+def test_openai_client_responses__called_via_with_raw_response__response_content_and_usage_logged(
+    fake_backend, openai_client, method_name
+):
+    """langchain-openai calls the Responses API through `with_raw_response` to
+    read response headers, which returns the unparsed HTTP response instead of
+    a Response."""
+    wrapped_client = track_openai(openai_client)
+
+    method = getattr(wrapped_client.responses.with_raw_response, method_name)
+    raw_response = method(model=MODEL, input="Tell a fact")
+
+    assert raw_response.parse().output_text == "Some response"
+
+    opik.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    llm_span = fake_backend.trace_trees[0].spans[0]
+
+    assert llm_span.output["output"][0]["content"][0]["text"] == "Some response"
     assert llm_span.model == MODEL
     assert llm_span.provider == "openai"
     assert llm_span.usage["prompt_tokens"] == 5
