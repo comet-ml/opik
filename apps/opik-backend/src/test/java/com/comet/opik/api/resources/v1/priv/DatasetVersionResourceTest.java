@@ -63,6 +63,7 @@ import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import io.r2dbc.spi.Statement;
@@ -2771,6 +2772,90 @@ class DatasetVersionResourceTest {
                         .isEqualTo(new io.dropwizard.jersey.errors.ErrorMessage(HttpStatus.SC_BAD_REQUEST,
                                 "Cannot operate on items across multiple datasets"));
             }
+        }
+
+        @Test
+        @DisplayName("an item updated in place in a copied version keeps its update in the next copied version")
+        void putItem__whenUpdatedInPlaceInCopiedVersion__thenNextVersionKeepsUpdate() {
+            var datasetId = createDataset(UUID.randomUUID().toString());
+            var pickedInput = RandomStringUtils.secure().nextAlphanumeric(32);
+            Map<String, JsonNode> pickData = Map.of("input", TextNode.valueOf(pickedInput));
+            var oldData = randomData();
+            var newData = randomData();
+            var base = DatasetResourceClient.buildDatasetItem(factory).toBuilder()
+                    .id(null).source(DatasetItemSource.MANUAL).traceId(null).spanId(null).build();
+            datasetResourceClient.createDatasetItems(DatasetItemBatch.builder().datasetId(datasetId)
+                    .items(List.of(base.toBuilder().data(pickData).build(), base.toBuilder().data(oldData).build()))
+                    .build(), TEST_WORKSPACE, API_KEY);
+            var target = datasetResourceClient.getDatasetItems(datasetId, 1, 10, DatasetVersionService.LATEST_TAG,
+                    API_KEY, TEST_WORKSPACE).content().stream()
+                    .filter(i -> i.data().equals(oldData)).findFirst().orElseThrow();
+
+            // V2: a filtered batch update copies the items it doesn't match, the target among them
+            var tagPicked = DatasetItemBatchUpdate.builder()
+                    .datasetId(datasetId)
+                    .filters(List.of(DatasetItemFilter.builder().field(DatasetItemField.DATA).key("input")
+                            .operator(Operator.CONTAINS).value(pickedInput).build()))
+                    .update(DatasetItemUpdate.builder().tags(Set.of("v2")).build())
+                    .build();
+            datasetResourceClient.batchUpdateDatasetItems(tagPicked, API_KEY, TEST_WORKSPACE);
+
+            // Update the target in place in the latest version (no batch_group_id)
+            datasetResourceClient.createDatasetItems(DatasetItemBatch.builder().datasetId(datasetId)
+                    .items(List.of(base.toBuilder().id(target.datasetItemId()).data(newData).build()))
+                    .build(), TEST_WORKSPACE, API_KEY);
+            assertThat(latestDataOf(datasetId, target.datasetItemId())).isEqualTo(newData);
+
+            // V3: another filtered batch update copies the target again
+            datasetResourceClient.batchUpdateDatasetItems(
+                    tagPicked.toBuilder().update(DatasetItemUpdate.builder().tags(Set.of("v3")).build()).build(),
+                    API_KEY, TEST_WORKSPACE);
+
+            assertThat(latestDataOf(datasetId, target.datasetItemId())).isEqualTo(newData);
+        }
+
+        @Test
+        @DisplayName("an update sent in a later request of a batch group survives the next version")
+        void putItems__whenUpdateIsInLaterRequestOfBatchGroup__thenNextVersionKeepsUpdate() {
+            var datasetId = createDataset(UUID.randomUUID().toString());
+            var oldData = randomData();
+            var newData = randomData();
+            var base = DatasetResourceClient.buildDatasetItem(factory).toBuilder()
+                    .id(null).source(DatasetItemSource.MANUAL).traceId(null).spanId(null).build();
+            datasetResourceClient.createDatasetItems(DatasetItemBatch.builder().datasetId(datasetId)
+                    .items(List.of(base.toBuilder().data(oldData).build()))
+                    .batchGroupId(UUID.randomUUID()).build(), TEST_WORKSPACE, API_KEY);
+            var target = datasetResourceClient.getDatasetItems(datasetId, 1, 10, DatasetVersionService.LATEST_TAG,
+                    API_KEY, TEST_WORKSPACE).content().getFirst();
+
+            // One upload split in two requests, as the SDKs send more than 1,000 items:
+            // the first request creates the group's version, the second one updates the existing item
+            var groupId = UUID.randomUUID();
+            datasetResourceClient.createDatasetItems(DatasetItemBatch.builder().datasetId(datasetId)
+                    .items(List.of(base.toBuilder().data(randomData()).build()))
+                    .batchGroupId(groupId).build(), TEST_WORKSPACE, API_KEY);
+            datasetResourceClient.createDatasetItems(DatasetItemBatch.builder().datasetId(datasetId)
+                    .items(List.of(base.toBuilder().id(target.datasetItemId()).data(newData).build()))
+                    .batchGroupId(groupId).build(), TEST_WORKSPACE, API_KEY);
+            assertThat(latestDataOf(datasetId, target.datasetItemId())).isEqualTo(newData);
+
+            // The next upload creates the next version
+            datasetResourceClient.createDatasetItems(DatasetItemBatch.builder().datasetId(datasetId)
+                    .items(List.of(base.toBuilder().data(randomData()).build()))
+                    .batchGroupId(UUID.randomUUID()).build(), TEST_WORKSPACE, API_KEY);
+
+            assertThat(latestDataOf(datasetId, target.datasetItemId())).isEqualTo(newData);
+        }
+
+        private Map<String, JsonNode> randomData() {
+            return Map.of("input", TextNode.valueOf(RandomStringUtils.secure().nextAlphanumeric(32)));
+        }
+
+        private Map<String, JsonNode> latestDataOf(UUID datasetId, UUID datasetItemId) {
+            return datasetResourceClient.getDatasetItems(datasetId, 1, 10, DatasetVersionService.LATEST_TAG,
+                    API_KEY, TEST_WORKSPACE).content().stream()
+                    .filter(i -> i.datasetItemId().equals(datasetItemId))
+                    .findFirst().orElseThrow().data();
         }
     }
 
@@ -6297,7 +6382,7 @@ class DatasetVersionResourceTest {
 
             // Every writer re-sends the SAME stable id (the documented upsert key). This is the SDK-retry shape the
             // reviewer flagged: with the append unlocked, each batch can classify the id as new
-            // (countExistingItemIds sees the pre-existing row, but concurrent siblings do not see each
+            // (findExistingRowIds sees the pre-existing row, but concurrent siblings do not see each
             // other) and each increments items_total, while ReplacingMergeTree keeps a single row.
             int writers = 6;
             List<DatasetItemBatch> batches = IntStream.range(0, writers)
