@@ -68,8 +68,10 @@ jobs:
                 distribution: 'corretto'
                 cache: maven
 
+            # This job saves the Maven cache that the test jobs restore. Running one small test puts Surefire and its
+            # JUnit provider in that cache, so the test jobs do not all download them from Maven Central at once.
             - name: Compile
-              run: mvn test-compile -Dspotless.skip=true -Dresolve.skip=true
+              run: mvn test-compile surefire:test -Dtest=FileNameUtilsTest -Dspotless.skip=true -Dresolve.skip=true
 
             - name: Upload classes
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
