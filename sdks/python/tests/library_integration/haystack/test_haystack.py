@@ -1,4 +1,5 @@
 import sys
+from typing import Any, List, Optional, Tuple
 
 import pytest
 import opik.jsonable_encoder
@@ -318,3 +319,257 @@ def test_final_name_selection(operation_name, span_name, expected_final_name):
     assert final_name == expected_final_name, (
         f"Operation: {operation_name}, expected: {expected_final_name}, got: {final_name}"
     )
+
+
+def _scripted_chat_generator(replies):
+    # Returns the given replies one call after another, so no LLM is needed.
+    from haystack import component
+    from haystack.dataclasses import ChatMessage
+
+    @component
+    class ScriptedChatGenerator:
+        def __init__(self):
+            self._replies = iter(replies)
+
+        @component.output_types(replies=List[ChatMessage])
+        def run(
+            self,
+            messages: List[ChatMessage],
+            tools: Optional[Any] = None,
+            **kwargs: Any,
+        ):
+            return {"replies": [next(self._replies)]}
+
+    return ScriptedChatGenerator()
+
+
+def _expected_span(name, input=None, output=None, spans=None):
+    return SpanModel(
+        id=ANY_BUT_NONE,
+        name=name,
+        input=input,
+        output=output,
+        tags=ANY,
+        metadata=ANY_DICT,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        spans=spans or [],
+    )
+
+
+@pytest.mark.parametrize(
+    "tool_call_id, tool_arguments, tool_result",
+    [
+        ("call_1", {"a": 1, "b": 2}, 3),
+        ("call_1", {"query": "opik"}, "3 replies were found"),
+        ("call_1", {"messages": ["first", "second"]}, 2),
+        # Ollama and Gemini can return a tool call without an id
+        (None, {"query": "opik"}, "found"),
+    ],
+    ids=[
+        "result_is_not_a_dict",
+        "result_text_mentions_replies",
+        "argument_named_messages",
+        "tool_call_without_id",
+    ],
+)
+def test_haystack__agent_calls_tool__run_completes_and_tool_call_is_logged(
+    fake_backend, tool_call_id, tool_arguments, tool_result
+):
+    from haystack.components.agents import Agent
+    from haystack.dataclasses import ChatMessage, ToolCall
+    from haystack.tools import Tool
+    from haystack.tracing import tracer
+    from opik.integrations.haystack import OpikConnector
+
+    tool_call = ToolCall(tool_name="lookup", arguments=tool_arguments, id=tool_call_id)
+    user_message = ChatMessage.from_user("Look it up")
+    tool_call_message = ChatMessage.from_assistant(tool_calls=[tool_call])
+    final_message = ChatMessage.from_assistant("done")
+
+    OpikConnector("Agent example")
+    agent = Agent(
+        chat_generator=_scripted_chat_generator([tool_call_message, final_message]),
+        tools=[
+            Tool(
+                name="lookup",
+                description="Looks things up",
+                parameters={"type": "object", "properties": {}},
+                function=lambda **arguments: tool_result,
+            )
+        ],
+    )
+
+    result = agent.run(messages=[user_message])
+    tracer.actual_tracer.flush()
+
+    assert result["last_message"].text == "done"
+
+    tool_result_message = result["messages"][2]
+    logged_user_message, logged_tool_call, logged_tool_result, logged_final = [
+        message.to_openai_dict_format(require_tool_call_ids=False)
+        for message in [
+            user_message,
+            tool_call_message,
+            tool_result_message,
+            final_message,
+        ]
+    ]
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="haystack.agent.run",
+        input={"input": [logged_user_message]},
+        output=ANY_DICT,
+        tags=ANY,
+        metadata=ANY_DICT,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            _expected_span(
+                "haystack.agent.step",
+                spans=[
+                    _expected_span(
+                        "haystack.agent.step.llm",
+                        input={"input": [logged_user_message]},
+                        output={"replies": [logged_tool_call]},
+                    ),
+                    _expected_span(
+                        "haystack.agent.step.tool",
+                        input={"input": tool_arguments},
+                        output={"output": tool_result},
+                    ),
+                ],
+            ),
+            _expected_span(
+                "haystack.agent.step",
+                spans=[
+                    _expected_span(
+                        "haystack.agent.step.llm",
+                        input={
+                            "input": [
+                                logged_user_message,
+                                logged_tool_call,
+                                logged_tool_result,
+                            ]
+                        },
+                        output={"replies": [logged_final]},
+                    ),
+                ],
+            ),
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_haystack__message_openai_format_cannot_express__logged_unconverted(
+    fake_backend,
+):
+    from haystack import Pipeline, component
+    from haystack.dataclasses import ChatMessage, ImageContent, ToolCall
+    from haystack.tracing import tracer
+    from opik.integrations.haystack import OpikConnector
+
+    @component
+    class MessageCounter:
+        @component.output_types(count=int)
+        def run(self, messages: List[ChatMessage]):
+            return {"count": len(messages)}
+
+    user_message = ChatMessage.from_user("What is on the screen?")
+    # The OpenAI chat format has no way to return an image from a tool
+    image_message = ChatMessage.from_tool(
+        tool_result=[
+            ImageContent(
+                base64_image="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+                mime_type="image/png",
+            )
+        ],
+        origin=ToolCall(tool_name="screenshot", arguments={}, id="call_1"),
+    )
+
+    OpikConnector("Pipeline example")
+    pipe = Pipeline()
+    pipe.add_component("counter", MessageCounter())
+
+    result = pipe.run(data={"counter": {"messages": [user_message, image_message]}})
+    tracer.actual_tracer.flush()
+
+    assert result == {"counter": {"count": 2}}
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="Pipeline example",
+        input=ANY_DICT,
+        output={"counter": {"count": 2}},
+        tags=ANY,
+        metadata=ANY_DICT,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            _expected_span(
+                "counter",
+                input={
+                    "input": [
+                        user_message.to_openai_dict_format(),
+                        opik.jsonable_encoder.encode(image_message),
+                    ]
+                },
+                output={"output": {"count": 2}},
+            ),
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_haystack__messages_and_replies_in_tuples__logged_in_openai_format(
+    fake_backend,
+):
+    from haystack import Pipeline, component
+    from haystack.dataclasses import ChatMessage
+    from haystack.tracing import tracer
+    from opik.integrations.haystack import OpikConnector
+
+    @component
+    class MessageEcho:
+        @component.output_types(replies=Tuple[ChatMessage, ...])
+        def run(self, messages: Tuple[ChatMessage, ...]):
+            return {"replies": messages}
+
+    message = ChatMessage.from_user("What is 1 + 2?")
+
+    OpikConnector("Pipeline example")
+    pipe = Pipeline()
+    pipe.add_component("echo", MessageEcho())
+
+    result = pipe.run(data={"echo": {"messages": (message,)}})
+    tracer.actual_tracer.flush()
+
+    assert result == {"echo": {"replies": (message,)}}
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="Pipeline example",
+        input=ANY_DICT,
+        output=ANY_DICT,
+        tags=ANY,
+        metadata=ANY_DICT,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            _expected_span(
+                "echo",
+                input={"input": [message.to_openai_dict_format()]},
+                output={"replies": [message.to_openai_dict_format()]},
+            ),
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
