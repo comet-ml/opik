@@ -5,6 +5,7 @@ import com.comet.opik.api.ScoreDestination;
 import com.comet.opik.api.ScoreSource;
 import com.comet.opik.utils.JsonUtils;
 import com.comet.opik.utils.ValidationUtils;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opentelemetry.proto.common.v1.AnyValue;
 import io.opentelemetry.proto.common.v1.KeyValue;
@@ -20,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -65,6 +67,13 @@ public class OpenTelemetryEventsMapper {
     public static final String EVALUATION_SCORE_LABEL_ATTR = "gen_ai.evaluation.score.label";
     public static final String EVALUATION_EXPLANATION_ATTR = "gen_ai.evaluation.explanation";
 
+    private static final String INPUT_MESSAGES_ATTR = "gen_ai.input.messages";
+    private static final String OUTPUT_MESSAGES_ATTR = "gen_ai.output.messages";
+    private static final Set<String> MESSAGES_KEYS = Set.of(INPUT_MESSAGES_ATTR, OUTPUT_MESSAGES_ATTR);
+    /** The operation details keys mapped like span attributes; the others, usage included, aren't mapped. */
+    private static final Set<String> OPERATION_DETAILS_KEYS = Set.of(INPUT_MESSAGES_ATTR, OUTPUT_MESSAGES_ATTR,
+            "gen_ai.system_instructions", "gen_ai.tool.definitions", "gen_ai.operation.name");
+
     private static final BigDecimal MIN_SCORE = new BigDecimal(MIN_FEEDBACK_SCORE_VALUE);
     private static final BigDecimal MAX_SCORE = new BigDecimal(MAX_FEEDBACK_SCORE_VALUE);
 
@@ -103,17 +112,50 @@ public class OpenTelemetryEventsMapper {
     }
 
     /**
-     * The attributes of the {@code gen_ai.client.inference.operation.details} events, in event order, to be mapped
-     * like span attributes.
+     * The attributes of the {@code gen_ai.client.inference.operation.details} events to be mapped like span
+     * attributes: only the captured content and the operation name, and only those the span doesn't carry itself, so
+     * the span's own attributes win. The messages of several events are concatenated in event order, otherwise the
+     * last event wins.
      */
-    public static List<KeyValue> operationDetailsAttributes(List<Span.Event> events) {
+    public static List<KeyValue> operationDetailsAttributes(List<Span.Event> events, List<KeyValue> spanAttributes) {
         if (CollectionUtils.isEmpty(events)) {
             return List.of();
         }
+        var spanKeys = spanAttributes.stream().map(KeyValue::getKey).collect(Collectors.toSet());
         return events.stream()
                 .filter(event -> OPERATION_DETAILS_EVENT.equals(event.getName()))
                 .flatMap(event -> event.getAttributesList().stream())
+                .filter(attribute -> OPERATION_DETAILS_KEYS.contains(attribute.getKey()))
+                .filter(attribute -> !spanKeys.contains(attribute.getKey()))
+                .collect(Collectors.groupingBy(KeyValue::getKey, LinkedHashMap::new, Collectors.toList()))
+                .values().stream()
+                .map(OpenTelemetryEventsMapper::mergeOperationDetails)
                 .toList();
+    }
+
+    private static KeyValue mergeOperationDetails(List<KeyValue> attributes) {
+        var last = attributes.getLast();
+        if (attributes.size() == 1 || !MESSAGES_KEYS.contains(last.getKey())) {
+            return last;
+        }
+        var messages = JsonUtils.createArrayNode();
+        attributes.forEach(attribute -> {
+            var holder = JsonUtils.createObjectNode();
+            OpenTelemetryMappingUtils.extractToJsonColumn(holder, attribute.getKey(), attribute.getValue());
+            var value = holder.get(attribute.getKey());
+            if (value == null) {
+                return;
+            }
+            if (value.isArray()) {
+                messages.addAll((ArrayNode) value);
+            } else {
+                messages.add(value);
+            }
+        });
+        return KeyValue.newBuilder()
+                .setKey(last.getKey())
+                .setValue(AnyValue.newBuilder().setStringValue(JsonUtils.writeValueAsString(messages)))
+                .build();
     }
 
     /**

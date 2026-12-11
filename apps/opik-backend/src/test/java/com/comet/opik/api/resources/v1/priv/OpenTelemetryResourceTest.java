@@ -2580,6 +2580,106 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
+        @DisplayName("the messages of several gen_ai.client.inference.operation.details events are all kept, in event order")
+        void genAiOperationDetailsEventsKeepAllMessages() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var firstInput = textMessages("user");
+            var firstOutput = textMessages("assistant");
+            var lastInput = textMessages("user");
+            var lastOutput = textMessages("assistant");
+            var otelSpan = topLevelSpan(List.of()).toBuilder()
+                    .addEvents(event("gen_ai.client.inference.operation.details", List.of(
+                            attribute("gen_ai.input.messages", JsonUtils.writeValueAsString(firstInput)),
+                            attribute("gen_ai.output.messages", JsonUtils.writeValueAsString(firstOutput)))))
+                    .addEvents(event("gen_ai.client.inference.operation.details", List.of(
+                            attribute("gen_ai.input.messages", JsonUtils.writeValueAsString(lastInput)),
+                            attribute("gen_ai.output.messages", JsonUtils.writeValueAsString(lastOutput)))))
+                    .build();
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
+                    .type(SpanType.llm)
+                    .input(JsonUtils.getMapper().valueToTree(Map.of("messages",
+                            Stream.concat(firstInput.stream(), lastInput.stream()).toList())))
+                    .output(JsonUtils.getMapper().valueToTree(Map.of("messages",
+                            Stream.concat(firstOutput.stream(), lastOutput.stream()).toList())))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+        }
+
+        @Test
+        @DisplayName("a non-numeric gen_ai.usage.* attribute on a gen_ai.client.inference.operation.details event doesn't reject the export")
+        void genAiOperationDetailsEventWithNonNumericUsageIsAccepted() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var inputMessages = textMessages("user");
+            var otelSpan = topLevelSpan(List.of()).toBuilder()
+                    .addEvents(event("gen_ai.client.inference.operation.details", List.of(
+                            attribute("gen_ai.input.messages", JsonUtils.writeValueAsString(inputMessages)),
+                            attribute("gen_ai.usage.unit", "tokens"))))
+                    .build();
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
+                    .type(SpanType.llm)
+                    .input(JsonUtils.getMapper().valueToTree(Map.of("messages", inputMessages)))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+        }
+
+        @Test
+        @DisplayName("the span's gen_ai.operation.name and gen_ai.conversation.id win over a gen_ai.client.inference.operation.details event's")
+        void spanAttributesWinOverGenAiOperationDetailsEvent() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var spanConversationId = RandomStringUtils.secure().nextAlphanumeric(20);
+            var inputMessages = textMessages("user");
+            var otelSpan = topLevelSpan(List.of(
+                    attribute("gen_ai.operation.name", "invoke_agent"),
+                    attribute("gen_ai.conversation.id", spanConversationId))).toBuilder()
+                    .addEvents(event("gen_ai.client.inference.operation.details", List.of(
+                            attribute("gen_ai.operation.name", "chat"),
+                            attribute("gen_ai.conversation.id", RandomStringUtils.secure().nextAlphanumeric(20)),
+                            attribute("gen_ai.input.messages", JsonUtils.writeValueAsString(inputMessages)))))
+                    .build();
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
+                    .type(SpanType.general)
+                    .input(JsonUtils.getMapper().valueToTree(Map.of("messages", inputMessages)))
+                    .metadata(JsonUtils.getMapper().valueToTree(Map.of(
+                            "gen_ai.operation.name", "invoke_agent",
+                            "thread_id", spanConversationId)))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+        }
+
+        @Test
         @DisplayName("the evaluation of a span in a workspace allowed the wider id window is stored with the span")
         void genAiEvaluationOfABypassWorkspaceSpan() {
             String workspaceName = UUID.randomUUID().toString();
@@ -2614,6 +2714,11 @@ class OpenTelemetryResourceTest {
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
                     apiKey).content();
             SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+        }
+
+        private List<Map<String, Object>> textMessages(String role) {
+            return List.of(Map.of("role", role, "parts",
+                    List.of(Map.of("type", "text", "content", RandomStringUtils.secure().nextAlphanumeric(20)))));
         }
 
         @ParameterizedTest(name = "{0}")
