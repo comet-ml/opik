@@ -42,14 +42,12 @@ public class MigrationUtils {
         }
     }
 
+    /**
+     * Applies the ClickHouse changelog. An empty server gets the saved schema first when there is one, see
+     * {@link ClickHouseSchemaSnapshot}.
+     */
     public static void runClickhouseDbMigration(ClickHouseContainer container) {
-        try (var connection = container.createConnection("")) {
-            DatabaseConnection dbConnection = new JdbcConnection(
-                    new ClickHouseConnectionImpl(connection.getMetaData().getURL()));
-            runDbMigration(CLICKHOUSE_CHANGELOG_FILE, ClickHouseContainerUtils.migrationParameters(), dbConnection);
-        } catch (SQLException e) {
-            throw new RuntimeException("Failed to run ClickHouse DB migration", e);
-        }
+        ClickHouseSchemaSnapshot.migrate(container, () -> runClickhouseChangelog(container, CLICKHOUSE_CHANGELOG_FILE));
     }
 
     /**
