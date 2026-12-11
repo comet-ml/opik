@@ -42,6 +42,16 @@ export interface CostLine {
   cost: number;
 }
 
+export interface UnitCostLine {
+  fieldKey: string;
+  label: string;
+  unit: string;
+  rate: string;
+  ratePer: number;
+  amount: number;
+  cost: number;
+}
+
 export type FreshnessStatus = "current" | "changed" | "unrecorded";
 
 export interface Freshness {
@@ -51,6 +61,7 @@ export interface Freshness {
 
 export interface SpanBreakdown {
   lines: CostLine[];
+  units: UnitCostLine[];
   linesTotal: number;
   billed: number;
   today: number;
@@ -89,6 +100,7 @@ export interface SpanCostGroups {
 
 export interface GroupBreakdown {
   lines: CostLine[];
+  units: UnitCostLine[];
   billed: number;
   today: number;
   changedSpans: number;
@@ -223,6 +235,43 @@ const linesOf = (
   });
 };
 
+const unitLinesOf = (
+  resolution?: Pick<ModelPriceResolution, "unit_lines">,
+): UnitCostLine[] =>
+  (resolution?.unit_lines ?? []).map((line) => ({
+    fieldKey: line.field_key,
+    label: line.label,
+    unit: line.unit,
+    rate: line.rate,
+    ratePer: line.rate_per,
+    amount: line.amount,
+    cost: Number(line.cost) || 0,
+  }));
+
+const mergeUnits = (units: UnitCostLine[]): UnitCostLine[] => {
+  const byKey = new Map<string, UnitCostLine>();
+  units.forEach((unit) => {
+    const merged = byKey.get(unit.fieldKey);
+    byKey.set(
+      unit.fieldKey,
+      merged
+        ? {
+            ...merged,
+            amount: merged.amount + unit.amount,
+            cost: merged.cost + unit.cost,
+          }
+        : unit,
+    );
+  });
+  return Array.from(byKey.values());
+};
+
+export const hasCustomRates = (
+  resolution: Pick<ModelPriceResolution, "match" | "unit_lines">,
+) =>
+  Boolean(resolution.unit_lines?.length) ||
+  Boolean(pricingRowOf(resolution)?.custom_rates?.length);
+
 const readSpan = (span: CostedSpan): SpanReading => {
   const reading = readSpanUsage(span.usage, span.provider, spanModelOf(span));
   const tokens = {} as Record<CostLineName, number>;
@@ -234,11 +283,14 @@ const readSpan = (span: CostedSpan): SpanReading => {
   return { tokens, sources, hints: reading.hints };
 };
 
-export const visibleLines = (lines: CostLine[]) => {
+// With no tokens at all, input and output still show at 0 so a token model reads as unused, unless custom rates
+// carry the cost, as on a video model.
+export const visibleLines = (lines: CostLine[], units: UnitCostLine[] = []) => {
   const used = lines.filter((line) => line.tokens !== 0);
-  return used.length
-    ? used
-    : lines.filter((line) => line.name === "input" || line.name === "output");
+  if (used.length || units.length) return used;
+  return lines.filter(
+    (line) => line.name === "input" || line.name === "output",
+  );
 };
 
 const sumOf = (values: number[]) =>
@@ -283,11 +335,16 @@ export const priceSpan = (
 ): SpanBreakdown => {
   const { tokens, sources, hints } = readSpan(span);
   const lines = linesOf(tokens, sources, resolution);
-  const linesTotal = sumOf(lines.map((line) => line.cost));
+  const units = unitLinesOf(resolution);
+  const linesTotal = sumOf([
+    ...lines.map((line) => line.cost),
+    ...units.map((unit) => unit.cost),
+  ]);
   const today = Number(resolution.cost) || 0;
   const billed = billedCostOf(span);
   return {
     lines,
+    units,
     linesTotal,
     billed,
     today,
@@ -414,9 +471,12 @@ export const groupSpanCosts = (spans: CostedSpan[]): SpanCostGroups => {
   };
 };
 
+// spanResolutions holds each span's own resolution, in the group's span order, for a row with custom rates: their
+// charges follow each span's usage, which the group's one resolution can't tell.
 export const priceGroup = (
   group: ModelCostGroup,
   resolution: ModelPriceResolution,
+  spanResolutions?: (ModelPriceResolution | undefined)[],
 ): GroupBreakdown => {
   const tokens = {} as Record<CostLineName, number>;
   const sources = {} as Record<CostLineName, string>;
@@ -424,6 +484,7 @@ export const priceGroup = (
     tokens[name] = 0;
     sources[name] = "";
   });
+  const units: UnitCostLine[] = [];
   const hints: UsageHint[] = [];
   const fromVersions: number[] = [];
   let changedSpans = 0;
@@ -433,8 +494,13 @@ export const priceGroup = (
   group.spans.forEach((span, index) => {
     const read = group.readings[index];
     const spanLines = linesOf(read.tokens, read.sources, resolution);
-    const spanToday = sumOf(spanLines.map((line) => line.cost));
+    const spanUnits = unitLinesOf(spanResolutions?.[index]);
+    const spanToday = sumOf([
+      ...spanLines.map((line) => line.cost),
+      ...spanUnits.map((unit) => unit.cost),
+    ]);
     today += spanToday;
+    units.push(...spanUnits);
     COST_LINE_NAMES.forEach((name) => {
       tokens[name] += read.tokens[name];
       if (!sources[name] && read.tokens[name])
@@ -456,6 +522,7 @@ export const priceGroup = (
   });
   return {
     lines: linesOf(tokens, sources, resolution),
+    units: mergeUnits(units),
     billed: group.cost,
     today,
     changedSpans,

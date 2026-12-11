@@ -5,8 +5,10 @@ import {
   SpanCostGroups,
   costsMatch,
   groupSpanCosts,
+  hasCustomRates,
   priceGroup,
   usageForPrices,
+  usageRequestOf,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
 import { cn, formatCount } from "@/lib/utils";
@@ -14,6 +16,7 @@ import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { formatTokens } from "./format";
 import { Span } from "@/types/traces";
 import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
+import useModelPriceResolveBatch from "@/api/model-prices/useModelPriceResolveBatch";
 import CostCard, { CostLinesSkeleton, CostNote } from "./CostCard";
 import PriceDetails from "./PriceDetails";
 
@@ -45,9 +48,28 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
     },
     { enabled: Boolean(group.model) },
   );
+  // Custom rates charge each span for its own usage, so the spans are priced one by one only when the row has them.
+  const needsSpanPrices = Boolean(resolution && hasCustomRates(resolution));
+  const spanRequests = useMemo(
+    () =>
+      group.spans.map((span) => ({
+        model: group.model,
+        provider: group.provider || undefined,
+        usage: usageRequestOf(span.usage),
+      })),
+    [group],
+  );
+  const spanPrices = useModelPriceResolveBatch(spanRequests, {
+    enabled: needsSpanPrices,
+  });
+  // Without each span's prices the group's own explanation still shows the token lines, with a note where they don't
+  // add up.
+  const usesSpanPrices = needsSpanPrices && !spanPrices.isError;
+  const spanResolutions = usesSpanPrices ? spanPrices.data : undefined;
   const breakdown = useMemo(
-    () => (resolution ? priceGroup(group, resolution) : undefined),
-    [group, resolution],
+    () =>
+      resolution ? priceGroup(group, resolution, spanResolutions) : undefined,
+    [group, resolution, spanResolutions],
   );
 
   if (!group.model) {
@@ -62,7 +84,13 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
   if (isError) {
     return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
   }
-  if (isPending || isRevalidating || !resolution || !breakdown) {
+  if (
+    isPending ||
+    isRevalidating ||
+    !resolution ||
+    !breakdown ||
+    (usesSpanPrices && spanPrices.isPending)
+  ) {
     return <CostLinesSkeleton />;
   }
 
@@ -70,6 +98,7 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
     <PriceDetails
       resolution={resolution}
       lines={breakdown.lines}
+      units={breakdown.units}
       today={breakdown.today}
       spans={{
         total: group.spans.length,

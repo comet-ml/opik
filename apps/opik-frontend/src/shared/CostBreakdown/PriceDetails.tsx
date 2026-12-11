@@ -2,12 +2,12 @@ import React from "react";
 import {
   CostLine,
   ModelPriceResolution,
+  UnitCostLine,
   UsageHint,
   describeMismatch,
   describeVersionChange,
   needsBuiltInPrices,
   priceTypeOf,
-  visibleLines,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -37,6 +37,7 @@ const statusText = (spans: PricedSpanCounts) => {
 type PriceDetailsProps = {
   resolution: ModelPriceResolution;
   lines: CostLine[];
+  units: UnitCostLine[];
   today: number;
   spans: PricedSpanCounts;
   fromVersions: number[];
@@ -49,6 +50,7 @@ type PriceDetailsProps = {
 const PriceDetails: React.FC<PriceDetailsProps> = ({
   resolution,
   lines,
+  units,
   today,
   spans,
   fromVersions,
@@ -93,11 +95,7 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
           )} used. ${todayNote}`}
         </CostNote>
       )}
-      {hasPrice && resolution.lines.length > 0 ? (
-        <CostLinesTable lines={visibleLines(lines)} />
-      ) : (
-        <CostNote>No price applies to this model today.</CostNote>
-      )}
+      <CostLinesTable resolution={resolution} breakdown={{ lines, units }} />
       {hasPrice && mismatch && (
         <CostNote>{describeMismatch(mismatch)}</CostNote>
       )}
