@@ -3,6 +3,7 @@ package com.comet.opik.domain.mapping;
 import com.comet.opik.api.FeedbackScore;
 import com.comet.opik.api.ScoreDestination;
 import com.comet.opik.api.ScoreSource;
+import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
 import com.comet.opik.utils.JsonUtils;
 import com.comet.opik.utils.ValidationUtils;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -16,7 +17,6 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
@@ -72,7 +72,7 @@ public class OpenTelemetryEventsMapper {
     private static final Set<String> MESSAGES_KEYS = Set.of(INPUT_MESSAGES_ATTR, OUTPUT_MESSAGES_ATTR);
     /** The operation details keys mapped like span attributes; the others, usage included, aren't mapped. */
     private static final Set<String> OPERATION_DETAILS_KEYS = Set.of(INPUT_MESSAGES_ATTR, OUTPUT_MESSAGES_ATTR,
-            "gen_ai.system_instructions", "gen_ai.tool.definitions", "gen_ai.operation.name");
+            "gen_ai.system_instructions", "gen_ai.tool.definitions", GenAIMappingRules.OPERATION_NAME_ATTR);
 
     private static final BigDecimal MIN_SCORE = new BigDecimal(MIN_FEEDBACK_SCORE_VALUE);
     private static final BigDecimal MAX_SCORE = new BigDecimal(MAX_FEEDBACK_SCORE_VALUE);
@@ -212,10 +212,7 @@ public class OpenTelemetryEventsMapper {
                     VALUE_NOT_SET ->
                 Optional.empty();
         };
-        // Rounded as the Decimal(18, 9) column would otherwise truncate, the same as the online scores
-        return score.map(number -> number.scale() > ValidationUtils.SCALE
-                ? number.setScale(ValidationUtils.SCALE, RoundingMode.HALF_UP)
-                : number)
+        return score.map(ValidationUtils::toStorableScale)
                 .filter(number -> number.compareTo(MIN_SCORE) >= 0 && number.compareTo(MAX_SCORE) <= 0);
     }
 
