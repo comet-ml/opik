@@ -6,7 +6,7 @@ import lombok.NonNull;
 import java.math.BigDecimal;
 
 /**
- * @param billed     for a carve-out, at most what was left of the side it is counted inside
+ * @param billed     the amount, less the part of a carve-out its side's cache, audio or reasoning buckets already bill
  * @param textCredit what the carved tokens had cost at the text rate, taken off the span's token cost
  */
 @Builder(toBuilder = true)

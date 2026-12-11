@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.NonNull;
 
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -25,10 +26,17 @@ public record ModelPrice(
         @NonNull BigDecimal outputReasoningTokenPrice,
         @NonNull BiFunction<ModelPrice, SpanUsage, BigDecimal> calculator,
         @NonNull List<PromptTier> promptTiers,
-        List<UnitRate> unitRates) {
+        @NonNull List<UnitRate> unitRates) {
 
     public ModelPrice {
-        unitRates = unitRates == null ? List.of() : List.copyOf(unitRates);
+        unitRates = List.copyOf(unitRates);
+        var fieldKeys = new HashSet<String>();
+        for (UnitRate rate : unitRates) {
+            if (!fieldKeys.add(rate.fieldKey())) {
+                throw new IllegalArgumentException(
+                        "Two unit rates bill the same usage key: '%s'".formatted(rate.fieldKey()));
+            }
+        }
     }
 
     /**
