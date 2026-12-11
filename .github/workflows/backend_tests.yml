@@ -136,6 +136,7 @@ jobs:
                 -Dtest="${{ matrix.tests }}"
                 -Dmaven.test.failure.ignore=true
                 -Dsurefire.rerunFailingTestsCount=3
+                -DforkCount="${{ matrix.forkCount }}"
                 -Djunit.jupiter.execution.timeout.testable.method.default="${{ matrix.testTimeout }}"
 
             # Only on pushes to main: pull requests read the caches of main, and a copy for each pull request would

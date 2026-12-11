@@ -10,6 +10,13 @@ INTEGRATION_TIMEOUT=25
 # or the job is cancelled before Surefire can name the offending test.
 UNIT_TEST_TIMEOUT=2m
 INTEGRATION_TEST_TIMEOUT=4m
+# Test JVMs (Surefire forks) of a job. The unit job gets 2, not one for each of the 4 CPUs of the runner:
+# its tests are CPU-bound and every JVM repeats the warm-up, so a third and a fourth JVM add memory and no
+# speed. A class still runs alone in its JVM, one class after another, so two unit classes can only clash
+# on what leaves the JVM: a fixed port or a fixed file name. The integration groups keep one JVM, because
+# their classes share the containers and the data in them.
+UNIT_FORK_COUNT=2
+INTEGRATION_FORK_COUNT=1
 TEST_DIR="src/test/java"
 # Where the "class<TAB>seconds" files of earlier runs are, if any (the workflow downloads them here)
 TIMES_DIR=${TIMES_DIR:-}
@@ -112,9 +119,9 @@ done
 
 # Build JSON matrix: unit tests + N integration groups
 matrix="{\"include\":["
-matrix+="{\"name\":\"Unit Tests\",\"tests\":\"$unit_list\",\"timeout\":$UNIT_TIMEOUT,\"testTimeout\":\"$UNIT_TEST_TIMEOUT\"}"
+matrix+="{\"name\":\"Unit Tests\",\"tests\":\"$unit_list\",\"timeout\":$UNIT_TIMEOUT,\"testTimeout\":\"$UNIT_TEST_TIMEOUT\",\"forkCount\":$UNIT_FORK_COUNT}"
 for ((i=1; i<=NUM_GROUPS; i++)); do
-  matrix+=",{\"name\":\"Integration Group $i\",\"tests\":\"${group_list[$i]}\",\"timeout\":$INTEGRATION_TIMEOUT,\"testTimeout\":\"$INTEGRATION_TEST_TIMEOUT\"}"
+  matrix+=",{\"name\":\"Integration Group $i\",\"tests\":\"${group_list[$i]}\",\"timeout\":$INTEGRATION_TIMEOUT,\"testTimeout\":\"$INTEGRATION_TEST_TIMEOUT\",\"forkCount\":$INTEGRATION_FORK_COUNT}"
 done
 matrix+="]}"
 echo "matrix=$matrix" >> "$GITHUB_OUTPUT"

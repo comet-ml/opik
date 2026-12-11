@@ -51,6 +51,12 @@ expect "group 5 size" "10 lines" "$(size 5)"
 expect "group 6" "x.Filler13Test,x.Filler01Test" "$(group 6)"
 expect "group 16" "x.Filler03Test" "$(group 16)"
 
+echo "only the unit job runs its classes in several test JVMs"
+expect "unit job" "Unit Tests" "$(jq -r ".include[0].name" <<< "$matrix")"
+expect "unit job classes" "x.PlainTest" "$(group 0)"
+expect "unit job forks" "2" "$(jq -c ".include[0].forkCount" <<< "$matrix")"
+expect "forks of the 16 groups" "[1]" "$(jq -c "[.include[1:][].forkCount] | unique" <<< "$matrix")"
+
 echo "with run times, the slowest class goes first"
 # Medians: SlowShortTest 200, MiddleTest 40, FastLongTest 10. Lines that are not "class<TAB>seconds" are skipped.
 printf 'x.SlowShortTest\t200\nx.FastLongTest\t10.4\nx.MiddleTest\t40\nx.NewTest\t\n' > times/run1/group/class-times.tsv
