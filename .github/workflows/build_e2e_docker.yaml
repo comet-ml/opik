@@ -62,7 +62,7 @@ jobs:
           # versions; deleting the ci-e2e tag in cleanup_e2e_docker.yaml leaves those
           # children behind as orphans that bloat the package listing.
           BUILDX_NO_DEFAULT_ATTESTATIONS: 1
-          # The backend build downloads about 1700 files from Maven Central, and a runner whose
+          # The backend build downloads about 1800 files from Maven Central, and a runner whose
           # address is rate limited there fails the build. Two build caches in GHCR avoid most of
           # these downloads: one for the exact backend sources (no Maven run at all) and one for
           # the same pom.xml (the dependency layer). The tags start with ci-e2e- so that
