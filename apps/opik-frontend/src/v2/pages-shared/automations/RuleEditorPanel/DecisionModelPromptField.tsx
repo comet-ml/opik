@@ -5,13 +5,6 @@ import { Plug } from "lucide-react";
 
 import { Button } from "@/ui/button";
 import { usePermissions } from "@/contexts/PermissionsContext";
-import {
-  FormErrorSkeleton,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/ui/form";
 import useAppStore from "@/store/AppStore";
 import useProviderKeys from "@/api/provider-keys/useProviderKeys";
 import useOpenRouterRegion from "@/api/provider-keys/useOpenRouterRegion";
@@ -31,9 +24,7 @@ import { cn } from "@/lib/utils";
 import ManageAIProviderDialog from "@/v2/pages-shared/llm/ManageAIProviderDialog/ManageAIProviderDialog";
 import { EvaluationRuleFormType } from "@/v2/pages-shared/automations/RuleEditorPanel/schema";
 import { getRecordErrorKeys } from "@/v2/pages-shared/automations/RuleEditorPanel/helpers";
-import PromptVariableHint from "@/v2/pages-shared/automations/RuleEditorPanel/PromptVariableHint";
-import RuleEditorCard from "@/v2/pages-shared/automations/RuleEditorPanel/RuleEditorCard";
-import JudgePromptInput from "@/v2/pages-shared/automations/RuleEditorPanel/JudgePromptInput";
+import DataToJudgeField from "@/v2/pages-shared/automations/RuleEditorPanel/DataToJudgeField";
 import useRuleSampleData from "@/v2/pages-shared/automations/RuleEditorPanel/useRuleSampleData";
 
 const getDecisionModelErrors = (
@@ -179,33 +170,12 @@ const DecisionModelPromptField: React.FC<DecisionModelPromptFieldProps> = ({
   );
 
   return (
-    <FormField
-      control={form.control}
+    <DataToJudgeField
+      form={form}
       name="llmJudgeDetails.messages.0.content"
-      render={({ field, fieldState }) => (
-        <FormItem className="flex flex-1 flex-col gap-1">
-          <FormLabel className="px-0.5 pb-0.5">Text to judge</FormLabel>
-          <RuleEditorCard
-            hasError={
-              Boolean(fieldState.error) || decisionModelErrors.length > 0
-            }
-            header={<DecisionModelSelect form={form} />}
-          >
-            <JudgePromptInput
-              value={field.value}
-              onChange={field.onChange}
-              onBlur={field.onBlur}
-              sampleData={sampleData}
-              showMedia={false}
-            />
-          </RuleEditorCard>
-          <PromptVariableHint scope={scope} />
-          <FormMessage />
-          {decisionModelErrors.map((message) => (
-            <FormErrorSkeleton key={message}>{message}</FormErrorSkeleton>
-          ))}
-        </FormItem>
-      )}
+      sampleData={sampleData}
+      showMedia={false}
+      errors={decisionModelErrors}
     />
   );
 };

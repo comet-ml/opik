@@ -16,6 +16,7 @@ import {
   LLM_MESSAGE_ROLE,
   LLM_SCHEMA_TYPE,
   LLMMessage,
+  MessageContent,
 } from "@/types/llm";
 import { DECISION_MODELS } from "@/constants/decisionModels";
 import { PROVIDER_MODEL_TYPE, PROVIDER_TYPE } from "@/types/providers";
@@ -68,22 +69,44 @@ export const createRulePrompt = (content = ""): LLMMessage[] => [
   { id: "rule-prompt", role: LLM_MESSAGE_ROLE.user, content },
 ];
 
+// A judge's instructions go in the system prompt and only the data in the user prompt: gateways that screen
+// user messages for prompt injection block instruction text sent as a user.
+export const createJudgePrompt = (
+  systemContent: string,
+  userContent: MessageContent,
+): LLMMessage[] => [
+  {
+    id: "rule-system-prompt",
+    role: LLM_MESSAGE_ROLE.system,
+    content: systemContent,
+  },
+  { id: "rule-prompt", role: LLM_MESSAGE_ROLE.user, content: userContent },
+];
+
 export const DECISION_MODEL_DEFAULT_PROMPT =
   "INPUT:\n{{input}}\n\nOUTPUT:\n{{output}}";
 
-export const createInitialRulePrompt = (uiType: UI_EVALUATORS_RULE_TYPE) =>
-  createRulePrompt(
-    uiType === UI_EVALUATORS_RULE_TYPE.decision_model
-      ? DECISION_MODEL_DEFAULT_PROMPT
-      : "",
-  );
+const JUDGE_DEFAULT_USER_PROMPT: Record<EVALUATORS_RULE_SCOPE, string> = {
+  [EVALUATORS_RULE_SCOPE.trace]: "INPUT:\n{{input}}\n\nOUTPUT:\n{{output}}",
+  [EVALUATORS_RULE_SCOPE.span]: "INPUT:\n{{input}}\n\nOUTPUT:\n{{output}}",
+  [EVALUATORS_RULE_SCOPE.thread]: "CONVERSATION:\n{{context}}",
+};
+
+export const createInitialRulePrompt = (
+  uiType: UI_EVALUATORS_RULE_TYPE,
+  scope: EVALUATORS_RULE_SCOPE,
+) =>
+  uiType === UI_EVALUATORS_RULE_TYPE.decision_model
+    ? createRulePrompt(DECISION_MODEL_DEFAULT_PROMPT)
+    : createJudgePrompt("", JUDGE_DEFAULT_USER_PROMPT[scope]);
 
 const getTaskCompletionData = (
-  content: string,
+  instructions: string,
+  data: string,
   variables: Record<string, string>,
 ) => ({
   ...EMPTY_JUDGE_DATA,
-  messages: createRulePrompt(content),
+  messages: createJudgePrompt(instructions, data),
   variables,
 });
 
@@ -101,10 +124,8 @@ export const TASK_COMPLETION_DATA = {
       "- false: the task is incomplete, wrong or not attempted, or the agent claims success without doing the work.",
       "",
       "Explain the score in one sentence.",
-      "",
-      "## Trace",
-      "{{trace}}",
     ].join("\n"),
+    "## Trace\n{{trace}}",
     { trace: "trace" },
   ),
   [EVALUATORS_RULE_SCOPE.thread]: getTaskCompletionData(
@@ -120,10 +141,8 @@ export const TASK_COMPLETION_DATA = {
       "- false: a request is incomplete, answered wrongly or ignored.",
       "",
       "Explain the score in one sentence that points to a specific message.",
-      "",
-      "## Conversation",
-      "{{context}}",
     ].join("\n"),
+    "## Conversation\n{{context}}",
     { context: "" },
   ),
   [EVALUATORS_RULE_SCOPE.span]: getTaskCompletionData(
@@ -139,10 +158,8 @@ export const TASK_COMPLETION_DATA = {
       "- false: the output is incomplete, wrong, an error, or does not match the input.",
       "",
       "Explain the score in one sentence.",
-      "",
-      "## Span",
-      "{{span}}",
     ].join("\n"),
+    "## Span\n{{span}}",
     { span: "span" },
   ),
 };

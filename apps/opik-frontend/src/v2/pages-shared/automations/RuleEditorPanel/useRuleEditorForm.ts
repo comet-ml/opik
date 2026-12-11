@@ -47,7 +47,9 @@ import {
   getSavedCodeArguments,
   mergeMessagesIntoPrompt,
   normalizeFilters,
+  toJudgePrompt,
   withEmptyRuleFilter,
+  withoutEmptySystemPrompt,
 } from "@/v2/pages-shared/automations/RuleEditorPanel/helpers";
 import {
   inlineVariableMappings,
@@ -113,20 +115,23 @@ type SavedLLMJudgeData = ReturnType<typeof convertLLMJudgeObjectToLLMJudgeData>;
 const toFormLLMJudgeDetails = (
   details: SavedLLMJudgeData,
   uiType: UI_EVALUATORS_RULE_TYPE,
-) => ({
-  ...details,
-  messages: mergeMessagesIntoPrompt(
-    inlineVariableMappings(details.messages, details.variables),
-  ),
-  variables: omitBy(details.variables, isInlinedMapping),
-  schema:
-    uiType === UI_EVALUATORS_RULE_TYPE.decision_model
+) => {
+  const isDecisionModelRule = uiType === UI_EVALUATORS_RULE_TYPE.decision_model;
+  const messages = inlineVariableMappings(details.messages, details.variables);
+  return {
+    ...details,
+    messages: isDecisionModelRule
+      ? mergeMessagesIntoPrompt(messages)
+      : toJudgePrompt(messages),
+    variables: omitBy(details.variables, isInlinedMapping),
+    schema: isDecisionModelRule
       ? details.schema.map((score) => ({
           ...score,
           description: score.description.trim() || score.name,
         }))
       : details.schema,
-});
+  };
+};
 
 const withDefaultModel = <
   T extends {
@@ -418,7 +423,7 @@ const useRuleEditorForm = ({
             schema: blankMainScore
               ? [{ ...blankMainScore, name: mainScoreName }, ...blankScores]
               : [],
-            messages: createInitialRulePrompt(uiType),
+            messages: createInitialRulePrompt(uiType, form.getValues("scope")),
             model: current.model,
             config: current.config,
             maxCostUsd: current.maxCostUsd,
@@ -538,14 +543,16 @@ const useRuleEditorForm = ({
     }
 
     const llmJudgeDetails = form.getValues("llmJudgeDetails");
+    const namedPrompt = nameInlineVariables(
+      llmJudgeDetails.messages,
+      llmJudgeDetails.variables,
+      savedVariables,
+    );
     const code = convertLLMJudgeDataToLLMJudgeObject(
       {
         ...llmJudgeDetails,
-        ...nameInlineVariables(
-          llmJudgeDetails.messages,
-          llmJudgeDetails.variables,
-          savedVariables,
-        ),
+        ...namedPrompt,
+        messages: withoutEmptySystemPrompt(namedPrompt.messages),
       },
       openAiPipelineMode,
     );

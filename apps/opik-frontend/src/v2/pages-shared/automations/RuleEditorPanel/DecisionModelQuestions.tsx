@@ -57,10 +57,6 @@ const DecisionModelQuestions: React.FC<DecisionModelQuestionsProps> = ({
 
   return (
     <div className="flex flex-col gap-1.5 bg-soft-background p-2">
-      <p className="comet-body-s px-0.5">
-        The decision model answers each question with yes or no. Each question
-        is one score.
-      </p>
       {questions.map((question, index) => {
         const isMain = index === 0;
         const nameError = getError(index, "name");
