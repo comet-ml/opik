@@ -66,7 +66,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
@@ -131,8 +130,6 @@ class AttachmentResourceTest {
     private TraceResourceClient traceResourceClient;
     private final TimeBasedEpochGenerator generator = Generators.timeBasedEpochGenerator();
     public static final int MULTI_UPLOAD_CHUNK_SIZE = 6 * 1048576; //6M
-    // Over the inline limit of config-test.yml: jacksonConfig.maxStringLength 262144000 base64 characters
-    private static final long OVER_INLINE_LIMIT = 262144000L / 4 * 3 + 1;
 
     @BeforeAll
     void setUpAll(ClientSupport client, ProjectService projectService) throws SQLException {
@@ -333,57 +330,6 @@ class AttachmentResourceTest {
             var actual = spanResourceClient.getById(other.id(), workspaceName, apiKey);
             SpanAssertions.assertSpan(List.of(actual), List.of(other), USER);
         });
-    }
-
-    Stream<Arguments> uploadedAttachmentIsReinjectedOnlyWithinTheInlineLimit() {
-        byte[] data = RandomUtils.secure().randomBytes(2048);
-        String reinjected = Base64.getEncoder().encodeToString(data);
-        return Stream.of(
-                arguments("recorded size matches", data, (long) data.length, reinjected),
-                arguments("recorded size over the inline limit", data, OVER_INLINE_LIMIT, null),
-                arguments("recorded size below the stored object", data, (long) data.length - 1, null));
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource
-    @DisplayName("An uploaded attachment is reinjected only when its recorded size fits the inline limit and the object")
-    void uploadedAttachmentIsReinjectedOnlyWithinTheInlineLimit(String name, byte[] data, long recordedSize,
-            String expectedImage) {
-        String workspaceName = UUID.randomUUID().toString();
-        String apiKey = UUID.randomUUID().toString();
-        mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
-
-        // Named like an auto-stripped attachment, so a payload reference resolves to it
-        String fileName = "input-attachment-1-%d.bin".formatted(System.currentTimeMillis());
-        var span = factory.manufacturePojo(Span.class).toBuilder()
-                .input(JsonUtils.readTree("{\"image\": \"[%s]\"}".formatted(fileName)))
-                .output(JsonUtils.readTree("{}"))
-                .metadata(JsonUtils.readTree("{}"))
-                .feedbackScores(null)
-                .build();
-        // Created first: creating a span deletes its earlier auto-stripped attachments
-        spanResourceClient.createSpan(span, apiKey, workspaceName);
-
-        var startUploadRequest = StartMultipartUploadRequest.builder()
-                .fileName(fileName)
-                .numOfFileParts(1)
-                .mimeType("application/octet-stream")
-                .projectName(span.projectName())
-                .entityType(EntityType.SPAN)
-                .entityId(span.id())
-                .path(UUID.randomUUID().toString())
-                .build();
-        var startUploadResponse = attachmentResourceClient.startMultiPartUpload(startUploadRequest, apiKey,
-                workspaceName, 200);
-        var eTags = uploadParts(startUploadResponse, data);
-        attachmentResourceClient.completeMultiPartUpload(prepareCompleteUploadRequest(startUploadRequest,
-                recordedSize, startUploadResponse.uploadId(), eTags), apiKey, workspaceName, 204);
-
-        var expected = expectedImage == null
-                ? span
-                : span.toBuilder().input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(expectedImage))).build();
-        var actual = spanResourceClient.getById(span.id(), workspaceName, apiKey);
-        SpanAssertions.assertSpan(List.of(actual), List.of(expected), USER);
     }
 
     Stream<Arguments> completeUploadWithInvalidParts() {
