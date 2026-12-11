@@ -82,6 +82,7 @@ import {
   redirectLegacyDashboardLink,
   redirectOldTemplateLink,
 } from "@/v2/pages/ProjectDashboardsPage/projectDashboardRedirects";
+import { installBrowserBackGuard } from "@/lib/browserBackGuard";
 
 const TanStackRouterDevtools =
   process.env.NODE_ENV === "production"
@@ -777,6 +778,8 @@ const routeTree = rootRoute.addChildren([
     ]),
   ]),
 ]);
+
+installBrowserBackGuard();
 
 export const router = createRouter({
   basepath: import.meta.env.VITE_BASE_URL || "/",

@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -85,6 +86,7 @@ public class CustomModelPriceValidator {
         ALIAS_TARGET_UNPRICED,
         NAME_NORMALIZED,
         PROVIDER_UNPRICED,
+        ALIAS_TARGET_NEEDS_PROVIDER,
         SHADOWS_BUILTIN,
         NO_BASE,
         PRICED_PER_UNIT,
@@ -147,7 +149,7 @@ public class CustomModelPriceValidator {
             parsedRows.add(parsed.get());
         }
         checkAliasTargets(parsedRows, invalidRowNames, errors);
-        var warnings = warnings(parsedRows);
+        var warnings = warnings(parsedRows, errors);
         List<ModelPriceDraft> drafts = errors.isEmpty()
                 ? parsedRows.stream()
                         .map(row -> ModelPriceDraft.builder().price(row.price()).note(row.note()).build())
@@ -363,8 +365,13 @@ public class CustomModelPriceValidator {
         return Optional.empty();
     }
 
-    private List<Problem> warnings(List<ParsedRow> rows) {
+    private List<Problem> warnings(List<ParsedRow> rows, List<Problem> errors) {
         var warnings = new ArrayList<Problem>();
+        Set<Integer> rowsWithErrors = errors.stream()
+                .map(Problem::row)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        PriceLayers layers = PriceLayers.of("validation", 0, rows.stream().map(ParsedRow::price).toList());
         for (ParsedRow row : rows) {
             CustomModelPrice price = row.price();
             warnings.addAll(row.normalized());
@@ -376,11 +383,33 @@ public class CustomModelPriceValidator {
             List<ModelPrice> bases = builtInBases(price);
             if (price.kind() == CustomModelPrice.Kind.ALIAS) {
                 warnings.addAll(aliasRowWarnings(row.index(), price, bases));
+                if (!rowsWithErrors.contains(row.index())) {
+                    aliasTargetProviderWarning(row.index(), price, layers).ifPresent(warnings::add);
+                }
             } else {
                 warnings.addAll(fixedRowWarnings(row.index(), price, bases));
             }
         }
         return List.copyOf(warnings);
+    }
+
+    // An any-provider alias without a target provider prices spans with no provider, or on one that doesn't price the
+    // target, only through the single provider pricing the target under its exact name, as the resolver does.
+    private Optional<Problem> aliasTargetProviderWarning(int index, CustomModelPrice alias, PriceLayers layers) {
+        if (!alias.provider().isEmpty() || !CustomModelPrice.SPAN_PROVIDER.equals(alias.aliasProvider())) {
+            return Optional.empty();
+        }
+        boolean pricesSpansWithoutProvider = ModelPriceResolver.resolve(alias.modelName(), null, layers)
+                .map(ModelPriceResolver.PriceMatch::customRow)
+                .filter(alias::equals)
+                .isPresent();
+        if (pricesSpansWithoutProvider) {
+            return Optional.empty();
+        }
+        return Optional.of(problem(index, ALIAS_OF_PROVIDER, Code.ALIAS_TARGET_NEEDS_PROVIDER,
+                ("Spans with no provider, or on one that doesn't price '%s', get no price from this alias, as no single"
+                        + " provider prices it under that name. Pick the provider to price it like")
+                        .formatted(alias.aliasModelName())));
     }
 
     // Spans of a model priced per unit keep their built-in price when the alias target is priced per token, as token

@@ -143,10 +143,8 @@ describe("parsePriceCsv", () => {
 
     expect(upload.rows).toEqual([]);
     expect(upload.errors).toEqual([
-      "neg: input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
-      "neg: no price columns found.",
-      "huge: input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
-      "huge: no price columns found.",
+      "Line 2 (neg): input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
+      "Line 3 (huge): input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
     ]);
   });
 
@@ -162,11 +160,53 @@ describe("parsePriceCsv", () => {
 
     expect(upload.rows).toEqual([]);
     expect(upload.errors).toEqual([
-      "gpt-4o: input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
-      "gpt-4o: no price columns found.",
+      "Line 2 (gpt-4o): input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
       "Line 3: model is empty.",
-      "nothing: no price columns found.",
+      "Line 4 (nothing): no price columns found.",
     ]);
+  });
+
+  it("refuses a column it doesn't know and suggests the one meant", () => {
+    const upload = parsePriceCsv(
+      [
+        "model,provider,input_price_per_1m,ouput_price_per_1m,Cache Read Price Per 1M,colour,comments",
+        "stg-test-typo,acme,1,2,0.5,red,x",
+      ].join("\n"),
+    );
+
+    expect(upload.errors).toEqual([
+      'Unknown column "ouput_price_per_1m". Did you mean "output_price_per_1m"?',
+      'Unknown column "Cache Read Price Per 1M". Did you mean "cache_read_price_per_1m"?',
+      'Unknown columns "colour", "comments". Remove them or rename them to one of: model, provider, type, priced_like, input_price_per_1m, output_price_per_1m, cache_read_price_per_1m, cache_write_price_per_1m, note, last_updated_at.',
+    ]);
+  });
+
+  it("refuses a column that appears twice, and ignores the blank ones a trailing comma adds", () => {
+    const upload = parsePriceCsv(
+      "model,provider,note,input_price_per_1m,note,,\ngpt-5,openai,a,1,b,,",
+    );
+
+    expect(upload.errors).toEqual([
+      'Column "note" appears more than once. Keep one.',
+    ]);
+  });
+
+  it("reports unknown columns and every row error at once", () => {
+    const upload = parsePriceCsv(
+      [
+        "model,provider,input_price_per_1m,colour",
+        "bad,acme,abc,red",
+        ",acme,1,blue",
+        "fine,acme,1,green",
+      ].join("\n"),
+    );
+
+    expect(upload.errors).toEqual([
+      'Unknown column "colour". Remove it or rename it to one of: model, provider, type, priced_like, input_price_per_1m, output_price_per_1m, cache_read_price_per_1m, cache_write_price_per_1m, note, last_updated_at.',
+      "Line 2 (bad): input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
+      "Line 3: model is empty.",
+    ]);
+    expect(upload.rows.map((row) => row.model)).toEqual(["fine"]);
   });
 
   it("names the file's own line when blank lines or quoted line breaks come first", () => {
@@ -284,8 +324,29 @@ describe("parsePriceUpload", () => {
       },
     ]);
     expect(upload.errors).toEqual(["Row 2: model is empty."]);
+    expect(
+      parsePriceUpload(
+        JSON.stringify([
+          { model: "gpt-5", input_price_per_1m: "1", ouput_price_per_1m: "2" },
+        ]),
+      ).errors,
+    ).toEqual([
+      'Unknown field "ouput_price_per_1m". Did you mean "output_price_per_1m"?',
+    ]);
     expect(parsePriceUpload("[1, 2]").errors).toEqual([
       'Expected the rows Export as JSON writes, like [{ "model": "gpt-5", "provider": "openai", "input_price_per_1m": "1.25" }].',
+    ]);
+  });
+
+  it("reads a JSON key with spaces around it, like a CSV header", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify([
+        { " model": "acme", "provider ": "acme", "output_price_per_1m ": 2 },
+      ]),
+    );
+    expect(upload.errors).toEqual([]);
+    expect(upload.rows).toEqual([
+      { model: "acme", provider: "acme", kind: "fixed", output_price: "2" },
     ]);
   });
 });
