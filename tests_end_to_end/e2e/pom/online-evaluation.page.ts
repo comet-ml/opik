@@ -871,9 +871,29 @@ export class OnlineEvaluationPage {
     return this.chooseTemplate(label);
   }
 
-  /** The panel's one CodeMirror editor: the prompt, or the code of a code evaluator. */
+  /**
+   * The panel's last CodeMirror editor: the "Data to judge" editor of a judge or
+   * a decision model (a judge's instructions editor comes first), or the code of a
+   * code evaluator.
+   */
   get editor(): Locator {
-    return this.panel.locator('.cm-content');
+    return this.panel.locator('.cm-content').last();
+  }
+
+  /** A judge's instructions editor. */
+  get instructionsEditor(): Locator {
+    return this.panel.getByTestId('rule-instructions').locator('.cm-content');
+  }
+
+  /** The notice a judge shows while its instructions are empty and its data to judge reads like instructions. */
+  get moveInstructionsNotice(): Locator {
+    return this.panel.getByTestId('rule-move-instructions-notice');
+  }
+
+  async replaceInstructionsText(instructions: string): Promise<void> {
+    return test.step('replace the judge instructions', async () => {
+      await this.replaceEditorContent(this.instructionsEditor, instructions);
+    });
   }
 
   /**
@@ -881,14 +901,24 @@ export class OnlineEvaluationPage {
    * prompts specs seed; a document long enough to virtualise would be cut.
    */
   async readPromptText(): Promise<string> {
-    return test.step('read the prompt out of the editor', async () => {
-      await this.editor.waitFor({ state: 'visible' });
-      return this.editor.evaluate((el) =>
-        Array.from(el.querySelectorAll('.cm-line'))
-          .map((line) => line.textContent ?? '')
-          .join('\n'),
-      );
-    });
+    return test.step('read the prompt out of the editor', async () =>
+      this.readEditorText(this.editor),
+    );
+  }
+
+  async readInstructionsText(): Promise<string> {
+    return test.step('read the instructions out of the editor', async () =>
+      this.readEditorText(this.instructionsEditor),
+    );
+  }
+
+  private async readEditorText(editor: Locator): Promise<string> {
+    await editor.waitFor({ state: 'visible' });
+    return editor.evaluate((el) =>
+      Array.from(el.querySelectorAll('.cm-line'))
+        .map((line) => line.textContent ?? '')
+        .join('\n'),
+    );
   }
 
   // --- Decision model ---
@@ -980,7 +1010,7 @@ export class OnlineEvaluationPage {
    */
   async replacePromptText(prompt: string): Promise<void> {
     return test.step('replace the judge prompt', async () => {
-      await this.replaceEditorContent(prompt);
+      await this.replaceEditorContent(this.editor, prompt);
     });
   }
 
@@ -989,12 +1019,12 @@ export class OnlineEvaluationPage {
   /** Inserted in one go: typed line by line, CodeMirror's auto-indent would re-indent it. */
   async replaceCode(code: string): Promise<void> {
     return test.step('replace the evaluator code', async () => {
-      await this.replaceEditorContent(code);
+      await this.replaceEditorContent(this.editor, code);
     });
   }
 
-  private async replaceEditorContent(text: string): Promise<void> {
-    await this.editor.click();
+  private async replaceEditorContent(editor: Locator, text: string): Promise<void> {
+    await editor.click();
     await this.page.keyboard.press('ControlOrMeta+A');
     await this.page.keyboard.press('Delete');
     await this.page.keyboard.insertText(text);
