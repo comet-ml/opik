@@ -8,7 +8,6 @@ import {
 } from "@/types/guardrails";
 import { GUARDRAIL_RULE_TYPES_ORDER } from "@/constants/guardrails";
 import {
-  CUSTOM_CLASSIFIER_MODE,
   DEFAULT_RULES_STATE,
   toRulesPayload,
   toRulesState,
@@ -40,7 +39,6 @@ const RulesStateSchema = z.object({
   }),
   CUSTOM_CLASSIFIER: z.object({
     enabled: z.boolean(),
-    mode: z.nativeEnum(CUSTOM_CLASSIFIER_MODE),
     prompt: z.string(),
     modelId: z.string(),
   }),
@@ -88,13 +86,6 @@ export const GuardrailPolicyFormSchema = z
         code: z.ZodIssueCode.custom,
         message: errors["customClassifier.prompt"],
         path: ["rules", GuardrailTypes.CUSTOM_CLASSIFIER, "prompt"],
-      });
-    }
-    if (errors["customClassifier.modelId"]) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: errors["customClassifier.modelId"],
-        path: ["rules", GuardrailTypes.CUSTOM_CLASSIFIER, "modelId"],
       });
     }
   });
