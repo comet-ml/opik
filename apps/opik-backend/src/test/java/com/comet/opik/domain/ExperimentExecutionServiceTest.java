@@ -19,6 +19,7 @@ import com.comet.opik.api.filter.DatasetItemField;
 import com.comet.opik.api.filter.DatasetItemFilter;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.resources.v1.events.TestSuiteEvaluatorMapper;
+import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.infrastructure.ExperimentExecutionConfig;
 import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.TestSuiteConfig;
@@ -108,6 +109,12 @@ class ExperimentExecutionServiceTest {
     @Mock
     private LockService lockService;
 
+    @Mock
+    private ChatCompletionService chatCompletionService;
+
+    @Mock
+    private ExperimentMessageRenderer messageRenderer;
+
     private final OrganizationResolver organizationResolver = FixedOrganizationResolver.none();
 
     private ExperimentExecutionService service;
@@ -120,7 +127,7 @@ class ExperimentExecutionServiceTest {
                 experimentService, cancellationService, datasetService, datasetItemService,
                 datasetVersionService,
                 itemPublisher, idGenerator, evaluatorMapper, new ExperimentExecutionConfig(), promptService,
-                featureFlags, lockService, organizationResolver);
+                featureFlags, lockService, organizationResolver, chatCompletionService, messageRenderer);
 
         lenient().when(lockService.bestEffortLock(any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> invocation.getArgument(1));
@@ -265,7 +272,7 @@ class ExperimentExecutionServiceTest {
                     experimentService, cancellationService, datasetService, datasetItemService,
                     datasetVersionService, itemPublisher, idGenerator,
                     new TestSuiteEvaluatorMapper(new TestSuiteConfig()), new ExperimentExecutionConfig(),
-                    promptService, featureFlags, lockService, resolver);
+                    promptService, featureFlags, lockService, resolver, chatCompletionService, messageRenderer);
         }
 
         private ExperimentExecutionRequest request() {
@@ -819,7 +826,7 @@ class ExperimentExecutionServiceTest {
                     experimentService, cancellationService, datasetService, datasetItemService,
                     datasetVersionService, itemPublisher, idGenerator,
                     new TestSuiteEvaluatorMapper(new TestSuiteConfig()), config, promptService, featureFlags,
-                    lockService, organizationResolver);
+                    lockService, organizationResolver, chatCompletionService, messageRenderer);
 
             stubDatasetItems(IntStream.range(0, 501)
                     .mapToObj(i -> buildDatasetItem(UUID.randomUUID(), null))
@@ -874,7 +881,7 @@ class ExperimentExecutionServiceTest {
                     experimentService, cancellationService, datasetService, datasetItemService,
                     datasetVersionService, itemPublisher, idGenerator,
                     new TestSuiteEvaluatorMapper(new TestSuiteConfig()), config, promptService, featureFlags,
-                    lockService, organizationResolver);
+                    lockService, organizationResolver, chatCompletionService, messageRenderer);
 
             stubDatasetItems(IntStream.range(0, 400)
                     .mapToObj(i -> buildDatasetItem(UUID.randomUUID(), null))
@@ -911,7 +918,7 @@ class ExperimentExecutionServiceTest {
                     experimentService, cancellationService, datasetService, datasetItemService,
                     datasetVersionService, itemPublisher, idGenerator,
                     new TestSuiteEvaluatorMapper(new TestSuiteConfig()), config, promptService, featureFlags,
-                    lockService, organizationResolver);
+                    lockService, organizationResolver, chatCompletionService, messageRenderer);
 
             stubDatasetItems(IntStream.range(0, 300)
                     .mapToObj(i -> buildDatasetItem(UUID.randomUUID(), null))
@@ -943,7 +950,7 @@ class ExperimentExecutionServiceTest {
                     experimentService, cancellationService, datasetService, datasetItemService,
                     datasetVersionService, itemPublisher, idGenerator,
                     new TestSuiteEvaluatorMapper(new TestSuiteConfig()), config, promptService, featureFlags,
-                    lockService, organizationResolver);
+                    lockService, organizationResolver, chatCompletionService, messageRenderer);
 
             stubDatasetItems(IntStream.range(0, 200)
                     .mapToObj(i -> buildDatasetItem(UUID.randomUUID(), null))

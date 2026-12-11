@@ -6,6 +6,7 @@ import com.comet.opik.domain.ProjectService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.usagelimit.UsageLimited;
 import com.comet.opik.utils.AsyncUtils;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -68,7 +69,9 @@ public class OpenTelemetryResource {
 
         Long stored = openTelemetryService
                 .parseAndStoreSpans(traceRequest, fallbackProjectName)
-                .contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, userName, workspaceId))
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> AsyncUtils.setRequestContext(Offload.originalOn(ctx, Offload.virtualThreads()),
+                        userName, workspaceId))
                 .block();
 
         log.info("Stored {} spans via OpenTelemetry in workspaceId '{}'", stored, workspaceId);

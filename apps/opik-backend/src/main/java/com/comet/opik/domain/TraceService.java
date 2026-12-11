@@ -94,6 +94,12 @@ public interface TraceService {
 
     Flux<Trace> getByIds(List<UUID> ids);
 
+    /**
+     * The given traces that the given project holds, in the request's workspace. Bounded to the weeks the ids fall
+     * in, so it stays cheap on the ingestion path.
+     */
+    Mono<Set<UUID>> findTraceIdsInProject(Set<UUID> traceIds, UUID projectId);
+
     Mono<TraceDetails> getTraceDetailsById(UUID id);
 
     Mono<Void> delete(Set<UUID> ids, UUID projectId);
@@ -660,6 +666,14 @@ class TraceServiceImpl implements TraceService {
      * since OPIK-7456 both sides of the window are Date32 and the fast pass resolves it. The resolver-query javadocs
      * cover how each pass prunes.
      */
+    @Override
+    public Mono<Set<UUID>> findTraceIdsInProject(@NonNull Set<UUID> traceIds, @NonNull UUID projectId) {
+        if (traceIds.isEmpty()) {
+            return Mono.just(Set.of());
+        }
+        return dao.getTraceIdsInProject(traceIds, projectId);
+    }
+
     private Mono<Map<UUID, Set<UUID>>> resolveOwningProjects(Set<UUID> ids) {
         return dao.getAllProjectIdsByTraceIdsBounded(ids)
                 .flatMap(bounded -> {

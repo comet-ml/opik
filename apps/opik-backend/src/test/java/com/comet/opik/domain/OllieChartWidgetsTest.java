@@ -52,7 +52,7 @@ class OllieChartWidgetsTest {
         var start = Instant.parse("2026-10-01T00:00:00Z");
         var end = Instant.parse("2026-10-08T12:30:00Z");
 
-        assertThat(DashboardWidgetQueryServiceImpl.bindWindow(
+        assertThat(DashboardWidgetQueryRunner.bindWindow(
                 "WHERE t >= {{window_start}} AND t < {{window_end}}", start, end))
                 .isEqualTo("WHERE t >= toDateTime64('2026-10-01 00:00:00.000000000', 9, 'UTC')"
                         + " AND t < toDateTime64('2026-10-08 12:30:00.000000000', 9, 'UTC')");

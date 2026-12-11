@@ -24,7 +24,8 @@ class JsonPathUtilsTest {
                     Arguments.of("environment", "$.environment"),
                     Arguments.of("key_name", "$.key_name"),
                     Arguments.of("a.b.c", "$.a.b.c"),
-                    Arguments.of("model2", "$.model2"));
+                    Arguments.of("model2", "$.model2"),
+                    Arguments.of("_e5", "$._e5"));
         }
 
         @ParameterizedTest
@@ -95,7 +96,13 @@ class JsonPathUtilsTest {
                     Arguments.of("a]b", "$['a]b']"),
                     Arguments.of("$schema", "$['$schema']"),
                     Arguments.of("$ref", "$['$ref']"),
-                    Arguments.of("$foo", "$['$foo']"));
+                    Arguments.of("$foo", "$['$foo']"),
+                    Arguments.of("1e5", "$['1e5']"),
+                    Arguments.of("0EGy", "$['0EGy']"),
+                    Arguments.of("1_000", "$['1_000']"),
+                    Arguments.of("12x", "$['12x']"),
+                    Arguments.of("2024", "$['2024']"),
+                    Arguments.of("parent.1_000", "$['parent']['1_000']"));
         }
 
         @ParameterizedTest

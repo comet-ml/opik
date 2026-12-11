@@ -5,6 +5,7 @@ import com.comet.opik.api.AssertionResultBatch;
 import com.comet.opik.domain.AssertionResultService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -53,6 +54,7 @@ public class AssertionResultsResource {
                 batch.entityType(), batch.assertionResults().size(), workspaceId);
 
         assertionResultService.saveBatch(batch.entityType(), batch.assertionResults())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();

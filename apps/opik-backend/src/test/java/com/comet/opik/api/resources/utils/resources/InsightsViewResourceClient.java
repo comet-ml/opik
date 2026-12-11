@@ -5,9 +5,11 @@ import com.comet.opik.api.Dashboard.DashboardPage;
 import com.comet.opik.api.DashboardScope;
 import com.comet.opik.api.DashboardUpdate;
 import com.comet.opik.api.DashboardWidgetQueryRequest;
+import com.comet.opik.api.PinnedInsightsViews;
 import com.comet.opik.api.filter.DashboardFilter;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.sorting.SortingField;
+import com.comet.opik.utils.JsonUtils;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
@@ -31,6 +33,17 @@ public class InsightsViewResourceClient {
     private final ClientSupport client;
     private final String baseURI;
 
+    public int callFindWithIds(String apiKey, String workspaceName, String idsQueryParam) {
+        try (var response = client.target(RESOURCE_PATH.formatted(baseURI))
+                .queryParam("insights_view_ids", idsQueryParam)
+                .request()
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(WORKSPACE_HEADER, workspaceName)
+                .get()) {
+            return response.getStatus();
+        }
+    }
+
     public UUID create(String apiKey, String workspaceName) {
         var dashboard = createPartialInsightsView().build();
         return create(dashboard, apiKey, workspaceName);
@@ -49,6 +62,28 @@ public class InsightsViewResourceClient {
                 .header(HttpHeaders.AUTHORIZATION, apiKey)
                 .header(WORKSPACE_HEADER, workspaceName)
                 .post(Entity.json(dashboard));
+    }
+
+    public Response callFindPinned(UUID projectId, String ids, String apiKey, String workspaceName) {
+        var target = client.target(RESOURCE_PATH.formatted(baseURI)).path("pinned");
+        if (projectId != null) {
+            target = target.queryParam("project_id", projectId);
+        }
+        if (ids != null) {
+            target = target.queryParam("insights_view_ids", ids);
+        }
+        return target.request()
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(WORKSPACE_HEADER, workspaceName)
+                .get();
+    }
+
+    public PinnedInsightsViews findPinned(UUID projectId, Set<UUID> ids, String apiKey, String workspaceName) {
+        try (var response = callFindPinned(projectId, ids == null ? null : JsonUtils.writeValueAsString(ids), apiKey,
+                workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+            return response.readEntity(PinnedInsightsViews.class);
+        }
     }
 
     public Dashboard createAndGet(String apiKey, String workspaceName) {
@@ -110,6 +145,12 @@ public class InsightsViewResourceClient {
 
     public DashboardPage find(String apiKey, String workspaceName, int page, int size, String name,
             UUID projectId, List<SortingField> sorting, List<DashboardFilter> filters, int expectedStatus) {
+        return find(apiKey, workspaceName, page, size, name, projectId, null, sorting, filters, expectedStatus);
+    }
+
+    public DashboardPage find(String apiKey, String workspaceName, int page, int size, String name,
+            UUID projectId, Set<UUID> ids, List<SortingField> sorting, List<DashboardFilter> filters,
+            int expectedStatus) {
         var target = client.target(RESOURCE_PATH.formatted(baseURI))
                 .queryParam("page", page)
                 .queryParam("size", size);
@@ -120,6 +161,10 @@ public class InsightsViewResourceClient {
 
         if (projectId != null) {
             target = target.queryParam("project_id", projectId);
+        }
+
+        if (ids != null) {
+            target = target.queryParam("insights_view_ids", JsonUtils.writeValueAsString(ids));
         }
 
         if (CollectionUtils.isNotEmpty(sorting)) {

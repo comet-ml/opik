@@ -41,15 +41,31 @@ public class Offload {
 
     private static final String OFFLOAD_REQUEST = "offload-request";
 
-    /** Same bounds as {@link Schedulers#boundedElastic()}: a thread cap and a task queue that rejects once full. */
-    private static final Scheduler VIRTUAL_THREADS = newVirtualThreads();
+    private record VirtualThreads(int threadCap, int queuedTaskCap, Scheduler scheduler) {
+    }
 
-    private static Scheduler newVirtualThreads() {
+    private static volatile VirtualThreads virtualThreads;
+
+    /**
+     * Builds {@link #virtualThreads()} with a thread cap and a task queue that rejects once full. Called once at
+     * startup, before any request, so the configured scheduler is the only one started; the same values again are a
+     * no-op, and new values replace it and dispose the old one.
+     */
+    public static synchronized void configure(int threadCap, int queuedTaskCap) {
+        var current = virtualThreads;
+        if (current != null && current.threadCap() == threadCap && current.queuedTaskCap() == queuedTaskCap) {
+            return;
+        }
+        virtualThreads = new VirtualThreads(threadCap, queuedTaskCap, newVirtualThreads(threadCap, queuedTaskCap));
+        if (current != null) {
+            current.scheduler().dispose();
+        }
+    }
+
+    private static Scheduler newVirtualThreads(int threadCap, int queuedTaskCap) {
         var scheduler = new Schedulers.Factory() {
         }.newThreadPerTaskBoundedElastic(
-                Schedulers.DEFAULT_BOUNDED_ELASTIC_SIZE,
-                Schedulers.DEFAULT_BOUNDED_ELASTIC_QUEUESIZE,
-                Thread.ofVirtual().name(OFFLOAD_REQUEST + "-", 0).factory());
+                threadCap, queuedTaskCap, Thread.ofVirtual().name(OFFLOAD_REQUEST + "-", 0).factory());
         // The factory returns the scheduler unstarted; Schedulers.newXxx starts its own the same way
         scheduler.init();
         return scheduler;
@@ -79,13 +95,19 @@ public class Offload {
     }
 
     /**
-     * A scheduler that runs each task on a new virtual thread, shared across the service and capped like
-     * {@link Schedulers#boundedElastic()}: tasks over the thread cap queue, and a full queue rejects. A resource that needs
-     * {@code resumeOriginal} records it with {@link #originalOn(Context, Scheduler)} in place of its request thread,
-     * which stays parked in {@code block()} and can't take work back.
+     * The request scheduler: each task on a new virtual thread, shared across the service and capped by
+     * {@link #configure(int, int)}, or by {@link Schedulers#boundedElastic()}'s limits when nothing configured it (code
+     * running outside the application). Resources record it with {@link #originalOn(Context, Scheduler)} as their
+     * request's own pool: their chain starts on it ({@link #subscribeOnOriginal(Mono)}) and returns to it
+     * ({@link #resumeOriginal(Mono)}), while the Jetty thread waits in {@code block()} or has already returned.
      */
     public static Scheduler virtualThreads() {
-        return VIRTUAL_THREADS;
+        var current = virtualThreads;
+        if (current == null) {
+            configure(Schedulers.DEFAULT_BOUNDED_ELASTIC_SIZE, Schedulers.DEFAULT_BOUNDED_ELASTIC_QUEUESIZE);
+            current = virtualThreads;
+        }
+        return current.scheduler();
     }
 
     /**
@@ -106,6 +128,27 @@ public class Offload {
         return source.transformDeferredContextual((mono, context) -> context.<Scheduler>getOrEmpty(ORIGINAL_SCHEDULER)
                 .map(mono::publishOn)
                 .orElse(mono));
+    }
+
+    /**
+     * Subscribes {@code source} on the entry point's pool set with {@link #originalOn(Context, Scheduler)}, so the
+     * chain starts there rather than on the caller's thread; with no pool set it adds no hop. A resource puts it right
+     * before the {@code contextWrite} that records its pool: its Jetty thread then only waits, in {@code block()}, or
+     * returns at once for a stream or a long-poll.
+     */
+    public static <T> Mono<T> subscribeOnOriginal(@NonNull Mono<T> source) {
+        return source.transformDeferredContextual((mono, context) -> context.<Scheduler>getOrEmpty(ORIGINAL_SCHEDULER)
+                .map(mono::subscribeOn)
+                .orElse(mono));
+    }
+
+    /**
+     * {@link #subscribeOnOriginal(Mono)} for a stream.
+     */
+    public static <T> Flux<T> subscribeOnOriginal(@NonNull Flux<T> source) {
+        return source.transformDeferredContextual((flux, context) -> context.<Scheduler>getOrEmpty(ORIGINAL_SCHEDULER)
+                .map(flux::subscribeOn)
+                .orElse(flux));
     }
 
     /**

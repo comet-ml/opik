@@ -125,6 +125,7 @@ const ExperimentWidgetDataSection = <T extends FieldValues>({
             },
           keyComponentProps: {
             className: "w-full min-w-72",
+            ...(projectId && { projectId }),
           },
           defaultOperator: "=" as FilterOperator,
           operators: [{ label: "=", value: "=" as FilterOperator }],

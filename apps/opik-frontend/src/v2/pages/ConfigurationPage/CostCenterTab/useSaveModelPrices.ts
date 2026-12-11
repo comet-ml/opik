@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { AxiosError } from "axios";
-import useModelPrices from "@/api/model-prices/useModelPrices";
+import useModelPriceCatalog from "@/api/model-prices/useModelPriceCatalog";
 import useModelPricesReplaceMutation from "@/api/model-prices/useModelPricesReplaceMutation";
 import { useToast } from "@/ui/use-toast";
 import {
@@ -24,6 +24,8 @@ export type SaveOutcome =
 
 export const SAVE_FAILURE_TITLE = "Prices not saved";
 
+const SAVED_MESSAGE = "A new version is saved.";
+
 export const failureMessageOf = (outcome: SaveOutcome) =>
   outcome.kind === "conflict" || outcome.kind === "failed"
     ? outcome.message
@@ -31,24 +33,18 @@ export const failureMessageOf = (outcome: SaveOutcome) =>
 
 const useSaveModelPrices = ({ toastFailures = true } = {}) => {
   const { toast } = useToast();
-  const { refetch } = useModelPrices();
+  const { refetch } = useModelPriceCatalog();
   const { mutateAsync, isPending } = useModelPricesReplaceMutation();
 
   const send = useCallback(
     async (
       request: ModelPriceReplace,
       dryRun: boolean,
-      savedNote?: string,
     ): Promise<SaveOutcome> => {
       try {
         const result = await mutateAsync({ request, dryRun });
         if (result.saved) {
-          const saved = `Prices saved as version ${result.version}`;
-          toast(
-            savedNote
-              ? { title: saved, description: savedNote }
-              : { description: saved },
-          );
+          toast({ description: SAVED_MESSAGE });
           return { kind: "saved", result };
         }
         return { kind: "previewed", result };

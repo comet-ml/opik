@@ -132,6 +132,7 @@ Opik treats a span as a root span when one of these conditions is true:
 
 - The `parentSpanId` of the span is empty.
 - The `parentSpanId` of the span is equal to its `traceId`.
+- The `parentSpanId` of the span is equal to its own `spanId`.
 
 <Warning>
   Every trace must have one root span. If all the spans of a trace have a parent, Opik stores the spans but does not
@@ -155,7 +156,7 @@ smolagents, LiveKit and Langfuse.
 | Opik field | GenAI | OpenInference | Opik general |
 | --- | --- | --- | --- |
 | Input | `gen_ai.prompt`, `gen_ai.input.*`, `gen_ai.system_instructions`, `gen_ai.request.*`, `gen_ai.tool.call.arguments` | `input.value` | `input`, `input.*` |
-| Output | `gen_ai.completion`, `gen_ai.output.*`, `gen_ai.response.*`, `gen_ai.tool.call.result` | `output.value` | `output`, `output.*` |
+| Output | `gen_ai.completion`, `gen_ai.output.*`, `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.tool.call.result` | `output.value` | `output`, `output.*` |
 | Model | `gen_ai.request.model`, `gen_ai.response.model` | `llm.model_name` | |
 | Provider | `gen_ai.system`, `gen_ai.provider.name` | | |
 | Token usage | `gen_ai.usage.*` | `llm.token_count.*` | |
@@ -163,6 +164,7 @@ smolagents, LiveKit and Langfuse.
 | Metadata | `gen_ai.request.temperature`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.operation.name`, `gen_ai.agent.*`, `gen_ai.tool.*`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source` | | `opik.metadata.*` |
 | Tags | | | `opik.tags` |
 | Thread ID | `gen_ai.conversation.id` | | `thread_id` |
+| Time to first token | `gen_ai.response.time_to_first_chunk` (seconds, stored in milliseconds) | | |
 
 Some other rules apply:
 
@@ -173,8 +175,14 @@ Some other rules apply:
   aggregated as USD, whatever currency is reported.
 - Opik renames the `input_tokens` and `output_tokens` usage keys to `prompt_tokens` and `completion_tokens`. If the span
   has no `total_tokens`, Opik calculates it.
+- Opik prices `gen_ai.usage.cache_read.input_tokens` and `gen_ai.usage.cache_creation.input_tokens` at the model's
+  cache rates, and `gen_ai.usage.reasoning.output_tokens` at its reasoning rate. As the semantic conventions define, these
+  tokens are counted inside `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, so Opik bills them only once.
 - Opik sets the span type to `llm` when the span has a GenAI or OpenInference model or token usage attribute. Opik sets
   the span type to `tool` when the span has `gen_ai.tool.call.arguments` or `gen_ai.tool.call.result`.
+- A well-known `gen_ai.operation.name` takes precedence over that: `chat`, `text_completion`, `generate_content` and
+  `embeddings` set the span type to `llm`, `execute_tool` sets it to `tool`, and `invoke_agent`, `create_agent`,
+  `invoke_workflow` and `retrieval` set it to `general`. Other values keep the inferred type.
 - When the value of `input`, `output` or `opik.metadata` is a JSON object in a string, Opik adds the keys of the object
   to the field.
 - Opik adds the span events to the metadata of the span. An `exception` event, or a span status of `ERROR`, becomes the
@@ -183,7 +191,9 @@ Some other rules apply:
 <Note>
   Opik puts each attribute that it does not recognize in the **Input** field of the span, with the attribute name as
   the key. If the input of your spans shows only attribute names from your framework, set `input.value` and
-  `output.value` (or the GenAI attributes) on the spans that you want to read in Opik.
+  `output.value` (or the GenAI attributes) on the spans that you want to read in Opik. Spans from
+  [agentgateway](/integrations/agentgateway), whose instrumentation scope is `agentgateway`, are the exception: Opik
+  puts their unrecognized attributes, such as the route and the listener, in the **Metadata** field.
 </Note>
 
 ## Opik-specific span attributes
@@ -199,7 +209,7 @@ the standard OpenTelemetry API on any span.
 | `opik.tags` | Adds tags to the span. On the root span, Opik also adds the tags to the trace, so you can filter your traces by tag. |
 | `opik.metadata.<key>` | Adds `<key>` to the metadata of the span. The metadata of the root span also becomes the metadata of the trace. |
 | `thread_id` | Groups traces into one conversational thread. See [Multi-turn conversations](/evaluation/evaluate_threads). |
-| `opik.trace_id`, `opik.parent_span_id`, `opik.span_id` | Attaches the span to an Opik trace and parent span that already exist. The descendants of the span in the same export request go into the same trace. See [Distributed traces](/tracing/advanced/log_distributed_traces). |
+| `opik.trace_id`, `opik.parent_span_id`, `opik.span_id` | Attaches the span to an Opik trace and parent span that already exist. The values are Opik ids, which are UUIDv7: Opik ignores any other value. The descendants of the span in the same export request go into the same trace. See [Distributed traces](/tracing/advanced/log_distributed_traces). |
 
 ### Tagging traces and spans
 
@@ -253,6 +263,19 @@ instrumentation scope are added as `otel.scope.name` and `otel.scope.version`.
 - Metadata keys that Opik acts on, such as `thread_id` or `gen_ai.operation.name`, are not added from the resource,
   so a resource attribute doesn't change how Opik processes the spans. Set them on the span instead.
 
+#### Filtering on a key that contains a dot
+
+These keys are stored as they are, with the dot in their name, for example `{"service.name": "checkout"}`. In a
+metadata filter, a dot separates nested keys: `service.name` looks for `{"service": {"name": …}}`. To filter on the
+key as it is stored, quote it in brackets:
+
+| Where | Filter |
+| --- | --- |
+| Metadata filter in the UI, or the `filters` parameter of the REST API | key `['service.name']` |
+| Opik query language in the SDKs | `metadata."['service.name']" = "checkout"` |
+
+The filter icon next to a metadata value in the UI already uses this form.
+
 ### Routing spans to a project
 
 Some OpenTelemetry Collector processors, such as `tail_sampling`, do not forward the HTTP headers of the incoming
@@ -260,13 +283,20 @@ request. In that case, set the project with the `opik.project_name` attribute in
 
 Opik picks the project of each span in this order:
 
-1. The `opik.project_name` attribute of the span
-2. The `opik.project_name` attribute of the resource of the span
-3. The project of the nearest ancestor span in the same export request, from the span or its resource
-4. The `projectName` header
-5. The `Default Project`
+1. The project in the `projectName` header, when the trace of the span already lives there
+2. The `opik.project_name` attribute of the span
+3. The `opik.project_name` attribute of the resource of the span
+4. The project of the nearest ancestor span in the same export request, from the span or its resource
+5. The `projectName` header
+6. The `Default Project`
 
 Opik ignores a value longer than 150 characters.
+
+A trace already lives in the header project when an earlier export request stored spans of the same OpenTelemetry trace
+there, or when a span of the request names, with `opik.trace_id`, a trace stored there. Opik then stores all the
+request's spans of that trace in the header project, so that they show under it. Opik looks up no other project. When two spans of one request have the same trace id and span id, Opik never picks one of them by their order. Their
+child spans take no parent and no Opik trace from them, and take a project from them only when both name the same
+project, or both name none and have the same parent.
 
 <Warning>
   Set the project as a resource attribute, so that every span has it. Opik copies the project of an ancestor span only
@@ -332,6 +362,12 @@ To send all the spans to one project, use a fixed value such as `"<your-project-
   All the spans of a trace must have the same project. If one trace goes through services that send to different
   projects, the spans that are not in the project of the root span do not show under any trace.
 </Note>
+
+## Redact sensitive data
+
+Opik stores your spans as it receives them. To remove emails, phone numbers, and other personal data before the spans
+reach Opik, send them through an OpenTelemetry Collector that redacts them. See
+[OpenTelemetry Collector redaction](/production/pii-redaction/opentelemetry-collector).
 
 ## Send spans to Opik and to other backends
 

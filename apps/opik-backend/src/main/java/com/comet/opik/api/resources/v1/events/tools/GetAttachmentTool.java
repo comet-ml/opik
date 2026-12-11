@@ -5,6 +5,7 @@ import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -18,8 +19,8 @@ import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.tika.Tika;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.time.Duration;
 import java.util.Base64;
@@ -173,11 +174,9 @@ public class GetAttachmentTool implements ToolExecutor {
             return Mono.just(ToolArgs.errorJson(("Attachment '%s' cannot be loaded: the total size limit for"
                     + " injected attachments in this evaluation has been reached.").formatted(info.fileName())));
         }
-        return Mono.fromCallable(() -> attachmentService.downloadAttachment(info, ctx.getWorkspaceId()))
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(this::readAllBytes)
-                .map(bytes -> {
-                    String base64 = Base64.getEncoder().encodeToString(bytes);
+        return Offload.blocking(() -> downloadAttachmentBytes(info, ctx.getWorkspaceId()))
+                .flatMap(bytes -> Offload.cpu(() -> Base64.getEncoder().encodeToString(bytes)))
+                .map(base64 -> {
                     // Stage with the actual base64 length so the accumulator reflects what is injected.
                     ctx.stageMedia(MediaPayload.ofBase64(info.fileName(), mime, category, base64.length(), base64));
                     return confirmation(info.fileName(), category);
@@ -190,7 +189,8 @@ public class GetAttachmentTool implements ToolExecutor {
             return Mono.just(ToolArgs.errorJson(("Attachment '%s' cannot be loaded: the total size limit for"
                     + " injected attachments in this evaluation has been reached.").formatted(info.fileName())));
         }
-        return Mono.fromCallable(() -> {
+        // Presigning can refresh the S3 credentials synchronously
+        return Offload.blocking(() -> {
             Duration ttl = Duration.ofSeconds(config.getOnlineScoring().getAgenticToolsS3PresignTtlSeconds());
             String url = attachmentService.presignDownloadUrl(info, ctx.getWorkspaceId(), ttl);
             ctx.stageMedia(MediaPayload.ofUrl(info.fileName(), mime, category, info.fileSize(), url));
@@ -209,14 +209,10 @@ public class GetAttachmentTool implements ToolExecutor {
 
     // ---------------- Helpers ----------------
 
-    private Mono<byte[]> readAllBytes(InputStream inputStream) {
-        return Mono.fromCallable(() -> {
-            try {
-                return IOUtils.toByteArray(inputStream);
-            } finally {
-                inputStream.close();
-            }
-        }).subscribeOn(Schedulers.boundedElastic());
+    private byte[] downloadAttachmentBytes(AttachmentInfo info, String workspaceId) throws IOException {
+        try (InputStream inputStream = attachmentService.downloadAttachment(info, workspaceId)) {
+            return IOUtils.toByteArray(inputStream);
+        }
     }
 
     private static String effectiveMimeType(AttachmentInfo info) {

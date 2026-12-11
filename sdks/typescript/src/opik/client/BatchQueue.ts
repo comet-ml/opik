@@ -1,7 +1,29 @@
+import { OpikApiError } from "@/rest_api/errors/OpikApiError";
+import { OpikApiTimeoutError } from "@/rest_api/errors/OpikApiTimeoutError";
 import { logger } from "@/utils/logger";
 
 const DEFAULT_DEBOUNCE_BATCH_DELAY = 300;
 const DEFAULT_BATCH_SIZE = 100;
+const MAX_SHARED_FAILURES_IN_A_ROW = 2;
+
+// No answer, a timeout, bad credentials or a status the API client retries: the next request would
+// most likely fail the same way, unlike after a rejection of one entity.
+const isSharedFailure = (error: unknown) => {
+  if (error instanceof OpikApiTimeoutError) {
+    return true;
+  }
+  if (!(error instanceof OpikApiError)) {
+    return false;
+  }
+  const { statusCode } = error;
+  return (
+    statusCode === undefined ||
+    statusCode === 401 ||
+    statusCode === 408 ||
+    statusCode === 429 ||
+    statusCode >= 500
+  );
+};
 
 class ActionQueue<EntityData = object, EntityId = string> {
   private action: (map: Map<EntityId, EntityData>) => Promise<void>;
@@ -132,10 +154,9 @@ export abstract class BatchQueue<EntityData = object, EntityId = string> {
       action: async (map) => {
         await this.createQueue.flush();
 
-        const entities = Array.from(map.entries());
-        for (const [id, updates] of entities) {
-          await this.updateEntity(id, updates);
-        }
+        await this.sendOneByOne(map, (id, updates) =>
+          this.updateEntity(id, updates)
+        );
       },
       delay,
       enableBatch: enableUpdateBatch,
@@ -165,6 +186,29 @@ export abstract class BatchQueue<EntityData = object, EntityId = string> {
   ): Promise<void>;
   protected abstract deleteEntities(ids: EntityId[]): Promise<void>;
   protected abstract getId(entity: EntityData): EntityId;
+
+  // For endpoints that take one entity per request: a failed request is logged and skipped, so it
+  // doesn't drop the entities queued after it. Shared failures in a row end the batch, otherwise
+  // flush() would sit through the timeout or retries of every entity left while the server is down.
+  protected async sendOneByOne<T>(
+    entities: Iterable<[EntityId, T]>,
+    send: (id: EntityId, entity: T) => Promise<void>
+  ): Promise<void> {
+    let sharedFailures = 0;
+
+    for (const [id, entity] of entities) {
+      try {
+        await send(id, entity);
+        sharedFailures = 0;
+      } catch (error) {
+        sharedFailures = isSharedFailure(error) ? sharedFailures + 1 : 0;
+        if (sharedFailures === MAX_SHARED_FAILURES_IN_A_ROW) {
+          throw error;
+        }
+        logger.error(`${this.name} failed to send ${id}:`, error);
+      }
+    }
+  }
 
   public create = (entity: EntityData) => {
     const id = this.getId(entity);

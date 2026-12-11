@@ -126,6 +126,15 @@ public class ChatCompletionService {
         return chatCompletionResponse;
     }
 
+    /** The provider's checks on a request, without calling it. */
+    public void validateRequest(@NonNull ChatCompletionRequest rawRequest, @NonNull String workspaceId) {
+        var normalized = MessageContentNormalizer.normalizeRequest(rawRequest);
+        rejectDecisionModel(normalized.model());
+
+        var llmProviderClient = llmProviderFactory.getService(workspaceId, normalized.model());
+        llmProviderClient.validateRequest(resolve(normalized, llmProviderClient));
+    }
+
     public void createAndStreamResponse(
             @NonNull ChatCompletionRequest rawRequest,
             @NonNull String workspaceId,

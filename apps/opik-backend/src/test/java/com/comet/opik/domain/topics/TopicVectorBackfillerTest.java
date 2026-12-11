@@ -1,5 +1,6 @@
 package com.comet.opik.domain.topics;
 
+import com.clickhouse.client.ClickHouseException;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.ailabels.AiLabelTask;
@@ -41,6 +42,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -573,6 +575,65 @@ class TopicVectorBackfillerTest {
 
         verify(setup.dao).findUnvectored(argThat(find -> find.projectId() == null
                 && find.lowerBound().equals(start.minus(15, ChronoUnit.MINUTES))));
+    }
+
+    @Test
+    @DisplayName("a workspace read the budget cuts short after the turn's own budget check reads nothing and leaves "
+            + "the watermark as it is, so the next tick reads from the window's start")
+    void budgetEndsBeforeTheRead() {
+        var setup = new Setup();
+        var tick = tickOnMocks(setup);
+        // The tick service reads the system clock, so this runs in real time. 2.8s with a 1s embed timeout: the turn
+        // starts with 0.8s more than a read's 2s; the 0.9s name lookup after it always leaves less than 2s, so the
+        // read does not start.
+        setup.config.getVectors().setTickBudget(Duration.milliseconds(2_800));
+        doAnswer(invocation -> Mono.delay(java.time.Duration.ofMillis(900))
+                .thenReturn(TopicVectorsMetrics.Workspace.unnamed(setup.workspaceId)))
+                .when(setup.metrics).workspace(setup.workspaceId);
+
+        tick.tick(Instant.now()).block();
+
+        // The name lookup ran: the turn's own budget check let it start, so the read was cut by the later check.
+        verify(setup.metrics).workspace(setup.workspaceId);
+        verify(setup.dao, never()).findUnvectored(argThat(find -> find.projectId() == null));
+        verify(setup.workspaces, never()).setVectorsWatermark(any(), any(), any());
+
+        setup.config.getVectors().setTickBudget(Duration.seconds(50));
+        doAnswer(invocation -> Mono.just(TopicVectorsMetrics.Workspace.unnamed(setup.workspaceId)))
+                .when(setup.metrics).workspace(setup.workspaceId);
+        var start = Instant.now();
+        tick.tick(start).block();
+
+        verify(setup.dao).findUnvectored(argThat(find -> find.projectId() == null
+                && find.lowerBound().equals(start.minus(1, ChronoUnit.DAYS))));
+    }
+
+    @Test
+    @DisplayName("a fresh read over its memory guard is read again over the first half of its status span, until one "
+            + "fits; each narrowing is counted and the watermark moves to the bound that was read")
+    void freshReadOverItsGuardNarrows() {
+        var setup = new Setup();
+        var tick = tickOnMocks(setup);
+        setup.config.getVectors().getFind().setMinNarrowedSpan(Duration.minutes(1));
+        // As a memory guard trips on a workspace with many statuses: a read whose status span is over 6 hours fails.
+        var spans = new ArrayList<java.time.Duration>();
+        doAnswer(invocation -> {
+            TopicVectorsFind find = invocation.getArgument(0);
+            var span = java.time.Duration.between(find.lowerBound(), find.upperBound());
+            spans.add(span);
+            return span.compareTo(java.time.Duration.ofHours(6)) > 0
+                    ? Flux.error(new RuntimeException(new ClickHouseException(241, "Memory limit exceeded", null)))
+                    : Flux.empty();
+        }).when(setup.dao).findUnvectored(argThat(find -> find.projectId() == null));
+        var start = Instant.now();
+
+        tick.tick(start).block();
+
+        assertThat(spans).containsExactly(java.time.Duration.ofHours(24), java.time.Duration.ofHours(12),
+                java.time.Duration.ofHours(6));
+        verify(setup.metrics, times(2)).readNarrowed(TopicVectorsMetrics.Workspace.unnamed(setup.workspaceId));
+        verify(setup.workspaces).setVectorsWatermark(setup.workspaceId,
+                start.minus(1, ChronoUnit.DAYS).plus(6, ChronoUnit.HOURS), start);
     }
 
     /**

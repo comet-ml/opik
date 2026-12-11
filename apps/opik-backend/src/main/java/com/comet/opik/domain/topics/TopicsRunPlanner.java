@@ -126,7 +126,9 @@ public class TopicsRunPlanner {
      *
      * @throws ConflictException when the workspace is not opted in at stage {@code build} or later, the window has too
      *                           few vectors, the project has a list or a run in flight or no trace in the window, or
-     *                           its backfill gate is closed and {@code ignoreBackfill} is false
+     *                           its backfill gate is closed and {@code ignoreBackfill} is false, or the window
+     *                           count trips a {@code topics.run.read} size guard
+     * @throws ServiceUnavailableException when the window count trips a time guard, or the run could not be published
      */
     public Mono<UUID> runByHand(@NonNull String workspaceId, @NonNull UUID projectId, @NonNull LocalDate night,
             boolean ignoreBackfill) {
@@ -141,7 +143,8 @@ public class TopicsRunPlanner {
                                 + "drain, gate '%s'; ignore_backfill=true builds it anyway").formatted(projectId,
                                         gate.name().toLowerCase(Locale.ROOT))));
                     }
-                    return candidates.windowVectors(workspaceId, projectId, night);
+                    return TopicsReadErrors.byHandOnGuard(workspaceId, projectId,
+                            candidates.windowVectors(workspaceId, projectId, night));
                 })
                 .flatMap(vectors -> {
                     if (vectors < config.getRun().getMinVectors()) {
@@ -163,13 +166,14 @@ public class TopicsRunPlanner {
      * ({@link TopicsNightPass#byHand}).
      *
      * @throws ConflictException           when the workspace is not opted in at stage {@code nightly} or later, the
-     *                                     night would skip the project (the pause aside), or it has a run in flight
-     * @throws ServiceUnavailableException when the run could not be published: it is dropped, and the caller tries
-     *                                     again
+     *                                     night would skip the project (the pause aside), it has a run in flight,
+     *                                     or the window count trips a {@code topics.run.read} size guard
+     * @throws ServiceUnavailableException when the window count trips a time guard, or the run could not be
+     *                                     published: it is dropped, and the caller tries again
      */
     public Mono<UUID> nightByHand(@NonNull String workspaceId, @NonNull UUID projectId, @NonNull LocalDate night) {
-        return optedIn(workspaceId, TopicsStage.NIGHTLY,
-                () -> nightPass.byHand(workspaceId, projectId, night, this::queueByHand));
+        return optedIn(workspaceId, TopicsStage.NIGHTLY, () -> TopicsReadErrors.byHandOnGuard(workspaceId,
+                projectId, nightPass.byHand(workspaceId, projectId, night, this::queueByHand)));
     }
 
     /**

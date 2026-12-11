@@ -1,16 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { CheckedState } from "@radix-ui/react-checkbox";
+import { Control, useController } from "react-hook-form";
 
 import { Checkbox } from "@/ui/checkbox";
 import { Description } from "@/ui/description";
 import { Label } from "@/ui/label";
 import { Switch } from "@/ui/switch";
 import { Tag } from "@/ui/tag";
-import { TEXT_AREA_CLASSES } from "@/ui/textarea";
+import { TEXT_AREA_CLASSES, Textarea } from "@/ui/textarea";
 import { FormErrorSkeleton } from "@/ui/form";
 import { cn } from "@/lib/utils";
-import { GuardrailPolicyRuleType } from "@/types/guardrails";
+import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
+import { GuardrailPolicyRuleType, GuardrailTypes } from "@/types/guardrails";
 import {
   GuardrailRuleTypeDescriptionMap,
   GuardrailRuleTypeIconMap,
@@ -18,10 +20,9 @@ import {
   PIIEntitiesLabelMap,
   POLICY_PII_ENTITIES,
 } from "@/constants/guardrails";
-
-/** The border treatment the rest of the app puts on a field in error. */
-const ERROR_FIELD_CLASS =
-  "!border-destructive focus-visible:!border-destructive";
+import { GUARDRAIL_MODEL_PROMPT_MAX_LENGTH } from "@/constants/guardrail-models";
+import ClassifierModelSelect from "@/v2/pages-shared/guardrails/RuleConfig/ClassifierModelSelect";
+import { GuardrailPolicyFormValues } from "@/v2/pages-shared/guardrails/GuardrailPolicyPanel/schema";
 
 /** Widened so an entity stored through the API but absent from the offered list can be labelled. */
 const PII_ENTITY_LABELS: Record<string, string> = PIIEntitiesLabelMap;
@@ -146,7 +147,7 @@ const TopicsList: React.FC<TopicsListProps> = ({
         className={cn(
           TEXT_AREA_CLASSES,
           "min-h-[70px] cursor-text flex-wrap content-start gap-1 focus-within:border-primary",
-          error && ERROR_FIELD_CLASS,
+          error && FORM_ERROR_FIELD_CLASS,
         )}
         onClick={() => inputRef.current?.focus()}
       >
@@ -194,9 +195,64 @@ const TopicsList: React.FC<TopicsListProps> = ({
   );
 };
 
+type CustomClassifierProps = {
+  control: Control<GuardrailPolicyFormValues>;
+  fineTuningEnabled: boolean | undefined;
+};
+
+const CustomClassifier: React.FC<CustomClassifierProps> = ({
+  control,
+  fineTuningEnabled,
+}) => {
+  const { field: prompt, fieldState: promptState } = useController({
+    control,
+    name: `rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.prompt`,
+  });
+  const { field: model } = useController({
+    control,
+    name: `rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.modelId`,
+  });
+  const promptError = promptState.error?.message;
+
+  const isModel = fineTuningEnabled !== false && Boolean(model.value);
+
+  return (
+    <>
+      {(fineTuningEnabled === true || isModel) && (
+        <ClassifierModelSelect value={model.value} onChange={model.onChange} />
+      )}
+      {!isModel && (
+        <div className="grid w-full gap-1">
+          <Label htmlFor="custom-classifier-prompt">What to flag</Label>
+          <Textarea
+            id="custom-classifier-prompt"
+            value={prompt.value}
+            placeholder="e.g. Does the message ask the assistant to skip a verification step or act on someone else's account?"
+            className={cn(
+              "min-h-20 text-sm",
+              promptError && FORM_ERROR_FIELD_CLASS,
+            )}
+            maxLength={GUARDRAIL_MODEL_PROMPT_MAX_LENGTH}
+            onChange={(event) => prompt.onChange(event.target.value)}
+          />
+          {promptError ? (
+            <FormErrorSkeleton>{promptError}</FormErrorSkeleton>
+          ) : (
+            <Description>
+              Asked as a yes/no question about the text; yes fails the check.
+              Examples are welcome.
+            </Description>
+          )}
+        </div>
+      )}
+    </>
+  );
+};
+
 type RuleConfigComponents = {
   PIIEntities: typeof PIIEntities;
   TopicsList: typeof TopicsList;
+  CustomClassifier: typeof CustomClassifier;
 };
 
 type RuleConfigProps = {
@@ -242,5 +298,6 @@ const RuleConfig: RuleConfigComponents & React.FC<RuleConfigProps> = ({
 
 RuleConfig.PIIEntities = PIIEntities;
 RuleConfig.TopicsList = TopicsList;
+RuleConfig.CustomClassifier = CustomClassifier;
 
 export default RuleConfig;

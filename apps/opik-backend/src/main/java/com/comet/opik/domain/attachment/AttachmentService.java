@@ -13,6 +13,7 @@ import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.WorkspaceUtils;
 import com.google.inject.ImplementedBy;
 import com.google.inject.Singleton;
@@ -232,7 +233,8 @@ class AttachmentServiceImpl implements AttachmentService {
                     String workspaceName = ctx.get(RequestContext.WORKSPACE_NAME);
                     String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
 
-                    return Mono.just(attachmentPage.toBuilder()
+                    // Presigning can refresh the S3 credentials synchronously
+                    return Offload.blocking(() -> attachmentPage.toBuilder()
                             .content(enhanceWithDownloadUrl(attachmentPage.content(), criteria, baseUrl, workspaceName,
                                     workspaceId))
                             .build());
@@ -252,7 +254,7 @@ class AttachmentServiceImpl implements AttachmentService {
                             .build(), workspaceId))
                     .collect(Collectors.toSet());
 
-            return Mono.fromRunnable(() -> fileService.deleteObjects(keys));
+            return Offload.blocking(() -> fileService.deleteObjects(keys));
         }).then(Mono.defer(() -> attachmentDAO.delete(request)));
     }
 
@@ -269,7 +271,7 @@ class AttachmentServiceImpl implements AttachmentService {
                             .map(attachment -> prepareKey(attachment, workspaceId))
                             .collect(Collectors.toSet());
 
-                    return Mono.fromRunnable(() -> fileService.deleteObjects(keys));
+                    return Offload.blocking(() -> fileService.deleteObjects(keys));
                 }))
                 .then(attachmentDAO.deleteByEntityIds(entityType, entityIds, containerId));
     }
@@ -469,7 +471,7 @@ class AttachmentServiceImpl implements AttachmentService {
         }
 
         return attachmentDAO.getAttachmentsByEntityIds(entityType, entityIds, null)
-                .flatMap(attachments -> {
+                .flatMap(attachments -> Mono.deferContextual(ctx -> {
                     // Filter to only auto-stripped attachments
                     List<AttachmentInfo> autoStrippedAttachments = AttachmentUtils
                             .filterAutoStrippedAttachments(attachments);
@@ -487,15 +489,18 @@ class AttachmentServiceImpl implements AttachmentService {
                     Set<String> fileNames = autoStrippedAttachments.stream()
                             .map(AttachmentInfo::fileName)
                             .collect(Collectors.toSet());
+                    String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
+                    Set<String> keys = autoStrippedAttachments.stream()
+                            .map(attachment -> prepareKey(attachment, workspaceId))
+                            .collect(Collectors.toSet());
 
-                    // Delete files from storage
-                    return Mono.fromRunnable(() -> fileService.deleteObjects(fileNames))
+                    return Offload.blocking(() -> fileService.deleteObjects(keys))
                             .onErrorResume(error -> {
                                 log.warn("Failed to delete files from storage: {}", error.getMessage());
                                 return Mono.empty(); // Continue with DB deletion even if file deletion fails
                             })
                             .then(attachmentDAO.deleteByFileNames(entityType, entityIds, fileNames));
-                });
+                }));
     }
 
 }

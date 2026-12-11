@@ -25,6 +25,7 @@ import PromptsTab, { getRawPrompts } from "./PromptsTab";
 import ErrorCallout from "./ErrorCallout";
 import { formatDate } from "@/lib/date";
 import TraceStatsDisplay from "@/v2/pages-shared/traces/TraceStatsDisplay/TraceStatsDisplay";
+import StatChip from "@/v2/pages-shared/traces/TraceStatsDisplay/StatChip";
 import EnvironmentLabel from "@/shared/EnvironmentLabel/EnvironmentLabel";
 import { usePermissions } from "@/contexts/PermissionsContext";
 import UserCommentHoverList from "@/shared/UserComment/UserCommentHoverList";
@@ -38,6 +39,8 @@ import useTraceFeedbackScoreDeleteMutation from "@/api/traces/useTraceFeedbackSc
 import ConfigurableFeedbackScoreTable from "./FeedbackScoreTable/ConfigurableFeedbackScoreTable";
 import { detectLLMMessages } from "@/shared/PrettyLLMMessage/llmMessages";
 import { useUnifiedMedia } from "@/hooks/useUnifiedMedia";
+import NoPriceChip from "@/shared/CostBreakdown/NoPriceChip";
+import { noPriceSpansOf } from "@/shared/CostBreakdown/unpriced";
 
 type TraceDataViewerProps = {
   graphData?: AgentGraphData;
@@ -168,6 +171,12 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
   const created_at = data.created_at ? formatDate(data.created_at) : "";
   const model = get(data, "model", null);
   const provider = get(data, "provider", null);
+  const spanData = isTraceType(data) ? undefined : data;
+  const cost = data.total_estimated_cost;
+  const unpricedSpans = useMemo(
+    () => noPriceSpansOf({ cost, span: spanData, traceSpans: spans }),
+    [cost, spanData, spans],
+  );
 
   return (
     <div ref={rootScrollRef} className="size-full max-w-full overflow-auto">
@@ -186,16 +195,13 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
       )}
       <div className="min-w-[400px] max-w-full overflow-x-hidden p-4">
         <div className="mb-4 flex flex-col gap-1">
-          <div className="comet-body-s flex w-full flex-wrap items-center gap-3 pl-1 text-foreground">
+          <div className="comet-body-s flex w-full flex-wrap items-center gap-2 text-foreground">
             {created_at && (
               <TooltipWrapper content={`Created at: ${created_at}`}>
-                <div
-                  className="comet-body-s flex items-center gap-1 text-foreground"
-                  data-testid="data-viewer-created-at"
-                >
-                  <Calendar className="size-3.5 shrink-0 text-muted-slate" />{" "}
+                <StatChip data-testid="data-viewer-created-at">
+                  <Calendar className="size-3.5 shrink-0 text-muted-slate" />
                   {created_at}
-                </div>
+                </StatChip>
               </TooltipWrapper>
             )}
             <TraceStatsDisplay
@@ -216,15 +222,16 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
                   : { kind: "span", span: data }
               }
             />
+            <NoPriceChip
+              spans={unpricedSpans}
+              scope={traceData ? "trace" : "span"}
+            />
             {Boolean(data.feedback_scores?.length) && (
               <FeedbackScoreHoverCard scores={data.feedback_scores!}>
-                <div
-                  className="comet-body-s flex items-center gap-1 text-foreground"
-                  data-testid="data-viewer-scores"
-                >
-                  <PenLine className="size-3.5 shrink-0 text-muted-slate" />{" "}
+                <StatChip data-testid="data-viewer-scores">
+                  <PenLine className="size-3.5 shrink-0 text-muted-slate" />
                   {data.feedback_scores!.length}
-                </div>
+                </StatChip>
               </FeedbackScoreHoverCard>
             )}
             {isTrace &&
@@ -233,24 +240,18 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
                 <FeedbackScoreHoverCard
                   scores={traceData.span_feedback_scores!}
                 >
-                  <div
-                    className="comet-body-s flex items-center gap-1 text-foreground"
-                    data-testid="data-viewer-span-scores"
-                  >
-                    <PenLine className="size-3.5 shrink-0 text-muted-slate" />{" "}
+                  <StatChip data-testid="data-viewer-span-scores">
+                    <PenLine className="size-3.5 shrink-0 text-muted-slate" />
                     {traceData.span_feedback_scores!.length} span scores
-                  </div>
+                  </StatChip>
                 </FeedbackScoreHoverCard>
               )}
             {Boolean(data.comments?.length) && (
               <UserCommentHoverList commentsList={data.comments}>
-                <div
-                  className="comet-body-s flex items-center gap-1 text-foreground"
-                  data-testid="data-viewer-comments"
-                >
-                  <MessageSquareMore className="size-3.5 shrink-0 text-muted-slate" />{" "}
+                <StatChip data-testid="data-viewer-comments">
+                  <MessageSquareMore className="size-3.5 shrink-0 text-muted-slate" />
                   {data.comments.length}
-                </div>
+                </StatChip>
               </UserCommentHoverList>
             )}
             {(model || provider) && (
@@ -259,22 +260,18 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
                   provider || "NA"
                 }`}
               >
-                <div
-                  className="comet-body-s flex items-center gap-1 text-foreground"
-                  data-testid="data-viewer-provider-model"
-                >
-                  <Brain className="size-3.5 shrink-0 text-muted-slate" />{" "}
+                <StatChip data-testid="data-viewer-provider-model">
+                  <Brain className="size-3.5 shrink-0 text-muted-slate" />
                   <div className="truncate">
                     {provider} {model}
                   </div>
-                </div>
+                </StatChip>
               </TooltipWrapper>
             )}
             {data.environment && (
-              <EnvironmentLabel
-                name={data.environment}
-                className="comet-body-s text-foreground"
-              />
+              <StatChip>
+                <EnvironmentLabel name={data.environment} />
+              </StatChip>
             )}
           </div>
           <TagList

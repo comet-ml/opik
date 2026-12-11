@@ -214,18 +214,6 @@ export const generateExperimentIdsFilter = (experimentIds: string[] = []) => {
   ];
 };
 
-export const generateDashboardTypeFilter = (
-  dashboardType: string,
-): Filter[] => [
-  createFilter({
-    id: `dashboard-type-filter-${dashboardType}`,
-    field: "type",
-    type: COLUMN_TYPE.string,
-    operator: "=",
-    value: dashboardType,
-  }),
-];
-
 export const generateAnnotationQueueIdFilter = (annotationQueueId?: string) => {
   if (!annotationQueueId) return [];
 

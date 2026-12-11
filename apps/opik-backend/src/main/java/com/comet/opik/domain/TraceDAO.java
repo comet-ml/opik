@@ -160,6 +160,8 @@ public interface TraceDAO {
 
     Mono<Map<UUID, Set<UUID>>> getAllProjectIdsByTraceIdsBounded(Set<UUID> traceIds);
 
+    Mono<Set<UUID>> getTraceIdsInProject(Set<UUID> traceIds, UUID projectId);
+
     Mono<Map<UUID, Instant>> getStartTimesByTraceIds(Set<UUID> traceIds, String workspaceId);
 
     /**
@@ -2689,6 +2691,23 @@ class TraceDAOImpl implements TraceDAO {
             ;
             """;
 
+    /**
+     * The given trace ids that the given project holds. OTel ingestion reads it to tell whether the trace a span names
+     * with {@code opik.trace_id} already lives in the request's header project.
+     * <p>
+     * Carries the {@code <id_weeks>} week bound — see {@link #SELECT_TARGET_PROJECTS_FOR_TRACES} (OPIK-8332).
+     */
+    private static final String SELECT_TRACE_IDS_IN_PROJECT = """
+            SELECT DISTINCT id
+            FROM traces
+            WHERE workspace_id = :workspace_id
+            AND project_id = :project_id
+            AND id IN :trace_ids
+            <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
+            SETTINGS log_comment = '<log_comment>'
+            ;
+            """;
+
     /** Carries the {@code <id_weeks>} week bound — see {@link #SELECT_TARGET_PROJECTS_FOR_TRACES} (OPIK-8332). */
     private static final String SELECT_START_TIMES_BY_TRACE_IDS = """
             SELECT
@@ -3948,7 +3967,7 @@ class TraceDAOImpl implements TraceDAO {
                 .bind("start_time", trace.startTime().toString())
                 .bind("thread_id", StringUtils.defaultIfBlank(trace.threadId(), ""));
 
-        StreamedPayload.bind(statement, streamPayloads(), trace.input(), trace.output(),
+        StreamedPayload.bind(statement, trace.input(), trace.output(),
                 TruncationUtils.toJsonString(trace.metadata()));
 
         bindEpochSentinel(statement, "end_time", trace.endTime());
@@ -5117,7 +5136,7 @@ class TraceDAOImpl implements TraceDAO {
                     traces,
                     trace -> TraceJsonRowMapper.toJsonRow(trace, userName, workspaceId, nowForBatch,
                             traceColumnsNonNullable(),
-                            configuration.getResponseFormatting().getTruncationSize(), streamPayloads()));
+                            configuration.getResponseFormatting().getTruncationSize()));
         });
     }
 
@@ -5618,6 +5637,30 @@ class TraceDAOImpl implements TraceDAO {
 
     @Override
     @WithSpan
+    public Mono<Set<UUID>> getTraceIdsInProject(@NonNull Set<UUID> traceIds, @NonNull UUID projectId) {
+        Preconditions.checkArgument(CollectionUtils.isNotEmpty(traceIds), "Argument 'traceIds' must not be empty");
+
+        return asyncTemplate.nonTransaction(connection -> makeMonoContextAware((userName, workspaceId) -> {
+            var template = getSTWithLogComment(SELECT_TRACE_IDS_IN_PROJECT, "get_trace_ids_in_project", workspaceId,
+                    userName, "trace_ids_size=%s".formatted(traceIds.size()));
+
+            var idWeeks = idWeeks(traceIds);
+            idWeeks.ifPresent(_ -> template.add("id_weeks", true));
+
+            var statement = connection.createStatement(template.render())
+                    .bind("trace_ids", traceIds.toArray(UUID[]::new))
+                    .bind("project_id", projectId);
+
+            idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
+
+            return makeMonoContextAware(bindWorkspaceIdToMono(statement))
+                    .flatMapMany(result -> result.map((row, _) -> row.get("id", UUID.class)))
+                    .collect(Collectors.toSet());
+        }));
+    }
+
+    @Override
+    @WithSpan
     public Mono<Map<UUID, Set<UUID>>> getAllProjectIdsByTraceIdsBounded(Set<UUID> traceIds) {
         Preconditions.checkArgument(CollectionUtils.isNotEmpty(traceIds), "Argument 'traceIds' must not be empty");
 
@@ -5949,12 +5992,8 @@ class TraceDAOImpl implements TraceDAO {
     }
 
     private void bindStreamedPayload(TraceUpdate traceUpdate, Statement statement) {
-        StreamedPayload.bind(statement, streamPayloads(), traceUpdate.input(), traceUpdate.output(),
+        StreamedPayload.bind(statement, traceUpdate.input(), traceUpdate.output(),
                 Objects.toString(traceUpdate.metadata(), null));
-    }
-
-    private boolean streamPayloads() {
-        return configuration.getDatabaseAnalytics().isStreamPayloads();
     }
 
     private void bindBulkUpdateParams(TraceUpdate traceUpdate, Statement statement) {

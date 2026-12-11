@@ -93,7 +93,7 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
                     log.info("Topics run '{}' claimed, workspace '{}', project '{}', mode '{}'", message.runId(),
                             message.workspaceId(), message.projectId(), message.mode().getValue());
                     return store.resolveWorkspace(message.workspaceId())
-                            .flatMap(workspace -> run(message, deadline)
+                            .flatMap(workspace -> run(message, workspace, deadline)
                                     .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspace.id())
                                             .put(RequestContext.WORKSPACE_NAME, workspace.name())
                                             .put(RequestContext.USER_NAME, RUN_USER))
@@ -101,7 +101,8 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
                             .takeUntilOther(stopped(message))
                             // A backstop: the run ends itself by its deadline, and the planner cancels it after.
                             .timeout(limit.plus(config.getRuns().getAbandonGrace().toJavaDuration()),
-                                    Mono.defer(() -> fail(message, RunError.TIMEOUT)))
+                                    Mono.defer(() -> store.resolveWorkspace(message.workspaceId())
+                                            .flatMap(workspace -> fail(message, workspace, RunError.TIMEOUT))))
                             .then(Mono.defer(() -> store.endCancelled(message.workspaceId(), message.projectId(),
                                     message.runId())))
                             .doOnNext(code -> log.info("Topics run '{}' stopped, project '{}', code '{}'",
@@ -174,13 +175,13 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
                 .plus(run.getInsertSlack().toJavaDuration());
     }
 
-    private Mono<Void> run(TopicsRunMessage message, Instant deadline) {
+    private Mono<Void> run(TopicsRunMessage message, TopicsMetrics.Workspace workspace, Instant deadline) {
         return switch (message.mode()) {
             case DISCOVERY -> thenLabels(message, runService.discover(message.runId(), message.projectId(),
                     message.night(), message.windowTraces()));
             case UPDATE -> thenLabels(message, runService.nightlyUpdate(message.runId(), message.projectId(),
                     message.night(), message.windowTraces()));
-            case LABELS -> label(message, deadline);
+            case LABELS -> label(message, workspace, deadline);
         };
     }
 
@@ -207,17 +208,17 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
      * labelled everything is resumed too, and its resume marks them. A pass that failed ends it failed, and waits to
      * retry.
      */
-    private Mono<Void> label(TopicsRunMessage message, Instant deadline) {
+    private Mono<Void> label(TopicsRunMessage message, TopicsMetrics.Workspace workspace, Instant deadline) {
         var passDeadline = deadline.minus(config.getRuns().getHeartbeatInterval().toJavaDuration());
         return labelService.labelWindow(message.projectId(), passDeadline, LabelTrigger.RESUME)
                 .flatMap(outcome -> outcome == LabelPassOutcome.FAILED
-                        ? fail(message, RunError.INTERNAL)
+                        ? fail(message, workspace, RunError.INTERNAL)
                         : store.endLabels(message.projectId(), message.runId()).then());
     }
 
-    private Mono<Void> fail(TopicsRunMessage message, RunError code) {
-        return store.write(dao -> dao.markFailed(message.workspaceId(), message.projectId(), message.runId(),
-                Instant.now(), code)).then();
+    /** Fails the run unless it ended, counted in {@code topics.runs} as every run is ({@link TopicRunStore#fail}). */
+    private Mono<Void> fail(TopicsRunMessage message, TopicsMetrics.Workspace workspace, RunError code) {
+        return store.fail(message.runId(), workspace, message.projectId(), code).then();
     }
 
     /** A heartbeat's answer, and when the last one that reached MySQL was written; null for one that failed. */

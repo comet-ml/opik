@@ -4,6 +4,7 @@ import typing
 
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
+from ..types.custom_model_price_catalog import CustomModelPriceCatalog
 from ..types.custom_model_price_history_page import CustomModelPriceHistoryPage
 from ..types.custom_model_price_list import CustomModelPriceList
 from ..types.custom_model_price_replace_result import CustomModelPriceReplaceResult
@@ -92,6 +93,31 @@ class ModelPricesClient:
         _response = self._raw_client.replace_model_prices(
             rows=rows, dry_run=dry_run, expected_version=expected_version, request_options=request_options
         )
+        return _response.data
+
+    def find_model_price_catalog(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> CustomModelPriceCatalog:
+        """
+        Every model the organization can price with: its rows by model and provider, then the built-in prices no row replaces, by provider and model, each with its type and the rates a new span pays. Only the built-in prices, at version 0, when the workspace has no organization
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CustomModelPriceCatalog
+            Model price catalog
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.model_prices.find_model_price_catalog()
+        """
+        _response = self._raw_client.find_model_price_catalog(request_options=request_options)
         return _response.data
 
     def find_model_price_history(
@@ -252,6 +278,34 @@ class AsyncModelPricesClient:
         _response = await self._raw_client.replace_model_prices(
             rows=rows, dry_run=dry_run, expected_version=expected_version, request_options=request_options
         )
+        return _response.data
+
+    async def find_model_price_catalog(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> CustomModelPriceCatalog:
+        """
+        Every model the organization can price with: its rows by model and provider, then the built-in prices no row replaces, by provider and model, each with its type and the rates a new span pays. Only the built-in prices, at version 0, when the workspace has no organization
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CustomModelPriceCatalog
+            Model price catalog
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.model_prices.find_model_price_catalog()
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.find_model_price_catalog(request_options=request_options)
         return _response.data
 
     async def find_model_price_history(
