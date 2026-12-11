@@ -43,6 +43,8 @@ import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.AttachmentPayloadUtilsTest;
 import com.comet.opik.utils.AttachmentUtilsTest;
 import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.validation.ValidationErrorMessage;
 import lombok.extern.slf4j.Slf4j;
@@ -74,6 +76,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -261,8 +264,7 @@ class AttachmentResourceTest {
         mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
 
         var span = factory.manufacturePojo(Span.class).toBuilder()
-                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
-                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .input(imagePayload())
                 .output(JsonUtils.readTree("{}"))
                 .metadata(JsonUtils.readTree("{}"))
                 .feedbackScores(null)
@@ -290,10 +292,8 @@ class AttachmentResourceTest {
         var spans = Stream.generate(() -> factory.manufacturePojo(Span.class).toBuilder()
                 .traceId(traceId)
                 .projectName(projectName)
-                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
-                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
-                .output(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
-                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .input(imagePayload())
+                .output(imagePayload())
                 .metadata(JsonUtils.readTree("{}"))
                 .feedbackScores(null)
                 .build())
@@ -316,8 +316,7 @@ class AttachmentResourceTest {
         mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
 
         var trace = factory.manufacturePojo(Trace.class).toBuilder()
-                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
-                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .input(imagePayload())
                 .output(JsonUtils.readTree("{}"))
                 .metadata(JsonUtils.readTree("{}"))
                 .feedbackScores(null)
@@ -342,10 +341,8 @@ class AttachmentResourceTest {
         mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
 
         var trace = factory.manufacturePojo(Trace.class).toBuilder()
-                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
-                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
-                .output(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
-                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .input(imagePayload())
+                .output(imagePayload())
                 .metadata(JsonUtils.readTree("{}"))
                 .feedbackScores(null)
                 .threadId(null)
@@ -361,8 +358,7 @@ class AttachmentResourceTest {
                 // The trace's usage and cost add up its spans'; the expected trace has none
                 .usage(null)
                 .totalEstimatedCost(null)
-                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
-                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .input(imagePayload())
                 .output(JsonUtils.readTree("{}"))
                 .metadata(JsonUtils.readTree("{}"))
                 .feedbackScores(null)
@@ -375,6 +371,8 @@ class AttachmentResourceTest {
             SpanAssertions.assertSpan(List.of(spanResourceClient.getById(span.id(), workspaceName, apiKey)),
                     List.of(span), USER);
         });
+        // Its times and metadata as stored (the server adds the provider), which the item copies
+        var storedSpan = spanResourceClient.getById(span.id(), workspaceName, apiKey);
 
         var datasetId = datasetResourceClient.createDataset(DatasetResourceClient.buildDataset(factory).toBuilder()
                 .id(null)
@@ -392,16 +390,25 @@ class AttachmentResourceTest {
                         .build())
                 .build(), apiKey, workspaceName);
 
+        var expectedSpan = JsonUtils.getMapper().createObjectNode()
+                .put("id", span.id().toString())
+                .put("name", span.name())
+                .put("type", span.type().toString())
+                .put("start_time", storedSpan.startTime().toString())
+                .put("end_time", storedSpan.endTime().toString())
+                .<ObjectNode>set("input", span.input())
+                .<ObjectNode>set("output", span.output())
+                .<ObjectNode>set("metadata", storedSpan.metadata());
+        var expectedData = Map.of(
+                "input", trace.input(),
+                "expected_output", trace.output(),
+                "spans", JsonUtils.getMapper().createArrayNode().add(expectedSpan));
+
         var actualData = datasetResourceClient.getDatasetItems(datasetId, 1, 10, DatasetVersionService.LATEST_TAG,
                 apiKey, workspaceName).content().stream()
                 .map(DatasetItem::data)
                 .toList();
-        assertThat(actualData).singleElement().satisfies(data -> {
-            assertThat(data.get("input")).isEqualTo(trace.input());
-            assertThat(data.get("expected_output")).isEqualTo(trace.output());
-            assertThat(data.get("spans")).singleElement()
-                    .satisfies(actualSpan -> assertThat(actualSpan.get("input")).isEqualTo(span.input()));
-        });
+        assertThat(actualData).containsExactly(expectedData);
     }
 
     @Test
@@ -413,8 +420,7 @@ class AttachmentResourceTest {
         mockTargetWorkspace(apiKey, workspaceName, workspaceId);
 
         var owner = factory.manufacturePojo(Span.class).toBuilder()
-                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
-                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .input(imagePayload())
                 .output(JsonUtils.readTree("{}"))
                 .metadata(JsonUtils.readTree("{}"))
                 .feedbackScores(null)
@@ -453,8 +459,7 @@ class AttachmentResourceTest {
         mockTargetWorkspace(otherApiKey, otherWorkspaceName, UUID.randomUUID().toString());
 
         var owner = factory.manufacturePojo(Span.class).toBuilder()
-                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
-                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .input(imagePayload())
                 .output(JsonUtils.readTree("{}"))
                 .metadata(JsonUtils.readTree("{}"))
                 .feedbackScores(null)
@@ -476,6 +481,10 @@ class AttachmentResourceTest {
         SpanAssertions.assertSpan(List.of(actualOther), List.of(other), USER);
         var actualOwner = spanResourceClient.getById(owner.id(), ownerWorkspaceName, ownerApiKey);
         SpanAssertions.assertSpan(List.of(actualOwner), List.of(owner), USER);
+    }
+
+    private static JsonNode imagePayload() {
+        return JsonUtils.readTree("{\"image\": \"%s\"}".formatted(AttachmentPayloadUtilsTest.createLargeJpegBase64()));
     }
 
     Stream<Arguments> completeUploadWithInvalidParts() {
