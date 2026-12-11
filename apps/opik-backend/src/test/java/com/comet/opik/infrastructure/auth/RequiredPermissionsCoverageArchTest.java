@@ -108,7 +108,9 @@ class RequiredPermissionsCoverageArchTest {
             "GuardrailsResource.validateGuardrails",
             // A read that is a POST only to carry a span's usage map. It prices that usage in memory and writes
             // nothing, and it shows no more than the ungated GET of the same prices, which any member may read.
-            "ModelPricesResource.resolve");
+            "ModelPricesResource.resolve",
+            // The same read for up to 100 spans at once, priced with one load of the prices.
+            "ModelPricesResource.resolveBatch");
 
     /**
      * How many unannotated mutating endpoints are still in the census, which started at 85 (the 86 found minus

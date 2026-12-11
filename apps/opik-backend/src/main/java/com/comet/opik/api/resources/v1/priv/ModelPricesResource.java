@@ -7,6 +7,8 @@ import com.comet.opik.api.modelprice.CustomModelPriceProblems;
 import com.comet.opik.api.modelprice.CustomModelPriceReplace;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
+import com.comet.opik.api.modelprice.CustomModelPriceResolutions;
+import com.comet.opik.api.modelprice.CustomModelPriceResolveBatch;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.domain.cost.ModelPriceMapper;
 import com.comet.opik.domain.cost.ModelPriceReplaceRequest;
@@ -74,8 +76,9 @@ public class ModelPricesResource {
             String workspaceId = requestContext.get().getWorkspaceId();
             log.info("Finding model prices, workspace '{}'", workspaceId);
             var list = organizationResolver.fetchOrganizationId()
-                    .flatMap(modelPriceService::findRows)
-                    .map(ModelPriceMapper.INSTANCE::toList)
+                    .flatMap(organizationId -> modelPriceService.findRows(organizationId)
+                            .map(rows -> ModelPriceMapper.INSTANCE.toList(rows,
+                                    modelPriceService.isCustomRatesEnabled(organizationId))))
                     .defaultIfEmpty(CustomModelPriceList.EMPTY)
                     .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                     .block();
@@ -102,16 +105,18 @@ public class ModelPricesResource {
             String userName = requestContext.get().getUserName();
             var request = ModelPriceReplaceRequest.builder()
                     .rows(replace.rows())
+                    .fields(replace.fields())
                     .expectedVersion(replace.expectedVersion())
                     .build();
             log.info("Replacing model prices, workspace '{}', rows '{}', dry run '{}'", workspaceId,
                     replace.rows().size(), dryRun);
             try {
                 var result = organizationResolver.requireOrganizationAdmin()
-                        .flatMap(organizationId -> dryRun
+                        .flatMap(organizationId -> (dryRun
                                 ? modelPriceService.previewReplaceAll(organizationId, request)
                                 : modelPriceService.replaceAll(organizationId, request, userName))
-                        .map(ModelPriceMapper.INSTANCE::toReplaceResult)
+                                .map(replaced -> ModelPriceMapper.INSTANCE.toReplaceResult(replaced,
+                                        modelPriceService.isCustomRatesEnabled(organizationId))))
                         .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                         .block();
                 log.info("Finished replacing model prices, workspace '{}', dry run '{}', version '{}', saved '{}'",
@@ -142,8 +147,9 @@ public class ModelPricesResource {
             String workspaceId = requestContext.get().getWorkspaceId();
             log.info("Finding model price history, workspace '{}', page '{}'", workspaceId, page);
             var history = organizationResolver.fetchOrganizationId()
-                    .flatMap(organizationId -> modelPriceService.findHistory(organizationId, page, size))
-                    .map(ModelPriceMapper.INSTANCE::toHistoryPage)
+                    .flatMap(organizationId -> modelPriceService.findHistory(organizationId, page, size)
+                            .map(entries -> ModelPriceMapper.INSTANCE.toHistoryPage(entries,
+                                    modelPriceService.isCustomRatesEnabled(organizationId))))
                     .defaultIfEmpty(CustomModelPriceHistoryPage.empty(page, size))
                     .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                     .block();
@@ -169,6 +175,24 @@ public class ModelPricesResource {
             log.info("Resolved model price, workspace '{}', model '{}', source '{}'", workspaceId, request.model(),
                     resolution.costSource());
             return Response.ok(resolution).build();
+        });
+    }
+
+    @POST
+    @Path("/resolve/batch")
+    @Operation(operationId = "resolveModelPrices", summary = "Resolve model prices", description = "resolve for up to 100 spans, priced with one load of the prices, in the order sent", responses = {
+            @ApiResponse(responseCode = "200", description = "The price that applies to each span", content = @Content(schema = @Schema(implementation = CustomModelPriceResolutions.class))),
+            @ApiResponse(responseCode = "503", description = "Custom model prices are disabled, or the organization could not be looked up", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    public Response resolveBatch(
+            @RequestBody(content = @Content(schema = @Schema(implementation = CustomModelPriceResolveBatch.class))) @NotNull @Valid CustomModelPriceResolveBatch batch) {
+        return whenEnabled(() -> {
+            String workspaceId = requestContext.get().getWorkspaceId();
+            log.info("Resolving model prices, workspace '{}', items '{}'", workspaceId, batch.items().size());
+            var resolutions = modelPriceService.resolveAll(batch.items())
+                    .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                    .block();
+            log.info("Resolved model prices, workspace '{}', items '{}'", workspaceId, resolutions.size());
+            return Response.ok(CustomModelPriceResolutions.builder().items(resolutions).build()).build();
         });
     }
 

@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Builder(toBuilder = true)
@@ -23,6 +24,7 @@ public record CustomModelPriceRow(
         @Schema(description = "USD per 1M input tokens written to the cache; absent means the built-in rate") String cacheWritePrice,
         CustomModelPriceAliasOf aliasOf,
         String note,
+        @Schema(description = "Rates for priced fields; absent when custom rates are off. Left out of a replace, the saved rates stay") List<CustomModelPriceRate> customRates,
         @Schema(accessMode = Schema.AccessMode.READ_ONLY) Instant createdAt,
         @Schema(accessMode = Schema.AccessMode.READ_ONLY) String createdBy,
         @Schema(accessMode = Schema.AccessMode.READ_ONLY) Instant lastUpdatedAt,

@@ -163,8 +163,10 @@ class ModelPriceResolver {
                     .or(() -> findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings));
         }
         Optional<PriceMatch> builtIn = findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings);
-        // A fixed row only sets token rates, which a model billed per character or per second never reads.
-        if (custom.isEmpty() || builtIn.map(match -> match.price().isPricedPerUnit()).orElse(false)) {
+        // Token rates, audio and reasoning rates included, are never read for a model billed per character or per
+        // second, so a row that sets only those leaves its built-in price. Unit rates do apply to it.
+        boolean pricedPerUnit = builtIn.map(match -> match.price().isPricedPerUnit()).orElse(false);
+        if (custom.isEmpty() || (pricedPerUnit && !setsAUnitRate(custom.get().row()))) {
             return builtIn;
         }
         CustomMatch fixed = custom.get();
@@ -175,7 +177,7 @@ class ModelPriceResolver {
         }
         ModelPrice base = builtIn.map(PriceMatch::price).orElseGet(ModelPrice::empty);
         return Optional.of(PriceMatch.builder()
-                .price(ModelPriceMerger.merge(base, fixed.row()))
+                .price(ModelPriceMerger.merge(base, fixed.row(), layers))
                 .provider(fixed.provider())
                 .nameForm(fixed.nameForm())
                 .customRow(fixed.row())
@@ -189,9 +191,13 @@ class ModelPriceResolver {
                 .map(price -> PriceMatch.builder().price(price).provider(provider).nameForm(NameForm.EXACT).build());
     }
 
+    private boolean setsAUnitRate(CustomModelPrice row) {
+        return row.customRates().stream().anyMatch(rate -> !ModelPriceField.splitsTokens(rate.fieldKey()));
+    }
+
     private boolean setsAnyRate(CustomModelPrice row) {
         return row.inputPerMillion() != null || row.outputPerMillion() != null || row.cacheReadPerMillion() != null
-                || row.cacheWritePerMillion() != null;
+                || row.cacheWritePerMillion() != null || row.hasCustomRates();
     }
 
     private Optional<PriceMatch> findBuiltIn(String modelName, Optional<String> resolvedProvider,

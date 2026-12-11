@@ -4,7 +4,12 @@ import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 @UtilityClass
@@ -54,6 +59,94 @@ class ModelPriceMerger {
         return base.calculator() == SpanCostCalculator.DEFAULT_COST_CALCULATOR && price.hasTokenPrices()
                 ? price.toBuilder().calculator(SpanCostCalculator::textGenerationCost).build()
                 : price;
+    }
+
+    /**
+     * {@link #merge(ModelPrice, CustomModelPrice)} plus the row's custom rates. On a model priced per second or per
+     * character the token rates still don't apply, but the custom rates do. A rate on a built-in key replaces that
+     * built-in rate; a rate for a field the organization no longer has prices nothing.
+     */
+    ModelPrice merge(@NonNull ModelPrice base, @NonNull CustomModelPrice row, @NonNull PriceLayers layers) {
+        ModelPrice price = base.isPricedPerUnit() ? base : merge(base, row);
+        return withCustomRates(price, row.customRates(), layers);
+    }
+
+    ModelPrice withCustomRates(@NonNull ModelPrice price, @NonNull List<CustomRate> rates,
+            @NonNull PriceLayers layers) {
+        if (rates.isEmpty()) {
+            return price;
+        }
+        var merged = price.toBuilder();
+        var unitRates = new ArrayList<>(price.unitRates());
+        var customBuiltInRates = new HashSet<>(price.customBuiltInRates());
+        boolean ratesTokenSlice = false;
+        for (CustomRate rate : rates) {
+            Optional<BuiltInPricedField> builtIn = ModelPriceField.builtIn(rate.fieldKey());
+            if (builtIn.isPresent()) {
+                replaceBuiltInRate(price, merged, unitRates, customBuiltInRates, builtIn.get(), rate);
+                ratesTokenSlice |= builtIn.get().splitsTokens();
+                continue;
+            }
+            ModelPriceField field = layers.field(rate.fieldKey());
+            if (field != null) {
+                unitRates.add(field.unitRate(rate));
+            }
+        }
+        ModelPrice withRates = merged.unitRates(unitRates).customBuiltInRates(customBuiltInRates).build();
+        // A model with no built-in price has a calculator that bills nothing, which would drop an audio or reasoning
+        // rate. The text calculator reads those rates; its text rates are 0 unless the row set them.
+        return ratesTokenSlice && withRates.calculator() == SpanCostCalculator.DEFAULT_COST_CALCULATOR
+                ? withRates.toBuilder().calculator(SpanCostCalculator::textGenerationCost).build()
+                : withRates;
+    }
+
+    // Video seconds and TTS characters replace the built-in rate on a model whose calculator reads them; on any other
+    // model no calculator reads those keys, so they bill on top as plain unit rates and nothing is counted twice.
+    private void replaceBuiltInRate(ModelPrice price, ModelPrice.ModelPriceBuilder merged, List<UnitRate> unitRates,
+            Set<String> customBuiltInRates, BuiltInPricedField builtIn, CustomRate rate) {
+        BigDecimal perUnit = rate.rate().divide(BigDecimal.valueOf(builtIn.ratePer()), MathContext.DECIMAL128);
+        boolean replaced = switch (builtIn.fieldKey()) {
+            case BuiltInPricedField.AUDIO_INPUT_TOKENS -> {
+                merged.inputAudioTokenPrice(perUnit);
+                yield true;
+            }
+            case BuiltInPricedField.AUDIO_OUTPUT_TOKENS -> {
+                merged.outputAudioTokenPrice(perUnit);
+                yield true;
+            }
+            case BuiltInPricedField.REASONING_TOKENS -> {
+                merged.outputReasoningTokenPrice(perUnit);
+                yield true;
+            }
+            case BuiltInPricedField.VIDEO_DURATION_SECONDS -> {
+                if (price.calculator() == SpanCostCalculator.VIDEO_GENERATION_CALCULATOR) {
+                    merged.videoOutputPrice(perUnit);
+                    yield true;
+                }
+                yield false;
+            }
+            case BuiltInPricedField.INPUT_CHARACTERS -> {
+                if (price.calculator() == SpanCostCalculator.AUDIO_SPEECH_CALCULATOR) {
+                    merged.audioInputCharacterPrice(perUnit);
+                    yield true;
+                }
+                yield false;
+            }
+            default -> throw new IllegalStateException("No built-in rate for " + builtIn.fieldKey());
+        };
+        if (replaced) {
+            customBuiltInRates.add(builtIn.fieldKey());
+        } else {
+            unitRates.add(plainUnitRate(builtIn, rate));
+        }
+    }
+
+    private UnitRate plainUnitRate(BuiltInPricedField builtIn, CustomRate rate) {
+        return UnitRate.builder()
+                .fieldKey(builtIn.fieldKey())
+                .rate(rate.rate())
+                .ratePer(builtIn.ratePer())
+                .build();
     }
 
     private BigDecimal perMillionToPerToken(BigDecimal perMillion) {

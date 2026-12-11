@@ -6,15 +6,18 @@ import com.comet.opik.api.modelprice.CustomModelPriceMatch;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.api.modelprice.CustomModelPriceRow;
+import com.comet.opik.domain.token_usage.SpanUsageFactory;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 
 class ModelPriceExplainerTest {
 
@@ -229,5 +232,27 @@ class ModelPriceExplainerTest {
                         line("cache_read", "0.025", CostSource.BUILT_IN),
                         line("cache_write", "0", CostSource.NONE)))
                 .build());
+    }
+
+    @Test
+    void breakdownThatFailsLeavesTheCostWithoutLines() {
+        var row = fixed("gpt-5-mini", "openai", "1.00", "10.00");
+
+        try (var spanUsageFactory = Mockito.mockStatic(SpanUsageFactory.class)) {
+            spanUsageFactory.when(() -> SpanUsageFactory.create(any(), any()))
+                    .thenThrow(new IllegalStateException("unreadable usage"));
+
+            var resolution = ModelPriceExplainer.explain(request("gpt-5-mini", "openai", 1_000, 0, 500),
+                    layers(row));
+
+            assertThat(resolution).isEqualTo(CustomModelPriceResolution.builder()
+                    .model("gpt-5-mini")
+                    .provider("openai")
+                    .cost("0")
+                    .costSource(CostSource.NONE)
+                    .listVersion(LIST_VERSION)
+                    .lines(List.of())
+                    .build());
+        }
     }
 }

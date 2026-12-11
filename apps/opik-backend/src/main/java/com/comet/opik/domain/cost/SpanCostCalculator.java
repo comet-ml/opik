@@ -78,8 +78,9 @@ class SpanCostCalculator {
                 .add(cost(orInputPrice(modelPrice.effectiveCacheReadInputTokenPrice(tierBasis), inputPrice),
                         cachedTokens))
                 .add(cost(outputPrice, usage.candidatesTokenCount()))
-                .add(cost(orInputPrice(scaledToTier(modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(),
-                        outputPrice), outputPrice), usage.thoughtsTokenCount()));
+                .add(cost(orInputPrice(sliceRate(modelPrice, BuiltInPricedField.REASONING_TOKENS,
+                        modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(), outputPrice), outputPrice),
+                        usage.thoughtsTokenCount()));
     }
 
     private static BigDecimal openAiCost(ModelPrice modelPrice, OpenAiNativeUsage usage) {
@@ -105,17 +106,26 @@ class SpanCostCalculator {
         BigDecimal fiveMinuteWritePrice = orInputPrice(
                 modelPrice.effectiveCacheCreationInputTokenPrice(tierBasis), inputPrice);
         return cost(inputPrice, textPromptTokens)
-                .add(cost(scaledToTier(modelPrice.inputAudioTokenPrice(), modelPrice.inputPrice(), inputPrice),
+                .add(cost(sliceRate(modelPrice, BuiltInPricedField.AUDIO_INPUT_TOKENS,
+                        modelPrice.inputAudioTokenPrice(), modelPrice.inputPrice(), inputPrice),
                         audioPromptTokens))
                 .add(cost(orInputPrice(modelPrice.effectiveCacheReadInputTokenPrice(tierBasis), inputPrice),
                         usage.cachedTokens()))
                 .add(cost(fiveMinuteWritePrice, usage.cacheWriteTokens() - usage.cacheWrite1hTokens()))
                 .add(cost(oneHourWritePrice(modelPrice, tierBasis, fiveMinuteWritePrice), usage.cacheWrite1hTokens()))
                 .add(cost(outputPrice, textCompletionTokens - reasoningTokens))
-                .add(cost(scaledToTier(modelPrice.outputAudioTokenPrice(), modelPrice.outputPrice(), outputPrice),
+                .add(cost(sliceRate(modelPrice, BuiltInPricedField.AUDIO_OUTPUT_TOKENS,
+                        modelPrice.outputAudioTokenPrice(), modelPrice.outputPrice(), outputPrice),
                         audioCompletionTokens))
-                .add(cost(scaledToTier(modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(), outputPrice),
+                .add(cost(sliceRate(modelPrice, BuiltInPricedField.REASONING_TOKENS,
+                        modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(), outputPrice),
                         reasoningTokens));
+    }
+
+    // A custom rate is flat. A built-in one keeps its ratio to the text rate it's part of, whose tier may change it.
+    private static BigDecimal sliceRate(ModelPrice modelPrice, String key, BigDecimal rate, BigDecimal baseTextRate,
+            BigDecimal tierTextRate) {
+        return modelPrice.customBuiltInRates().contains(key) ? rate : scaledToTier(rate, baseTextRate, tierTextRate);
     }
 
     private static BigDecimal totalsCost(ModelPrice modelPrice, OpenAiLikeUsage usage) {
@@ -161,6 +171,17 @@ class SpanCostCalculator {
             }
         }
         return List.copyOf(charges);
+    }
+
+    /** The prompt size a price's tiers are chosen by, as the calculator reads it from the span's usage. */
+    static int tierBasis(@NonNull SpanUsage usage) {
+        return tierBasis(switch (usage.nativeUsage()) {
+            case AnthropicNativeUsage anthropic -> anthropic.toOpenAiLike().promptTokens();
+            case BedrockConverseNativeUsage bedrock -> bedrock.toOpenAiLike().promptTokens();
+            case GeminiNativeUsage gemini -> gemini.toOpenAiLike().promptTokens();
+            case OpenAiNativeUsage openAi -> openAi.promptTokens();
+            case null -> Optional.ofNullable(usage.openAiLike().promptTokens()).orElse(0L);
+        });
     }
 
     public static BigDecimal unitRatesCost(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {

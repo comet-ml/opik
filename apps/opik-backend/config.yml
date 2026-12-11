@@ -2153,6 +2153,12 @@ serviceToggles:
   # Default: false
   # Description: Whether or not organization admins can set custom model prices through /v1/private/model-prices
   modelPricesEnabled: ${TOGGLE_MODEL_PRICES_ENABLED:-"false"}
+  # Default: false
+  # Description: Whether or not organization admins can define priced fields (audio, video, requests and others) and set custom rates on model price rows. Needs modelPricesEnabled
+  customRatesEnabled: ${TOGGLE_CUSTOM_RATES_ENABLED:-"false"}
+  # Default: empty
+  # Description: Comma-separated organization ids custom rates are limited to, matched exactly (case-sensitive, spaces around ids ignored). Blank means every organization
+  customRatesOrganizations: ${TOGGLE_CUSTOM_RATES_ORGANIZATIONS:-""}
   # Default: true
   # Description: Whether or not OpenAI provider is enabled
   openaiProviderEnabled: ${TOGGLE_OPENAI_PROVIDER_ENABLED:-"true"}
