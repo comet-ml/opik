@@ -44,15 +44,23 @@ final class InferenceTokenFile {
             return Mono.justOrEmpty(read.token());
         }
         // Concurrent calls past the interval may each read the file: harmless, the last read wins.
-        return Offload.blocking(this::read).mapNotNull(Read::token);
+        return Offload.blocking(() -> store(readFile()).token());
     }
 
-    private Read read() {
-        var token = readFile();
-        if (token == null) {
-            token = fallback;
-        }
-        var read = new Read(token, Instant.now());
+    /**
+     * Reads the file now, whatever the interval, for a call the service refused as unauthorized: the file's token, or
+     * empty when it has none. Never the fallback, which would hide why the file's token was refused.
+     */
+    Mono<String> reread() {
+        return Offload.blocking(() -> {
+            var token = readFile();
+            store(token);
+            return token;
+        });
+    }
+
+    private Read store(String fileToken) {
+        var read = new Read(fileToken != null ? fileToken : fallback, Instant.now());
         last.set(read);
         return read;
     }

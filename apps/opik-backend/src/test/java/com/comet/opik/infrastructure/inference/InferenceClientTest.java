@@ -51,6 +51,7 @@ import java.util.stream.Stream;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.delete;
 import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -991,9 +992,7 @@ class InferenceClientTest {
 
     @Test
     void getJobWhenTokenFileSetNeverLogsTheTokenOrPutsItInAnException(@TempDir Path directory) throws IOException {
-        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(aResponse().withStatus(401)
-                .withHeader("Content-Type", "application/json")
-                .withBody("{\"error\":{\"code\":\"unauthorized\",\"message\":\"m\",\"retryable\":false}}")));
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(unauthorized()));
         var token = fakeToken();
         var tokenFile = Files.writeString(directory.resolve("token"), token);
         var client = tokenFileClient(tokenFile, CREDENTIAL, Duration.ZERO);
@@ -1012,11 +1011,93 @@ class InferenceClientTest {
         var actualHeaders = server.findAll(getRequestedFor(urlPathEqualTo(JOB_PATH))).stream()
                 .map(request -> request.getHeader("Authorization"))
                 .toList();
-        assertThat(actualHeaders).containsExactly("Bearer " + token, "Bearer " + CREDENTIAL);
+        // The file's token, then the same again after the 401's re-read; the credential once the file is gone.
+        assertThat(actualHeaders).containsExactly("Bearer " + token, "Bearer " + token, "Bearer " + CREDENTIAL);
         assertThat(thrown.get()).isExactlyInstanceOf(InferenceException.class);
         assertThat(ExceptionUtils.getStackTrace(thrown.get())).doesNotContain(token).doesNotContain(CREDENTIAL);
         assertThat(logs).isNotEmpty().noneSatisfy(line -> assertThat(line).contains(token));
         assertThat(logs).noneSatisfy(line -> assertThat(line).contains(CREDENTIAL));
+    }
+
+    @Test
+    void getJobWhenUnauthorizedRereadsTheTokenFileAndRetriesOnceWithTheNewToken(@TempDir Path directory)
+            throws IOException {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(jobView()));
+        var oldToken = fakeToken();
+        var newToken = fakeToken();
+        var tokenFile = Files.writeString(directory.resolve("token"), oldToken);
+        // A refresh interval the test never reaches: only the 401 can make the client read the file again.
+        var client = tokenFileClient(tokenFile, CREDENTIAL, Duration.ofMinutes(1));
+        client.getJob(JOB_ID, 0, false, later()).block();
+        Files.writeString(tokenFile, newToken);
+        server.resetAll();
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).withHeader("Authorization", equalTo("Bearer " + oldToken))
+                .willReturn(unauthorized()));
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).withHeader("Authorization", equalTo("Bearer " + newToken))
+                .willReturn(jobView()));
+
+        var view = client.getJob(JOB_ID, 0, false, later()).block();
+
+        assertThat(view.status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + oldToken, "Bearer " + newToken);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void getJobWhenUnauthorizedAgainFailsWithoutFallingBackToTheCredential(boolean fileDeleted,
+            @TempDir Path directory) throws IOException {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(unauthorized()));
+        var token = fakeToken();
+        var tokenFile = Files.writeString(directory.resolve("token"), token);
+        var client = tokenFileClient(tokenFile, CREDENTIAL, Duration.ofMinutes(1));
+
+        assertThatThrownBy(() -> client.getJob(JOB_ID, 0, false, later()).block())
+                .isExactlyInstanceOf(InferenceException.class)
+                .satisfies(exception -> assertThat(((InferenceException) exception).isUnauthorized()).isTrue());
+        if (fileDeleted) {
+            Files.delete(tokenFile);
+        }
+        server.resetRequests();
+        assertThatThrownBy(() -> client.getJob(JOB_ID, 0, false, later()).block())
+                .isExactlyInstanceOf(InferenceException.class)
+                .satisfies(exception -> assertThat(((InferenceException) exception).isUnauthorized()).isTrue());
+
+        // The cached token is sent; after its 401 the re-read file's token once more, or nothing when it is gone.
+        var expected = fileDeleted ? List.of("Bearer " + token) : List.of("Bearer " + token, "Bearer " + token);
+        assertThat(authorizationHeaders(JOB_PATH)).isEqualTo(expected);
+    }
+
+    static Stream<Arguments> unavailableBodies() {
+        return Stream.of(
+                arguments("{\"error\":{\"code\":\"overloaded\",\"message\":\"m\",\"retryable\":true}}"),
+                arguments("keys unavailable"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("unavailableBodies")
+    void getJobWhenServiceUnavailableRetriesWithTheTokenFile(String body, @TempDir Path directory) throws IOException {
+        stubSequence(() -> get(urlPathEqualTo(JOB_PATH)),
+                aResponse().withStatus(503).withHeader("Content-Type", "application/json").withBody(body), jobView());
+        var token = fakeToken();
+        var tokenFile = Files.writeString(directory.resolve("token"), token);
+
+        var view = tokenFileClient(tokenFile, CREDENTIAL, Duration.ofMinutes(1)).getJob(JOB_ID, 0, false, later())
+                .block();
+
+        assertThat(view.status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + token, "Bearer " + token);
+    }
+
+    private List<String> authorizationHeaders(String path) {
+        return server.findAll(getRequestedFor(urlPathEqualTo(path))).stream()
+                .map(request -> request.getHeader("Authorization"))
+                .toList();
+    }
+
+    private static ResponseDefinitionBuilder unauthorized() {
+        return aResponse().withStatus(401)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"unauthorized\",\"message\":\"m\",\"retryable\":false}}");
     }
 
     /** Obviously fake: a real projected token is a signed JWT. */

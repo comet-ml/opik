@@ -77,7 +77,8 @@ import java.util.function.Function;
  * the raw bytes are never held next to the parsed value.
  * <p>
  * Every call sends the token in {@code inference.tokenFile} when it is set, see {@link InferenceTokenFile}, otherwise
- * {@code inference.credential}.
+ * {@code inference.credential}. A call with the file's token answered 401 is sent once more with the file read again,
+ * and never with the credential.
  * <p>
  * Constructed whether or not ai-labels is enabled: the url and credential are only required when a call is made.
  */
@@ -408,21 +409,34 @@ public class InferenceClient {
 
     private <T> Mono<T> attempt(Call<T> call) {
         var retry = config.getRetry();
-        return bearerToken().flatMap(token -> {
-            var left = Duration.between(Instant.now(), call.deadline());
-            // Under 1 ms is out of time: Jersey's timeouts are whole milliseconds, so the attempt would outlast it.
-            return left.toMillis() >= 1 ? send(call, left, token) : Mono.<T>error(InferenceException.outOfTime());
-        }).retryWhen(RetryUtils.untilDeadline(retry.getMaxRetries(), retry.getBaseBackoff().toJavaDuration(),
-                call.deadline(),
-                failure -> failure instanceof InferenceException exception && isRetried(call, exception),
-                failure -> failure instanceof InferenceException exception ? exception.getRetryAfter() : null,
-                (failure, attempt) -> {
-                    var exception = (InferenceException) failure;
-                    // DEBUG: a retry that recovers is routine, and the caller logs a call that fails for good.
-                    log.debug(
-                            "Retrying opik-inference call, method '{}', path '{}', code '{}', status '{}', attempt '{}'",
-                            call.method(), call.path(), exception.getCode(), exception.getHttpStatus(), attempt);
-                }));
+        return bearerToken().flatMap(token -> sendInTime(call, token))
+                // Kubernetes may have rotated the token since the last read: one more try with the file read now.
+                .onErrorResume(failure -> tokenFile != null && failure instanceof InferenceException exception
+                        && exception.isUnauthorized(), failure -> {
+                            log.warn(
+                                    "opik-inference token refused, retrying once with the token file re-read, method '{}', path '{}'",
+                                    call.method(), call.path());
+                            return tokenFile.reread().flatMap(token -> sendInTime(call, token))
+                                    .switchIfEmpty(Mono.error(failure));
+                        })
+                .retryWhen(RetryUtils.untilDeadline(retry.getMaxRetries(), retry.getBaseBackoff().toJavaDuration(),
+                        call.deadline(),
+                        failure -> failure instanceof InferenceException exception && isRetried(call, exception),
+                        failure -> failure instanceof InferenceException exception ? exception.getRetryAfter() : null,
+                        (failure, attempt) -> {
+                            var exception = (InferenceException) failure;
+                            // DEBUG: a retry that recovers is routine, and the caller logs a call that fails for good.
+                            log.debug(
+                                    "Retrying opik-inference call, method '{}', path '{}', code '{}', status '{}', attempt '{}'",
+                                    call.method(), call.path(), exception.getCode(), exception.getHttpStatus(),
+                                    attempt);
+                        }));
+    }
+
+    private <T> Mono<T> sendInTime(Call<T> call, String token) {
+        var left = Duration.between(Instant.now(), call.deadline());
+        // Under 1 ms is out of time: Jersey's timeouts are whole milliseconds, so the attempt would outlast it.
+        return left.toMillis() >= 1 ? send(call, left, token) : Mono.error(InferenceException.outOfTime());
     }
 
     /** A failure the call may retry: the service marked it so, and no fail-fast rule of the call matches it. */

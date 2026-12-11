@@ -54,6 +54,10 @@ public class InferenceException extends RuntimeException {
         return InferenceErrorCode.DEADLINE_EXCEEDED.getValue().equals(code);
     }
 
+    public boolean isUnauthorized() {
+        return InferenceErrorCode.UNAUTHORIZED.getValue().equals(code);
+    }
+
     public boolean isOutOfTime() {
         return OUT_OF_TIME.equals(code);
     }
@@ -67,7 +71,7 @@ public class InferenceException extends RuntimeException {
     public boolean isRefusal() {
         return !retryable
                 && !isOutOfTime()
-                && !InferenceErrorCode.UNAUTHORIZED.getValue().equals(code)
+                && !isUnauthorized()
                 && !InferenceErrorCode.UPSTREAM_ERROR.getValue().equals(code);
     }
 
