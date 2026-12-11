@@ -294,9 +294,9 @@ Opik ignores a value longer than 150 characters.
 
 A trace already lives in the header project when an earlier export request stored spans of the same OpenTelemetry trace
 there, or when a span of the request names, with `opik.trace_id`, a trace stored there. Opik then stores all the
-request's spans of that trace in the header project, so that they show under it. Opik looks up no other project. When two spans of one
-request have the same trace id and span id but a different project, parent or Opik trace, Opik does not choose between
-them: their child spans take no project and no parent from them.
+request's spans of that trace in the header project, so that they show under it. Opik looks up no other project. When two spans of one request have the same trace id and span id, Opik never picks one of them by their order. Their
+child spans take no parent and no Opik trace from them, and take a project from them only when both name the same
+project, or both name none and have the same parent.
 
 <Warning>
   Set the project as a resource attribute, so that every span has it. Opik copies the project of an ancestor span only
