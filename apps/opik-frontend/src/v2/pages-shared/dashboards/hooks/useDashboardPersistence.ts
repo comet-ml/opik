@@ -62,6 +62,8 @@ const publishSavedWidgets = (config: DashboardState | null) =>
         : null,
     );
 
+const SEEDED_DASHBOARD_CREATOR = "system";
+
 const trackDashboardOpened = (dashboard: Dashboard, config: DashboardState) => {
   const widgets = config.sections.flatMap((section) => section.widgets);
   trackEvent(OpikEvent.DASHBOARD_OPENED, {
@@ -69,6 +71,7 @@ const trackDashboardOpened = (dashboard: Dashboard, config: DashboardState) => {
     dashboard_scope: dashboard.scope,
     project_id: dashboard.project_id,
     dashboard_created_at: dashboard.created_at || null,
+    is_default: dashboard.created_by === SEEDED_DASHBOARD_CREATOR,
     section_count: config.sections.length,
     widget_count: widgets.length,
     ...Object.fromEntries(

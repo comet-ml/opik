@@ -12,6 +12,7 @@ import {
   clearLocal,
 } from "@/lib/dashboard/dashboardLocalDb";
 import { keepaliveSaveDashboard } from "@/api/dashboards/dashboardKeepaliveSave";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { useDashboardStore } from "@/store/DashboardStore";
 import {
   DASHBOARD_EXTERNAL_UPDATE_EVENT,
@@ -39,6 +40,10 @@ vi.mock("@/store/DashboardStore", () => {
   };
 });
 vi.mock("@/lib/dashboard/utils");
+vi.mock("@/lib/analytics/tracking", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/analytics/tracking")>()),
+  trackEvent: vi.fn(),
+}));
 
 const makeConfig = (overrides?: Partial<DashboardState>): DashboardState => ({
   version: 4,
@@ -137,6 +142,28 @@ describe("useDashboardPersistence", () => {
     vi.useRealTimers();
     vi.clearAllMocks();
   });
+
+  it.each([
+    { createdBy: "system", isDefault: true },
+    { createdBy: "user-1", isDefault: false },
+    { createdBy: undefined, isDefault: false },
+  ])(
+    "marks the opened dashboard as a seeded default when created by $createdBy",
+    async ({ createdBy, isDefault }) => {
+      setupMocks(makeDashboard({ created_by: createdBy }));
+
+      renderHook(() => useDashboardPersistence({ dashboardId: "dash-1" }));
+      await flushPromises();
+
+      expect(trackEvent).toHaveBeenCalledWith(
+        OpikEvent.DASHBOARD_OPENED,
+        expect.objectContaining({
+          dashboard_id: "dash-1",
+          is_default: isDefault,
+        }),
+      );
+    },
+  );
 
   describe("config resolution", () => {
     it("resolves to backend config when no local entry exists", async () => {
