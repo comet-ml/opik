@@ -65,6 +65,7 @@ public class ClonedDatabases {
     private static final String FAST_LOG_FLUSH_CONFIG = "clickhouse-fast-log-flush.xml";
     private static final String MYSQL_TEMPLATE = "opik_template";
     private static final int CLONE_SUFFIX_LENGTH = 12;
+    private static final int LEFTOVER_CLONE_MIN_AGE_MINUTES = 60;
     private static final String MYSQL_ADMIN = "root";
     private static final Pattern QUALIFIED_TEMPLATE = Pattern
             .compile("(?<![\\w.`])`?" + DATABASE_NAME + "`?\\.");
@@ -172,7 +173,8 @@ public class ClonedDatabases {
             return;
         }
         try (var connection = adminConnection(mysql); var statement = connection.createStatement()) {
-            // A reused container keeps the last clone of every earlier JVM
+            // A reused container keeps the last clone of every earlier JVM. A clone in use is younger than an hour:
+            // another JVM on the same container may be running a class on it.
             for (var leftover : leftoverMySqlClones(connection)) {
                 statement.execute("DROP DATABASE IF EXISTS `%s`".formatted(leftover));
             }
@@ -192,9 +194,13 @@ public class ClonedDatabases {
     private static List<String> leftoverMySqlClones(Connection connection) throws SQLException {
         var clones = new ArrayList<String>();
         try (var statement = connection.prepareStatement("""
-                SELECT schema_name FROM information_schema.schemata WHERE schema_name REGEXP ?
+                SELECT table_schema FROM information_schema.tables
+                WHERE table_schema REGEXP ?
+                GROUP BY table_schema
+                HAVING MAX(create_time) < NOW() - INTERVAL ? MINUTE
                 """)) {
             statement.setString(1, "^%s_[a-z0-9]{%d}$".formatted(DATABASE_NAME, CLONE_SUFFIX_LENGTH));
+            statement.setInt(2, LEFTOVER_CLONE_MIN_AGE_MINUTES);
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     clones.add(rows.getString(1));
@@ -256,7 +262,7 @@ public class ClonedDatabases {
     }
 
     private static String newDatabaseName() {
-        return DATABASE_NAME + "_"
-                + RandomStringUtils.secure().nextAlphanumeric(CLONE_SUFFIX_LENGTH).toLowerCase(Locale.ROOT);
+        return "%s_%s".formatted(DATABASE_NAME,
+                RandomStringUtils.secure().nextAlphanumeric(CLONE_SUFFIX_LENGTH).toLowerCase(Locale.ROOT));
     }
 }
