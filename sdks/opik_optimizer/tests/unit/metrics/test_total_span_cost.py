@@ -1,11 +1,16 @@
+from collections.abc import Callable
 from datetime import datetime
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 from typing import Any
 
+import httpx
 import pytest
 import opik.exceptions
 from opik.message_processing.emulation.models import SpanModel
+from opik.rest_api.core.api_error import ApiError
 from opik_optimizer.metrics import SpanCost
+from opik_optimizer.metrics.task_span import span_cost
 
 
 NOW = datetime(2020, 1, 1)
@@ -16,6 +21,7 @@ def make_span(
     span_id: str = "span-test",
     name: str = "test_span",
     model: str | None = None,
+    provider: str | None = None,
     usage: dict[str, int] | None = None,
     total_cost: float | None = None,
     spans: list[SpanModel] | None = None,
@@ -29,6 +35,7 @@ def make_span(
         start_time=NOW,
         end_time=NOW,
         model=model,
+        provider=provider,
         usage=usage,
         total_cost=total_cost,
         spans=spans or [],
@@ -145,3 +152,163 @@ class TestSpanCost:
             processed_span_count=1,
             failed_span_count=1,
         )
+
+
+def fake_opik(
+    *, cost: str = "0", cost_source: str = "organization"
+) -> tuple[Callable[[], Any], MagicMock]:
+    rest_client = MagicMock()
+    rest_client.model_prices.resolve_model_price.return_value = SimpleNamespace(
+        cost=cost, cost_source=cost_source
+    )
+    return (lambda: rest_client), rest_client.model_prices.resolve_model_price
+
+
+class TestSpanCostWithOpikPrices:
+    def test_span_cost__opik_prices_the_span__uses_opik_cost_not_litellm(
+        self,
+    ) -> None:
+        rest_client, resolve = fake_opik(cost="0.0125")
+        usage = {
+            "prompt_tokens": 1000,
+            "completion_tokens": 100,
+            "prompt_tokens_details.cached_tokens": 400,
+        }
+        span = make_span(model="acme-chat", provider="acme", usage=usage)
+
+        with patch("litellm.cost_per_token") as litellm_cost:
+            result = SpanCost(opik_rest_client=rest_client).score(task_span=span)
+
+        litellm_cost.assert_not_called()
+        resolve.assert_called_once_with(
+            model="acme-chat",
+            provider="acme",
+            usage=usage,
+            request_options={"timeout_in_seconds": span_cost.RESOLVE_TIMEOUT_SECONDS},
+        )
+        assert_cost_result(
+            result=result,
+            expected_cost=0.0125,
+            processed_span_count=1,
+            total_prompt_tokens=1000,
+            total_completion_tokens=100,
+        )
+
+    def test_span_cost__free_organization_price__costs_zero_not_missing(
+        self,
+    ) -> None:
+        rest_client, _ = fake_opik(cost="0")
+        span = make_span(model="our-free-model", usage={"prompt_tokens": 10})
+
+        with patch("litellm.cost_per_token") as litellm_cost:
+            result = SpanCost(opik_rest_client=rest_client).score(task_span=span)
+
+        litellm_cost.assert_not_called()
+        assert_cost_result(
+            result=result,
+            expected_cost=0.0,
+            processed_span_count=1,
+            total_prompt_tokens=10,
+        )
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ApiError(status_code=503, body="prices are turned off"),
+            ApiError(status_code=404, body="no model prices API"),
+            httpx.ConnectError("connection refused"),
+            httpx.ReadTimeout("timed out"),
+        ],
+    )
+    def test_span_cost__opik_cannot_price__falls_back_to_litellm_for_the_run(
+        self, error: Exception, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        rest_client, resolve = fake_opik()
+        resolve.side_effect = error
+        metric = SpanCost(opik_rest_client=rest_client)
+        span = make_span(
+            model="gpt-4o", usage={"prompt_tokens": 100, "completion_tokens": 50}
+        )
+
+        with patch("litellm.cost_per_token", return_value=(0.01, 0.02)):
+            first = metric.score(task_span=span)
+            second = metric.score(task_span=span)
+
+        assert resolve.call_count == 1
+        assert first.value == pytest.approx(0.03)
+        assert second.value == pytest.approx(0.03)
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+
+    def test_span_cost__sdk_without_model_prices__falls_back_to_litellm(
+        self,
+    ) -> None:
+        metric = SpanCost(opik_rest_client=lambda: SimpleNamespace())
+        span = make_span(
+            model="gpt-4o", usage={"prompt_tokens": 100, "completion_tokens": 50}
+        )
+
+        with patch("litellm.cost_per_token", return_value=(0.01, 0.02)):
+            result = metric.score(task_span=span)
+
+        assert result.value == pytest.approx(0.03)
+
+    def test_span_cost__programming_error_in_the_opik_call__propagates(
+        self,
+    ) -> None:
+        rest_client, resolve = fake_opik()
+        resolve.side_effect = TypeError("unexpected keyword argument")
+        span = make_span(model="gpt-4o", usage={"prompt_tokens": 100})
+
+        with pytest.raises(TypeError):
+            SpanCost(opik_rest_client=rest_client).score(task_span=span)
+
+    def test_span_cost__model_opik_has_no_price_for__uses_litellm_and_asks_once(
+        self,
+    ) -> None:
+        rest_client, resolve = fake_opik(cost_source="none")
+        metric = SpanCost(opik_rest_client=rest_client)
+
+        with patch("litellm.cost_per_token", return_value=(0.01, 0.02)):
+            first = metric.score(
+                task_span=make_span(model="new-model", usage={"prompt_tokens": 1})
+            )
+            second = metric.score(
+                task_span=make_span(model="new-model", usage={"prompt_tokens": 2})
+            )
+
+        assert resolve.call_count == 1
+        assert first.value == pytest.approx(0.03)
+        assert second.value == pytest.approx(0.03)
+
+    def test_span_cost__same_model_provider_and_usage__asks_opik_once(
+        self,
+    ) -> None:
+        rest_client, resolve = fake_opik(cost="0.5")
+        metric = SpanCost(opik_rest_client=rest_client)
+        same = {"prompt_tokens": 100, "completion_tokens": 50}
+
+        metric.score(
+            task_span=make_span(model="acme-chat", provider="acme", usage=same)
+        )
+        metric.score(
+            task_span=make_span(model="acme-chat", provider="acme", usage=dict(same))
+        )
+        metric.score(
+            task_span=make_span(
+                model="acme-chat", provider="acme", usage={"prompt_tokens": 7}
+            )
+        )
+
+        assert resolve.call_count == 2
+
+    def test_span_cost__client_set_cost__wins_over_opik(self) -> None:
+        rest_client, resolve = fake_opik(cost="9")
+        span = make_span(
+            model="acme-chat", usage={"prompt_tokens": 100}, total_cost=0.25
+        )
+
+        result = SpanCost(opik_rest_client=rest_client).score(task_span=span)
+
+        resolve.assert_not_called()
+        assert result.value == pytest.approx(0.25)
