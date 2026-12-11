@@ -605,6 +605,31 @@ class AiLabelsTickTest {
     }
 
     @Test
+    @DisplayName("concurrency: a chunk rendered ahead for a turn that never comes still records its skipped statuses")
+    void abandonedChunkRecordsItsStatuses() {
+        var withContent = IntStream.range(0, 4).mapToObj(i -> enabledWorkspace()).toList();
+        var projectId = UUID.randomUUID();
+        var traceIds = withContent.stream().map(workspaceId -> trace(workspaceId, projectId, 1)).toList();
+        var emptyWorkspace = enabledWorkspace();
+        var empty = trace(emptyWorkspace, projectId, "", "{}", "{}");
+        config().setRenderConcurrency(withContent.size() + 1);
+        // Room for one trace: after the first admits, free is under minItemBytes and the turns stop, whichever came
+        // first. Every workspace's chunk is rendered ahead, so the empty trace's skip is in an abandoned one unless
+        // its turn came first.
+        long cost = traceCost(withContent.getFirst(), projectId, traceIds.getFirst()).values().stream()
+                .mapToLong(Long::longValue).sum();
+        config().setBudgetBytes(cost + config().getMinItemBytes() - 1);
+
+        tick();
+
+        assertThat(statuses(emptyWorkspace, List.of(empty)))
+                .extracting(AiLabelStatus::task, AiLabelStatus::status, AiLabelStatus::errorCode)
+                .containsExactlyInAnyOrder(
+                        tuple(DECIDE_TASK, AiLabelStatus.Status.SKIPPED, "empty"),
+                        tuple(GENERATE_TASK, AiLabelStatus.Status.SKIPPED, "empty"));
+    }
+
+    @Test
     @DisplayName("concurrency: jobs are sent loadConcurrency workspaces at a time, each workspace's one after another")
     void jobsSendConcurrently() {
         int loadConcurrency = 3;

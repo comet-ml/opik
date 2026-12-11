@@ -769,9 +769,11 @@ public class AiLabelsTickService {
             }
         }
         jobs.sendAll();
-        // Chunks rendered ahead for turns that never came: their traces are left for the next sweep. Waited for so the
-        // tick ends with its reads, after the sends that ran meanwhile.
-        rendering.values().forEach(chunk -> chunk.exceptionally(exception -> null).join());
+        // Chunks rendered ahead for turns that never came: their admissible traces are left for the next sweep, but their
+        // failed and skipped statuses are recorded now, as a turn would. Waited for so the tick ends with its reads,
+        // after the sends that ran meanwhile.
+        rendering.values().forEach(chunk -> Optional.ofNullable(chunk.exceptionally(exception -> null).join())
+                .ifPresent(done -> jobs.failures.addAll(done.failures())));
         try {
             statusDAO.insert(jobs.failures).block();
         } catch (RuntimeException exception) {

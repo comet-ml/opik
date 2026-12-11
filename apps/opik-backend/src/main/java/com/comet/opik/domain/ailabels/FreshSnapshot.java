@@ -37,8 +37,9 @@ final class FreshSnapshot<T> {
 
     /** Replaces the latest value with {@code update} of it, or of {@code initial} before the first, taken now. */
     void update(@NonNull T initial, @NonNull UnaryOperator<T> update) {
-        var now = clock.instant();
-        latest.updateAndGet(taken -> new Taken<>(update.apply(taken == null ? initial : taken.value()), now));
+        // The time is read in the update, so a concurrent update that lands later can't install an older one.
+        latest.updateAndGet(
+                taken -> new Taken<>(update.apply(taken == null ? initial : taken.value()), clock.instant()));
     }
 
     /** The latest value whatever its age, or null before the first. */
