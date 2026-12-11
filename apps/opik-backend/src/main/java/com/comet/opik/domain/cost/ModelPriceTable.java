@@ -11,14 +11,23 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -33,8 +42,11 @@ import java.util.stream.Collectors;
 @Slf4j
 public class ModelPriceTable {
     private static final char MODEL_PROVIDER_SEPARATOR = '/';
-    private static final Map<String, ModelPrice> modelProviderPrices;
+    private static final Map<String, BuiltInModelPrice> modelProviderPrices;
     private static final Set<String> pricedProviders;
+    private static final String pricesFingerprint;
+    private static final Map<String, Map<String, List<String>>> prefixedModelNames;
+    private static final Map<String, Set<String>> providersByModelName;
     public static final String MODEL_PRICES_FILE = "model_prices_and_context_window.json";
     public static final String MODEL_PRICES_OVERRIDES_FILE = "model_prices_overrides.json";
     /**
@@ -61,22 +73,91 @@ public class ModelPriceTable {
     static {
         modelProviderPrices = Collections.unmodifiableMap(parseModelPrices());
         pricedProviders = modelProviderPrices.keySet().stream()
-                .map(key -> key.substring(key.lastIndexOf(MODEL_PROVIDER_SEPARATOR) + 1))
+                .map(ModelPriceTable::providerOf)
                 .collect(Collectors.toUnmodifiableSet());
+        pricesFingerprint = fingerprint(MODEL_PRICES_FILE, MODEL_PRICES_OPENROUTER_FILE, MODEL_PRICES_OVERRIDES_FILE);
+        prefixedModelNames = indexPrefixedModelNames(modelProviderPrices.keySet());
+        providersByModelName = modelProviderPrices.keySet().stream()
+                .collect(Collectors.collectingAndThen(Collectors.groupingBy(
+                        ModelPriceTable::modelNameOf,
+                        Collectors.mapping(ModelPriceTable::providerOf, Collectors.toUnmodifiableSet())),
+                        Collections::unmodifiableMap));
     }
 
-    static ModelPrice get(String modelName, String provider) {
+    static BuiltInModelPrice get(String modelName, String provider) {
         return modelProviderPrices.get(createModelProviderKey(modelName, provider));
+    }
+
+    static Collection<BuiltInModelPrice> builtInPrices() {
+        return modelProviderPrices.values();
     }
 
     static boolean isPricedProvider(@NonNull String provider) {
         return pricedProviders.contains(provider);
     }
 
-    private static Map<String, ModelPrice> parseModelPrices() {
+    static Set<String> pricedProviders() {
+        return pricedProviders;
+    }
+
+    // The bundled files hold no date, so their content names the built-in prices a span was priced with.
+    static String pricesFingerprint() {
+        return pricesFingerprint;
+    }
+
+    private static String fingerprint(String... files) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            for (String file : files) {
+                try (InputStream inputStream = ModelPriceTable.class.getClassLoader().getResourceAsStream(file)) {
+                    if (inputStream != null) {
+                        digest.update(file.getBytes(StandardCharsets.UTF_8));
+                        new DigestInputStream(inputStream, digest).transferTo(OutputStream.nullOutputStream());
+                    }
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest(), 0, 4);
+        } catch (IOException exception) {
+            throw new UncheckedIOException("Failed to read the model prices files", exception);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    /** The providers with a built-in price filed under exactly this model name. */
+    static Set<String> providersOf(@NonNull String modelName) {
+        return providersByModelName.getOrDefault(modelName, Set.of());
+    }
+
+    /**
+     * The model names filed under {@code provider} with a vendor prefix whose name without it is {@code modelName},
+     * such as OpenRouter's {@code openai/gpt-4o-mini} for {@code gpt-4o-mini}, sorted.
+     */
+    static List<String> prefixedModelNames(@NonNull String modelName, @NonNull String provider) {
+        return prefixedModelNames.getOrDefault(provider, Map.of()).getOrDefault(modelName, List.of());
+    }
+
+    private static Map<String, Map<String, List<String>>> indexPrefixedModelNames(Set<String> keys) {
+        Map<String, Map<String, List<String>>> index = new HashMap<>();
+        for (String key : keys) {
+            String modelName = modelNameOf(key);
+            if (modelName.indexOf(MODEL_PROVIDER_SEPARATOR) <= 0) {
+                continue;
+            }
+            index.computeIfAbsent(providerOf(key), unused -> new HashMap<>())
+                    .computeIfAbsent(rowModelName(modelName), unused -> new ArrayList<>())
+                    .add(modelName);
+        }
+        index.replaceAll((provider, byName) -> byName.entrySet().stream()
+                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey,
+                        entry -> entry.getValue().stream().sorted().toList())));
+        return Collections.unmodifiableMap(index);
+    }
+
+    private static Map<String, BuiltInModelPrice> parseModelPrices() {
         Map<String, ModelCostData> modelCosts = readModelCosts();
 
-        Map<String, ModelPrice> parsedModelPrices = new HashMap<>();
+        Map<String, BuiltInModelPrice> parsedModelPrices = new HashMap<>();
         modelCosts.forEach((modelName, modelCost) -> {
             String runtimeKey = buildRuntimeKey(modelName, modelCost);
             if (runtimeKey == null) {
@@ -86,8 +167,8 @@ public class ModelPriceTable {
             if (price != null) {
                 // Per-image rows such as 1024-x-1024/gpt-image-1.5 share their model's key: a row that prices no token
                 // never replaces one that does.
-                parsedModelPrices.merge(runtimeKey, price,
-                        (kept, row) -> hasTokenPrices(kept) && !hasTokenPrices(row) ? kept : row);
+                parsedModelPrices.merge(runtimeKey, builtInPrice(modelName, modelCost, price),
+                        (kept, row) -> kept.price().hasTokenPrices() && !row.price().hasTokenPrices() ? kept : row);
             }
         });
 
@@ -161,7 +242,7 @@ public class ModelPriceTable {
     /**
      * Merges the overrides' entries into the given price map.
      */
-    private static void applyOverrides(Map<String, ModelPrice> prices, Map<String, ModelCostData> upstream,
+    private static void applyOverrides(Map<String, BuiltInModelPrice> prices, Map<String, ModelCostData> upstream,
             Map<String, ModelCostData> overrides) {
         // Apply direct overrides first, then aliases. Aliases resolve their target against `upstream`
         // (they exist to reuse an upstream LiteLLM row under a different name), but their *price* is
@@ -178,7 +259,7 @@ public class ModelPriceTable {
         aliasEntries.forEach(entry -> applyAlias(prices, upstream, entry.getKey(), entry.getValue()));
     }
 
-    private static void applyAlias(Map<String, ModelPrice> prices, Map<String, ModelCostData> upstream,
+    private static void applyAlias(Map<String, BuiltInModelPrice> prices, Map<String, ModelCostData> upstream,
             String aliasName, ModelCostData override) {
         String targetName = override.aliasOf();
         ModelCostData target = upstream.get(targetName);
@@ -196,7 +277,7 @@ public class ModelPriceTable {
             log.warn("Override alias '{}' target '{}' has no loadable provider; skipping", aliasName, targetName);
             return;
         }
-        ModelPrice targetPrice = prices.get(targetKey);
+        BuiltInModelPrice targetPrice = prices.get(targetKey);
         if (targetPrice == null) {
             log.warn("Override alias '{}' target '{}' (key '{}') has no loaded price; skipping",
                     aliasName, targetName, targetKey);
@@ -207,10 +288,11 @@ public class ModelPriceTable {
         if (aliasKey == null) {
             return;
         }
-        prices.put(aliasKey, targetPrice);
+        prices.put(aliasKey, targetPrice.toBuilder().modelName(aliasName).build());
     }
 
-    private static void applyDirectOverride(Map<String, ModelPrice> prices, String modelName, ModelCostData override) {
+    private static void applyDirectOverride(Map<String, BuiltInModelPrice> prices, String modelName,
+            ModelCostData override) {
         String runtimeKey = buildRuntimeKey(modelName, override);
         if (runtimeKey == null) {
             log.warn("Override entry '{}' has a blank provider or a legacy Bedrock name (provider '{}'); skipping",
@@ -219,8 +301,17 @@ public class ModelPriceTable {
         }
         ModelPrice price = buildModelPrice(modelName, override);
         if (price != null) {
-            prices.put(runtimeKey, price);
+            prices.put(runtimeKey, builtInPrice(modelName, override, price));
         }
+    }
+
+    private static BuiltInModelPrice builtInPrice(String modelName, ModelCostData modelCost, ModelPrice price) {
+        return BuiltInModelPrice.builder()
+                .modelName(modelName)
+                .provider(modelCost.litellmProvider())
+                .mode(modelCost.mode())
+                .price(price)
+                .build();
     }
 
     /**
@@ -347,8 +438,23 @@ public class ModelPriceTable {
         return prefixIndex == -1 ? modelName : modelName.substring(prefixIndex + 1);
     }
 
+    // The key a row is matched by, always derived from the name as typed and never stored: it drops everything up to
+    // the first '/', so applying it to its own result would drop one more segment. prefixedModelNames is keyed by it
+    // too, so the two always agree.
+    static String rowModelName(@NonNull String modelName) {
+        return parseModelName(modelName).trim().toLowerCase(Locale.ROOT);
+    }
+
     private static String createModelProviderKey(String modelName, String provider) {
         return modelName + MODEL_PROVIDER_SEPARATOR + provider;
+    }
+
+    private static String modelNameOf(String modelProviderKey) {
+        return modelProviderKey.substring(0, modelProviderKey.lastIndexOf(MODEL_PROVIDER_SEPARATOR));
+    }
+
+    private static String providerOf(String modelProviderKey) {
+        return modelProviderKey.substring(modelProviderKey.lastIndexOf(MODEL_PROVIDER_SEPARATOR) + 1);
     }
 
     private static boolean isValidModelProvider(String modelName, String provider) {
@@ -370,11 +476,11 @@ public class ModelPriceTable {
             BigDecimal audioInputCharacterPrice) {
 
         if (mode.isVideoGeneration() && isPositive(videoOutputPrice)) {
-            return SpanCostCalculator::videoGenerationCost;
+            return SpanCostCalculator.VIDEO_GENERATION_CALCULATOR;
         }
 
         if (mode.isAudioSpeech() && isPositive(audioInputCharacterPrice)) {
-            return SpanCostCalculator::audioSpeechCost;
+            return SpanCostCalculator.AUDIO_SPEECH_CALCULATOR;
         }
 
         if (isPositive(inputPrice) || isPositive(outputPrice) || isPositive(cacheCreationInputTokenPrice)
@@ -382,16 +488,11 @@ public class ModelPriceTable {
             return SpanCostCalculator::textGenerationCost;
         }
 
-        return SpanCostCalculator::defaultCost;
+        return SpanCostCalculator.DEFAULT_COST_CALCULATOR;
     }
 
     private static boolean isPositive(BigDecimal value) {
         return Optional.ofNullable(value).map(v -> v.compareTo(BigDecimal.ZERO) > 0).orElse(false);
-    }
-
-    private static boolean hasTokenPrices(ModelPrice price) {
-        return isPositive(price.inputPrice()) || isPositive(price.outputPrice())
-                || isPositive(price.cacheCreationInputTokenPrice()) || isPositive(price.cacheReadInputTokenPrice());
     }
 
     @RequiredArgsConstructor

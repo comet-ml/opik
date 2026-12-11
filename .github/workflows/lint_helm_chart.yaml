@@ -3,9 +3,8 @@ run-name: "Lint Opik Helm Chart ${{ github.ref_name }} by @${{ github.actor }}"
 
 on:
   workflow_dispatch:
+  # No paths filter on PRs: helm-chart-gate must report on every PR to be a required check.
   pull_request:
-    paths: 
-      - "deployment/helm_chart/opik/**"
   push:
     branches: 
       - 'main'
@@ -22,8 +21,40 @@ permissions:
   contents: read
 
 jobs:
-  
+
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      chart: ${{ steps.filter.outputs.chart }}
+
+    steps:
+        - name: Check whether the PR touches the chart
+          id: filter
+          env:
+            GH_TOKEN: ${{ github.token }}
+            EVENT: ${{ github.event_name }}
+            PR: ${{ github.event.pull_request.number }}
+            CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          run: |
+              # The files API lists at most 3000 files, so a larger PR runs everything.
+              if [ "$EVENT" != "pull_request" ] || [ "$CHANGED_FILES" -gt 3000 ]; then
+                echo "chart=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              files="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate --jq '.[].filename')"
+              if grep -q '^deployment/helm_chart/opik/' <<< "$files"; then
+                echo "chart=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "chart=false" >> "$GITHUB_OUTPUT"
+              fi
+
   lint-helm-chart:
+    needs: changes
+    if: needs.changes.outputs.chart == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -40,13 +71,13 @@ jobs:
 
     steps:
         - name: Checkout
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
           with:
             # Read-only job (helm only, no git/gh calls): don't leave github.token in .git/config.
             persist-credentials: false
 
         - name: Install Helm ${{ matrix.helm-version }}
-          uses: azure/setup-helm@v5.0.1
+          uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
           with:
             version: ${{ matrix.helm-version }}
 
@@ -63,18 +94,20 @@ jobs:
   # Assert the rendered content of specific resources (e.g. the `opik.probe`
   # helper) via helm-unittest. Tests live in deployment/helm_chart/opik/tests/.
   unittest-helm-chart:
+    needs: changes
+    if: needs.changes.outputs.chart == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
         - name: Checkout
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
           with:
             # Read-only job (helm only, no git/gh calls): don't leave github.token in .git/config.
             persist-credentials: false
 
         - name: Install Helm
-          uses: azure/setup-helm@v5.0.1
+          uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
           with:
             version: v3.21.0
 
@@ -95,12 +128,14 @@ jobs:
   # Job's embedded /bin/sh body. This runs that script's branches against a mocked
   # kubectl so regressions in its control flow are caught in CI.
   script-test-cold-tier-migration:
+    needs: changes
+    if: needs.changes.outputs.chart == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
         - name: Checkout
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
           with:
             # This job executes a script from the checked-out tree, which on a
             # pull_request is PR-controlled. Do not leave github.token in
@@ -108,7 +143,7 @@ jobs:
             persist-credentials: false
 
         - name: Install Helm
-          uses: azure/setup-helm@v5.0.1
+          uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
           with:
             version: v3.21.0
 
@@ -125,18 +160,20 @@ jobs:
   # which YAML ignores and does not change any rendered Kubernetes object — so we
   # compare after stripping trailing whitespace and blank lines.
   render-equality:
+    needs: changes
+    if: needs.changes.outputs.chart == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
         - name: Checkout
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
           with:
             # Read-only job (helm only, no git/gh calls): don't leave github.token in .git/config.
             persist-credentials: false
 
         - name: Render with Helm 3.x
-          uses: azure/setup-helm@v5.0.1
+          uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
           with:
             version: v3.21.0
 
@@ -152,7 +189,7 @@ jobs:
               cd -
 
         - name: Render with Helm 4.x
-          uses: azure/setup-helm@v5.0.1
+          uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
           with:
             version: v4.2.0
 
@@ -191,3 +228,18 @@ jobs:
                 exit 1
               fi
               echo "Helm 3.x and Helm 4.x produce equivalent rendered manifests."
+
+  # The required status check: chart jobs skipped on PRs that don't touch the chart count as passed.
+  helm-chart-gate:
+    name: Helm chart gate
+    needs: [changes, lint-helm-chart, unittest-helm-chart, script-test-cold-tier-migration, render-equality]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+        - name: Fail if a chart job failed or was cancelled
+          if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+          run: |
+              echo "::error::A Helm chart job failed or was cancelled; see the jobs above."
+              exit 1

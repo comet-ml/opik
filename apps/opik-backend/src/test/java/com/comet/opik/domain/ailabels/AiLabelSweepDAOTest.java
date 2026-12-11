@@ -1,5 +1,6 @@
 package com.comet.opik.domain.ailabels;
 
+import com.comet.opik.api.Source;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.domain.IdGenerator;
@@ -30,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -105,6 +107,20 @@ class AiLabelSweepDAOTest {
 
             assertThat(sweep(workspaceId)).extracting(Candidate::traceId).containsExactly(ended.id());
         }
+
+        @Test
+        @DisplayName("only logged traces (sdk, or unknown from before sources) are candidates, never our own calls")
+        void onlyLoggedSources() {
+            var workspaceId = workspace();
+            var legacy = trace(workspaceId).source(Source.UNKNOWN_VALUE).build().insert();
+            var bySource = Stream.of(Source.values())
+                    .collect(Collectors.toMap(source -> source,
+                            source -> trace(workspaceId).source(source.getValue()).build().insert()));
+
+            assertThat(sweep(workspaceId))
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields("createdAt")
+                    .containsExactlyInAnyOrder(candidate(bySource.get(Source.SDK)), candidate(legacy));
+        }
     }
 
     @Nested
@@ -148,6 +164,27 @@ class AiLabelSweepDAOTest {
                         .extracting(Candidate::missing)
                         .isEqualTo(Map.of("summary", expectedAttempt));
             }
+        }
+
+        @Test
+        @DisplayName("render_over_budget before the renderer that fits it is a candidate again, at attempt 0")
+        void renderOverBudgetUnderAnOlderRendererIsRetried() {
+            var workspaceId = workspace();
+            var olderRenderer = trace(workspaceId).build().insert();
+            var currentRenderer = trace(workspaceId).build().insert();
+            var otherFailure = trace(workspaceId).build().insert();
+            status(olderRenderer, "summary", "failed", false, 1, 1, 60,
+                    AiLabelSweepDAO.RENDER_OVER_BUDGET_FIXED_IN - 1, AiLabelsTickService.RENDER_OVER_BUDGET);
+            status(currentRenderer, "summary", "failed", false, 1, 1, 60,
+                    AiLabelSweepDAO.RENDER_OVER_BUDGET_FIXED_IN, AiLabelsTickService.RENDER_OVER_BUDGET);
+            status(otherFailure, "summary", "failed", false, 1, 1, 60,
+                    AiLabelSweepDAO.RENDER_OVER_BUDGET_FIXED_IN - 1, "invalid_request");
+
+            assertThat(sweep(workspaceId)).singleElement()
+                    .satisfies(candidate -> {
+                        assertThat(candidate.traceId()).isEqualTo(olderRenderer.id());
+                        assertThat(candidate.missing()).isEqualTo(Map.of("summary", 0));
+                    });
         }
 
         @Test
@@ -308,6 +345,9 @@ class AiLabelSweepDAOTest {
             status(settled, "topic", "done", false, 1, 1, 60);
             trace(workspaceId).open(true).build().insert();
             trace(workspaceId).open(true).build().insert();
+            // Not logged by a user, so never labeled: in neither count.
+            trace(workspaceId).source(Source.EVALUATOR.getValue()).createdSecondsAgo(2 * 3600).build().insert();
+            trace(workspaceId).source(Source.EVALUATOR.getValue()).open(true).build().insert();
 
             var health = dao().health(List.of(workspaceId), List.of(SUMMARY, topic), 0).collectList().block();
             var neverEnded = dao().neverEnded(List.of(workspaceId), 0).block();
@@ -339,6 +379,16 @@ class AiLabelSweepDAOTest {
         return dao().sweep(List.of(workspaceId), tasks, 0, List.of()).collectList().block();
     }
 
+    private static Candidate candidate(TraceFixture trace) {
+        return Candidate.builder()
+                .workspaceId(trace.workspaceId())
+                .projectId(trace.projectId())
+                .traceId(trace.id())
+                .createdAt(Instant.EPOCH)
+                .missing(Map.of(SUMMARY.name(), 0))
+                .build();
+    }
+
     private static String workspace() {
         return UUID.randomUUID().toString();
     }
@@ -353,15 +403,21 @@ class AiLabelSweepDAOTest {
 
     private void status(TraceFixture trace, String task, String status, boolean retryable, int attempt,
             int taskVersion, long updatedSecondsAgo) {
+        status(trace, task, status, retryable, attempt, taskVersion, updatedSecondsAgo,
+                AiLabelRenderer.RENDERER_VERSION, "");
+    }
+
+    private void status(TraceFixture trace, String task, String status, boolean retryable, int attempt,
+            int taskVersion, long updatedSecondsAgo, int rendererVersion, String errorCode) {
         execute("""
                 INSERT INTO %s.ai_label_status (workspace_id, project_id, task, trace_id, trace_created_at, task_version,
-                    renderer_version, status, retryable, attempt, updated_at)
-                SELECT '%s', '%s', '%s', '%s', created_at, %d, 1, '%s', %b, %d, now64(6) - toIntervalSecond(%d)
+                    renderer_version, status, retryable, attempt, error_code, updated_at)
+                SELECT '%s', '%s', '%s', '%s', created_at, %d, %d, '%s', %b, %d, '%s', now64(6) - toIntervalSecond(%d)
                 FROM %s.%s WHERE id = '%s' LIMIT 1
                 """
                 .formatted(DATABASE_NAME, trace.workspaceId(), trace.projectId(), task, trace.id(), taskVersion,
-                        status, retryable, attempt, updatedSecondsAgo, DATABASE_NAME, PostCutoverTraces.SHARD,
-                        trace.id()));
+                        rendererVersion, status, retryable, attempt, errorCode, updatedSecondsAgo, DATABASE_NAME,
+                        PostCutoverTraces.SHARD, trace.id()));
     }
 
     private void execute(String sql) {
@@ -377,27 +433,29 @@ class AiLabelSweepDAOTest {
             long createdSecondsAgo,
             long lastUpdatedSecondsAgo,
             boolean open,
-            boolean deleted) {
+            boolean deleted,
+            String source) {
 
         private static final long DEFAULT_CREATED_SECONDS_AGO = 3 * 3600;
 
         TraceFixture {
             createdSecondsAgo = createdSecondsAgo == 0 ? DEFAULT_CREATED_SECONDS_AGO : createdSecondsAgo;
             lastUpdatedSecondsAgo = lastUpdatedSecondsAgo == 0 ? createdSecondsAgo : lastUpdatedSecondsAgo;
+            source = source == null ? Source.UNKNOWN_VALUE : source;
         }
 
         TraceFixture insert() {
             var sql = """
                     INSERT INTO %s.%s (workspace_id, project_id, id, name, start_time, end_time, created_at,
-                        last_updated_at, is_deleted)
+                        last_updated_at, is_deleted, source)
                     VALUES ('%s', '%s', '%s', 'trace', now64(6) - toIntervalSecond(%d), %s,
-                        now64(6) - toIntervalSecond(%d), now64(6) - toIntervalSecond(%d), %d)
+                        now64(6) - toIntervalSecond(%d), now64(6) - toIntervalSecond(%d), %d, '%s')
                     """.formatted(DATABASE_NAME, PostCutoverTraces.SHARD, workspaceId, projectId, id,
                     createdSecondsAgo,
                     open
                             ? "toDateTime64(0, 6)"
                             : "now64(6) - toIntervalSecond(%d)".formatted(lastUpdatedSecondsAgo),
-                    createdSecondsAgo, lastUpdatedSecondsAgo, deleted ? 1 : 0);
+                    createdSecondsAgo, lastUpdatedSecondsAgo, deleted ? 1 : 0, source);
             try (var statement = connection.createStatement()) {
                 statement.execute(sql);
             } catch (Exception exception) {

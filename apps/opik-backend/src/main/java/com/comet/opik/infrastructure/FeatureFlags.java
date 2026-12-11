@@ -63,4 +63,23 @@ public class FeatureFlags {
             throw new ForbiddenException("Guardrails validation service is not enabled");
         }
     }
+
+    public boolean isGuardrailsFineTuningEnabled() {
+        return config.getServiceToggles() != null && config.getServiceToggles().isGuardrailsFineTuningEnabled();
+    }
+
+    /**
+     * @throws ForbiddenException if the deployment does not let workspaces fine-tune guardrail models: the models API,
+     *                            and the policy rules and checks that name a model
+     */
+    public void checkGuardrailsFineTuningEnabled() {
+        if (!isGuardrailsFineTuningEnabled()) {
+            log.warn("Guardrail fine-tuning is disabled, returning 403");
+            throw new ForbiddenException("Guardrail fine-tuning is not enabled");
+        }
+    }
+
+    public boolean isModelPricesEnabled() {
+        return config.getServiceToggles() != null && config.getServiceToggles().isModelPricesEnabled();
+    }
 }

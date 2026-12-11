@@ -9,6 +9,7 @@ import com.comet.opik.api.filter.PromptField;
 import com.comet.opik.api.filter.PromptFilter;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
+import com.comet.opik.api.resources.utils.MySQLTextOrder;
 import com.comet.opik.api.resources.utils.TestContainersSetup;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
@@ -446,17 +447,16 @@ class PromptResourceFindProjectPromptsTest {
     static Stream<Arguments> getPrompts__whenSortingByValidFields__thenReturnTracePromptsSorted() {
         // Comparators for all sortable fields
         Comparator<Prompt> idComparator = Comparator.comparing(Prompt::id);
-        Comparator<Prompt> nameComparator = Comparator.comparing(Prompt::name, String.CASE_INSENSITIVE_ORDER);
+        Comparator<Prompt> nameComparator = Comparator.comparing(Prompt::name, MySQLTextOrder.TEXT);
         Comparator<Prompt> descriptionComparator = Comparator.comparing(
-                prompt -> prompt.description() != null ? prompt.description().toLowerCase() : "",
-                String.CASE_INSENSITIVE_ORDER);
+                prompt -> prompt.description() != null ? prompt.description() : "", MySQLTextOrder.TEXT);
         Comparator<Prompt> createdAtComparator = Comparator.comparing(Prompt::createdAt);
         Comparator<Prompt> lastUpdatedAtComparator = Comparator.comparing(Prompt::lastUpdatedAt);
         Comparator<Prompt> createdByComparator = Comparator.comparing(Prompt::createdBy,
                 String.CASE_INSENSITIVE_ORDER);
         Comparator<Prompt> lastUpdatedByComparator = Comparator.comparing(Prompt::lastUpdatedBy,
                 String.CASE_INSENSITIVE_ORDER);
-        Comparator<Prompt> tagsComparator = Comparator.comparing(prompt -> prompt.tags().toString().toLowerCase());
+        Comparator<Prompt> tagsComparator = Comparator.comparing(Prompt::tags, MySQLTextOrder.TAGS);
         Comparator<Prompt> versionCountComparator = Comparator.comparing(Prompt::versionCount);
 
         Comparator<Prompt> idComparatorReversed = Comparator.comparing(Prompt::id).reversed();

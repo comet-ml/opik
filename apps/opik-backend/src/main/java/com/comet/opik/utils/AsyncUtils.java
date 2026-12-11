@@ -28,13 +28,22 @@ public class AsyncUtils {
         return setRequestContext(ctx, requestContext.get());
     }
 
-    public static Context setRequestContext(Context ctx, RequestContext requestContext) {
-        return ctx.put(RequestContext.USER_NAME, requestContext.getUserName())
+    /**
+     * The request context of a resource's chain, plus {@link Offload#virtualThreads()} as its original scheduler, so
+     * {@link Offload#resumeOriginal(Mono)} continues the request's own logic there. For a request's chain only: a job
+     * or a subscriber records its own pool with {@link Offload#originalOn(Context, Scheduler)}.
+     */
+    public static Context setRequestContext(@NonNull Context ctx, @NonNull RequestContext requestContext) {
+        var context = Offload.originalOn(ctx, Offload.virtualThreads())
+                .put(RequestContext.USER_NAME, requestContext.getUserName())
                 .put(RequestContext.WORKSPACE_ID, requestContext.getWorkspaceId())
                 .put(RequestContext.WORKSPACE_NAME, requestContext.getWorkspaceName())
                 .put(RequestContext.CIPX_DEVICE_ID, StringUtils.defaultString(requestContext.getCipxDeviceId()))
                 .put(RequestContext.VISIBILITY,
                         Optional.ofNullable(requestContext.getVisibility()).orElse(Visibility.PRIVATE));
+        return requestContext.getCometCredentials() == null
+                ? context
+                : context.put(RequestContext.COMET_CREDENTIALS, requestContext.getCometCredentials());
     }
 
     public static Context setRequestContext(Context ctx, String workspaceId, String userName, Visibility visibility) {
@@ -47,6 +56,10 @@ public class AsyncUtils {
     public static Context setRequestContext(Context ctx, String userName, String workspaceId) {
         return ctx.put(RequestContext.USER_NAME, userName)
                 .put(RequestContext.WORKSPACE_ID, workspaceId);
+    }
+
+    public static Context setOrganizationId(Context ctx, @Nullable String organizationId) {
+        return StringUtils.isBlank(organizationId) ? ctx : ctx.put(RequestContext.ORGANIZATION_ID, organizationId);
     }
 
     /**

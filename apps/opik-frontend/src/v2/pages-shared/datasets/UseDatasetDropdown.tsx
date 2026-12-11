@@ -46,8 +46,7 @@ function UseDatasetDropdown({
 
   const hasAnyAction = canUsePlayground || canCreateExperiments;
 
-  const { loadPlayground, isPlaygroundEmpty, isPendingProviderKeys } =
-    useLoadPlayground();
+  const { loadPlayground, isPlaygroundEmpty, isPending } = useLoadPlayground();
 
   const handleLoadPlayground = useCallback(() => {
     loadPlayground({
@@ -121,7 +120,7 @@ function UseDatasetDropdown({
             {canUsePlayground && (
               <DropdownMenuItem
                 onClick={handleOpenPlaygroundClick}
-                disabled={disabled || isPendingProviderKeys}
+                disabled={disabled || isPending}
               >
                 <Blocks className="mr-2 mt-0.5 size-4 shrink-0 self-start" />
                 <div className="comet-body-s flex flex-col">

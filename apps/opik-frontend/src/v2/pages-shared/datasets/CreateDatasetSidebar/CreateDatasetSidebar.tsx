@@ -23,7 +23,8 @@ import { ToastAction } from "@/ui/toast";
 import ResizableSidePanel from "@/shared/ResizableSidePanel/ResizableSidePanel";
 import ResizableSidePanelTopBar from "@/shared/ResizableSidePanel/ResizableSidePanelTopBar";
 import EvaluationCriteriaSection from "@/shared/EvaluationCriteriaSection/EvaluationCriteriaSection";
-import DatasetCsvDropzone from "@/v2/pages-shared/datasets/DatasetCsvDropzone";
+import FileDropzone from "@/shared/FileDropzone/FileDropzone";
+import { DATASET_UPLOAD_ACCEPTED_TYPES } from "@/lib/file";
 import useDatasetForm from "@/v2/pages-shared/datasets/AddEditDatasetDialog/useDatasetForm";
 import useProjectById from "@/api/projects/useProjectById";
 import { useActiveProjectId } from "@/store/AppStore";
@@ -117,6 +118,7 @@ const CreateDatasetSidebar: React.FunctionComponent<
     typeLabel,
     submitHandler,
     handleFileSelect,
+    hideUpload,
   } = useDatasetForm({
     open,
     setOpen,
@@ -167,7 +169,7 @@ const CreateDatasetSidebar: React.FunctionComponent<
   const hasValidUpload = uploadFile !== undefined && !uploadError;
 
   const canSubmit =
-    activeMode === "upload"
+    activeMode === "upload" && !hideUpload
       ? hasValidUpload && name.trim().length > 0
       : name.trim().length > 0;
 
@@ -241,22 +243,44 @@ const CreateDatasetSidebar: React.FunctionComponent<
     />
   );
 
+  // Without edit rights items can't be added, so upload mode is just a plain
+  // name + description form.
+  const renderPlainCreateMode = () => (
+    <div className="flex flex-col gap-3">
+      {renderNameField()}
+      {renderDescriptionField()}
+    </div>
+  );
+
   const renderUploadMode = () => (
     <>
       <Label className="mb-2 block">File</Label>
-      <DatasetCsvDropzone
-        uploadFile={uploadFile}
-        uploadError={uploadError}
+      <FileDropzone
+        file={uploadFile}
+        errors={uploadError ? [uploadError] : undefined}
+        accept={DATASET_UPLOAD_ACCEPTED_TYPES}
         onFileSelect={handleFileSelect}
-        onUseSdk={() => {
-          // Defensive: never carry upload-only state (file or evaluation
-          // criteria) into the code-only flow.
-          handleFileSelect(undefined);
-          setAssertions([]);
-          setRunsPerItem(1);
-          setPassThreshold(1);
-          setActiveMode("sdk");
-        }}
+        hint={
+          <>
+            CSV or JSON. Prefer to use code instead?{" "}
+            <button
+              type="button"
+              className="underline hover:text-foreground"
+              onClick={(e) => {
+                e.stopPropagation();
+                // Defensive: never carry upload-only state (file or evaluation
+                // criteria) into the code-only flow.
+                handleFileSelect(undefined);
+                setAssertions([]);
+                setRunsPerItem(1);
+                setPassThreshold(1);
+                setActiveMode("sdk");
+              }}
+            >
+              Use SDK
+            </button>
+          </>
+        }
       />
       {hasValidUpload && (
         <div className="mt-4">
@@ -374,7 +398,11 @@ const CreateDatasetSidebar: React.FunctionComponent<
     >
       <div className="flex size-full flex-col">
         <div className="flex-1 overflow-y-auto pb-6 pl-9 pr-4 pt-4">
-          {activeMode === "upload" ? renderUploadMode() : renderSdkMode()}
+          {activeMode === "sdk"
+            ? renderSdkMode()
+            : hideUpload
+              ? renderPlainCreateMode()
+              : renderUploadMode()}
         </div>
         <div className="border-t py-4 pl-9 pr-4">{renderFooter()}</div>
       </div>

@@ -19,8 +19,11 @@ class DashboardPublic(UniversalBaseModel):
     """
 
     name: str
-    slug: typing.Optional[str] = None
-    type: typing.Optional[DashboardPublicType] = None
+    type: typing.Optional[DashboardPublicType] = pydantic.Field(default=None)
+    """
+    Deprecated: the dashboard type will be removed and dashboards will accept any widget type
+    """
+
     scope: typing.Optional[DashboardPublicScope] = None
     description: typing.Optional[str] = None
     config: JsonNodePublic

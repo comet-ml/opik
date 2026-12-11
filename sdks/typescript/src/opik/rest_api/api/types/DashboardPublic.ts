@@ -8,7 +8,7 @@ export interface DashboardPublic {
     /** Project ID. Takes precedence over project_name when both are provided. */
     projectId?: string;
     name: string;
-    slug?: string;
+    /** Deprecated: the dashboard type will be removed and dashboards will accept any widget type */
     type?: OpikApi.DashboardPublicType;
     scope?: OpikApi.DashboardPublicScope;
     description?: string;

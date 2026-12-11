@@ -67,13 +67,8 @@ export interface InsightsViewRef {
  * One section of an insights view's stored `config`, as the project Dashboards
  * page reads it back.
  *
- * `widgetTitles` rather than the widgets themselves: what a copy-of-a-template
- * assertion needs to know is which widgets landed in which section and in what
- * order, and a title is the only part of a widget a reader of the page can also
- * see. `id` is carried because it is the subject of its own assertion — the copy
- * builder runs the template through `regenerateAllIds`, so a copy that kept the
- * template's `template-section-N` ids would be sharing ids with every other
- * copy in the workspace.
+ * `widgetTitles` rather than the widgets themselves: a title is the only part
+ * of a widget a reader of the page can also see.
  */
 export interface InsightsViewSectionRef {
   id: string;
@@ -86,10 +81,8 @@ export interface InsightsViewSectionRef {
  *
  * Separate from `InsightsViewRef`, which is what the list read returns: the list
  * carries no config, and a spec asserting what a widget-save actually persisted
- * has to read the sections. `type` is carried for the same reason `scope` is on
- * `InsightsViewRef` — the project page's view picker filters on
- * `type: multi_project`, so a copy stored with any other type exists but is
- * unreachable from the UI that made it.
+ * has to read the sections. `type` is deprecated and ignored by the UI; the
+ * backend still defaults it to `multi_project`.
  */
 export interface InsightsViewDetail extends InsightsViewRef {
   type: string | null;
@@ -2229,6 +2222,29 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       }));
   };
 
+  const deleteOwnInsightsViews = async (projectId: string): Promise<void> => {
+    const views = await fetchAllPages(
+      (page) => opik.api.insightsViews.findInsightsViews({ projectId, page, size: 100 }),
+      100,
+    );
+    for (const view of views.filter((v) => v.projectId === projectId)) {
+      try {
+        await opik.api.insightsViews.deleteInsightsView(String(view.id));
+      } catch (err) {
+        if (!isNotFoundError(err)) throw err;
+      }
+    }
+  };
+
+  const deleteProjectById = async (id: string): Promise<void> => {
+    try {
+      await opik.api.projects.deleteProjectById(id);
+    } catch (err) {
+      if (isNotFoundError(err)) return;
+      throw err;
+    }
+  };
+
   return {
     /**
      * Seeds a dashboard through the SDK's dashboards client.
@@ -2308,9 +2324,6 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       const created = await opik.api.insightsViews.createInsightsView({
         name: args.name,
         projectId: args.projectId,
-        // The type the project page's own create dialog sends. The picker filters
-        // its list on it, so a view seeded without it is invisible there — which
-        // would read as the scoping under test rather than as a bad seed.
         type: 'multi_project',
         config: {
           version: 1,
@@ -2428,14 +2441,23 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       });
     },
 
-    async deleteProject(id: string): Promise<void> {
+    /**
+     * Opening any page of a project seeds its "Project overview" view, and no
+     * project delete cascades to it, so teardown deletes the project's own
+     * views first. Views with no project are shared and left alone.
+     */
+    async deleteProjectWithInsightsViews(id: string): Promise<void> {
+      let viewsError: unknown;
       try {
-        await opik.api.projects.deleteProjectById(id);
+        await deleteOwnInsightsViews(id);
       } catch (err) {
-        if (isNotFoundError(err)) return;
-        throw err;
+        viewsError = err;
       }
+      await deleteProjectById(id);
+      if (viewsError) throw viewsError;
     },
+
+    deleteProject: deleteProjectById,
 
     async getProject(id: string): Promise<ProjectRef | null> {
       try {
@@ -7672,15 +7694,15 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
                     : { max_items_in_queue: queue.automation.maxItemsInQueue }),
                   ...(queue.automation.groups
                     ? {
-                        conditions: {
-                          groups: queue.automation.groups.map((conditions) => ({
-                            conditions: conditions.map((condition) => ({
-                              score_name: condition.scoreName,
-                              operator: condition.operator,
-                              value: condition.value,
-                            })),
+                        // Score conditions are written as the feedback_scores filters that replaced them.
+                        filter_groups: queue.automation.groups.map((conditions) =>
+                          conditions.map((condition) => ({
+                            field: 'feedback_scores',
+                            operator: condition.operator,
+                            key: condition.scoreName,
+                            value: String(condition.value),
                           })),
-                        },
+                        ),
                       }
                     : {}),
                 },
@@ -7714,7 +7736,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           automation?: {
             enabled?: boolean;
             max_items_in_queue?: number;
-            conditions?: { groups?: Array<{ conditions?: Array<Record<string, unknown>> }> };
+            filter_groups?: Array<Array<Record<string, unknown>>>;
           };
         }
       ).automation;
@@ -7728,8 +7750,13 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         enabled: automation.enabled,
         maxItemsInQueue:
           typeof automation.max_items_in_queue === 'number' ? automation.max_items_in_queue : null,
-        groups: (automation.conditions?.groups ?? []).map((group) =>
-          (group.conditions ?? []).map((condition) => {
+        groups: (automation.filter_groups ?? []).map((group) =>
+          group.map((condition) => {
+            if (condition.field !== 'feedback_scores') {
+              throw new Error(
+                `getAnnotationQueueAutomation('${id}'): expected only feedback_scores filters, got '${String(condition.field)}'.`,
+              );
+            }
             // Checked rather than cast: an operator the enum does not define
             // means the server answered something no caller can act on, and a
             // blind cast would present it to `toEqual` as a plain mismatch
@@ -7741,7 +7768,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
               );
             }
             return {
-              scoreName: String(condition.score_name ?? ''),
+              scoreName: String(condition.key ?? ''),
               operator,
               value: Number(condition.value),
             };

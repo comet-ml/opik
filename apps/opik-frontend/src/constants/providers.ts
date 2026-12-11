@@ -19,6 +19,7 @@ export type PROVIDER_OPTION_TYPE = {
   icon: IconType;
   apiKeyName: string;
   defaultModel: PROVIDER_MODEL_TYPE | "";
+  regionalFallbackModel?: PROVIDER_MODEL_TYPE;
   description?: string;
   apiKeyURL?: string;
   defaultUrl?: string;
@@ -63,6 +64,7 @@ export const PROVIDERS: PROVIDERS_TYPE = {
     apiKeyName: "OPENROUTER_API_KEY",
     apiKeyURL: "https://openrouter.ai/keys",
     defaultModel: PROVIDER_MODEL_TYPE.OPENAI_GPT_4O,
+    regionalFallbackModel: PROVIDER_MODEL_TYPE.OPENAI_GPT_5_5,
   },
   [PROVIDER_TYPE.GEMINI]: {
     label: "Gemini",

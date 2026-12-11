@@ -4,6 +4,8 @@ import com.comet.opik.api.AnalyticsQueryResponse;
 import com.comet.opik.api.DashboardScope;
 import com.comet.opik.api.DashboardWidgetQueryRequest;
 import com.comet.opik.api.validation.InRangeValidator;
+import com.comet.opik.api.view.ViewInputKind;
+import com.comet.opik.domain.view.ViewService;
 import com.comet.opik.infrastructure.CustomChartsConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -58,7 +60,9 @@ class DashboardWidgetQueryServiceImpl implements DashboardWidgetQueryService {
 
     private final DashboardService dashboardService;
     private final DashboardSavedQueryService dashboardSavedQueryService;
-    private final FreeFormSqlQueryService freeFormSqlQueryService;
+    private final ViewService viewService;
+    private final DashboardWidgetQueryRunner runner;
+    private final FreeFormSqlConcurrencyLimiter concurrencyLimiter;
     private final Provider<RequestContext> requestContext;
     private final ServiceTogglesConfig serviceToggles;
     private final CustomChartsConfig customCharts;
@@ -69,13 +73,17 @@ class DashboardWidgetQueryServiceImpl implements DashboardWidgetQueryService {
     DashboardWidgetQueryServiceImpl(
             @NonNull DashboardService dashboardService,
             @NonNull DashboardSavedQueryService dashboardSavedQueryService,
-            @NonNull FreeFormSqlQueryService freeFormSqlQueryService,
+            @NonNull ViewService viewService,
+            @NonNull DashboardWidgetQueryRunner runner,
+            @NonNull FreeFormSqlConcurrencyLimiter concurrencyLimiter,
             @NonNull Provider<RequestContext> requestContext,
             @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceToggles,
             @NonNull @Config("customCharts") CustomChartsConfig customCharts) {
         this.dashboardService = dashboardService;
         this.dashboardSavedQueryService = dashboardSavedQueryService;
-        this.freeFormSqlQueryService = freeFormSqlQueryService;
+        this.viewService = viewService;
+        this.runner = runner;
+        this.concurrencyLimiter = concurrencyLimiter;
         this.requestContext = requestContext;
         this.serviceToggles = serviceToggles;
         this.customCharts = customCharts;
@@ -102,27 +110,55 @@ class DashboardWidgetQueryServiceImpl implements DashboardWidgetQueryService {
                     .formatted(MIN_BOUND, MAX_BOUND_EXCLUSIVE));
         }
 
-        var savedQuery = OllieChartWidgets
-                .findQueryId(dashboardService.findById(dashboardId, scope).config(), widgetId)
+        var config = dashboardService.findById(dashboardId, scope).config();
+        var savedQuery = OllieChartWidgets.findQueryId(config, widgetId)
+                .or(() -> ViewWidgets.findRef(config, widgetId)
+                        .map(ref -> viewInputQueryId(requestedVersion(ref, request.version()), request.input())))
                 .flatMap(dashboardSavedQueryService::findById)
                 .orElseThrow(
                         () -> new NotFoundException(
                                 "No dashboard saved query for widget '%s'".formatted(widgetId)));
 
-        log.info("Running dashboard saved query of widget '{}' on dashboard '{}' in workspace '{}', "
-                + "project '{}'", widgetId, dashboardId, workspaceId,
+        log.info("Running dashboard saved query '{}' of widget '{}' on dashboard '{}' in workspace '{}', "
+                + "project '{}'", savedQuery.id(), widgetId, dashboardId, workspaceId,
                 savedQuery.projectId() == null ? "all" : savedQuery.projectId());
 
         String sql = bindWindow(savedQuery.sql(), start, end);
         try {
-            return freeFormSqlQueryService
-                    .executeQuery(FreeFormSqlAccount.EXTENDED, workspaceId, savedQuery.projectId(),
-                            sql)
+            return concurrencyLimiter
+                    .run(workspaceId, FreeFormSqlConcurrencyLimiter.Pool.WIDGETS,
+                            () -> runner.executeQuery(workspaceId, savedQuery.projectId(), sql))
                     .join();
         } catch (CompletionException e) {
             // Unwrap so the mapped WebApplicationException, and its HTTP status, reaches the JAX-RS handling.
             Throwables.throwIfUnchecked(e.getCause());
             throw e;
+        }
+    }
+
+    private static ViewWidgets.ViewRef requestedVersion(ViewWidgets.ViewRef ref, Integer version) {
+        return version == null ? ref : new ViewWidgets.ViewRef(ref.viewId(), version);
+    }
+
+    private UUID viewInputQueryId(ViewWidgets.ViewRef ref, String input) {
+        if (input == null) {
+            throw new BadRequestException("input is required for a view widget");
+        }
+        var viewInput = Optional.ofNullable(viewService.getVersion(ref.viewId(), ref.version()).inputs())
+                .map(inputs -> inputs.get(input))
+                .filter(found -> found.kind() == ViewInputKind.QUERY)
+                .orElseThrow(() -> new NotFoundException(
+                        "Input '%s' not found in view '%s' version '%d'".formatted(input, ref.viewId(),
+                                ref.version())));
+        try {
+            var queryId = UUID.fromString(viewInput.queryId());
+            log.info("Input '{}' of view '{}' version '{}' resolves to dashboard saved query '{}'", input,
+                    ref.viewId(), ref.version(), queryId);
+            return queryId;
+        } catch (IllegalArgumentException e) {
+            throw new NotFoundException(
+                    "Input '%s' of view '%s' version '%d' has no dashboard saved query".formatted(input,
+                            ref.viewId(), ref.version()));
         }
     }
 

@@ -8,9 +8,11 @@ import com.comet.opik.api.Dashboard.DashboardPage;
 import com.comet.opik.api.DashboardScope;
 import com.comet.opik.api.DashboardUpdate;
 import com.comet.opik.api.DashboardWidgetQueryRequest;
+import com.comet.opik.api.PinnedInsightsViews;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.filter.DashboardFilter;
 import com.comet.opik.api.filter.FiltersFactory;
+import com.comet.opik.api.resources.v1.priv.validate.ParamsValidator;
 import com.comet.opik.api.sorting.SortingFactoryDashboards;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.DashboardService;
@@ -53,6 +55,8 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Path("/v1/private/insights-views")
@@ -96,6 +100,34 @@ public class InsightsViewsResource {
     }
 
     @GET
+    @Path("/pinned")
+    @Operation(operationId = "findPinnedInsightsViews", summary = "Find pinned insights views", description = "Find the requested insights views of a project and the project's default insights views. The first call for a project creates its default insights views", responses = {
+            @ApiResponse(responseCode = "200", description = "Pinned and default insights views", content = @Content(schema = @Schema(implementation = PinnedInsightsViews.class))),
+            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
+    })
+    @RequiredPermissions(WorkspaceUserPermission.DASHBOARD_VIEW)
+    public Response findPinnedInsightsViews(
+            @QueryParam("project_id") @NotNull UUID projectId,
+            @QueryParam("insights_view_ids") @Schema(description = "JSON array of insights view ids, at most "
+                    + DashboardService.FIND_IDS_MAX_SIZE) String idsQueryParam) {
+
+        String workspaceId = requestContext.get().getWorkspaceId();
+        var ids = Optional.ofNullable(idsQueryParam)
+                .filter(param -> !param.isBlank())
+                .map(param -> ParamsValidator.getIds(param, DashboardService.FIND_IDS_MAX_SIZE,
+                        "insights_view_ids"))
+                .orElse(Set.of());
+        log.info("Finding pinned insights views for project '{}' in workspace '{}'", projectId, workspaceId);
+
+        var pinnedViews = service.findPinned(projectId, ids);
+
+        log.info("Found '{}' pinned and '{}' default insights views for project '{}' in workspace '{}'",
+                pinnedViews.pinned().size(), pinnedViews.defaults().size(), projectId, workspaceId);
+        return Response.ok(pinnedViews).build();
+    }
+
+    @GET
     @Path("/{insightsViewId}")
     @Operation(operationId = "getInsightsViewById", summary = "Get insights view by id", description = "Get insights view by id", responses = {
             @ApiResponse(responseCode = "200", description = "Insights view resource", content = @Content(schema = @Schema(implementation = Dashboard.class))),
@@ -116,7 +148,8 @@ public class InsightsViewsResource {
 
     @GET
     @Operation(operationId = "findInsightsViews", summary = "Find insights views", description = "Find insights views in a workspace", responses = {
-            @ApiResponse(responseCode = "200", description = "Insights view page", content = @Content(schema = @Schema(implementation = DashboardPage.class)))
+            @ApiResponse(responseCode = "200", description = "Insights view page", content = @Content(schema = @Schema(implementation = DashboardPage.class))),
+            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions(WorkspaceUserPermission.DASHBOARD_VIEW)
     @JsonView(Dashboard.View.Public.class)
@@ -125,18 +158,27 @@ public class InsightsViewsResource {
             @QueryParam("size") @Min(1) @DefaultValue("10") int size,
             @QueryParam("name") @Schema(description = "Filter insights views by name (partial match, case insensitive)") String name,
             @QueryParam("project_id") UUID projectId,
+            @QueryParam("insights_view_ids") @Schema(description = "Filter insights views by a JSON array of ids, at most "
+                    + DashboardService.FIND_IDS_MAX_SIZE
+                    + ". An empty array returns no insights views; omit it to skip the filter") String idsQueryParam,
             @QueryParam("sorting") String sorting,
             @QueryParam("filters") String filters) {
 
         String workspaceId = requestContext.get().getWorkspaceId();
         List<SortingField> sortingFields = sortingFactory.newSorting(sorting);
         var dashboardFilters = filtersFactory.newFilters(filters, DashboardFilter.LIST_TYPE_REFERENCE);
+        var ids = Optional.ofNullable(idsQueryParam)
+                .filter(param -> !param.isBlank())
+                .map(param -> ParamsValidator.getIds(param, DashboardService.FIND_IDS_MAX_SIZE,
+                        "insights_view_ids"))
+                .orElse(null);
 
-        log.info("Finding insights views in workspace '{}', page '{}', size '{}', name '{}', sorting '{}'",
-                workspaceId, page, size, name, sorting);
+        log.info(
+                "Finding insights views in workspace '{}', page '{}', size '{}', name '{}', project_id '{}', ids '{}', sorting '{}'",
+                workspaceId, page, size, name, projectId, ids, sorting);
 
-        DashboardPage dashboardPage = service.find(page, size, name, projectId, sortingFields, dashboardFilters,
-                DashboardScope.INSIGHTS);
+        DashboardPage dashboardPage = service.find(page, size, name, projectId, ids, sortingFields,
+                dashboardFilters, DashboardScope.INSIGHTS);
 
         log.info("Found '{}' insights views in workspace '{}'", dashboardPage.total(), workspaceId);
 
@@ -169,7 +211,7 @@ public class InsightsViewsResource {
 
     @POST
     @Path("/{insightsViewId}/widgets/{widgetId}/query")
-    @Operation(operationId = "runInsightsViewWidgetQuery", summary = "Run a saved widget query", description = "Runs the query saved on an Ollie chart widget of this insights view over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.", responses = {
+    @Operation(operationId = "runInsightsViewWidgetQuery", summary = "Run a saved widget query", description = "Runs the query saved on an Ollie chart widget of this insights view, or the query of the given input of the view version a view widget pins, over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.", responses = {
             @ApiResponse(responseCode = "200", description = "Query results", content = @Content(schema = @Schema(implementation = AnalyticsQueryResponse.class))),
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Insights view not found, or the widget has no dashboard saved query"),
@@ -179,7 +221,6 @@ public class InsightsViewsResource {
     })
     // The rows are project data, so this is gated like the endpoints behind the built-in charts.
     @RequiredPermissions({WorkspaceUserPermission.DASHBOARD_VIEW, WorkspaceUserPermission.PROJECT_DATA_VIEW})
-    @RateLimited(value = "dashboardWidgetQueries:{workspaceId}", shouldAffectWorkspaceLimit = false, shouldAffectUserGeneralLimit = false)
     public Response runWidgetQuery(
             @PathParam("insightsViewId") UUID id,
             @PathParam("widgetId") String widgetId,

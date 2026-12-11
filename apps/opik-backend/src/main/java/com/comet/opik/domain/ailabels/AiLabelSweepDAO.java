@@ -1,5 +1,6 @@
 package com.comet.opik.domain.ailabels;
 
+import com.comet.opik.api.Source;
 import com.comet.opik.infrastructure.AiLabelsConfig;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.Result;
@@ -63,11 +64,16 @@ class AiLabelSweepDAO {
     record WorkspaceHealth(@NonNull String workspaceId, long unsettled, long unsettledPastSlo) {
     }
 
+    /** The renderer version that first shrinks arrays, and so fits traces that earlier versions left over budget. */
+    static final int RENDER_OVER_BUDGET_FIXED_IN = 2;
+
     // The latest version of each trace in the horizon; created_at is the only time filter and its minmax index does the
     // narrowing. Open traces carry the epoch end_time, not NULL.
+    // Only traces a user logged are eligible (sdk, or unknown from before sources), as Logs and Topics count them. The
+    // rest are the app's own calls, such as online evaluation judges, and their summaries restate our prompts.
     private static final String CANDIDATE_CTES = """
             WITH latest_traces AS (
-                SELECT workspace_id, project_id, id, created_at, end_time, last_updated_at, is_deleted
+                SELECT workspace_id, project_id, id, created_at, end_time, last_updated_at, is_deleted, source
                 FROM traces
                 WHERE workspace_id IN :workspace_ids
                 AND created_at >= now64(6) - toIntervalSecond(:horizon_seconds)
@@ -78,12 +84,13 @@ class AiLabelSweepDAO {
                 SELECT workspace_id, project_id, id, created_at
                 FROM latest_traces
                 WHERE is_deleted = 0
+                AND source IN :logging_sources
                 AND end_time > toDateTime64(0, 6)
                 AND last_updated_at \\< now64(6) - toIntervalSecond(:quiet_seconds)
             ),
             latest_status AS (
-                SELECT workspace_id, project_id, trace_id, task, trace_created_at, task_version, status, retryable, attempt,
-                    updated_at
+                SELECT workspace_id, project_id, trace_id, task, trace_created_at, task_version, renderer_version, status,
+                    retryable, attempt, error_code, updated_at
                 FROM ai_label_status
                 WHERE workspace_id IN :workspace_ids
                 AND task IN :task_names
@@ -92,10 +99,13 @@ class AiLabelSweepDAO {
                 LIMIT 1 BY workspace_id, project_id, task, trace_id
             ),
             judged AS (
-                SELECT workspace_id, project_id, trace_id, task, attempt,
+                SELECT workspace_id, project_id, trace_id, task,
                     task_version >= <required_status> AS is_current,
-                    is_current AND (
-                        status = 'done'
+                    status = 'failed' AND error_code = :render_over_budget
+                        AND renderer_version \\< :render_over_budget_fixed_in AS rerender,
+                    if(rerender, 0, attempt) AS attempts_made,
+                    is_current AND NOT rerender AND (
+                        status IN ('done', 'skipped')
                         OR (status = 'failed' AND (NOT retryable OR attempt >= :max_attempts))
                         OR (status = 'failed' AND retryable AND updated_at > now64(6) - toIntervalSecond(:retry_delay_seconds))
                     ) AS settled
@@ -105,7 +115,7 @@ class AiLabelSweepDAO {
                 SELECT workspace_id, project_id, trace_id,
                     groupArrayIf(task, settled) AS settled_tasks,
                     -- As pairs: two separate groupArrays aren't guaranteed to come back in the same order.
-                    groupArrayIf((task, attempt), is_current AND NOT settled) AS retries
+                    groupArrayIf((task, attempts_made), is_current AND NOT settled) AS retries
                 FROM judged
                 GROUP BY workspace_id, project_id, trace_id
             ),
@@ -127,6 +137,8 @@ class AiLabelSweepDAO {
             """;
 
     // A task version older than required is never settled, but its attempts belong to the old version, so they reset.
+    // Likewise a trace over the render budget under a renderer before RENDER_OVER_BUDGET_FIXED_IN, which fits more:
+    // it starts over at attempt 1. Later renderer versions don't change what fits, so they don't re-sweep these.
     // Newest first (ids are UUIDv7), so under overload the newest traces are labeled and the oldest age out of H. Traces
     // in flight are left out here, before the LIMIT: the newest C would otherwise be exactly the ones in flight.
     private static final String SWEEP = CANDIDATE_CTES + """
@@ -150,14 +162,14 @@ class AiLabelSweepDAO {
     private static final String NEVER_ENDED = """
             SELECT count() AS never_ended
             FROM (
-                SELECT end_time, is_deleted
+                SELECT end_time, is_deleted, source
                 FROM traces
                 WHERE workspace_id IN :workspace_ids
                 AND created_at >= now64(6) - toIntervalSecond(:horizon_seconds)
                 ORDER BY workspace_id, project_id, id, last_updated_at DESC
                 LIMIT 1 BY workspace_id, project_id, id
             )
-            WHERE is_deleted = 0 AND end_time = toDateTime64(0, 6)
+            WHERE is_deleted = 0 AND source IN :logging_sources AND end_time = toDateTime64(0, 6)
             """ + SETTINGS;
 
     private final @NonNull ConnectionFactory connectionFactory;
@@ -197,6 +209,7 @@ class AiLabelSweepDAO {
         return Mono.from(connectionFactory.create())
                 .flatMapMany(connection -> connection.createStatement(template)
                         .bind("workspace_ids", workspaceIds.toArray(String[]::new))
+                        .bind("logging_sources", Source.loggingSourceDbValues())
                         .bind("horizon_seconds", config.getHorizon().toSeconds())
                         .execute())
                 .flatMap(result -> result.map((row, metadata) -> row.get("never_ended", Long.class)))
@@ -215,10 +228,13 @@ class AiLabelSweepDAO {
                     var statement = connection.createStatement(template)
                             .bind("workspace_ids", workspaceIds.toArray(String[]::new))
                             .bind("task_names", tasks.stream().map(SweepTask::name).toArray(String[]::new))
+                            .bind("logging_sources", Source.loggingSourceDbValues())
                             .bind("horizon_seconds", config.getHorizon().toSeconds())
                             .bind("quiet_seconds", config.getQuietPeriod().toSeconds())
                             .bind("max_attempts", config.getRetry().getMaxAttempts())
-                            .bind("retry_delay_seconds", config.getRetry().getDelay().toSeconds());
+                            .bind("retry_delay_seconds", config.getRetry().getDelay().toSeconds())
+                            .bind("render_over_budget", AiLabelsTickService.RENDER_OVER_BUDGET)
+                            .bind("render_over_budget_fixed_in", RENDER_OVER_BUDGET_FIXED_IN);
                     bindTasks(statement, tasks);
                     extraBinds.accept(statement);
                     return statement.execute();

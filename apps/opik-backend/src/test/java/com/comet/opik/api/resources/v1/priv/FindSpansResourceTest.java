@@ -7,6 +7,7 @@ import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.SpanSearchStreamRequest;
 import com.comet.opik.api.SpanUpdate;
+import com.comet.opik.api.Trace;
 import com.comet.opik.api.filter.Field;
 import com.comet.opik.api.filter.FieldType;
 import com.comet.opik.api.filter.Operator;
@@ -26,6 +27,7 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.TestWorkspace;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
+import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.resources.utils.spans.SpanAssertions;
 import com.comet.opik.api.resources.utils.spans.SpanPageTestAssertion;
 import com.comet.opik.api.resources.utils.spans.SpanStreamTestAssertion;
@@ -171,6 +173,7 @@ class FindSpansResourceTest {
     private String baseURI;
     private ClientSupport client;
     private SpanResourceClient spanResourceClient;
+    private TraceResourceClient traceResourceClient;
     private IdGenerator idGenerator;
 
     @BeforeAll
@@ -183,6 +186,7 @@ class FindSpansResourceTest {
         mockTargetWorkspace(API_KEY, TEST_WORKSPACE, WORKSPACE_ID);
 
         this.spanResourceClient = new SpanResourceClient(this.client, baseURI);
+        this.traceResourceClient = new TraceResourceClient(this.client, baseURI);
         this.idGenerator = idGenerator;
     }
 
@@ -520,7 +524,7 @@ class FindSpansResourceTest {
                                                         : FilterTestUtils.getKey(filter.getKey()))
                                                 .value(FilterTestUtils.getInvalidValue(filter.getKey()))
                                                 .build());
-                                case ERROR_CONTAINER -> Stream.of();
+                                case ERROR_CONTAINER, EXISTENCE -> Stream.of();
                                 case LIST, ENUM -> {
                                     // For LIST, ENUM fields, skip invalid value tests for NO_VALUE_OPERATORS
                                     // because these operators don't care about the value
@@ -1586,6 +1590,96 @@ class FindSpansResourceTest {
                     values.all(), filters, Map.of());
         }
 
+        private Stream<Arguments> whenFilterByTraceExistence__thenReturnSpansFiltered() {
+            return getFilterTestArguments()
+                    .flatMap(arguments -> Stream.of(Operator.IS_EMPTY, Operator.IS_NOT_EMPTY)
+                            .flatMap(operator -> Stream.of(true, false)
+                                    .flatMap(withFromTime -> Stream.of(true, false)
+                                            .map(withToTime -> Arguments.of(arguments.get()[0], arguments.get()[1],
+                                                    operator, withFromTime, withToTime)))));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void whenFilterByTraceExistence__thenReturnSpansFiltered(String endpoint, SpanPageTestAssertion testAssertion,
+                Operator operator, boolean withFromTime, boolean withToTime) {
+            String workspaceName = UUID.randomUUID().toString();
+            String workspaceId = UUID.randomUUID().toString();
+            String apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(20);
+            var otherProjectName = RandomStringUtils.secure().nextAlphanumeric(20);
+            var fromTime = Instant.now().minus(1, ChronoUnit.HOURS);
+
+            var traceInProject = podamFactory.manufacturePojo(Trace.class).toBuilder()
+                    .id(generator.generate())
+                    .projectId(null)
+                    .projectName(projectName)
+                    .build();
+            var traceInOtherProject = podamFactory.manufacturePojo(Trace.class).toBuilder()
+                    .id(generator.generate())
+                    .projectId(null)
+                    .projectName(otherProjectName)
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(traceInProject, traceInOtherProject), apiKey,
+                    workspaceName);
+
+            // A trace with the same id in another workspace must not count as this span's trace
+            var otherWorkspaceName = UUID.randomUUID().toString();
+            var otherApiKey = UUID.randomUUID().toString();
+            mockTargetWorkspace(otherApiKey, otherWorkspaceName, UUID.randomUUID().toString());
+            var orphanTraceIds = List.of(generator.generate(), generator.generate(), generator.generate());
+            var traceInOtherWorkspace = podamFactory.manufacturePojo(Trace.class).toBuilder()
+                    .id(orphanTraceIds.getLast())
+                    .projectId(null)
+                    .projectName(projectName)
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(traceInOtherWorkspace), otherApiKey, otherWorkspaceName);
+
+            var spansWithTrace = Stream.of(traceInProject.id(), traceInProject.id(), traceInOtherProject.id())
+                    .map(traceId -> podamFactory.manufacturePojo(Span.class).toBuilder()
+                            .projectId(null)
+                            .projectName(projectName)
+                            .traceId(traceId)
+                            .feedbackScores(null)
+                            .totalEstimatedCost(null)
+                            .build())
+                    .toList();
+            var orphanSpans = orphanTraceIds.stream()
+                    .map(traceId -> podamFactory.manufacturePojo(Span.class).toBuilder()
+                            .projectId(null)
+                            .projectName(projectName)
+                            .traceId(traceId)
+                            .feedbackScores(null)
+                            .totalEstimatedCost(null)
+                            .build())
+                    .toList();
+            var spans = Stream.concat(spansWithTrace.stream(), orphanSpans.stream()).toList();
+            spanResourceClient.batchCreateSpans(spans, apiKey, workspaceName);
+
+            var expectedSpans = (operator == Operator.IS_EMPTY ? orphanSpans : spansWithTrace).reversed();
+            var unexpectedSpans = operator == Operator.IS_EMPTY ? spansWithTrace : orphanSpans;
+            var filters = List.of(SpanFilter.builder()
+                    .field(SpanField.TRACE)
+                    .operator(operator)
+                    .value("")
+                    .build());
+            Map<String, String> queryParams = new HashMap<>();
+            if (withFromTime) {
+                queryParams.put("from_time", fromTime.toString());
+            }
+            if (withToTime) {
+                queryParams.put("to_time", Instant.now().plus(1, ChronoUnit.HOURS).toString());
+            }
+
+            var values = testAssertion.transformTestParams(spans, expectedSpans, unexpectedSpans);
+
+            testAssertion.runTestAndAssert(projectName, null, apiKey, workspaceName, values.expected(),
+                    values.unexpected(), values.all(), filters, queryParams);
+        }
+
         @ParameterizedTest
         @MethodSource("getFilterTestArguments")
         void whenFilterTraceIdEqual__thenReturnSpansFiltered(String endpoint, SpanPageTestAssertion testAssertion) {
@@ -2352,10 +2446,22 @@ class FindSpansResourceTest {
             assertThat(actualPage.total()).isZero();
         }
 
+        Stream<Arguments> whenFilterMetadataKeyNeedsQuoting__thenReturnSpansFiltered() {
+            return getFilterTestArguments().flatMap(args -> Stream.of(
+                    Arguments.of(args.get()[0], args.get()[1],
+                            "hidden_params.additional_headers.x-litellm-attempted-retries",
+                            (Function<String, Object>) value -> Map.of("hidden_params",
+                                    Map.of("additional_headers", Map.of("x-litellm-attempted-retries", value)))),
+                    Arguments.of(args.get()[0], args.get()[1], "8EyFfXPPA7",
+                            (Function<String, Object>) value -> Map.of("8EyFfXPPA7", value)),
+                    Arguments.of(args.get()[0], args.get()[1], "parent.1_000",
+                            (Function<String, Object>) value -> Map.of("parent", Map.of("1_000", value)))));
+        }
+
         @ParameterizedTest
-        @MethodSource("getFilterTestArguments")
-        void whenFilterMetadataKeyHasSpecialCharacters__thenReturnSpansFiltered(String endpoint,
-                SpanPageTestAssertion testAssertion) {
+        @MethodSource
+        void whenFilterMetadataKeyNeedsQuoting__thenReturnSpansFiltered(String endpoint,
+                SpanPageTestAssertion testAssertion, String key, Function<String, Object> metadataWithValue) {
 
             String workspaceName = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
@@ -2364,20 +2470,20 @@ class FindSpansResourceTest {
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
 
             var projectName = generator.generate().toString();
+
+            var value = RandomStringUtils.secure().nextAlphanumeric(10);
             var spans = PodamFactoryUtils.manufacturePojoList(podamFactory, Span.class)
                     .stream()
                     .map(span -> span.toBuilder()
                             .projectId(null)
                             .projectName(projectName)
-                            .metadata(JsonUtils.getJsonNodeFromString(
-                                    "{\"hidden_params\":{\"additional_headers\":{\"x-litellm-attempted-retries\":\"0\"}}}"))
+                            .metadata(JsonUtils.valueToTree(metadataWithValue.apply("other-" + value)))
                             .feedbackScores(null)
                             .totalEstimatedCost(null)
                             .build())
                     .collect(toCollection(ArrayList::new));
             spans.set(0, spans.getFirst().toBuilder()
-                    .metadata(JsonUtils.getJsonNodeFromString(
-                            "{\"hidden_params\":{\"additional_headers\":{\"x-litellm-attempted-retries\":\"3\"}}}"))
+                    .metadata(JsonUtils.valueToTree(metadataWithValue.apply(value)))
                     .build());
 
             spanResourceClient.batchCreateSpans(spans, apiKey, workspaceName);
@@ -2392,8 +2498,8 @@ class FindSpansResourceTest {
             var filters = List.of(SpanFilter.builder()
                     .field(SpanField.METADATA)
                     .operator(Operator.EQUAL)
-                    .key("hidden_params.additional_headers.x-litellm-attempted-retries")
-                    .value("3")
+                    .key(key)
+                    .value(value)
                     .build());
 
             var values = testAssertion.transformTestParams(spans, expectedSpans, unexpectedSpans);

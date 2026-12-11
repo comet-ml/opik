@@ -15,44 +15,66 @@ spec:
   {{- end }}
   configuration:
     users:
-      {{- if .Values.clickhouse.adminUser.useSecret.enabled }}
-      {{ .Values.clickhouse.adminUser.username }}/k8s_secret_password: {{ include "opik.name" .}}-{{ .Values.clickhouse.adminUser.secretname }}/{{ .Values.clickhouse.adminUser.password_key }}
-      {{- else }}
-      {{ .Values.clickhouse.adminUser.username }}/password: {{ .Values.clickhouse.adminUser.password }}
+      {{- $admin := .Values.clickhouse.adminUser }}
+      {{- $user := dict "context" $ "name" $admin.username "password" $admin.password "settings" (dict "access_management" 1) "networks" (list "127.0.0.1/32" "0.0.0.0/0") }}
+      {{- if $admin.useSecret.enabled }}
+      {{- $_ := set $user "secret" $admin }}
       {{- end }}
-      {{ .Values.clickhouse.adminUser.username }}/access_management: 1
-      {{ .Values.clickhouse.adminUser.username }}/networks/ip:
-        - '127.0.0.1/32'
-        - '0.0.0.0/0'
+      {{- include "opik.clickhouse.user" $user | trim | nindent 6 }}
       {{- if and .Values.clickhouse.monitoring.enabled .Values.clickhouse.monitoring.username }}
-      {{- if and .Values.clickhouse.monitoring.useSecret .Values.clickhouse.monitoring.useSecret.enabled }}
-      {{ .Values.clickhouse.monitoring.username }}/k8s_secret_password: {{ include "opik.name" .}}-{{ .Values.clickhouse.monitoring.secretname }}/{{ .Values.clickhouse.monitoring.password_key }}
-      {{- else if .Values.clickhouse.monitoring.password }}
-      {{ .Values.clickhouse.monitoring.username }}/password: {{ .Values.clickhouse.monitoring.password }}
+      {{- $mon := .Values.clickhouse.monitoring }}
+      {{- $user := dict "context" $ "what" "clickhouse.monitoring" "role" "monitoring" "name" $mon.username "profile" $mon.username "networks" $mon.networks }}
+      {{- $_ := set $user "grants" (concat ($mon.grants | default list) ($mon.additionalGrants | default list)) }}
+      {{- if and $mon.useSecret $mon.useSecret.enabled }}
+      {{- $_ := set $user "secret" $mon }}
+      {{- else if $mon.password }}
+      {{- $_ := set $user "password" $mon.password }}
       {{- end }}
-      {{ .Values.clickhouse.monitoring.username }}/networks/ip:
-        - '0.0.0.0/0'
+      {{- include "opik.clickhouse.user" $user | trim | nindent 6 }}
+      {{- end }}
+      {{- /* Also read by the clickhouse-backup sidecar's env below. */}}
+      {{- $backupUser := dict }}
+      {{- if include "opik.clickhouse.backupUser.enabled" . }}
+      {{- $bu := .Values.clickhouse.backupServer.dedicatedUser }}
+      {{- $extraGrants := list }}
+      {{- /* The values clickhouse-backup's env parsing reads as true. */}}
+      {{- if has (toString (index (.Values.clickhouse.backupServer.env | default dict) "API_CREATE_INTEGRATION_TABLES")) (list "1" "t" "T" "true" "TRUE" "True") }}
+      {{- $extraGrants = concat $extraGrants ($bu.integrationTablesGrants | default list) }}
+      {{- end }}
+      {{- if .Values.clickhouse.backup.restore.createJob }}
+      {{- $extraGrants = concat $extraGrants ($bu.restoreGrants | default list) }}
+      {{- end }}
+      {{- $backupUser = dict "context" $ "what" "clickhouse.backupServer.dedicatedUser" "role" "backup" "name" $bu.username "password" $bu.password "networks" $bu.networks }}
+      {{- $_ := set $backupUser "grants" (concat ($bu.grants | default list) ($bu.additionalGrants | default list)) }}
+      {{- $_ := set $backupUser "extraGrants" $extraGrants }}
+      {{- if $admin.useSecret.enabled }}
+      {{- $_ := set $backupUser "secret" (include "opik.clickhouse.adminSecretRef" (dict "user" $bu "context" $) | fromYaml) }}
+      {{- end }}
+      {{- include "opik.clickhouse.user" $backupUser | trim | nindent 6 }}
       {{- end }}
       {{- range .Values.clickhouse.additionalUsers }}
-      {{- if $.Values.clickhouse.adminUser.useSecret.enabled }}
-      {{ .username }}/k8s_secret_password: {{ include "opik.name" $ }}-{{ .secretname | default $.Values.clickhouse.adminUser.secretname }}/{{ .password_key | default (printf "%s_pass" .username) }}
-      {{- else }}
-      {{ .username }}/password: {{ .password }}
+      {{- $user := dict "context" $ "name" .username "password" (.password | default nil) "profile" .profile "networks" (.networks | default (list "0.0.0.0/0")) }}
+      {{- if $admin.useSecret.enabled }}
+      {{- $_ := set $user "secret" (include "opik.clickhouse.adminSecretRef" (dict "user" . "context" $) | fromYaml) }}
       {{- end }}
-      {{- if .profile }}
-      {{ .username }}/profile: {{ .profile }}
-      {{- end }}
-      {{ .username }}/networks/ip:
-      {{- if .networks }}
-        {{- toYaml .networks | nindent 8 }}
-      {{- else }}
-        - '0.0.0.0/0'
-      {{- end }}
+      {{- include "opik.clickhouse.user" $user | trim | nindent 6 }}
       {{- end }}
     {{- if or .Values.clickhouse.additionalProfiles (and .Values.clickhouse.monitoring.enabled .Values.clickhouse.monitoring.username) }}
     profiles:
       {{- if and .Values.clickhouse.monitoring.enabled .Values.clickhouse.monitoring.username }}
-      {{ .Values.clickhouse.monitoring.username }}/readonly: 1
+      {{- $mon := .Values.clickhouse.monitoring }}
+      {{- range $key, $value := $mon.settings }}
+      {{- if hasKey ($mon.limits | default dict) $key }}
+      {{- fail (printf "clickhouse.monitoring: %s is set in both settings and limits; keep it in limits" $key) }}
+      {{- end }}
+      {{ $mon.username }}/{{ $key }}: {{ $value }}
+      {{- end }}
+      {{- /* min 1 because 0 means unlimited; int64 stops Helm printing 2.5e+11 */}}
+      {{- range $key, $value := $mon.limits }}
+      {{ $mon.username }}/{{ $key }}: {{ $value | int64 }}
+      {{ $mon.username }}/constraints/{{ $key }}/min: 1
+      {{ $mon.username }}/constraints/{{ $key }}/max: {{ $value | int64 }}
+      {{- end }}
       {{- end }}
       {{- range .Values.clickhouse.additionalProfiles }}
       {{- $profileName := .name }}
@@ -95,6 +117,10 @@ spec:
     {{- end }}
     clusters:
       - name: cluster
+        {{- with .Values.clickhouse.clusterSecret }}
+        secret:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         layout:
           shardsCount: {{ .Values.clickhouse.shardsCount }}
           replicasCount: {{ .Values.clickhouse.replicasCount }}
@@ -194,11 +220,24 @@ spec:
             securityContext:
               {{- toYaml . | nindent 14 }}
             {{- end }}
-            {{- with .Values.clickhouse.backupServer.env }}
+            {{- if or .Values.clickhouse.backupServer.env $backupUser }}
             env:
-            {{-   range $name, $value := . }}
+            {{-   range $name, $value := .Values.clickhouse.backupServer.env }}
             - name: {{ $name }}
               value: {{ $value | quote }}
+            {{-   end }}
+            {{-   if $backupUser }}
+            - name: CLICKHOUSE_USERNAME
+              value: {{ $backupUser.name | quote }}
+            - name: CLICKHOUSE_PASSWORD
+            {{-     with $backupUser.secret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "opik.name" $ }}-{{ .secretname }}
+                  key: {{ .password_key }}
+            {{-     else }}
+              value: {{ $backupUser.password | quote }}
+            {{-     end }}
             {{-   end }}
             {{- end }}
             {{- with .Values.clickhouse.backupServer.envFrom }}

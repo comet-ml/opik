@@ -11,8 +11,6 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
-import lombok.ToString;
-import org.apache.commons.lang3.StringUtils;
 
 import java.util.concurrent.TimeUnit;
 
@@ -29,9 +27,6 @@ public class AiLabelsConfig {
     /** Optional directory of task YAML, loaded instead of the classpath tasks, so prompts can live outside the repo. */
     @JsonProperty
     private String tasksDir;
-
-    @Valid @NotNull @JsonProperty
-    private InferenceConfig inference = new InferenceConfig();
 
     /**
      * Global in-flight work: the cost of every submitted, not yet loaded, item (see {@link #perCallBytes} and
@@ -161,6 +156,14 @@ public class AiLabelsConfig {
     @MinDuration(value = 1, unit = TimeUnit.SECONDS)
     private Duration renderMaxExecutionTime = Duration.seconds(20);
 
+    /**
+     * Each render query's {@code max_memory_usage} on the shared ClickHouse. A read of one row reads its whole granule,
+     * and a merge can pack many wide rows into one granule well past {@code index_granularity_bytes}. A column read
+     * allocates in powers of two, so a granule just over 2 GiB needs a 4 GiB block on top of what is already held.
+     */
+    @JsonProperty
+    @Min(1) @Max(64L * 1024 * 1024 * 1024) private long renderMaxMemoryUsage;
+
     /** A trace or span field larger than this is replaced whole in SQL, before it reaches the JVM. */
     @JsonProperty
     @Min(1) private long maxFieldBytes = 1024L * 1024;
@@ -170,13 +173,6 @@ public class AiLabelsConfig {
 
     @Valid @NotNull @JsonProperty
     private SweepConfig sweep = new SweepConfig();
-
-    @JsonIgnore
-    @AssertTrue(message = "aiLabels.inference.url (AI_LABELS_INFERENCE_URL) and aiLabels.inference.credential (AI_LABELS_INFERENCE_CREDENTIAL) must be set when aiLabels.enabled (AI_LABELS_ENABLED) is true")
-    public boolean isInferenceConfigured() {
-        return !enabled || (inference != null && StringUtils.isNotBlank(inference.getUrl())
-                && StringUtils.isNotBlank(inference.getCredential()));
-    }
 
     @JsonIgnore
     @AssertTrue(message = "aiLabels.tickBudget must be shorter than aiLabels.tickInterval") public boolean isTickBudgetValid() {
@@ -199,39 +195,6 @@ public class AiLabelsConfig {
     @AssertTrue(message = "aiLabels.renderMaxExecutionTime must not be longer than aiLabels.tickBudget") public boolean isRenderMaxExecutionTimeValid() {
         return renderMaxExecutionTime == null || tickBudget == null
                 || renderMaxExecutionTime.toMilliseconds() <= tickBudget.toMilliseconds();
-    }
-
-    @Data
-    public static class InferenceConfig {
-
-        @JsonProperty
-        private String url;
-
-        @ToString.Exclude
-        @JsonProperty
-        private String credential;
-
-        @NotNull @JsonProperty
-        @MinDuration(value = 100, unit = TimeUnit.MILLISECONDS)
-        private Duration connectTimeout = Duration.seconds(5);
-
-        @NotNull @JsonProperty
-        @MinDuration(value = 100, unit = TimeUnit.MILLISECONDS)
-        private Duration readTimeout = Duration.seconds(30);
-
-        /** Synchronous decide calls in flight from this instance, on a client of their own. */
-        @JsonProperty
-        @Min(1) private int maxConcurrentDecides = 256;
-
-        /** How long an idle connection for decide calls is kept for reuse; 0 closes each one after a single call. */
-        @NotNull @JsonProperty
-        @MinDuration(value = 0, unit = TimeUnit.MILLISECONDS)
-        private Duration decideKeepAlive = Duration.seconds(30);
-
-        /** Longest a connection for decide calls is reused, so calls move to new upstream instances after a rollout. */
-        @NotNull @JsonProperty
-        @MinDuration(value = 1, unit = TimeUnit.SECONDS)
-        private Duration decideTimeToLive = Duration.minutes(5);
     }
 
     @Data

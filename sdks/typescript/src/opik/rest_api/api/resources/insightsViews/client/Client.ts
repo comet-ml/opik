@@ -32,6 +32,8 @@ export class InsightsViewsClient {
      * @param {OpikApi.FindInsightsViewsRequest} request
      * @param {InsightsViewsClient.RequestOptions} requestOptions - Request-specific configuration.
      *
+     * @throws {@link OpikApi.BadRequestError}
+     *
      * @example
      *     await client.insightsViews.findInsightsViews()
      */
@@ -46,12 +48,13 @@ export class InsightsViewsClient {
         request: OpikApi.FindInsightsViewsRequest = {},
         requestOptions?: InsightsViewsClient.RequestOptions,
     ): Promise<core.WithRawResponse<OpikApi.DashboardPagePublic>> {
-        const { page, size, name, projectId, sorting, filters } = request;
+        const { page, size, name, projectId, insightsViewIds, sorting, filters } = request;
         const _queryParams: Record<string, unknown> = {
             page,
             size,
             name,
             project_id: projectId,
+            insights_view_ids: insightsViewIds,
             sorting,
             filters,
         };
@@ -93,11 +96,16 @@ export class InsightsViewsClient {
         }
 
         if (_response.error.reason === "status-code") {
-            throw new errors.OpikApiError({
-                statusCode: _response.error.statusCode,
-                body: _response.error.body,
-                rawResponse: _response.rawResponse,
-            });
+            switch (_response.error.statusCode) {
+                case 400:
+                    throw new OpikApi.BadRequestError(_response.error.body, _response.rawResponse);
+                default:
+                    throw new errors.OpikApiError({
+                        statusCode: _response.error.statusCode,
+                        body: _response.error.body,
+                        rawResponse: _response.rawResponse,
+                    });
+            }
         }
 
         return handleNonStatusCodeError(_response.error, _response.rawResponse, "GET", "/v1/private/insights-views");
@@ -342,7 +350,6 @@ export class InsightsViewsClient {
      * @param {InsightsViewsClient.RequestOptions} requestOptions - Request-specific configuration.
      *
      * @throws {@link OpikApi.NotFoundError}
-     * @throws {@link OpikApi.ConflictError}
      *
      * @example
      *     await client.insightsViews.updateInsightsView("insightsViewId", {
@@ -410,8 +417,6 @@ export class InsightsViewsClient {
             switch (_response.error.statusCode) {
                 case 404:
                     throw new OpikApi.NotFoundError(_response.error.body, _response.rawResponse);
-                case 409:
-                    throw new OpikApi.ConflictError(_response.error.body, _response.rawResponse);
                 default:
                     throw new errors.OpikApiError({
                         statusCode: _response.error.statusCode,
@@ -502,7 +507,97 @@ export class InsightsViewsClient {
     }
 
     /**
-     * Runs the query saved on an Ollie chart widget of this insights view over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
+     * Find the requested insights views of a project and the project's default insights views. The first call for a project creates its default insights views
+     *
+     * @param {OpikApi.FindPinnedInsightsViewsRequest} request
+     * @param {InsightsViewsClient.RequestOptions} requestOptions - Request-specific configuration.
+     *
+     * @throws {@link OpikApi.BadRequestError}
+     * @throws {@link OpikApi.NotFoundError}
+     *
+     * @example
+     *     await client.insightsViews.findPinnedInsightsViews({
+     *         projectId: "project_id"
+     *     })
+     */
+    public findPinnedInsightsViews(
+        request: OpikApi.FindPinnedInsightsViewsRequest,
+        requestOptions?: InsightsViewsClient.RequestOptions,
+    ): core.HttpResponsePromise<OpikApi.PinnedInsightsViews> {
+        return core.HttpResponsePromise.fromPromise(this.__findPinnedInsightsViews(request, requestOptions));
+    }
+
+    private async __findPinnedInsightsViews(
+        request: OpikApi.FindPinnedInsightsViewsRequest,
+        requestOptions?: InsightsViewsClient.RequestOptions,
+    ): Promise<core.WithRawResponse<OpikApi.PinnedInsightsViews>> {
+        const { projectId, insightsViewIds } = request;
+        const _queryParams: Record<string, unknown> = {
+            project_id: projectId,
+            insights_view_ids: insightsViewIds,
+        };
+        const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
+            this._options?.headers,
+            mergeOnlyDefinedHeaders({
+                "Comet-Workspace": requestOptions?.workspaceName ?? this._options?.workspaceName,
+            }),
+            requestOptions?.headers,
+        );
+        const _response = await core.fetcher({
+            url: core.url.join(
+                (await core.Supplier.get(this._options.baseUrl)) ??
+                    (await core.Supplier.get(this._options.environment)) ??
+                    environments.OpikApiEnvironment.Default,
+                "v1/private/insights-views/pinned",
+            ),
+            method: "GET",
+            headers: _headers,
+            queryParameters: { ..._queryParams, ...requestOptions?.queryParams },
+            timeoutMs: (requestOptions?.timeoutInSeconds ?? this._options?.timeoutInSeconds ?? 60) * 1000,
+            maxRetries: requestOptions?.maxRetries ?? this._options?.maxRetries,
+            withCredentials: true,
+            abortSignal: requestOptions?.abortSignal,
+            fetchFn: this._options?.fetch,
+            logging: this._options.logging,
+        });
+        if (_response.ok) {
+            return {
+                data: serializers.PinnedInsightsViews.parseOrThrow(_response.body, {
+                    unrecognizedObjectKeys: "passthrough",
+                    allowUnrecognizedUnionMembers: true,
+                    allowUnrecognizedEnumValues: true,
+                    skipValidation: true,
+                    breadcrumbsPrefix: ["response"],
+                }),
+                rawResponse: _response.rawResponse,
+            };
+        }
+
+        if (_response.error.reason === "status-code") {
+            switch (_response.error.statusCode) {
+                case 400:
+                    throw new OpikApi.BadRequestError(_response.error.body, _response.rawResponse);
+                case 404:
+                    throw new OpikApi.NotFoundError(_response.error.body, _response.rawResponse);
+                default:
+                    throw new errors.OpikApiError({
+                        statusCode: _response.error.statusCode,
+                        body: _response.error.body,
+                        rawResponse: _response.rawResponse,
+                    });
+            }
+        }
+
+        return handleNonStatusCodeError(
+            _response.error,
+            _response.rawResponse,
+            "GET",
+            "/v1/private/insights-views/pinned",
+        );
+    }
+
+    /**
+     * Runs the query saved on an Ollie chart widget of this insights view, or the query of the given input of the view version a view widget pins, over the given date range and returns its rows. The query is read from the saved widget; the request carries no SQL. Returns 501 when Ollie or Custom Charts is not enabled for the workspace.
      *
      * @param {string} insightsViewId
      * @param {string} widgetId

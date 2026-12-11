@@ -6,23 +6,34 @@ import isNumber from "lodash/isNumber";
 import { formatCost, FormatCostOptions } from "@/lib/money";
 import CellWrapper from "@/shared/DataTableCells/CellWrapper";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
+import CostBreakdownHoverCard from "@/shared/CostBreakdown/CostBreakdownHoverCard";
+import { CostBreakdownTarget } from "@/shared/CostBreakdown/types";
 import { ExperimentItem, ExperimentsCompare } from "@/types/datasets";
 import { isAggregatedItem, getTrialAvgTooltip } from "@/lib/trials";
 import VerticallySplitCellWrapper, {
   SplitCellRenderContent,
 } from "@/shared/DataTableCells/VerticallySplitCellWrapper";
 
+type CostCustomMeta<TData> = {
+  costBreakdownTarget?: (row: TData) => CostBreakdownTarget;
+};
+
 const CostCell = <TData,>(context: CellContext<TData, string>) => {
   const value = context.getValue();
+  const { costBreakdownTarget } = (context.column.columnDef.meta?.custom ??
+    {}) as CostCustomMeta<TData>;
 
   return (
     <CellWrapper
       metadata={context.column.columnDef.meta}
       tableMetadata={context.table.options.meta}
     >
-      <TooltipWrapper content={formatCost(value, { modifier: "full" })}>
+      <CostBreakdownHoverCard
+        target={costBreakdownTarget?.(context.row.original)}
+        tooltip={formatCost(value, { modifier: "full" })}
+      >
         <span>{formatCost(value)}</span>
-      </TooltipWrapper>
+      </CostBreakdownHoverCard>
     </CellWrapper>
   );
 };
@@ -85,10 +96,11 @@ const CostAggregationCell = <TData,>(context: CellContext<TData, string>) => {
 
   const data = aggregationMap?.[rowId] ?? {};
   const rawValue = get(data, aggregationKey ?? "", undefined);
-  let value = "-";
+  let value = "";
 
   if (isNumber(rawValue)) {
-    value = dataFormatter(rawValue, {});
+    // formatCost reads a zero cost as "no value" and would print its "-" default
+    value = dataFormatter(rawValue, { noValue: "" });
   }
 
   return (
@@ -96,7 +108,7 @@ const CostAggregationCell = <TData,>(context: CellContext<TData, string>) => {
       metadata={context.column.columnDef.meta}
       tableMetadata={context.table.options.meta}
     >
-      {isNumber(rawValue) ? (
+      {isNumber(rawValue) && value ? (
         <TooltipWrapper content={formatCost(rawValue, { modifier: "full" })}>
           <span className="truncate text-light-slate">{value}</span>
         </TooltipWrapper>

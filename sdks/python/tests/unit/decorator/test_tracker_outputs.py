@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import dataclasses
 import functools
 import gc
@@ -734,20 +735,21 @@ def test_track__single_generator_function_tracked__consumer_stops_early__span_en
     assert_equal(_expected_generator_trace("yielded-1"), fake_backend.trace_trees[0])
 
 
-def test_track__single_generator_function_tracked__closed_explicitly__span_ended_with_what_was_yielded(
+def test_track__single_generator_function_tracked__closed_explicitly__result_preserved_and_span_ended(
     fake_backend,
 ):
-    # `close()` is what the interpreter calls on a dropped generator, and what
-    # `contextlib.closing` calls; it must end the span the same way.
-    @tracker.track
     def f(x):
-        values = ["yielded-1", " yielded-2", " yielded-3"]
-        for value in values:
-            yield value
+        try:
+            yield "yielded-1"
+        except GeneratorExit:
+            return "close-result"
 
-    generator = f("generator-input")
-    next(iter(generator))
-    generator.close()
+    native_generator = f("generator-input")
+    tracked_generator = tracker.track(f)("generator-input")
+    assert next(native_generator) == next(tracked_generator) == "yielded-1"
+
+    # The native generator returns a value from close() starting in Python 3.13.
+    assert tracked_generator.close() == native_generator.close()
 
     tracker.flush_tracker()
 
@@ -2269,6 +2271,88 @@ def test_track__span_updated_with_prompts__happy_flow(fake_backend):
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
 
 
+def test_track__span_updated_with_prompts_and_shared_metadata__prompts_not_linked_to_next_span(
+    fake_backend,
+):
+    prompts = [
+        prompt.Prompt.from_fern_prompt_version(
+            name="system_prompt",
+            prompt_version=rest_api.PromptVersionDetail(
+                template="You are a helpful assistant.",
+                commit="asdb123",
+                type=PromptType.MUSTACHE,
+            ),
+        ),
+    ]
+    shared_metadata = {"team": "search"}
+
+    @tracker.track
+    def f_with_prompt():
+        opik_context.update_current_span(metadata=shared_metadata, prompts=prompts)
+
+    @tracker.track
+    def f_without_prompt():
+        opik_context.update_current_span(metadata=shared_metadata)
+
+    @tracker.track
+    def f_outer():
+        f_with_prompt()
+        f_without_prompt()
+
+    f_outer()
+    tracker.flush_tracker()
+
+    expected_prompts = [p.__internal_api__to_info_dict__() for p in prompts]
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f_outer",
+        input={},
+        output=None,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f_outer",
+                input={},
+                output=None,
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                source="sdk",
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_with_prompt",
+                        input={},
+                        output=None,
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        metadata={"team": "search", "opik_prompts": expected_prompts},
+                        source="sdk",
+                    ),
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_without_prompt",
+                        input={},
+                        output=None,
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        metadata={"team": "search"},
+                        source="sdk",
+                    ),
+                ],
+            )
+        ],
+        source="sdk",
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+    assert shared_metadata == {"team": "search"}
+
+
 def test_track__trace_updated_with_prompts__happy_flow(fake_backend):
     prompts = [
         prompt.Prompt.from_fern_prompt_version(
@@ -2737,6 +2821,224 @@ async def test_track__async_generator_closed__underlying_generator_cleanup_runs(
     assert_equal(_expected_generator_trace("yielded-1"), fake_backend.trace_trees[0])
 
 
+def test_track__generator_closed_early_inside_tracked_consumer__cleanup_updates_generator_span(
+    fake_backend,
+):
+    # Closing runs the generator's `finally`, which must see the generator's span as
+    # current, as each `next()` does, not the span of the function closing it.
+    @tracker.track
+    def stream():
+        try:
+            yield "token"
+        finally:
+            opik_context.update_current_span(metadata={"stream_closed": True})
+
+    @tracker.track
+    def consumer():
+        generator = stream()
+        next(generator)
+        generator.close()
+
+    consumer()
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    consumer_span = fake_backend.trace_trees[0].spans[0]
+    stream_span = consumer_span.spans[0]
+    assert stream_span.name == "stream"
+    assert stream_span.metadata == {"stream_closed": True}
+    assert consumer_span.metadata is None
+
+
+@pytest.mark.asyncio
+async def test_track__async_generator_closed_early_inside_tracked_consumer__cleanup_updates_generator_span(
+    fake_backend,
+):
+    @tracker.track
+    async def stream():
+        try:
+            yield "token"
+        finally:
+            opik_context.update_current_span(metadata={"stream_closed": True})
+
+    @tracker.track
+    async def consumer():
+        generator = stream()
+        await generator.__anext__()
+        await generator.aclose()
+
+    await consumer()
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    consumer_span = fake_backend.trace_trees[0].spans[0]
+    stream_span = consumer_span.spans[0]
+    assert stream_span.name == "stream"
+    assert stream_span.metadata == {"stream_closed": True}
+    assert consumer_span.metadata is None
+
+
+def test_track__generator_exhausted_then_dropped_inside_tracked_consumer__consumer_span_kept_on_context(
+    fake_backend,
+):
+    # The span of an exhausted generator is already ended, so closing it must not
+    # push it back onto the context: popping an ended span would take the
+    # consumer's span with it, and later calls would lose their parent.
+    @tracker.track
+    def stream():
+        yield "token"
+
+    @tracker.track
+    def after_stream():
+        return "after-output"
+
+    @tracker.track
+    def consumer():
+        for _ in stream():
+            pass
+        after_stream()
+
+    consumer()
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+    assert [span.name for span in trace_tree.spans] == ["consumer"]
+    assert [span.name for span in trace_tree.spans[0].spans] == [
+        "stream",
+        "after_stream",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_track__async_generator_exhausted_then_closed_inside_tracked_consumer__consumer_span_kept_on_context(
+    fake_backend,
+):
+    @tracker.track
+    async def stream():
+        yield "token"
+
+    @tracker.track
+    async def after_stream():
+        return "after-output"
+
+    @tracker.track
+    async def consumer():
+        generator = stream()
+        async for _ in generator:
+            pass
+        await generator.aclose()
+        await after_stream()
+
+    await consumer()
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+    assert [span.name for span in trace_tree.spans] == ["consumer"]
+    assert [span.name for span in trace_tree.spans[0].spans] == [
+        "stream",
+        "after_stream",
+    ]
+
+
+def test_track__generator_dropped_early_inside_tracked_consumer__cleanup_updates_generator_span(
+    fake_backend,
+):
+    # Dropping the wrapper closes it from `__del__`, so the generator's cleanup must
+    # run in its own span here too, without disturbing the consumer's span.
+    @tracker.track
+    def stream():
+        try:
+            yield "token"
+        finally:
+            opik_context.update_current_span(metadata={"stream_closed": True})
+
+    @tracker.track
+    def after_stream():
+        return "after-output"
+
+    @tracker.track
+    def consumer():
+        generator = stream()
+        next(generator)
+        del generator
+        gc.collect()
+        after_stream()
+
+    consumer()
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    consumer_span = fake_backend.trace_trees[0].spans[0]
+    assert [span.name for span in consumer_span.spans] == ["stream", "after_stream"]
+    assert consumer_span.spans[0].metadata == {"stream_closed": True}
+    assert consumer_span.metadata is None
+
+
+@pytest.mark.asyncio
+async def test_track__async_generator_dropped_early_inside_tracked_consumer__cleanup_updates_generator_span(
+    fake_backend,
+):
+    @tracker.track
+    async def stream():
+        try:
+            yield "token"
+        finally:
+            opik_context.update_current_span(metadata={"stream_closed": True})
+
+    @tracker.track
+    async def after_stream():
+        return "after-output"
+
+    @tracker.track
+    async def consumer():
+        generator = stream()
+        await generator.__anext__()
+        del generator
+        gc.collect()
+        # The dropped wrapper schedules `aclose()` on the loop; let it run.
+        for _ in range(10):
+            await asyncio.sleep(0)
+        await after_stream()
+
+    await consumer()
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    consumer_span = fake_backend.trace_trees[0].spans[0]
+    assert [span.name for span in consumer_span.spans] == ["stream", "after_stream"]
+    assert consumer_span.spans[0].metadata == {"stream_closed": True}
+    assert consumer_span.metadata is None
+
+
+def test_track__generator_closed_after_tracked_consumer_returned__cleanup_updates_generator_span(
+    fake_backend,
+):
+    @tracker.track
+    def stream():
+        try:
+            yield "token"
+        finally:
+            opik_context.update_current_span(metadata={"stream_closed": True})
+
+    @tracker.track
+    def consumer():
+        generator = stream()
+        next(generator)
+        return generator
+
+    generator = consumer()
+    generator.close()
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    consumer_span = fake_backend.trace_trees[0].spans[0]
+    assert [span.name for span in consumer_span.spans] == ["stream"]
+    assert consumer_span.spans[0].metadata == {"stream_closed": True}
+    assert consumer_span.metadata is None
+
+
 def test_track__generator_cleanup_raises_on_close__error_recorded_on_span(fake_backend):
     # A generator whose `finally` fails during close must not be reported as a span
     # that succeeded. Ending on close would otherwise record the partial output with
@@ -2889,6 +3191,135 @@ def test_track__generator_still_alive_at_exit__closed_by_exit_hook(fake_backend)
     tracker.flush_tracker()
     assert len(fake_backend.trace_trees) == 1
     assert_equal(_expected_generator_trace("yielded-1"), fake_backend.trace_trees[0])
+
+
+def test_track__generator_used_as_context_manager__body_raises__error_propagated_and_recorded_on_span(
+    fake_backend,
+):
+    # `contextlib.contextmanager` delivers an error raised in the `with` body
+    # through `generator.throw()`, so the wrapper must offer it, as a generator
+    # does. Without it the user's error was replaced by an AttributeError, their
+    # cleanup only ran when the wrapper was garbage-collected, and the span was
+    # reported as a success.
+    cleaned_up = []
+
+    @contextlib.contextmanager
+    @tracker.track
+    def f(x):
+        try:
+            yield "yielded-1"
+        finally:
+            cleaned_up.append("closed")
+
+    with pytest.raises(ValueError, match="with-body failed"):
+        with f("generator-input"):
+            raise ValueError("with-body failed")
+
+    assert cleaned_up == ["closed"]
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.error_info["exception_type"] == "ValueError"
+    assert trace_tree.error_info["message"] == "with-body failed"
+    assert trace_tree.spans[0].error_info["exception_type"] == "ValueError"
+
+
+@pytest.mark.asyncio
+async def test_track__async_generator_used_as_context_manager__body_raises__error_propagated_and_recorded_on_span(
+    fake_backend,
+):
+    # The async half: `contextlib.asynccontextmanager` uses `athrow()`.
+    cleaned_up = []
+
+    @contextlib.asynccontextmanager
+    @tracker.track
+    async def f(x):
+        try:
+            yield "yielded-1"
+        finally:
+            cleaned_up.append("closed")
+
+    with pytest.raises(ValueError, match="with-body failed"):
+        async with f("generator-input"):
+            raise ValueError("with-body failed")
+
+    assert cleaned_up == ["closed"]
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.error_info["exception_type"] == "ValueError"
+    assert trace_tree.error_info["message"] == "with-body failed"
+    assert trace_tree.spans[0].error_info["exception_type"] == "ValueError"
+
+
+def test_track__generator_used_as_context_manager__generator_handles_body_error__error_suppressed_and_span_succeeds(
+    fake_backend,
+):
+    # A context manager that handles the error suppresses it, as it would untracked.
+    @contextlib.contextmanager
+    @tracker.track
+    def f(x):
+        try:
+            yield "yielded-1"
+        except ValueError:
+            pass
+
+    with f("generator-input"):
+        raise ValueError("with-body failed")
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(_expected_generator_trace("yielded-1"), fake_backend.trace_trees[0])
+
+
+def test_track__generator_send__value_delivered_to_generator_and_yields_recorded(
+    fake_backend,
+):
+    @tracker.track
+    def f(x):
+        received = yield "yielded-1"
+        yield f" {received}"
+
+    generator = f("generator-input")
+    assert next(generator) == "yielded-1"
+    assert generator.send("yielded-2") == " yielded-2"
+    with pytest.raises(StopIteration):
+        next(generator)
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace("yielded-1 yielded-2"), fake_backend.trace_trees[0]
+    )
+
+
+@pytest.mark.asyncio
+async def test_track__async_generator_asend__value_delivered_to_generator_and_yields_recorded(
+    fake_backend,
+):
+    @tracker.track
+    async def f(x):
+        received = yield "yielded-1"
+        yield f" {received}"
+
+    generator = f("generator-input")
+    assert await generator.__anext__() == "yielded-1"
+    assert await generator.asend("yielded-2") == " yielded-2"
+    with pytest.raises(StopAsyncIteration):
+        await generator.__anext__()
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace("yielded-1 yielded-2"), fake_backend.trace_trees[0]
+    )
 
 
 def test_track__slots_dataclass_input_and_output__encoded_as_dicts(fake_backend):

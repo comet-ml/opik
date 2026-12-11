@@ -73,9 +73,11 @@ const useInsightsViewUpdateMutation = (
             variant: "destructive",
           });
         },
-    onSuccess: (data: Dashboard) => {
+    onSuccess: (data: Dashboard, { dashboard }) => {
+      const renamed = dashboard.name !== undefined;
       queryClient.invalidateQueries({
         queryKey: [INSIGHTS_VIEWS_KEY],
+        predicate: (query) => renamed || query.queryKey[1] !== "pinned",
       });
       queryClient.invalidateQueries({
         queryKey: [INSIGHTS_VIEW_KEY, { dashboardId: data.id }],

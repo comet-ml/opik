@@ -1,4 +1,5 @@
 import json
+import math
 import typing
 
 from opik.api_objects.prompt.base_prompt import BasePrompt
@@ -123,11 +124,20 @@ def backend_value_to_python_value(
             raise TypeError("Cannot cast bool to int")
         if isinstance(value, int):
             return value
+        if isinstance(value, str):
+            # Parsed as an int first: float() rounds integers above 2**53, so
+            # "9007199254740993" would come back as 9007199254740992.
+            try:
+                return int(value)
+            except ValueError:
+                pass
         try:
             f = float(value)  # type: ignore[arg-type]
         except (ValueError, TypeError):
             raise TypeError(f"Cannot cast {value!r} to int")
-        if f != int(f):
+        if not math.isfinite(f):
+            raise TypeError(f"Cannot cast {value!r} to int: not a finite number")
+        if not f.is_integer():
             raise TypeError(f"Cannot cast {value!r} to int: not a whole number")
         return int(f)
 

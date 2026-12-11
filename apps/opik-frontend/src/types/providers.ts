@@ -14,6 +14,18 @@ export enum PROVIDER_TYPE {
 
 export type COMPOSED_PROVIDER_TYPE = PROVIDER_TYPE | string;
 
+export type OpenRouterRegion = "global" | "eu" | "us" | "unknown";
+
+export type UnavailableDecisionModel = {
+  model: string;
+  region: OpenRouterRegion;
+};
+
+export type OpenRouterRegionInfo = {
+  region: OpenRouterRegion;
+  unavailable_decision_models?: UnavailableDecisionModel[];
+};
+
 export interface ProviderGridOption {
   value: COMPOSED_PROVIDER_TYPE;
   label: string;
@@ -80,10 +92,16 @@ export enum PROVIDER_MODEL_TYPE {
   GPT_5_6_SOL = "gpt-5.6-sol",
   GPT_5_6_TERRA = "gpt-5.6-terra",
   GPT_6_ASTRA = "gpt-6-astra",
+  GPT_6_ASTRA_HEALTHCARE = "gpt-6-astra-healthcare",
   GPT_6_LUNA = "gpt-6-luna",
   GPT_6_SOL = "gpt-6-sol",
   GPT_6_1_SOL = "gpt-6.1-sol",
+  GPT_6_1_SOL_HEALTHCARE = "gpt-6.1-sol-healthcare",
   GPT_6_1_TERRA = "gpt-6.1-terra",
+  GPT_6_2_ASTRA = "gpt-6.2-astra",
+  GPT_6_2_ASTRA_HEALTHCARE = "gpt-6.2-astra-healthcare",
+  GPT_6_2_SOL = "gpt-6.2-sol",
+  GPT_6_2_SOL_HEALTHCARE = "gpt-6.2-sol-healthcare",
   GPT_IMAGE_1 = "gpt-image-1",
   GPT_IMAGE_1_MINI = "gpt-image-1-mini",
   GPT_IMAGE_1_5 = "gpt-image-1.5",
@@ -93,6 +111,7 @@ export enum PROVIDER_MODEL_TYPE {
   GPT_IMAGE_2_6_FLARE = "gpt-image-2.6-flare",
   GPT_IMAGE_2_6_SUNBURST = "gpt-image-2.6-sunburst",
   GPT_LIVE_1 = "gpt-live-1",
+  GPT_LIVE_1_1 = "gpt-live-1.1",
   GPT_O1 = "o1",
   GPT_O1_2024_12_17 = "o1-2024-12-17",
   GPT_O1_MINI = "o1-mini",
@@ -111,6 +130,7 @@ export enum PROVIDER_MODEL_TYPE {
   CLAUDE_SONNET_3_7 = "claude-3-7-sonnet-20250219",
   CLAUDE_FABLE_5 = "claude-fable-5",
   CLAUDE_FABLE_5_1 = "claude-fable-5-1",
+  CLAUDE_FABLE_5_2 = "claude-fable-5-2",
   CLAUDE_HAIKU_4_5 = "claude-haiku-4-5-20251001",
   CLAUDE_HAIKU_5_5 = "claude-haiku-5-5",
   CLAUDE_MYTHOS_5 = "claude-mythos-5",
@@ -132,7 +152,6 @@ export enum PROVIDER_MODEL_TYPE {
   CLAUDE_SONNET_4_6 = "claude-sonnet-4-6",
   CLAUDE_SONNET_5 = "claude-sonnet-5",
   CLAUDE_SONNET_5_5 = "claude-sonnet-5-5",
-  CLAUDE_FABLE_5_2 = "claude-fable-5-2",
 
   //  <---- OpenRouter
   AI21_JAMBA_LARGE_1_7 = "ai21/jamba-large-1.7",
@@ -332,6 +351,8 @@ export enum PROVIDER_MODEL_TYPE {
   GOOGLE_GEMINI_4_CARBON_BATCH = "google/gemini-4-carbon:batch",
   GOOGLE_GEMINI_4_HYDROGEN = "google/gemini-4-hydrogen",
   GOOGLE_GEMINI_4_HYDROGEN_BATCH = "google/gemini-4-hydrogen:batch",
+  GOOGLE_GEMINI_4_NEON = "google/gemini-4-neon",
+  GOOGLE_GEMINI_4_NEON_BATCH = "google/gemini-4-neon:batch",
   GOOGLE_GEMINI_NANO_BANANA_2_1 = "google/gemini-nano-banana-2.1",
   GOOGLE_GEMINI_OMNI_1_1_FLASH = "google/gemini-omni-1.1-flash",
   GOOGLE_GEMINI_OMNI_1_2_FLASH = "google/gemini-omni-1.2-flash",
@@ -377,7 +398,10 @@ export enum PROVIDER_MODEL_TYPE {
   INCLUSIONAI_LING_3_0_TINY = "inclusionai/ling-3.0-tiny",
   INCLUSIONAI_LING_3_0_TINY_FREE = "inclusionai/ling-3.0-tiny:free",
   INCLUSIONAI_LING_3_1_FLASH = "inclusionai/ling-3.1-flash",
+  INCLUSIONAI_LING_3_2_AIR = "inclusionai/ling-3.2-air",
+  INCLUSIONAI_LING_3_2_FLASH = "inclusionai/ling-3.2-flash",
   INCLUSIONAI_LING_3_2_FLASH_FREE = "inclusionai/ling-3.2-flash:free",
+  INCLUSIONAI_LINGSANTE_3_1_AIR_VL = "inclusionai/lingsante-3.1-air-vl",
   INCLUSIONAI_RING_2_6_1T = "inclusionai/ring-2.6-1t",
   INCLUSIONAI_RING_2_6_1T_FREE = "inclusionai/ring-2.6-1t:free",
   INFERENCE_NET_SCHEMATRON_V2_SMALL = "inference-net/schematron-v2-small",
@@ -506,6 +530,7 @@ export enum PROVIDER_MODEL_TYPE {
   MISTRALAI_MIXTRAL_8X7B_INSTRUCT = "mistralai/mixtral-8x7b-instruct",
   MISTRALAI_PIXTRAL_12B = "mistralai/pixtral-12b",
   MISTRALAI_PIXTRAL_LARGE_2411 = "mistralai/pixtral-large-2411",
+  MISTRALAI_PIXTRAL_LARGE_2502 = "mistralai/pixtral-large-2502",
   MISTRALAI_VOXTRAL_SMALL_24B_2507 = "mistralai/voxtral-small-24b-2507",
   MOONDREAM_MOONDREAM3_PREVIEW = "moondream/moondream3-preview",
   MOONDREAM_MOONDREAM3_1_9B_A2B = "moondream/moondream3.1-9b-a2b",
@@ -674,6 +699,14 @@ export enum PROVIDER_MODEL_TYPE {
   OPENAI_GPT_6_1_TERRA_PRO = "openai/gpt-6.1-terra-pro",
   OPENAI_GPT_6_1_TERRA_PRO_BATCH = "openai/gpt-6.1-terra-pro:batch",
   OPENAI_GPT_6_1_TERRA_BATCH = "openai/gpt-6.1-terra:batch",
+  OPENAI_GPT_6_2_ASTRA = "openai/gpt-6.2-astra",
+  OPENAI_GPT_6_2_ASTRA_PRO = "openai/gpt-6.2-astra-pro",
+  OPENAI_GPT_6_2_ASTRA_PRO_BATCH = "openai/gpt-6.2-astra-pro:batch",
+  OPENAI_GPT_6_2_ASTRA_BATCH = "openai/gpt-6.2-astra:batch",
+  OPENAI_GPT_6_2_SOL = "openai/gpt-6.2-sol",
+  OPENAI_GPT_6_2_SOL_PRO = "openai/gpt-6.2-sol-pro",
+  OPENAI_GPT_6_2_SOL_PRO_BATCH = "openai/gpt-6.2-sol-pro:batch",
+  OPENAI_GPT_6_2_SOL_BATCH = "openai/gpt-6.2-sol:batch",
   OPENAI_GPT_AUDIO = "openai/gpt-audio",
   OPENAI_GPT_AUDIO_MINI = "openai/gpt-audio-mini",
   OPENAI_GPT_CHAT_LATEST = "openai/gpt-chat-latest",
@@ -816,7 +849,9 @@ export enum PROVIDER_MODEL_TYPE {
   QWEN_QWEN3_8_MAX_0902_BATCH = "qwen/qwen3.8-max-0902:batch",
   QWEN_QWEN3_8_MAX_PRIME = "qwen/qwen3.8-max-prime",
   QWEN_QWEN3_8_OMNI_FLASH = "qwen/qwen3.8-omni-flash",
+  QWEN_QWEN4_MAX = "qwen/qwen4-max",
   QWEN_QWQ_32B = "qwen/qwq-32b",
+  RADIXARK_DAISYROSE_27B = "radixark/daisyrose-27b",
   RAIFLE_SORCERERLM_8X22B = "raifle/sorcererlm-8x22b",
   RECURSIVE_FLINT_V1_0_FREE = "recursive/flint-v1.0:free",
   REFLECTION_BEAM_1_0_501B_A23B = "reflection/beam-1.0-501b-a23b",
@@ -845,6 +880,7 @@ export enum PROVIDER_MODEL_TYPE {
   STEPFUN_STEP_3_5_FLASH = "stepfun/step-3.5-flash",
   STEPFUN_STEP_3_5_FLASH_FREE = "stepfun/step-3.5-flash:free",
   STEPFUN_STEP_3_7_FLASH = "stepfun/step-3.7-flash",
+  STEPFUN_STEP_5 = "stepfun/step-5",
   STEPFUN_STEP_5_PREVIEW = "stepfun/step-5-preview",
   SWITCHPOINT_ROUTER = "switchpoint/router",
   TENCENT_HUNYUAN_A13B_INSTRUCT = "tencent/hunyuan-a13b-instruct",
@@ -856,6 +892,7 @@ export enum PROVIDER_MODEL_TYPE {
   TENCENT_HY3_PREVIEW_FREE = "tencent/hy3-preview:free",
   TENCENT_HY3_FREE = "tencent/hy3:free",
   TENCENT_HY4 = "tencent/hy4",
+  TENCENT_HY4_FLASH = "tencent/hy4-flash",
   TENCENT_HY4_PREVIEW = "tencent/hy4-preview",
   THEDRUMMER_ANUBIS_70B_V1_1 = "thedrummer/anubis-70b-v1.1",
   THEDRUMMER_CYDONIA_24B_V4_1 = "thedrummer/cydonia-24b-v4.1",
@@ -863,6 +900,7 @@ export enum PROVIDER_MODEL_TYPE {
   THEDRUMMER_SKYFALL_36B_V2 = "thedrummer/skyfall-36b-v2",
   THEDRUMMER_UNSLOPNEMO_12B = "thedrummer/unslopnemo-12b",
   THINKINGMACHINES_INKLING = "thinkingmachines/inkling",
+  THINKINGMACHINES_INKLING_2_MINI = "thinkingmachines/inkling-2-mini",
   THINKINGMACHINES_INKLING_2_SMALL = "thinkingmachines/inkling-2-small",
   THINKINGMACHINES_INKLING_2_SMALL_FREE = "thinkingmachines/inkling-2-small:free",
   THINKINGMACHINES_INKLING_SMALL = "thinkingmachines/inkling-small",
@@ -881,8 +919,10 @@ export enum PROVIDER_MODEL_TYPE {
   UNBIASED_PARETO_26_10_PREVIEW = "unbiased/pareto-26.10-preview",
   UNBIASED_PARETO_26_9 = "unbiased/pareto-26.9",
   UNDI95_REMM_SLERP_L2_13B = "undi95/remm-slerp-l2-13b",
+  UPSTAGE_SOLAR_MINI_4_5 = "upstage/solar-mini-4-5",
   UPSTAGE_SOLAR_MINI4 = "upstage/solar-mini4",
   UPSTAGE_SOLAR_PRO_3 = "upstage/solar-pro-3",
+  UPSTAGE_SOLAR_PRO_4_CONTRIBUTOR = "upstage/solar-pro-4-contributor",
   UPSTAGE_SOLAR_PRO4 = "upstage/solar-pro4",
   WRITER_PALMYRA_X5 = "writer/palmyra-x5",
   X_AI_GROK_3 = "x-ai/grok-3",
@@ -912,6 +952,7 @@ export enum PROVIDER_MODEL_TYPE {
   XIAOMI_MIMO_V2_5 = "xiaomi/mimo-v2.5",
   XIAOMI_MIMO_V2_5_PRO = "xiaomi/mimo-v2.5-pro",
   XIAOMI_MIMO_V2_6_FLASH = "xiaomi/mimo-v2.6-flash",
+  XIAOMI_MIMO_V2_6_FLASH_MOPD = "xiaomi/mimo-v2.6-flash-mopd",
   XIAOMI_MIMO_V2_6_PRO = "xiaomi/mimo-v2.6-pro",
   XIAOMI_MIMO_V2_6_PRO_ULTRASPEED = "xiaomi/mimo-v2.6-pro-ultraspeed",
   XINGCHEN_AGI_XING4_0_29B_A4B_FREE = "xingchen-agi/xing4.0-29b-a4b:free",
@@ -946,9 +987,13 @@ export enum PROVIDER_MODEL_TYPE {
   DEEPSEEK_DEEPSEEK_FLASH_LATEST = "~deepseek/deepseek-flash-latest",
   DEEPSEEK_DEEPSEEK_PRO_LATEST = "~deepseek/deepseek-pro-latest",
   DEEPSEEK_DEEPSEEK_V4_FLASH_LATEST = "~deepseek/deepseek-v4-flash-latest",
+  GOOGLE_GEMINI_CARBON_LATEST = "~google/gemini-carbon-latest",
   GOOGLE_GEMINI_FLASH_LATEST = "~google/gemini-flash-latest",
+  GOOGLE_GEMINI_HYDROGEN_LATEST = "~google/gemini-hydrogen-latest",
+  GOOGLE_GEMINI_NEON_LATEST = "~google/gemini-neon-latest",
   GOOGLE_GEMINI_PRO_LATEST = "~google/gemini-pro-latest",
   MOONSHOTAI_KIMI_LATEST = "~moonshotai/kimi-latest",
+  MOONSHOTAI_KIMI_PRO_LATEST = "~moonshotai/kimi-pro-latest",
   OPENAI_GPT_ASTRA_LATEST = "~openai/gpt-astra-latest",
   OPENAI_GPT_LATEST = "~openai/gpt-latest",
   OPENAI_GPT_LUNA_LATEST = "~openai/gpt-luna-latest",
@@ -991,6 +1036,9 @@ export enum PROVIDER_MODEL_TYPE {
   GEMINI_3_8_FLASH_LITE_TTS = "gemini-3.8-flash-lite-tts",
   GEMINI_3_8_FLASH_TTS = "gemini-3.8-flash-tts",
   GEMINI_4_ARGON = "gemini-4-argon",
+  GEMINI_4_CARBON = "gemini-4-carbon",
+  GEMINI_4_HYDROGEN = "gemini-4-hydrogen",
+  GEMINI_4_NEON = "gemini-4-neon",
   GEMINI_FLASH_LATEST_HIGH_RES_EXP = "gemini-flash-latest-high-res-exp",
   GEMINI_NANO_BANANA_2_1 = "gemini-nano-banana-2.1",
   GEMINI_OMNI_1_1_FLASH = "gemini-omni-1.1-flash",
@@ -1004,8 +1052,6 @@ export enum PROVIDER_MODEL_TYPE {
   LYRIA_3_5 = "lyria-3.5",
   NANO_BANANA_PRO_PREVIEW = "nano-banana-pro-preview",
   TEXT_EMBEDDING = "text-embedding-004",
-  GEMINI_4_CARBON = "gemini-4-carbon",
-  GEMINI_4_HYDROGEN = "gemini-4-hydrogen",
 
   //   <------ vertex ai
   VERTEX_AI_GEMINI_2_0_FLASH = "vertex_ai/gemini-2.0-flash-001",
@@ -1030,8 +1076,14 @@ export enum PROVIDER_MODEL_TYPE {
   VERTEX_AI_GEMINI_3_8_FLASH_CYBER = "vertex_ai/gemini-3.8-flash-cyber",
   VERTEX_AI_GEMINI_4_ARGON = "vertex_ai/gemini-4-argon",
   VERTEX_AI_GEMINI_4_ARGON_CYBER_PERMISSIVE = "vertex_ai/gemini-4-argon-cyber-permissive",
+  VERTEX_AI_GEMINI_4_CARBON = "vertex_ai/gemini-4-carbon",
+  VERTEX_AI_GEMINI_4_CARBON_CYBER_PERMISSIVE = "vertex_ai/gemini-4-carbon-cyber-permissive",
+  VERTEX_AI_GEMINI_4_HYDROGEN = "vertex_ai/gemini-4-hydrogen",
+  VERTEX_AI_GEMINI_4_NEON = "vertex_ai/gemini-4-neon",
+  VERTEX_AI_GEMINI_4_NEON_CYBER_PERMISSIVE = "vertex_ai/gemini-4-neon-cyber-permissive",
   VERTEX_AI_GEMINI_OMNI_1_1_FLASH = "vertex_ai/gemini-omni-1.1-flash",
   VERTEX_AI_GEMINI_OMNI_1_1_FLASH_PREVIEW = "vertex_ai/gemini-omni-1.1-flash-preview",
+  VERTEX_AI_GEMINI_OMNI_1_2_FLASH = "vertex_ai/gemini-omni-1.2-flash",
   VERTEX_AI_GEMINI_ROBOTICS_ER_2 = "vertex_ai/gemini-robotics-er-2",
   VERTEX_AI_GEMINI_ROBOTICS_ER_2_PREVIEW = "vertex_ai/gemini-robotics-er-2-preview",
 }
@@ -1259,6 +1311,7 @@ export interface LLMGeminiConfigsType {
   throttling?: number;
   maxConcurrentRequests?: number;
   thinkingLevel?: GeminiThinkingLevel;
+  custom_parameters?: Record<string, unknown> | null;
 }
 
 export interface LLMVertexAIConfigsType {
@@ -1269,6 +1322,7 @@ export interface LLMVertexAIConfigsType {
   thinkingLevel?: GeminiThinkingLevel;
   throttling?: number;
   maxConcurrentRequests?: number;
+  custom_parameters?: Record<string, unknown> | null;
 }
 
 export interface LLMCustomConfigsType {

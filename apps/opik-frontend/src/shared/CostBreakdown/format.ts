@@ -1,0 +1,47 @@
+import {
+  CatalogType,
+  canonicalPrice,
+  isCatalogType,
+  isDecimal,
+} from "@/lib/model-prices";
+import { TagProps } from "@/ui/tag";
+
+export const PRICE_UNIT_SUFFIX = "/1M tok";
+
+export const formatTokens = (tokens: number) => tokens.toLocaleString("en-US");
+
+export const formatPrice = (perMillion?: string) => {
+  if (!perMillion) {
+    return undefined;
+  }
+  const value = Number(perMillion);
+  // Up to 4 decimals, so a cache write at $3.375 isn't shown as $3.38 and a
+  // cost card's tokens × rate can be checked by hand.
+  if (value === 0 || value >= 0.001) {
+    return `$${value.toLocaleString("en-US", {
+      minimumFractionDigits: value >= 1 ? 2 : 3,
+      maximumFractionDigits: 4,
+    })}`;
+  }
+  return `$${value.toLocaleString("en-US", { maximumSignificantDigits: 2 })}`;
+};
+
+// The rate as given, so a "tokens × rate" line multiplies out by hand.
+export const formatExactPrice = (perMillion: string) => {
+  const rate = canonicalPrice(perMillion);
+  if (!isDecimal(rate)) return formatPrice(perMillion) ?? "$0";
+  const [integer, fraction] = rate.split(".");
+  return `$${Number(integer).toLocaleString("en-US")}${
+    fraction ? `.${fraction}` : ""
+  }`;
+};
+
+export const TYPE_TAG_VARIANT: Record<CatalogType, TagProps["variant"]> = {
+  default: "gray",
+  override: "yellow",
+  custom: "green",
+  alias: "blue",
+};
+
+export const typeTagVariantOf = (type: string): TagProps["variant"] =>
+  isCatalogType(type) ? TYPE_TAG_VARIANT[type] : TYPE_TAG_VARIANT.default;

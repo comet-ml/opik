@@ -62,23 +62,21 @@ const publishSavedWidgets = (config: DashboardState | null) =>
         : null,
     );
 
-// Once per open: whether dashboards holding Ollie charts keep being looked at.
-const reportOllieWidgets = (dashboard: Dashboard, config: DashboardState) => {
-  const count = config.sections.reduce(
-    (total, section) =>
-      total +
-      section.widgets.filter(
-        (widget) => widget.type === WIDGET_TYPE.OLLIE_CHART,
-      ).length,
-    0,
-  );
-  if (!count) return;
-  trackEvent(OpikEvent.DASHBOARD_WITH_OLLIE_WIDGETS_OPENED, {
+const trackDashboardOpened = (dashboard: Dashboard, config: DashboardState) => {
+  const widgets = config.sections.flatMap((section) => section.widgets);
+  trackEvent(OpikEvent.DASHBOARD_OPENED, {
     dashboard_id: dashboard.id,
-    dashboard_type: dashboard.type,
     dashboard_scope: dashboard.scope,
     project_id: dashboard.project_id,
-    ollie_widget_count: count,
+    dashboard_created_at: dashboard.created_at || null,
+    section_count: config.sections.length,
+    widget_count: widgets.length,
+    ...Object.fromEntries(
+      Object.values(WIDGET_TYPE).map((type) => [
+        `${type}_widget_count`,
+        widgets.filter((widget) => widget.type === type).length,
+      ]),
+    ),
   });
 };
 
@@ -145,7 +143,7 @@ export const useDashboardPersistence = ({
         isDashboardChanged(localEntry.config, currentDashboard.config)
       ) {
         setResolvedConfig(localEntry.config);
-        reportOllieWidgets(currentDashboard, localEntry.config);
+        trackDashboardOpened(currentDashboard, localEntry.config);
         syncToServer(
           {
             dashboard: {
@@ -164,7 +162,7 @@ export const useDashboardPersistence = ({
         );
       } else {
         setResolvedConfig(currentDashboard.config);
-        reportOllieWidgets(currentDashboard, currentDashboard.config);
+        trackDashboardOpened(currentDashboard, currentDashboard.config);
         if (localEntry) {
           clearLocal(currentDashboard.id);
         }

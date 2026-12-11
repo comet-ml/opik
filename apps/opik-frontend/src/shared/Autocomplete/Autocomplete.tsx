@@ -12,32 +12,38 @@ import {
   CommandItem,
   CommandList,
 } from "@/ui/command";
-import { Input } from "@/ui/input";
+import { Input, InputProps } from "@/ui/input";
 import { Skeleton } from "@/ui/skeleton";
 import { Popover, PopoverAnchor, PopoverContent } from "@/ui/popover";
 import { Button } from "@/ui/button";
 
 type Props<T extends string> = {
+  "aria-labelledby"?: string;
   value: T;
   onValueChange: (value: T) => void;
+  onPick?: (value: T) => void;
   items: T[];
   hasError?: boolean;
   isLoading?: boolean;
   emptyMessage?: string;
   placeholder?: string;
   delay?: number;
+  dimension?: InputProps["dimension"];
   className?: string;
 };
 
 const AutoComplete = <T extends string>({
+  "aria-labelledby": ariaLabelledBy,
   value,
   onValueChange,
+  onPick,
   items,
   hasError,
   isLoading,
   emptyMessage = "No items found",
   placeholder = "Search...",
   delay = 300,
+  dimension,
   className,
 }: Props<T>) => {
   const [open, setOpen] = useState(false);
@@ -58,7 +64,7 @@ const AutoComplete = <T extends string>({
   const handleDebouncedValueChange = useMemo(
     () =>
       debounce((val: T) => {
-        isFunction(valueChangeCallbackRef.current) &&
+        if (isFunction(valueChangeCallbackRef.current))
           valueChangeCallbackRef.current(val);
       }, delay),
     [delay],
@@ -135,13 +141,21 @@ const AutoComplete = <T extends string>({
           <PopoverAnchor asChild>
             <CommandPrimitive.Input
               asChild
-              value={displayValue}
               onValueChange={handleValueChange}
               onKeyDown={handleKeyDown}
               onFocus={handleFocus}
               onBlur={handleBlur}
             >
               <Input
+                // cmdk keeps focus by finding the input through the id it
+                // generates, so a caller's label names the input this way
+                // instead of through an id of its own.
+                {...(ariaLabelledBy && { "aria-labelledby": ariaLabelledBy })}
+                // Given to cmdk, a value set from outside (another field
+                // filling this one) would move the focus here from whichever
+                // cmdk input has it, so cmdk only sees what is typed.
+                value={displayValue}
+                dimension={dimension}
                 className={cn(
                   { "border-destructive": hasError },
                   showClearButton && "pr-7",
@@ -183,8 +197,11 @@ const AutoComplete = <T extends string>({
                       onMouseDown={(e) => e.preventDefault()}
                       onSelect={(inputValue: string) => {
                         const selectedValue = inputValue as T;
+                        // Text typed just before the pick is still waiting to be sent, and would replace the pick.
+                        handleDebouncedValueChange.cancel();
                         setLocalValue(selectedValue);
                         onValueChange(selectedValue);
+                        onPick?.(selectedValue);
                         setOpen(false);
                       }}
                     >
@@ -193,7 +210,11 @@ const AutoComplete = <T extends string>({
                   ))}
                 </CommandGroup>
               ) : null}
-              {!isLoading ? <CommandEmpty>{emptyMessage}</CommandEmpty> : null}
+              {!isLoading ? (
+                <CommandEmpty className="comet-body-xs px-3 py-4 text-center text-muted-slate">
+                  {emptyMessage}
+                </CommandEmpty>
+              ) : null}
             </CommandList>
           </PopoverContent>
         </Command>

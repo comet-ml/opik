@@ -6,10 +6,30 @@ import {
   outputFromChainValues,
   inputFromChainValues,
   extractCallArgs,
+  usageFromLLMResult,
+  getMessageContent,
 } from "../src/utils";
 import { Serialized } from "@langchain/core/load/serializable";
+import { AIMessage, ToolMessage } from "@langchain/core/messages";
 
 describe("Utils", () => {
+  describe("getMessageContent", () => {
+    it("should log tool messages with the tool role, name and tool_call_id", () => {
+      const message = new ToolMessage({
+        content: "42",
+        tool_call_id: "call_1",
+        name: "get_weather",
+      });
+
+      const result = getMessageContent(message);
+
+      expect(result.role).toBe("tool");
+      expect(result.name).toBe("get_weather");
+      expect(result.tool_call_id).toBe("call_1");
+      expect(result.content).toBe("42");
+    });
+  });
+
   describe("cleanObject", () => {
     it("should remove undefined and null values", () => {
       const input = {
@@ -224,6 +244,72 @@ describe("Utils", () => {
       const result = extractCallArgs(llm, invocationParams);
 
       expect(result).toEqual(invocationParams);
+    });
+  });
+
+  describe("usageFromLLMResult", () => {
+    const usageMetadata = {
+      input_tokens: 10,
+      output_tokens: 4,
+      total_tokens: 14,
+    };
+    const expected = {
+      prompt_tokens: 10,
+      completion_tokens: 4,
+      total_tokens: 14,
+    };
+
+    it("should read usage_metadata from the message", () => {
+      const generations = [
+        [
+          {
+            text: "Hi",
+            message: new AIMessage({
+              content: "Hi",
+              usage_metadata: usageMetadata,
+            }),
+          },
+        ],
+      ];
+
+      expect(usageFromLLMResult(generations, {})).toEqual(expected);
+    });
+
+    it("should count usage once when there are several choices", () => {
+      const message = () =>
+        new AIMessage({ content: "Hi", usage_metadata: usageMetadata });
+      const generations = [
+        [
+          { text: "Hi", message: message() },
+          { text: "Hi", message: message() },
+        ],
+      ];
+
+      expect(usageFromLLMResult(generations)).toEqual(expected);
+    });
+
+    it("should read tokenUsage from llmOutput", () => {
+      expect(
+        usageFromLLMResult([[{ text: "Hi" }]], {
+          tokenUsage: { promptTokens: 10, completionTokens: 4, totalTokens: 14 },
+        })
+      ).toEqual(expected);
+    });
+
+    it("should read estimatedTokenUsage from llmOutput", () => {
+      expect(
+        usageFromLLMResult([[{ text: "Hi" }]], {
+          estimatedTokenUsage: {
+            promptTokens: 10,
+            completionTokens: 4,
+            totalTokens: 14,
+          },
+        })
+      ).toEqual(expected);
+    });
+
+    it("should return no usage when there is none", () => {
+      expect(usageFromLLMResult([[{ text: "Hi" }]], {})).toEqual({});
     });
   });
 });

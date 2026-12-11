@@ -6,11 +6,14 @@ export interface ServiceTogglesConfig {
     spanLlmAsJudgeEnabled: boolean;
     spanUserDefinedMetricPythonEnabled: boolean;
     guardrailsEnabled: boolean;
+    guardrailsValidationsEnabled: boolean;
+    guardrailsFineTuningEnabled: boolean;
     opikAiEnabled: boolean;
     alertsEnabled: boolean;
     welcomeWizardEnabled: boolean;
     exportEnabled: boolean;
     costIntelligenceEnabled: boolean;
+    modelPricesEnabled: boolean;
     datasetVersioningEnabled: boolean;
     datasetExportEnabled: boolean;
     demoDataEnabled: boolean;
@@ -30,4 +33,5 @@ export interface ServiceTogglesConfig {
     eventBridgeAlertsEnabled: boolean;
     defaultPageSize?: number;
     customChartsEnabledForWorkspace?: boolean;
+    topicsEnabled?: boolean;
 }

@@ -28,7 +28,7 @@ jobs:
 
     steps:
       - name: Sync reactions to Opik
-        uses: comet-ml/scout-repo-agent/actions/feedback@main
+        uses: comet-ml/scout-repo-agent/actions/feedback@a6291c7c9aa79f55967ad6d395443c091299d1a5 # main
         with:
           github_token: ${{ github.token }}
           since_days: ${{ github.event.inputs.since_days || '7' }}

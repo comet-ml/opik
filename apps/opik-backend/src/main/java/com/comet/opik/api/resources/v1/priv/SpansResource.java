@@ -35,6 +35,7 @@ import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.infrastructure.usagelimit.UsageLimited;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.jackson.annotation.JsonView;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -52,6 +53,7 @@ import jakarta.inject.Provider;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.groups.ConvertGroup;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
@@ -139,6 +141,7 @@ public class SpansResource {
         var workspaceMetadata = workspaceMetadataService
                 .getProjectMetadata(workspaceId, projectId, projectName)
                 // Context is required for resolving project ID
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -170,6 +173,7 @@ public class SpansResource {
                     }
                     return it;
                 })
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found spans by '{}', count '{}' on workspaceId '{}'", spanSearchCriteria, spans.size(), workspaceId);
@@ -191,6 +195,7 @@ public class SpansResource {
                 stripAttachments);
 
         var span = spanService.getById(id, stripAttachments)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info(
@@ -211,12 +216,13 @@ public class SpansResource {
     @UsageLimited
     @RequiredPermissions(WorkspaceUserPermission.TRACE_SPAN_THREAD_LOG)
     public Response create(
-            @RequestBody(content = @Content(schema = @Schema(implementation = Span.class))) @JsonView(View.Write.class) @NotNull @Valid Span span,
+            @RequestBody(content = @Content(schema = @Schema(implementation = Span.class))) @JsonView(View.Write.class) @NotNull @Valid @ConvertGroup(to = Span.View.Write.class) Span span,
             @Context UriInfo uriInfo) {
         var workspaceId = requestContext.get().getWorkspaceId();
         log.info("Creating span with id '{}', projectName '{}', traceId '{}', parentSpanId '{}', workspaceId '{}'",
                 span.id(), span.projectName(), span.traceId(), span.parentSpanId(), workspaceId);
         var id = spanService.create(span)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         var uri = uriInfo.getAbsolutePathBuilder().path("/%s".formatted(id)).build();
@@ -237,6 +243,7 @@ public class SpansResource {
         var workspaceId = requestContext.get().getWorkspaceId();
         log.info("Creating spans batch with size '{}' on workspaceId '{}'", spans.spans().size(), workspaceId);
         spanService.create(spans)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Created spans batch with size '{}' on workspaceId '{}'", spans.spans().size(), workspaceId);
@@ -258,6 +265,7 @@ public class SpansResource {
         log.info("Batch updating '{}' spans on workspaceId '{}'", batchUpdate.ids().size(), workspaceId);
 
         spanService.batchUpdate(batchUpdate)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -281,6 +289,7 @@ public class SpansResource {
 
         log.info("Updating span with id '{}' on workspaceId '{}'", id, workspaceId);
         spanService.update(id, spanUpdate)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Updated span with id '{}' on workspaceId '{}'", id, workspaceId);
@@ -311,6 +320,7 @@ public class SpansResource {
 
         log.info("Add span feedback score '{}' for id '{}' on workspaceId '{}'", score.name(), id, workspaceId);
         feedbackScoreService.scoreSpan(id, score)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Added span feedback score '{}' for id '{}' on workspaceId '{}'", score.name(), id, workspaceId);
@@ -331,6 +341,7 @@ public class SpansResource {
         log.info("Delete span feedback score '{}' for id '{}', author '{}' on workspaceId '{}'", score.name(), id,
                 score.author(), workspaceId);
         feedbackScoreService.deleteSpanScore(id, score)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Deleted span feedback score '{}' for id '{}', author '{}' on workspaceId '{}'", score.name(), id,
@@ -351,6 +362,7 @@ public class SpansResource {
 
         log.info("Feedback scores batch for spans, size {} on  workspaceId '{}'", batch.scores().size(), workspaceId);
         feedbackScoreService.scoreBatchOfSpans(batch.scores())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();
@@ -394,6 +406,7 @@ public class SpansResource {
         log.info("Get span stats by '{}' on workspaceId '{}'", searchCriteria, workspaceId);
 
         ProjectStats projectStats = spanService.getStats(searchCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -426,6 +439,7 @@ public class SpansResource {
         log.info("Check spans existence by '{}' on workspaceId '{}'", searchCriteria, workspaceId);
 
         boolean exists = spanService.existsByProjectId(searchCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -454,6 +468,7 @@ public class SpansResource {
                 projectId, workspaceId);
         FeedbackScoreNames feedbackScoreNames = feedbackScoreService
                 .getSpanFeedbackScoreNames(projectId, type)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found feedback score names '{}' by project_id '{}', on workspaceId '{}'",
@@ -499,11 +514,16 @@ public class SpansResource {
                 .build();
 
         projectService.resolveProjectIdAndVerifyVisibility(request.projectId(), request.projectName())
-                .contextWrite(ctx -> setRequestContext(ctx, workspaceId, userName, visibility))
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(Offload.originalOn(ctx, Offload.virtualThreads()), workspaceId,
+                        userName, visibility))
                 .block();
 
         var items = spanService.search(request.limit(), criteria)
-                .contextWrite(ctx -> setRequestContext(ctx, workspaceId, userName, visibility));
+                .transform(Offload::resumeOriginal)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(Offload.originalOn(ctx, Offload.virtualThreads()), workspaceId,
+                        userName, visibility));
 
         return streamer.getOutputStream(items,
                 () -> log.info("Streamed spans search results by '{}', workspaceId '{}'", request, workspaceId));
@@ -524,6 +544,7 @@ public class SpansResource {
         log.info("Add comment for span with id '{}' on workspaceId '{}'", id, workspaceId);
 
         var commentId = commentService.create(id, comment, CommentDAO.EntityType.SPAN)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -547,6 +568,7 @@ public class SpansResource {
         log.info("Getting span comment by id '{}' on workspace_id '{}'", commentId, workspaceId);
 
         Comment comment = commentService.get(spanId, commentId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -569,6 +591,7 @@ public class SpansResource {
         log.info("Update span comment with id '{}' on workspaceId '{}'", commentId, workspaceId);
 
         commentService.update(commentId, comment)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -591,6 +614,7 @@ public class SpansResource {
         log.info("Delete span comments with ids '{}' on workspaceId '{}'", batchDelete.ids(), workspaceId);
 
         commentService.delete(batchDelete)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
