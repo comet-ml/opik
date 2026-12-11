@@ -113,6 +113,12 @@ public final class UsageCases {
                         usage("input_tokens", 12000, "output_tokens", 500, "cache_write.input_tokens", 4000),
                         anthropic("otel_genai").inputTokens(8000).cacheCreation5mInputTokens(4000).outputTokens(500)
                                 .build()),
+                new UsageCase("Anthropic through the OTel GenAI standard with both cache write names, which keeps "
+                        + "reading cache_creation", "anthropic",
+                        usage("input_tokens", 12000, "output_tokens", 500, "cache_creation.input_tokens", 4000,
+                                "cache_write.input_tokens", 3000),
+                        anthropic("otel_genai").inputTokens(8000).cacheCreation5mInputTokens(4000).outputTokens(500)
+                                .build()),
                 new UsageCase("Anthropic through flat OTel with Anthropic's cache names", "anthropic",
                         usage("gen_ai.usage.input_tokens", 2000, "gen_ai.usage.output_tokens", 500,
                                 "gen_ai.usage.cache_read_input_tokens", 10000),
@@ -231,6 +237,16 @@ public final class UsageCases {
                                 "gen_ai.usage.reasoning.output_tokens", 100),
                         openAi("responses").promptTokens(12000).cachedTokens(10000).completionTokens(500)
                                 .reasoningTokens(100).build()),
+                new UsageCase("OpenAI through the OTel GenAI standard with the cache_write name", "openai",
+                        usage("gen_ai.usage.input_tokens", 12000, "gen_ai.usage.output_tokens", 500,
+                                "gen_ai.usage.cache_write.input_tokens", 4000),
+                        openAi("responses").promptTokens(12000).cacheWriteTokens(4000).completionTokens(500).build()),
+                new UsageCase("OpenAI through OTel ingestion, which renames input_tokens to prompt_tokens, with the "
+                        + "cache_write name", "openai",
+                        usage("prompt_tokens", 12000, "completion_tokens", 500, "total_tokens", 12500,
+                                "cache_write.input_tokens", 4000),
+                        openAi("chat_completions").promptTokens(12000).cacheWriteTokens(4000).completionTokens(500)
+                                .totalTokens(12500).build()),
                 new UsageCase("DeepSeek cache hits", "deepseek",
                         usage("prompt_tokens", 12000, "completion_tokens", 500, "total_tokens", 12500,
                                 "prompt_cache_hit_tokens", 10000, "prompt_cache_miss_tokens", 2000),
