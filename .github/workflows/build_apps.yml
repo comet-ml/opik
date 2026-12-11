@@ -295,8 +295,8 @@ jobs:
       - name: Create git tag
         run: |
           set -x
-          git config --local user.email "github-actions@comet.com"
-          git config --local user.name "github-actions"
+          git config --local user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
+          git config --local user.name "comet-ci"
           git tag ${{needs.set-version.outputs.version}}
           git push --no-verify origin refs/tags/${{needs.set-version.outputs.version}}
         

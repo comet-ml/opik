@@ -79,12 +79,10 @@ jobs:
 
       - name: Commit files
         if: steps.check_changes.outputs.has_changes == 'true'
-        env:
-          ACTOR: ${{ github.actor }}
         run: |
           set -ex
-          git config --local user.email "github-actions@comet.com"
-          git config --local user.name "GitHub Actions (${ACTOR})"
+          git config --local user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
+          git config --local user.name "comet-ci"
           git add sdks/python/src/opik/rest_api/
           git add sdks/typescript/src/opik/rest_api/
           git add sdks/code_generation/fern/openapi/openapi.yaml

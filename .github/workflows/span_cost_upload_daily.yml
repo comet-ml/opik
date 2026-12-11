@@ -46,12 +46,10 @@ jobs:
 
       - name: Commit files
         if: steps.check_changes.outputs.has_changes == 'true'
-        env:
-          ACTOR: ${{ github.actor }}
         run: |
           set -ex
-          git config --local user.email "github-actions@comet.com"
-          git config --local user.name "GitHub Actions (${ACTOR})"
+          git config --local user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
+          git config --local user.name "comet-ci"
           git add apps/opik-backend/src/main/resources/model_prices_and_context_window.json
           git add apps/opik-frontend/src/data/model_prices_and_context_window.json
           git add apps/opik-backend/src/main/resources/model_prices_openrouter.json

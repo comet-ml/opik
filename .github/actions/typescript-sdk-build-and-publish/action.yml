@@ -262,8 +262,8 @@ runs:
         INPUT_PACKAGE_NAME: ${{ inputs.package_name }}
         RELEASE_VERSION: ${{ steps.version.outputs.VERSION }}
       run: |
-        git config --local user.email "github-actions@comet.com"
-        git config --local user.name "github-actions"
+        git config --local user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
+        git config --local user.name "comet-ci"
         git add package.json package-lock.json
 
         PACKAGE_NAME="${INPUT_PACKAGE_NAME}"
