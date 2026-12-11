@@ -69,7 +69,6 @@ class PricedFieldChecksTest {
                     .category(PricedFieldCategory.OTHER)
                     .unit(PricedFieldUnit.REQUEST)
                     .ratePer(1000)
-                    .partOf(UnitRatePartOf.NONE)
                     .build());
         }
 
@@ -107,17 +106,18 @@ class PricedFieldChecksTest {
         }
 
         @Test
-        void carveOutNeedsATokenUnit() {
+        void partOfIsRefusedLikeAnyUnknownProperty() {
             var result = CustomModelPriceValidator.validate(List.of(),
-                    List.of(node("field_key", "image_input_count", "label", "Images", "unit", "image", "part_of",
+                    List.of(node("field_key", "image_input_tokens", "label", "Images", "unit", "token", "part_of",
                             "input")),
                     true);
 
             assertThat(result.errors()).containsExactly(Problem.builder()
                     .field("fields[0].part_of")
-                    .code(Code.PART_OF_NEEDS_TOKENS)
-                    .message("Only a field that counts tokens can be counted inside input or output tokens")
+                    .code(Code.UNKNOWN_FIELD)
+                    .message("Unknown field 'fields[0].part_of'")
                     .build());
+            assertThat(result.fields()).isNull();
         }
 
         @Test
@@ -348,7 +348,6 @@ class PricedFieldChecksTest {
                     .category(PricedFieldCategory.OTHER)
                     .unit(PricedFieldUnit.REQUEST)
                     .ratePer(1)
-                    .partOf(UnitRatePartOf.NONE)
                     .build();
         }
 
@@ -448,8 +447,8 @@ class PricedFieldChecksTest {
             return Stream.of(
                     Arguments.of(stored.toBuilder().ratePer(1000).build(), "rate_per"),
                     Arguments.of(stored.toBuilder().unit(PricedFieldUnit.TOKEN).build(), "unit"),
-                    Arguments.of(stored.toBuilder().unit(PricedFieldUnit.TOKEN).partOf(UnitRatePartOf.INPUT)
-                            .ratePer(1_000_000).build(), "rate_per, unit, part_of"));
+                    Arguments.of(stored.toBuilder().unit(PricedFieldUnit.TOKEN).ratePer(1_000_000).build(),
+                            "rate_per, unit"));
         }
 
         @Test

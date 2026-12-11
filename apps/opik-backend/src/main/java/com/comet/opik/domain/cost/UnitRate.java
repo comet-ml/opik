@@ -5,13 +5,8 @@ import lombok.NonNull;
 
 import java.math.BigDecimal;
 
-/**
- * A rate counted inside input or output tokens is a carve-out: that many tokens come out of the text charge and bill at
- * this rate instead (see {@link SpanCostCalculator#unitCharges}).
- */
 @Builder(toBuilder = true)
-public record UnitRate(@NonNull String fieldKey, @NonNull BigDecimal rate, long ratePer,
-        @NonNull UnitRatePartOf partOf) {
+public record UnitRate(@NonNull String fieldKey, @NonNull BigDecimal rate, long ratePer) {
 
     public UnitRate {
         if (fieldKey.isBlank()) {

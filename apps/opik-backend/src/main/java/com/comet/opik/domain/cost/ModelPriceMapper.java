@@ -50,7 +50,6 @@ public interface ModelPriceMapper {
                         .category(builtIn.category())
                         .unit(builtIn.unit())
                         .ratePer(builtIn.ratePer())
-                        .partOf(partOf(UnitRatePartOf.NONE))
                         .builtIn(true)
                         .build())
                 .toList();
@@ -73,7 +72,6 @@ public interface ModelPriceMapper {
                 .category(field.category())
                 .unit(field.unit())
                 .ratePer(field.ratePer())
-                .partOf(partOf(field.partOf()))
                 .note(field.note())
                 .build();
     }
@@ -187,10 +185,6 @@ public interface ModelPriceMapper {
 
     private static UnaryOperator<CustomModelPriceRow> shownRow(boolean customRatesEnabled) {
         return customRatesEnabled ? UnaryOperator.identity() : row -> row.toBuilder().customRates(null).build();
-    }
-
-    private static String partOf(UnitRatePartOf partOf) {
-        return partOf.getValue();
     }
 
     // Strings, not JSON numbers: a DECIMAL(20,10) price can carry more digits than a JavaScript number keeps.
