@@ -58,11 +58,7 @@ public class InstructionStrategy implements StructuredOutputStrategy {
 
         var formattedInstruction = INSTRUCTION.formatted(generateJsonExample(schema),
                 generateJsonDescriptions(schema));
-        var lastSystemMessageIndex = IntStream.range(0, messages.size())
-                .map(index -> messages.size() - 1 - index)
-                .filter(index -> messages.get(index) instanceof SystemMessage)
-                .findFirst()
-                .orElse(-1);
+        var lastSystemMessageIndex = lastIndexOf(messages, SystemMessage.class);
 
         // A rule with a system message keeps its instructions there, so the output format joins them.
         if (lastSystemMessageIndex != -1 || alwaysInSystemMessage) {
@@ -73,6 +69,12 @@ public class InstructionStrategy implements StructuredOutputStrategy {
                 var systemMessage = (SystemMessage) messages.get(lastSystemMessageIndex);
                 messagesWithInstruction.set(lastSystemMessageIndex,
                         SystemMessage.from("%s\n\n%s".formatted(systemMessage.text(), formattedInstruction)));
+            }
+            // The last user message goes last, as it always did: chat templates that need the system message
+            // first reject a rule saved with its user message ahead of it.
+            var lastUserMessageIndex = lastIndexOf(messagesWithInstruction, UserMessage.class);
+            if (lastUserMessageIndex != -1) {
+                messagesWithInstruction.add(messagesWithInstruction.remove(lastUserMessageIndex));
             }
             return chatRequestBuilder.messages(messagesWithInstruction);
         }
@@ -159,6 +161,14 @@ public class InstructionStrategy implements StructuredOutputStrategy {
         } catch (JsonProcessingException e) {
             throw new RuntimeException("Error generating JSON example", e);
         }
+    }
+
+    private static int lastIndexOf(List<ChatMessage> messages, Class<? extends ChatMessage> type) {
+        return IntStream.range(0, messages.size())
+                .map(index -> messages.size() - 1 - index)
+                .filter(index -> type.isInstance(messages.get(index)))
+                .findFirst()
+                .orElse(-1);
     }
 
     private String generateJsonDescriptions(List<LlmAsJudgeOutputSchema> schema) {

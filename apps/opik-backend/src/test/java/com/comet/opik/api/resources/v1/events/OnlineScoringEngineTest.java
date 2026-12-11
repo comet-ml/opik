@@ -1203,7 +1203,7 @@ class OnlineScoringEngineTest {
     }
 
     @Test
-    @DisplayName("prepare LLM request with instruction strategy adds the output format to the system message")
+    @DisplayName("prepare LLM request with instruction strategy adds the output format to the system message and keeps the user message last")
     void testPrepareLlmRequestWithInstructionStrategy() {
         var evaluatorCode = JsonUtils.readValue(TEST_EVALUATOR, LlmAsJudgeCode.class);
         var trace = createTrace(generator.generate(), generator.generate());
@@ -1215,8 +1215,8 @@ class OnlineScoringEngineTest {
 
         assertThat(request.responseFormat()).isNull();
         assertThat(request.messages()).containsExactly(
-                renderedMessages.getFirst(),
-                SystemMessage.from(CORDIAL_SYSTEM_PROMPT_WITH_OUTPUT_FORMAT));
+                SystemMessage.from(CORDIAL_SYSTEM_PROMPT_WITH_OUTPUT_FORMAT),
+                renderedMessages.getFirst());
     }
 
     @Test
@@ -2426,7 +2426,7 @@ class OnlineScoringEngineTest {
     }
 
     @Test
-    @DisplayName("prepare span LLM request with instruction strategy adds the output format to the system message")
+    @DisplayName("prepare span LLM request with instruction strategy adds the output format to the system message and keeps the user message last")
     void testPrepareSpanLlmRequestWithInstructionStrategy() {
         var evaluatorCode = JsonUtils.readValue(TEST_EVALUATOR,
                 AutomationRuleEvaluatorSpanLlmAsJudge.SpanLlmAsJudgeCode.class);
@@ -2439,8 +2439,8 @@ class OnlineScoringEngineTest {
 
         assertThat(request.responseFormat()).isNull();
         assertThat(request.messages()).containsExactly(
-                renderedMessages.getFirst(),
-                SystemMessage.from(CORDIAL_SYSTEM_PROMPT_WITH_OUTPUT_FORMAT));
+                SystemMessage.from(CORDIAL_SYSTEM_PROMPT_WITH_OUTPUT_FORMAT),
+                renderedMessages.getFirst());
     }
 
     @Test
