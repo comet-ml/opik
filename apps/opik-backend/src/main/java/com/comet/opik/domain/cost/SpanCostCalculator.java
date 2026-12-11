@@ -6,7 +6,6 @@ import com.comet.opik.domain.token_usage.model.GeminiNativeUsage;
 import com.comet.opik.domain.token_usage.model.OpenAiLikeUsage;
 import com.comet.opik.domain.token_usage.model.OpenAiNativeUsage;
 import com.comet.opik.domain.token_usage.model.SpanUsage;
-import lombok.Builder;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
@@ -16,7 +15,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.BiFunction;
 
 @UtilityClass
@@ -89,62 +87,45 @@ class SpanCostCalculator {
         int tierBasis = tierBasis(usage.promptTokens());
         BigDecimal inputPrice = modelPrice.effectiveInputPrice(tierBasis);
         BigDecimal outputPrice = modelPrice.effectiveOutputPrice(tierBasis);
-        OpenAiBuckets buckets = OpenAiBuckets.of(modelPrice, usage);
+
+        // Audio and reasoning are subsets of the prompt and completion, split out only when they have a rate of their
+        // own; otherwise they bill as text.
+        long audioPromptTokens = isPositive(modelPrice.inputAudioTokenPrice()) ? usage.audioPromptTokens() : 0;
+        // A reported text count is used as sent, so a negative one (corrupt input) is clamped like a derived one.
+        long textPromptTokens = Math.max(0, Optional.ofNullable(usage.textPromptTokens())
+                .orElse(usage.promptTokens() - usage.cachedTokens() - usage.cacheWriteTokens() - audioPromptTokens));
+        long audioCompletionTokens = isPositive(modelPrice.outputAudioTokenPrice())
+                ? usage.audioCompletionTokens()
+                : 0;
+        long textCompletionTokens = Math.max(0, Optional.ofNullable(usage.textCompletionTokens())
+                .orElse(usage.completionTokens() - audioCompletionTokens));
+        long reasoningTokens = isPositive(modelPrice.outputReasoningTokenPrice())
+                ? Math.clamp(usage.reasoningTokens(), 0, textCompletionTokens)
+                : 0;
 
         BigDecimal fiveMinuteWritePrice = orInputPrice(
                 modelPrice.effectiveCacheCreationInputTokenPrice(tierBasis), inputPrice);
-        return cost(inputPrice, buckets.textPromptTokens())
+        return cost(inputPrice, textPromptTokens)
                 .add(cost(sliceRate(modelPrice, BuiltInPricedField.AUDIO_INPUT_TOKENS,
                         modelPrice.inputAudioTokenPrice(), modelPrice.inputPrice(), inputPrice),
-                        buckets.audioPromptTokens()))
+                        audioPromptTokens))
                 .add(cost(orInputPrice(modelPrice.effectiveCacheReadInputTokenPrice(tierBasis), inputPrice),
                         usage.cachedTokens()))
                 .add(cost(fiveMinuteWritePrice, usage.cacheWriteTokens() - usage.cacheWrite1hTokens()))
                 .add(cost(oneHourWritePrice(modelPrice, tierBasis, fiveMinuteWritePrice), usage.cacheWrite1hTokens()))
-                .add(cost(outputPrice, buckets.standardCompletionTokens()))
+                .add(cost(outputPrice, textCompletionTokens - reasoningTokens))
                 .add(cost(sliceRate(modelPrice, BuiltInPricedField.AUDIO_OUTPUT_TOKENS,
                         modelPrice.outputAudioTokenPrice(), modelPrice.outputPrice(), outputPrice),
-                        buckets.audioCompletionTokens()))
+                        audioCompletionTokens))
                 .add(cost(sliceRate(modelPrice, BuiltInPricedField.REASONING_TOKENS,
                         modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(), outputPrice),
-                        buckets.reasoningTokens()));
+                        reasoningTokens));
     }
 
     // A custom rate is flat. A built-in one keeps its ratio to the text rate it's part of, whose tier may change it.
     private static BigDecimal sliceRate(ModelPrice modelPrice, String key, BigDecimal rate, BigDecimal baseTextRate,
             BigDecimal tierTextRate) {
         return modelPrice.customBuiltInRates().contains(key) ? rate : scaledToTier(rate, baseTextRate, tierTextRate);
-    }
-
-    // Audio and reasoning are subsets of the prompt and completion, split out only when they have a rate of their own;
-    // otherwise they bill as text.
-    @Builder(toBuilder = true)
-    private record OpenAiBuckets(long textPromptTokens, long audioPromptTokens, long standardCompletionTokens,
-            long audioCompletionTokens, long reasoningTokens) {
-
-        static OpenAiBuckets of(ModelPrice modelPrice, OpenAiNativeUsage usage) {
-            // Audio isn't capped at the uncached prompt: Realtime counts cached audio inside audio_tokens too.
-            long audioPromptTokens = isPositive(modelPrice.inputAudioTokenPrice()) ? usage.audioPromptTokens() : 0;
-            // A reported text count is used as sent, so a negative one (corrupt input) is clamped like a derived one.
-            long textPromptTokens = Math.max(0, Optional.ofNullable(usage.textPromptTokens())
-                    .orElse(usage.promptTokens() - usage.cachedTokens() - usage.cacheWriteTokens()
-                            - audioPromptTokens));
-            long audioCompletionTokens = isPositive(modelPrice.outputAudioTokenPrice())
-                    ? usage.audioCompletionTokens()
-                    : 0;
-            long textCompletionTokens = Math.max(0, Optional.ofNullable(usage.textCompletionTokens())
-                    .orElse(usage.completionTokens() - audioCompletionTokens));
-            long reasoningTokens = isPositive(modelPrice.outputReasoningTokenPrice())
-                    ? Math.clamp(usage.reasoningTokens(), 0, textCompletionTokens)
-                    : 0;
-            return OpenAiBuckets.builder()
-                    .textPromptTokens(textPromptTokens)
-                    .audioPromptTokens(audioPromptTokens)
-                    .standardCompletionTokens(textCompletionTokens - reasoningTokens)
-                    .audioCompletionTokens(audioCompletionTokens)
-                    .reasoningTokens(reasoningTokens)
-                    .build();
-        }
     }
 
     private static BigDecimal totalsCost(ModelPrice modelPrice, OpenAiLikeUsage usage) {
@@ -186,75 +167,7 @@ class SpanCostCalculator {
                 .toList()) {
             long amount = originalCount(usage, rate.fieldKey());
             if (amount > 0) {
-                charges.add(UnitCharge.builder()
-                        .rate(rate)
-                        .amount(amount)
-                        .billed(amount)
-                        .cost(rateCost(rate, amount))
-                        .build());
-            }
-        }
-        return List.copyOf(charges);
-    }
-
-    /**
-     * The built-in slices the calculator billed at a rate of their own, each as the charge it already is inside the
-     * calculator's cost, so a breakdown can show it like a unit rate: the ones a custom rate set, and the ones still at
-     * Opik's built-in rate. Video and speech show only when a custom rate set them, as their built-in rate is the whole
-     * price.
-     */
-    public static List<UnitCharge> builtInSliceCharges(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
-        Set<String> keys = modelPrice.customBuiltInRates();
-        var charges = new ArrayList<UnitCharge>();
-        if (modelPrice.calculator() == VIDEO_GENERATION_CALCULATOR
-                && keys.contains(BuiltInPricedField.VIDEO_DURATION_SECONDS)) {
-            long seconds = originalCount(usage, VIDEO_DURATION_KEY);
-            sliceCharge(BuiltInPricedField.VIDEO_DURATION_SECONDS, modelPrice.videoOutputPrice(), seconds, seconds)
-                    .ifPresent(charges::add);
-        }
-        if (modelPrice.calculator() == AUDIO_SPEECH_CALCULATOR && keys.contains(BuiltInPricedField.INPUT_CHARACTERS)) {
-            long characters = originalCount(usage, INPUT_CHARACTERS_KEY);
-            sliceCharge(BuiltInPricedField.INPUT_CHARACTERS, modelPrice.audioInputCharacterPrice(), characters,
-                    characters).ifPresent(charges::add);
-        }
-        if (!modelPrice.billsTokens()) {
-            return List.copyOf(charges);
-        }
-        switch (usage.nativeUsage()) {
-            case OpenAiNativeUsage openAi -> {
-                int tierBasis = tierBasis(openAi.promptTokens());
-                BigDecimal inputPrice = modelPrice.effectiveInputPrice(tierBasis);
-                BigDecimal outputPrice = modelPrice.effectiveOutputPrice(tierBasis);
-                OpenAiBuckets buckets = OpenAiBuckets.of(modelPrice, openAi);
-                sliceCharge(BuiltInPricedField.AUDIO_INPUT_TOKENS,
-                        sliceRate(modelPrice, BuiltInPricedField.AUDIO_INPUT_TOKENS,
-                                modelPrice.inputAudioTokenPrice(), modelPrice.inputPrice(), inputPrice),
-                        openAi.audioPromptTokens(), buckets.audioPromptTokens()).ifPresent(charges::add);
-                sliceCharge(BuiltInPricedField.AUDIO_OUTPUT_TOKENS,
-                        sliceRate(modelPrice, BuiltInPricedField.AUDIO_OUTPUT_TOKENS,
-                                modelPrice.outputAudioTokenPrice(), modelPrice.outputPrice(), outputPrice),
-                        openAi.audioCompletionTokens(), buckets.audioCompletionTokens()).ifPresent(charges::add);
-                sliceCharge(BuiltInPricedField.REASONING_TOKENS,
-                        sliceRate(modelPrice, BuiltInPricedField.REASONING_TOKENS,
-                                modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(), outputPrice),
-                        openAi.reasoningTokens(), buckets.reasoningTokens()).ifPresent(charges::add);
-            }
-            case GeminiNativeUsage gemini -> {
-                if (isPositive(modelPrice.outputReasoningTokenPrice())) {
-                    BigDecimal outputPrice = modelPrice.effectiveOutputPrice(
-                            tierBasis(gemini.toOpenAiLike().promptTokens()));
-                    sliceCharge(BuiltInPricedField.REASONING_TOKENS,
-                            sliceRate(modelPrice, BuiltInPricedField.REASONING_TOKENS,
-                                    modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(), outputPrice),
-                            gemini.thoughtsTokenCount(), gemini.thoughtsTokenCount()).ifPresent(charges::add);
-                }
-            }
-            // The other formats bill no audio or reasoning slice.
-            case AnthropicNativeUsage _ -> {
-            }
-            case BedrockConverseNativeUsage _ -> {
-            }
-            case null -> {
+                charges.add(UnitCharge.builder().rate(rate).amount(amount).cost(rateCost(rate, amount)).build());
             }
         }
         return List.copyOf(charges);
@@ -269,23 +182,6 @@ class SpanCostCalculator {
             case OpenAiNativeUsage openAi -> openAi.promptTokens();
             case null -> Optional.ofNullable(usage.openAiLike().promptTokens()).orElse(0L);
         });
-    }
-
-    private static Optional<UnitCharge> sliceCharge(String key, BigDecimal perUnit, long amount, long billed) {
-        if (billed <= 0) {
-            return Optional.empty();
-        }
-        long ratePer = ModelPriceField.builtIn(key).orElseThrow().ratePer();
-        return Optional.of(UnitCharge.builder()
-                .rate(UnitRate.builder()
-                        .fieldKey(key)
-                        .rate(perUnit.multiply(BigDecimal.valueOf(ratePer)))
-                        .ratePer(ratePer)
-                        .build())
-                .amount(amount)
-                .billed(billed)
-                .cost(cost(perUnit, billed))
-                .build());
     }
 
     public static BigDecimal unitRatesCost(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {

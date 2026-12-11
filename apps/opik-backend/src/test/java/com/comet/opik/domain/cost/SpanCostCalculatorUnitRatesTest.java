@@ -90,10 +90,8 @@ class SpanCostCalculatorUnitRatesTest {
         assertThat(SpanCostCalculator.unitCharges(price, usage))
                 .usingRecursiveFieldByFieldElementComparator(BY_VALUE)
                 .containsExactly(
-                        UnitCharge.builder().rate(IMAGE_TOKENS).amount(4_000).billed(4_000)
-                                .cost(new BigDecimal("0.02")).build(),
-                        UnitCharge.builder().rate(WEB_SEARCHES).amount(3).billed(3).cost(new BigDecimal("0.03"))
-                                .build());
+                        UnitCharge.builder().rate(IMAGE_TOKENS).amount(4_000).cost(new BigDecimal("0.02")).build(),
+                        UnitCharge.builder().rate(WEB_SEARCHES).amount(3).cost(new BigDecimal("0.03")).build());
         assertThat(total(price, usage)).isEqualByComparingTo("0.075");
     }
 

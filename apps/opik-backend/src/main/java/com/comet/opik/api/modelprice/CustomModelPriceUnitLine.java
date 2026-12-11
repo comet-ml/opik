@@ -1,6 +1,5 @@
 package com.comet.opik.api.modelprice;
 
-import com.comet.opik.domain.cost.CostSource;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -9,7 +8,7 @@ import lombok.NonNull;
 
 @Builder(toBuilder = true)
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-@Schema(description = "What one rate on its own added to the cost: a custom rate, or a built-in audio or reasoning slice")
+@Schema(description = "What one of the organization's custom rates added on top of the token cost")
 public record CustomModelPriceUnitLine(
         @NonNull String fieldKey,
         @NonNull String label,
@@ -17,7 +16,5 @@ public record CustomModelPriceUnitLine(
         @Schema(description = "USD per rate_per units") @NonNull String rate,
         long ratePer,
         @Schema(description = "The amount the usage carries under the key") long amount,
-        @Schema(description = "The amount billed at the rate; less than amount only for reasoning tokens past the completion") long billed,
-        @Schema(description = "billed × rate ÷ rate_per, in USD") @NonNull String cost,
-        @Schema(description = "organization for a custom rate, built_in for a slice still at Opik's rate") @NonNull CostSource source) {
+        @Schema(description = "amount × rate ÷ rate_per, in USD") @NonNull String cost) {
 }

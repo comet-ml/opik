@@ -174,36 +174,65 @@ class ModelPriceCustomRatesTest {
                 .rate("10")
                 .ratePer(1000)
                 .amount(2_500)
-                .billed(2_500)
                 .cost("25")
-                .source(CostSource.ORGANIZATION)
                 .build());
     }
 
     @Test
-    void explanationListsBuiltInSlicesNextToCustomRates() {
-        // Only audio input has a custom rate; audio output still bills at Opik's $80/1M.
+    void explanationListsOnlyTheRatesOnTopOfTheTokenCost() {
+        // Audio input has a custom rate, audio output keeps Opik's $80/1M: both stay inside the token cost.
         var layers = PriceLayers.of(ORGANIZATION_ID, 3,
-                List.of(fixed("gpt-4o-audio-preview-2024-12-17", null, rate("audio_input_tokens", "20"))), List.of());
+                List.of(fixed("gpt-4o-audio-preview-2024-12-17", null, rate("audio_input_tokens", "20"),
+                        rate("web_search_requests", "10"))),
+                List.of(WEB_SEARCHES));
         var request = CustomModelPriceResolveRequest.builder()
                 .model("gpt-4o-audio-preview-2024-12-17")
                 .provider("openai")
                 .usage(Map.of("prompt_tokens", 1000, "completion_tokens", 500,
-                        "prompt_tokens_details.audio_tokens", 600, "completion_tokens_details.audio_tokens", 200))
+                        "prompt_tokens_details.audio_tokens", 600, "completion_tokens_details.audio_tokens", 200,
+                        "web_search_requests", 3))
                 .build();
 
         var resolution = ModelPriceExplainer.explain(request, layers);
 
-        // 400 × $2.50 + 600 × $20 + 300 × $10 + 200 × $80, per 1M.
-        assertThat(resolution.cost()).isEqualTo("0.032");
-        assertThat(resolution.unitLines())
-                .extracting(CustomModelPriceUnitLine::fieldKey, CustomModelPriceUnitLine::source,
-                        CustomModelPriceUnitLine::billed, CustomModelPriceUnitLine::cost)
-                .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple("audio_input_tokens", CostSource.ORGANIZATION, 600L,
-                                "0.012"),
-                        org.assertj.core.groups.Tuple.tuple("audio_output_tokens", CostSource.BUILT_IN, 200L,
-                                "0.016"));
+        var searchesLine = CustomModelPriceUnitLine.builder()
+                .fieldKey("web_search_requests")
+                .label("Web searches")
+                .unit("request")
+                .rate("10")
+                .ratePer(1000)
+                .amount(3)
+                .cost("0.03")
+                .build();
+        assertThat(resolution.unitLines()).containsExactly(searchesLine);
+        // The token cost is 400 × $2.50 + 600 × $20 + 300 × $10 + 200 × $80, per 1M: $0.032.
+        assertThat(new BigDecimal(resolution.cost()))
+                .isEqualByComparingTo(new BigDecimal("0.032").add(new BigDecimal(searchesLine.cost())));
+    }
+
+    @Test
+    void videoSecondsOnAModelThatBillsTokensGetALineAsTheyBillOnTop() {
+        var layers = PriceLayers.of(ORGANIZATION_ID, 3,
+                List.of(fixed("gpt-5-mini", "1", rate("video_duration_seconds", "0.05"))), List.of());
+        var request = CustomModelPriceResolveRequest.builder()
+                .model("gpt-5-mini")
+                .provider("openai")
+                .usage(Map.of("prompt_tokens", 1_000_000, "video_duration_seconds", 8))
+                .build();
+
+        var resolution = ModelPriceExplainer.explain(request, layers);
+
+        // 1M input tokens at $1 per 1M, plus 8 seconds at $0.05.
+        assertThat(resolution.cost()).isEqualTo("1.4");
+        assertThat(resolution.unitLines()).containsExactly(CustomModelPriceUnitLine.builder()
+                .fieldKey("video_duration_seconds")
+                .label("Video seconds")
+                .unit("second")
+                .rate("0.05")
+                .ratePer(1)
+                .amount(8)
+                .cost("0.4")
+                .build());
     }
 
     @Test

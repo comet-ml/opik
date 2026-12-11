@@ -45,6 +45,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -249,9 +250,7 @@ class ModelPricesResourceCustomRatesTest {
                 .rate("10")
                 .ratePer(1000)
                 .amount(2_500)
-                .billed(2_500)
                 .cost("25")
-                .source(CostSource.ORGANIZATION)
                 .build());
     }
 
@@ -405,28 +404,36 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     @Test
-    void audioInputRateIsExplained() {
+    void audioRateStaysInTheTokenCostAndOnlyTheRateOnTopGetsALine() {
         String model = randomModel();
-        replace(List.of(fixedWithRate(model, "1", BuiltInPricedField.AUDIO_INPUT_TOKENS, "40")), null);
+        var row = JsonUtils.createObjectNode()
+                .put("model", model)
+                .put("provider", "openai")
+                .put("kind", "fixed")
+                .put("input_price", "1");
+        var rates = row.putArray("custom_rates");
+        rates.addObject().put("field_key", BuiltInPricedField.AUDIO_INPUT_TOKENS).put("rate", "40");
+        rates.addObject().put("field_key", WEB_SEARCHES).put("rate", "10");
+        replace(List.of(row), List.of(webSearchesField()));
         var usage = Map.of("prompt_tokens", 10_000, "completion_tokens", 0, "prompt_tokens_details.audio_tokens",
-                3_000);
+                3_000, WEB_SEARCHES, 3);
 
         var resolution = resolve(model, usage);
 
-        // 7,000 text tokens at $1 per 1M, and 3,000 audio tokens at $40 per 1M
-        assertThat(resolution.cost()).isEqualTo("0.127");
-        var audioLine = CustomModelPriceUnitLine.builder()
-                .fieldKey(BuiltInPricedField.AUDIO_INPUT_TOKENS)
-                .label("Audio input tokens")
-                .unit("token")
-                .rate("40")
-                .ratePer(1_000_000)
-                .amount(3_000)
-                .billed(3_000)
-                .cost("0.12")
-                .source(CostSource.ORGANIZATION)
+        // The token cost is 7,000 text tokens at $1 per 1M plus 3,000 audio tokens at $40 per 1M: $0.127. The 3
+        // searches at $10 per 1,000 bill on top of it.
+        var searchesLine = CustomModelPriceUnitLine.builder()
+                .fieldKey(WEB_SEARCHES)
+                .label("Web searches")
+                .unit("request")
+                .rate("10")
+                .ratePer(1000)
+                .amount(3)
+                .cost("0.03")
                 .build();
-        assertThat(resolution.unitLines()).containsExactly(audioLine);
+        assertThat(resolution.unitLines()).containsExactly(searchesLine);
+        assertThat(new BigDecimal(resolution.cost()))
+                .isEqualByComparingTo(new BigDecimal("0.127").add(new BigDecimal(searchesLine.cost())));
 
         try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/resolve/batch")
                 .request()
@@ -434,12 +441,12 @@ class ModelPricesResourceCustomRatesTest {
                         List.of(Map.of("model", model, "provider", "openai", "usage", usage)))))) {
             assertThat(response.getStatus()).isEqualTo(200);
             assertThat(response.readEntity(CustomModelPriceResolutions.class).items()).singleElement()
-                    .satisfies(item -> assertThat(item.unitLines()).containsExactly(audioLine));
+                    .satisfies(item -> assertThat(item.unitLines()).containsExactly(searchesLine));
         }
     }
 
     @Test
-    void customReasoningRateIsFlatAboveAPromptTierAndExplained() {
+    void customReasoningRateIsFlatAboveAPromptTier() {
         replace(List.of(rateOnly("gemini-2.5-pro", "gemini", BuiltInPricedField.REASONING_TOKENS, "10")), null);
 
         var resolution = resolve("gemini-2.5-pro", "gemini", Map.of("prompt_token_count", 300_000,
@@ -447,37 +454,17 @@ class ModelPricesResourceCustomRatesTest {
 
         // Above 200K the prompt bills at $2.50 per 1M, and output at $15 per 1M, but the custom $10 per 1M stays flat
         assertThat(resolution.cost()).isEqualTo("0.76");
-        assertThat(resolution.unitLines()).containsExactly(CustomModelPriceUnitLine.builder()
-                .fieldKey(BuiltInPricedField.REASONING_TOKENS)
-                .label("Reasoning tokens")
-                .unit("token")
-                .rate("10")
-                .ratePer(1_000_000)
-                .amount(1_000)
-                .billed(1_000)
-                .cost("0.01")
-                .source(CostSource.ORGANIZATION)
-                .build());
+        assertThat(resolution.unitLines()).isNull();
     }
 
     @Test
-    void videoSecondsRateOnAVideoModelIsExplained() {
+    void videoSecondsRateOnAVideoModelReplacesTheBuiltInRate() {
         replace(List.of(rateOnly("sora-2", "openai", BuiltInPricedField.VIDEO_DURATION_SECONDS, "0.05")), null);
 
         var resolution = resolve("sora-2", Map.of(BuiltInPricedField.VIDEO_DURATION_SECONDS, 8));
 
         assertThat(resolution.cost()).isEqualTo("0.4");
-        assertThat(resolution.unitLines()).containsExactly(CustomModelPriceUnitLine.builder()
-                .fieldKey(BuiltInPricedField.VIDEO_DURATION_SECONDS)
-                .label("Video seconds")
-                .unit("second")
-                .rate("0.05")
-                .ratePer(1)
-                .amount(8)
-                .billed(8)
-                .cost("0.4")
-                .source(CostSource.ORGANIZATION)
-                .build());
+        assertThat(resolution.unitLines()).isNull();
     }
 
     @Test
