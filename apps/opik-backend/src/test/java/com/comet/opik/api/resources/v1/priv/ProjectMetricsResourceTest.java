@@ -2153,7 +2153,11 @@ class ProjectMetricsResourceTest {
                 return traces;
             }).toList();
 
-            traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            if (tracesPerThread != null) {
+                batchCreateTracesStartingWithThread(projectName, allTraces, threadIds.getFirst());
+            } else {
+                traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            }
 
             Mono.delay(Duration.ofMillis(100)).block();
 
@@ -2627,7 +2631,11 @@ class ProjectMetricsResourceTest {
                 threadDurations.add(threadStartTime.until(threadEndTime, ChronoUnit.MICROS) / 1000.0);
             }
 
-            traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            if (tracesCount != null) {
+                batchCreateTracesStartingWithThread(projectName, allTraces, threadIds.getFirst());
+            } else {
+                traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            }
 
             Mono.delay(Duration.ofMillis(100)).block(); // wait for threads to be indexed
 
@@ -2664,6 +2672,26 @@ class ProjectMetricsResourceTest {
                 WORKSPACE_NAME));
 
         return threadIds;
+    }
+
+    // Threads created by one batch can share a created_at: their rows are stamped concurrently, at the resolution of
+    // the clock, and when the threads are closed before those rows are written, every row takes the created_at of the
+    // batch's traces. So the thread a filter test looks for goes in alone, and its row is awaited before any other
+    // thread is created.
+    private void batchCreateTracesStartingWithThread(String projectName, List<Trace> traces, String threadId) {
+        Map<Boolean, List<Trace>> tracesByIsTarget = traces.stream()
+                .collect(Collectors.partitioningBy(trace -> trace.threadId().equals(threadId)));
+
+        traceResourceClient.batchCreateTraces(tracesByIsTarget.get(true), API_KEY, WORKSPACE_NAME);
+
+        UUID projectId = projectResourceClient.getByName(projectName, API_KEY, WORKSPACE_NAME).id();
+        Awaitility.await()
+                .atMost(Duration.ofSeconds(10))
+                .pollInterval(Duration.ofMillis(100))
+                .untilAsserted(() -> assertThat(traceResourceClient
+                        .getTraceThread(threadId, projectId, API_KEY, WORKSPACE_NAME).threadModelId()).isNotNull());
+
+        traceResourceClient.batchCreateTraces(tracesByIsTarget.get(false), API_KEY, WORKSPACE_NAME);
     }
 
     private Instant getThreadRowMintedAt(String threadId, UUID projectId) {
@@ -5246,7 +5274,11 @@ class ProjectMetricsResourceTest {
                 threadCosts.add(threadCost);
             }
 
-            traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            if (firstThreadTraceCount != null) {
+                batchCreateTracesStartingWithThread(projectName, allTraces, threadIds.getFirst());
+            } else {
+                traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            }
             spanResourceClient.batchCreateSpans(allSpans, API_KEY, WORKSPACE_NAME);
             Mono.delay(Duration.ofMillis(100)).block();
             traceResourceClient.closeTraceThreads(Set.copyOf(threadIds), null, projectName, API_KEY, WORKSPACE_NAME);
