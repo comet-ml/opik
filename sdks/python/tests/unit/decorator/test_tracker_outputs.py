@@ -3168,6 +3168,41 @@ def test_track__generator_cleanup_interrupted_on_close__error_recorded_on_span(
     assert trace.spans[0].error_info["exception_type"] == "KeyboardInterrupt"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("duplicate_root_span", [False, True])
+async def test_track__async_task_cancelled__ends_trace_and_restores_context(
+    fake_backend, duplicate_root_span
+):
+    @tracker.track(create_duplicate_root_span=duplicate_root_span)
+    async def interrupted():
+        task = asyncio.current_task()
+        assert task is not None
+        asyncio.get_running_loop().call_soon(task.cancel, "deadline")
+        await asyncio.Event().wait()
+
+    @tracker.track
+    async def next_call():
+        return "next"
+
+    with pytest.raises(asyncio.CancelledError, match="deadline"):
+        await interrupted()
+
+    assert opik_context.get_current_span_data() is None
+    assert opik_context.get_current_trace_data() is None
+    assert await next_call() == "next"
+
+    tracker.flush_tracker()
+    traces = {trace.name: trace for trace in fake_backend.trace_trees}
+    assert set(traces) == {"interrupted", "next_call"}
+    cancelled = traces["interrupted"]
+    assert cancelled.end_time is not None
+    assert cancelled.error_info["exception_type"] == "CancelledError"
+    assert len(cancelled.spans) == int(duplicate_root_span)
+    if duplicate_root_span:
+        assert cancelled.spans[0].end_time is not None
+        assert cancelled.spans[0].error_info["exception_type"] == "CancelledError"
+
+
 def test_track__generator_still_alive_at_exit__closed_by_exit_hook(fake_backend):
     # `__del__` does not run for objects alive at interpreter exit, so the atexit
     # hook has to end these spans before the client's own exit-time flush.
