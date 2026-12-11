@@ -2132,6 +2132,42 @@ class OpenTelemetryResourceTest {
                     .isEqualTo(List.of(expectedSpan(child, mappedTraceId)));
         }
 
+        @Test
+        @DisplayName("a root span exported after its child goes to the project the child's trace already lives in, from the trace id mapping")
+        void rootExportedAfterItsChildGoesToTheProjectItsTraceAlreadyLivesIn() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var headerProject = "header-project-" + RandomStringUtils.secure().nextAlphanumeric(20);
+            var root = Span.newBuilder()
+                    .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                    .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                    .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                    .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .addAttributes(projectNameAttribute(
+                            "root-project-" + RandomStringUtils.secure().nextAlphanumeric(20)))
+                    .build();
+            var child = childOf(root);
+
+            // The child ends first, so it is exported alone and stored in the header project
+            sendProtobufTraces(List.of(child), headerProject, workspaceName, okApikey, true, null);
+            sendProtobufTraces(List.of(root), headerProject, workspaceName, okApikey, true, null);
+
+            // The root names another project, but its trace already lives in the header project, so it joins it there
+            var mappedTraceId = opikTraceIdOf(child);
+            var expectedRoot = expectedSpan(root, mappedTraceId);
+            var expectedChild = expectedSpan(child, mappedTraceId).toBuilder()
+                    .parentSpanId(expectedRoot.id())
+                    .build();
+            assertThat(spanResourceClient.getByTraceIdAndProject(mappedTraceId, headerProject, workspaceName,
+                    okApikey).content())
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .ignoringCollectionOrder()
+                    .isEqualTo(List.of(expectedRoot, expectedChild));
+        }
+
         @ParameterizedTest(name = "with its own opik.project_name {0}")
         @ValueSource(booleans = {false, true})
         @DisplayName("a span attached with opik.trace_id to an existing trace goes to that trace's project with its descendants")
