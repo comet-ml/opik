@@ -18,7 +18,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
-    "oxfmt": "0.75.0",
-    "oxlint": "1.90.0"
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0"
   }
 }
