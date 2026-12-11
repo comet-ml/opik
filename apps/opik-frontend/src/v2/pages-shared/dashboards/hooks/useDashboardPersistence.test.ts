@@ -144,12 +144,12 @@ describe("useDashboardPersistence", () => {
   });
 
   it.each([
-    { createdBy: "system", isDefault: true },
-    { createdBy: "user-1", isDefault: false },
-    { createdBy: undefined, isDefault: false },
+    { createdBy: "system", isTemplate: true },
+    { createdBy: "user-1", isTemplate: false },
+    { createdBy: undefined, isTemplate: false },
   ])(
-    "marks the opened dashboard as a seeded default when created by $createdBy",
-    async ({ createdBy, isDefault }) => {
+    "marks the opened dashboard as the seeded template when created by $createdBy",
+    async ({ createdBy, isTemplate }) => {
       setupMocks(makeDashboard({ created_by: createdBy }));
 
       renderHook(() => useDashboardPersistence({ dashboardId: "dash-1" }));
@@ -159,7 +159,7 @@ describe("useDashboardPersistence", () => {
         OpikEvent.DASHBOARD_OPENED,
         expect.objectContaining({
           dashboard_id: "dash-1",
-          is_default: isDefault,
+          is_template: isTemplate,
         }),
       );
     },
