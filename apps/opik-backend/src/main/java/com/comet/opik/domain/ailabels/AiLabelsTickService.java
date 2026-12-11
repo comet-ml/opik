@@ -15,6 +15,7 @@ import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.inference.JobView;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
+import com.comet.opik.utils.Offload;
 import com.google.common.collect.Lists;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
@@ -49,6 +50,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -74,8 +76,8 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
  * local, and losing it costs at most one more 429.
  *
  * <p>No tick outlives the leader lease, so two pods never run one at once: every opik-inference call stops at its
- * phase's deadline, and once a submit fails with the service down (5xx or timeout) the tick tries no other job. Turns
- * stop at the tick budget; the jobs they filled may still be sent for one read timeout past it.
+ * phase's deadline, and once a submit fails with the service down (5xx or timeout) the tick starts no other one. Turns
+ * stop at the tick budget; the jobs they filled may still be sent, in parallel, for one read timeout past it.
  */
 @Slf4j
 @Singleton
@@ -703,7 +705,8 @@ public class AiLabelsTickService {
      * Shares the free budget out in passes over the workspaces, shuffled each tick so none is always first. In each
      * pass a workspace's turn gets {@code free ÷ workspaces left in the pass}, renders about as many traces as that
      * share can take, and admits whole traces within it. Admitted items fill a job per (workspace, job key), sent when
-     * full and at the end.
+     * full and at the end. Turns admit one after another, but the chunks of the next {@code renderConcurrency} turns
+     * render while they wait, so a tick's render time grows with its workspaces over that, not with each of them.
      */
     void submit(List<Candidate> candidates, List<AiLabelTask> tasks, long free, Instant start, Instant deadline) {
         if (candidates.isEmpty()) {
@@ -720,6 +723,8 @@ public class AiLabelsTickService {
                         .computeIfAbsent(candidate.workspaceId(), workspaceId -> new ArrayDeque<>())
                         .add(candidate));
         var ready = new HashMap<String, Deque<Admissible>>();
+        // Chunks rendering ahead of their workspace's turn.
+        var rendering = new HashMap<String, CompletableFuture<Chunk>>();
         // Turns stop at the deadline, and the jobs they filled are sent after it, so sends get one read timeout more.
         var jobs = new Jobs(start, deadline, deadline.plus(inference.getReadTimeout().toJavaDuration()));
 
@@ -727,20 +732,29 @@ public class AiLabelsTickService {
         Collections.shuffle(active);
         while (!active.isEmpty() && free >= config.getMinItemBytes() && !jobs.serviceDown
                 && Instant.now().isBefore(deadline)) {
-            var pass = active.iterator();
-            int left = active.size();
-            while (pass.hasNext() && free >= config.getMinItemBytes() && !jobs.serviceDown
-                    && Instant.now().isBefore(deadline)) {
-                var workspaceId = pass.next();
-                long share = free / left--;
+            var pass = List.copyOf(active);
+            for (int i = 0; i < pass.size() && free >= config.getMinItemBytes() && !jobs.serviceDown
+                    && Instant.now().isBefore(deadline); i++) {
+                long share = free / (pass.size() - i);
+                // This turn's chunk and the next turns', each sized for this share: the one a later turn gets when the
+                // turns before it take theirs. A workspace's queue and ready traces change only in its own turn.
+                for (int next = i; next < Math.min(pass.size(), i + config.getRenderConcurrency()); next++) {
+                    var nextId = pass.get(next);
+                    if (!rendering.containsKey(nextId)
+                            && ready.computeIfAbsent(nextId, key -> new ArrayDeque<>()).isEmpty()
+                            && !isThrottled(nextId)) {
+                        startRender(nextId, queues.get(nextId), share, tasksByName, jobs.turnsEnd)
+                                .ifPresent(chunk -> rendering.put(nextId, chunk));
+                    }
+                }
+                var workspaceId = pass.get(i);
                 Turn turn;
                 if (isThrottled(workspaceId)) {
                     turn = new Turn(0, true);
                 } else {
                     try {
-                        turn = turn(workspaceId, queues.get(workspaceId),
-                                ready.computeIfAbsent(workspaceId, key -> new ArrayDeque<>()), share, free,
-                                tasksByName, jobs);
+                        turn = turn(workspaceId, queues.get(workspaceId), ready.get(workspaceId),
+                                rendering.remove(workspaceId), share, free, tasksByName, jobs);
                     } catch (RuntimeException exception) {
                         log.error("ai-labels failed a submit turn, workspace '{}'", workspaceId, exception);
                         turn = new Turn(0, true);
@@ -748,11 +762,14 @@ public class AiLabelsTickService {
                 }
                 free -= turn.admitted();
                 if (turn.done()) {
-                    pass.remove();
+                    active.remove(workspaceId);
                 }
             }
         }
         jobs.sendAll();
+        // Chunks rendered ahead for turns that never came: their traces are left for the next sweep. Waited for so the
+        // tick ends with its reads, after the sends that ran meanwhile.
+        rendering.values().forEach(chunk -> chunk.exceptionally(exception -> null).join());
         try {
             statusDAO.insert(jobs.failures).block();
         } catch (RuntimeException exception) {
@@ -765,24 +782,23 @@ public class AiLabelsTickService {
     }
 
     /**
-     * One workspace's turn: render a chunk if nothing rendered is waiting, then admit whole traces while they fit the
-     * share. The turn's first trace needs only to fit {@code free}, so a trace bigger than any share still goes out.
-     * Rendered traces that don't fit wait for the workspace's next turn; one that doesn't fit {@code free} ends the
-     * workspace for this tick.
+     * One workspace's turn: if nothing rendered is waiting, wait for the chunk rendered ahead for it (or render one),
+     * then admit whole traces while they fit the share. The turn's first trace needs only to fit {@code free}, so a
+     * trace bigger than any share still goes out. Rendered traces that don't fit wait for the workspace's next turn;
+     * one that doesn't fit {@code free} ends the workspace for this tick.
      */
-    private Turn turn(String workspaceId, Deque<Candidate> queue, Deque<Admissible> ready, long share, long free,
-            Map<String, AiLabelTask> tasksByName, Jobs jobs) {
+    private Turn turn(String workspaceId, Deque<Candidate> queue, Deque<Admissible> ready,
+            CompletableFuture<Chunk> rendered, long share, long free, Map<String, AiLabelTask> tasksByName,
+            Jobs jobs) {
         if (ready.isEmpty()) {
-            long traces = Math.max(1, (share + config.getMinItemBytes() - 1) / config.getMinItemBytes());
-            var chunk = new ArrayList<Candidate>();
-            while (chunk.size() < Math.min(config.getChunkTraces(), traces) && !queue.isEmpty()) {
-                chunk.add(queue.poll());
-            }
+            var chunk = Optional.ofNullable(rendered)
+                    .or(() -> startRender(workspaceId, queue, share, tasksByName, jobs.turnsEnd));
             if (chunk.isEmpty()) {
                 return new Turn(0, true);
             }
-            tracesRendered.add(chunk.size());
-            ready.addAll(renderChunk(workspaceId, chunk, tasksByName, jobs.failures, jobs.turnsEnd));
+            var done = chunk.get().join();
+            jobs.failures.addAll(done.failures());
+            ready.addAll(done.admissible());
         }
         long admitted = 0;
         while (!ready.isEmpty()) {
@@ -808,19 +824,50 @@ public class AiLabelsTickService {
         return Math.max(item.bytes() + config.getPerCallBytes() * item.engineCalls(), config.getMinItemBytes());
     }
 
+    /** A rendered chunk's traces with items to admit, and the failed and skipped statuses of the others. */
+    private record Chunk(List<Admissible> admissible, List<AiLabelStatus> failures) {
+    }
+
+    /**
+     * Takes the chunk a turn with {@code share} renders off the queue, about as many traces as the share can take, and
+     * starts rendering it. Empty with the queue empty.
+     */
+    private Optional<CompletableFuture<Chunk>> startRender(String workspaceId, Deque<Candidate> queue, long share,
+            Map<String, AiLabelTask> tasksByName, Instant deadline) {
+        long traces = Math.max(1, (share + config.getMinItemBytes() - 1) / config.getMinItemBytes());
+        var chunk = new ArrayList<Candidate>();
+        while (chunk.size() < Math.min(config.getChunkTraces(), traces) && !queue.isEmpty()) {
+            chunk.add(queue.poll());
+        }
+        if (chunk.isEmpty()) {
+            return Optional.empty();
+        }
+        tracesRendered.add(chunk.size());
+        return Optional.of(renderChunk(workspaceId, chunk, tasksByName, deadline).toFuture());
+    }
+
     /**
      * Renders a chunk and builds its items, in candidate order. A trace rendered for both kinds of task (with and
      * without {@code {{history}}}) is admitted with all its items together. Traces that can't be labeled become
-     * failures, and traces with nothing to label skipped statuses, both in {@code failures}.
+     * failures, and traces with nothing to label skipped statuses, both in the chunk's {@code failures}.
      */
-    private List<Admissible> renderChunk(String workspaceId, List<Candidate> chunk,
-            Map<String, AiLabelTask> tasksByName, List<AiLabelStatus> failures, Instant deadline) {
+    private Mono<Chunk> renderChunk(String workspaceId, List<Candidate> chunk, Map<String, AiLabelTask> tasksByName,
+            Instant deadline) {
         var byTrace = chunk.stream().collect(Collectors.toMap(Candidate::traceId, Function.identity()));
         var refs = chunk.stream()
                 .map(candidate -> new TraceRef(candidate.projectId(), candidate.traceId(), candidate.createdAt()))
                 .toList();
+        var failures = new ArrayList<AiLabelStatus>();
+        return Offload.blocking(() -> render(workspaceId, refs, failures, byTrace, tasksByName, deadline))
+                .flatMap(outcomes -> Offload.cpu(() -> new Chunk(
+                        admissible(workspaceId, chunk, byTrace, outcomes, tasksByName, failures), failures)));
+    }
+
+    /** Builds the items of a chunk's rendered traces; the traces with none get their statuses in {@code failures}. */
+    private List<Admissible> admissible(String workspaceId, List<Candidate> chunk, Map<UUID, Candidate> byTrace,
+            List<RenderOutcome> outcomes, Map<String, AiLabelTask> tasksByName, List<AiLabelStatus> failures) {
         var itemsByTrace = new HashMap<UUID, List<AiLabelItem>>();
-        for (var outcome : render(workspaceId, refs, failures, byTrace, tasksByName, deadline)) {
+        for (var outcome : outcomes) {
             var candidate = byTrace.get(outcome.trace().traceId());
             // The trace is rendered for each kind of task the chunk misses; this outcome serves only its own kind.
             var missing = missingTasks(candidate, tasksByName).stream()
@@ -928,9 +975,10 @@ public class AiLabelsTickService {
         private final Instant turnsEnd;
         private final Instant deadline;
         private final Map<String, Map<JobKey, JobBuffer>> open = new LinkedHashMap<>();
-        private final List<AiLabelStatus> failures = new ArrayList<>();
-        // A submit failed with the service down: the tick tries no other job, and the next tick tries again.
-        private boolean serviceDown;
+        // Synchronized: rejected submits add to it from the parallel sends.
+        private final List<AiLabelStatus> failures = Collections.synchronizedList(new ArrayList<>());
+        // A submit failed with the service down: the tick starts no other one, and the next tick tries again.
+        private volatile boolean serviceDown;
 
         Jobs(Instant start, Instant turnsEnd, Instant deadline) {
             this.start = start;
@@ -961,6 +1009,7 @@ public class AiLabelsTickService {
                                 || buffer.requestBytes + bytes > config.getMaxJobBytes())) {
                     buffers.remove(entry.getKey());
                     if (!send(workspaceId, entry.getKey(), buffer)) {
+                        open.remove(workspaceId);
                         return false;
                     }
                     buffer = buffers.computeIfAbsent(entry.getKey(), key -> new JobBuffer());
@@ -984,21 +1033,30 @@ public class AiLabelsTickService {
                     .forEach(failures::add);
         }
 
+        /**
+         * Sends the open jobs, {@code loadConcurrency} workspaces at once. A workspace's jobs go one after another, so
+         * a 429 stops the rest of them, and once the service is down no send starts.
+         */
         void sendAll() {
-            for (var workspace : List.copyOf(open.entrySet())) {
-                for (var job : List.copyOf(workspace.getValue().entrySet())) {
-                    if (!send(workspace.getKey(), job.getKey(), job.getValue())) {
-                        break;
-                    }
-                }
-            }
+            Flux.fromIterable(List.copyOf(open.entrySet()))
+                    .flatMap(workspace -> Offload.blocking(() -> sendWorkspace(workspace)), config.getLoadConcurrency())
+                    .then()
+                    .block();
             open.clear();
         }
 
+        private void sendWorkspace(Map.Entry<String, Map<JobKey, JobBuffer>> workspace) {
+            for (var job : workspace.getValue().entrySet()) {
+                if (!send(workspace.getKey(), job.getKey(), job.getValue())) {
+                    return;
+                }
+            }
+        }
+
         /**
-         * False when the workspace is throttled, its other open jobs dropped, or when the service is down, every open
-         * job dropped. A job that fails otherwise is dropped alone. A dropped job's traces aren't in flight, so a later
-         * sweep finds them.
+         * False when the workspace is throttled, or when the service is down: the caller drops the workspace's other
+         * open jobs, and with the service down no other send starts. A job that fails otherwise is dropped alone. A
+         * dropped job's traces aren't in flight, so a later sweep finds them.
          */
         private boolean send(String workspaceId, JobKey jobKey, JobBuffer buffer) {
             if (serviceDown) {
@@ -1013,10 +1071,7 @@ public class AiLabelsTickService {
                 return true;
             }
             return switch (outcome) {
-                case THROTTLED -> {
-                    open.remove(workspaceId);
-                    yield false;
-                }
+                case THROTTLED -> false;
                 case SERVICE_DOWN -> {
                     serviceDown = true;
                     yield false;
@@ -1078,8 +1133,13 @@ public class AiLabelsTickService {
         jobsSubmitted.add(1, endpoint);
         itemsSubmitted.add(items.size(), endpoint);
         inFlightBytes.addAndGet(buffer.cost);
-        lastJobs = Objects.requireNonNullElse(lastJobs, JobsObservation.NONE).plus(job.submittedAt());
+        opened(job.submittedAt());
         return SubmitOutcome.ACCEPTED;
+    }
+
+    /** Synchronized: the tick's sends accept jobs in parallel. */
+    private synchronized void opened(Instant submittedAt) {
+        lastJobs = Objects.requireNonNullElse(lastJobs, JobsObservation.NONE).plus(submittedAt);
     }
 
     private static List<AiLabelJobItem> jobItems(String jobId, JobBuffer buffer) {
