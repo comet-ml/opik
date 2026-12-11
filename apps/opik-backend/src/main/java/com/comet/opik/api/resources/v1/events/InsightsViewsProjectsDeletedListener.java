@@ -19,7 +19,7 @@ public class InsightsViewsProjectsDeletedListener {
     @Subscribe
     public void onProjectsDeleted(@NonNull ProjectsDeleted event) {
         try {
-            dashboardService.deleteByProjectIds(event.workspaceId(), event.projectIds());
+            dashboardService.deleteInsightsViewsByProjectIds(event.workspaceId(), event.projectIds());
         } catch (RuntimeException exception) {
             log.error("Failed to delete the insights views of deleted projects, workspace '{}', project count '{}'",
                     event.workspaceId(), event.projectIds().size(), exception);

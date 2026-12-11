@@ -68,7 +68,7 @@ public interface DashboardService {
 
     void delete(Set<UUID> ids, DashboardScope scope);
 
-    void deleteByProjectIds(String workspaceId, Set<UUID> projectIds);
+    void deleteInsightsViewsByProjectIds(String workspaceId, Set<UUID> projectIds);
 }
 
 @Slf4j
@@ -358,7 +358,7 @@ class DashboardServiceImpl implements DashboardService {
     }
 
     @Override
-    public void deleteByProjectIds(@NonNull String workspaceId, @NonNull Set<UUID> projectIds) {
+    public void deleteInsightsViewsByProjectIds(@NonNull String workspaceId, @NonNull Set<UUID> projectIds) {
         if (projectIds.isEmpty()) {
             return;
         }
