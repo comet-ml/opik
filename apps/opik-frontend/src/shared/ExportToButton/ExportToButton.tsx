@@ -13,11 +13,12 @@ import {
 import { useToast } from "@/ui/use-toast";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 
+type ExportData = () => Array<object> | Promise<Array<object>>;
+
 type ExportToButtonProps = {
   generateFileName: (extension: string) => string;
-  getData: () => Array<object> | Promise<Array<object>>;
-  // The rows to write as CSV when they differ from the JSON rows, as nested values don't fit a cell.
-  getCsvData?: () => Array<object> | Promise<Array<object>>;
+  getData: ExportData;
+  getCsvData?: ExportData;
   disabled: boolean;
   tooltipContent?: string | React.ReactElement;
   buttonVariant?: "outline" | "ghost" | "ghostInverted";
@@ -40,7 +41,7 @@ const ExportToButton: React.FC<ExportToButtonProps> = ({
   const handleExport = useCallback(
     async (
       exportFn: (data: Array<object>) => void,
-      getRows: () => Array<object> | Promise<Array<object>> = getData,
+      getRows: ExportData = getData,
     ) => {
       setLoading(true);
       try {

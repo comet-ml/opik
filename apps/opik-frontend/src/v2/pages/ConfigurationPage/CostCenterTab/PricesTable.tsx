@@ -41,10 +41,10 @@ import {
 } from "@/lib/model-prices";
 import {
   PRICE_UNIT_SUFFIX,
-  TYPE_DESCRIPTIONS,
   TYPE_TAG_VARIANT,
   formatPrice,
-} from "./format";
+} from "@/shared/CostBreakdown/format";
+import { TYPE_DESCRIPTIONS } from "./format";
 
 const NO_VALUE = "-";
 const ICON_COLUMN_SIZE = 32;

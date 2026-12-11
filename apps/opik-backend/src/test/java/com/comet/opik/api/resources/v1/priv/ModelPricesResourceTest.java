@@ -122,7 +122,7 @@ class ModelPricesResourceTest {
     }
 
     private static List<CustomModelPriceValidator.Problem> warningsOf(List<? extends JsonNode> rows) {
-        return CustomModelPriceValidator.validate(new ArrayList<>(rows)).warnings();
+        return CustomModelPriceValidator.validate(new ArrayList<>(rows), null, true).warnings();
     }
 
     private static CustomModelPriceRow listedFixed(String model, String provider, String inputPrice,

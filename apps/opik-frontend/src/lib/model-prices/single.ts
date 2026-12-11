@@ -245,16 +245,32 @@ export const overrideFields = (
   return fields;
 };
 
+const isForRow = (problem: ModelPriceProblem, index: number) =>
+  problem.row === index || problem.row === null || problem.row === undefined;
+
 export const problemsForRow = (
   problems: ModelPriceProblem[],
   index: number,
 ): ModelPriceProblem[] =>
-  problems.filter(
-    (problem) =>
-      problem.row === index ||
-      problem.row === null ||
-      problem.row === undefined,
-  );
+  problems.filter((problem) => isForRow(problem, index));
+
+// Changing one row can break another, like deleting the model an alias prices like, and the backend reports
+// that on the other row. Such an error still blocks the save, so it is kept, named after its row.
+export const errorsForRow = (
+  errors: ModelPriceProblem[],
+  index: number,
+  rows: ModelPriceRow[],
+): ModelPriceProblem[] =>
+  errors.map((error) => {
+    if (isForRow(error, index)) return error;
+    const row = typeof error.row === "number" ? rows[error.row] : undefined;
+    return {
+      ...error,
+      row: null,
+      field: null,
+      message: row ? `${rowLabel(row)}: ${error.message}` : error.message,
+    };
+  });
 
 const NOT_BLOCKING_FOR_CUSTOM_PRICES = new Set([
   "provider_unpriced",

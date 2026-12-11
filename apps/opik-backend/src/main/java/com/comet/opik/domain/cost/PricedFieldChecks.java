@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -54,8 +55,8 @@ class PricedFieldChecks {
     private static final Set<String> FIELD_PROPERTIES = Set.of(FIELD_KEY, LABEL, CATEGORY, UNIT, RATE_PER, PART_OF,
             NOTE);
     // What a listed field also carries, so fields read from the API can be sent back unchanged.
-    private static final Set<String> FIELD_READ_ONLY = Set.of("id", "created_at", "created_by", "last_updated_at",
-            "last_updated_by");
+    private static final Set<String> FIELD_READ_ONLY = Set.of("id", "built_in", "created_at", "created_by",
+            "last_updated_at", "last_updated_by");
     private static final Set<String> RATE_PROPERTIES = Set.of(FIELD_KEY, RATE);
 
     private static final Pattern FIELD_KEY_PATTERN = Pattern.compile("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*");
@@ -385,7 +386,7 @@ class PricedFieldChecks {
     }
 
     private <E> Optional<E> enumValue(String path, @Nullable JsonNode value, E[] values,
-            java.util.function.Function<E, String> name, Code code, List<Problem> errors) {
+            Function<E, String> name, Code code, List<Problem> errors) {
         Optional<String> sent = text(path, value, errors);
         if (sent.isEmpty()) {
             return Optional.empty();
@@ -400,7 +401,7 @@ class PricedFieldChecks {
         return match;
     }
 
-    private <E> String valuesOf(E[] values, java.util.function.Function<E, String> name) {
+    private <E> String valuesOf(E[] values, Function<E, String> name) {
         return Arrays.stream(values).map(name).collect(Collectors.joining(", "));
     }
 

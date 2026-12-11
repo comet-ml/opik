@@ -6,6 +6,7 @@ import com.comet.opik.domain.token_usage.model.GeminiNativeUsage;
 import com.comet.opik.domain.token_usage.model.OpenAiLikeUsage;
 import com.comet.opik.domain.token_usage.model.OpenAiNativeUsage;
 import com.comet.opik.domain.token_usage.model.SpanUsage;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
@@ -119,29 +120,32 @@ class SpanCostCalculator {
 
     // Audio and reasoning are subsets of the prompt and completion, split out only when they have a rate of their own;
     // otherwise they bill as text.
+    @Builder(toBuilder = true)
     private record OpenAiBuckets(long textPromptTokens, long audioPromptTokens, long standardCompletionTokens,
             long audioCompletionTokens, long reasoningTokens) {
 
         static OpenAiBuckets of(ModelPrice modelPrice, OpenAiNativeUsage usage) {
-            // Capped like every carve-out, so a span never bills more tokens than it has.
-            long uncachedPromptTokens = Math.max(0,
-                    usage.promptTokens() - usage.cachedTokens() - usage.cacheWriteTokens());
-            long audioPromptTokens = isPositive(modelPrice.inputAudioTokenPrice())
-                    ? Math.clamp(usage.audioPromptTokens(), 0, uncachedPromptTokens)
-                    : 0;
+            // Audio isn't capped at the uncached prompt: Realtime counts cached audio inside audio_tokens too.
+            long audioPromptTokens = isPositive(modelPrice.inputAudioTokenPrice()) ? usage.audioPromptTokens() : 0;
             // A reported text count is used as sent, so a negative one (corrupt input) is clamped like a derived one.
             long textPromptTokens = Math.max(0, Optional.ofNullable(usage.textPromptTokens())
-                    .orElse(uncachedPromptTokens - audioPromptTokens));
+                    .orElse(usage.promptTokens() - usage.cachedTokens() - usage.cacheWriteTokens()
+                            - audioPromptTokens));
             long audioCompletionTokens = isPositive(modelPrice.outputAudioTokenPrice())
-                    ? Math.clamp(usage.audioCompletionTokens(), 0, Math.max(0, usage.completionTokens()))
+                    ? usage.audioCompletionTokens()
                     : 0;
             long textCompletionTokens = Math.max(0, Optional.ofNullable(usage.textCompletionTokens())
                     .orElse(usage.completionTokens() - audioCompletionTokens));
             long reasoningTokens = isPositive(modelPrice.outputReasoningTokenPrice())
                     ? Math.clamp(usage.reasoningTokens(), 0, textCompletionTokens)
                     : 0;
-            return new OpenAiBuckets(textPromptTokens, audioPromptTokens, textCompletionTokens - reasoningTokens,
-                    audioCompletionTokens, reasoningTokens);
+            return OpenAiBuckets.builder()
+                    .textPromptTokens(textPromptTokens)
+                    .audioPromptTokens(audioPromptTokens)
+                    .standardCompletionTokens(textCompletionTokens - reasoningTokens)
+                    .audioCompletionTokens(audioCompletionTokens)
+                    .reasoningTokens(reasoningTokens)
+                    .build();
         }
     }
 
@@ -182,9 +186,12 @@ class SpanCostCalculator {
      * <li>The side is the text remainder the usage format already bills at the text rate: OpenAI's prompt less cache and
      * audio, and completion less audio and reasoning; Anthropic's and Bedrock's uncached input and output; Gemini's prompt
      * less cache, and candidates (thoughts bill on top of candidates, so they're never carved); the totals otherwise.</li>
-     * <li>Carve-outs on one side are capped at what's left of it, so a span never bills more tokens than it has.</li>
-     * <li>A count the provider reports as text only (OpenAI's {@code text_tokens}) never held those tokens, so nothing is
-     * taken out of it and the whole amount bills at the rate.</li>
+     * <li>Past the text, a carve-out's tokens are taken to be in the side's other buckets (cache, audio, reasoning),
+     * which already bill them, so they don't bill again. Tokens past the side's whole count were in no bucket, so they
+     * bill at the rate. Carve-outs share a side in key order.</li>
+     * <li>When the provider reports the text count (OpenAI's {@code text_tokens}), its split counts images and audio
+     * outside the text, so a carve-out bills in full and first fills what the reported counts leave of the side. Only
+     * the part that overflows that was counted in the text too, and comes out of it.</li>
      * <li>The rate is flat: it doesn't follow prompt tiers. The text it replaces is credited at the side's tier rate,
      * the rate it was billed at.</li>
      * <li>A price whose calculator bills no tokens (video, speech, none) has nothing to carve from, so a carve-out bills
@@ -196,8 +203,8 @@ class SpanCostCalculator {
             return List.of();
         }
         TextSides sides = modelPrice.billsTokens() ? textSides(modelPrice, usage) : TextSides.NONE;
-        long inputLeft = sides.input().tokens();
-        long outputLeft = sides.output().tokens();
+        TextSide input = sides.input();
+        TextSide output = sides.output();
         var charges = new ArrayList<UnitCharge>();
         for (UnitRate rate : modelPrice.unitRates().stream()
                 .sorted(Comparator.comparing(UnitRate::fieldKey))
@@ -208,25 +215,23 @@ class SpanCostCalculator {
             }
             TextSide side = switch (rate.partOf()) {
                 case NONE -> TextSide.NONE;
-                case INPUT -> sides.input();
-                case OUTPUT -> sides.output();
+                case INPUT -> input;
+                case OUTPUT -> output;
             };
-            long left = rate.partOf() == UnitRatePartOf.INPUT ? inputLeft : outputLeft;
-            long carved = side.carvable() ? Math.min(amount, left) : 0;
-            long billed = side.carvable() ? carved : amount;
+            Carve carve = side.carve(amount);
             if (rate.partOf() == UnitRatePartOf.INPUT) {
-                inputLeft -= carved;
+                input = carve.rest();
             } else if (rate.partOf() == UnitRatePartOf.OUTPUT) {
-                outputLeft -= carved;
+                output = carve.rest();
             }
             charges.add(UnitCharge.builder()
                     .rate(rate)
                     .amount(amount)
-                    .billed(billed)
-                    .carved(carved)
-                    .capped(side.carvable() && amount > carved)
-                    .cost(unitCost(rate, billed))
-                    .textCredit(cost(side.rate(), carved))
+                    .billed(carve.billed())
+                    .carved(carve.carved())
+                    .capped(carve.billed() < amount)
+                    .cost(rateCost(rate, carve.billed()))
+                    .textCredit(cost(side.rate(), carve.carved()))
                     .build());
         }
         return List.copyOf(charges);
@@ -290,7 +295,11 @@ class SpanCostCalculator {
                 }
             }
             // The other formats bill no audio or reasoning slice.
-            case null, default -> {
+            case AnthropicNativeUsage _ -> {
+            }
+            case BedrockConverseNativeUsage _ -> {
+            }
+            case null -> {
             }
         }
         return List.copyOf(charges);
@@ -330,7 +339,10 @@ class SpanCostCalculator {
                 .build());
     }
 
-    public static BigDecimal unitCost(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
+    public static BigDecimal netUnitCost(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
+        if (!modelPrice.hasUnitRates()) {
+            return BigDecimal.ZERO;
+        }
         return unitCharges(modelPrice, usage).stream()
                 .map(UnitCharge::netCost)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -338,67 +350,92 @@ class SpanCostCalculator {
 
     // The division is the only inexact step (a rate per 60 seconds), so it is done last and rounded to 34 digits rather
     // than throwing, which would price the whole span at 0.
-    private static BigDecimal unitCost(UnitRate rate, long billed) {
+    private static BigDecimal rateCost(UnitRate rate, long billed) {
         BigDecimal total = rate.rate().multiply(BigDecimal.valueOf(billed));
         return rate.ratePer() == 1
                 ? total
                 : total.divide(BigDecimal.valueOf(rate.ratePer()), MathContext.DECIMAL128);
     }
 
-    // carvable is false when the side never held other tokens, so a carve-out takes nothing from it.
-    private record TextSide(long tokens, @NonNull BigDecimal rate, boolean carvable) {
-        static final TextSide NONE = new TextSide(0, BigDecimal.ZERO, false);
+    // A carve-out fills the side in this order: what no reported count holds, the text, then the other buckets.
+    @Builder(toBuilder = true)
+    private record TextSide(long unreported, long text, long otherBuckets, @NonNull BigDecimal rate) {
+        static final TextSide NONE = TextSide.builder().rate(BigDecimal.ZERO).build();
 
-        static TextSide of(long tokens, BigDecimal rate) {
-            return new TextSide(Math.max(0, tokens), rate, true);
+        static TextSide derived(long text, long whole, BigDecimal rate) {
+            long textTokens = Math.max(0, text);
+            return TextSide.builder().text(textTokens).otherBuckets(Math.max(0, whole - textTokens)).rate(rate).build();
+        }
+
+        static TextSide reported(long text, long unreported, BigDecimal rate) {
+            return TextSide.builder().unreported(Math.max(0, unreported)).text(Math.max(0, text)).rate(rate).build();
+        }
+
+        Carve carve(long amount) {
+            long fromUnreported = Math.min(amount, unreported);
+            long carved = Math.min(amount - fromUnreported, text);
+            long fromOtherBuckets = Math.min(amount - fromUnreported - carved, otherBuckets);
+            return new Carve(carved, amount - fromOtherBuckets, toBuilder()
+                    .unreported(unreported - fromUnreported)
+                    .text(text - carved)
+                    .otherBuckets(otherBuckets - fromOtherBuckets)
+                    .build());
         }
     }
 
+    private record Carve(long carved, long billed, @NonNull TextSide rest) {
+    }
+
+    @Builder(toBuilder = true)
     private record TextSides(@NonNull TextSide input, @NonNull TextSide output) {
-        static final TextSides NONE = new TextSides(TextSide.NONE, TextSide.NONE);
+        static final TextSides NONE = TextSides.builder().input(TextSide.NONE).output(TextSide.NONE).build();
     }
 
     // Mirrors the format methods above: each side is the count they bill at the plain input or output rate.
     private static TextSides textSides(ModelPrice modelPrice, SpanUsage usage) {
         return switch (usage.nativeUsage()) {
-            case AnthropicNativeUsage anthropic -> {
-                int tierBasis = tierBasis(anthropic.toOpenAiLike().promptTokens());
-                yield new TextSides(TextSide.of(anthropic.inputTokens(), modelPrice.effectiveInputPrice(tierBasis)),
-                        TextSide.of(anthropic.outputTokens(), modelPrice.effectiveOutputPrice(tierBasis)));
-            }
-            case BedrockConverseNativeUsage bedrock -> {
-                int tierBasis = tierBasis(bedrock.toOpenAiLike().promptTokens());
-                yield new TextSides(TextSide.of(bedrock.inputTokens(), modelPrice.effectiveInputPrice(tierBasis)),
-                        TextSide.of(bedrock.outputTokens(), modelPrice.effectiveOutputPrice(tierBasis)));
-            }
+            case AnthropicNativeUsage anthropic -> textSides(modelPrice, anthropic.toOpenAiLike().promptTokens(),
+                    anthropic.inputTokens(), anthropic.outputTokens());
+            case BedrockConverseNativeUsage bedrock -> textSides(modelPrice, bedrock.toOpenAiLike().promptTokens(),
+                    bedrock.inputTokens(), bedrock.outputTokens());
             case GeminiNativeUsage gemini -> {
                 long promptTokens = gemini.toOpenAiLike().promptTokens();
-                int tierBasis = tierBasis(promptTokens);
                 long cachedTokens = Math.min(gemini.cachedContentTokenCount(), promptTokens);
-                yield new TextSides(
-                        TextSide.of(promptTokens - cachedTokens, modelPrice.effectiveInputPrice(tierBasis)),
-                        TextSide.of(gemini.candidatesTokenCount(), modelPrice.effectiveOutputPrice(tierBasis)));
+                yield textSides(modelPrice, promptTokens, promptTokens - cachedTokens, gemini.candidatesTokenCount());
             }
             case OpenAiNativeUsage openAi -> {
                 int tierBasis = tierBasis(openAi.promptTokens());
+                BigDecimal inputPrice = modelPrice.effectiveInputPrice(tierBasis);
+                BigDecimal outputPrice = modelPrice.effectiveOutputPrice(tierBasis);
                 OpenAiBuckets buckets = OpenAiBuckets.of(modelPrice, openAi);
-                TextSide input = openAi.textPromptTokens() != null
-                        ? TextSide.NONE
-                        : TextSide.of(buckets.textPromptTokens(), modelPrice.effectiveInputPrice(tierBasis));
-                TextSide output = openAi.textCompletionTokens() != null
-                        ? TextSide.NONE
-                        : TextSide.of(buckets.standardCompletionTokens(), modelPrice.effectiveOutputPrice(tierBasis));
-                yield new TextSides(input, output);
+                yield TextSides.builder()
+                        .input(openAi.textPromptTokens() == null
+                                ? TextSide.derived(buckets.textPromptTokens(), openAi.promptTokens(), inputPrice)
+                                : TextSide.reported(buckets.textPromptTokens(), openAi.promptTokens()
+                                        - buckets.textPromptTokens() - openAi.audioPromptTokens(), inputPrice))
+                        .output(openAi.textCompletionTokens() == null
+                                ? TextSide.derived(buckets.standardCompletionTokens(), openAi.completionTokens(),
+                                        outputPrice)
+                                : TextSide.reported(buckets.standardCompletionTokens(), openAi.completionTokens()
+                                        - Math.max(0, openAi.textCompletionTokens())
+                                        - openAi.audioCompletionTokens(), outputPrice))
+                        .build();
             }
             case null -> {
                 OpenAiLikeUsage totals = usage.openAiLike();
                 long promptTokens = Optional.ofNullable(totals.promptTokens()).orElse(0L);
-                int tierBasis = tierBasis(promptTokens);
-                yield new TextSides(TextSide.of(promptTokens, modelPrice.effectiveInputPrice(tierBasis)),
-                        TextSide.of(Optional.ofNullable(totals.completionTokens()).orElse(0L),
-                                modelPrice.effectiveOutputPrice(tierBasis)));
+                yield textSides(modelPrice, promptTokens, promptTokens,
+                        Optional.ofNullable(totals.completionTokens()).orElse(0L));
             }
         };
+    }
+
+    private static TextSides textSides(ModelPrice modelPrice, long promptTokens, long inputTokens, long outputTokens) {
+        int tierBasis = tierBasis(promptTokens);
+        return TextSides.builder()
+                .input(TextSide.derived(inputTokens, promptTokens, modelPrice.effectiveInputPrice(tierBasis)))
+                .output(TextSide.derived(outputTokens, outputTokens, modelPrice.effectiveOutputPrice(tierBasis)))
+                .build();
     }
 
     private static long originalCount(SpanUsage usage, String name) {

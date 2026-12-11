@@ -147,8 +147,9 @@ public class ModelPricesResource {
             String workspaceId = requestContext.get().getWorkspaceId();
             log.info("Finding model price history, workspace '{}', page '{}'", workspaceId, page);
             var history = organizationResolver.fetchOrganizationId()
-                    .flatMap(organizationId -> modelPriceService.findHistory(organizationId, page, size))
-                    .map(ModelPriceMapper.INSTANCE::toHistoryPage)
+                    .flatMap(organizationId -> modelPriceService.findHistory(organizationId, page, size)
+                            .map(entries -> ModelPriceMapper.INSTANCE.toHistoryPage(entries,
+                                    modelPriceService.isCustomRatesEnabled(organizationId))))
                     .defaultIfEmpty(CustomModelPriceHistoryPage.empty(page, size))
                     .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                     .block();

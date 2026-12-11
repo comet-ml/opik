@@ -1,3 +1,4 @@
+import mapValues from "lodash/mapValues";
 import {
   ANY_PROVIDER_LABEL,
   CATALOG_TYPE_LABELS,
@@ -8,6 +9,7 @@ import {
   PriceField,
   canonicalPrice,
   describeAliasTarget,
+  escapeCsvFormula,
 } from "@/lib/model-prices";
 
 // An organization row writes only the rates it sets itself. Writing the
@@ -63,19 +65,21 @@ export const toCsvExportRows = (
   fields: ModelPriceFieldDef[],
   customRatesEnabled: boolean,
 ): Record<string, string>[] => {
-  if (!customRatesEnabled) return entries.map(columnsOf);
   const ratePer = new Map(
     fields.map((field) => [field.field_key, field.rate_per]),
   );
-  return entries.map((entry) => ({
-    ...columnsOf(entry),
-    custom_rates: ratesOf(entry)
-      .map((rate) => {
-        const per = ratePer.get(rate.field_key);
-        return `${rate.field_key}=${canonicalPrice(rate.rate)}${
-          per === undefined ? "" : `/${per}`
-        }`;
-      })
-      .join("; "),
-  }));
+  const rows = customRatesEnabled
+    ? entries.map((entry) => ({
+        ...columnsOf(entry),
+        custom_rates: ratesOf(entry)
+          .map((rate) => {
+            const per = ratePer.get(rate.field_key);
+            return `${rate.field_key}=${canonicalPrice(rate.rate)}${
+              per === undefined ? "" : `/${per}`
+            }`;
+          })
+          .join("; "),
+      }))
+    : entries.map(columnsOf);
+  return rows.map((row) => mapValues(row, escapeCsvFormula));
 };

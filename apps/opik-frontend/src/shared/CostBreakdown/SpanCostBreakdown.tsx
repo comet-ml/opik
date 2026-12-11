@@ -4,36 +4,14 @@ import {
   CostedSpan,
   ModelPriceResolution,
   billedCostOf,
-  describeMismatch,
-  describeVersionChange,
-  needsBuiltInPrices,
   priceSpan,
-  priceTypeOf,
   spanCostOrigin,
   spanModelOf,
   usageRequestOf,
 } from "@/lib/model-prices";
-import { formatExactCost } from "@/lib/money";
-import { Skeleton } from "@/ui/skeleton";
 import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
-import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
-import CostCard, { CostNote } from "./CostCard";
-import CostLinesTable from "./CostLinesTable";
-import PriceTypeBadge from "./PriceTypeBadge";
-
-const STATUS_LABELS = {
-  current: "Still current",
-  changed: "Changed since it ran",
-  unrecorded: "Not recorded when it ran",
-};
-
-export const CostLinesSkeleton: React.FC = () => (
-  <div className="flex flex-col gap-2">
-    <Skeleton className="h-4 w-2/3" />
-    <Skeleton className="h-4 w-full" />
-    <Skeleton className="h-4 w-full" />
-  </div>
-);
+import CostCard, { CostLinesSkeleton, CostNote } from "./CostCard";
+import PriceDetails from "./PriceDetails";
 
 type SpanPricesProps = {
   span: CostedSpan;
@@ -46,50 +24,33 @@ const SpanPrices: React.FC<SpanPricesProps> = ({
   origin,
   resolution,
 }) => {
-  const { data: builtIns } = useBuiltInPrices({
-    enabled: needsBuiltInPrices(resolution),
-  });
   const breakdown = priceSpan(span, resolution);
   const { status, fromVersions } = breakdown.freshness;
-  const isRecorded = origin.kind !== "unrecorded";
-  const today = formatExactCost(breakdown.today);
-  const versionChange = describeVersionChange(fromVersions, resolution);
-  const hasPrice = resolution.cost_source !== "none";
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="comet-body-xs flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-muted-slate">
-          {status === "current" && isRecorded
-            ? "Prices used when this span ran"
-            : "Today's prices"}
-        </span>
-        <PriceTypeBadge tag={priceTypeOf(resolution, builtIns)} />
-        <span className="text-muted-slate">· {STATUS_LABELS[status]}</span>
-      </div>
-      {origin.kind === "load_failed" && (
-        <CostNote>
-          Your organization&apos;s prices couldn&apos;t be loaded when this span
-          ran, so Opik used the built-in prices.
-        </CostNote>
-      )}
-      {status === "changed" && (
-        <CostNote variant="warning">
-          {`Prices changed since this span ran${
-            versionChange ? ` (${versionChange})` : ""
-          }. The rates below are today's: this span would cost ${today} now.`}
-        </CostNote>
-      )}
-      {status === "unrecorded" && (
-        <CostNote variant="warning">
-          {`Opik didn't record which prices this span used. The rates below are today's: this span would cost ${today} now.`}
-        </CostNote>
-      )}
-      <CostLinesTable resolution={resolution} breakdown={breakdown} />
-      {hasPrice && !breakdown.addsUp && (
-        <CostNote>{describeMismatch(breakdown.hints)}</CostNote>
-      )}
-    </div>
+    <PriceDetails
+      className="gap-3"
+      resolution={resolution}
+      lines={breakdown.lines}
+      units={breakdown.units}
+      today={breakdown.today}
+      spans={{
+        total: 1,
+        changed: status === "changed" ? 1 : 0,
+        unrecorded: status === "unrecorded" ? 1 : 0,
+      }}
+      fromVersions={fromVersions}
+      showsPricesUsed={status === "current" && origin.kind !== "unrecorded"}
+      mismatch={breakdown.addsUp ? undefined : breakdown.hints}
+      notice={
+        origin.kind === "load_failed" && (
+          <CostNote>
+            Your organization&apos;s prices couldn&apos;t be loaded when this
+            span ran, so Opik used the built-in prices.
+          </CostNote>
+        )
+      }
+    />
   );
 };
 
@@ -104,6 +65,7 @@ const SpanCostBreakdown: React.FC<SpanCostBreakdownProps> = ({ span }) => {
   const {
     data: resolution,
     isPending,
+    isRevalidating,
     isError,
   } = useModelPriceResolve(
     {
@@ -132,7 +94,9 @@ const SpanCostBreakdown: React.FC<SpanCostBreakdownProps> = ({ span }) => {
     if (isError) {
       return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
     }
-    if (isPending || !resolution) return <CostLinesSkeleton />;
+    if (isPending || isRevalidating || !resolution) {
+      return <CostLinesSkeleton />;
+    }
     return <SpanPrices span={span} origin={origin} resolution={resolution} />;
   };
 

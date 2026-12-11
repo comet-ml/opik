@@ -150,6 +150,17 @@ class ModelPricesResourceCustomRatesTest {
         }
     }
 
+    private CustomModelPriceHistoryPage history(int page, int size) {
+        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/history")
+                .queryParam("page", page)
+                .queryParam("size", size)
+                .request()
+                .get()) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            return response.readEntity(CustomModelPriceHistoryPage.class);
+        }
+    }
+
     private Response put(Map<String, Object> body, boolean dryRun) {
         return client.target(URL_TEMPLATE.formatted(baseURI))
                 .queryParam("dry_run", dryRun)
@@ -254,6 +265,33 @@ class ModelPricesResourceCustomRatesTest {
                 .capped(false)
                 .source(CostSource.ORGANIZATION)
                 .build());
+    }
+
+    @Test
+    void listReadBackAndSentUnchangedSavesNothing() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var before = find();
+
+        var result = replace(asSent(before.rows()), asSent(before.fields()));
+
+        assertThat(result).isEqualTo(CustomModelPriceReplaceResult.builder()
+                .version(before.version())
+                .saved(false)
+                .created(List.of())
+                .updated(List.of())
+                .deleted(List.of())
+                .unchanged(1)
+                .warnings(List.of(CustomModelPriceValidator.Problem.builder()
+                        .row(0)
+                        .field("model")
+                        .code(CustomModelPriceValidator.Code.NO_BASE)
+                        .message(
+                                "No built-in price for '%s' on 'openai': rates left unset bill nothing, and cached tokens bill at the input price"
+                                        .formatted(model))
+                        .build()))
+                .build());
+        assertThat(find()).isEqualTo(before);
     }
 
     @Test
@@ -543,18 +581,42 @@ class ModelPricesResourceCustomRatesTest {
     void historyRecordsFieldChanges() {
         replace(List.of(), List.of(webSearchesField()));
 
-        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/history")
-                .queryParam("page", 1)
-                .queryParam("size", 1)
-                .request()
-                .get()) {
-            assertThat(response.getStatus()).isEqualTo(200);
-            assertThat(response.readEntity(CustomModelPriceHistoryPage.class).content()).singleElement()
-                    .satisfies(entry -> {
-                        assertThat(entry.entity()).isEqualTo(ModelPriceHistoryEntity.FIELD);
-                        assertThat(entry.before()).isNull();
-                        assertThat(entry.afterField().fieldKey()).isEqualTo(WEB_SEARCHES);
-                    });
-        }
+        assertThat(history(1, 1).content()).singleElement()
+                .satisfies(entry -> {
+                    assertThat(entry.entity()).isEqualTo(ModelPriceHistoryEntity.FIELD);
+                    assertThat(entry.before()).isNull();
+                    assertThat(entry.afterField().fieldKey()).isEqualTo(WEB_SEARCHES);
+                });
+    }
+
+    @Test
+    void historyLeavesOutRatesAndFieldsWhileCustomRatesAreOff() {
+        String model = randomModel();
+        long version = replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()))
+                .version();
+
+        assertThat(history(1, 2).content()).satisfiesExactlyInAnyOrder(
+                entry -> {
+                    assertThat(entry.listVersion()).isEqualTo(version);
+                    assertThat(entry.entity()).isEqualTo(ModelPriceHistoryEntity.PRICE);
+                    assertThat(entry.after().customRates()).isNotEmpty();
+                },
+                entry -> {
+                    assertThat(entry.listVersion()).isEqualTo(version);
+                    assertThat(entry.entity()).isEqualTo(ModelPriceHistoryEntity.FIELD);
+                    assertThat(entry.afterField().fieldKey()).isEqualTo(WEB_SEARCHES);
+                });
+
+        withCustomRatesOff(() -> assertThat(history(1, 2).content()).satisfiesExactlyInAnyOrder(
+                entry -> {
+                    assertThat(entry.entity()).isEqualTo(ModelPriceHistoryEntity.PRICE);
+                    assertThat(entry.after().model()).isEqualTo(model);
+                    assertThat(entry.after().customRates()).isNull();
+                },
+                entry -> {
+                    assertThat(entry.entity()).isEqualTo(ModelPriceHistoryEntity.FIELD);
+                    assertThat(entry.beforeField()).isNull();
+                    assertThat(entry.afterField()).isNull();
+                }));
     }
 }

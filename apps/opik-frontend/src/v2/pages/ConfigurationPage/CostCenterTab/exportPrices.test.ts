@@ -112,6 +112,28 @@ describe("toExportRows", () => {
     );
   });
 
+  it("clears a price and a note emptied in the exported file", () => {
+    const edited = toExportRows(catalog, false).map((row) => {
+      if (row.model === "acme-llama") {
+        return { ...row, input_price_per_1m: "", output_price_per_1m: "0.8" };
+      }
+      return row.model === "gpt-4o" ? { ...row, note: "" } : row;
+    });
+    const upload = parsePriceCsv(toCsv(edited));
+    const { request } = upsertMany(LIST, upload.rows);
+
+    expect(upload.errors).toEqual([]);
+    expect(request.rows.slice(0, 2)).toEqual([
+      { model: "gpt-4o", provider: "openai", kind: "fixed", input_price: "2" },
+      {
+        model: "acme-llama",
+        provider: "",
+        kind: "fixed",
+        output_price: "0.8",
+      },
+    ]);
+  });
+
   it("changes nothing when the file Export as JSON writes is imported again", () => {
     const upload = parsePriceUpload(
       JSON.stringify(toExportRows(catalog, false), null, 2),
@@ -237,4 +259,61 @@ describe("custom rates in an export", () => {
       );
     },
   );
+});
+
+describe("toCsvExportRows", () => {
+  const FORMULA_NOTE = '=HYPERLINK("https://example.com","Open")';
+  const formulaList: ModelPriceList = {
+    version: 7,
+    rows: [
+      {
+        model: "-acme",
+        provider: "@gateway",
+        kind: "fixed",
+        input_price: "0.6",
+        note: FORMULA_NOTE,
+      },
+      {
+        model: "quoted",
+        provider: "",
+        kind: "fixed",
+        input_price: "1",
+        note: "'=already quoted",
+      },
+    ],
+  };
+  const formulaCatalog = buildCatalog([], formulaList.rows);
+  const csvRowOf = (model: string) =>
+    toCsvExportRows(formulaCatalog, [], false).find(
+      (row) => row.model.replace(/^'/, "") === model,
+    )!;
+
+  it("quotes cells a spreadsheet would run as a formula", () => {
+    expect(csvRowOf("-acme")).toMatchObject({
+      model: "'-acme",
+      provider: "'@gateway",
+      note: `'${FORMULA_NOTE}`,
+      input_price_per_1m: "0.6",
+    });
+    expect(csvRowOf("quoted").note).toBe("''=already quoted");
+  });
+
+  it("leaves the JSON export as it is", () => {
+    expect(
+      toExportRows(formulaCatalog, false).find((row) => row.model === "-acme"),
+    ).toMatchObject({ model: "-acme", note: FORMULA_NOTE });
+  });
+
+  it("gives back the exact values when the CSV is imported again", () => {
+    const upload = parsePriceCsv(
+      toCsv(toCsvExportRows(formulaCatalog, [], false)),
+    );
+    const { request } = upsertMany(formulaList, upload.rows);
+
+    expect(upload.errors).toEqual([]);
+    expect(request.rows).toHaveLength(formulaList.rows.length);
+    request.rows.forEach((row, index) =>
+      expect(isSameRow(row, formulaList.rows[index])).toBe(true),
+    );
+  });
 });
