@@ -21,8 +21,10 @@ import java.util.Map;
  * <p>
  * The JDK client sends the headers with {@code Expect: 100-continue} and a Content-Length, and when a final status
  * comes back instead of 100 it returns that response without sending the body. It waits up to 5 seconds for that
- * answer and then sends the body anyway, so the close has no upload to cut when the server answers in time. A body
- * the server must read before it rejects (a limit checked while parsing) is uploaded after the 100 like any other.
+ * answer and then sends the body anyway, so the close has no upload to cut when the server answers in time. The 5
+ * seconds are fixed in the JDK: when the server takes longer to answer, the body is uploaded and the failure above can
+ * come back. A body the server must read before it rejects (a limit checked while parsing) is uploaded after the 100
+ * like any other.
  */
 @UtilityClass
 public class ExpectContinueUpload {
