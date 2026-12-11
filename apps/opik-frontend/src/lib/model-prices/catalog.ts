@@ -86,14 +86,14 @@ export const findBuiltIn = (
 ): BuiltInPrice | undefined =>
   builtInLookup(builtIns)({ model, provider, kind: "fixed" });
 
-export const soleBuiltInProviderOf = (
-  builtIns: BuiltInPrice[],
+export const soleProviderOf = (
+  prices: { model: string; provider: string }[],
   model: string,
 ): string | undefined => {
   const name = model.trim().toLowerCase();
   const providers = new Set(
-    builtIns
-      .filter((price) => price.model.toLowerCase() === name)
+    prices
+      .filter((price) => price.provider && price.model.toLowerCase() === name)
       .map((price) => price.provider),
   );
   return providers.size === 1 ? [...providers][0] : undefined;
