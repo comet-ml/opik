@@ -112,21 +112,26 @@ jobs:
                 -Dsurefire.rerunFailingTestsCount=3
                 -Djunit.jupiter.execution.timeout.testable.method.default="${{ matrix.testTimeout }}"
 
-            # Only on pushes to main: the split reads the times of no other run
+            # Only on pushes to main, and only for the integration groups: the split reads no other times
             - name: Collect the class run times
-              if: ${{ always() && github.event_name == 'push' }}
+              if: ${{ always() && github.event_name == 'push' && startsWith(matrix.name, 'Integration') }}
               run: |
                 shopt -s nullglob
-                for report in target/surefire-reports/TEST-*.xml; do
+                reports=(target/surefire-reports/TEST-*.xml)
+                for report in "${reports[@]}"; do
                   # A class with a failed or rerun test reports the time of its last rerun only, so it gets no line
                   if suite=$(grep -m1 -o '<testsuite [^>]*' "$report" | grep 'errors="0" skipped="[0-9]*" failures="0" flakes="0"'); then
                     class=${report##*/TEST-}
                     printf '%s\t%s\n' "${class%.xml}" "$(grep -o ' time="[^"]*"' <<< "$suite" | cut -d'"' -f2)"
                   fi
                 done > "$RUNNER_TEMP/class-times.tsv"
+                # For example after a Surefire upgrade that writes these attributes in another way
+                if (( ${#reports[@]} )) && [[ ! -s "$RUNNER_TEMP/class-times.tsv" ]]; then
+                  echo "::warning::No class run time was read from the ${#reports[@]} Surefire reports of this job"
+                fi
 
             - name: Upload the class run times
-              if: ${{ always() && github.event_name == 'push' }}
+              if: ${{ always() && github.event_name == 'push' && startsWith(matrix.name, 'Integration') }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               with:
                 name: backend-class-times-${{ strategy.job-index }}
