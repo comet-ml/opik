@@ -120,9 +120,10 @@ public interface OptimizationDAO {
 
     /**
      * The optimization row alone — no experiment/trace/score joins, so the aggregate fields
-     * ({@code numTrials}, scores, durations, costs) are left null. Fallback for write paths in case
-     * {@link #getById}'s full {@code FIND} ever fails to map the run again (see
-     * {@link #getStatusSnapshotById}): a status update must never be blocked by related data.
+     * ({@code numTrials}, scores, durations, costs) are left null. The read of the write paths, which
+     * decide on these columns only: a status update must never be blocked by related data (see
+     * {@link #getStatusSnapshotById}). Only the completion event of an update adds {@link #getById}'s
+     * full {@code FIND}, for its aggregates.
      */
     Mono<Optimization> getRowById(UUID id);
 }
