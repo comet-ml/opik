@@ -10,6 +10,7 @@ from typing import (
 from typing_extensions import override
 
 import openai
+from openai import _types as _openai_types
 
 from opik.types import LLMProvider
 import opik.dict_utils as dict_utils
@@ -61,6 +62,7 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
 
         metadata = track_options.metadata if track_options.metadata is not None else {}
 
+        kwargs = _remove_not_given_sentinel_values(kwargs)
         input, new_metadata = dict_utils.split_dict_by_keys(
             kwargs, keys=KWARGS_KEYS_TO_LOG_AS_INPUTS
         )
@@ -159,3 +161,15 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
 
         NOT_A_STREAM = None
         return NOT_A_STREAM
+
+
+def _remove_not_given_sentinel_values(dict_: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Under the hood of `responses.stream()` openai calls `responses.create(..)` and
+    passes every argument the caller left out as a NOT_GIVEN/omit sentinel.
+    """
+    return {
+        key: value
+        for key, value in dict_.items()
+        if not isinstance(value, (_openai_types.NotGiven, _openai_types.Omit))
+    }

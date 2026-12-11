@@ -8,7 +8,7 @@ import {
 } from "@/store/DashboardStore";
 import DashboardSectionsContainer from "@/shared/Dashboard/Dashboard";
 import AddSectionButton from "@/shared/Dashboard/DashboardSection/AddSectionButton";
-import WidgetConfigDialog from "@/shared/Dashboard/WidgetConfigDialog/WidgetConfigDialog";
+import AddWidgetPanel from "@/shared/Dashboard/AddWidgetPanel/AddWidgetPanel";
 import { DashboardWidget } from "@/types/dashboard";
 
 const DashboardContent: React.FunctionComponent = () => {
@@ -39,12 +39,8 @@ const DashboardContent: React.FunctionComponent = () => {
     (widgetData: DashboardWidget) => {
       if (!targetSectionId) return;
 
-      const { onAddWidgetToTemplate } = useDashboardStore.getState();
-
       if (targetWidgetId) {
         updateWidget(targetSectionId, targetWidgetId, widgetData);
-      } else if (onAddWidgetToTemplate) {
-        onAddWidgetToTemplate(targetSectionId, widgetData);
       } else {
         addWidget(targetSectionId, widgetData);
       }
@@ -62,7 +58,7 @@ const DashboardContent: React.FunctionComponent = () => {
         </div>
       )}
 
-      <WidgetConfigDialog
+      <AddWidgetPanel
         open={widgetDialogOpen}
         onOpenChange={setWidgetDialogOpen}
         sectionId={targetSectionId || ""}

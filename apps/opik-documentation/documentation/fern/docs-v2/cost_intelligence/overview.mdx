@@ -46,22 +46,23 @@ Each developer machine runs its own local `opik-cipx` daemon. The coding agent t
     Every call is split across ~20 cost buckets: system prompt, tools, MCP
     servers, memory, skills, agents, thinking, tool I/O, user input.
   </Card>
-  <Card title="Per-user visibility" icon="fa-regular fa-users">
-    A leaderboard of who is spending what, with session-level drilldown and
-    per-repository context.
+  <Card title="Per-user and per-ticket visibility" icon="fa-regular fa-users">
+    A leaderboard of who is spending what, with session-level drilldown, and
+    the spend behind each [Jira or Linear ticket](/cost-intelligence/tickets).
   </Card>
   <Card title="Actionable savings" icon="fa-regular fa-piggy-bank">
-    Priced recommendations that typically cut spend by **15% to 30%** without
-    reducing output quality, applied as policy in one click.
+    Savings levels, each priced from your own traffic, that typically cut
+    spend by **15% to 30%** without reducing output quality, applied as policy
+    in one click.
   </Card>
 </CardGroup>
 
 ## Where your tokens actually go
 
-Every Claude Code call is broken down into the things that drove it: the system prompt, tool schemas, MCP servers, memory files, skills, subagents, and somewhere in there, what your developer actually typed.
+Every Claude Code call is broken down into the things that drove it: the system prompt, tool schemas, MCP servers, memory files, skills, subagents, and somewhere in there, what your developer actually typed. You see this breakdown on the **Home** page, in the **Token attribution** tab of **How are your tokens being spent?**
 
 <Frame>
-  <img src="/img/v2/cost-intelligence/home_page.png" alt="Claude Code token spend broken down by cost bucket" />
+  <img src="/img/v2/cost-intelligence/token_attribution.png" alt="Claude Code token spend broken down by cost bucket, flowing from input buckets through the harness to output buckets" />
 </Frame>
 
 For most teams the surprise is the ratio. The prompt your developer wrote is a small fraction of what you paid for; the rest is framework overhead, much of it configuration nobody chose and nobody uses.
@@ -89,7 +90,7 @@ That is the whole point. Once you can see the drivers, you can remove the ones c
 | --- | --- |
 | **Claude Code** | Supported |
 | **Codex** | Supported |
-| **Cursor** | Supported |
+| **Grok Build (Cursor)** | Supported |
 
 Deployments that front the provider with their own gateway (a corporate LLM gateway, LiteLLM, an AWS Bedrock access gateway) are supported by pointing the proxy's upstream at that gateway. See [Installation](/cost-intelligence/install/overview).
 

@@ -25,6 +25,7 @@ import {
   selectReadOnly,
 } from "@/store/DashboardStore";
 import useAppStore from "@/store/AppStore";
+import IgnoresTimeRangeTag from "@/v2/pages-shared/dashboards/widgets/shared/IgnoresTimeRangeTag/IgnoresTimeRangeTag";
 import useExperimentsList from "@/api/datasets/useExperimentsList";
 import { Experiment } from "@/types/datasets";
 import { Filters } from "@/types/filters";
@@ -70,7 +71,6 @@ const ExperimentsLeaderboardWidget: React.FunctionComponent<
 > = ({ sectionId, widgetId, preview = false }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   const readOnly = useDashboardStore(selectReadOnly);
-
   const widget = useDashboardStore(
     useShallow((state) => {
       if (preview) {
@@ -87,6 +87,7 @@ const ExperimentsLeaderboardWidget: React.FunctionComponent<
       const rc = selectRuntimeConfig(state);
       return {
         experimentIds: rc?.experimentIds || [],
+        projectId: rc?.projectIds?.[0],
       };
     }),
   );
@@ -130,6 +131,7 @@ const ExperimentsLeaderboardWidget: React.FunctionComponent<
   const experimentIds = hasRuntimeExperiments
     ? runtimeConfig.experimentIds
     : filterExperimentIds;
+  const projectId = hasRuntimeExperiments ? undefined : runtimeConfig.projectId;
 
   const validFilters = useMemo(() => {
     if (hasRuntimeExperiments) return [];
@@ -165,6 +167,7 @@ const ExperimentsLeaderboardWidget: React.FunctionComponent<
   const { data: experimentsData, isPending } = useExperimentsList(
     {
       workspaceName,
+      projectId,
       filters: experimentListParams.filters,
       experimentIds: experimentListParams.experimentIds,
       sorting: apiSorting,
@@ -185,6 +188,7 @@ const ExperimentsLeaderboardWidget: React.FunctionComponent<
   const { data: rankingData } = useExperimentsList(
     {
       workspaceName,
+      projectId,
       filters: rankingFilters,
       experimentIds: experimentListParams.experimentIds,
       sorting: rankingSorting,
@@ -479,6 +483,9 @@ const ExperimentsLeaderboardWidget: React.FunctionComponent<
           title={widget.title || widget.generatedTitle || ""}
           subtitle={widget.subtitle}
           readOnly={readOnly}
+          titleAdornment={
+            hasRuntimeExperiments ? undefined : <IgnoresTimeRangeTag />
+          }
           actions={
             <DashboardWidget.ActionsMenu
               sectionId={sectionId!}

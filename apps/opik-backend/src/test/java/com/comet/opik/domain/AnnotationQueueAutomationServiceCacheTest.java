@@ -15,6 +15,7 @@ import com.comet.opik.domain.AnnotationQueueAutomationService.QueueAutomation;
 import com.comet.opik.domain.evaluators.AutomationRuleAnnotationQueueRouterDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.cache.CacheManager;
 import com.comet.opik.utils.JsonUtils;
 import com.redis.testcontainers.RedisContainer;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -147,13 +148,25 @@ class AnnotationQueueAutomationServiceCacheTest {
      */
     @Test
     void hasEnabledAutomation__anAnswerIsServedFromTheCacheWhenNothingEvicts(
-            AnnotationQueueAutomationService service, TransactionTemplate transactionTemplate) {
+            AnnotationQueueAutomationService service, TransactionTemplate transactionTemplate,
+            CacheManager cacheManager) {
 
         var fixture = new Fixture();
         fixture.save(service, true);
 
         assertThat(service.hasEnabledAutomation(fixture.workspaceId, fixture.projectId, AnnotationScope.TRACE))
                 .isTrue();
+
+        // A synchronous miss stores its answer with putAsync, without waiting for it (CacheInterceptor: "makes cache
+        // eventual consistent"), so the answer is only cached once Redis holds the key. The key is the one
+        // CacheInterceptor builds from @Cacheable(name, key) on hasEnabledAutomation.
+        var key = "annotation_queue_automations:-%s-%s-%s".formatted(fixture.workspaceId, fixture.projectId,
+                AnnotationScope.TRACE);
+        Awaitility.await()
+                .atMost(Duration.ofSeconds(10))
+                .pollDelay(Duration.ZERO)
+                .pollInterval(Duration.ofMillis(50))
+                .until(() -> Boolean.TRUE.equals(cacheManager.contains(key).block()));
 
         List<UUID> ruleIds = transactionTemplate.inTransaction(WRITE, handle -> {
             var dao = handle.attach(AutomationRuleAnnotationQueueRouterDAO.class);

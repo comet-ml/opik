@@ -20,6 +20,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import SelectBox from "@/shared/SelectBox/SelectBox";
 import Autocomplete from "@/shared/Autocomplete/Autocomplete";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
+import useNavigationBlocker from "@/hooks/useNavigationBlocker";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import ColoredTag from "@/shared/ColoredTag/ColoredTag";
 import ExplainerIcon from "@/shared/ExplainerIcon/ExplainerIcon";
@@ -61,7 +62,7 @@ import {
   problemsForRow,
   rebaseValues,
   replaceOne,
-  soleBuiltInProviderOf,
+  soleProviderOf,
   describePricedBy,
   looksPerToken,
   validateRow,
@@ -80,7 +81,7 @@ import useSaveModelPrices, {
 import PriceFormula from "./PriceFormula";
 import PriceInput, { KeptCheck } from "./PriceInput";
 import SaveWarnings from "./SaveWarnings";
-import WarningCallout from "./WarningCallout";
+import WarningCallout from "@/shared/WarningCallout/WarningCallout";
 
 export type DrawerTarget = {
   entry?: CatalogEntry;
@@ -274,7 +275,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const [notes, setNotes] = useState<ModelPriceProblem[]>([]);
   const [saveFailure, setSaveFailure] = useState<string>();
   const [isDirty, setIsDirty] = useState(false);
-  const [confirming, setConfirming] = useState<"discard" | "remove">();
+  const [isRemoveOpen, setIsRemoveOpen] = useState(false);
   // The value each line's "Keep as is" accepted, held here so a save skips a check already answered and stops on
   // one that wasn't.
   const [kept, setKept] = useState<
@@ -392,15 +393,20 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     setIsDirty(true);
   };
 
-  const afterDiscard = useRef<() => void>(() => setOpen(false));
-  const leave = (action: () => void) => {
-    if (isDirty && canEdit) {
-      afterDiscard.current = action;
-      setConfirming("discard");
-      return;
-    }
-    action();
-  };
+  const hasUnsavedChanges = isDirty && canEdit;
+  const { DialogComponent: discardDialog, confirmLeave } = useNavigationBlocker(
+    {
+      condition: hasUnsavedChanges,
+      title: "Discard your changes?",
+      description: "The prices and note you changed here aren't saved yet.",
+      confirmText: "Discard",
+      cancelText: "Keep editing",
+      onLeave: () => setOpen(false),
+      blockBrowserHistory: true,
+    },
+  );
+  const leave = (action: () => void) =>
+    hasUnsavedChanges ? confirmLeave(action) : action();
   const requestClose = () => leave(() => setOpen(false));
   useEffect(() => {
     closeRef.current = requestClose;
@@ -664,7 +670,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         )}
       </SheetTopBar>
       <SheetDescription className="sr-only">
-        {catalogTypeLabel(type)} price for {providerLabel}
+        <span>{catalogTypeLabel(type)}</span> price for{" "}
+        <span>{providerLabel}</span>
       </SheetDescription>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-6">
         {!isNew && (
@@ -689,8 +696,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             className="comet-body-s text-muted-slate"
             data-testid="model-price-priced-by"
           >
-            {describePricedBy(pricedBy)}. A price saved here is for{" "}
-            {providerLabel} only, and a rate left empty uses the built-in price.
+            <span>{describePricedBy(pricedBy)}</span>. A price saved here is for{" "}
+            <span>{providerLabel}</span> only, and a rate left empty uses the
+            built-in price.
           </p>
         )}
         {changedElsewhere && (
@@ -766,7 +774,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                   onPick={(picked) => {
                     const builtInProvider = provider.trim()
                       ? undefined
-                      : soleBuiltInProviderOf(builtIns, picked);
+                      : soleProviderOf(builtIns, picked);
                     if (builtInProvider) setProvider(builtInProvider);
                   }}
                 />
@@ -1145,7 +1153,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 size="sm"
                 variant="outline"
                 disabled={isSaving}
-                onClick={() => setConfirming("remove")}
+                onClick={() => setIsRemoveOpen(true)}
               >
                 <Trash className="mr-1.5 size-3.5" />
                 {DELETE_MODEL_LABEL}
@@ -1174,19 +1182,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           </p>
         )}
       </div>
+      {discardDialog}
       <ConfirmDialog
-        open={confirming === "discard"}
-        setOpen={(next) => !next && setConfirming(undefined)}
-        onConfirm={() => afterDiscard.current()}
-        title="Discard your changes?"
-        description="The prices and note you changed here aren't saved yet."
-        confirmText="Discard"
-        cancelText="Keep editing"
-        confirmButtonVariant="destructive"
-      />
-      <ConfirmDialog
-        open={confirming === "remove"}
-        setOpen={(next) => !next && setConfirming(undefined)}
+        open={isRemoveOpen}
+        setOpen={setIsRemoveOpen}
         onConfirm={() => save(true)}
         title={`Delete ${title}`}
         description={describeRemoval(Boolean(identityBuiltIn))}

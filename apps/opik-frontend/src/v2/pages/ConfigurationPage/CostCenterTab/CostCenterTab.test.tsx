@@ -230,6 +230,34 @@ vi.mock("@/shared/DataTable/useCustomRowClick", () => ({
   default: () => (_event: unknown, onClick: () => void) => onClick(),
 }));
 
+type BlockerOptions = {
+  condition: boolean;
+  title?: string;
+  onLeave?: () => void;
+};
+const { blockerCalls } = vi.hoisted(() => ({
+  blockerCalls: [] as BlockerOptions[],
+}));
+
+// The router's blocker needs a router; useNavigationBlocker.test.tsx covers it with one.
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useBlocker: () => ({ status: "idle", proceed: vi.fn(), reset: vi.fn() }),
+}));
+
+vi.mock("@/hooks/useNavigationBlocker", async (importOriginal) => {
+  const { default: useNavigationBlocker } =
+    await importOriginal<typeof import("@/hooks/useNavigationBlocker")>();
+  const useRecordedNavigationBlocker = (options: BlockerOptions) => {
+    blockerCalls.push(options);
+    return useNavigationBlocker(options);
+  };
+  return { default: useRecordedNavigationBlocker };
+});
+
+const lastBlockerTitled = (title: string) =>
+  blockerCalls.filter((options) => options.title === title).at(-1);
+
 import CostCenterTab from "./CostCenterTab";
 
 const tabTree = (access?: ModelPricesAccess) => (
@@ -1891,6 +1919,21 @@ describe("CostCenterTab", () => {
       expect(screen.getByLabelText("Provider")).toHaveValue("");
     });
 
+    it("keeps the span's own provider when an alias target is picked, even one that only one provider prices", async () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      const pricedLike = screen.getByLabelText("Priced like");
+      fireEvent.focus(pricedLike);
+      fireEvent.click(
+        await screen.findByRole("option", { name: "gpt-4o-mini" }),
+      );
+
+      expect(pricedLike).toHaveValue("gpt-4o-mini");
+      expect(screen.getByLabelText("On provider")).toHaveValue("");
+    });
+
     it("says an unlisted alias target is checked for a price", async () => {
       renderTab(ADMIN);
 
@@ -2027,8 +2070,11 @@ describe("CostCenterTab", () => {
       });
 
       const drawer = screen.getByRole("dialog");
-      expect(within(drawer).queryByText("Custom")).toBeNull();
-      expect(within(drawer).queryByText("acme", { exact: true })).toBeNull();
+      const visible = { ignore: "script, style, .sr-only *" };
+      expect(within(drawer).queryByText("Custom", visible)).toBeNull();
+      expect(
+        within(drawer).queryByText("acme", { exact: true, ...visible }),
+      ).toBeNull();
     });
 
     it("closes on the first Escape from the first focused control", async () => {
@@ -3335,6 +3381,58 @@ describe("CostCenterTab", () => {
     });
   });
 
+  describe("leaving the page with unsaved edits", () => {
+    beforeEach(() => {
+      blockerCalls.length = 0;
+    });
+
+    it("guards the price drawer only once a price is edited, and its Discard closes it", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      expect(lastBlockerTitled("Discard your changes?")?.condition).toBe(false);
+
+      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+      const guard = lastBlockerTitled("Discard your changes?")!;
+      expect(guard.condition).toBe(true);
+
+      act(() => guard.onLeave!());
+
+      expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    });
+
+    it("never guards a drawer its viewer cannot save", () => {
+      renderTab();
+
+      openRow("gpt-4o");
+
+      expect(
+        blockerCalls
+          .filter((options) => options.title === "Discard your changes?")
+          .every((options) => !options.condition),
+      ).toBe(true);
+    });
+
+    it("guards the batch drawer only while it holds text", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      expect(lastBlockerTitled("Discard this update?")?.condition).toBe(false);
+
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: "model,input_price_per_1m\nx,1" },
+      });
+      const guard = lastBlockerTitled("Discard this update?")!;
+      expect(guard.condition).toBe(true);
+
+      act(() => guard.onLeave!());
+
+      expect(
+        screen.queryByRole("button", { name: "Preview changes" }),
+      ).toBeNull();
+    });
+  });
+
   describe("batch update", () => {
     const UPLOAD = JSON.stringify({
       "gpt-4o": { litellm_provider: "openai", input_cost_per_token: 0.0000018 },
@@ -3568,6 +3666,77 @@ describe("CostCenterTab", () => {
       fireEvent.change(screen.getByRole("textbox"), { target: { value } });
       fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
     };
+
+    it("leaves out the warnings of uploaded rows that stay as saved", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
+        ...replaceResult(dryRun, [
+          { row: 1, field: "model", message: "acme has no built-in price" },
+          { row: 3, field: "output_price", message: "fresh is pricey" },
+        ]),
+        created: [request.rows[3]],
+      }));
+      renderTab(ADMIN);
+
+      pasteAndPreview(
+        [
+          "model,provider,input_price_per_1m,output_price_per_1m",
+          "acme-llama-70b,Any provider,0.6,0.6",
+          "fresh,x,1,2",
+        ].join("\n"),
+      );
+
+      const warnings = await screen.findByTestId("batch-preview-warnings");
+      expect(warnings).toHaveTextContent("fresh is pricey");
+      expect(warnings).not.toHaveTextContent("acme has no built-in price");
+    });
+
+    it("shows a warning that an uploaded row raises on a row it leaves as saved", async () => {
+      const needsProvider = {
+        row: 2,
+        field: "alias_of.provider",
+        code: "alias_target_needs_provider",
+        message: "no single provider prices it under that name",
+      };
+      mutateAsync.mockImplementation(async ({ dryRun, request }) => {
+        const isUpload = request.rows.some(
+          (row: { model: string }) => row.model === "fresh",
+        );
+        return {
+          ...replaceResult(dryRun, isUpload ? [needsProvider] : []),
+          created: isUpload ? [request.rows[3]] : [],
+        };
+      });
+      renderTab(ADMIN);
+
+      pasteAndPreview(
+        "model,provider,input_price_per_1m,output_price_per_1m\nfresh,ollama,1,2",
+      );
+
+      const warnings = await screen.findByTestId("batch-preview-warnings");
+      expect(warnings).toHaveTextContent(
+        "no single provider prices it under that name",
+      );
+    });
+
+    it("lists every problem of a file at once, not one kind per try", () => {
+      renderTab(ADMIN);
+
+      pasteAndPreview(
+        [
+          "model,provider,input_price_per_1m,ouput_price_per_1m",
+          "bad,acme,abc,1",
+          "dup,acme,1,2",
+          "dup,acme,3,4",
+        ].join("\n"),
+      );
+
+      [
+        'Unknown column "ouput_price_per_1m". Did you mean "output_price_per_1m"?',
+        "Line 2 (bad): input_price_per_1m must be a number of dollars per 1M tokens, 0 or more.",
+        "dup on acme appears more than once. Keep one row per model and provider.",
+      ].forEach((problem) => expect(screen.getByText(problem)).toBeVisible());
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
 
     it("refuses a CSV that lists one model twice instead of keeping the last row", () => {
       renderTab(ADMIN);

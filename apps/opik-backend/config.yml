@@ -940,9 +940,10 @@ rateLimit:
       errorMessage: "You have exceeded the rate limit for dashboard widget queries in this workspace. Please try again later."
     analyticsQueries:
       # Default: 120
-      # Description: how many queries the public analytics-queries endpoint (API keys and the Opik MCP server) allows
-      #   per workspace in the specified time bucket. Separate from dashboardWidgetQueries, so programmatic callers
-      #   cannot use up the budget of dashboard and insights view viewers.
+      # Description: how many runs and saves the public analytics-queries and dashboard-saved-queries endpoints (API
+      #   keys and the Opik MCP server) allow per workspace in the specified time bucket, together: both query
+      #   ClickHouse as the EXTENDED user. Separate from dashboardWidgetQueries, so programmatic callers cannot use up
+      #   the budget of dashboard and insights view viewers.
       limit: ${RATE_LIMIT_ANALYTICS_QUERIES_PER_WORKSPACE_LIMIT:-120}
       # Default: 60
       # Description: Time bucket size in seconds
@@ -952,7 +953,7 @@ rateLimit:
       # Description: User facing bucket name
       userFacingBucketName: analytics_queries
       # Description: Rate limit error message
-      errorMessage: "You have exceeded the rate limit for analytics queries in this workspace. Please try again later."
+      errorMessage: "You have exceeded the rate limit for analytics queries and saved chart queries in this workspace. Please try again later."
     getSpans:
       # Default: 30
       # Description: how many getSpansByProject queries are allowed per workspace in the specified time bucket
@@ -2475,6 +2476,10 @@ webhook:
     # Default: 3m
     # Description: Time-to-live for debouncing buckets in Redis
     bucketTtl: ${WEBHOOK_DEBOUNCING_BUCKET_TTL:-3m}
+    # Default: 5s
+    # Description: Interval between alert job executions, which check for buckets ready to be sent. From 1s to 1m,
+    # and windowSize plus this interval plus alertJobTimeout must be less than bucketTtl
+    alertJobInterval: ${WEBHOOK_DEBOUNCING_ALERT_JOB_INTERVAL:-5s}
     # Default: 4s
     # Description: Timeout for alert job execution
     alertJobTimeout: ${WEBHOOK_DEBOUNCING_ALERT_JOB_TIMEOUT:-4s}

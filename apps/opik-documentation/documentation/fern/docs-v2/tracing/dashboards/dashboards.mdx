@@ -9,72 +9,87 @@ title: Dashboards
 
 Dashboards chart your traces, threads, spans, and experiment scores so you can see how an agent behaves over time. You can use them in three places:
 
-- **Project dashboards:** open a project and select **Dashboards** under **Observability** in the sidebar. Every project includes the built-in **Project overview** dashboard, and you can add your own views.
-- **Workspace dashboards:** select **Dashboards** in the workspace sidebar to build dashboards that span several projects or compare experiments.
+- **Project dashboards:** open a project and select **Dashboards** under **Observability** in the sidebar. Every project has a **Project overview** dashboard.
+- **Workspace dashboards:** select **Dashboards** in the workspace sidebar to build dashboards that follow several projects side by side.
 - **Experiment insights:** the **Insights** tab of the experiment comparison page charts the scores of the selected experiments.
 
+Project and workspace dashboards work the same way: any widget fits on any dashboard, so one dashboard can show production traces next to experiment results.
+
 <Frame>
-  <img src="/img/production/dashboard_example.png" alt="The built-in Project overview dashboard of a project" />
+  <img src="/img/production/dashboard_example.png" alt="The Project overview dashboard of a project, pinned in the sidebar" />
 </Frame>
 
 ## Project dashboards
 
-The **Dashboards** page of a project opens on **Project overview**, a read-only dashboard with three sections:
+The **Dashboards** page of a project lists its dashboards. Click a name to open one, and use the back arrow next to the title or the breadcrumbs to return to the list.
+
+<Frame>
+  <img src="/img/production/dashboard_project_list.png" alt="The Dashboards page of a project with three dashboards, two of them pinned" />
+</Frame>
+
+### Project overview
+
+Every project comes with a **Project overview** dashboard, pinned in the sidebar by default. It has three sections:
 
 - **At a glance:** trace count, error count, p50 and p99 latency, and total estimated cost.
 - **Volume, latency & cost:** trace volume, trace duration, and estimated cost over time.
 - **Quality & conversations:** trace feedback scores, thread volume, thread duration, and thread feedback scores.
 
-### Custom views
+Project overview is a regular dashboard: you can edit, duplicate, or delete it. A deleted Project overview doesn't come back.
 
-To build your own view of a project:
+### Creating a project dashboard
 
-1. Open the view selector at the top of the page (it shows **Project overview** by default).
-2. Click **Add new**.
-3. Enter a name and click **Create view**.
+1. Click **Create dashboard** on the **Dashboards** page, or hover **Dashboards** in the sidebar and click **+**.
+2. Enter a **Name** and, optionally, expand **Description** and add one.
+3. Click **Create dashboard**.
 
-Widgets in a project view always read data from the current project, so they have no project selector. To start from the built-in charts, hover **Project overview** in the view selector and click **Duplicate**. The copy is fully editable.
-
-<Frame>
-  <img src="/img/production/dashboard_views_selector.png" alt="The view selector with the built-in Project overview and two custom views" />
-</Frame>
-
-Hover a custom view in the selector to **Edit** its name, **Duplicate** it, or **Delete** it.
+The new dashboard opens with an empty **Overview** section, ready for its first widget. Widgets on a project dashboard always read data from that project, so they have no project selector.
 
 ## Workspace dashboards
 
-Workspace dashboards are not tied to a project. Each widget picks its own data, so one dashboard can follow several agents side by side.
+Workspace dashboards are not tied to a project. Each trace widget picks its own projects, so one dashboard can follow several agents side by side.
 
 <Frame>
-  <img src="/img/production/dashboard_workspace_example.png" alt="A workspace dashboard with metrics from three projects" />
+  <img src="/img/production/dashboard_workspace_example.png" alt="A workspace dashboard with metrics from two projects" />
 </Frame>
 
-Every workspace dashboard has a type, which sets the widgets you can add:
-
-| Type | Use it to | Widgets |
-| --- | --- | --- |
-| **Multi-project** | Track traces, threads, spans, cost, and latency across one or more projects | Time series, Single metric, Markdown, Custom widget |
-| **Experiments** | Compare feedback scores across experiment runs | Metrics, Leaderboard, Markdown, Custom widget |
-
-### Creating a workspace dashboard
-
-1. Select **Dashboards** in the workspace sidebar.
-2. Click **Create dashboard**.
-3. Enter a **Name** and pick a **Type**: **Multi-project dashboard** or **Experiments dashboard**.
-4. Optionally, expand **Description** and add one.
-5. Click **Create dashboard**.
+To create one, select **Dashboards** in the workspace sidebar, click **Create dashboard**, enter a **Name** and an optional **Description**, and click **Create dashboard**.
 
 <Frame>
-  <img src="/img/production/dashboard_create_dialog.png" alt="The Create dashboard dialog" />
+  <img src="/img/production/dashboard_create_dialog.png" alt="The Create dashboard dialog with a name and a description" />
 </Frame>
 
-The new dashboard opens with an empty **Overview** section, ready for its first widget.
+## Managing dashboards
 
-The **Dashboards** page lists every workspace dashboard with its type and when it was last updated. Use the row menu to **Edit** the name and description, **Clone** the dashboard, or **Delete** it, and filter the list by **Type**.
+The **Dashboards** page of a project and of the workspace lists every dashboard with its description and when it was last updated. Pinned dashboards come first.
 
 <Frame>
   <img src="/img/production/dashboard_list.png" alt="The list of workspace dashboards" />
 </Frame>
+
+- Use the row menu to **Edit** the name and description, **Duplicate** the dashboard with all its widgets, or **Delete** it.
+- Select several rows and click the trash icon to delete them together.
+- Search by name, or filter the list with **Filters**.
+
+On an open dashboard, the name and description are in the header, and the dashboard name appears in the breadcrumbs.
+
+## Pinning dashboards
+
+Pin the dashboards you open most, and they appear under **Dashboards** in the sidebar:
+
+- Click the pin icon in a row of the **Dashboards** page, or click **Unpinned** next to the title of an open dashboard; it changes to **Pinned**. Click it again to unpin.
+- The sidebar shows the first three pinned dashboards. Click **Show all** to see the rest.
+- When the sidebar is collapsed, hover the **Dashboards** icon to see the pinned dashboards.
+
+<Frame>
+  <img src="/img/production/dashboard_sidebar_pins.png" alt="Three pinned dashboards under Dashboards in the project sidebar" />
+</Frame>
+
+<Frame>
+  <img src="/img/production/dashboard_sidebar_collapsed.png" alt="The pinned dashboards in a popover next to the collapsed sidebar" />
+</Frame>
+
+Each project keeps its own pins, and the workspace has a separate set. Pins are saved in your browser, so they don't follow you to another browser, and your teammates pin their own.
 
 ## Experiment insights
 
@@ -84,30 +99,43 @@ On the experiment comparison page, the **Insights** tab shows **Experiments over
   <img src="/img/production/dashboard_insights_experiment.png" alt="The Insights tab of the experiment comparison page" />
 </Frame>
 
-To track experiments over time or build your own charts, create an **Experiments** workspace dashboard.
+To track experiments over time or build your own charts, add experiment widgets to a project or workspace dashboard.
 
 ## Adding widgets
 
-1. Click **Add widget** in the header of a section, or **Ask Ollie** to describe a custom one (see [Custom widgets](/tracing/dashboards/custom_widgets)).
-2. Pick a **Widget type**. The list depends on the dashboard type.
-3. Fill in the settings for that widget type. The **Widget preview** on the right updates as you go.
+1. Click **Add widget** in the header of a section. In an empty section, click **Add widget** in the middle of it.
+2. In the panel that opens, pick a chart type:
+   - **Traces:** **Line chart**, **Bar chart**, or **Single metric**.
+   - **Experiments:** **Line chart**, **Bar chart**, **Radar chart**, or **Leaderboard**.
+   - **Text:** **Markdown**.
+3. Fill in the settings. The **Widget preview** at the top updates as you go. Drag the edge of the preview to make it taller.
 4. Optionally, click the title or **Click to add a description** in the preview to rename the widget or describe it.
-5. Click **Add widget**.
+5. Click **Add widget**. Click **Back** to pick another chart type.
 
 <Frame>
-  <img src="/img/production/dashboard_add_widget.png" alt="The Add widget dialog with the widget settings on the left and a live preview on the right" />
+  <img src="/img/production/dashboard_add_widget_panel.png" alt="The Add widget panel with Ask Ollie at the top and the chart types grouped by Traces, Experiments, and Text" />
+</Frame>
+
+<Frame>
+  <img src="/img/production/dashboard_add_widget_editor.png" alt="The settings of a trace line chart, with the widget preview at the top" />
+</Frame>
+
+To change a widget later, open its **...** menu and click **Edit widget**. The panel opens on its settings: change them and click **Save changes**. For line, bar, and radar charts, the **Visualization** picker at the bottom switches the chart type.
+
+<Frame>
+  <img src="/img/production/dashboard_edit_visualization.png" alt="Editing a trace duration widget, with the Visualization picker set to Line chart" />
 </Frame>
 
 <Tip>
-  Need a chart, table, or KPI that no built-in widget covers? Click **Ask Ollie** next to **Need a custom widget?** at the bottom of
-  the dialog, or read [Custom widgets](/tracing/dashboards/custom_widgets).
+  Need a chart, table, or KPI that no built-in widget covers? On Opik Cloud, click **Ask Ollie** at the top of the **Add widget** panel, or read
+  [Custom widgets](/tracing/dashboards/custom_widgets).
 </Tip>
 
 ## Widget types
 
 ### Time series
 
-Charts a project metric over time as a **Line chart** or a **Bar chart**.
+Charts a project metric over time as a **Line chart** or a **Bar chart**. Pick **Traces** > **Line chart** or **Bar chart** in the **Add widget** panel.
 
 <Frame>
   <img src="/img/production/dashboard_widget_project_metrics.png" alt="A time series widget showing cost grouped by model" />
@@ -153,12 +181,12 @@ Shows one number, such as a trace count, a latency percentile, or a total cost.
   - Both: **P50 duration**, **P90 duration**, **P99 duration**, **Total input count**, **Total output count**, **Total metadata count**, **Average number of tags**, **Total estimated cost sum**, **Avg input tokens**, **Avg output tokens**, **Avg total tokens**, **Total error count**, and an **Average** entry for each feedback score
 - **Filters:** limit the data to matching traces or spans.
 
-### Metrics
+### Experiment metrics
 
-Compares experiment feedback scores as a **Bar chart** (default), **Line chart**, or **Radar chart**. Available on Experiments dashboards.
+Compares experiment feedback scores as a **Bar chart**, **Line chart**, or **Radar chart**. Pick **Experiments** > **Line chart**, **Bar chart**, or **Radar chart** in the **Add widget** panel.
 
 <Frame>
-  <img src="/img/production/dashboard_widget_experiments_metrics.png" alt="A metrics widget comparing scores across seven experiments" />
+  <img src="/img/production/dashboard_widget_experiments_metrics.png" alt="An experiment metrics widget comparing two scores across four experiments, with the Ignores time range tag" />
 </Frame>
 
 **Settings:**
@@ -168,24 +196,26 @@ Compares experiment feedback scores as a **Bar chart** (default), **Line chart**
 - **Group by:** aggregate scores by **Item source**, **Tags**, or **Configuration**, up to five levels. Grouping isn't available when you filter by specific experiments.
 - **Max experiments:** how many experiments to load, up to 100. The default is 10.
 
+On a project dashboard, the widget shows only the experiments of that project. On a workspace dashboard, it shows experiments from every project.
+
 ### Leaderboard
 
-Ranks experiments in a table. Available on Experiments dashboards.
+Ranks experiments in a table. Like experiment metrics, it shows only the project's experiments on a project dashboard.
 
 <Frame>
-  <img src="/img/production/dashboard_widget_leaderboard.png" alt="A leaderboard widget ranking experiments by answer relevance" />
+  <img src="/img/production/dashboard_widget_leaderboard.png" alt="A leaderboard widget ranking six experiments by correctness" />
 </Frame>
 
 **Settings:**
 
-- **Filter experiments** and **Max experiments:** the same as the Metrics widget.
+- **Filter experiments** and **Max experiments:** the same as the experiment metrics widget.
 - **Columns:** pick and reorder columns, such as **Item source**, **Avg duration**, **Total estimated cost**, **Pass rate**, experiment configuration keys, and feedback scores.
 - **Ranking metric:** a feedback score to rank by, or **No ranking**.
 - **Ranking order:** **High first** or **Low first**.
 
 ### Markdown
 
-Adds text, links, and notes to a dashboard, for example a description of what the dashboard tracks or an on-call checklist. Available on all dashboards.
+Adds text, links, and notes to a dashboard, for example a description of what the dashboard tracks or an on-call checklist.
 
 <Frame>
   <img src="/img/production/dashboard_widget_markdown_text.png" alt="A markdown widget with an on-call checklist" />
@@ -193,7 +223,7 @@ Adds text, links, and notes to a dashboard, for example a description of what th
 
 ### Custom widget
 
-A chart, table, or KPI that Ollie built from a description you typed, backed by a query over your workspace data. It isn't in the **Pick a chart** list: click **Add widget** in a section header, choose **Ask Ollie**, and describe what you want. The widget follows the dashboard's [date range](#date-range), and each edit in Ollie is saved as a new version. Available on all dashboards on Opik Cloud.
+A chart, table, or KPI that Ollie built from a description you typed, backed by a query over your workspace data. To build one, click **Ask Ollie** at the top of the **Add widget** panel and describe what you want. The widget follows the dashboard's [date range](#date-range), and each edit in Ollie is saved as a new version. Available on Opik Cloud.
 
 [Custom widgets](/tracing/dashboards/custom_widgets) covers example prompts, the widget menu, version history, and what each message in a widget means.
 
@@ -218,15 +248,15 @@ A chart, table, or KPI that Ollie built from a description you typed, backed by 
 
 ## Date range
 
-Project dashboards and Multi-project dashboards have a date range picker in the toolbar. Pick **Past 24 hours**, **Past 3 days**, **Past 7 days**, **Past 30 days**, **Past 60 days**, or **Custom dates**. The default is the past 30 days.
+Every project and workspace dashboard has a date range picker in the toolbar. Pick **Past 24 hours**, **Past 3 days**, **Past 7 days**, **Past 30 days**, **Past 60 days**, or **Custom dates**. The default is the past 30 days.
 
-Time series, Single metric, and custom widgets use the date range. Experiments dashboards and experiment insights have no date range: they always show the selected experiments.
+Time series, Single metric, and custom widgets use the date range. Experiment metrics and leaderboard widgets ignore it and always show the experiments they target; an **Ignores time range** tag next to their title says so. Experiment insights have no date range.
 
 ## Saving and permissions
 
 Opik saves every change automatically, and the toolbar shows **Saving...** and then **Saved**. There is no save button.
 
-**Project overview** and **Experiments overview** are read-only. Duplicate **Project overview** to get an editable copy. Users without edit permission see every dashboard as read-only.
+**Experiments overview** on the **Insights** tab is read-only. Users without edit permission see every dashboard as read-only. Users who can't view experiments see "You don't have permission to view experiments" in place of experiment widgets; the other widgets work as usual.
 
 ## Sharing a dashboard
 

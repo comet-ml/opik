@@ -257,13 +257,15 @@ class ModelPricesResourceCatalogTest {
     }
 
     @Test
-    void aliasNamingAProviderShowsItsTargetsPricesAndOneWithoutAProviderShowsNone() {
+    void aliasShowsTheTargetsPricesWithOrWithoutATargetProvider() {
         String withProvider = randomModel();
         String withoutProvider = randomModel();
+        String anyProvider = randomModel();
         var list = replace(List.of(
                 fixed("gpt-4o", "openai", Map.of("input_price", "2.00")),
                 alias(withProvider, "openai", "gpt-4o", "openai"),
-                alias(withoutProvider, "openai", "gpt-4o", "")));
+                alias(withoutProvider, "openai", "gpt-4o", ""),
+                alias(anyProvider, "", "gpt-4o", "")));
         var overridePrices = rates("2", "10", "1.25", null);
         var noRates = rates(null, null, null, null);
 
@@ -282,7 +284,31 @@ class ModelPricesResourceCatalogTest {
                         .aliasPrices(overridePrices),
                 withoutProvider, CustomModelPriceCatalogEntry.builder()
                         .type(CustomModelPriceCatalogType.ALIAS)
-                        .prices(noRates))));
+                        .prices(noRates)
+                        .aliasPrices(overridePrices),
+                anyProvider, CustomModelPriceCatalogEntry.builder()
+                        .type(CustomModelPriceCatalogType.ALIAS)
+                        .prices(noRates)
+                        .aliasPrices(overridePrices))));
+    }
+
+    @Test
+    void aliasWithoutAProviderToATargetSeveralProvidersPriceShowsNoPrices() {
+        String aliasName = randomModel();
+        String target = randomModel();
+        var list = replace(List.of(
+                fixed(target, "vllm", Map.of("input_price", "1.00")),
+                fixed(target, "ollama:local", Map.of("input_price", "3.00")),
+                alias(aliasName, "", target, "")));
+        var aliasRow = list.rows().stream().filter(row -> row.model().equals(aliasName)).findFirst().orElseThrow();
+
+        assertThat(catalog().entries()).contains(CustomModelPriceCatalogEntry.builder()
+                .model(aliasName)
+                .provider("")
+                .type(CustomModelPriceCatalogType.ALIAS)
+                .prices(rates(null, null, null, null))
+                .row(aliasRow)
+                .build());
     }
 
     @ParameterizedTest
@@ -374,6 +400,18 @@ class ModelPricesResourceCatalogTest {
                 ? rates("2", "10", "1.25", null)
                 : rates("0.15", "0.6", "0.075", null));
         assertThat(dated.pricedBy()).isEqualTo(rowRef("gpt-4o", "openai"));
+    }
+
+    @Test
+    void rowNamedUnderARegionKeepsTheDatedModelsWhoseSpansItTakesPricedByIt() {
+        replace(List.of(fixed("azure/eu/gpt-4o-mini", "azure", Map.of("input_price", "0.20"))));
+
+        assertThat(catalog().entries())
+                .anySatisfy(entry -> {
+                    assertThat(entry.model()).isEqualTo("azure/eu/gpt-4o-mini-2024-07-18");
+                    assertThat(entry.type()).isEqualTo(CustomModelPriceCatalogType.DEFAULT);
+                    assertThat(entry.pricedBy()).isEqualTo(rowRef("azure/eu/gpt-4o-mini", "azure"));
+                });
     }
 
     private CustomModelPriceCatalogEntry datedGpt4oDefault() {
