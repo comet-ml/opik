@@ -2482,6 +2482,40 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
+        @DisplayName("an explicit opik.metadata key wins over a transport attribute stored under the same key, whatever their order")
+        void explicitMetadataWinsOverTransportAttributeOfTheSameKey() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var explicitMethod = RandomStringUtils.secure().nextAlphabetic(10);
+            var explicitTransport = RandomStringUtils.secure().nextAlphabetic(6);
+            var rpcSystem = RandomStringUtils.secure().nextAlphabetic(8);
+            var otelSpan = topLevelSpan(List.of(
+                    attribute("opik.metadata.rpc.method", explicitMethod),
+                    attribute("rpc.method", RandomStringUtils.secure().nextAlphabetic(10)),
+                    attribute("rpc.system.name", rpcSystem),
+                    attribute("network.transport", RandomStringUtils.secure().nextAlphabetic(6)),
+                    attribute("opik.metadata.network.transport", explicitTransport)));
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .metadata(JsonUtils.getMapper().valueToTree(Map.of(
+                            "rpc.method", explicitMethod,
+                            "rpc.system.name", rpcSystem,
+                            "network.transport", explicitTransport)))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        @Test
         @DisplayName("A2A span attributes are metadata, not input")
         void a2aSpanAttributesAreMetadata() {
             String workspaceName = UUID.randomUUID().toString();
